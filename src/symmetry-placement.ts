@@ -1,6 +1,7 @@
 // Symmetric placement: the poses, parents and saved frames of the copies placed with one click, and the
 // parts made from them. The copies are arranged either around the bay's central axis ('vessel') or around
 // the part being attached to ('parent'). Pure; workshop-place.ts shows the copies as ghosts and commits them.
+import {randomId} from './random-id.js';
 import * as T from 'three';
 import {PARTS, nodes, nodeAxis, type PartType, type PartAttachment} from './catalog.js';
 import type {FlightPart} from './core.js';
@@ -186,7 +187,7 @@ export function symmetricParts(
   mode: string,
   bay: string,
   axis: SymmetryAxisMode = 'vessel',
-  makeId: () => string = () => crypto.randomUUID()
+  makeId: () => string = () => randomId()
 ): FlightPart[] {
   const copies = symmetryCopies(parts, source, mode, bay, type, axis);
   if (parts.length + copies.length > PART_LIMIT) throw Error('部品上限は400です');

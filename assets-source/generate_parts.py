@@ -36,15 +36,13 @@ def capsule():
     # Heat-shield skirt (flat mating face), separation ring, conical pressure shell, docking tunnel.
     p.lathe([(-.65, .6), (-.632, .625), (-.585, .625), (-.575, .615)], black, n, (True, False))
     p.lathe([(-.575, .615), (-.575, .619), (-.556, .619), (-.556, .612)], silver, n, (False, False))
-    wall = [(-.556, .612), (-.5, .612, .04), (.385, .29)]
+    wall = [(-.556, .612), (-.5, .612, .04), (.385, .345)]
     p.lathe(wall, white, n, (False, False))
-    p.lathe([(.385, .29), (.42, .277, .02), (.475, .228)], orange, n, (False, False))
-    p.lathe([(.475, .228), (.5, .215, .012), (.57, .215)], white, n, (False, False))
-    p.lathe([(.57, .215), (.57, .228, .004), (.6, .228, .004), (.6, .21), (.638, .21, .005), (.65, .198), (.65, .15),
-             (.64, .15)], silver, n, (False, False))
-    p.lathe([(.64, .15), (.64, .05), (.646, .04), (.646, 0)], dark, 24, (False, False))
-    p.bolts(.105, .64, 8, silver, .011)
-    cone = Rev([(-.5, .612), (.385, .29)])
+    p.lathe([(.385, .345), (.43, .328, .02), (.5, .2985)], orange, n, (False, False))
+    # The tunnel ends in the family's 0.625 m stack flange: parachute, small tank and small port mate with it.
+    p.lathe([(.5, .2985), (.613, .2985)], white, n, (False, False))
+    p.flange(.65, .3125, silver, .025, 1, 32, .2985, 12, dark)
+    cone = Rev([(-.5, .612), (.385, .345)])
     front = math.pi / 2
     for side in (-1, 1):
         p.window(cone, front + side * math.radians(27), .13, .2, .25, dark, blue, corner=.05)
@@ -59,7 +57,7 @@ def capsule():
     # Hatch on the far side: a raised door with a porthole, a handle and two handrails.
     back = -math.pi / 2
     p.pad(cone, back, -.12, .42, .52, white, lift=.016, corner=.09, chamfer=.006)
-    door = Rev([(-.5, .612 + .017), (.385, .29 + .017)])
+    door = Rev([(-.5, .612 + .017), (.385, .345 + .017)])
     p.window(door, back, -.02, .15, .15, silver, blue, rim=.018, lift=.008, recess=.006, corner=.074, k=4)
     point, normal, _, _ = surface_frame(door, back, -.26)
     p.pipe([point + Vector((-.07, 0, 0)), point + Vector((-.07, 0, 0)) + normal * .035, point + Vector((.07, 0, 0)) + normal * .035,
@@ -71,7 +69,7 @@ def capsule():
         p.pipe([a, a + normal * .04, b + normal * .04, b], .009, silver, 6, bend=.025, cap=(False, False))
     # Umbilical plate under the windows.
     p.pad(cone, front, -.36, .26, .13, silver, lift=.01, corner=.02)
-    service_ports(p, Rev([(-.5, .612 + .01), (.385, .29 + .01)]), front, -.36, .8, .12)
+    service_ports(p, Rev([(-.5, .612 + .01), (.385, .345 + .01)]), front, -.36, .8, .12)
     return p
 
 
@@ -179,7 +177,8 @@ def cockpit():
     around = 32
     rings = [[sheet(TAU * i / around, y) for i in range(around)] for y in ys]
     rings.append([(.012 * math.cos(TAU * i / around), .962, -.24 + .012 * math.sin(TAU * i / around)) for i in range(around)])
-    p.loft(rings, white, (False, True), mats=lambda j, i: orange if j == 1 else dark if j >= 11 else silver if j == 10 else white)
+    p.loft(rings, white, (False, True), mats=lambda j, i: orange if j == 1 else dark if j >= 11 else silver if j == 10 else white,
+           flip=True)
     p.tube((0, .95, -.24), (0, 1, -.24), .008, silver, 6)
     front = math.pi / 2
     # Windscreen: two centre panes, two quarter panes, two side windows; anti-glare panel on the nose.
@@ -239,8 +238,42 @@ def jet():
 
 @part('wing')
 def wing():
-    # Swept, tapered; the root rib lies at the origin side (the game hinges the fin about it).
-    p = wing_like('wing', (2, 1.6, .12), [(x, .8 - .66 * (x + 1), 1.6 - .75 * (x + 1), .108 - .038 * (x + 1)) for x in (-1, -.6, -.2, .2, .6, 1)],
+    # Aircraft wing: swept leading edge, but a straight, blunt trailing edge along the hinge line, so that
+    # a rectangular aileron, flap or elevator nests against it without a wedge-shaped gap.
+    p = wing_like('wing', (2, 1.6, .12), [(x, .8 - .57 * (x + 1), 1.6 - .57 * (x + 1), .12 - .03 * (x + 1)) for x in (-1, -.6, -.2, .2, .6, 1)],
+                  11, te=.42, stripe=(.6, .7))
+    p.box((-.988, .0, 0), (.024, 1.2, .1), dark, .006)
+    for x in (-.45, .1):
+        t = .12 - .03 * (x + 1)
+        p.box((x, .8 - .57 * (x + 1) - .4 * (1.6 - .57 * (x + 1)), 0), (.3, .2, t + .008), white, .004)
+    p.tube((.9, -.76, 0), (.9, -.8, 0), .005, dark, 4)
+    return p
+
+
+@part('wingStraight')
+def wing_straight():
+    # Light-aircraft wing: constant chord, thick section, straight trailing edge.
+    return wing_like('wingStraight', (3, 1.2, .16), [(x, .6, 1.2, .16) for x in (-1.5, -.75, 0, .75, 1.5)], 11, te=.3, stripe=(1.1, 1.22))
+
+
+@part('wingMid')
+def wing_mid():
+    # Mid-size tapered wing: swept leading edge, straight trailing edge along the hinge line.
+    return wing_like('wingMid', (3.5, 2.4, .2), [(x, 1.2 - 1.2 * (x + 1.75) / 3.5, 2.4 - 1.2 * (x + 1.75) / 3.5, .2 - .1 * (x + 1.75) / 3.5)
+                                               for x in (-1.75, -1, -.25, .5, 1.25, 1.75)], 11, te=.3, stripe=(1.3, 1.42))
+
+
+@part('wingDelta')
+def wing_delta():
+    # Delta: long root, straight trailing edge for elevons.
+    return wing_like('wingDelta', (2.5, 4, .2), [(x, 2 - 3.6 * (x + 1.25) / 2.5, 4 - 3.6 * (x + 1.25) / 2.5, .2 - .13 * (x + 1.25) / 2.5)
+                                               for x in (-1.25, -.75, -.25, .25, .75, 1.25)], 11, te=.25, stripe=(.95, 1.05))
+
+
+@part('fin')
+def fin():
+    # All-moving rocket fin: cropped delta; the root rib lies at -X (the game turns the fin about the boss).
+    p = wing_like('fin', (2, 1.6, .12), [(x, .8 - .66 * (x + 1), 1.6 - .75 * (x + 1), .108 - .038 * (x + 1)) for x in (-1, -.6, -.2, .2, .6, 1)],
                   11, stripe=(.6, .7))
     # Pivot boss at the root (the game turns the fin about it), spar and rib doublers, static wicks.
     p.cyl((-.8, .13, 0), .17, .12, silver, 20, .014, 'Z')

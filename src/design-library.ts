@@ -1,3 +1,4 @@
+import {randomId} from './random-id.js';
 import {storageKey} from './app-id.js';
 import type {FlightPart} from './core.js';
 import {loadCraft, saveCraft} from './craft-save.js';
@@ -78,7 +79,7 @@ export const writeDesignLibrary = readDesignLibrary;
 export function appendDesign(
   library: DesignLibraryInput | null | undefined,
   {name, parts, bay, environment}: DesignDraft,
-  id: string = crypto.randomUUID(),
+  id: string = randomId(),
   savedAt: number = Date.now()
 ): DesignLibrary {
   const valid = readDesignLibrary(library);

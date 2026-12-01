@@ -21,6 +21,12 @@ Conventions
     two triangles per segment. Do not model detail below ~4 mm (one pixel at 5 m in 1080p), and no rivets or
     panel seams: the part shader draws those (src/part-materials.ts picks its recipe by MATERIAL NAME, so
     a new material name needs a recipe there).
+  * THE STACK INTERFACE, the same at every diameter D (R = D / 2): a part ends exactly at +-size/2 in a flat
+    titanium flange of radius R (its rim chamfered to ~0.99 R) with hex heads on its shoulder; the skin
+    behind it has radius 0.955 R (skin_radius() in nemonaut_family.py), and nothing but flanges reaches
+    R. A radial part placed at the nominal radius therefore stands 0.045 R off the skin (28 mm at
+    1.25 m): its mounting face must be designed to be sunk that far (the catalogue's surfaceMount point
+    lies inside the box by that depth).
   * Segment counts follow the diameter: segments(d) gives 32 / 48 / 64 for 0.625 / 1.25 / 2.5 m.
 """
 import bpy, math, os, sys
@@ -230,9 +236,10 @@ class Part:
     """Geometry of one catalogue part. Methods add primitives; `m` is a material, `at` a placement matrix
     (see move/polar/along), `node` the exported node (default: the part's own)."""
 
-    def __init__(self, ident, size, node=None):
+    def __init__(self, ident, size, node=None, origins=None):
         self.ident, self.size, self.default = ident, size, node or ident
         self.nodes = {}
+        self.origins = origins or {}  # node -> its own origin (game coordinates), for nodes the game scales
 
     # -- raw geometry
     def add(self, verts, faces, m, at=None, node=None, solid=False, flat=False, flip=False):
@@ -583,7 +590,7 @@ class Part:
         weighted normals, writes src/assets/parts/<ident>.glb, and returns the objects (renamed to
         '<ident>.<node>' afterwards, so node names stay free for the next part)."""
         lo, hi = self.bounds()
-        center = (lo + hi) / 2
+        center = (lo + hi) / 2 if fit else Vector((0, 0, 0))
         scale = Vector(tuple(self.size[i] / (hi[i] - lo[i]) for i in range(3))) if fit else Vector((1, 1, 1))
         off = max(abs(s - 1) for s in scale) > 2e-4 or center.length > 2e-4
         triangles = sum(len(f) - 2 for g in self.nodes.values() for f in g['faces'])
@@ -593,7 +600,8 @@ class Part:
         objects = []
         for name, g in self.nodes.items():
             mesh = bpy.data.meshes.new(name)
-            verts = [((v.x - center.x) * scale.x, -(v.z - center.z) * scale.z, (v.y - center.y) * scale.y)
+            o = Vector(self.origins.get(name, (0, 0, 0)))
+            verts = [((v.x - center.x) * scale.x - o.x, -(v.z - center.z) * scale.z + o.z, (v.y - center.y) * scale.y - o.y)
                      for v in g['verts']]
             mesh.from_pydata(verts, [], g['faces'])
             for m in g['slots']:
@@ -605,6 +613,7 @@ class Part:
             ob = bpy.data.objects.new(name, mesh)
             bpy.context.collection.objects.link(ob)
             ob.name = name
+            ob.location = (o.x, -o.z, o.y)
             mod = ob.modifiers.new('Weighted normals', 'WEIGHTED_NORMAL')
             mod.keep_sharp = True
             mod.weight = 50

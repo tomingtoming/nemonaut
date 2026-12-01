@@ -1,3 +1,4 @@
+import {randomId} from './random-id.js';
 import {assertNodeAttachments, releaseDisplacedAttachments} from './attachment-nodes.js';
 import {normalizeSymmetry, transformSymmetryFrames} from './symmetry.js';
 import * as T from 'three';
@@ -76,7 +77,7 @@ export function placeBranch(
   parts: FlightPart[],
   branch: PartBranch,
   {position, rotation, parent = null, attachment = {mode: 'free'}}: BranchPose,
-  makeId: () => unknown = () => crypto.randomUUID()
+  makeId: () => unknown = () => randomId()
 ): BranchResult {
   if (parts.length) validateCraft({version: 1, parts});
   const source = validateCraft({version: 1, parts: branch.parts}),

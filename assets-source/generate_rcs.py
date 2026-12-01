@@ -25,5 +25,12 @@ for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
         p.lathe([(.158, .05), (.172, .05, .004), (.176, .034), (.19, .034), (.215, .058), (.24, .08), (.24, .072),
                  (.214, .05), (.19, .026)], steel, 16, (False, False), at=frame)
         p.lathe([(.19, .026), (.184, .016), (.184, 0)], dark, 16, (False, False), at=frame, flip=True)
+# Mounting frame on -Y: four legs to a foot frame in the box face, around that side's bell. The block is
+# attached by this face, so the foot (not the nozzle rim) meets the skin.
+for x in (-.105, .105):
+    for z in (-.105, .105):
+        p.box((x, -.19, z), (.034, .1, .034), steel, .006)
+    p.box((x, -.231, 0), (.034, .018, .244), steel, .005)
+    p.box((0, -.231, x), (.176, .018, .034), steel, .005)
 p.export()
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'rcs-block.blend'))

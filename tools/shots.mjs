@@ -223,6 +223,55 @@ const SCENES = [
     ],
     camera: {fixed: true, look: [0.2, 1.1, 0], distance: 5.4, elevation: 16, azimuth: -75}
   },
+  {
+    name: 'parts-joints',
+    at: 'workshop',
+    parts: [
+      ['tank', [0, 1, 0]],
+      ['capsule', [0, 2.65, 0]],
+      ['parachute', [0, 3.5, 0]],
+      ['rcs', [0, 1.4, 0.865], [1.5708, 0, 0]],
+      ['landingLeg', [0.95, 0.4, 0], [0, 1.5708, 0]],
+      ['wing', [-1.625, 1, 0], [0, 3.14159, 0]],
+      ['aileron', [-1.6, 0.05, 0], [0, 3.14159, 0]]
+    ],
+    camera: {fixed: true, look: [0, 1.7, 0], distance: 6.2, elevation: 12, azimuth: -60}
+  },
+  {
+    name: 'parts-new',
+    at: 'workshop',
+    parts: [
+      ['noseSmall', [-4.6, 0.25, 0]],
+      ['boom1', [-4, 0.5, 0]],
+      ['tailCone', [-3, 0.75, 0]],
+      ['heatShieldSmall', [-1.4, 0.3, 0], [-2.2, 0, 0]],
+      ['noseLarge', [0.8, 1, 0]],
+      ['girder', [3, 2, 0]],
+      ['deckPanel', [5, 1, 0], [1.2, 0, 0]],
+      ['adapterXL', [8.4, 0.63, 0]],
+      ['decouplerXL', [8.4, 1.8, 0]]
+    ],
+    camera: {fixed: true, look: [2, 1.2, 0], distance: 11, elevation: 12, azimuth: -75}
+  },
+  {
+    name: 'parts-kit',
+    at: 'workshop',
+    parts: [
+      ['radialDecoupler', [-4.4, 0.5, 0], [0, 0.6, 0]],
+      ['dockingPortSmall', [-3.6, 0.3, 0], [0.8, 0, 0]],
+      ['dishSmall', [-2.8, 0.2, 0]],
+      ['whipAntenna', [-2.2, 0.5, 0]],
+      ['floodlight', [-1.7, 0.15, 0]],
+      ['cameraMast', [-1.1, 0.5, 0]],
+      ['ladder', [-0.4, 1, 0]],
+      ['dishLarge', [0.9, 0.4, 0]],
+      ['radiator', [2.2, 1.6, 0], [0.5, 0, 0]],
+      ['wingStraight', [4.6, 0.6, 0], [1.2, 0, 0]],
+      ['wingMid', [4.9, 2.4, 0], [1.2, 0, 0]],
+      ['wingDelta', [8, 2, 0], [1.2, 0, 0]]
+    ],
+    camera: {fixed: true, look: [1.6, 1.1, 0], distance: 9.5, elevation: 14, azimuth: -75}
+  },
   {name: 'pad-day', environment: 'land', camera: {distance: 19, elevation: 24, azimuth: 35}},
   {name: 'pad-wide', environment: 'land', camera: {distance: 160, elevation: 12, azimuth: 150}},
   {
@@ -401,7 +450,8 @@ const mime = {
   '.webp': 'image/webp',
   '.ktx2': 'image/ktx2',
   '.wasm': 'application/wasm',
-  '.svg': 'image/svg+xml'
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain'
 };
 function serve(dir) {
   const server = http.createServer(async (req, res) => {

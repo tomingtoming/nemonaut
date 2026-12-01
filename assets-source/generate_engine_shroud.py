@@ -1,29 +1,35 @@
-"""Open-ended unit-diameter, unit-height shroud; scaled to each engine at runtime."""
-import bpy, math, os
-root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-bpy.ops.wm.read_factory_settings(use_empty=True)
-def mat(name,c,metal=0):
- m=bpy.data.materials.new(name);m.diffuse_color=(*c,1);m.use_nodes=True;p=m.node_tree.nodes.get('Principled BSDF');p.inputs['Base Color'].default_value=(*c,1);p.inputs['Metallic'].default_value=metal;p.inputs['Roughness'].default_value=.48;return m
-white=mat('Ivory shroud panels',(.81,.82,.76),.15);metal=mat('Shroud flange aluminium',(.42,.48,.49),.7);dark=mat('Panel joints',(.13,.17,.18))
-def shell(name,profile,material):
- n=96;v=[];f=[]
- for z,r in profile:
-  for i in range(n):a=math.tau*i/n;v.append((r*math.cos(a),r*math.sin(a),z))
- for j in range(len(profile)-1):
-  for i in range(n):a=j*n+i;b=j*n+(i+1)%n;f.append((a,b,b+n,a+n))
- mesh=bpy.data.meshes.new(name);mesh.from_pydata(v,[],f);mesh.update();o=bpy.data.objects.new(name,mesh);bpy.context.collection.objects.link(o);mesh.materials.append(material)
- for face in mesh.polygons:face.use_smooth=True
- return o
-# Thin wall with real interior and annular end faces, no disk over the nozzle.
-shell('Hollow engine fairing',[(-.5,.506),(.5,.506),(.5,.498),(-.5,.498),(-.5,.506)],white)
-for z in [-.485,.485]:shell('End flange',[(z-.015,.508),(z+.015,.508)],metal)
-for i in range(8):
- a=math.tau*i/8;bpy.ops.mesh.primitive_cube_add(size=1,location=(.506*math.cos(a),.506*math.sin(a),0));o=bpy.context.object;o.name='Panel split';o.dimensions=(.003,.002,.93);o.rotation_euler[2]=a;o.data.materials.append(dark);bpy.ops.object.transform_apply(location=False,rotation=False,scale=True)
-for m in [white,metal,dark]:
- obs=[o for o in bpy.context.scene.objects if o.type=='MESH' and o.data.materials[0]==m];bpy.ops.object.select_all(action='DESELECT')
- for o in obs:o.select_set(True)
- bpy.context.view_layer.objects.active=obs[0]
- if len(obs)>1:bpy.ops.object.join()
- bpy.context.object.name=m.name
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'assets-source','engine-shroud.blend'))
-bpy.ops.export_scene.gltf(filepath=os.path.join(root,'src','assets','parts','engine-shroud.glb'),export_format='GLB',export_yup=True)
+"""Engine shroud: the interstage the game draws round an engine that stands on a decoupler or adapter.
+Unit diameter and unit height, open at both ends; scaled to each engine at runtime (so the heights below
+stretch 0.8x-3x and are kept flat). Run with  blender --background --python assets-source/generate_engine_shroud.py
+Family language: skin at 0.955 R, flush with the tanks' skin; a thin flange at each end just proud of the
+nominal radius (tests want the sleeve marginally wider than the engine); stringers between ring frames.
+A vacuum bell (0.94 R at rest) clears the 0.947 R inside; a gimballed one would not: the game locks the
+gimbal while the shroud is on.
+"""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nemonaut_kit import *
+
+reset_scene()
+white = material('Ivory shroud panels', (.81, .82, .76), .15, .48)
+metal = material('Shroud flange aluminium', (.42, .48, .49), .7, .48)
+dark = material('Panel joints', (.13, .17, .18), 0, .48)
+
+p = Part('engine-shroud', (1.003, 1, 1.003))
+n, skin, inner, rim = 64, .4775, .4735, .5015
+p.lathe([(-.5, inner), (-.5, skin), (.5, skin), (.5, inner), (-.5, inner)], white, n)
+for sign in (1, -1):
+    y = sign * .5
+    p.lathe([(y, inner), (y, rim - .002), (y - sign * .002, rim), (y - sign * .011, rim), (y - sign * .013, skin),
+             (y - sign * .013, inner), (y, inner)], metal, n)
+for y in (-.2, .2):
+    p.lathe([(y - .007, skin), (y - .005, .491), (y + .005, .491), (y + .007, skin)], metal, n, (False, False))
+for a in angles(32, math.pi / 32):
+    c, s = math.cos(a), math.sin(a)
+    for y0, y1 in ((-.485, -.21), (-.19, .19), (.21, .485)):
+        p.strip([(skin * c, y0, skin * s), (skin * c, y1, skin * s)], .011, .011, white, [(c, 0, s)] * 2, taper=False)
+for a in angles(4):
+    c, s = math.cos(a), math.sin(a)
+    p.strip([(skin * c, -.487, skin * s), (skin * c, .487, skin * s)], .006, .013, dark, [(c, 0, s)] * 2, taper=False)
+p.export(fit=False)
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'engine-shroud.blend'))

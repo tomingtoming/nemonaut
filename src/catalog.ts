@@ -1,3 +1,4 @@
+import {randomId} from './random-id.js';
 import {installCargoParts} from './cargo-parts.js';
 import {installLargeParts} from './large-parts.js';
 /** Catalog entry: base parts below, large variants (large-parts.ts) and the cargo bay (cargo-parts.ts) are installed at load. */
@@ -124,6 +125,8 @@ export interface Part {
   symmetryGroup?: string;
   symmetryFrame?: number[];
   cargoOpen?: boolean;
+  /** Paint scheme id (paint.ts); absent is the default scheme. */
+  paint?: string;
   /** Action groups: operation id → group numbers 0…9 (action-groups.ts). */
   actionGroups?: Record<string, number[]>;
 }
@@ -192,6 +195,61 @@ const BASE_PARTS = {
     size: [2.5, 0.32, 2.5],
     decoupler: true,
     desc: '直径2.5 m。ステージで接続枝を分離。燃料通過は設定で切替。'
+  },
+  radialDecoupler: {
+    attachmentNodes: [
+      [-0.15, 0, 0, -1, 0, 0],
+      [0.15, 0, 0, 1, 0, 0]
+    ],
+    name: '側面分離装置',
+    code: 'DR-1',
+    cat: '構造',
+    mass: 25,
+    size: [0.3, 0.8, 0.5],
+    decoupler: true,
+    desc: '胴体側面にブースターを並べて取り付ける分離装置。−X面を胴体へ、+X面にブースター。ステージで分離。'
+  },
+  adapterXL: {
+    stackDiameters: [2.5, 3.75],
+    shroudSupport: true,
+    name: '異径アダプター 2.5–3.75',
+    code: 'AD-375',
+    cat: '構造',
+    mass: 270,
+    size: [3.75, 1.25, 3.75],
+    desc: '上面2.5 m／下面3.75 m。燃料は通過。回転して逆向きにも接続可能。'
+  },
+  adapterXXL: {
+    stackDiameters: [3.75, 6],
+    shroudSupport: true,
+    name: '異径アダプター 3.75–6',
+    code: 'AD-600',
+    cat: '構造',
+    mass: 700,
+    size: [6, 2, 6],
+    desc: '上面3.75 m／下面6 m。燃料は通過。回転して逆向きにも接続可能。'
+  },
+  decouplerXL: {
+    stackDiameters: [3.75, 3.75],
+    shroudSupport: true,
+    name: '分離リング 3.75 m',
+    code: 'DC-375',
+    cat: '構造',
+    mass: 315,
+    size: [3.75, 0.4, 3.75],
+    decoupler: true,
+    desc: '直径3.75 m。ステージで接続枝を分離。燃料通過は設定で切替。'
+  },
+  decouplerXXL: {
+    stackDiameters: [6, 6],
+    shroudSupport: true,
+    name: '分離リング 6 m',
+    code: 'DC-600',
+    cat: '構造',
+    mass: 800,
+    size: [6, 0.5, 6],
+    decoupler: true,
+    desc: '直径6 m。ステージで接続枝を分離。燃料通過は設定で切替。'
   },
   engineSeaSmall: {
     stackDiameters: [0.625, null],
@@ -322,6 +380,36 @@ const BASE_PARTS = {
     maxTemperature: 1800,
     desc: '直径2 mの曲面耐熱材。茶色の面（ローカル−Y）を進行方向へ。消耗材40 kgで加熱を吸収。'
   },
+  heatShieldSmall: {
+    name: '熱シールド 1.25 m',
+    code: 'HS-12.5',
+    cat: '構造',
+    mass: 27,
+    size: [1.25, 0.2, 1.25],
+    heatShield: true,
+    bodyDragShape: 'disc-y',
+    shieldRadius: 0.625,
+    shieldNormal: [0, -1, 0],
+    ablator: 16,
+    noseRadius: 0.625,
+    maxTemperature: 1800,
+    desc: '直径1.25 mの曲面耐熱材。茶色の面（ローカル−Y）を進行方向へ。消耗材16 kg。'
+  },
+  heatShieldLarge: {
+    name: '熱シールド 2.5 m',
+    code: 'HS-25',
+    cat: '構造',
+    mass: 110,
+    size: [2.5, 0.34, 2.5],
+    heatShield: true,
+    bodyDragShape: 'disc-y',
+    shieldRadius: 1.25,
+    shieldNormal: [0, -1, 0],
+    ablator: 62,
+    noseRadius: 1.25,
+    maxTemperature: 1800,
+    desc: '直径2.5 mの曲面耐熱材。茶色の面（ローカル−Y）を進行方向へ。消耗材62 kg。'
+  },
   dockingPort: {
     name: 'ドッキングポート',
     code: 'DP-12',
@@ -331,6 +419,16 @@ const BASE_PARTS = {
     docking: true,
     dockFace: 0.121,
     desc: '正面はローカル+Y。ポート面を向き合わせて低速で結合。'
+  },
+  dockingPortSmall: {
+    name: 'ドッキングポート 0.625 m',
+    code: 'DP-6',
+    cat: '構造',
+    mass: 14,
+    size: [0.625, 0.121, 0.625],
+    docking: true,
+    dockFace: 0.0605,
+    desc: '直径0.625 mの小型ポート。正面はローカル+Y。ポート面を向き合わせて低速で結合。'
   },
   rcs: {
     name: 'RCSブロック',
@@ -443,6 +541,77 @@ const BASE_PARTS = {
     size: [1.25, 1, 1.25],
     desc: '機首を覆う軽量の整流コーン。'
   },
+  noseSmall: {
+    streamlinedNose: true,
+    name: 'ノーズコーン 0.625 m',
+    code: 'NC-0.5',
+    cat: '構造',
+    mass: 16,
+    size: [0.625, 0.5, 0.625],
+    desc: '直径0.625 mの整流コーン。'
+  },
+  noseLarge: {
+    streamlinedNose: true,
+    name: 'ノーズコーン 2.5 m',
+    code: 'NC-2',
+    cat: '構造',
+    mass: 260,
+    size: [2.5, 2, 2.5],
+    desc: '直径2.5 mの整流コーン。'
+  },
+  tailCone: {
+    streamlinedNose: true,
+    name: 'テールコーン 1.25 m',
+    code: 'TL-1.5',
+    cat: '構造',
+    mass: 90,
+    size: [1.25, 1.5, 1.25],
+    desc: '胴体後端を絞る長さ1.5 mの整流コーン。'
+  },
+  boom1: {
+    name: '支柱 1 m',
+    code: 'BM-1',
+    cat: '構造',
+    mass: 6,
+    size: [0.12, 1, 0.12],
+    desc: '細い管の支柱。両端で接続。'
+  },
+  boom2: {
+    name: '支柱 2 m',
+    code: 'BM-2',
+    cat: '構造',
+    mass: 11,
+    size: [0.12, 2, 0.12],
+    desc: '細い管の支柱。両端で接続。'
+  },
+  boom4: {
+    name: '支柱 4 m',
+    code: 'BM-4',
+    cat: '構造',
+    mass: 21,
+    size: [0.12, 4, 0.12],
+    desc: '細い管の支柱。両端で接続。'
+  },
+  girder: {
+    stackRectangles: [
+      [1, 1],
+      [1, 1]
+    ],
+    name: '長尺ガーダー 4 m',
+    code: 'TR-4',
+    cat: '構造',
+    mass: 230,
+    size: [1, 4, 1],
+    desc: '構造フレーム4区画ぶんの格子桁。'
+  },
+  deckPanel: {
+    name: 'デッキパネル 2 m',
+    code: 'DK-2',
+    cat: '構造',
+    mass: 60,
+    size: [2, 0.1, 2],
+    desc: '2 m角の補強板。床や側板に。'
+  },
   decoupler: {
     stackDiameters: [1.25, 1.25],
     shroudSupport: true,
@@ -485,6 +654,63 @@ const BASE_PARTS = {
     chord: 1.1,
     desc: '対気速度と迎角に応じて揚力が発生する固定翼。'
   },
+  wingStraight: {
+    attachmentNodes: [
+      [-1.5, 0, 0, -1, 0, 0],
+      [1.5, 0, 0, 1, 0, 0]
+    ],
+    surfaceMount: [-1.5, 0, 0, -1, 0, 0],
+    placementNode: 0,
+    mirrorRotation: [0, Math.PI, 0],
+    name: '直線翼 3 m',
+    code: 'SW-3',
+    cat: '空力',
+    mass: 94,
+    size: [3, 1.2, 0.16],
+    wing: 3.6,
+    ac: [0, 0.3, 0],
+    massCenter: [0, 0, 0],
+    chord: 1.2,
+    desc: '翼弦一定の軽飛行機用主翼。後縁は直線で動翼を取り付けやすい。'
+  },
+  wingMid: {
+    attachmentNodes: [
+      [-1.75, 0, 0, -1, 0, 0],
+      [1.75, 0, 0, 1, 0, 0]
+    ],
+    surfaceMount: [-1.75, 0, 0, -1, 0, 0],
+    placementNode: 0,
+    mirrorRotation: [0, Math.PI, 0],
+    name: '中型主翼 3.5 m',
+    code: 'SW-3.5',
+    cat: '空力',
+    mass: 164,
+    size: [3.5, 2.4, 0.2],
+    wing: 6.3,
+    ac: [-0.19, 0.2, 0],
+    massCenter: [-0.19, -0.27, 0],
+    chord: 1.8,
+    desc: '前縁に後退角のある中型の主翼。後縁は直線。'
+  },
+  wingDelta: {
+    attachmentNodes: [
+      [-1.25, 0, 0, -1, 0, 0],
+      [1.25, 0, 0, 1, 0, 0]
+    ],
+    surfaceMount: [-1.25, 0, 0, -1, 0, 0],
+    placementNode: 0,
+    mirrorRotation: [0, Math.PI, 0],
+    name: 'デルタ翼 2.5 m',
+    code: 'SW-2.5',
+    cat: '空力',
+    mass: 143,
+    size: [2.5, 4, 0.2],
+    wing: 5.5,
+    ac: [-0.34, 0.02, 0],
+    massCenter: [-0.34, -0.66, 0],
+    chord: 2.2,
+    desc: '翼根の長い三角翼。直線の後縁にエレボンを取り付けます。'
+  },
   fin: {
     attachmentNodes: [
       [-1, 0, 0, -1, 0, 0],
@@ -498,7 +724,7 @@ const BASE_PARTS = {
     cat: '空力',
     mass: 55,
     size: [2, 1.6, 0.12],
-    model: 'wing',
+    model: 'fin',
     wing: 2.1,
     ac: [-0.2, 0.13, 0],
     massCenter: [-0.2, -0.2, 0],
@@ -627,6 +853,62 @@ const BASE_PARTS = {
     solarPower: 0.8,
     desc: '最大0.8 EC/s。表面の向きと天体の影で発電量が変化。'
   },
+  dishSmall: {
+    name: 'パラボラアンテナ 0.6 m',
+    code: 'DA-0.6',
+    cat: '装備',
+    mass: 8,
+    size: [0.6, 0.35, 0.6],
+    desc: '小型の皿型アンテナ。外観用。'
+  },
+  dishLarge: {
+    name: 'パラボラアンテナ 1.6 m',
+    code: 'DA-1.6',
+    cat: '装備',
+    mass: 40,
+    size: [1.6, 0.8, 1.6],
+    desc: '大型の皿型アンテナ。外観用。'
+  },
+  whipAntenna: {
+    name: 'ホイップアンテナ',
+    code: 'WA-1',
+    cat: '装備',
+    mass: 2,
+    size: [0.1, 1, 0.1],
+    desc: '細い棒状アンテナ。外観用。'
+  },
+  floodlight: {
+    name: '投光器',
+    code: 'WL-1',
+    cat: '装備',
+    mass: 4,
+    size: [0.3, 0.3, 0.3],
+    desc: '首を振った作業灯。外観用で、点灯しません。'
+  },
+  ladder: {
+    name: 'はしご 2 m',
+    code: 'LD-2',
+    cat: '装備',
+    mass: 9,
+    size: [0.4, 2, 0.12],
+    desc: '機体側面に沿わせるはしご。外観用。'
+  },
+  cameraMast: {
+    name: 'カメラマスト',
+    code: 'CM-1',
+    cat: '装備',
+    mass: 12,
+    size: [0.3, 1, 0.3],
+    desc: '二眼カメラを載せた支柱。外観用。'
+  },
+  radiator: {
+    name: 'ラジエーターパネル',
+    code: 'RP-2',
+    cat: '装備',
+    mass: 18,
+    size: [2, 1, 0.06],
+    desc: '放熱フィンのパネル。外観用で、冷却効果はありません。'
+  },
   pontoon: {
     name: 'フロート',
     code: 'FL-3',
@@ -673,7 +955,7 @@ export function part(
   parent: string | null = null,
   stage = 0
 ): Part {
-  return {id: crypto.randomUUID(), type, p, r, parent, stage};
+  return {id: randomId(), type, p, r, parent, stage};
 }
 /** The preset part matching test (presets are fixed tables, so a miss is a broken preset). */
 function presetPart(a: readonly Part[], test: (p: Part) => boolean): Part {

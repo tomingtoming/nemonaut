@@ -4,7 +4,16 @@ import * as T from 'three';
 import {PARTS} from '../dist/catalog.js';
 import {nodePlacementRotation, symmetryPlacementPoses} from '../dist/placement-poses.js';
 import {catalogContractErrors} from '../tools/catalog-contract.mjs';
-const legacyWings = new Set(['wing', 'fin', 'wingLarge', 'transportWing', 'transportWingRoot']);
+const legacyWings = new Set([
+  'wing',
+  'fin',
+  'wingLarge',
+  'transportWing',
+  'transportWingRoot',
+  'wingStraight',
+  'wingMid',
+  'wingDelta'
+]);
 test('declared placement and mirror rotations preserve all legacy catalog poses', () => {
   const parent = new T.Quaternion().setFromEuler(new T.Euler(0.4, -0.8, 1.3));
   for (const type of Object.keys(PARTS)) {

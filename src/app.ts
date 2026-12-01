@@ -9,6 +9,7 @@ import './overlay-panels.js'; // import-time DOM setup (panel dock); keeps its o
 import {mountThrustOverlay} from './thrust-overlay.js';
 import {PARTS, preset} from './catalog.js';
 import {loadPhysics} from './physics.js';
+import {bootDone, bootError, bootStage} from './boot-screen.js';
 import {installTranslation, currentLanguage, setLanguage} from './i18n.js';
 import {closest} from './dom.js';
 import {state} from './app-state.js';
@@ -24,7 +25,7 @@ import {
   frame
 } from './scene.js';
 import {buildWorkshopBay, updateWorkshop} from './workshop-bay.js';
-import {loadAssets} from './asset-loader.js';
+import {loadAssets, renderThumbnails} from './asset-loader.js';
 import {rebuildCraft} from './part-visuals.js';
 import {updateExploration} from './exploration-ui.js';
 import {openTracking} from './tracking-recovery.js';
@@ -111,9 +112,11 @@ for (const id of ['language', 'centerLanguage']) {
 }
 // Physics runs on the Rust Wasm engine only. If it cannot load, stop with a visible error
 // instead of falling back to the retired JS solver.
+bootStage('physics');
 try {
   await loadPhysics();
   document.documentElement.dataset.physics = 'rust';
+  bootStage('setup');
 } catch (error) {
   const notice = document.createElement('div');
   notice.setAttribute('role', 'alert');
@@ -121,6 +124,7 @@ try {
     'position:fixed;inset:auto 8px 8px 8px;z-index:1000;padding:8px 12px;border-radius:4px;font:14px system-ui;background:#5a1e1e;color:#fff';
   notice.textContent = '物理エンジン（Rust Wasm）を読み込めません: ' + errorMessage(error);
   document.body.append(notice);
+  bootError('物理エンジンを読み込めませんでした');
   throw error;
 }
 addEventListener('error', e => {
@@ -205,28 +209,51 @@ state.last = performance.now();
 mountFlightAudio();
 startFrameLoop(failureVisuals, failureLog);
 wireCatalog();
-async function boot() {
+/**
+ * Background work once the first screen is up: the catalogue's thumbnails, a few per idle slice, into
+ * the cards that show placeholders until then; after them the flight world (terrain caps, launch sites,
+ * vegetation), so that the first launch does not build it.
+ */
+async function afterBoot() {
   try {
-    $('#catalogCount', 'span').textContent = String(Object.keys(PARTS).length);
-    await loadAssets();
-    catalog();
-    restoreWorkspace();
-    rebuild();
-    frame();
-    $('#loading', 'div').hidden = true;
-    metrics.begin(state.parkedWorld ? 'resume' : 'fresh');
-    await initializeCenter();
-    // The flight world (terrain caps, launch sites, vegetation) takes a tenth of a second to build: done
-    // while the player looks at the centre, not inside the first launch.
+    await renderThumbnails((type, url) => {
+      const image = document.querySelector(`#parts .partcard[data-type="${CSS.escape(type)}"] img`);
+      if (image instanceof HTMLImageElement) image.src = url;
+    });
     const prepare = () => {
       if (!state.flight) buildTestWorld(state.universalTime);
     };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(prepare, {timeout: 4000});
     else setTimeout(prepare, 1500);
   } catch (e) {
+    console.warn(e);
+  }
+}
+async function boot() {
+  try {
+    $('#catalogCount', 'span').textContent = String(Object.keys(PARTS).length);
+    bootStage('parts');
+    await loadAssets((done, total) => bootStage('parts', done / total, `${done} / ${total}`));
+    bootStage('workshop');
+    catalog();
+    restoreWorkspace();
+    rebuild();
+    frame();
+    $('#loading', 'div').hidden = true;
+    metrics.begin(state.parkedWorld ? 'resume' : 'fresh');
+    bootStage('center');
+    await initializeCenter();
+    // The first frame of the first screen compiles its shaders: it is drawn under the loading screen, and
+    // the screen goes when a second frame has followed it.
+    bootStage('shaders');
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    bootDone();
+    void afterBoot();
+  } catch (e) {
     console.error(e);
     $('#loading', 'div').innerHTML =
       '<strong>部品を読み込めませんでした</strong><span>ページを再読み込みしてください。</span>';
+    bootError('部品を読み込めませんでした');
   }
 }
 boot();

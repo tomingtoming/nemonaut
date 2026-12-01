@@ -33,6 +33,7 @@ import {$, errorMessage, notify} from './ui-common.js';
 import {vesselCenter} from './current-flight.js';
 import {sceneCore, editorMarkers, selectionOverlays, objects, flightFocus} from './scene.js';
 import {applySetting, applyActionGroup, select} from './workshop-select.js';
+import {applyPaint} from './workshop-paint.js';
 import {cancelPlacement} from './workshop-place.js';
 import {mountOrbitTrajectory} from './orbit-map-ui.js';
 import {keys, physicsClock} from './flight-shared.js';
@@ -105,7 +106,11 @@ export function mountPartWindowPanels(): PartWindowPanels {
       partHover.visible = !!object;
       if (object) partHover.setFromObject(object);
     },
-    (id, operation, group, linked) => applyActionGroup(id, operation, group, linked)
+    (id, operation, group, linked) => applyActionGroup(id, operation, group, linked),
+    {
+      current: id => state.parts.find(p => p.id === id)?.paint,
+      apply: (id, scheme, linked) => applyPaint(id, scheme, linked ? 'symmetry' : 'part')
+    }
   );
   windows = {partWindows, designPartWindows};
   return windows;

@@ -35,6 +35,21 @@ test('static files are delivered byte for byte, each .ts as the build transform 
       );
       continue;
     }
+    if (rel === 'index.html') {
+      // The one file the build writes into: the list of page modules for the loading screen.
+      const built = readFileSync(path.join(dist, rel), 'utf8'),
+        list = /<script id="bootModules" type="application\/json">(\[[^<]*\])<\/script>/.exec(built)?.[1],
+        modules = JSON.parse(list ?? '[]');
+      assert.ok(modules.length > 200, 'index.html must list the page modules');
+      assert.equal(
+        built.replace(list, '[]').replace(`data-modules="${modules.length}"`, 'data-modules="290"'),
+        readFileSync(file, 'utf8'),
+        'index.html differs in dist beyond the module list: run npm run build'
+      );
+      for (const module of modules)
+        assert.ok(existsSync(path.join(dist, module)), module + ' must be a built module');
+      continue;
+    }
     assert.ok(
       readFileSync(path.join(dist, rel)).equals(readFileSync(file)),
       rel + ' differs in dist: run npm run build'

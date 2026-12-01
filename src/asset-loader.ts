@@ -15,10 +15,11 @@ export const assetBounds = new Map<string, T.Box3>();
 const thumbnails = new Map<string, string>();
 /** Part type → data URL of its catalogue thumbnail. */
 export function assetThumbnail(type: string): string {
-  const url = thumbnails.get(type);
-  if (!url) throw Error('部品の画像が見つかりません: ' + type);
-  return url;
+  return thumbnails.get(type) ?? THUMBNAIL_PLACEHOLDER;
 }
+/** A transparent pixel: what a catalogue card shows until its thumbnail has been rendered. */
+export const THUMBNAIL_PLACEHOLDER =
+  'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 export function assetModel(type: string): T.Object3D {
   const model = assets.get(type);
   if (!model) throw Error('部品モデルが見つかりません: ' + type);
@@ -41,18 +42,63 @@ function thumbnailBackdrop(): T.CanvasTexture {
   texture.colorSpace = T.SRGBColorSpace;
   return texture;
 }
-/** Loads every part and scenery model and renders the catalogue thumbnails. */
-export async function loadAssets() {
+/**
+ * Loads every part and scenery model. `onProgress` is called with the number of models loaded so far and
+ * the total. The catalogue thumbnails are rendered later, by renderThumbnails().
+ */
+export async function loadAssets(onProgress: (done: number, total: number) => void = () => {}) {
   const loader = new GLTFLoader(),
-    clearcoat = mainRenderQuality().tier === 'high';
+    clearcoat = mainRenderQuality().tier === 'high',
+    types = Object.keys(PARTS),
+    total = types.length + 6;
+  let done = 0;
+  const count = () => onProgress(++done, total);
   await Promise.all(
-    Object.keys(PARTS).map(async type => {
+    types.map(async type => {
       const gltf = await loader.loadAsync(`./assets/parts/${PARTS[type].model || type}.glb`);
       tunePartModel(gltf.scene, clearcoat, !!PARTS[type].screwBlades);
       assets.set(type, gltf.scene);
       assetBounds.set(type, new T.Box3().setFromObject(gltf.scene));
+      count();
     })
   );
+  const shroud = await loader.loadAsync('./assets/parts/engine-shroud.glb');
+  tunePartModel(shroud.scene, clearcoat);
+  assets.set('engine-shroud', shroud.scene);
+  count();
+  const strut = await loader.loadAsync('./assets/parts/gear-strut.glb');
+  tunePartModel(strut.scene, clearcoat);
+  assets.set('gear-strut', strut.scene);
+  count();
+  const canopy = await loader.loadAsync('./assets/parts/parachute-open.glb');
+  // Its materials are double sided in the model (the canopy is seen from below).
+  tunePartModel(canopy.scene, clearcoat);
+  assets.set('parachute-open', canopy.scene);
+  count();
+  await Promise.all(
+    ['north', 'east'].map(async id => {
+      const marker = await loader.loadAsync('./assets/scenery/survey-' + id + '.glb');
+      assets.set('survey-' + id, marker.scene);
+      count();
+    })
+  );
+  const pad = await loader.loadAsync('./assets/scenery/launchpad.glb');
+  assets.set('launchpad', pad.scene);
+  count();
+}
+/** Yields to input and painting between slices of background work. */
+const idle = () =>
+  new Promise<void>(resolve => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), {timeout: 300});
+    else setTimeout(resolve, 30);
+  });
+/**
+ * Renders the catalogue thumbnails a few at a time while the page is idle (they are only seen in the
+ * workshop, and rendering all 66 in one go blocked start-up for over a second). `onThumbnail` is called
+ * for each one so that a catalogue already on screen can swap its placeholder.
+ */
+export async function renderThumbnails(onThumbnail: (type: string, url: string) => void = () => {}) {
+  await idle();
   // Rendered at twice the card's size, so the images stay crisp on dense screens.
   const thumbRenderer = new T.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
   thumbRenderer.setSize(360, 240);
@@ -110,7 +156,10 @@ export async function loadAssets() {
     const cat = PARTS[type].cat;
     widest.set(cat, Math.max(widest.get(cat) ?? 0, fit(b, b.getCenter(new T.Vector3()))));
   }
-  for (const [type, model] of assets) {
+  let rendered = 0;
+  for (const type of Object.keys(PARTS)) {
+    const model = assets.get(type);
+    if (!model) continue;
     const clone = model.clone(true);
     ts.add(clone);
     const b = new T.Box3().setFromObject(clone),
@@ -121,8 +170,11 @@ export async function loadAssets() {
     tc.position.copy(center).addScaledVector(toEye, distance);
     tc.lookAt(center);
     thumbRenderer.render(ts, tc);
-    thumbnails.set(type, thumbRenderer.domElement.toDataURL());
+    const url = thumbRenderer.domElement.toDataURL();
+    thumbnails.set(type, url);
+    onThumbnail(type, url);
     ts.remove(clone);
+    if (++rendered % 3 === 0) await idle();
   }
   backdrop.dispose();
   environment.dispose();
@@ -130,19 +182,4 @@ export async function loadAssets() {
   // Touch: give the thumbnail context back to the browser (phones allow only a few at a time); the
   // thumbnails are data URLs by now and this renderer is never used again.
   if (mainRenderQuality().releaseUnusedContexts) thumbRenderer.forceContextLoss();
-  const shroud = await loader.loadAsync('./assets/parts/engine-shroud.glb');
-  tunePartModel(shroud.scene, clearcoat);
-  assets.set('engine-shroud', shroud.scene);
-  const canopy = await loader.loadAsync('./assets/parts/parachute-open.glb');
-  // Its materials are double sided in the model (the canopy is seen from below).
-  tunePartModel(canopy.scene, clearcoat);
-  assets.set('parachute-open', canopy.scene);
-  await Promise.all(
-    ['north', 'east'].map(async id => {
-      const marker = await loader.loadAsync('./assets/scenery/survey-' + id + '.glb');
-      assets.set('survey-' + id, marker.scene);
-    })
-  );
-  const pad = await loader.loadAsync('./assets/scenery/launchpad.glb');
-  assets.set('launchpad', pad.scene);
 }

@@ -1,3 +1,5 @@
+import {paintPalette} from './workshop-paint.js';
+import {DEFAULT_PAINT} from './paint.js';
 import {referenceSelect} from './reference-select.js';
 import {PARTS} from './catalog.js';
 import {partSettings, type SettablePart} from './part-settings.js';
@@ -24,6 +26,11 @@ export type DesignGroupChange = (
   group: number | null,
   linked: boolean
 ) => void;
+/** Painting from the window: the scheme a part is in, and painting it (with its symmetry group when linked). */
+export type DesignPaint = {
+  current(id: string): string | undefined;
+  apply(id: string, scheme: string, linked: boolean): void;
+};
 export interface DesignPartWindows {
   open(id: string, x: number, y: number): void;
   update(): void;
@@ -33,7 +40,8 @@ export function mountDesignPartWindows(
   getParts: () => SettablePart[] | null | undefined,
   change: DesignPartChange,
   highlight: (id: string | null) => void = () => {},
-  assign: DesignGroupChange = () => {}
+  assign: DesignGroupChange = () => {},
+  paint: DesignPaint | null = null
 ): DesignPartWindows {
   const host = document.createElement('div');
   host.id = 'designPartWindows';
@@ -154,11 +162,19 @@ export function mountDesignPartWindows(
         update();
       };
     }
+    if (paint) {
+      const palette = paintPalette(scheme => {
+        paint.apply(id, scheme, w.link.checked);
+        palette.setCurrent(paint.current(id) ?? null);
+      });
+      palette.setCurrent(paint.current(id) ?? DEFAULT_PAINT);
+      w.content.append(palette.element);
+    }
     w.groups = mountGroupRows(w.content, p.type, (operation, group) => {
       assign(id, operation, group, w.link.checked);
       update();
     });
-    if (!w.rows.size && !w.reference && !w.groups.size) {
+    if (!w.rows.size && !w.reference && !w.groups.size && !paint) {
       const text = document.createElement('output');
       text.textContent = '設定なし';
       w.content.append(text);

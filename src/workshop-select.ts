@@ -25,6 +25,7 @@ import {updateWorkshop} from './workshop-bay.js';
 import {checkpoint} from './workshop-undo.js';
 import {workshopOverlays, clearInterferenceHighlight, renderAssemblyTree} from './workshop-panels.js';
 import {cancelPlacement, beginPlacement} from './workshop-place.js';
+import {wirePaint} from './workshop-paint.js';
 export function select(id: string | null) {
   const {gizmo} = editorMarkers();
   const {highlight} = selectionOverlays();
@@ -211,6 +212,7 @@ export function deleteSelected() {
   notify(`${ids.size} 部品を取り外しました`);
 }
 export function wireSelection() {
+  wirePaint();
   const {controls} = sceneCore();
   const {gizmo} = editorMarkers();
   const {highlight} = selectionOverlays();

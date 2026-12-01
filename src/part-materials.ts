@@ -15,6 +15,7 @@
 //    not slide the pattern over it.
 import * as T from 'three';
 import {surfaceNoise} from './surface-noise.js';
+import {DEFAULT_PAINT, paintScheme, type PaintRole} from './paint.js';
 /** Detail pattern of a surface (the z of `detail`). */
 const PATTERN = {none: 0, solar: 1, fabric: 2, foil: 3, tile: 4};
 const VERTEX_PARS = /* glsl */ `
@@ -145,6 +146,8 @@ const FRAGMENT_DETAIL = /* glsl */ `
 /** MeshPhysicalMaterial with the procedural part detail; `detail` is (seams, brushing, pattern, grime). */
 export class PartMaterial extends T.MeshPhysicalMaterial {
   readonly detail = new T.Vector4();
+  /** What a paint scheme may recolour this surface as (paint.ts); null is never painted. */
+  role: PaintRole | null = null;
   onBeforeCompile(shader: T.WebGLProgramParametersWithUniforms) {
     shader.uniforms.partNoise = {value: surfaceNoise()};
     shader.uniforms.partDetail = {value: this.detail};
@@ -163,7 +166,10 @@ export class PartMaterial extends T.MeshPhysicalMaterial {
   }
   copy(source: T.MeshPhysicalMaterial) {
     super.copy(source);
-    if (source instanceof PartMaterial) this.detail.copy(source.detail);
+    if (source instanceof PartMaterial) {
+      this.detail.copy(source.detail);
+      this.role = source.role;
+    }
     return this;
   }
 }
@@ -178,6 +184,8 @@ type Look = {
   clearcoat?: number;
   clearcoatRoughness?: number;
   envMapIntensity?: number;
+  /** The surface's role for paint schemes; a new material name inherits it from the recipe it matches. */
+  role?: PaintRole;
   detail: [seams: number, brushing: number, pattern: number, grime: number];
 };
 // First match wins. Albedo stays physically plausible (white paint at most 0.8) so the same materials hold
@@ -207,7 +215,7 @@ const LOOKS: [RegExp, Look][] = [
       detail: [0, 0, PATTERN.solar, 0.1]
     }
   ],
-  [/foil/, {metalness: 1, roughness: 0.3, detail: [0, 0, PATTERN.foil, 0.25]}],
+  [/foil/, {metalness: 1, roughness: 0.3, role: 'foil', detail: [0, 0, PATTERN.foil, 0.25]}],
   // Charred ablator: the model's brown is the virgin resin; a flown shield is near black.
   [/Phenolic|Charcoal/, {tint: 0.3, metalness: 0, roughness: 0.95, detail: [0, 0, PATTERN.tile, 0.6]}],
   [/rubber|tread|seal|gasket|joints/, {metalness: 0, roughness: 0.86, detail: [0, 0, 0, 0.8]}],
@@ -219,18 +227,29 @@ const LOOKS: [RegExp, Look][] = [
       roughness: 0.4,
       clearcoat: 0.6,
       clearcoatRoughness: 0.24,
+      role: 'body',
       detail: [1, 0, 0, 0.85]
     }
   ],
   [
     /vermilion|amber|ochre|marking|marks|insulator/,
-    {metalness: 0, roughness: 0.38, clearcoat: 0.6, clearcoatRoughness: 0.16, detail: [0.5, 0, 0, 0.7]}
+    {
+      metalness: 0,
+      roughness: 0.38,
+      clearcoat: 0.6,
+      clearcoatRoughness: 0.16,
+      role: 'accent',
+      detail: [0.5, 0, 0, 0.7]
+    }
   ],
   [
     /titanium|Brushed|aluminium|ring|piston|rims/,
     {tint: 1.5, metalness: 1, roughness: null, detail: [0, 1, 0, 0.45]}
   ],
-  [/Graphite|graphite|liner/, {tint: 1.25, metalness: 0.35, roughness: 0.46, detail: [0.7, 0, 0, 0.6]}]
+  [
+    /Graphite|graphite|liner/,
+    {tint: 1.25, metalness: 0.35, roughness: 0.46, role: 'trim', detail: [0.7, 0, 0, 0.6]}
+  ]
 ];
 const SCREW_BRONZE: Look = {color: [0.4, 0.26, 0.11], metalness: 1, roughness: 0.4, detail: [0, 0.7, 0, 0.5]};
 const FALLBACK: Look = {metalness: 0.2, roughness: null, detail: [0, 0, 0, 0.5]};
@@ -263,6 +282,7 @@ function partMaterial(source: T.Material, clearcoat: boolean, screw: boolean): T
   } else if (look.clearcoat) material.roughness = Math.max(0.05, material.roughness - 0.1);
   material.envMapIntensity = look.envMapIntensity ?? 1;
   material.detail.fromArray(look.detail);
+  material.role = look.role ?? null;
   shared.set(key, material);
   return material;
 }
@@ -329,5 +349,43 @@ export function tunePartModel(model: T.Object3D, clearcoat: boolean, screw = fal
     target.setAttribute('partNrm', new T.BufferAttribute(partNrm, 3));
     target.setAttribute('partGrid', new T.BufferAttribute(partGrid, 3));
     target.setAttribute('partCell', new T.BufferAttribute(partCell, 3));
+  });
+}
+const painted = new Map<PartMaterial, Map<string, PartMaterial>>();
+/** The variant of a shared part material in a paint scheme: one instance per (material, scheme), made on first use. */
+function paintedMaterial(base: PartMaterial, schemeId: string): PartMaterial {
+  const coat = base.role && paintScheme(schemeId).coats[base.role];
+  if (!coat) return base;
+  const variants = painted.get(base) ?? new Map<string, PartMaterial>();
+  painted.set(base, variants);
+  const known = variants.get(schemeId);
+  if (known) return known;
+  // Same program as the base: only uniforms change (a matt coat drops to the program without clear coat,
+  // which the unpainted metals already use).
+  const material = base.clone();
+  material.color.setRGB(...coat.color);
+  if (coat.roughness !== undefined) material.roughness = coat.roughness;
+  if (coat.metal) {
+    material.metalness = 1;
+    material.detail.y = Math.max(material.detail.y, 0.5);
+  } else if (base.role !== 'foil') material.metalness = Math.min(base.metalness, 0.35);
+  if (coat.metal || coat.matt) material.clearcoat = 0;
+  if (base.role !== 'foil') material.detail.z = coat.foil ? PATTERN.foil : PATTERN.none;
+  variants.set(schemeId, material);
+  return material;
+}
+/**
+ * Paints a clone of a part model in a scheme: its meshes take the scheme's variants of the shared
+ * materials. The default scheme changes nothing. Call on a fresh clone (the model's own materials).
+ */
+export function paintModel(model: T.Object3D, schemeId: string | undefined) {
+  const id = paintScheme(schemeId).id;
+  if (id === DEFAULT_PAINT) return;
+  const paint = (material: T.Material) =>
+    material instanceof PartMaterial ? paintedMaterial(material, id) : material;
+  model.traverse(node => {
+    if (!(node instanceof T.Mesh)) return;
+    const material: T.Material | T.Material[] = node.material;
+    node.material = Array.isArray(material) ? material.map(paint) : paint(material);
   });
 }

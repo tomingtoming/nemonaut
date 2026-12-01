@@ -1,3 +1,4 @@
+import {randomId} from './random-id.js';
 import {
   flightChallengeTypes,
   validateFlightChallenge,
@@ -344,7 +345,7 @@ export function appendHistory(
   {orbit, launchEventIds, bodyId, delivery, survey, challenge}: HistoryAppendOptions = {}
 ): WorldHistoryEvent[] {
   const event: WorldHistoryEvent = {
-    id: crypto.randomUUID(),
+    id: randomId(),
     type,
     vesselId: vessel.vesselId,
     name: vessel.vesselName || '名称未設定の機体',

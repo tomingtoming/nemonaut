@@ -1,3 +1,4 @@
+import {randomId} from './random-id.js';
 import {withinLegacyPositionLimit} from './part-save-frame.js';
 import {instrumentForward, instrumentRotation, usesAxialControls} from './command-frame.js';
 import {isParked} from './ground-rest.js';
@@ -96,6 +97,7 @@ import {
 } from './resources.js';
 import {centerOfMass} from './center-of-mass.js';
 import {validateActionGroups} from './action-groups.js';
+import {isPaintId} from './paint.js';
 await RAPIER.init();
 /** Where a docked part came from: its vessel name and mission epoch (kept through dock/undock). */
 export interface MissionOrigin {
@@ -284,6 +286,7 @@ export function validateCraft<A extends FlightPart[] = FlightPart[]>(
         p.controlLimit > 1)
     )
       throw Error('舵角上限が不正です。');
+    if (p.paint !== undefined && !isPaintId(p.paint)) throw Error('塗装の指定が不正です。');
     validateActionGroups(p);
     if (p.missionOrigin !== undefined) {
       const m = p.missionOrigin;
@@ -490,7 +493,7 @@ export class Flight {
   declare cruiseSettings: import('./cruise-pilot.js').CruiseSettings | null;
   declare runwayEnd: import('./runway-selection.js').RunwayEnd;
   constructor(parts: FlightPart[], environment: string, universalTime = 0) {
-    this.vesselId = crypto.randomUUID();
+    this.vesselId = randomId();
     this.parts = structuredClone(parts);
     this.vesselName = '';
     this.separationCount = 0;

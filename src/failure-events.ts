@@ -1,3 +1,4 @@
+import {randomId} from './random-id.js';
 import {PARTS, type PartType} from './catalog.js';
 type Vector3 = import('three').Vector3;
 export type FailureCause = 'impact' | 'thermal' | 'structural';
@@ -46,7 +47,7 @@ export function recordFailure(
   const d = PARTS[part.type],
     fuel = Math.max(0, f.fuel.get(part.id) || 0);
   const event: FailureEvent = {
-    id: crypto.randomUUID(),
+    id: randomId(),
     partId: part.id,
     type: part.type,
     cause,

@@ -20,7 +20,11 @@ test('model numbers use the same catalog quantity throughout each variant family
     [['SW', 'RF', 'ST', 'EL', 'FP', 'AL', 'RD', 'WI', 'TW', 'TS', 'TE'], part => part.size[0]], // span, m
     [['NG', 'MG', 'RW'], part => part.size[1]], // wheel diameter, m
     [['FC', 'MC'], part => part.size[1]], // cabin length, m
-    [['BT'], part => part.ballast / 1000] // ballast capacity, tonnes
+    [['BT'], part => part.ballast / 1000], // ballast capacity, tonnes
+    [['HS'], part => part.size[0] * 10], // shield diameter, dm
+    [['DA'], part => part.size[0]], // dish diameter, m
+    [['DP'], part => Math.floor(part.size[0] * 10)], // port diameter, dm
+    [['NC', 'BM', 'TR'], part => part.size[1]] // length, m
   ];
   const quantities = new Map(
     families.flatMap(([prefixes, quantity]) => prefixes.map(prefix => [prefix, quantity]))

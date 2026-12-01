@@ -34,4 +34,6 @@ for a in angles(3, math.pi / 2):
 for a in angles(12, math.pi / 12):
     p.box((0, .047, 0), (.012, .02, .05), metal, 0, at=polar(a, .55, 0) @ turn('X', math.radians(-33)))
 p.export()
+# The 0.625 m port is the same port at half scale: it fits the capsule's top flange.
+scaled_copy('dockingPortSmall', 'dockingPort', .5)
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'docking-port.blend'))

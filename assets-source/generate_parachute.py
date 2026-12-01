@@ -14,9 +14,10 @@ dark = material('Pack graphite', (.06, .08, .10), .4)
 
 p = Part('parachute', (.8, .4, .8))
 n = 32
-p.flange(-.2, .4, metal, .03, -1, n, .375, 12, dark)
-p.lathe([(-.155, .375), (.03, .375), (.03, .385, .004), (.075, .385, .004), (.075, .372)], dark, n, (False, False))
-p.lathe([(.075, .372), (.08, .392, .004), (.115, .392, .004), (.12, .372)], orange, n, (False, False))
+# The base is the 0.625 m stack flange (it sits on the capsule's top ring); a cone widens to the canister.
+p.flange(-.2, .3125, metal, .025, -1, n, .2985, 12, dark)
+p.lathe([(-.1625, .2985), (-.11, .375, .01), (.03, .375), (.03, .385, .004), (.075, .385, .004), (.075, .372)], dark, n, (False, False))
+p.lathe([(.075, .372), (.08, .4, .004), (.115, .4, .004), (.12, .372)], orange, n, (False, False))
 # Soft cover: a quilted dome held down by six straps that meet at the release fitting.
 dome = [(.12, .372), (.15, .345), (.175, .28), (.186, .19), (.19, .1)]
 p.lathe(dome, white, n, (False, False))

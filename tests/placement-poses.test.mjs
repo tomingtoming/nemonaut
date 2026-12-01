@@ -39,6 +39,17 @@ test('Mirror placement preserves handedness, and rejects invalid counts without 
   assert.throws(() => symmetryPlacementPoses(p, q, '7', 'vab', 'engine'));
 });
 
+// Parts that mount by their root rib (local -X) instead of their bottom.
+const WINGS = [
+  'wing',
+  'fin',
+  'wingLarge',
+  'transportWing',
+  'transportWingRoot',
+  'wingStraight',
+  'wingMid',
+  'wingDelta'
+];
 test('declared surface mounts preserve every existing part pose for oblique and axial hits', () => {
   const point = new T.Vector3(2, 3, 4);
   for (const [type, d] of Object.entries(PARTS))
@@ -53,16 +64,11 @@ test('declared surface mounts preserve every existing part pose for oblique and 
     ]) {
       const normal = new T.Vector3(...values).normalize();
       const oldQ = new T.Quaternion().setFromUnitVectors(
-        new T.Vector3(
-          ...(['wing', 'fin', 'wingLarge', 'transportWing', 'transportWingRoot'].includes(type)
-            ? [1, 0, 0]
-            : [0, 1, 0])
-        ),
+        new T.Vector3(...(WINGS.includes(type) ? [1, 0, 0] : [0, 1, 0])),
         normal
       );
       const oldPos = point.clone();
-      if (['wing', 'fin', 'wingLarge', 'transportWing', 'transportWingRoot'].includes(type))
-        oldPos.addScaledVector(normal, d.size[0] / 2);
+      if (WINGS.includes(type)) oldPos.addScaledVector(normal, d.size[0] / 2);
       else oldPos.addScaledVector(normal, d.size[1] / 2);
       const pose = surfacePlacementPose(type, point, normal);
       assert.ok(pose.pos.distanceTo(oldPos) < 1e-9, type);

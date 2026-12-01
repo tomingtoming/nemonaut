@@ -405,3 +405,32 @@ def control_surface(ident, span, chord, thick, movable):
         p.box((-.36 * span, -chord * .36, 0), (.16 * span, chord * .2, thick * .2), silver, .003)
         p.tube((.46 * span, -chord * .42, 0), (.46 * span, -chord * .5, 0), .004, dark, 4)
     return p
+
+
+# ---------------------------------------------------------------- nose and tail cones
+def build_nose(ident, diameter, height, tail=False):
+    """Von Karman nose cone on the stack flange of this diameter, metal tip; `tail`: a longer, straighter
+    tail cone ending in a small exhaust-free cap instead of a point."""
+    p = Part(ident, (diameter, height, diameter))
+    d, n, rs = detail(diameter), segments(diameter), skin_radius(diameter)
+    neck = stack_flanges(p, diameter, height, top=False)
+    y0, tip = -height / 2 + neck, height / 2
+    yb = y0 + .09 * d
+    steps = 12
+    ogive = []
+    for i in range(steps + 1):
+        t = (i / steps) ** .85
+        q = math.acos(1 - 2 * (1 - t))
+        r = rs * math.sqrt(max(0, (q - math.sin(2 * q) / 2) / math.pi))
+        if tail:
+            r = rs * (1 - t) ** .8 * .9 + rs * .1 * (1 - t)
+        ogive.append((yb + (tip - yb) * t, r))
+    split = steps - 2
+    p.lathe([(y0, rs), (y0 + .012 * d, rs)], white, n, (False, False))
+    p.lathe([(y0 + .012 * d, rs), (y0 + .017 * d, rs + .004 * d), (yb - .015 * d, rs + .004 * d), (yb - .01 * d, rs)], orange, n, (False, False))
+    p.lathe([(yb - .01 * d, rs)] + ogive[:split + 1], white, n, (False, False))
+    yt, rt = ogive[split]
+    p.lathe([(yt, rt), (yt, rt + .004 * d), (yt + .012 * d, rt + .003 * d)] + ogive[split + 1:-1] + [(tip, .03 * d, .012 * d), (tip, 0)],
+            silver, n, (False, False))
+    p.pad(Rev(ogive), math.pi / 2, yb + .1 * d, .14 * d, .1 * d, dark, lift=.006 * d, corner=.02 * d)
+    return p

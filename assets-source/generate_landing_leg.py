@@ -46,5 +46,13 @@ p.lathe([(-.8, .3), (-.785, .325, .006), (-.735, .325, .006), (-.72, .31)], dark
 for a in angles(8, math.pi / 8):
     p.prism([(0, 0), (.19, 0), (0, .05)], .012, metal, at=polar(a, .1, -.712) @ turn('Y', -math.pi / 2))
 p.bolts(.27, -.711, 8, orange, .012)
+# Mounting bracket on -Z (the side that faces the body): a saddle plate on two rails that straddle a
+# curved skin, carried by two arms from the housing, and a long stay down to the foot collar.
+p.box((0, .42, -.305), (.3, .56, .022), metal, .008)
+for x in (-.125, .125):
+    p.box((x, .42, -.318), (.03, .56, .014), dark, .004)
+    for y in (.6, .24):
+        p.tube((x * .6, y, -.09), (x * .8, y + .02, -.3), .02, ivory, 6)
+    p.tube((x * .5, -.5, -.07), (x * .8, .18, -.3), .016, metal, 6)
 p.export()
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'landing-leg.blend'))

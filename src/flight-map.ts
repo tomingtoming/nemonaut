@@ -126,12 +126,19 @@ export function mountFlightMap(
   const context = canvas.getContext('2d');
   if (!context) throw Error('2D描画を初期化できません');
   const ctx = context;
-  let bodyRenderer: MapBodies | undefined;
-  try {
-    bodyRenderer = new MapBodies();
-  } catch (error) {
-    console.warn('Map surface renderer unavailable', error);
-  }
+  // Made when a body is first drawn on the map: its WebGL context and surface materials (which need the
+  // noise volumes) do not belong in start-up. null: it could not be made.
+  let bodyRenderer: MapBodies | null | undefined;
+  const bodyImages = (): MapBodies | null => {
+    if (bodyRenderer === undefined)
+      try {
+        bodyRenderer = new MapBodies();
+      } catch (error) {
+        bodyRenderer = null;
+        console.warn('Map surface renderer unavailable', error);
+      }
+    return bodyRenderer;
+  };
   const flightNow = () => {
       const f = getFlight();
       if (!f) throw Error('飛行中の機体がありません');
@@ -768,8 +775,9 @@ export function mountFlightMap(
         r = b.radius * scale;
       focusHits.push({x, y, radius: Math.max(12, r), focus: b.id === 'moon' ? 'moon' : 'planet'});
       if (x + r < 0 || y + r < 0 || x - r > w || y - r > h) continue;
-      if (bodyRenderer && r >= 3) {
-        ctx.drawImage(bodyRenderer.image(b, yaw, pitch, time), x - r, y - r, r * 2, r * 2);
+      const surface = r >= 3 ? bodyImages() : null;
+      if (surface) {
+        ctx.drawImage(surface.image(b, yaw, pitch, time), x - r, y - r, r * 2, r * 2);
       } else {
         const g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.4, 0, x, y, Math.max(1, r));
         g.addColorStop(0, b.id === 'moon' ? '#c2c1b8' : '#628c83');

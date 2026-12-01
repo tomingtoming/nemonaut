@@ -1,3 +1,4 @@
+import {randomId} from './random-id.js';
 import {assertLaunchClear} from './launch-clearance.js';
 import {validUniversalTime, setUniversalTime} from './universal-time.js';
 import {normalizeSymmetry} from './symmetry.js';
@@ -9,7 +10,7 @@ import {FLIGHT_ENVIRONMENTS} from './flight-environments.js';
 export function freshLaunchParts(
   parts: FlightPart[],
   used: ReadonlySet<string> = new Set<string>(),
-  makeId: () => unknown = () => crypto.randomUUID()
+  makeId: () => unknown = () => randomId()
 ): FlightPart[] {
   const copy = validateCraft({version: 1, parts}),
     ids = new Map<string, string>();

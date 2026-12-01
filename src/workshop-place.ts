@@ -3,6 +3,7 @@
 // app.ts calls wirePlacement at the original place. Calls up into app.ts through app-hooks. The raycaster
 // and pointer vector are plain values; no import-time side effects.
 import * as T from 'three';
+import {paintClick} from './workshop-paint.js';
 import {attachmentSizeLabel} from './attachment-label.js';
 import {PARTS, nodes, nodePoint, nodeAxis, type PartType, type PartAttachment} from './catalog.js';
 import {occupiedNodes, nodeAvailable} from './attachment-nodes.js';
@@ -427,7 +428,8 @@ export function wirePlacement() {
       place();
     } else {
       pointer(e);
-      hooks.select(hitPart()?.id ?? null);
+      const hit = hitPart()?.id ?? null;
+      if (!paintClick(hit)) hooks.select(hit);
     }
   });
   canvas.addEventListener('contextmenu', e => e.preventDefault());

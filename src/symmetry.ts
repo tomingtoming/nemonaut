@@ -1,3 +1,4 @@
+import {randomId} from './random-id.js';
 import {validPartSetting, type SettablePart} from './part-settings.js';
 import * as T from 'three';
 
@@ -73,7 +74,7 @@ export function normalizeSymmetry<A extends SymmetryPart[]>(
       continue;
     }
     if (fresh) {
-      const id = crypto.randomUUID();
+      const id = randomId();
       for (const p of members) p.symmetryGroup = id;
     }
   }

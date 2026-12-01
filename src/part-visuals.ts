@@ -11,6 +11,7 @@ import {createPlume, isPlume, releasePlume, setPlumePower, type PlumeMesh} from 
 import {state} from './app-state.js';
 import {sceneCore, editorMarkers, objects, partObject} from './scene.js';
 import {assetModel} from './asset-loader.js';
+import {paintModel} from './part-materials.js';
 import {engineMaxThrust} from './resources.js';
 import {screwRotor, screwSpinStep, screwSpinTarget} from './screw-spin.js';
 import {
@@ -57,6 +58,7 @@ export function makePartVisual(p: FlightPart) {
   const o = new T.Group();
   o.userData.partId = p.id;
   const visual = cloneModel(p.type);
+  paintModel(visual, p.paint);
   if (PARTS[p.type].controlAxis || PARTS[p.type].flapAngles) {
     const hinge = makeSurfaceHinge(visual, PARTS[p.type]);
     o.add(hinge);
@@ -184,11 +186,16 @@ export function rebuildCraft() {
       to = gearStrutTop(p, parent);
     if (to) {
       const delta = to.clone().sub(from),
-        mount = cloneModel('truss');
+        mount = cloneModel('gear-strut');
       mount.position.copy(from).add(to).multiplyScalar(0.5);
       mount.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), delta.clone().normalize());
       const width = 0.12 * gearStrutScale(p.type);
       mount.scale.set(width, delta.length(), width);
+      // The strut's end fittings are modelled in strut widths about their own ends: undo the stretch.
+      for (const name of ['StrutTop', 'StrutFork']) {
+        const end = mount.getObjectByName(name);
+        if (end) end.scale.y = width / delta.length();
+      }
       craftRoot.add(mount);
       const fold = wheel.userData.gearFold,
         inner = wheel.userData.gearInner;

@@ -43,6 +43,18 @@ export const transformOptions = rel => ({
   tsconfigRaw: {compilerOptions: {verbatimModuleSyntax: true}}
 });
 
+const MODULE_LIST = '<script id="bootModules" type="application/json">[]</script>';
+/**
+ * index.html with the list of page modules for the loading screen: their number, and their paths, which
+ * its inline script turns into modulepreload links once the screen has painted (in the markup itself
+ * they held the first paint back by seconds on a slow device).
+ */
+export function preloadModules(html, modules) {
+  return html
+    .replace(MODULE_LIST, MODULE_LIST.replace('[]', JSON.stringify(modules).replaceAll('<', '\\u003c')))
+    .replace(/(<div id="boot"[^>]*data-modules=")\d+(")/, `$1${modules.length}$2`);
+}
+
 async function* walk(dir) {
   for (const e of await readdir(dir, {withFileTypes: true})) {
     const p = path.join(dir, e.name);
@@ -73,6 +85,22 @@ export async function buildSite({quiet = false} = {}) {
     }
   }
   await writeFile(path.join(OUT, BUILD_ID_FILE), buildIdModule(buildId()));
+  // index.html: the page modules are listed for the loading screen, which announces them all at once
+  // (the browser otherwise discovers the ~290 modules one import level at a time).
+  const modules = [];
+  for await (const file of walk(OUT)) {
+    const rel = path.relative(OUT, file).replaceAll('\\', '/');
+    if (
+      rel.endsWith('.js') &&
+      !WORKERS.includes(rel) &&
+      (!rel.includes('/') || /^vendor\/three\/|^vendor\/addons\//.test(rel))
+    )
+      modules.push(rel);
+  }
+  modules.sort();
+  const page = path.join(OUT, 'index.html'),
+    html = await readFile(page, 'utf8');
+  await writeFile(page, preloadModules(html, modules));
   await build({
     absWorkingDir: OUT,
     entryPoints: WORKERS,
