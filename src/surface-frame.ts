@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {PRIMARY, bodyState, referenceBody} from './celestial.js';
+import {coastField, coastWater} from './coast.js';
 
 // Stock Kerbin sidereal rotation, KittopiaTech Configs/Kerbin.cfg.
 // Our orbital plane is YZ: +X is north, and east at the UT=0 launch
@@ -49,35 +50,38 @@ export function inertialToFixed(
     .sub(bodyState(body, time).position)
     .applyQuaternion(surfaceOrientation(time, body).invert());
 }
-// Initial coastal basin: the nearest shore is 2 km south of the launch pad.
+// The launch basin of coast.ts (the nearest shore is 2 km south of the launch pad): its centre and radius,
+// for scenery that is laid out around it. Where water is, is decided by coast.ts alone.
 export const seaCenter = new T.Vector3(
   -Math.sin(12000 / PRIMARY.radius),
   Math.cos(12000 / PRIMARY.radius),
   0
 );
 export const seaRadius = 10000;
-const seaEdgeCosine = Math.cos(seaRadius / PRIMARY.radius);
 export function overWater(
   point: T.Vector3,
   time: number,
   body: SurfaceBody = referenceBody(point, time)
 ): boolean {
   if (body.id !== 'planet') return false;
-  const fixed = inertialToFixed(point, time, body);
-  return fixed.dot(seaCenter) > seaEdgeCosine * fixed.length();
+  const fixed = inertialToFixed(point, time, body),
+    scale = 1 / fixed.length();
+  return coastWater(fixed.x * scale, fixed.y * scale, fixed.z * scale);
 }
 
-// Local tangent to the basin edge; positive distances and the direction point onto land.
+const coastGradient = [0, 0, 0];
+// Local tangent to the shore; positive distances and the direction point onto land. The distance is the
+// coast field over its slope: exact at the shore, an estimate far from it.
 export function shoreline(point: T.Vector3, time: number) {
-  const up = inertialToFixed(point, time, PRIMARY).normalize();
-  const distance = up.angleTo(seaCenter) * PRIMARY.radius - seaRadius;
-  const inland = up
-    .clone()
-    .multiplyScalar(up.dot(seaCenter))
-    .sub(seaCenter)
-    .normalize()
-    .applyQuaternion(surfaceOrientation(time));
-  return {distance, inland};
+  const up = inertialToFixed(point, time, PRIMARY).normalize(),
+    field = coastField(up.x, up.y, up.z, coastGradient),
+    slope = new T.Vector3(coastGradient[0], coastGradient[1], coastGradient[2]);
+  slope.addScaledVector(up, -slope.dot(up));
+  const steepness = Math.max(slope.length(), 1e-6);
+  return {
+    distance: (-field * PRIMARY.radius) / steepness,
+    inland: slope.multiplyScalar(-1 / steepness).applyQuaternion(surfaceOrientation(time))
+  };
 }
 
 // Rigidly co-rotating sea/ground/atmosphere. Wind is not assumed. A point

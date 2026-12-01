@@ -22,15 +22,15 @@ test('Camera crossing sea surface switches fog, atmosphere, stars and light, the
           )
           .add(center);
       position(8);
-      assert.equal(view.update(camera, time, sun, ambient, materials), null);
+      assert.equal(view.update(camera, time, sun, ambient, materials), view.airFog);
       const originalLight = sun.intensity,
         originalAmbient = ambient.intensity,
         stars = view.stars.material.opacity;
-      assert.equal(view.shell.visible, true);
+
       position(-5);
       const fog = view.update(camera, time, sun, ambient, materials);
       assert.ok(fog?.isFogExp2);
-      assert.equal(view.shell.visible, false);
+
       assert.equal(view.stars.material.opacity, 0);
       assert.ok(Math.abs(view.uniforms.waterDepth.value - 5) < 1e-6);
       assert.ok(ambient.intensity < originalAmbient);
@@ -38,15 +38,14 @@ test('Camera crossing sea surface switches fog, atmosphere, stars and light, the
       assert.equal(view.update(camera, time, sun, ambient, materials), fog);
       assert.ok(ambient.intensity < originalAmbient * 0.2);
       position(8);
-      assert.equal(view.update(camera, time, sun, ambient, materials), null);
-      assert.equal(view.shell.visible, true);
+      assert.equal(view.update(camera, time, sun, ambient, materials), view.airFog);
+
       assert.equal(view.uniforms.waterDepth.value, 0);
       assert.equal(sun.intensity, originalLight);
       assert.equal(ambient.intensity, originalAmbient);
       assert.equal(view.stars.material.opacity, stars);
       position(-5, 'land');
-      assert.equal(view.update(camera, time, sun, ambient, materials), null);
-      assert.equal(view.shell.visible, true);
+      assert.equal(view.update(camera, time, sun, ambient, materials), view.airFog);
     }
     assert.equal(materials[0].side, T.DoubleSide);
   } finally {

@@ -6,6 +6,8 @@ import {preset} from '../dist/catalog.js';
 import {lunarReturnPlan, lunarReturnNode} from '../dist/lunar-return.js';
 import {advanceCoastFleet} from '../dist/coast-flight.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
+import {overWater} from '../dist/surface-frame.js';
+import {recoveryStatus} from '../dist/vessel-recovery.js';
 import {surfaceSpeed} from './fixtures/surface-speed.mjs';
 
 test('Lunar return capsule burns, escapes, separates, survives entry and lands with its real parachute', () => {
@@ -59,18 +61,29 @@ test('Lunar return capsule burns, escapes, separates, survives entry and lands w
     let maxSpeed = 0,
       sawReefed = false,
       sawOpen = false;
-    for (let i = 0; i < 900 * 120 && !f.crashed && !f.landed; i++) {
+    // The return ends where the planet happens to be under it: on land, or in the sea (a splashdown).
+    let splashed = false;
+    for (let i = 0; i < 900 * 120 && !f.crashed && !f.landed && !splashed; i++) {
       f.step(1 / 120);
       maxSpeed = Math.max(maxSpeed, f.orbit.speed);
       const chute = [...f.chutes.values()][0];
       sawReefed ||= chute.status === 'reefed';
       sawOpen ||= chute.status === 'open';
+      splashed = f.orbit.altitude < 0 && overWater(f.pos, f.universalTime);
     }
     assert.ok(maxSpeed > 3100);
     assert.equal(f.crashed, false);
-    assert.ok(f.landed);
+    assert.ok(f.landed || splashed);
     assert.ok(sawReefed && sawOpen);
-    assert.ok(surfaceSpeed(f) < 1);
+    assert.ok(surfaceSpeed(f) < (splashed ? 12 : 1));
+    if (splashed) {
+      // The pod floats: a minute later it rides at the surface, neither sinking nor thrown back out.
+      for (let i = 0; i < 60 * 120 && !f.crashed; i++) f.step(1 / 120);
+      assert.equal(f.crashed, false);
+      assert.ok(f.orbit.altitude > -1.5 && f.orbit.altitude < 1.5, 'altitude ' + f.orbit.altitude);
+      assert.ok(Math.abs(f.orbit.vertical) < 0.5, 'vertical speed ' + f.orbit.vertical);
+      assert.equal(recoveryStatus(f).recoverable, true, recoveryStatus(f).reason);
+    }
     assert.ok([...f.thermal.values()].every(s => !s.failed));
     const shield = f.parts.find(p => p.type === 'heatShield');
     assert.ok(f.thermal.get(shield.id).ablator <= 40);

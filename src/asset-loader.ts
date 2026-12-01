@@ -4,7 +4,9 @@
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PARTS} from './catalog.js';
-import {mainRenderQuality, sceneCore} from './scene.js';
+import {mainRenderQuality} from './scene.js';
+import {hangarEnvironment} from './hangar-environment.js';
+import {tunePartModel} from './part-materials.js';
 /** Part type (or scenery name) → its loaded model; clone it, never add it to a scene directly. */
 export const assets = new Map<string, T.Object3D>();
 /** Part type → bounds of its model. */
@@ -22,51 +24,118 @@ export function assetModel(type: string): T.Object3D {
   if (!model) throw Error('部品モデルが見つかりません: ' + type);
   return model;
 }
+/** Backdrop of a thumbnail: lighter behind the part, the catalogue card's own colour at the edges. */
+function thumbnailBackdrop(): T.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 64;
+  const context = canvas.getContext('2d');
+  if (!context) throw Error('部品画像の背景を描けません');
+  const glow = context.createRadialGradient(48, 36, 2, 48, 34, 52);
+  glow.addColorStop(0, '#51646f');
+  glow.addColorStop(0.55, '#32434c');
+  glow.addColorStop(1, '#1e2c33');
+  context.fillStyle = glow;
+  context.fillRect(0, 0, 96, 64);
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  return texture;
+}
 /** Loads every part and scenery model and renders the catalogue thumbnails. */
 export async function loadAssets() {
-  const {scene} = sceneCore();
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader(),
+    clearcoat = mainRenderQuality().tier === 'high';
   await Promise.all(
     Object.keys(PARTS).map(async type => {
       const gltf = await loader.loadAsync(`./assets/parts/${PARTS[type].model || type}.glb`);
+      tunePartModel(gltf.scene, clearcoat, !!PARTS[type].screwBlades);
       assets.set(type, gltf.scene);
       assetBounds.set(type, new T.Box3().setFromObject(gltf.scene));
     })
   );
+  // Rendered at twice the card's size, so the images stay crisp on dense screens.
   const thumbRenderer = new T.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
-  thumbRenderer.setSize(180, 120);
+  thumbRenderer.setSize(360, 240);
   thumbRenderer.setPixelRatio(1);
   thumbRenderer.toneMapping = T.ACESFilmicToneMapping;
-  thumbRenderer.toneMappingExposure = 1.05;
-  const ts = new T.Scene();
-  ts.environment = scene.environment;
-  ts.add(new T.HemisphereLight('#ffffff', '#6e8998', 1.2));
-  const light = new T.DirectionalLight('#fff4db', 2.5);
-  light.position.set(4, 6, 5);
+  thumbRenderer.toneMappingExposure = 1.3;
+  // Product-shot lighting: the hall's environment (its softboxes draw the highlights), a strong warm key
+  // from the camera's right so white paint comes out white, a cool rim from behind that separates dark
+  // engines from the card, over a backdrop that glows behind the part and fades into the card's colour.
+  const ts = new T.Scene(),
+    environment = hangarEnvironment(thumbRenderer),
+    backdrop = thumbnailBackdrop();
+  ts.environment = environment;
+  ts.environmentIntensity = 1.6;
+  ts.background = backdrop;
+  ts.add(new T.HemisphereLight('#e4f0ff', '#56616c', 0.7));
+  const light = new T.DirectionalLight('#fff3e0', 3.4);
+  light.position.set(5, 7, 4);
   ts.add(light);
-  const tc = new T.PerspectiveCamera(33, 1.5, 0.01, 100);
+  const rim = new T.DirectionalLight('#9fd0ff', 3.2);
+  rim.position.set(-5, 4, -6);
+  ts.add(rim);
+  const tc = new T.PerspectiveCamera(30, 1.5, 0.01, 400),
+    tan = Math.tan(T.MathUtils.degToRad(tc.fov / 2)),
+    toEye = new T.Vector3(),
+    right = new T.Vector3(),
+    up = new T.Vector3(),
+    corner = new T.Vector3();
+  // Three-quarter view; engines are seen from slightly below, so the bell's size and length show.
+  const aim = (type: string) => {
+    toEye.set(1.25, PARTS[type].thrust ? -0.32 : 0.75, 1.7).normalize();
+    right.crossVectors(new T.Vector3(0, 1, 0), toEye).normalize();
+    up.crossVectors(toEye, right);
+  };
+  /** Distance at which the box just fills 88% of the frame from the aimed direction. */
+  const fit = (b: T.Box3, center: T.Vector3) => {
+    let distance = 0;
+    for (let i = 0; i < 8; i++) {
+      corner.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(center);
+      const toward = corner.dot(toEye);
+      distance = Math.max(
+        distance,
+        toward + Math.abs(corner.dot(up)) / (tan * 0.88),
+        toward + Math.abs(corner.dot(right)) / (tan * tc.aspect * 0.88)
+      );
+    }
+    return distance;
+  };
+  // Within a category the parts share a scale as far as legibility allows: a part is drawn at the
+  // category's common scale, but never smaller than 1/1.3 of the frame, so small and large variants
+  // read as such.
+  const widest = new Map<string, number>();
+  for (const [type, b] of assetBounds) {
+    aim(type);
+    const cat = PARTS[type].cat;
+    widest.set(cat, Math.max(widest.get(cat) ?? 0, fit(b, b.getCenter(new T.Vector3()))));
+  }
   for (const [type, model] of assets) {
     const clone = model.clone(true);
     ts.add(clone);
     const b = new T.Box3().setFromObject(clone),
-      center = b.getCenter(new T.Vector3()),
-      s = b.getSize(new T.Vector3()).length();
-    tc.position.copy(center).add(new T.Vector3(1.3, 0.8, 1.8).normalize().multiplyScalar(s * 1.8));
+      center = b.getCenter(new T.Vector3());
+    aim(type);
+    const own = fit(b, center),
+      distance = Math.min(Math.max(own, widest.get(PARTS[type].cat) ?? own), own * 1.3);
+    tc.position.copy(center).addScaledVector(toEye, distance);
     tc.lookAt(center);
     thumbRenderer.render(ts, tc);
     thumbnails.set(type, thumbRenderer.domElement.toDataURL());
     ts.remove(clone);
   }
+  backdrop.dispose();
+  environment.dispose();
   thumbRenderer.dispose();
   // Touch: give the thumbnail context back to the browser (phones allow only a few at a time); the
   // thumbnails are data URLs by now and this renderer is never used again.
   if (mainRenderQuality().releaseUnusedContexts) thumbRenderer.forceContextLoss();
   const shroud = await loader.loadAsync('./assets/parts/engine-shroud.glb');
+  tunePartModel(shroud.scene, clearcoat);
   assets.set('engine-shroud', shroud.scene);
   const canopy = await loader.loadAsync('./assets/parts/parachute-open.glb');
-  canopy.scene.traverse((o: T.Object3D) => {
-    if (o instanceof T.Mesh && !Array.isArray(o.material)) o.material.side = T.DoubleSide;
-  });
+  // Its materials are double sided in the model (the canopy is seen from below).
+  tunePartModel(canopy.scene, clearcoat);
   assets.set('parachute-open', canopy.scene);
   await Promise.all(
     ['north', 'east'].map(async id => {

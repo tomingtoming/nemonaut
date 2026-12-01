@@ -1,290 +1,437 @@
-"""Nemonaut original modular parts. Run with Blender --background --python this.py.
-Design coordinates are meters, +Y nose/up, +X starboard. GLB uses those coordinates.
+"""Nemonaut original modular parts (the 1.25 m family, aircraft, rover and marine parts).
+Run with  blender --background --python assets-source/generate_parts.py
+Design coordinates are metres, +Y nose/up, +X starboard; the GLBs use those coordinates.
+NEMONAUT_ONLY=tank,wing limits the run to some parts; NEMONAUT_PREVIEW=1 also renders the contact sheets.
+The 3x-7x aircraft and marine parts are scaled copies of these: after changing a part here, run
+generate_large_vehicles.py and generate_transport_aircraft.py as well.
 """
-import bpy, math, json, os
-from mathutils import Vector
-ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT=os.path.join(ROOT,'src','assets','parts'); os.makedirs(OUT,exist_ok=True)
-bpy.ops.object.select_all(action='SELECT'); bpy.ops.object.delete(use_global=False)
-def mat(name,color,metal=0,rough=.4):
- m=bpy.data.materials.new(name); m.diffuse_color=(*color,1); m.use_nodes=True
- p=m.node_tree.nodes.get('Principled BSDF'); p.inputs['Base Color'].default_value=(*color,1); p.inputs['Metallic'].default_value=metal; p.inputs['Roughness'].default_value=rough
- return m
-white=mat('Ceramic | warm white',(.78,.82,.82),.2,.32)
-dark=mat('Graphite alloy',(.045,.065,.085),.75,.33)
-silver=mat('Machined titanium',(.34,.42,.46),.82,.26)
-orange=mat('Safety vermilion',(.95,.20,.035),.3,.3)
-blue=mat('Optical blue',(.025,.21,.37),.65,.16)
-black=mat('Heatshield & rubber',(.015,.022,.028),.05,.65)
-gold=mat('Thermal foil',(.72,.4,.09),.8,.28)
-cell=mat('Photovoltaic cobalt',(.018,.055,.21),.65,.22)
-parts={}; current=[]
-def P(p):return (p[0],-p[2],p[1])
-def finish(o,name,m,bevel=0):
- o.name=name; o.data.materials.append(m); current.append(o)
- if bevel:
-  mod=o.modifiers.new('Precision edge radius','BEVEL'); mod.width=bevel; mod.segments=2
-  bpy.context.view_layer.objects.active=o; bpy.ops.object.modifier_apply(modifier=mod.name)
- if o.type=='MESH':
-  for p in o.data.polygons:p.use_smooth=len(p.vertices)==4
- return o
-def box(name,p,d,m,bevel=.015):
- bpy.ops.mesh.primitive_cube_add(size=1,location=P(p));o=bpy.context.object;o.dimensions=(d[0],d[2],d[1]);bpy.ops.object.transform_apply(location=False,rotation=False,scale=True);return finish(o,name,m,bevel)
-def cyl(name,p,r,h,m,axis='Y',verts=40):
- bpy.ops.mesh.primitive_cylinder_add(vertices=verts,radius=r,depth=h,location=P(p));o=bpy.context.object
- if axis=='X':o.rotation_euler[1]=math.pi/2
- elif axis=='Z':o.rotation_euler[0]=math.pi/2
- return finish(o,name,m,.008)
-def lathe(name,profile,m,n=64,cap=True):
- vs=[P((r*math.cos(i*2*math.pi/n),y,r*math.sin(i*2*math.pi/n))) for y,r in profile for i in range(n)]
- fs=[]
- for j in range(len(profile)-1):
-  for i in range(n):a=j*n+i;b=j*n+(i+1)%n;fs.append((a,b,b+n,a+n))
- if cap:fs.extend([tuple(reversed(range(n))),tuple((len(profile)-1)*n+i for i in range(n))])
- fs=[tuple(reversed(f)) for f in fs]
- mesh=bpy.data.meshes.new(name);mesh.from_pydata(vs,[],fs);mesh.update();o=bpy.data.objects.new(name,mesh);bpy.context.collection.objects.link(o);return finish(o,name,m)
-def ring(y,r=.605,h=.065,m=silver):return cyl('Attachment flange',(0,y,0),r,h,m)
-def bolts(y,r=.54,n=12):
- for i in range(n):
-  a=i*math.tau/n;cyl('Hex captive fastener',(r*math.cos(a),y,r*math.sin(a)),.026,.027,dark,verts=6)
-def tube(name,a,b,r,m):
- va=Vector(P(a));vb=Vector(P(b));bpy.ops.mesh.primitive_cylinder_add(vertices=12,radius=r,depth=(vb-va).length,location=(va+vb)/2);o=bpy.context.object;o.rotation_euler=(vb-va).to_track_quat('Z','Y').to_euler();return finish(o,name,m)
-def ports(y):
- for x in [-.24,.24]:
-  cyl('Service port rim',(x,y,.554),.10,.065,silver,'Z',24);cyl('Service port seal',(x,y,.59),.064,.025,dark,'Z',24)
-def build(id,dim):
- global current;current=[];parts[id]={'objects':current,'dimensions':dim}
-def finalize(id):
- bpy.context.view_layer.update()
- objs=parts[id]['objects'];dim=parts[id]['dimensions'];vs=[o.matrix_world@v.co for o in objs for v in o.data.vertices]
- lo=Vector(tuple(min(v[i] for v in vs) for i in range(3)));hi=Vector(tuple(max(v[i] for v in vs) for i in range(3)));center=(lo+hi)/2
- scale=Vector((dim[0]/(hi.x-lo.x),dim[2]/(hi.y-lo.y),dim[1]/(hi.z-lo.z)))
- for o in objs:
-  mw=o.matrix_world.copy()
-  for v in o.data.vertices:
-   p=mw@v.co-center;v.co=Vector((p.x*scale.x,p.y*scale.y,p.z*scale.z))
-  o.location=(0,0,0);o.rotation_euler=(0,0,0);o.scale=(1,1,1)
- groups=[objs]
- if id=='engine':
-  moving=[o for o in objs if any(o.name.startswith(n) for n in ['Hollow regeneratively','Nozzle lip','Curved cooling','Throat clamp'])]
-  groups=[[o for o in objs if o not in moving],moving]
- joined=[]
- for index,group in enumerate(groups):
-  bpy.ops.object.select_all(action='DESELECT')
-  for o in group:o.select_set(True)
-  bpy.context.view_layer.objects.active=group[0];bpy.ops.object.join();ob=bpy.context.object
-  if id=='engine':ob.name='EngineMount' if index==0 else 'GimbalNozzle'
-  joined.append(ob)
- parts[id]['objects']=joined
- bpy.ops.object.select_all(action='DESELECT')
- for ob in joined:ob.select_set(True)
- bpy.ops.export_scene.gltf(filepath=os.path.join(OUT,id+'.glb'),export_format='GLB',use_selection=True,export_yup=True)
+import os, sys, json
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nemonaut_kit import *
+from nemonaut_family import *
 
-def hollow(name,profile,m):return lathe(name,profile,m,cap=False)
-def hoop(name,y,r,h,m):return hollow(name,[(y-h/2,r),(y+h/2,r),(y+h/2,r-.045),(y-h/2,r-.045),(y-h/2,r)],m)
-def ellipsoid(name,p,d,m):
- bpy.ops.mesh.primitive_uv_sphere_add(segments=40,ring_count=24,radius=1,location=P(p));o=bpy.context.object;o.scale=(d[0],d[2],d[1]);bpy.ops.object.transform_apply(location=False,rotation=False,scale=True);finish(o,name,m)
- for f in o.data.polygons:f.use_smooth=True
- return o
-def path(name,points,r,m):
- cu=bpy.data.curves.new(name,'CURVE');cu.dimensions='3D';cu.bevel_depth=r;cu.bevel_resolution=2;s=cu.splines.new('POLY');s.points.add(len(points)-1)
- for v,p in zip(s.points,points):v.co=(*P(p),1)
- o=bpy.data.objects.new(name,cu);bpy.context.collection.objects.link(o);bpy.ops.object.select_all(action='DESELECT');o.select_set(True);bpy.context.view_layer.objects.active=o;bpy.ops.object.convert(target='MESH');return finish(bpy.context.object,name,m)
-def swept_blade(a,y,rmax,m):
- vs=[];fs=[]
- for i in range(10):
-  t=i/9;r=.10+(rmax-.10)*t;theta=a+.60*t;w=.08*math.sin(math.pi*(.12+.8*t))
-  for side in [-1,1]:
-   ang=theta+side*w/r;vs.append(P((r*math.cos(ang),y+side*.028+.035*t,r*math.sin(ang))))
- for i in range(9):fs.append((i*2,i*2+1,i*2+3,i*2+2))
- me=bpy.data.meshes.new('Swept aerofoil blade');me.from_pydata(vs,[],fs);me.update();o=bpy.data.objects.new(me.name,me);bpy.context.collection.objects.link(o);finish(o,me.name,m);mod=o.modifiers.new('Metal thickness','SOLIDIFY');mod.thickness=.009;bpy.context.view_layer.objects.active=o;bpy.ops.object.modifier_apply(modifier=mod.name)
-def canopy(name,m,scale=1):
- # Integrated blister: rear shoulder at y=-.34, low windscreen at +.65.
- vs=[];fs=[];sections=[(-.68,.03,.50,.02),(-.52,.22,.52,.15),(-.30,.34,.53,.26),(-.02,.32,.48,.26),(.27,.24,.40,.19),(.52,.12,.28,.10),(.68,.012,.20,.01)]
- for y,w,z,h in sections:
-  for i in range(17):
-   a=math.pi*i/16;vs.append(P((w*math.cos(a)*scale,y,z+(h*math.sin(a))*scale)))
- for j in range(len(sections)-1):
-  for i in range(16):a=j*17+i;fs.append((a+17,a+18,a+1,a))
- me=bpy.data.meshes.new(name);me.from_pydata(vs,[],fs);me.update();o=bpy.data.objects.new(name,me);bpy.context.collection.objects.link(o);finish(o,name,m)
- for f in me.polygons:f.use_smooth=True
- return sections
+reset_scene()
+ONLY = set(filter(None, os.environ.get('NEMONAUT_ONLY', '').split(',')))
+parts = {}
 
-build('tank',(1.25,2,1.25))
-lathe('Cryogenic vessel',[(-1,.54),(-.94,.60),(.94,.60),(1,.54)],white)
-for y in [-.94,.94]:ring(y);bolts(y)
-for y in [-.78,.78]:ring(y,.606,.09,orange)
-for a in [0,math.pi]:
- x,z=.58*math.cos(a),.58*math.sin(a);tube('External feedline',(x,-.78,z),(x,.78,z),.035,silver)
-ports(-.38);box('Avionics access panel',(0,.28,.6),(.32,.46,.025),dark)
-for i in range(4):box('Panel radiator slit',(0,.12+i*.09,.62),(.26,.022,.015),silver,.002)
-finalize('tank')
 
-build('capsule',(1.25,1.3,1.25))
-lathe('Reentry shell',[(-.65,.60),(-.48,.61),(.38,.31),(.57,.25),(.65,.20)],white)
-ring(-.6,.625,.11,black);ring(.55,.25,.09,orange);bolts(-.52)
-# Rounded window patches parameterized on the conical shell, not tilted boxes.
-def window_point(theta,y,offset):
- r=.61-(y+.48)*(.30/.86)+offset
- return (r*math.sin(theta),y,r*math.cos(theta))
-def curved_window(name,theta,width,height,offset,m):
- N=64;R=12;vs=[P(window_point(theta,.12,offset+.006))];fs=[]
- for j in range(1,R+1):
-  t=j/R
-  for i in range(N):
-   a=math.tau*i/N;c=math.cos(a);s=math.sin(a)
-   u=math.copysign(abs(c)**.5,c);v=math.copysign(abs(s)**.5,s)
-   vs.append(P(window_point(theta+t*width*u,.12+t*height*v,offset+.006*(1-t*t))))
- for i in range(N):fs.append((0,1+i,1+(i+1)%N))
- for j in range(R-1):
-  a=1+j*N;b=a+N
-  for i in range(N):k=(i+1)%N;fs.append((a+i,b+i,b+k,a+k))
- me=bpy.data.meshes.new(name);me.from_pydata(vs,[],fs);me.update();ob=bpy.data.objects.new(name,me);bpy.context.collection.objects.link(ob);finish(ob,name,m)
- for face in me.polygons:face.use_smooth=True
-for theta in [-.43,.43]:
- curved_window('Conformal window gasket',theta,.325,.165,.007,dark)
- curved_window('Curved laminated glazing',theta,.275,.139,.014,blue)
- contour=[]
- for i in range(65):
-  a=math.tau*i/64;c=math.cos(a);s=math.sin(a)
-  contour.append(window_point(theta+.303*math.copysign(abs(c)**.5,c),.12+.154*math.copysign(abs(s)**.5,s),.017))
- path('Shell-following titanium window rim',contour,.005,silver)
-box('Hatch frame',(0,-.19,-.53),(.4,.37,.055),silver,.045);box('Hatch inset',(0,-.19,-.565),(.32,.30,.025),white,.035)
-cyl('Docking cap',(0,.62,0),.18,.06,dark);finalize('capsule')
+def part(ident):
+    """Registers a builder: a function returning the finished Part."""
+    def register(fn):
+        if not ONLY or ident in ONLY:
+            parts[ident] = fn().export()
+        return fn
+    return register
 
-build('engine',(1.25,1.2,1.25))
-ring(.55,.625,.1);bolts(.6);cyl('Turbopump housing',(0,.28,0),.20,.40,dark)
-profile=[(-.6,.53),(-.48,.485),(-.29,.37),(-.10,.25),(.08,.17),(.18,.18),(.18,.14),(.08,.13),(-.10,.21),(-.29,.33),(-.48,.45),(-.6,.495),(-.6,.53)]
-hollow('Hollow regeneratively cooled bell',profile,silver);hoop('Nozzle lip',-.585,.535,.03,dark)
-for i in range(32):
- a=i*math.tau/32;path('Curved cooling channel',[(r*math.cos(a),y,r*math.sin(a)) for y,r in profile[:6]],.009,gold if i%4==0 else dark)
-for x in [-.39,.39]:
- ellipsoid('Turbopump casing',(x,.27,0),(.13,.17,.13),silver);path('Bent oxidizer feedline',[(x,.48,0),(x,.19,0),(x,-.02,0),(x*.82,-.13,0)],.037,orange);tube('Gimbal support',(x,.48,.22),(x*.4,.14,.12),.036,dark)
-hoop('Throat clamp',.12,.205,.06,gold);finalize('engine')
-build('nose',(1.25,1,1.25));lathe('Ogive fairing',[(-.5,.625),(-.3,.60),(.0,.45),(.27,.23),(.48,.035),(.5,.0)],white);ring(-.47,.625,.06,orange);bolts(-.42);finalize('nose')
-build('decoupler',(1.25,.22,1.25));cyl('Separation collar',(0,0,0),.60,.22,dark)
-for y in [-.085,.085]:ring(y,.625,.045,silver)
-for i in range(12):
- a=i*math.tau/12;o=box('Separation charge cover',(.60*math.cos(a),0,.60*math.sin(a)),(.13,.12,.06),orange);o.rotation_euler[2]=-a-math.pi/2
-bolts(.105);finalize('decoupler')
-build('probe',(1.25,.4,1.25));cyl('Octagonal avionics',(0,0,0),.61,.35,gold,verts=8);ring(-.17);ring(.17);bolts(.2)
-for x in [-.25,.25]:box('Flight computer',(x,0,.53),(.28,.25,.12),dark);box('Computer plate',(x,0,.60),(.22,.19,.02),silver)
-finalize('probe')
-build('cockpit',(1.25,2,1.25));lathe('Aircraft nose',[(-1,.56),(-.8,.59),(-.5,.58),(-.2,.55),(.15,.47),(.45,.34),(.72,.20),(.94,.06),(1,.018)],white)
-sections=canopy('Flush smoked canopy',blue)
-for sign in [-1,1]:path('Canopy perimeter seal',[(sign*w,y,z+.006) for y,w,z,h in sections],.018,dark)
-for idx in [1,4]:
- y,w,z,h=sections[idx];path('Curved canopy hoop',[(w*math.cos(i*math.pi/24),y,z+h*math.sin(i*math.pi/24)+.008) for i in range(25)],.014,silver)
-path('Canopy rear spine',[(0,y,z+h+.006) for y,w,z,h in sections[:3]],.012,dark)
-ring(-.95);hoop('Airframe service seam',-.72,.585,.025,orange)
-for x in [-.39,.39]:path('Fuselage panel seam',[(x,-.65,.43),(x,-.2,.39),(x*.7,.3,.34)],.006,dark)
-finalize('cockpit')
-build('jet',(1.25,1.2,1.25))
-hollow('Open nacelle',[(-.6,.39),(-.35,.54),(.35,.61),(.54,.625),(.60,.60),(.60,.54),(.53,.52),(.28,.50),(-.3,.34),(-.6,.29),(-.6,.39)],white)
-hoop('Rounded intake lip',.565,.625,.075,silver);hoop('Exhaust ring',-.54,.40,.10,dark);hoop('Nacelle accent',-.28,.56,.065,orange)
-cyl('Recessed fan chamber',(0,.06,0),.485,.035,black)
-for i in range(18):swept_blade(i*math.tau/18,.25,.495,silver)
-lathe('Spinner cone',[(.22,.13),(.30,.125),(.40,.09),(.48,.015)],dark)
-for i in range(6):
- a=i*math.tau/6;path('Nacelle panel joint',[(r*math.cos(a),y,r*math.sin(a)) for y,r in [(-.24,.564),(.1,.596),(.36,.615)]],.004,dark)
-finalize('jet')
-build('wing',(2,1.6,.12))
-# Swept tapered NACA-style closed cross sections, rounded leading edge and knife trailing edge.
-vs=[];fs=[];N=25
-for x in [0,.4,1.0,1.6,2.0]:
- lead=.8-.53*x;chord=1.6-.52*x
- for side in [1,-1]:
-  for i in range(N):
-   t=(1-math.cos(math.pi*i/(N-1)))/2;th=.12*(.2969*math.sqrt(t)-.126*t-.3516*t*t+.2843*t**3-.1036*t**4)*2.5*(1-.28*x)
-   vs.append(P((x,lead-t*chord,side*th)))
-for j in range(4):
- for side in range(2):
-  for i in range(N-1):a=j*N*2+side*N+i;b=a+N*2;fs.append((a,b,b+1,a+1) if side==0 else (a,a+1,b+1,b))
-for j in [0,4]:fs.append(tuple(j*N*2+i for i in list(range(N))+list(range(2*N-1,N-1,-1))))
-me=bpy.data.meshes.new('Tapered airfoil');me.from_pydata(vs,[],fs);me.update();o=bpy.data.objects.new(me.name,me);bpy.context.collection.objects.link(o);finish(o,me.name,white)
-path('Leading edge metal',[(x,.8-.53*x,0) for x in [0,.4,1,1.6,2]],.012,silver)
-for x in [.20,1.70]:path('Wing panel seam',[(x,.8-.53*x-(1.6-.52*x)*t,.12*(.2969*math.sqrt(t)-.126*t-.3516*t*t+.2843*t**3-.1036*t**4)*2.5*(1-.28*x)+.003) for t in [.08,.15,.25,.4,.6,.75]],.004,silver)
-box('Wing root spar',(.035,-.0,0),(.07,1.53,.10),dark,.01)
-path('Tip safety stripe',[(1.84,.8-.53*1.84-(1.6-.52*1.84)*t,.035) for t in [.15,.3,.5,.7]],.026,orange)
-finalize('wing')
-build('wheel',(.34,.7,.7))
-o=hollow('Rounded pneumatic tire',[(-.145,.22),(-.16,.27),(-.14,.32),(-.09,.347),(.09,.347),(.14,.32),(.16,.27),(.145,.22),(-.145,.22)],black);o.rotation_euler[1]=math.pi/2
-for x in [-.145,.145]:
- o=hoop('Forged rim',x,.23,.028,silver);o.rotation_euler[1]=math.pi/2
- cyl('Axle hub',(x,0,0),.08,.035,orange,'X')
- for i in range(8):
-  a=i*math.tau/8;tube('Forged wheel spoke',(x,.075*math.cos(a),.075*math.sin(a)),(x,.218*math.cos(a+.15),.218*math.sin(a+.15)),.024,silver)
-for i in range(36):
- a=i*math.tau/36
- for sign in [-1,1]:path('Chevron tread',[(sign*x,r*math.cos(a+t),r*math.sin(a+t)) for x,r,t in [(.0,.351,0),(.055,.351,.045),(.11,.336,.08)]],.011,dark)
-finalize('wheel')
-build('truss',(1,1,1))
-for x in [-.45,.45]:
- for z in [-.45,.45]:tube('Longeron',(x,-.5,z),(x,.5,z),.04,silver)
-for y in [-.46,.46]:
- for z in [-.45,.45]:tube('Cross member',(-.45,y,z),(.45,y,z),.045,dark)
- for x in [-.45,.45]:tube('Cross member',(x,y,-.45),(x,y,.45),.045,dark)
-for z in [-.45,.45]:tube('Diagonal brace',(-.45,-.45,z),(.45,.45,z),.028,silver);tube('Diagonal brace',(.45,-.45,z),(-.45,.45,z),.028,silver)
-for x in [-.45,.45]:tube('Diagonal brace',(x,-.45,-.45),(x,.45,.45),.028,silver)
-finalize('truss')
-build('solar',(2,1,.08));box('Array frame',(0,0,0),(2,1,.06),silver)
-for x in range(8):
- for y in range(4):
-  xx=-.87+x*.25;yy=-.36+y*.24;box('Solar cell',(xx,yy,.035),(.225,.215,.02),cell,.004)
-  for j in [-.06,0,.06]:box('Cell busbar',(xx+j,yy,.047),(.004,.20,.003),gold,0)
-finalize('solar')
-build('pontoon',(1,3,.8));o=lathe('Sealed displacement hull',[(-1.5,0),(-1.35,.29),(-1,.45),(.9,.45),(1.28,.3),(1.5,.02)],white)
-for y in [-.7,.7]:ring(y,.456,.11,orange)
-box('Mounting saddle',(0,0,.4),(.55,1.5,.10),dark);box('Deck plate',(0,0,.47),(.45,.7,.04),silver);finalize('pontoon')
-build('ballast',(1.25,1,1.25));cyl('Pressure tank',(0,0,0),.58,.9,dark);ring(-.45);ring(.45);bolts(.49)
-for y in [-.25,.25]:ring(y,.59,.08,orange)
-ports(0);tube('Flood manifold',(-.35,-.42,.51),(-.35,.42,.51),.045,silver);finalize('ballast')
-build('propeller',(.8,.5,.8));cyl('Drive housing',(0,.1,0),.18,.3,dark);cyl('Prop shaft',(0,-.12,0),.08,.3,silver)
-for i in range(5):
- a=i*math.tau/5;o=box('Hydrodynamic blade',(.23*math.cos(a),-.19,.23*math.sin(a)),(.34,.045,.12),gold,.05);o.rotation_euler[2]=-a;o.rotation_euler[0]=.25
-cyl('Spinner',(0,-.22,0),.12,.08,orange);finalize('propeller')
 
-# Independent fixed tailplane and movable aerodynamic surfaces. Centered origins.
-for ident,span,chord,thickness in [('stabilizer',1.8,.65,.09),('elevator',1.8,.4,.08),('aileron',1.4,.3,.07),('rudder',.8,.4,.07)]:
- build(ident,(span,chord,thickness))
- # Closed lenticular section; chord +Y, span X, hinge along leading edge.
- section=[(.5,0),(.38,.35),(.12,.5),(-.22,.30),(-.5,.02),(-.5,-.02),(-.22,-.30),(.12,-.5),(.38,-.35)]
- vs=[]
- for x in [-span/2,span/2]:
-  for y,z in section:vs.append(P((x,y*chord,z*thickness)))
- n=len(section);faces=[tuple(reversed(range(n))),tuple(n+j for j in range(n))]
- for j in range(n):k=(j+1)%n;faces.append((j,k,n+k,n+j))
- me=bpy.data.meshes.new(ident+' aerodynamic shell');me.from_pydata(vs,[],faces);me.update();ob=bpy.data.objects.new(me.name,me);bpy.context.collection.objects.link(ob);finish(ob,me.name,white)
- if ident!='stabilizer':
-  tube('Hinge barrel',(-span*.45,chord*.47,0),(span*.45,chord*.47,0),thickness*.18,silver)
-  for x in [-span*.3,0,span*.3]:box('Actuator clevis',(x,chord*.34,0),(span*.045,chord*.2,thickness*.65),dark,.004)
-  box('Control surface stripe',(span*.38,-chord*.22,thickness*.32),(span*.07,chord*.25,thickness*.06),orange,.002)
- finalize(ident)
+@part('tank')
+def tank():
+    return build_tank('tank', 1.25, 2)
 
-manifest={id:{'file':id+'.glb','dimensions':p['dimensions'],'coordinates':'Y up / nose +Y; meters','origin':'center'} for id,p in parts.items()}
-with open(os.path.join(OUT,'manifest.json'),'w') as f:json.dump(manifest,f,indent=2)
-# Preserve editable geometry and provide a studio contact sheet.
-for i,(id,p) in enumerate(parts.items()):
- x=(i%5-2)*3.1;y=(i//5-1.5)*3.4
- for o in p['objects']:o.location+=Vector((x,y,1.65))
- font=bpy.data.curves.new(id+' label','FONT');font.body=id.upper();font.align_x='CENTER';font.size=.23;ob=bpy.data.objects.new(id+' label',font);bpy.context.collection.objects.link(ob);ob.location=(x,y-1.25,.03);ob.data.materials.append(white)
-bpy.ops.mesh.primitive_plane_add(size=200);floor=bpy.context.object;floor.data.materials.append(mat('Studio slate',(.022,.035,.052),.15,.5))
-world=bpy.context.scene.world;world.use_nodes=True;world.node_tree.nodes['Background'].inputs[0].default_value=(.16,.21,.29,1);world.node_tree.nodes['Background'].inputs[1].default_value=.5
-for pos,power,size in [((2,-6,14),2600,9),((-8,-2,9),1800,8),((1,9,12),3000,8)]:
- bpy.ops.object.light_add(type='AREA',location=pos);o=bpy.context.object;o.data.energy=power;o.data.shape='DISK';o.data.size=size;o.rotation_euler=(-o.location).to_track_quat('-Z','Y').to_euler()
-bpy.ops.object.camera_add(location=(9,-16,20));cam=bpy.context.object;cam.rotation_euler=(Vector((0,0,1))-cam.location).to_track_quat('-Z','Y').to_euler();cam.data.type='ORTHO';cam.data.ortho_scale=22;bpy.context.scene.camera=cam
-scene=bpy.context.scene;scene.render.engine='CYCLES';scene.cycles.samples=48;scene.render.resolution_x=1600;scene.render.resolution_y=1200;scene.render.resolution_percentage=100
-scene.render.filepath=os.path.join(ROOT,'assets-source','parts-preview.png');bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT,'assets-source','orbital-parts.blend'));bpy.ops.render.render(write_still=True)
-# Second camera: close inspection of canopy, open nozzle, turbine, and wheel.
-for p in parts.values():
- for o in p['objects']:o.hide_render=True
-for o in bpy.data.objects:
- if o.type=='FONT':o.hide_render=True
-for id,pos in [('capsule',(-2.3,-1.8,1.0)),('cockpit',(-2.3,0,1.15)),('engine',(0,0,1.15)),('jet',(2.3,0,1.15)),('wheel',(0,-2.0,.65)),('wing',(2,-2.4,.85))]:
- for ob in parts[id]['objects']:
-  ob.hide_render=False;ob.location=pos
-  if id=='engine':ob.rotation_euler[0]=math.pi*1.30
-  if id=='jet':ob.rotation_euler[0]=math.pi*.20
-cam.location=(6,-10,9);cam.rotation_euler=(Vector((.4,-.4,1))-cam.location).to_track_quat('-Z','Y').to_euler();cam.data.ortho_scale=8.8
-scene.render.filepath=os.path.join(ROOT,'assets-source','detail-preview.png');bpy.ops.render.render(write_still=True)
-print('COMPLETE: 19 GLB parts, source blend, manifest, preview')
+
+@part('capsule')
+def capsule():
+    p = Part('capsule', (1.25, 1.3, 1.25))
+    n = 48
+    # Heat-shield skirt (flat mating face), separation ring, conical pressure shell, docking tunnel.
+    p.lathe([(-.65, .6), (-.632, .625), (-.585, .625), (-.575, .615)], black, n, (True, False))
+    p.lathe([(-.575, .615), (-.575, .619), (-.556, .619), (-.556, .612)], silver, n, (False, False))
+    wall = [(-.556, .612), (-.5, .612, .04), (.385, .29)]
+    p.lathe(wall, white, n, (False, False))
+    p.lathe([(.385, .29), (.42, .277, .02), (.475, .228)], orange, n, (False, False))
+    p.lathe([(.475, .228), (.5, .215, .012), (.57, .215)], white, n, (False, False))
+    p.lathe([(.57, .215), (.57, .228, .004), (.6, .228, .004), (.6, .21), (.638, .21, .005), (.65, .198), (.65, .15),
+             (.64, .15)], silver, n, (False, False))
+    p.lathe([(.64, .15), (.64, .05), (.646, .04), (.646, 0)], dark, 24, (False, False))
+    p.bolts(.105, .64, 8, silver, .011)
+    cone = Rev([(-.5, .612), (.385, .29)])
+    front = math.pi / 2
+    for side in (-1, 1):
+        p.window(cone, front + side * math.radians(27), .13, .2, .25, dark, blue, corner=.05)
+        # Thruster pods: a pair of canted nozzles in a dark scuff plate, on four sides.
+        for turn_ in (0, math.pi):
+            theta = front + side * math.radians(64) + turn_
+            p.pad(cone, theta, -.33, .19, .13, dark, lift=.01, corner=.03)
+            for offset in (-.045, .045):
+                point, normal, su, _ = surface_frame(cone, theta + offset / .55, -.33)
+                p.lathe([(.006, .03), (.03, .034), (.03, .024), (.008, .012), (.008, 0)], silver, 10, (False, False),
+                        at=along(normal, point))
+    # Hatch on the far side: a raised door with a porthole, a handle and two handrails.
+    back = -math.pi / 2
+    p.pad(cone, back, -.12, .42, .52, white, lift=.016, corner=.09, chamfer=.006)
+    door = Rev([(-.5, .612 + .017), (.385, .29 + .017)])
+    p.window(door, back, -.02, .15, .15, silver, blue, rim=.018, lift=.008, recess=.006, corner=.074, k=4)
+    point, normal, _, _ = surface_frame(door, back, -.26)
+    p.pipe([point + Vector((-.07, 0, 0)), point + Vector((-.07, 0, 0)) + normal * .035, point + Vector((.07, 0, 0)) + normal * .035,
+            point + Vector((.07, 0, 0))], .009, dark, 6, bend=.02, cap=(False, False))
+    for side in (-1, 1):
+        theta = back + side * math.radians(34)
+        a, _, _, _ = surface_frame(cone, theta, -.36)
+        b, normal, _, _ = surface_frame(cone, theta, .12)
+        p.pipe([a, a + normal * .04, b + normal * .04, b], .009, silver, 6, bend=.025, cap=(False, False))
+    # Umbilical plate under the windows.
+    p.pad(cone, front, -.36, .26, .13, silver, lift=.01, corner=.02)
+    service_ports(p, Rev([(-.5, .612 + .01), (.385, .29 + .01)]), front, -.36, .8, .12)
+    return p
+
+
+@part('engine')
+def engine():
+    return build_engine('engine', 1.25, 1.2, .85, False, .16)
+
+
+@part('nose')
+def nose():
+    p = Part('nose', (1.25, 1, 1.25))
+    n, rs = 48, skin_radius(1.25)
+    neck = stack_flanges(p, 1.25, 1, top=False)
+    y0, yb, tip = -.5 + neck, -.36, .5
+    y0, yb, tip = -.5 + neck, -.36, .5
+    # Von Karman ogive from the base cylinder to the tip.
+    ogive = []
+    for i in range(13):
+        t = (i / 12) ** .85
+        q = math.acos(1 - 2 * (1 - t))
+        ogive.append((yb + (tip - yb) * t, rs * math.sqrt(max(0, (q - math.sin(2 * q) / 2) / math.pi))))
+    split = 10
+    p.lathe([(y0, rs), (y0 + .012, rs)], white, n, (False, False))
+    p.lathe([(y0 + .012, rs), (y0 + .017, rs + .004), (yb - .015, rs + .004), (yb - .01, rs)], orange, n, (False, False))
+    p.lathe([(yb - .01, rs)] + ogive[:split + 1], white, n, (False, False))
+    yt, rt = ogive[split]
+    p.lathe([(yt, rt), (yt, rt + .004), (yt + .012, rt + .003)] + [(y, r) for y, r in ogive[split + 1:-1]] + [(tip, .03, .012), (tip, 0)],
+            silver, n, (False, False))
+    skin = Rev(ogive)
+    p.pad(skin, math.pi / 2, yb + .1, .14, .1, dark, lift=.006, corner=.02)
+    return p
+
+
+@part('decoupler')
+def decoupler():
+    return build_decoupler('decoupler', 1.25, .22)
+
+
+@part('probe')
+def probe():
+    p = Part('probe', (1.25, .4, 1.25))
+    stack_flanges(p, 1.25, .4)
+    R = .6
+    # Octagonal bus wrapped in foil between the flanges; flats face the axes.
+    p.lathe([(-.148, R), (.148, R)], gold, 8, (False, False), phase=math.pi / 8, flat=True)
+    p.lathe([(-.2, .6), (-.148, .6)], dark, 48, (False, False))
+    p.lathe([(.148, .6), (.2, .6)], dark, 48, (False, False))
+    flat = R * math.cos(math.pi / 8)
+    for i, a in enumerate(angles(8)):
+        frame = polar(a, flat, 0)
+        if i % 2 == 0:
+            # Avionics box with a machined cover plate and a connector.
+            p.box((0, 0, .017), (.3, .22, .034), dark, .008, at=frame)
+            p.box((-.03, 0, .037), (.19, .16, .008), silver, .003, at=frame)
+            p.cyl((.11, -.06, .04), .016, .02, gold, 8, .003, 'Z', at=frame)
+        else:
+            # Louvred radiator.
+            p.box((0, 0, .006), (.3, .2, .012), silver, .004, at=frame)
+            for k in range(5):
+                p.box((0, (k - 2) * .036, .016), (.26, .018, .012), white, 0, at=frame)
+    # Star tracker and a stub antenna on the service side.
+    p.cyl((.19, .0, flat + .03), .03, .06, dark, 10, .005, 'Z', at=turn('Y', math.radians(-45)))
+    return p
+
+
+def fuselage_sheet(stations):
+    """Smooth nose surface through stations (y, half width, top, bottom, waterline): S(angle, y)."""
+    def at_(y):
+        s = stations
+        if y <= s[0][0]:
+            return s[0][1:]
+        for i in range(len(s) - 1):
+            if y <= s[i + 1][0]:
+                a, b = s[i], s[i + 1]
+                t = (y - a[0]) / (b[0] - a[0])
+                before, after = s[max(i - 1, 0)], s[min(i + 2, len(s) - 1)]
+                out = []
+                for k in range(1, 5):
+                    # Catmull-Rom through the neighbours, tangents scaled to this interval.
+                    m0 = (b[k] - before[k]) / max(1e-9, b[0] - before[0]) * (b[0] - a[0])
+                    m1 = (after[k] - a[k]) / max(1e-9, after[0] - a[0]) * (b[0] - a[0])
+                    out.append((2 * t ** 3 - 3 * t * t + 1) * a[k] + (t ** 3 - 2 * t * t + t) * m0
+                               + (-2 * t ** 3 + 3 * t * t) * b[k] + (t ** 3 - t * t) * m1)
+                return out
+        return s[-1][1:]
+
+    def surface(angle, y):
+        w, top, bottom, water = at_(y)
+        s = math.sin(angle)
+        return (w * math.cos(angle), y, water + (top - water if s > 0 else water - bottom) * s)
+    return Sheet(surface, -1)
+
+
+@part('cockpit')
+def cockpit():
+    p = Part('cockpit', (1.25, 2, 1.25))
+    rs = skin_radius(1.25)
+    neck = stack_flanges(p, 1.25, 2, top=False)
+    y0 = -1 + neck
+    # (y, half width, top, bottom, waterline): a drooped nose under a faired windscreen.
+    stations = [(y0, rs, rs, -rs, 0), (-.55, rs, .605, -rs, 0), (-.1, .595, .62, -.595, -.02), (.22, .57, .6, -.585, -.06),
+                (.42, .5, .4, -.56, -.12), (.62, .4, .16, -.5, -.18), (.8, .26, .0, -.41, -.22), (.94, .1, -.13, -.31, -.24)]
+    sheet = fuselage_sheet(stations)
+    ys = [y0, -.86, -.8, -.55, -.3, -.05, .12, .22, .32, .42, .52, .62, .72, .8, .88, .94]
+    around = 32
+    rings = [[sheet(TAU * i / around, y) for i in range(around)] for y in ys]
+    rings.append([(.012 * math.cos(TAU * i / around), .962, -.24 + .012 * math.sin(TAU * i / around)) for i in range(around)])
+    p.loft(rings, white, (False, True), mats=lambda j, i: orange if j == 1 else dark if j >= 11 else silver if j == 10 else white)
+    p.tube((0, .95, -.24), (0, 1, -.24), .008, silver, 6)
+    front = math.pi / 2
+    # Windscreen: two centre panes, two quarter panes, two side windows; anti-glare panel on the nose.
+    for side in (-1, 1):
+        p.window(sheet, front + side * math.radians(19), .33, .24, .3, dark, blue, rim=.028, lift=.02, recess=.016, corner=.03)
+        p.window(sheet, front + side * math.radians(58), .3, .22, .26, dark, blue, rim=.028, lift=.02, recess=.016, corner=.03)
+        p.window(sheet, front + side * math.radians(86), .0, .2, .26, dark, blue, rim=.024, lift=.016, recess=.012, corner=.05)
+        p.window(sheet, front + side * math.radians(24), .06, .16, .12, dark, blue, rim=.02, lift=.014, recess=.01, corner=.03)
+        # Crew door behind the side window.
+        p.pad(sheet, front + side * math.radians(88), -.52, .34, .5, white, lift=.01, corner=.06, chamfer=.004)
+    # Nose-gear door outline underneath and an access panel on each flank.
+    p.pad(sheet, -front, .25, .3, .46, white, lift=.006, corner=.03, chamfer=.003)
+    return p
+
+
+@part('jet')
+def jet():
+    p = Part('jet', (1.25, 1.2, 1.25))
+    n = 48
+    # Variable exhaust nozzle of sixteen flat petals, turbine exit and plug.
+    p.lathe([(-.6, .335), (-.6, .36), (-.38, .465)], dark, 16, (False, False), flat=True)
+    p.lathe([(-.38, .44), (-.6, .335)], dark, 16, (False, False), flat=True)
+    p.lathe([(-.42, 0), (-.42, .45)], black, 16, (False, False))
+    p.lathe([(-.585, 0), (-.57, .04, .01), (-.42, .17)], silver, 16, (False, False))
+    for a in angles(8):
+        c, s = math.cos(a), math.sin(a)
+        p.box((0, -.44, 0), (.012, .05, .26), silver, 0, at=polar(a, .3, 0))
+    # Nacelle: boat-tail, barrel, the band, and a rounded intake lip in bare metal.
+    p.lathe([(-.42, .44), (-.38, .478, .012), (-.3, .505), (-.2, .545)], white, n, (False, False))
+    p.lathe([(-.2, .545), (-.195, .551), (-.125, .573), (-.12, .569)], orange, n, (False, False))
+    p.lathe([(-.12, .569), (.1, .606), (.32, .622), (.42, .625), (.5, .625), (.545, .617)], white, n, (False, False))
+    p.lathe([(.545, .617), (.545, .621), (.58, .605, .012), (.6, .585), (.6, .565), (.585, .545, .012), (.54, .528)], silver, n,
+            (False, False))
+    p.lathe([(.54, .528), (.3, .5), (.25, .5, .01), (.25, 0)], black, n, (False, False))
+    # Fan: eighteen twisted blades and a spinner.
+    for a in angles(18):
+        stations_ = []
+        for r, pitch, chord in [(.12, 62, .075), (.31, 42, .1), (.497, 28, .085)]:
+            q = math.radians(pitch)
+            dy, ds = chord * math.sin(q), chord * math.cos(q)
+            t = .012
+            ring = []
+            for u, w in [(-1, 0), (0, 1), (1, 0), (0, -1)]:
+                y_ = .345 + u * dy / 2 + w * t / 2 * math.cos(q)
+                s_ = u * ds / 2 - w * t / 2 * math.sin(q)
+                ring.append((r * math.cos(a + s_ / r), y_, r * math.sin(a + s_ / r)))
+            stations_.append(ring)
+        p.loft(stations_, silver)
+    p.lathe([(.27, .135), (.36, .13, .02), (.47, .06, .02), (.5, 0)], dark, 20, (False, False))
+    # Accessory fairing and access doors.
+    barrel = Rev([(-.12, .569), (.1, .606), (.32, .622), (.46, .625)])
+    p.pad(barrel, math.pi / 2, .08, .2, .26, dark, lift=.006, corner=.03)
+    for a in (0, math.pi):
+        p.pad(Rev([(-.42, .478), (-.2, .545)]), a, -.31, .16, .1, dark, lift=.006, corner=.02)
+    return p
+
+
+@part('wing')
+def wing():
+    # Swept, tapered; the root rib lies at the origin side (the game hinges the fin about it).
+    p = wing_like('wing', (2, 1.6, .12), [(x, .8 - .66 * (x + 1), 1.6 - .75 * (x + 1), .108 - .038 * (x + 1)) for x in (-1, -.6, -.2, .2, .6, 1)],
+                  11, stripe=(.6, .7))
+    # Pivot boss at the root (the game turns the fin about it), spar and rib doublers, static wicks.
+    p.cyl((-.8, .13, 0), .17, .12, silver, 20, .014, 'Z')
+    p.box((-.988, .0, 0), (.024, 1.2, .1), dark, .006)
+    for x in (-.45, .1):
+        t = .108 - .038 * (x + 1)
+        lead = .8 - .66 * (x + 1)
+        p.box((x, lead - .42 * (1.6 - .75 * (x + 1)), 0), (.3, .2, t + .008), white, .004)
+    for y in (-.66, -.6):
+        p.tube((.9, y, 0), (.9, y - .1, 0), .005, dark, 4)
+    return p
+
+
+@part('wheel')
+def wheel():
+    p = Part('wheel', (.34, .7, .7))
+    n = 32
+    axle = turn('Z', -math.pi / 2)
+    tyre = [(-.15, .212), (-.166, .25, .02), (-.158, .31, .02), (-.118, .345, .014)]
+    for y in (-.075, 0, .075):
+        tyre += [(y - .012, .35), (y - .007, .341), (y + .007, .341), (y + .012, .35)]
+    tyre += [(.118, .345, .014), (.158, .31, .02), (.166, .25, .02), (.15, .212)]
+    p.lathe(tyre, black, n, (False, False), at=axle)
+    for side in (1, -1):
+        mirror = axle @ Matrix.Diagonal((1, side, 1, 1))
+        p.lathe([(.15, .212), (.15, .224), (.162, .22), (.162, .196), (.128, .184, .008), (.108, .1, .01),
+                 (.132, .086), (.132, .058)], silver, n, (False, False), at=mirror, flip=True)
+        p.lathe([(.132, .058), (.162, .05, .006), (.17, .03, .006), (.17, 0)], orange, 20, (False, False), at=mirror, flip=True)
+        for a in angles(5):
+            p.box((0, .124, 0), (.034, .026, .1), silver, 0, at=mirror @ polar(a, .138, 0))
+            p.cyl((0, .164, 0), .011, .012, dark, 6, 0, at=mirror @ polar(a + TAU / 10, .04, 0), flat=True)
+    return p
+
+
+@part('truss')
+def truss():
+    p = Part('truss', (1, 1, 1))
+    e, node = .455, .09
+    for x in (-e, e):
+        for y in (-e, e):
+            for z in (-e, e):
+                p.box((x, y, z), (node, node, node), silver, .014)
+    for a in (-e, e):
+        for b in (-e, e):
+            p.tube((a, -e, b), (a, e, b), .03, silver, 8, cap=(False, False))
+            p.tube((-e, a, b), (e, a, b), .026, dark, 8, cap=(False, False))
+            p.tube((b, a, -e), (b, a, e), .026, dark, 8, cap=(False, False))
+    # One diagonal per side face, running round the bay in a zigzag.
+    for i, (a, b) in enumerate([((-e, -e), (e, -e)), ((e, -e), (e, e)), ((e, e), (-e, e)), ((-e, e), (-e, -e))]):
+        lo, hi = (-e, e) if i % 2 == 0 else (e, -e)
+        p.tube((a[0], lo, a[1]), (b[0], hi, b[1]), .02, silver, 6, cap=(False, False))
+    return p
+
+
+@part('solar')
+def solar():
+    p = Part('solar', (2, 1, .08))
+    # Four hinged cell panels on a honeycomb substrate; the shader draws the cells.
+    p.box((0, 0, -.006), (2, 1, .036), silver, .008)
+    for i in range(4):
+        x = (i - 1.5) * .495
+        p.box((x, 0, .02), (.468, .95, .026), cell, .005)
+    for y in (-.4875, .4875):
+        p.box((0, y, .026), (2, .025, .028), silver, .005)
+    for i in range(3):
+        p.cyl(((i - 1) * .495, 0, .024), .014, .9, dark, 6, 0)
+    for x in (-.66, 0, .66):
+        p.box((x, 0, -.031), (.05, .94, .018), dark, .005)
+    p.box((0, 0, -.031), (1.9, .05, .018), dark, .005)
+    return p
+
+
+@part('pontoon')
+def pontoon():
+    p = Part('pontoon', (1, 3, .8))
+    # (y, half beam, keel, chine, deck): planing forebody, step, tapered afterbody; +Y is the bow, +Z the deck.
+    table = [(-1.5, .03, .0, .06, .27), (-1.3, .22, -.15, -.05, .34), (-.9, .4, -.26, -.14, .36), (-.22, .49, -.31, -.19, .36),
+             (-.18, .495, -.4, -.22, .36), (.5, .5, -.4, -.22, .36), (1., .42, -.37, -.12, .36), (1.3, .27, -.24, .04, .34),
+             (1.45, .12, -.06, .16, .31), (1.5, .012, .2, .22, .27)]
+
+    def at_(y):
+        for a, b in zip(table, table[1:]):
+            if y <= b[0] + 1e-9:
+                t = (y - a[0]) / (b[0] - a[0])
+                return [a[k] + (b[k] - a[k]) * t for k in range(1, 5)]
+        return table[-1][1:]
+
+    bands = [(-.76, -.64), (.64, .76)]
+    ys = sorted(set([-1.5, -.22, -.18, 1.5] + [round(-1.4 + .1 * i, 3) for i in range(30) if abs(-1.4 + .1 * i + .2) > .04]
+                    + [y for band in bands for y in band]))
+    rings = []
+    for y in ys:
+        # Linear table, rounded off lengthwise except at the step and the ends.
+        e = 0 if abs(y + .2) < .11 or abs(y) > 1.44 else min(.09, abs(y + .2) - .1, 1.5 - abs(y))
+        w, keel, chine, deck = [sum(v) / 3 for v in zip(at_(y - e), at_(y), at_(y + e))]
+        g = min(.07, w * .5)
+        side = deck - chine
+        half = fillet([(0, keel), (w * .93, chine, .012), (w, chine + side * .28, side * .12), (w, deck - g, g * .5),
+                       (w - g, deck, g * .5), (0, deck)], segs=2)[:-1]
+        rings.append([(x, y, z) for x, z in half] + [(-x, y, z) for x, z in reversed(half[1:])])
+    painted = [any(a - 1e-9 <= y < b - 1e-9 for a, b in bands) for y in ys]
+    p.loft(rings, white, mats=lambda j, i: orange if painted[j] else white)
+    # Deck: mounting saddle, walkway plate, mooring cleats, a keel strip along the planing bottom.
+    p.box((0, 0, .365), (.56, 1.5, .05), dark, .012)
+    p.box((0, 0, .39), (.44, .7, .02), silver, .006)
+    for y in (-1.05, 1.05):
+        p.box((0, y, .37), (.05, .16, .03), silver, .008)
+    p.box((0, .4, -.392), (.03, 1.1, .016), silver, .004)
+    return p
+
+
+@part('ballast')
+def ballast():
+    p = Part('ballast', (1.25, 1, 1.25))
+    n, rs = 48, skin_radius(1.25)
+    neck = stack_flanges(p, 1.25, 1)
+    y0, y1 = -.5 + neck, .5 - neck
+    # Pressure hull with three external frames, vermilion bands between them.
+    profile = [(y0, rs)]
+    for y in (-.3, 0, .3):
+        profile += [(y - .03, rs), (y - .022, rs + .02, .005), (y + .022, rs + .02, .005), (y + .03, rs)]
+    profile += [(y1, rs)]
+    p.lathe(profile, dark, n, (False, False))
+    for y in (-.15, .15):
+        p.lathe([(y - .04, rs + .001), (y - .035, rs + .005), (y + .035, rs + .005), (y + .04, rs + .001)], orange, n, (False, False))
+    hull = Rev([(-1, rs), (1, rs)])
+    front = math.pi / 2
+    for side in (-1, 1):
+        p.grille(hull, front + side * .42, -.15, .2, .18, silver, silver, 4, lift=.012)
+    service_ports(p, hull, front, .15, 1, .24)
+    feedline(p, rs, y0 + .08, y1 - .08, math.radians(-90), 1, silver, .034)
+    for a in (0, math.pi):
+        point = (rs * math.cos(a), .15, rs * math.sin(a))
+        p.lathe([(-.005, .06), (.014, .06, .005), (.014, .03), (.025, .03, .005), (.025, 0)], silver, 12, (False, False),
+                at=along((math.cos(a), 0, math.sin(a)), point))
+    return p
+
+
+@part('propeller')
+def propeller():
+    p = Part('propeller', (.8, .5, .8))
+    # Fixed pod and shaft, bodies of revolution about the shaft: the game spins the one foil mesh about the
+    # catalogue's screwPivot and tests that the titanium stays on that axis. Five blades do not sit centred
+    # in their box, so the shaft lies 27.4 mm off the part's centre; the transom plate, which carries no
+    # such constraint, spans the box in X and puts the centre where the catalogue expects it.
+    offset = .02741155
+    p.box((offset, .232, 0), (.8, .036, .2), dark, .012)
+    p.lathe([(.215, .12), (.2, .165, .02), (.06, .165, .03), (-.02, .1, .02), (-.06, .075)], dark, 24, (True, False), flip=True)
+    p.lathe([(-.06, .06), (-.1, .06)], silver, 16, (False, False), flip=True)
+    p.lathe([(-.215, .07), (-.25, .04, .012), (-.25, 0)], orange, 16, (False, False), flip=True)
+    blades = 5
+
+    def rotor(c, rho=.105):
+        """Five pitched, lens-section leaf blades whose round tip of radius rho is centred at radius c."""
+        solids = []
+        for a in angles(blades):
+            rings = []
+            radii = [.07, .11, .16, .22] + [c + rho * math.sin(math.radians(q)) for q in (-25, 5, 35, 60, 78, 88.5)]
+            for r in radii:
+                full = math.sqrt(max(1e-6, rho * rho - (r - c) ** 2))
+                half = full if r >= radii[4] else .03 + (math.sqrt(rho * rho - (radii[4] - c) ** 2) - .03) * (
+                    (r - .07) / (radii[4] - .07)) ** .7
+                pitch = math.atan2(.19, r)  # constant-pitch helix
+                thick = .015 * (1 - .65 * (r - .07) / (c + rho - .07))
+                ring = []
+                for u, w in [(-1, 0), (-.5, .8), (0, 1), (.5, .8), (1, 0), (0, -1)]:
+                    s_ = u * half * math.cos(pitch) - w * thick * math.sin(pitch)
+                    y_ = -.155 + u * half * math.sin(pitch) * .9 + w * thick * math.cos(pitch)
+                    ring.append((r * math.cos(a + s_ / r), y_, r * math.sin(a + s_ / r)))
+                rings.append(ring)
+            solids.append(rings)
+        return solids
+
+    # The rotor's own box must be 0.8 m wide (in Z; in X it is narrower): solve the tip centre for that.
+    lo, hi = .2, .4
+    for _ in range(50):
+        c = (lo + hi) / 2
+        reach = max(v[2] for rings in rotor(c) for ring in rings for v in ring)
+        lo, hi = (c, hi) if reach < .4 else (lo, c)
+    for rings in rotor(c):
+        p.loft(rings, gold)
+    p.lathe([(-.095, .058), (-.095, .085, .008), (-.215, .085, .008), (-.215, .058)], gold, 16, (False, False), flip=True)
+    return p
+
+
+for ident_, span_, chord_, thick_ in [('stabilizer', 1.8, .65, .09), ('elevator', 1.8, .4, .08), ('aileron', 1.4, .3, .07),
+                                      ('rudder', .8, .4, .07)]:
+    part(ident_)(lambda i=ident_, s=span_, c=chord_, t=thick_: control_surface(i, s, c, t, i != 'stabilizer'))
+
+print('COMPLETE: %d GLB parts' % len(parts))
+if not ONLY:
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'orbital-parts.blend'))
+studio_render(os.path.join(ROOT, 'assets-source', 'parts-preview.png'),
+              [(objects, ((i % 5 - 2) * 3.1, (i // 5 - 1.5) * 3.4, 1.65), ident.upper()) for i, (ident, objects) in enumerate(parts.items())])

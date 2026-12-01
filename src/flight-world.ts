@@ -4,7 +4,8 @@
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
 import {MOON, bodyState, bodyUp, bodyOrbitState} from './celestial.js';
-import {FlightScenery, surfaceMaterial} from './flight-scenery.js';
+import {FlightScenery, moonMaterial, setSurfacePatch, surfaceMaterial} from './flight-scenery.js';
+import {warmNoise} from './sky-noise.js';
 import {loadCampus, addPadBuildings, addRunwayHangar} from './campus-scenery.js';
 import {addLaunchpad} from './launchpad-scenery.js';
 import {addSurveyMarkers} from './survey-markers.js';
@@ -13,11 +14,59 @@ import {RUNWAY} from './runway-navigation.js';
 import {launchSiteOrientation, surfaceOrientation} from './surface-frame.js';
 import {state} from './app-state.js';
 import {currentFlight, flightCenter} from './current-flight.js';
-import {sceneCore, mat} from './scene.js';
+import {sceneCore, mat, mainRenderQuality} from './scene.js';
 import {assets} from './asset-loader.js';
 import {disposeVisuals} from './part-visuals.js';
-let surfacePatch: T.Mesh;
-let moonGlobe: T.Mesh, groundFacilities: T.Group, runwaySite: T.Group;
+let surfacePatch: T.Mesh, moonPatch: T.Mesh;
+let planetGlobe: T.Mesh, moonGlobe: T.Mesh, groundFacilities: T.Group, runwaySite: T.Group;
+let moonGlobeMaterial: T.Material;
+/** Angular radius of the exact surface caps: beyond the horizon up to low orbit. */
+const PATCH_EXTENT = 0.62,
+  // The globe is cut out a little inside the cap's rim so the two overlap.
+  PATCH_CUT = Math.cos(PATCH_EXTENT - 0.012);
+/**
+ * A cap of the sphere of `radius` centred on its top at the origin, as rings that widen with distance:
+ * a few centimetres from the true sphere under the craft (the globes' facets sag by tens of metres
+ * there), and round to the horizon.
+ */
+function surfaceCap(radius: number): T.BufferGeometry {
+  const spokes = 144,
+    arcs: number[] = [];
+  // Rings no wider than 5 km: the far rings draw the horizon seen from altitude, and beyond 4 km from
+  // the craft they carry the distant relief (see reliefVertexGLSL).
+  for (let arc = 30; arc < PATCH_EXTENT * radius; arc += Math.min(arc * 0.09, 5000)) arcs.push(arc);
+  arcs.push(PATCH_EXTENT * radius);
+  const positions = [0, 0.01, 0],
+    normals = [0, 1, 0],
+    indices: number[] = [];
+  arcs.forEach((arc, ring) => {
+    const angle = arc / radius,
+      sine = Math.sin(angle),
+      drop = -2 * radius * Math.sin(angle / 2) ** 2 + 0.01;
+    for (let k = 0; k < spokes; k++) {
+      const a = (2 * Math.PI * k) / spokes,
+        next = (k + 1) % spokes,
+        here = 1 + ring * spokes;
+      positions.push(radius * sine * Math.cos(a), drop, radius * sine * Math.sin(a));
+      normals.push(sine * Math.cos(a), Math.cos(angle), sine * Math.sin(a));
+      if (ring === 0) indices.push(0, here + next, here + k);
+      else
+        indices.push(
+          here - spokes + k,
+          here - spokes + next,
+          here + k,
+          here + k,
+          here - spokes + next,
+          here + next
+        );
+    }
+  });
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
+  geometry.setIndex(indices);
+  return geometry;
+}
 let campus: 'missing' | 'loading' | 'added' = 'missing';
 /** Materials of the planet globe and the surface patch (read each frame by the flight scenery). */
 export let planetMaterial: ReturnType<typeof surfaceMaterial>,
@@ -64,29 +113,27 @@ export function buildTestWorld(time: number) {
   testWorld.clear();
   groundFacilities = new T.Group();
   testWorld.add(groundFacilities);
-  planetMaterial = surfaceMaterial();
-  const globe = new T.Mesh(new T.SphereGeometry(PLANET.radius, 256, 128), planetMaterial);
-  globe.layers.set(1);
-  globe.position.copy(center);
-  testWorld.add(globe);
-  moonGlobe = new T.Mesh(new T.SphereGeometry(MOON.radius, 192, 96), mat('#92918d', 0, 1));
+  const tier = mainRenderQuality().tier;
+  planetMaterial = surfaceMaterial({tier, globe: true});
+  planetGlobe = new T.Mesh(new T.SphereGeometry(PLANET.radius, 256, 128), planetMaterial);
+  planetGlobe.layers.set(1);
+  planetGlobe.position.copy(center);
+  testWorld.add(planetGlobe);
+  moonGlobeMaterial = moonMaterial({tier, globe: true});
+  moonGlobe = new T.Mesh(new T.SphereGeometry(MOON.radius, 192, 96), moonGlobeMaterial);
   moonGlobe.layers.set(1);
   moonGlobe.position.copy(bodyState(MOON, time).position);
   testWorld.add(moonGlobe);
-  const geometry = new T.PlaneGeometry(4000, 4000, 64, 64);
-  geometry.rotateX(-Math.PI / 2);
-  const positions = geometry.attributes.position;
-  for (let i = 0; i < positions.count; i++) {
-    const x = positions.getX(i),
-      z = positions.getZ(i);
-    positions.setY(i, Math.sqrt(PLANET.radius ** 2 - x * x - z * z) - PLANET.radius + 0.01);
-  }
-  geometry.computeVertexNormals();
-  patchMaterial = surfaceMaterial();
-  surfacePatch = new T.Mesh(geometry, patchMaterial);
-  state.flightScenery = new FlightScenery(testWorld);
-  surfacePatch.receiveShadow = true;
-  testWorld.add(surfacePatch);
+  patchMaterial = surfaceMaterial({tier, relief: true});
+  surfacePatch = new T.Mesh(surfaceCap(PLANET.radius), patchMaterial);
+  const scenery = new FlightScenery(testWorld, tier),
+    moonPatchMaterial = moonMaterial({tier, relief: true});
+  state.flightScenery = scenery;
+  scenery.track(moonGlobeMaterial, moonPatchMaterial);
+  moonPatch = new T.Mesh(surfaceCap(MOON.radius), moonPatchMaterial);
+  surfacePatch.receiveShadow = moonPatch.receiveShadow = true;
+  surfacePatch.frustumCulled = moonPatch.frustumCulled = false;
+  testWorld.add(surfacePatch, moonPatch);
   addLaunchpad(groundFacilities, assets.get('launchpad'));
   addSurveyMarkers(groundFacilities, assets);
   runwaySite = new T.Group();
@@ -108,6 +155,8 @@ export function buildTestWorld(time: number) {
   addRunwayMarkings(runwaySite);
   worldObjects = new Set(testWorld.children);
 }
+/** Idle-time preparation for the first flight, safe to call every frame from the workshop. */
+export const warmFlightWorld = warmNoise;
 export function updateWorldGeometry() {
   const fl = currentFlight(),
     o = fl.orbit || bodyOrbitState(flightCenter(), fl.vel, fl.universalTime);
@@ -115,7 +164,24 @@ export function updateWorldGeometry() {
   groundFacilities.quaternion.copy(surfaceOrientation(fl.universalTime));
   groundFacilities.position.copy(center);
   const up = bodyUp(fl.pos, fl.universalTime);
-  surfacePatch.visible = o.bodyId === 'planet';
-  surfacePatch.position.copy(up).multiplyScalar(o.body.radius).add(o.center);
-  surfacePatch.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), up);
+  // The cap of the body the craft belongs to follows the craft; that body's globe steps aside under it,
+  // and is not drawn at all while the cap reaches past the eye's horizon (low and near the craft).
+  const eye = sceneCore().camera.position;
+  for (const [patch, globe, material, own] of [
+    [surfacePatch, planetGlobe, planetMaterial, o.bodyId === 'planet'],
+    [moonPatch, moonGlobe, moonGlobeMaterial, o.bodyId !== 'planet']
+  ] as const) {
+    patch.visible = own;
+    setSurfacePatch(material, own ? up : null, PATCH_CUT);
+    globe.visible = true;
+    if (!own) continue;
+    patch.position.copy(up).multiplyScalar(o.body.radius).add(o.center);
+    patch.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), up);
+    const reach = PATCH_EXTENT * o.body.radius,
+      height = eye.distanceTo(o.center) - o.body.radius;
+    globe.visible = !(
+      height > -1000 &&
+      eye.distanceTo(patch.position) + Math.sqrt(2 * o.body.radius * Math.max(height, 0)) < 0.8 * reach
+    );
+  }
 }

@@ -349,6 +349,9 @@ const BASE_PARTS = {
     cat: '指令',
     mass: 620,
     size: [1.25, 1.3, 1.25],
+    // The pressure hull's own volume (a 1.25 m to 0.6 m frustum): with a heat shield and a parachute the
+    // pod floats about a third out of the water after a splashdown.
+    volume: 0.9,
     control: true,
     commandFrame: 'axial',
     reactionTorque: 7000,

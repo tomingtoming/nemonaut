@@ -1,6 +1,8 @@
 import {showBrakeState} from './flight-controls.js';
 import {rollKeys, throttleUp, throttleDown, keyAxis, pitchKeys, yawKeys} from './flight-keyboard.js';
-import {overWater} from './surface-frame.js';
+import {overWater, surfaceOrientation} from './surface-frame.js';
+import {applyShadowFit, fitShadow, partsRadius} from './flight-shadows.js';
+import {SUN_DIRECTION} from './power.js';
 import {manualTranslation} from './flight-input.js';
 // The per-frame loop: audio, failure captions, the space center
 // render, throttle keys, time warp and coasting, physics stepping with the autopilots and docking, part and
@@ -13,7 +15,7 @@ import type {mountFailureLog} from './failure-feedback.js';
 import {failureCaption} from './failure-events.js';
 import {syncCargoVisual} from './cargo-geometry.js';
 import {engineShrouds, syncEngineShrouds, type EngineShroudSpec} from './engine-shrouds.js';
-import {updateEnginePlume} from './engine-plume.js';
+import {updateFlightEffects} from './flight-fx.js';
 import {chuteNames} from './recovery.js';
 import {constrainSurfaceCamera, orbitByArrows} from './camera-up.js';
 import {physicalWarpStop} from './physics-clock.js';
@@ -24,14 +26,14 @@ import {PARTS} from './catalog.js';
 import type {FlightPart} from './core.js';
 import {setText} from './dom.js';
 import {navigationVelocity} from './navigation.js';
-import {bodyState, bodyUp, referenceBody} from './celestial.js';
+import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
 import {state} from './app-state.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
 import {sceneCore, selectionOverlays, objects, flightFocus, setCameraUp} from './scene.js';
 import {assets} from './asset-loader.js';
 import {updateGearVisual, updateRCSVisual, updateScrewVisual} from './part-visuals.js';
-import {updateWorldGeometry, planetMaterial, patchMaterial} from './flight-world.js';
+import {updateWorldGeometry, warmFlightWorld, planetMaterial, patchMaterial} from './flight-world.js';
 import {updateFlightChallenges} from './exploration-ui.js';
 import {updatePlacementCopies} from './workshop-place.js';
 import {dockingPilot} from './docking-ui.js';
@@ -39,7 +41,7 @@ import {updateOrbit} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio as flightAudio} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
 import {updateInfo} from './info-hub.js';
-import {parachuteVisuals, exhaust, allDebris, updateDebrisVisuals, controlName} from './flight-visuals.js';
+import {parachuteVisuals, allDebris, updateDebrisVisuals, controlName} from './flight-visuals.js';
 import {showCoastBlocker, updateDebrisList, updateNavigation} from './flight-hud.js';
 import {cameraKeys} from './keyboard-input.js';
 import {metrics} from './metrics.js';
@@ -79,13 +81,23 @@ export function startFrameLoop(
   const partById = new Map<string, FlightPart>();
   let shroudParts: readonly FlightPart[] | null = null,
     shroudSpecs: EngineShroudSpec[] = [];
+  let shadowParts: readonly FlightPart[] | null = null,
+    shadowRadiusOfParts = 0;
+  let shownMode: 'centre' | 'flight' | 'workshop' | null = null;
   function animate(now: number) {
     requestAnimationFrame(animate);
-    metrics.frame(state.atCenter ? 'centre' : state.flight ? 'flight' : 'workshop');
-    const {renderer, scene, viewport, camera, controls, ambient, sun, craftRoot} = sceneCore(),
+    const mode = state.atCenter ? 'centre' : state.flight ? 'flight' : 'workshop';
+    metrics.frame(mode);
+    const {pipeline, renderer, scene, viewport, camera, controls, ambient, sun, craftRoot} = sceneCore(),
       {highlight, partHover} = selectionOverlays(),
       {maneuverPanel, orbitalPanel, cruisePanel, flightPause, deliveryPanel} = flightPanels(),
       gameAudio = flightAudio();
+    // A scene change loads and compiles for a while: the frame-time governors skip those frames.
+    if (mode !== shownMode) {
+      shownMode = mode;
+      pipeline.settle(now);
+      state.centerView?.pipeline.settle(now);
+    }
     gameAudio.update(state.flight, state.atCenter, flightPause.paused);
     failureVisuals.update(state.atCenter ? null : state.flight);
     if (state.flight && !state.atCenter)
@@ -317,11 +329,30 @@ export function startFrameLoop(
       camera.position.add(delta);
       controls.target.add(delta);
       flightFocus.copy(focus);
-      sun.position.copy(state.flight.pos).add(new T.Vector3(12, 24, 12));
-      sun.target.position.copy(state.flight.pos);
-      for (const e of exhaust) {
-        updateEnginePlume(e.mesh, state.flight.engineThrust.get(e.id) || 0, state.flight.crashed, now);
+      {
+        const time = state.flight.universalTime,
+          body = referenceBody(flightFocus, time);
+        if (state.flight.parts !== shadowParts) {
+          shadowParts = state.flight.parts;
+          shadowRadiusOfParts = partsRadius(shadowParts, type => PARTS[type]?.size);
+        }
+        applyShadowFit(
+          sun,
+          SUN_DIRECTION,
+          fitShadow({
+            focus: flightFocus,
+            vesselRadius: shadowRadiusOfParts,
+            cameraDistance: camera.position.distanceTo(controls.target),
+            sunDirection: SUN_DIRECTION,
+            up: bodyUp(flightFocus, time, body),
+            altitude: bodyAltitude(flightFocus, time, body),
+            groundCentre: bodyState(body, time).position,
+            groundOrientation: surfaceOrientation(time, body),
+            mapSize: sun.shadow.mapSize.x
+          })
+        );
       }
+      updateFlightEffects(state.flight);
       setText(hud.alt, (state.flight.orbit?.altitude || 0).toFixed(1));
       setText(
         hud.speed,
@@ -393,20 +424,25 @@ export function startFrameLoop(
         constrainSurfaceCamera(controls, bodyState(body, state.flight.universalTime).position, body.radius);
     }
     if (!state.flight) updatePlacementCopies();
+    if (!state.flight) warmFlightWorld();
     if (state.flight) updateWorldGeometry();
     if (state.flight)
       scene.fog =
-        state.flightScenery?.update(camera, state.flight.universalTime, sun, ambient, [
-          planetMaterial,
-          patchMaterial
-        ]) || null;
+        state.flightScenery?.update(
+          camera,
+          state.flight.universalTime,
+          sun,
+          ambient,
+          [planetMaterial, patchMaterial],
+          {renderer, scene}
+        ) || null;
     if (highlight.visible) highlight.update();
     if (partHover.visible) {
       craftRoot.updateWorldMatrix(true, true);
       partHover.update();
     }
     deliveryPanel.updateMarker(camera, viewport.clientWidth, viewport.clientHeight);
-    renderer.render(scene, camera);
+    pipeline.render(scene, camera, now);
   }
   requestAnimationFrame(animate);
 }

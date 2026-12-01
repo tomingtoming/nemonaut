@@ -2240,5 +2240,7 @@
  "アクショングループを作動（割り当ては部品の設定窓・操作窓）": "Fire an action group (assign in a part's settings or action window)",
  "左の番号つきボタン": "Numbered buttons on the left",
  "アクショングループを作動（割り当てた機体だけに出る）": "Fire an action group (shown only on craft with assignments)",
- "キー ": "Key "
+ "キー ": "Key ",
+ "部品画像の背景を描けません": "The part image background cannot be drawn",
+ "小道具の形状を結合できません": "The prop geometry cannot be merged"
 }

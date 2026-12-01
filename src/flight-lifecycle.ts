@@ -4,6 +4,7 @@
 // through the fleet and does not notify). Calls up into app.ts through app-hooks. No import-time side effects.
 import * as T from 'three';
 import {createEnginePlume} from './engine-plume.js';
+import {releaseFlightEffects} from './flight-fx.js';
 import {showBrakeState, updateFlightControls} from './flight-controls.js';
 import {WorldRuntime} from './world-runtime.js';
 import {selectVessel, canControl} from './fleet.js';
@@ -21,6 +22,7 @@ import {buildTestWorld} from './flight-world.js';
 import {clearInterferenceHighlight} from './workshop-panels.js';
 import {cancelPlacement} from './workshop-place.js';
 import {setBay} from './workshop-toolbar.js';
+import {leaveWorkshopLighting} from './workshop-bay.js';
 import {updateOrbit} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio} from './flight-shared.js';
 import {flightPanels, partWindowPanels} from './flight-panels.js';
@@ -98,6 +100,7 @@ export function startFlight(restored: Flight | null = null) {
     !state.flight.parts.some(p => PARTS[p.type].thrust);
   testWorld.visible = true;
   bay.visible = false;
+  leaveWorkshopLighting();
   scene.background = new T.Color('#8eb5c8');
   scene.fog = new T.Fog('#9fbdc5', 300, 2000);
   document.body.classList.add('flying');
@@ -166,11 +169,7 @@ export function switchVessel(target: Flight) {
       blueprint = state.parts;
     keys.clear();
     state.launchPilot = null;
-    exhaust.forEach(e => {
-      e.mesh.geometry.dispose();
-      e.mesh.material.dispose();
-    });
-    exhaust.length = 0;
+    releaseFlightEffects();
     state.flight = next;
     state.parts = structuredClone(next.parts);
     hooks.rebuild();
@@ -201,6 +200,7 @@ export function endFlight() {
   designPartWindows.clear();
   sun.intensity = 2.4;
   ambient.intensity = 0.9;
+  state.flightScenery?.leave(scene, sun, ambient);
   trajectoryPanel.reset();
   if (state.flight) state.universalTime = state.flight.universalTime;
   $('#dockingPanel', 'details').hidden = true;
@@ -211,11 +211,7 @@ export function endFlight() {
   state.flight?.dispose();
   state.flight = null;
   state.worldRuntime = null;
-  exhaust.forEach(e => {
-    e.mesh.geometry.dispose();
-    e.mesh.material.dispose();
-  });
-  exhaust.length = 0;
+  releaseFlightEffects();
   craftRoot.position.set(0, 0, 0);
   craftRoot.quaternion.identity();
   testWorld.visible = false;
@@ -266,11 +262,7 @@ export function refreshDockedFlight(next: Flight) {
   const blueprint = state.parts;
   keys.clear();
   state.launchPilot = null;
-  for (const e of exhaust) {
-    e.mesh.geometry.dispose();
-    e.mesh.material.dispose();
-  }
-  exhaust.length = 0;
+  releaseFlightEffects();
   state.flight = next;
   state.parts = structuredClone(next.parts);
   hooks.rebuild();

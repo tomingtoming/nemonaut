@@ -1,49 +1,37 @@
-"""BP-1000 radial battery, Blender Z-up / game Y-up, 0.8 x 0.3 x 0.5 m."""
-import bpy, math, os
-from mathutils import Vector
-root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.context.scene.unit_settings.system='METRIC'
-def mat(name,color,metal=0,rough=.4):
- m=bpy.data.materials.new(name);m.diffuse_color=(*color,1);m.use_nodes=True
- p=m.node_tree.nodes.get('Principled BSDF');p.inputs['Base Color'].default_value=(*color,1);p.inputs['Metallic'].default_value=metal;p.inputs['Roughness'].default_value=rough
- return m
-ivory=mat('Ceramic white insulation',(.79,.82,.77),.25)
-dark=mat('Graphite case and gasket',(.035,.05,.055),.3)
-steel=mat('Brushed mounting hardware',(.35,.42,.45),.8,.25)
-yellow=mat('Electrical safety ochre',(.95,.52,.045),.15)
-red=mat('Positive terminal insulator',(.55,.045,.025),.1)
-def box(name,size,location,material,bevel=.008):
- bpy.ops.mesh.primitive_cube_add(size=1,location=location);o=bpy.context.object;o.name=name;o.dimensions=size;bpy.ops.object.transform_apply(location=False,rotation=False,scale=True);o.data.materials.append(material)
- if bevel:
-  b=o.modifiers.new('Machined radii','BEVEL');b.width=bevel;b.segments=3;o.modifiers.new('Weighted normals','WEIGHTED_NORMAL')
- return o
-def bolt(name,position,radius=.012,depth=.009,material=steel):
- bpy.ops.mesh.primitive_cylinder_add(vertices=12,radius=radius,depth=depth,location=position);o=bpy.context.object;o.name=name;o.data.materials.append(material);return o
-box('Lower battery enclosure',(.72,.44,.19),(0,0,-.025),dark,.018)
-box('Sealed lid',(.73,.45,.055),(0,0,.0975),ivory,.012)
-box('Lid gasket',(.734,.454,.009),(0,0,.066),dark,.004)
-for x in [-.34,.34]:
- box('Structural mounting shoe',(.12,.50,.035),(x,0,-.1325),steel,.008)
- for y in [-.214,.214]:bolt('Mounting fastener',(x,y,-.108),.014,.012)
-for x in [-.30,.30]:
- for y in [-.18,.18]:bolt('Lid captive screw',(x,y,.128),.012,.006)
-for x in [-.24,-.16,-.08,0,.08,.16,.24]:
- for y in [-.222,.222]:box('Cooling rib',(.025,.018,.115),(x,y,-.025),steel,.004)
-for x,material in [(-.25,red),(.25,dark)]:
- bolt('Insulated terminal collar',(x,.12,.130),.025,.025,material)
- bolt('Recessed power stud',(x,.12,.146),.013,.008,steel)
-box('Electrical nameplate',(.29,.14,.003),(0,-.045,.127),yellow,.005)
-bpy.ops.object.text_add(location=(0,-.065,.130));label=bpy.context.object;label.name='Capacity marking';label.data.body='1000 EC';label.data.align_x='CENTER';label.data.size=.044;label.data.extrude=.0003;label.data.materials.append(dark)
-bpy.ops.object.convert(target='MESH')
-bpy.context.view_layer.update()
-bpy.ops.export_scene.gltf(filepath=os.path.join(root,'src/assets/parts','battery.glb'),export_format='GLB',export_yup=True)
-# Preview rig is saved in the editable source, excluded from the exported part.
-bpy.ops.object.camera_add(location=(1.25,-1.25,1.05));camera=bpy.context.object;camera.rotation_euler=(Vector((0,0,0))-camera.location).to_track_quat('-Z','Y').to_euler();camera.data.type='ORTHO';camera.data.ortho_scale=1.25;bpy.context.scene.camera=camera
-for pos,energy,size in [((1,-2,3),240,3),((-2,-1,1),140,2),((0,2,2),200,2)]:
- bpy.ops.object.light_add(type='AREA',location=pos);light=bpy.context.object;light.data.energy=energy;light.data.shape='DISK';light.data.size=size;light.rotation_euler=(-light.location).to_track_quat('-Z','Y').to_euler()
-s=bpy.context.scene;s.render.engine='CYCLES';s.cycles.samples=32;s.render.resolution_x=800;s.render.resolution_y=600;s.render.resolution_percentage=100;s.render.film_transparent=False
-s.world=bpy.data.worlds.new('Studio');s.world.use_nodes=True;s.world.node_tree.nodes['Background'].inputs[0].default_value=(.065,.085,.10,1)
-s.render.image_settings.file_format='PNG';s.render.filepath=os.path.join(root,'artifacts','battery146.png')
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'assets-source','battery.blend'))
-bpy.ops.render.render(write_still=True)
+"""BP-1000 radial battery: finned case on two mounting shoes, sealed lid with terminals and a handle.
+Run with  blender --background --python assets-source/generate_battery.py
+Game coordinates: 0.8 x 0.3 x 0.5 m, +Y is the lid.
+"""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nemonaut_kit import *
+
+reset_scene()
+ivory = material('Ceramic white insulation', (.79, .82, .77), .25)
+dark = material('Graphite case and gasket', (.035, .05, .055), .3)
+steel = material('Brushed mounting hardware', (.35, .42, .45), .8, .25)
+yellow = material('Electrical safety ochre', (.95, .52, .045), .15)
+red = material('Positive terminal insulator', (.55, .045, .025), .1)
+
+p = Part('battery', (.8, .3, .5))
+p.box((0, -.025, 0), (.72, .19, .44), dark, .02)
+p.box((0, .095, 0), (.735, .05, .455), ivory, .014)
+for x in (-.34, .34):
+    p.box((x, -.1325, 0), (.12, .035, .5), steel, .008)
+    for z in (-.218, .218):
+        p.cyl((x, -.111, z), .016, .012, dark, 6, flat=True)
+for i in range(8):
+    x = (i - 3.5) * .068
+    for z in (-.224, .224):
+        p.box((x, -.03, z), (.022, .13, .02), steel, .005)
+for x in (-.31, .31):
+    for z in (-.185, .185):
+        p.cyl((x, .123, z), .012, .008, steel, 6, flat=True)
+for x, insulator in ((-.25, red), (.25, dark)):
+    p.lathe([(.118, .034), (.134, .034, .004), (.14, .022), (.14, .014)], insulator, 12, (False, False), at=move(x, 0, -.12))
+    p.lathe([(.14, .014), (.15, .014, .003), (.15, 0)], steel, 8, (False, False), at=move(x, 0, -.12))
+lid = Flat((0, .12, 0), (1, 0, 0), (0, 0, -1))
+p.pad(lid, 0, -.06, .3, .13, yellow, lift=.004, corner=.012, chamfer=.002)
+p.pipe([(-.12, .118, .14), (-.12, .14, .14), (.12, .14, .14), (.12, .118, .14)], .009, steel, 6, bend=.018, cap=(False, False))
+p.export()
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'battery.blend'))

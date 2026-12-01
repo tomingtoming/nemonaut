@@ -49,7 +49,8 @@ export function markWreckVisual(
   const event = vessel.failureEvents?.find(e => e.partId === object.userData.partId),
     burned = event?.effect === 'fuel-burst' || event?.cause === 'thermal';
   object.traverse((o: WreckNode) => {
-    if (!o.isMesh) return;
+    // Plumes keep their own materials: a clone would lose the uniforms all plumes share.
+    if (!o.isMesh || o.userData.plume) return;
     o.userData.wreckMaterials = true;
     const tint = (m: TintableMaterial) => {
       const copy = m.clone();
@@ -133,13 +134,18 @@ export class FailureVisuals {
           particles: FailureParticle[] = [];
         for (let i = 0; i < 32; i++) {
           const smoke = e.effect === 'fuel-burst' && i >= 20;
+          // Fire and sparks are emitters: additive, in HDR so that they bloom (render-pipeline.ts). The
+          // large sprites of a fuel fire overlap many deep, so each is dimmer than a lone spark.
           const material = new T.SpriteMaterial({
             map: this.texture,
-            color: smoke ? '#4b4844' : i % 3 ? '#ff6a10' : e.effect === 'fuel-burst' ? '#ffbd46' : '#fff3b0',
+            color: smoke
+              ? new T.Color('#2e2c2a')
+              : new T.Color(
+                  i % 3 ? '#ff6a10' : e.effect === 'fuel-burst' ? '#ffbd46' : '#fff3b0'
+                ).multiplyScalar((i % 3 ? 5 : 9) * (e.effect === 'fuel-burst' ? 0.28 : 1)),
             transparent: true,
             depthWrite: false,
-            toneMapped: false,
-            blending: T.NormalBlending
+            blending: smoke ? T.NormalBlending : T.AdditiveBlending
           });
           materials.push(material);
           const mesh = new T.Sprite(material);

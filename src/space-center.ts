@@ -2,8 +2,10 @@ import * as T from 'three';
 import {loadCampus} from './campus-scenery.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {CENTER_FACILITIES} from './center-facilities.js';
-import {renderQuality} from './render-quality.js';
+import {renderQuality, tierOverride, defaultTier} from './render-quality.js';
+import {RenderPipeline, supportedTier} from './render-pipeline.js';
 import {isTouchDevice} from './touch-device.js';
+import {CenterScenery, FacilityGlow} from './center-scenery.js';
 export type CenterFacilityId = keyof typeof CENTER_FACILITIES;
 const isFacilityId = (id: unknown): id is CenterFacilityId =>
   typeof id === 'string' && id in CENTER_FACILITIES;
@@ -13,15 +15,18 @@ export class SpaceCenter {
   declare controls: OrbitControls;
   declare facilities: Map<string | null, T.Object3D>;
   declare focused: string | null;
+  declare glow: FacilityGlow;
   declare highlighted: string | null;
   declare hovered: string | null;
   declare model: T.Group | null;
   declare onHighlight: (id: string | null) => void;
   declare onSelect: (id: string) => void;
+  declare pipeline: RenderPipeline;
   declare pointer: T.Vector2;
   declare ray: T.Raycaster;
   declare renderer: T.WebGLRenderer;
   declare scene: T.Scene;
+  declare scenery: CenterScenery;
   declare selection: T.Box3Helper;
   constructor(
     canvas: HTMLCanvasElement,
@@ -35,18 +40,23 @@ export class SpaceCenter {
     this.facilities = new Map<string | null, T.Object3D>();
     this.canvas = canvas;
     this.onSelect = onSelect;
-    const quality = renderQuality(isTouchDevice(), devicePixelRatio, 'center');
+    const touch = isTouchDevice(),
+      tier = supportedTier(tierOverride(location.search) ?? defaultTier(touch)),
+      quality = renderQuality(touch, devicePixelRatio, 'center', tier);
     this.renderer = new T.WebGLRenderer({canvas, antialias: quality.antialias});
     this.renderer.setPixelRatio(quality.pixelRatio);
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.25;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = quality.shadowType === 'pcf' ? T.PCFShadowMap : T.PCFSoftShadowMap;
+    this.pipeline = new RenderPipeline(this.renderer, quality);
+    // The campus is seen from hundreds of metres: occlusion at the scale of buildings, not of parts.
+    Object.assign(this.pipeline, {aoRadius: 5, aoRadiusRef: 400, aoDistance: 3000});
     this.scene = new T.Scene();
-    this.scene.background = new T.Color('#98bfc7');
-    this.scene.fog = new T.Fog('#98bfc7', 750, 1700);
-    this.camera = new T.PerspectiveCamera(41, 1, 1, 2500);
-    this.camera.position.set(290, 260, 360);
+    // Sky dome, sun, terrain, sea and haze come from the scenery; far enough to hold its horizon.
+    this.scenery = new CenterScenery(this.scene, this.renderer, quality);
+    this.camera = new T.PerspectiveCamera(41, 1, 4, 60000);
+    this.camera.position.set(310, 135, 385);
     this.camera.lookAt(-20, 8, 25);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.target.set(-20, 8, 25);
@@ -54,24 +64,17 @@ export class SpaceCenter {
     this.controls.minDistance = 180;
     this.controls.maxDistance = 800;
     this.controls.minPolarAngle = 0.2;
-    this.controls.maxPolarAngle = 1.25;
+    // Low enough to bring the horizon and the sky into view, high enough to stay clear of the hills.
+    this.controls.maxPolarAngle = 1.4;
     this.controls.update();
     canvas.title = '施設をクリック · ドラッグで視点回転 · ホイールで拡大縮小';
-    this.scene.add(new T.HemisphereLight('#e8f2f1', '#52643f', 1.5));
-    const sun = new T.DirectionalLight('#ffe4b6', 3);
-    sun.position.set(-150, 250, 150);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
-    Object.assign(sun.shadow.camera, {left: -300, right: 300, top: 300, bottom: -300, near: 1, far: 700});
-    sun.shadow.bias = -0.001;
-    sun.shadow.normalBias = 0.2;
-    this.scene.add(sun);
     this.ray = new T.Raycaster();
     this.pointer = new T.Vector2();
     this.model = null;
     this.selection = new T.Box3Helper(new T.Box3(), 0xffb16c);
     this.selection.visible = false;
-    this.scene.add(this.selection);
+    // The helper only holds the highlighted bounds (it is not in the scene): the glow draws them.
+    this.glow = new FacilityGlow(this.scene);
     let origin: [number, number] | null = null,
       dragged = false;
     canvas.addEventListener('pointerdown', e => {
@@ -118,11 +121,8 @@ export class SpaceCenter {
     this.model.traverse(o => {
       const facility: unknown = o.userData.facility;
       if (isFacilityId(facility)) this.facilities.set(facility, o);
-      if ('isMesh' in o && o.isMesh) {
-        o.castShadow = !/ocean|grass|shoreline|vegetation|meadow/i.test(o.name);
-        o.receiveShadow = !/ocean/i.test(o.name);
-      }
     });
+    this.scenery.dress(this.model);
     this.scene.add(this.model);
     this.refreshHighlight();
     this.resize();
@@ -140,6 +140,7 @@ export class SpaceCenter {
       object = this.facilities.get(id);
     this.selection.visible = !!object;
     if (object) this.selection.box.setFromObject(object);
+    this.glow.show(object ? this.selection.box : null);
     if (id !== this.highlighted) {
       this.highlighted = id;
       this.onHighlight(id);
@@ -167,6 +168,9 @@ export class SpaceCenter {
     this.camera.updateProjectionMatrix();
   }
   render() {
-    this.renderer.render(this.scene, this.camera);
+    const seconds = performance.now() / 1000;
+    this.scenery.update(this.camera, seconds);
+    this.glow.update(seconds);
+    this.pipeline.render(this.scene, this.camera);
   }
 }

@@ -1,8 +1,66 @@
 import * as T from 'three';
 import {PLANET} from './planet.js';
 import {RUNWAY} from './runway-navigation.js';
+import {groundScenery, remoteFloodlights} from './launchpad-scenery.js';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  asphaltCracks,
+  lampGlows,
+  patchScenery,
+  type Lamp,
+  type SceneryRecipe,
+  groundSkirt
+} from './scenery-materials.js';
 
 type Strip = [x: number, z: number, width: number, length: number];
+const START = RUNWAY.center - RUNWAY.length / 2,
+  END = RUNWAY.center + RUNWAY.length / 2,
+  EDGE = RUNWAY.width / 2;
+const glsl = (n: number) => n.toFixed(1);
+// Diffuse light of the two apron masts on the pavement (350 = 1100 cd / pi, as on the pad). The real
+// lights that reach the craft are the pad's, moved here while the eye is at the runway.
+const mastLight = [-14, 14]
+  .map(
+    z => `{ vec3 scMast = vec3(24., 15., ${glsl(z)}) - scP;
+      scGlow += (scC + .01) * vec3(1., .86, .62) * scNight * max(scMast.y, 0.) / length(scMast) * 350. / (dot(scMast, scMast) + 6.); }`
+  )
+  .join('\n');
+// Site coordinates: x across, z along the runway. Seal-coated asphalt with tar-filled cracks, tyre rubber
+// in both touchdown zones, a paler worn centre, and at night the pools of the edge lamps (60 m apart).
+const asphalt: SceneryRecipe = {
+  name: 'runway asphalt',
+  recipe: `
+    scC *= .7 + .34 * scFine + .3 * scMid;
+    scC = mix(scC, scC * 1.6 + .012, .5 * smoothstep(.45, .9, scLo));
+    scC *= 1. + .12 * (1. - smoothstep(0., 6., abs(scP.x))) * scMid;
+    scC *= 1. - .55 * ${asphaltCracks};
+    float scAlong = min(scP.z - ${glsl(START)}, ${glsl(END)} - scP.z);
+    float scRubber = smoothstep(40., 200., scAlong) * (1. - smoothstep(330., 620., scAlong)) *
+      (1. - smoothstep(2.5, 7.5, abs(scP.x))) * (.85 + .15 * cos(scP.x * 1.7));
+    scC = mix(scC, vec3(.012), .8 * scRubber * smoothstep(.3, .7, scN(vec2(scP.x * .9, scP.z * .004)).r));
+    scRough = .9 + .2 * scFine - .25 * scRubber;
+    vec2 scPool = vec2(abs(scP.x) - ${glsl(EDGE + 1.2)}, mod(scP.z - ${glsl(START)} + 30., 60.) - 30.);
+    scGlow += (scC + .015) * vec3(1., .9, .72) * scNight * 9. / (1. + dot(scPool, scPool) * .1);
+    ${mastLight}
+  `
+};
+const paint: SceneryRecipe = {
+  name: 'runway paint',
+  recipe: `
+    scC *= .62 + .38 * smoothstep(.28, .6, scN(scUv * .33).r * .6 + scFine * .4);
+    scC *= .9 + .2 * scMid;
+    vec2 scPool = vec2(abs(scP.x) - ${glsl(EDGE + 1.2)}, mod(scP.z - ${glsl(START)} + 30., 60.) - 30.);
+    scGlow += (scC + .015) * vec3(1., .9, .72) * scNight * 9. / (1. + dot(scPool, scPool) * .1);
+    ${mastLight}
+  `
+};
+// Apron floodlight masts beside the taxiway junction, where a craft waits on the threshold.
+const MASTS: readonly T.Vector3Tuple[] = [
+  [24, 15, -14],
+  [24, 15, 14]
+];
+const surface = (color: T.ColorRepresentation, recipe: SceneryRecipe) =>
+  patchScenery(new T.MeshStandardMaterial({color, roughness: 0.9, metalness: 0}), groundScenery, recipe);
 function pavement(parent: T.Group, name: string, color: number, height: number, strips: Strip[]) {
   const vertices: number[] = [];
   for (const [x, z, width, length] of strips) {
@@ -22,7 +80,7 @@ function pavement(parent: T.Group, name: string, color: number, height: number, 
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
   geometry.computeVertexNormals();
-  const mesh = new T.Mesh(geometry, new T.MeshStandardMaterial({color, roughness: 0.9}));
+  const mesh = new T.Mesh(geometry, surface(color, name === 'SPH taxiway' ? asphalt : paint));
   mesh.name = name;
   mesh.receiveShadow = true;
   parent.add(mesh);
@@ -41,8 +99,69 @@ const bars: Strip[] = [
 ];
 const digits = {'0': '012345', '9': '012356', '2': '01346', '7': '012'} as const;
 
+/** Edge, centre-line, threshold, approach, glide-path and taxiway lamps: lit from dusk to dawn. */
+function runwayLamps(): Lamp[] {
+  const lamps: Lamp[] = [];
+  const add = (x: number, z: number, color: T.Vector3Tuple, size = 0.45, minPixels = 2.2) =>
+    lamps.push({
+      position: [x, 0.3 - (x * x + z * z) / (2 * PLANET.radius), z],
+      color,
+      size,
+      minPixels
+    });
+  for (let z = START; z <= END; z += 60) for (const x of [-1, 1]) add(x * (EDGE + 1.2), z, [7, 6.4, 5.2]);
+  for (let z = START + 30; z < END; z += 30) add(0, z, [4.5, 4.3, 3.8], 0.3, 1.6);
+  for (let x = -EDGE; x <= EDGE; x += 3) {
+    add(x, START - 1.5, [1.2, 9, 2.4]);
+    add(x, END + 1.5, [10, 1, 0.6]);
+  }
+  for (let z = START - 30; z >= START - 270; z -= 30)
+    for (const x of z < START - 150 ? [0] : [-1.5, 0, 1.5]) add(x, z, [8, 7.4, 6.2], 0.5, 2.4);
+  for (const [i, x] of [-21, -18.5, -16, -13.5].entries())
+    add(x, START + 300, i < 2 ? [9, 8.6, 7.6] : [10, 1, 0.6], 0.55, 2.4);
+  for (const [x, y, z] of MASTS)
+    for (const dz of [-0.9, 0.9])
+      lamps.push({position: [x - 0.7, y - 0.4, z + dz], color: [9, 7.2, 4.2], size: 1.1, minPixels: 3});
+  for (let x = EDGE + 5; x < 43; x += 8) for (const z of [-8.3, 8.3]) add(x, z, [0.7, 2.2, 10], 0.35, 1.8);
+  return lamps;
+}
+
 export function addRunwayMarkings(site: T.Group) {
   const edge = RUNWAY.width / 2;
+  // The runway strip itself is laid by the flight world: give it the asphalt of the taxiway.
+  for (const o of site.children)
+    if (o instanceof T.Mesh && o.geometry instanceof T.PlaneGeometry) o.material = surface(0x2c3134, asphalt);
+  site.add(lampGlows(runwayLamps(), groundScenery));
+  // The masts themselves: pole, crossbar and two lamp housings each.
+  const steel = surface(0x26343a, {name: 'mast', recipe: 'scC *= .8 + .4 * scMid; scRough = .8;'}),
+    parts: T.BufferGeometry[] = [];
+  for (const [x, y, z] of MASTS) {
+    parts.push(new T.CylinderGeometry(0.11, 0.16, y, 8).translate(x, y / 2, z));
+    parts.push(new T.BoxGeometry(0.3, 0.2, 3).translate(x, y - 0.2, z));
+    for (const dz of [-0.9, 0.9])
+      parts.push(new T.BoxGeometry(0.7, 0.45, 0.8).translate(x - 0.3, y - 0.35, z + dz));
+  }
+  const masts = new T.Mesh(mergeGeometries(parts), steel);
+  masts.name = 'Apron floodlight masts';
+  masts.castShadow = true;
+  masts.userData.sharedAsset = true;
+  site.add(masts);
+  site.updateMatrix();
+  remoteFloodlights.push(
+    MASTS.map(([x, y, z]) =>
+      new T.Vector3(x - 1, y - 0.6, z).applyMatrix4(site.matrix).sub(new T.Vector3(0, PLANET.radius, 0))
+    )
+  );
+  // Graded shoulders: the strip does not end in a knife edge on the terrain.
+  site.add(
+    groundSkirt(
+      groundScenery,
+      [-EDGE, START, EDGE, END],
+      7,
+      (x, z) => 0.02 - (x * x + z * z) / (2 * PLANET.radius),
+      40
+    )
+  );
   const apron = 43; // 0.5 m inside the SPH apron, in runway-site coordinates.
   pavement(site, 'SPH taxiway', 0x44494a, 0.025, [[(edge + apron) / 2, 0, apron - edge, 15]]);
   pavement(site, 'Taxiway centerline', 0xe6bd4a, 0.04, [[(edge + apron) / 2, 0, apron - edge, 0.24]]);

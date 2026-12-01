@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {createEnginePlume, updateEnginePlume} from '../dist/engine-plume.js';
+import {
+  createEnginePlume,
+  enginePlumeKind,
+  plumeExpansion,
+  releasePlume,
+  updateEnginePlume
+} from '../dist/engine-plume.js';
 import {PARTS} from '../dist/catalog.js';
+import {markWreckVisual, disposeWreckVisual} from '../dist/failure-visuals.js';
 test('Plume stays anchored to the nozzle exit when length changes and gimbal rotates', () => {
   const d = PARTS.engine,
     pivot = new T.Group();
@@ -23,26 +30,76 @@ test('Plume stays anchored to the nozzle exit when length changes and gimbal rot
     }
   assert.equal(plume.material.depthTest, true);
   assert.equal(plume.material.depthWrite, false);
-  assert.equal(plume.material.toneMapped, false);
-  plume.geometry.dispose();
-  plume.material.dispose();
+  // HDR emitter: tone-mapped by the material on the direct path, by the composite on the HDR path.
+  assert.equal(plume.material.toneMapped, true);
+  assert.equal(plume.material.blending, T.AdditiveBlending);
+  releasePlume(plume);
 });
 
-test('Delivered thrust drives plume length and fuel exhaustion or damage hides it', () => {
+test('Delivered thrust drives plume length and brightness; fuel exhaustion or damage hides it', () => {
   const plume = createEnginePlume(PARTS.engine),
     nominal = PARTS.engine.thrust;
-  updateEnginePlume(plume, nominal, false, 0);
+  updateEnginePlume(plume, nominal, false);
   const full = plume.scale.y;
-  updateEnginePlume(plume, nominal * 0.1, false, 0);
+  assert.equal(plume.material.uniforms.uPower.value, 1);
+  updateEnginePlume(plume, nominal * 0.1, false);
   assert.equal(plume.visible, true);
   assert.ok(plume.scale.y < full);
-  updateEnginePlume(plume, 0, false, 0);
+  assert.ok(Math.abs(plume.material.uniforms.uPower.value - 0.1) < 1e-9);
+  updateEnginePlume(plume, 0, false);
   assert.equal(plume.visible, false);
-  updateEnginePlume(plume, nominal, true, 0);
+  updateEnginePlume(plume, nominal, true);
   assert.equal(plume.visible, false);
-  updateEnginePlume(plume, nominal, false, 0);
+  updateEnginePlume(plume, nominal, false);
   assert.equal(plume.visible, true);
   assert.equal(plume.scale.y, full);
-  plume.geometry.dispose();
-  plume.material.dispose();
+  releasePlume(plume);
+});
+
+test('Plumes share one geometry, keep their own power, and a released material is used again', () => {
+  const a = createEnginePlume(PARTS.engine),
+    b = createEnginePlume(PARTS.engine);
+  assert.equal(a.geometry, b.geometry);
+  assert.notEqual(a.material, b.material);
+  updateEnginePlume(a, PARTS.engine.thrust, false);
+  updateEnginePlume(b, PARTS.engine.thrust * 0.5, false);
+  assert.notEqual(a.material.uniforms.uPower.value, b.material.uniforms.uPower.value);
+  // The clock and the ambient pressure are one uniform for all plumes.
+  assert.equal(a.material.uniforms.uVacuum, b.material.uniforms.uVacuum);
+  const material = a.material;
+  releasePlume(a);
+  releasePlume(b);
+  const c = createEnginePlume({...PARTS.engine, thrustMedium: 'air'});
+  assert.ok(c.material === material || c.material === b.material);
+  // A reused material takes the look of its new engine: a jet's core is blue, a rocket's warm.
+  assert.ok(c.material.uniforms.uCore.value.z > c.material.uniforms.uCore.value.x);
+  releasePlume(c);
+});
+
+test('Exhaust look follows the engine and the plume widens as the ambient pressure falls', () => {
+  assert.equal(enginePlumeKind(PARTS.engineSeaMedium), 'kerosene');
+  assert.equal(enginePlumeKind(PARTS.engineVacMedium), 'hydrogen');
+  assert.equal(enginePlumeKind(PARTS.jet), 'jet');
+  assert.equal(plumeExpansion(101325), 0);
+  assert.equal(plumeExpansion(0), 1);
+  assert.ok(plumeExpansion(20000) > plumeExpansion(60000));
+});
+
+test('A wreck tint leaves plume materials alone, so they keep the uniforms all plumes share', () => {
+  const part = new T.Group(),
+    hull = new T.Mesh(new T.BoxGeometry(), new T.MeshStandardMaterial()),
+    plume = createEnginePlume(PARTS.engine),
+    material = plume.material,
+    original = hull.material;
+  part.add(hull, plume);
+  markWreckVisual(part, {failureDynamics: {}});
+  assert.notEqual(hull.material, original);
+  assert.equal(plume.material, material);
+  const fresh = createEnginePlume(PARTS.engine);
+  assert.equal(plume.material.uniforms.uVacuum, fresh.material.uniforms.uVacuum);
+  disposeWreckVisual(part);
+  releasePlume(plume);
+  releasePlume(fresh);
+  hull.geometry.dispose();
+  original.dispose();
 });

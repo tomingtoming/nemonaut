@@ -52,7 +52,9 @@ test('sealed floats and ballast use displaced volume to determine neutral buoyan
     const empty = partMass(p, 0, 0),
       flooded = partMass(p, 0, 1);
     assert.ok(displacement > 0 && displacement <= box, type);
-    inBand(empty / box, 35, 71, type + ' empty envelope');
+    // The band is the light hull of floats and ballast tanks; a crewed pod is a heavier construction that
+    // floats on its pressure hull's volume (the check below).
+    if (!d.control) inBand(empty / box, 35, 71, type + ' empty envelope');
     assert.ok(empty / displacement < WATER_DENSITY, type);
     if (d.ballast) {
       const neutralFill = (WATER_DENSITY * displacement - empty) / d.ballast;

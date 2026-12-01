@@ -1,55 +1,408 @@
+// Exhaust plumes of engines and RCS jets: three nested shells of revolution plus a nozzle glow, drawn
+// additively in one call per plume by one shader program. The shells have no hard surface: each fragment is
+// weighted by how squarely the shell faces the viewer, which reads as the depth of a glowing volume.
+//  - Shape and brightness follow the ambient pressure (setPlumeAmbient): a narrow, bright pencil with shock
+//    diamonds at sea level, a wide faint bell in vacuum.
+//  - Every plume shares one geometry and one program; a plume owns only a small material with its own
+//    power and seed. Released materials are pooled, not disposed: the renderer drops a shader program with
+//    its last material and would compile it again at the next ignition.
+//  - Colours are scene-referred HDR (see render-pipeline.ts): the core is far above the bloom threshold.
 import * as T from 'three';
-// Keep the nozzle exit fixed while scaling the plume along its exhaust axis.
+import {fxNoiseTexture} from './fx-noise.js';
+
 export interface EnginePlumeDefinition {
   size: readonly number[];
   thrust?: number;
   thrustMedium?: 'independent' | 'air' | 'water';
   gimbalPivot?: readonly number[];
+  isp?: number;
+  ispSeaLevel?: number;
+}
+export type PlumeKind = 'kerosene' | 'hydrogen' | 'jet' | 'rcs';
+interface PlumeLook {
+  core: readonly [number, number, number];
+  mantle: readonly [number, number, number];
+  outer: readonly [number, number, number];
+  /** Shock diamonds along the plume at sea level. */
+  diamonds: number;
+  /** Least expansion (0 sea level … 1 vacuum): cold-gas jets spread even in air. */
+  spread: number;
+  /** Length in nozzle diameters at full thrust. */
+  length: number;
+  /** Colour of the light the plume casts. */
+  light: readonly [number, number, number];
+}
+const LOOKS: Record<PlumeKind, PlumeLook> = {
+  kerosene: {
+    core: [3.2, 2.5, 1.5],
+    mantle: [2.6, 0.8, 0.11],
+    outer: [0.8, 0.2, 0.04],
+    diamonds: 5,
+    spread: 0,
+    length: 7,
+    light: [1, 0.62, 0.3]
+  },
+  hydrogen: {
+    core: [2.6, 3.1, 4.4],
+    mantle: [0.7, 1.05, 2.4],
+    outer: [0.35, 0.2, 0.34],
+    diamonds: 6,
+    spread: 0,
+    length: 6,
+    light: [0.7, 0.8, 1]
+  },
+  jet: {
+    core: [1.8, 2.8, 5],
+    mantle: [2.4, 1.05, 0.33],
+    outer: [0.5, 0.16, 0.06],
+    diamonds: 7,
+    spread: 0,
+    length: 4,
+    light: [1, 0.6, 0.4]
+  },
+  rcs: {
+    core: [1.5, 1.7, 2],
+    mantle: [0.5, 0.6, 0.75],
+    outer: [0.16, 0.2, 0.25],
+    diamonds: 0,
+    spread: 0.55,
+    length: 6,
+    light: [0.8, 0.9, 1]
+  }
+};
+/** Sea-level pressure (Pa) the expansion is measured against. */
+const SEA_LEVEL_PRESSURE = 101325;
+const ambient = {
+  uTime: {value: 0},
+  uVacuum: {value: 0},
+  uGain: {value: 1},
+  uGround: {value: new T.Vector4(0, 1, 0, 1e9)}
+};
+/** The ground under the plumes in scene coordinates (a point and the up direction), or none. */
+const ground = {point: new T.Vector3(), up: new T.Vector3(0, 1, 0), present: false};
+let groundFrame = -1;
+const viewPoint = new T.Vector3(),
+  viewUp = new T.Vector3();
+/**
+ * Puts the ground plane into view space for the camera a plume is about to be drawn with, once per
+ * rendered frame: scene coordinates are planet sized, so the plane is transformed here in doubles and the
+ * shader only ever sees camera-relative numbers.
+ */
+function placeGround(renderer: T.WebGLRenderer, _scene: T.Scene, camera: T.Camera): void {
+  if (groundFrame === renderer.info.render.frame) return;
+  groundFrame = renderer.info.render.frame;
+  if (!ground.present) {
+    ambient.uGround.value.set(0, 1, 0, 1e9);
+    return;
+  }
+  viewPoint.copy(ground.point).applyMatrix4(camera.matrixWorldInverse);
+  viewUp.copy(ground.up).transformDirection(camera.matrixWorldInverse);
+  ambient.uGround.value.set(viewUp.x, viewUp.y, viewUp.z, -viewUp.dot(viewPoint));
+}
+/** 0 at sea level … 1 in vacuum, for an ambient pressure in Pa. */
+export function plumeExpansion(pressure: number): number {
+  return 1 - Math.min(1, Math.max(0, pressure / SEA_LEVEL_PRESSURE)) ** 0.35;
+}
+/**
+ * Sets what every plume shares this frame: the effect clock (s), the ambient pressure (Pa) and the ground
+ * the exhaust splashes on (a point on it and the up direction, in scene coordinates), if there is one near.
+ */
+export function setPlumeAmbient(
+  time: number,
+  pressure: number,
+  groundPoint?: T.Vector3,
+  up?: T.Vector3
+): void {
+  ambient.uTime.value = time % 512;
+  ambient.uVacuum.value = plumeExpansion(pressure);
+  ground.present = !!groundPoint && !!up;
+  if (groundPoint && up) {
+    ground.point.copy(groundPoint);
+    ground.up.copy(up);
+  }
+}
+
+const vertexShader = /* glsl */ `
+attribute float shell;
+uniform float uTime;
+uniform float uVacuum;
+uniform float uSpread;
+uniform float uSeed;
+uniform vec4 uGround;  // ground plane in view space: unit normal, distance
+varying float vAlong;
+varying float vShell;
+varying float vFacing;
+varying float vSplash;
+varying vec2 vUv;
+#include <common>
+#include <logdepthbuf_pars_vertex>
+float radius(float t, float s, float vacuum) {
+  float exit = mix(.5, 1., s * .5);
+  float air = exit * mix(1., mix(.25, 1.25, s * .5), t) * (1. + .18 * s * sin(min(t * 9., 3.1416)));
+  float bell = exit * (1. + (2.2 + 2.6 * s) * (1. - exp(-2.6 * t)));
+  return mix(air, bell, vacuum);
+}
+void main() {
+  float vacuum = max(uVacuum, uSpread);
+  vShell = shell;
+  vUv = uv;
+  vSplash = 0.;
+  vec4 mv;
+  if (shell < 2.5) {
+    float t = -position.y;
+    float r = radius(t, shell, vacuum), slope = (radius(t + .02, shell, vacuum) - r) / .02;
+    float sway = .05 * t * sin(t * 11. - uTime * 31. + uSeed * 6.2832);
+    vec3 p = vec3(position.x * r + sway, position.y, position.z * r);
+    mv = modelViewMatrix * vec4(p, 1.);
+    vec3 normal = normalize(normalMatrix * vec3(position.x, slope, position.z));
+    vFacing = abs(dot(normal, normalize(mv.xyz)));
+    vAlong = t;
+    // Exhaust that would pass through the ground is turned outward along it: the part of the plume below
+    // the plane lies down on the ground, as far from where the axis lands as it would have gone deep.
+    float depth = -(dot(mv.xyz, uGround.xyz) + uGround.w);
+    if (depth > 0.) {
+      vec3 centre = (modelViewMatrix * vec4(0., position.y, 0., 1.)).xyz;
+      vec3 out3 = mv.xyz - centre;
+      out3 -= uGround.xyz * dot(out3, uGround.xyz);
+      float spread = length(out3);
+      mv.xyz += uGround.xyz * (depth + .04 + .25 * spread) + (spread > 1e-4 ? out3 / spread : vec3(0.)) * depth * 1.15;
+      vSplash = min(1., depth * 3.);
+      vFacing = mix(vFacing, .8, vSplash);
+    }
+  } else {
+    // Nozzle glow: a quad facing the viewer, sized by the nozzle's world radius.
+    mv = modelViewMatrix * vec4(0., -.04, 0., 1.);
+    mv.xy += uv * length(modelMatrix[0].xyz) * (3.2 + 2.5 * vacuum);
+    vFacing = 1.;
+    vAlong = 0.;
+  }
+  gl_Position = projectionMatrix * mv;
+  #include <logdepthbuf_vertex>
+}`;
+const fragmentShader = /* glsl */ `
+uniform sampler2D uNoise;
+uniform float uTime;
+uniform float uVacuum;
+uniform float uSpread;
+uniform float uSeed;
+uniform float uPower;
+uniform float uGain;
+uniform float uDiamonds;
+uniform vec3 uCore;
+uniform vec3 uMantle;
+uniform vec3 uOuter;
+varying float vAlong;
+varying float vShell;
+varying float vFacing;
+varying float vSplash;
+varying vec2 vUv;
+#include <common>
+#include <logdepthbuf_pars_fragment>
+void main() {
+  #include <logdepthbuf_fragment>
+  // Multisampling extrapolates varyings past a triangle's edge: clamp what goes into pow().
+  float vacuum = max(uVacuum, uSpread), power = .3 + .7 * uPower, facing = clamp(vFacing, 0., 1.);
+  float flicker = (.9 + .1 * sin(uTime * 53. + uSeed * 40.)) * (.94 + .06 * sin(uTime * 19.7 + uSeed * 11.));
+  vec3 color;
+  if (vShell > 2.5) {
+    float r = length(vUv);
+    color = mix(uMantle, uCore, .35) * pow(max(0., 1. - r), 3.) * .55 * mix(1., .45, vacuum);
+  } else {
+    float t = clamp(vAlong, 0., 1.);
+    // Streaks running down the plume, faster in the core.
+    vec2 n = texture2D(uNoise, vec2(vUv.x * 2. + uSeed, t * (1.2 + vShell * .5) - uTime * (4.5 - vShell))).rg;
+    float streak = .55 + .9 * n.r * (.6 + .8 * n.g);
+    // Flame lying on the ground: torn into tongues, no shock pattern.
+    float splash = clamp(vSplash, 0., 1.);
+    streak = mix(streak, 3.2 * n.r * n.g * (.4 + n.r), splash);
+    float tail = 1. - smoothstep(mix(.72, .3, vacuum), 1., t);
+    float thin = mix(1., .22, vacuum);
+    if (vShell < .5) {
+      float along = mix(pow(1. - t, 1.6), exp(-7. * t), vacuum);
+      float cell = t * uDiamonds - .18;
+      float diamond = pow(.5 + .5 * cos(6.2832 * cell), 5.) * exp(-2.2 * t) * (1. - vacuum) * (1. - vacuum) * (1. - splash);
+      color = uCore * (along * mix(.4 + .35 * streak, streak, splash) + diamond * 2.8) * pow(facing, 1.4);
+      color *= mix(1., .55, vacuum);
+    } else if (vShell < 1.5) {
+      float along = mix(pow(1. - t, 1.1), exp(-3.2 * t), vacuum);
+      float cell = t * uDiamonds - .18;
+      float diamond = pow(.5 + .5 * cos(6.2832 * cell), 3.) * exp(-2.6 * t) * (1. - vacuum) * (1. - splash);
+      color = uMantle * (along * streak + diamond * .5) * pow(facing, 1.1) * thin;
+    } else {
+      float along = smoothstep(0., .12, t) * mix(1. - t, exp(-2.2 * t), vacuum);
+      // Thin exhaust in vacuum glows pale, not sooty.
+      color = mix(uOuter, vec3(dot(uOuter, vec3(.6))) * vec3(.8, .9, 1.2), vacuum * .7) * along * streak * streak * pow(facing, .9) * thin;
+    }
+    color *= tail;
+  }
+  // Where the jet lands it is hottest: a white disc under the nozzle, cooling outward along the ground.
+  float landed = clamp(vSplash, 0., 1.);
+  color *= 1. + 3.5 * smoothstep(0., .12, landed) * (1. - landed) * (1. - landed) + .6 * landed;
+  // Dither: the shells' smooth gradients band in the float target without it.
+  float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+  color *= .94 + .12 * grain;
+  gl_FragColor = vec4(color * power * flicker * uGain, 1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+const RINGS = 24,
+  SEGMENTS = 20;
+let sharedGeometry: T.BufferGeometry | null = null;
+/**
+ * Unit plume: three shells of radius 1 from y = 0 (nozzle exit) down to y = -1 and the glow quad. The
+ * vertex shader gives the shells their profile, so the bounds are set by hand and meshes are not culled.
+ */
+function plumeGeometry(): T.BufferGeometry {
+  if (sharedGeometry) return sharedGeometry;
+  const positions: number[] = [],
+    uvs: number[] = [],
+    shells: number[] = [],
+    indices: number[] = [];
+  for (let shell = 0; shell < 3; shell++) {
+    const base = positions.length / 3;
+    for (let ring = 0; ring <= RINGS; ring++) {
+      const t = (ring / RINGS) ** 1.4;
+      for (let segment = 0; segment <= SEGMENTS; segment++) {
+        const angle = (segment / SEGMENTS) * Math.PI * 2;
+        positions.push(Math.cos(angle), -t, Math.sin(angle));
+        uvs.push(segment / SEGMENTS, t);
+        shells.push(shell);
+      }
+    }
+    for (let ring = 0; ring < RINGS; ring++)
+      for (let segment = 0; segment < SEGMENTS; segment++) {
+        const a = base + ring * (SEGMENTS + 1) + segment,
+          b = a + SEGMENTS + 1;
+        indices.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+  }
+  const quad = positions.length / 3;
+  for (const [x, y] of [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1]
+  ]) {
+    positions.push(0, 0, 0);
+    uvs.push(x, y);
+    shells.push(3);
+  }
+  indices.push(quad, quad + 1, quad + 2, quad, quad + 2, quad + 3);
+  sharedGeometry = new T.BufferGeometry();
+  sharedGeometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  sharedGeometry.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
+  sharedGeometry.setAttribute('shell', new T.Float32BufferAttribute(shells, 1));
+  sharedGeometry.setIndex(indices);
+  sharedGeometry.boundingSphere = new T.Sphere(new T.Vector3(0, -0.5, 0), 8);
+  return sharedGeometry;
+}
+export type PlumeMesh = T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+const spareMaterials = new Set<T.ShaderMaterial>();
+function plumeMaterial(kind: PlumeKind): T.ShaderMaterial {
+  const look = LOOKS[kind];
+  let material: T.ShaderMaterial | null = null;
+  for (const spare of spareMaterials) {
+    spareMaterials.delete(spare);
+    material = spare;
+    break;
+  }
+  material ??= new T.ShaderMaterial({
+    uniforms: {
+      uTime: ambient.uTime,
+      uVacuum: ambient.uVacuum,
+      uNoise: {value: fxNoiseTexture()},
+      uPower: {value: 1},
+      uSeed: {value: 0},
+      uSpread: {value: 0},
+      uGround: ambient.uGround,
+      uGain: ambient.uGain,
+      uDiamonds: {value: 0},
+      uCore: {value: new T.Vector3()},
+      uMantle: {value: new T.Vector3()},
+      uOuter: {value: new T.Vector3()}
+    },
+    vertexShader,
+    fragmentShader,
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    blending: T.AdditiveBlending
+  });
+  const u = material.uniforms;
+  u.uPower.value = 1;
+  u.uSeed.value = Math.random();
+  u.uSpread.value = look.spread;
+  u.uDiamonds.value = look.diamonds;
+  u.uCore.value.fromArray(look.core);
+  u.uMantle.value.fromArray(look.mantle);
+  u.uOuter.value.fromArray(look.outer);
+  return material;
+}
+/**
+ * A plume mesh along -Y from its origin (the nozzle exit) with exit radius `radius` and length `length`
+ * (m) at full power.
+ */
+export function createPlume(kind: PlumeKind, radius: number, length: number): PlumeMesh {
+  const mesh = new T.Mesh(plumeGeometry(), plumeMaterial(kind));
+  mesh.scale.set(radius, length, radius);
+  mesh.onBeforeRender = placeGround;
+  mesh.userData.plume = kind;
+  mesh.userData.plumeLength = length;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 5;
+  mesh.visible = false;
+  return mesh;
+}
+/** Sets a plume's strength (0–1): brightness in the shader, with the visibility left to the caller. */
+export function setPlumePower(mesh: PlumeMesh, power: number): void {
+  mesh.material.uniforms.uPower.value = power;
+}
+/** True for the meshes createPlume made. */
+export function isPlume(o: T.Object3D): o is PlumeMesh {
+  return (
+    typeof o.userData.plume === 'string' && o instanceof T.Mesh && o.material instanceof T.ShaderMaterial
+  );
+}
+/** Returns a plume's material to the pool when its mesh leaves the scene. The geometry is shared. */
+export function releasePlume(mesh: PlumeMesh): void {
+  spareMaterials.add(mesh.material);
 }
 function gimbalPivotY(d: EnginePlumeDefinition): number {
   if (!d.gimbalPivot) throw Error('ジンバル支点が定義されていません');
   return d.gimbalPivot[1];
 }
-export function createEnginePlume(
-  definition: EnginePlumeDefinition,
-  gimballed = false
-): T.Mesh<T.ConeGeometry, T.MeshBasicMaterial> {
+/** The look of an engine's exhaust: jets breathe air; engines that only work in vacuum burn hydrogen blue. */
+export function enginePlumeKind(d: EnginePlumeDefinition): PlumeKind {
+  if (d.thrustMedium === 'air') return 'jet';
+  return d.isp && d.ispSeaLevel && d.ispSeaLevel < 0.5 * d.isp ? 'hydrogen' : 'kerosene';
+}
+/**
+ * Brightness of every plume: 1 where bloom carries the glow. Without bloom (the `low` tier) the additive
+ * layers sum in display space and clip to flat white, so they are drawn dimmer there.
+ */
+export function setPlumeGain(gain: number): void {
+  ambient.uGain.value = gain;
+}
+export function plumeLight(mesh: T.Object3D): readonly [number, number, number] {
+  const kind: unknown = mesh.userData.plume;
+  return kind === 'hydrogen' || kind === 'jet' || kind === 'rcs' ? LOOKS[kind].light : LOOKS.kerosene.light;
+}
+// Keep the nozzle exit fixed while scaling the plume along its exhaust axis.
+export function createEnginePlume(definition: EnginePlumeDefinition, gimballed = false): PlumeMesh {
   const diameter = definition.size[0] / 1.25,
-    length = (definition.thrustMedium === 'air' ? 2 : 2.8) * diameter,
-    geometry = new T.ConeGeometry(0.32 * diameter, length, 20, 4);
-  geometry.rotateZ(Math.PI);
-  geometry.translate(0, -length / 2, 0);
-  const position = geometry.attributes.position,
-    colors: number[] = [];
-  for (let i = 0; i < position.count; i++) {
-    const t = Math.min(1, Math.max(0, -position.getY(i) / length)),
-      color = new T.Color(definition.thrustMedium === 'air' ? '#e5fbff' : '#fff5cf').lerp(
-        new T.Color(definition.thrustMedium === 'air' ? '#399dff' : '#ff7524'),
-        t
-      );
-    colors.push(color.r, color.g, color.b);
-  }
-  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-  const mesh = new T.Mesh(
-    geometry,
-    new T.MeshBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-      toneMapped: false
-    })
-  );
+    kind = enginePlumeKind(definition),
+    mesh = createPlume(kind, 0.36 * diameter, LOOKS[kind].length * diameter);
   mesh.position.y = -definition.size[1] / 2 - (gimballed ? gimbalPivotY(definition) : 0);
   mesh.userData.nominalThrust = definition.thrust;
-  mesh.renderOrder = 5;
-  mesh.visible = false;
   return mesh;
 }
 
 // Use delivered thrust, including fuel starvation, atmospheric loss and thrust limits.
-export function updateEnginePlume(mesh: T.Object3D, thrust: number, crashed: boolean, now: number): void {
-  const ratio = Math.min(1, Math.max(0, thrust / (mesh.userData.nominalThrust || 1)));
+export function updateEnginePlume(mesh: PlumeMesh, thrust: number, crashed: boolean): void {
+  const ratio = Math.min(1, Math.max(0, thrust / (mesh.userData.nominalThrust || 1))),
+    length: unknown = mesh.userData.plumeLength;
   mesh.visible = thrust > 1 && !crashed;
-  mesh.scale.y = 0.5 + ratio * (1 + Math.sin(now * 0.09) * 0.08);
+  mesh.scale.y = (typeof length === 'number' ? length : 1) * (0.4 + 0.6 * ratio);
+  setPlumePower(mesh, ratio);
 }

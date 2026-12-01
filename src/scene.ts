@@ -6,18 +6,23 @@ import {overWater} from './surface-frame.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
-import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {flightFrameOffset, setOrbitUp} from './camera-up.js';
 import {bodyAltitude, bodyUp} from './celestial.js';
 import {workshopFrame} from './workshop-layout.js';
 import {state} from './app-state.js';
 import {flightCenter} from './current-flight.js';
-import {renderQuality, type RenderQuality} from './render-quality.js';
+import {renderQuality, tierOverride, defaultTier, type RenderQuality} from './render-quality.js';
+import {RenderPipeline, supportedTier} from './render-pipeline.js';
+import {installViewSpaceShadows, viewSpaceShadow} from './flight-shadows.js';
 import {isTouchDevice} from './touch-device.js';
+import {hangarEnvironment} from './hangar-environment.js';
+import {PartOutline} from './part-outline.js';
 export type SceneCore = {
   canvas: HTMLCanvasElement;
   viewport: HTMLElement;
   renderer: T.WebGLRenderer;
+  /** Draws the scene: every frame goes through pipeline.render(scene, camera), not renderer.render. */
+  pipeline: RenderPipeline;
   scene: T.Scene;
   camera: T.PerspectiveCamera;
   controls: OrbitControls;
@@ -42,14 +47,16 @@ let base: {
     canvas: HTMLCanvasElement;
     renderer: T.WebGLRenderer;
     scene: T.Scene;
-    quality: RenderQuality;
+    pipeline: RenderPipeline;
   } | null = null,
   core: SceneCore | null = null,
   editor: EditorMarkers | null = null,
   selection: SelectionOverlays | null = null;
 /** Renderer and scene (first part of the set-up; app.ts then creates the failure visuals). */
 export function createRenderer(canvas: HTMLCanvasElement) {
-  const quality = renderQuality(isTouchDevice(), devicePixelRatio);
+  const touch = isTouchDevice(),
+    tier = supportedTier(tierOverride(location.search) ?? defaultTier(touch)),
+    quality = renderQuality(touch, devicePixelRatio, 'main', tier);
   const renderer = new T.WebGLRenderer({canvas, antialias: quality.antialias, logarithmicDepthBuffer: true});
   renderer.setPixelRatio(quality.pixelRatio);
   renderer.shadowMap.enabled = true;
@@ -59,21 +66,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const scene = new T.Scene();
   scene.background = new T.Color('#293c49');
   scene.fog = new T.Fog('#293c49', 55, 135);
-  base = {canvas, renderer, scene, quality};
+  base = {canvas, renderer, scene, pipeline: new RenderPipeline(renderer, quality)};
   return base;
 }
 /** three.js shadow filter for a render quality. */
 const shadowMapType = (quality: RenderQuality): T.ShadowMapType =>
   quality.shadowType === 'pcf' ? T.PCFShadowMap : T.PCFSoftShadowMap;
-/** Quality chosen for the main renderer (the thumbnail renderer follows it). */
+/** Quality in effect for the main renderer: tier and knobs (the thumbnail renderer follows it). */
 export function mainRenderQuality(): RenderQuality {
   if (!base) throw Error('描画器がまだ作られていません');
-  return base.quality;
+  return base.pipeline.quality;
 }
 /** Camera, controls, environment, lights and the top-level groups. */
 export function createView(viewport: HTMLElement): SceneCore {
   if (!base) throw Error('描画器がまだ作られていません');
-  const {canvas, renderer, scene, quality} = base;
+  const {canvas, renderer, scene, pipeline} = base,
+    quality = pipeline.quality;
   const camera = new T.PerspectiveCamera(40, 1, 0.05, 50000000);
   camera.position.set(10, 7, 12);
   camera.layers.enable(1);
@@ -83,11 +91,10 @@ export function createView(viewport: HTMLElement): SceneCore {
   controls.minDistance = 2;
   controls.maxDistance = 80;
   controls.mouseButtons = {LEFT: null, MIDDLE: T.MOUSE.PAN, RIGHT: T.MOUSE.ROTATE};
-  const pmrem = new T.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  pmrem.dispose();
+  scene.environment = hangarEnvironment(renderer);
   const ambient = new T.HemisphereLight('#c7e8ff', '#414346', 0.9);
   scene.add(ambient);
+  installViewSpaceShadows();
   const sun = new T.DirectionalLight('#fff0d8', 2.4);
   sun.position.set(12, 24, 12);
   sun.castShadow = true;
@@ -96,16 +103,29 @@ export function createView(viewport: HTMLElement): SceneCore {
   sun.shadow.bias = -0.0005;
   scene.add(sun);
   scene.add(sun.target);
+  viewSpaceShadow(sun, camera);
   const bay = new T.Group(),
     testWorld = new T.Group(),
     craftRoot = new T.Group(),
     markers = new T.Group();
   scene.add(bay, testWorld, craftRoot, markers);
+  // Workshop-only studio lights: a cool fill from the camera's left and a cool rim from behind (the door's
+  // daylight). `sun` is the warm key and the only shadow caster. They stay in the scene in flight, dark
+  // (workshop-bay.ts sets their intensity): the number of lights never changes, so no lit program has
+  // to be compiled again at the first launch.
+  const fill = new T.DirectionalLight('#9fc3e6', 0.55),
+    rim = new T.DirectionalLight('#bfe0ff', 1.5);
+  fill.name = 'workshopFill';
+  rim.name = 'workshopRim';
+  fill.position.set(-14, 9, 10);
+  rim.position.set(-9, 13, -18);
+  scene.add(fill, rim);
   testWorld.visible = false;
   core = {
     canvas,
     viewport,
     renderer,
+    pipeline,
     scene,
     camera,
     controls,
@@ -153,12 +173,13 @@ export function editorMarkers(): EditorMarkers {
 /** Selection box, symmetry placement copies and the hover box. */
 export function createSelectionOverlays(): SelectionOverlays {
   const {scene, craftRoot} = sceneCore();
-  const highlight = new T.BoxHelper(new T.Object3D(), '#eeae6d');
+  // Silhouette outlines, not boxes (see part-outline.ts). Colours stay below 1, so they do not bloom.
+  const highlight = new PartOutline(new T.Object3D(), '#ffab4a');
   highlight.visible = false;
   scene.add(highlight);
   const placementCopies = new T.Group();
   scene.add(placementCopies);
-  const partHover = new T.BoxHelper(craftRoot, 0xa3e86c);
+  const partHover = new PartOutline(craftRoot, '#7fe8c4');
   partHover.visible = false;
   scene.add(partHover);
   selection = {highlight, placementCopies, partHover};
@@ -187,7 +208,8 @@ export function setCameraUp(up: T.Vector3) {
   const {controls} = sceneCore();
   setOrbitUp(controls, up);
 }
-const workshopFogColor = new T.Color('#293c49');
+// Haze of the hall: a little lighter and bluer than its dark walls, so distance reads as depth.
+const workshopFogColor = new T.Color('#111a21');
 /** The workshop's fog from `near` to `far`: the scene's fog is moved when it is already the workshop's. */
 export function setWorkshopFog(near: number, far: number) {
   const {scene} = sceneCore(),

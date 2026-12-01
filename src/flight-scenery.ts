@@ -1,237 +1,645 @@
+// What a flight is seen against: the sky dome (atmosphere, sun, clouds from below, Milky Way, the view
+// under water), the stars, the materials of the planet and the Moon, and the light that reaches the craft
+// (sun colour through the air, sky ambient, an environment map rendered from the same sky).
+// Nothing here needs a renderer until syncEnvironment is given one: the tests build it in Node.
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
+import {MOON, bodyState} from './celestial.js';
 import {SUN_DIRECTION, inEclipse} from './power.js';
 import {overWater, seaCenter, seaRadius, surfaceOrientation} from './surface-frame.js';
+import {
+  atmosphereGLSL,
+  skyAmbient,
+  skyAmbientGLSL,
+  skyAmbientTexture,
+  skyGain,
+  skyRadiance,
+  sunTransmittance
+} from './atmosphere.js';
+import {noiseTextures} from './sky-noise.js';
+import {coastGLSL} from './coast.js';
+import {
+  DETAIL_PERIOD,
+  WAVE_PERIOD,
+  bodyParsGLSL,
+  cloudGLSL,
+  craterGLSL,
+  moonGLSL,
+  noiseGLSL,
+  planetGLSL,
+  reliefParsGLSL,
+  reliefVertexGLSL,
+  skyFragmentGLSL,
+  skyVertexGLSL,
+  waterGLSL
+} from './surface-shaders.js';
+import type {RenderTier} from './render-quality.js';
 
-const noise = `
-float hash(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
-float noise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
- return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}
-float terrain(vec3 p){return .55*noise(p)+.27*noise(p*2.03)+.12*noise(p*4.07)+.06*noise(p*8.11);}
-`;
-export function surfaceMaterial() {
+/**
+ * Shader cost per render tier: march samples, noise octaves, optional cloud passes, star count. The
+ * environment map keeps the workshop map's size on every tier: another size would recompile every
+ * craft material when a flight starts and again when it ends.
+ */
+const DETAIL: Record<
+  RenderTier,
+  {
+    sky: number;
+    surface: number;
+    terrain: number;
+    clouds: number;
+    cloudLight: boolean;
+    cloudShadows: boolean;
+    stars: number;
+    environment: number;
+  }
+> = {
+  low: {
+    sky: 6,
+    surface: 3,
+    terrain: 6,
+    clouds: 3,
+    cloudLight: false,
+    cloudShadows: false,
+    stars: 3500,
+    environment: 256
+  },
+  medium: {
+    sky: 8,
+    surface: 4,
+    terrain: 6,
+    clouds: 3,
+    cloudLight: false,
+    cloudShadows: true,
+    stars: 6000,
+    environment: 256
+  },
+  high: {
+    sky: 12,
+    surface: 6,
+    terrain: 8,
+    clouds: 4,
+    cloudLight: true,
+    cloudShadows: true,
+    stars: 9000,
+    environment: 256
+  }
+};
+const defines = (steps: number, tier: RenderTier, clouds: boolean): string =>
+  `#define ATMO_STEPS ${steps}\n#define TERRAIN_OCTAVES ${DETAIL[tier].terrain}\n#define CLOUD_OCTAVES ${DETAIL[tier].clouds}\n` +
+  (clouds ? '#define CLOUDS\n' : '') +
+  (clouds && DETAIL[tier].cloudLight ? '#define CLOUD_LIGHT\n' : '') +
+  (clouds && DETAIL[tier].cloudShadows ? '#define CLOUD_SHADOWS\n' : '');
+
+export type BodyKind = 'planet' | 'moon';
+export interface BodyMaterialOptions {
+  tier?: RenderTier;
+  /** The whole-body sphere, which steps aside under the exact surface patch (see setSurfacePatch). */
+  globe?: boolean;
+  /** No cloud layer: the orbit map shows the ground. */
+  clouds?: boolean;
+  /** A surface cap centred on the craft (flight-world.ts): its far rings rise into hills. */
+  relief?: boolean;
+}
+interface BodyUniforms {
+  kind: BodyKind;
+  surfaceRotation: T.IUniform<T.Matrix3>;
+  cloudFrame: T.IUniform<T.Matrix3>;
+  planetRel: T.IUniform<T.Vector3>;
+  moonRel: T.IUniform<T.Vector3>;
+  camDetail: T.IUniform<T.Vector3>;
+  patchDir: T.IUniform<T.Vector3>;
+  patchCos: T.IUniform<number>;
+  surfaceTime: T.IUniform<number>;
+  cloudPhase: T.IUniform<number>;
+  waterDepth: T.IUniform<number>;
+  waterColor: T.IUniform<T.Color>;
+  skyGain: T.IUniform<number>;
+  day: T.IUniform<number>;
+  hazeColor: T.IUniform<T.Color>;
+  hazeDensity: T.IUniform<number>;
+  moonDir: T.IUniform<T.Vector3>;
+  moonLight: T.IUniform<number>;
+}
+const bodyUniforms = new WeakMap<T.Material, BodyUniforms>();
+
+function bodyMaterial(
+  kind: BodyKind,
+  {tier = 'high', globe = false, clouds = true, relief = false}: BodyMaterialOptions
+): T.MeshStandardMaterial {
   const material = new T.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 1,
-    envMapIntensity: 0.15,
-    side: T.DoubleSide
+    metalness: 0,
+    side: kind === 'planet' ? T.DoubleSide : T.FrontSide,
+    fog: false
   });
-  const rotation = {value: new T.Matrix3()},
-    time = {value: 0};
-  material.userData.rotation = rotation;
-  material.userData.time = time;
+  const noise = noiseTextures(),
+    uniforms: BodyUniforms = {
+      kind,
+      surfaceRotation: {value: new T.Matrix3()},
+      cloudFrame: {value: new T.Matrix3()},
+      planetRel: {value: center.clone()},
+      moonRel: {value: bodyState(MOON, 0).position},
+      camDetail: {value: new T.Vector3()},
+      patchDir: {value: new T.Vector3(0, 1, 0)},
+      patchCos: {value: 2},
+      surfaceTime: {value: 0},
+      cloudPhase: {value: 0},
+      waterDepth: {value: 0},
+      waterColor: {value: new T.Color(0, 0, 0)},
+      skyGain: {value: skyGain(0)},
+      day: {value: 1},
+      hazeColor: {value: new T.Color(0, 0, 0)},
+      hazeDensity: {value: 0},
+      moonDir: {value: new T.Vector3(0, 1, 0)},
+      moonLight: {value: 0}
+    };
+  bodyUniforms.set(material, uniforms);
+  const planet = kind === 'planet',
+    cloudy = planet && clouds;
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
-      surfaceRotation: rotation,
-      surfaceTime: time,
-      seaCenter: {value: seaCenter},
-      seaChord: {value: 2 * Math.sin(seaRadius / (2 * PLANET.radius))}
+      surfaceRotation: uniforms.surfaceRotation,
+      cloudFrame: uniforms.cloudFrame,
+      planetRel: uniforms.planetRel,
+      moonRel: uniforms.moonRel,
+      camDetail: uniforms.camDetail,
+      patchDir: uniforms.patchDir,
+      patchCos: uniforms.patchCos,
+      surfaceTime: uniforms.surfaceTime,
+      cloudPhase: uniforms.cloudPhase,
+      waterDepth: uniforms.waterDepth,
+      waterColor: uniforms.waterColor,
+      skyGain: uniforms.skyGain,
+      day: uniforms.day,
+      hazeColor: uniforms.hazeColor,
+      hazeDensity: uniforms.hazeDensity,
+      moonDir: uniforms.moonDir,
+      moonLight: uniforms.moonLight,
+      sunDir: {value: SUN_DIRECTION},
+      seaCenter: {value: seaCenter.clone().applyQuaternion(NOISE_FRAME)},
+      north: {value: new T.Vector3(1, 0, 0).applyQuaternion(NOISE_FRAME)},
+      noiseToFixed: {
+        value: new T.Matrix3().setFromMatrix4(
+          new T.Matrix4().makeRotationFromQuaternion(NOISE_FRAME.clone().invert())
+        )
+      },
+      seaChord: {value: 2 * Math.sin(seaRadius / (2 * PLANET.radius))},
+      noiseA: {value: noise.gradient},
+      noiseB: {value: noise.cell},
+      skyAmbientMap: {value: skyAmbientTexture()}
     });
-    shader.vertexShader =
-      'varying vec3 terrainWorld;\n' +
-      shader.vertexShader.replace(
-        '#include <project_vertex>',
-        '#include <project_vertex>\nterrainWorld=(modelMatrix*vec4(transformed,1.)).xyz;'
-      );
     shader.fragmentShader =
-      'varying vec3 terrainWorld; uniform mat3 surfaceRotation; uniform float surfaceTime; uniform vec3 seaCenter; uniform float seaChord;\n' +
-      noise +
-      shader.fragmentShader;
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-      vec3 coords=surfaceRotation*(terrainWorld-vec3(0.,-${PLANET.radius.toFixed(1)},0.));
-      vec3 p=normalize(coords);
-      float shore=length(p-seaCenter)-seaChord;
-      float edge=max(fwidth(shore),1e-8);
-      float wet=1.-smoothstep(-edge,edge,shore);
-      float n=terrain(p*32.);
-      vec3 land=mix(vec3(.095,.145,.07),vec3(.38,.32,.18),smoothstep(.35,.72,n));
-      land=mix(land,vec3(.63,.67,.63),smoothstep(.83,.97,abs(p.x)));
-      float footprint=max(length(dFdx(coords)),length(dFdy(coords)));
-      land*=mix(1.,mix(.72,1.22,smoothstep(.23,.77,noise(coords*.11))),1.-smoothstep(3.,14.,footprint));
-      land*=mix(1.,.82+.36*noise(coords*1.7),1.-smoothstep(.12,.7,footprint));
-      vec2 uv=coords.zx;
-      float closeWater=1.-smoothstep(300.,1800.,length(vViewPosition));
-      float a=dot(uv,vec2(.8,.35))-surfaceTime*1.3,b=dot(uv,vec2(-1.2,.9))+surfaceTime*1.7;
-      vec3 water=mix(vec3(.014,.07,.12),vec3(.035,.20,.26),n)*(1.+.45*sin(a)*sin(b)*closeWater);
-      diffuseColor.rgb*=mix(land,water,wet)*(.78+.44*terrain(p*1800.));
-    `
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.38,wet);'
-      )
-      .replace(
-        '#include <metalnessmap_fragment>',
-        '#include <metalnessmap_fragment>\nmetalnessFactor=mix(metalnessFactor,.12,wet);'
-      )
-      .replace(
-        '#include <normal_fragment_begin>',
-        `#include <normal_fragment_begin>
-      float wave=.075*sin(a)+.04*sin(b)+.018*sin(dot(uv,vec2(2.6,1.7))-surfaceTime*2.1);
-      vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
-      vec3 rx=cross(dy,normal),ry=cross(normal,dx);float det=dot(dx,rx);
-      normal=normalize(normal-sign(det)*(dFdx(wave)*rx+dFdy(wave)*ry)/max(abs(det),1e-10)*closeWater*wet);
-    `
+      defines(DETAIL[tier].surface, tier, cloudy) +
+      (globe ? '#define BODY_GLOBE\n' : '') +
+      bodyParsGLSL +
+      noiseGLSL +
+      atmosphereGLSL +
+      skyAmbientGLSL +
+      (planet ? cloudGLSL + waterGLSL + coastGLSL : craterGLSL) +
+      shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        (planet ? planetGLSL : moonGLSL) + '#include <opaque_fragment>'
       );
+    if (relief)
+      shader.vertexShader =
+        reliefParsGLSL(planet) +
+        (planet ? coastGLSL : '') +
+        shader.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\n' + reliefVertexGLSL(planet)
+        );
   };
+  material.customProgramCacheKey = () => ['body', kind, tier, globe, cloudy, relief].join('-');
   return material;
 }
+/** The planet's surface: land, sea and (unless switched off) the cloud layer seen from above. */
+export const surfaceMaterial = (options: BodyMaterialOptions = {}): T.MeshStandardMaterial =>
+  bodyMaterial('planet', options);
+export const moonMaterial = (options: BodyMaterialOptions = {}): T.MeshStandardMaterial =>
+  bodyMaterial('moon', options);
 
-/** Sky dome shader uniforms shared with the atmosphere shell. */
+/** Tells a globe material where the exact surface patch is (cosine of its angular radius), or that there is none. */
+export function setSurfacePatch(material: T.Material, up: T.Vector3 | null, cosine = 2): void {
+  const uniforms = bodyUniforms.get(material);
+  if (!uniforms) return;
+  if (up) uniforms.patchDir.value.copy(up);
+  uniforms.patchCos.value = up ? cosine : 2;
+}
+/**
+ * A fixed oblique turn between the body-fixed frame and the frame the noise is looked up in: the launch
+ * site sits on an axis of the body-fixed frame, where level ground would slice the noise lattice along its
+ * own planes and show it.
+ */
+const NOISE_FRAME = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 2, 3).normalize(), 1.1);
+/** What the eye looks through, besides the air model: water it is in, low haze, moonlight. */
+export interface BodyMedium {
+  depth: number;
+  color: T.Color;
+  day: number;
+  hazeColor: T.Color;
+  hazeDensity: number;
+  moonDir: T.Vector3;
+  moonLight: number;
+}
+const wrap = (v: number, period: number): number => ((v % period) + period) % period;
+/**
+ * Points a body material at an eye (world position) and a time: body centres relative to the eye, the
+ * body-fixed frame, the wrapped detail origin and the clocks of waves and clouds.
+ */
+export function viewBody(
+  material: T.Material,
+  eye: T.Vector3,
+  time: number,
+  water: BodyMedium | null = null
+): void {
+  const uniforms = bodyUniforms.get(material);
+  if (!uniforms) return;
+  const moon = bodyState(MOON, time).position;
+  uniforms.planetRel.value.copy(center).sub(eye);
+  uniforms.skyGain.value = skyGain(eye.distanceTo(center) - PLANET.radius);
+  uniforms.moonRel.value.copy(moon).sub(eye);
+  uniforms.waterDepth.value = water?.depth ?? 0;
+  if (water) {
+    uniforms.waterColor.value.copy(water.color);
+    uniforms.day.value = water.day;
+    uniforms.hazeColor.value.copy(water.hazeColor);
+    uniforms.moonDir.value.copy(water.moonDir);
+  }
+  uniforms.hazeDensity.value = water?.hazeDensity ?? 0;
+  uniforms.moonLight.value = water?.moonLight ?? 0;
+  // The Moon does not turn in this frame; the planet does.
+  const body = uniforms.kind === 'moon' ? moon : center,
+    inverse = NOISE_FRAME.clone().multiply(
+      uniforms.kind === 'moon' ? new T.Quaternion() : surfaceOrientation(time).invert()
+    ),
+    fixed = eye.clone().sub(body).applyQuaternion(inverse);
+  uniforms.surfaceRotation.value.setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(inverse));
+  uniforms.camDetail.value.set(
+    wrap(fixed.x, DETAIL_PERIOD),
+    wrap(fixed.y, DETAIL_PERIOD),
+    wrap(fixed.z, DETAIL_PERIOD)
+  );
+  if (uniforms.kind === 'moon') return;
+  uniforms.surfaceTime.value = wrap(time, WAVE_PERIOD);
+  const clouds = cloudClock(time);
+  uniforms.cloudFrame.value.copy(clouds.frame);
+  uniforms.cloudPhase.value = clouds.phase;
+}
+/** The cloud layer drifts east about the planet's axis and slowly changes shape. */
+function cloudClock(time: number): {frame: T.Matrix3; phase: number} {
+  const drift = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), wrap(time * 2.2e-5, 2 * Math.PI));
+  return {
+    frame: new T.Matrix3().setFromMatrix4(
+      new T.Matrix4().makeRotationFromQuaternion(surfaceOrientation(time).multiply(drift).invert())
+    ),
+    // The noise tile is 8 cells and the finest octave moves 27 times faster: wrap where all of them tile.
+    phase: wrap(time * 1e-4, 8)
+  };
+}
+
+/** Sky dome shader uniforms shared with the environment map's copy of the sky. */
 export interface SkyUniforms {
   waterDepth: T.IUniform<number>;
   sunDir: T.IUniform<T.Vector3>;
   up: T.IUniform<T.Vector3>;
   air: T.IUniform<number>;
   day: T.IUniform<number>;
+  planetRel: T.IUniform<T.Vector3>;
+  moonRel: T.IUniform<T.Vector3>;
+  skyGain: T.IUniform<number>;
+  hazeColor: T.IUniform<T.Color>;
+  hazeDensity: T.IUniform<number>;
+  waterColor: T.IUniform<T.Color>;
+  starVis: T.IUniform<number>;
+  skyTime: T.IUniform<number>;
+  cloudFrame: T.IUniform<T.Matrix3>;
+  cloudPhase: T.IUniform<number>;
+  noiseA: T.IUniform<T.Data3DTexture>;
+  noiseB: T.IUniform<T.Data3DTexture>;
+  skyAmbientMap: T.IUniform<T.DataTexture>;
 }
+function skyMaterial(uniforms: SkyUniforms, tier: RenderTier, environment: boolean): T.ShaderMaterial {
+  return new T.ShaderMaterial({
+    side: T.BackSide,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {...uniforms},
+    vertexShader: skyVertexGLSL,
+    fragmentShader:
+      defines(environment ? 6 : DETAIL[tier].sky, tier, !environment) +
+      (environment ? '#define ENV_PASS\n' : '') +
+      noiseGLSL +
+      atmosphereGLSL +
+      skyAmbientGLSL +
+      cloudGLSL +
+      waterGLSL +
+      skyFragmentGLSL
+  });
+}
+
+const STAR_DISTANCE = 9000000;
+/** Stars by magnitude: many faint, few bright, crowded toward the Milky Way's plane, tinted by temperature. */
+function starField(count: number): T.BufferGeometry {
+  let seed = 87231;
+  const random = () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const galaxy = new T.Vector3(0.4122, 0.3533, -0.8398),
+    tints = [
+      [0.68, 0.78, 1],
+      [0.86, 0.91, 1],
+      [1, 1, 1],
+      [1, 0.93, 0.76],
+      [1, 0.78, 0.52],
+      [1, 0.62, 0.42]
+    ],
+    positions: number[] = [],
+    colors: number[] = [],
+    sizes: number[] = [];
+  while (sizes.length < count) {
+    const y = random() * 2 - 1,
+      a = random() * Math.PI * 2,
+      r = Math.sqrt(1 - y * y),
+      direction = new T.Vector3(Math.cos(a) * r, y, Math.sin(a) * r),
+      latitude = direction.dot(galaxy),
+      keep = random(),
+      magnitude = random(),
+      tint = tints[Math.floor(random() ** 1.4 * tints.length)];
+    if (keep > 0.3 + 0.7 * Math.exp(-latitude * latitude * 14)) continue;
+    // Brightness follows a power law; the brightest few exceed 1 and pick up bloom.
+    const brightness = Math.min(2.4, 0.085 / (magnitude + 0.002) ** 0.7);
+    positions.push(direction.x * STAR_DISTANCE, direction.y * STAR_DISTANCE, direction.z * STAR_DISTANCE);
+    colors.push(brightness * tint[0], brightness * tint[1], brightness * tint[2]);
+    sizes.push(Math.min(2.6, 0.9 + Math.sqrt(brightness)));
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('magnitude', new T.Float32BufferAttribute(sizes, 1));
+  return geometry;
+}
+
+/** The renderer and scene whose environment map follows the sky during a flight. */
+export interface SkyView {
+  renderer: T.WebGLRenderer;
+  scene: T.Scene;
+}
+const WORKSHOP_SUN = new T.Color('#fff0d8');
+
 export class FlightScenery {
-  declare shell: T.Mesh<T.SphereGeometry, T.ShaderMaterial>;
   declare sky: T.Mesh<T.SphereGeometry, T.ShaderMaterial>;
   declare stars: T.Points<T.BufferGeometry, T.PointsMaterial>;
   declare uniforms: SkyUniforms;
   declare waterFog: T.FogExp2;
-  constructor(group: T.Object3D) {
-    const planetarySun = new T.DirectionalLight(0xfff0d8, 2.4);
-    planetarySun.layers.set(1);
-    planetarySun.position.copy(center).addScaledVector(SUN_DIRECTION, 1000000);
-    planetarySun.target.position.copy(center);
-    group.add(planetarySun, planetarySun.target);
-    const starlight = new T.AmbientLight(0x8ca5cc, 0.08);
+  /** The low haze over the ground, for every material that takes three.js fog. */
+  declare airFog: T.FogExp2;
+  declare moonlight: T.DirectionalLight;
+  declare tier: RenderTier;
+  /** Body materials followed besides the ones handed to update (the Moon's). */
+  declare tracked: T.Material[];
+  declare environment: {
+    scene: T.Scene | null;
+    generator: T.PMREMGenerator | null;
+    target: T.WebGLRenderTarget | null;
+    /** What the scene had before the flight, restored by leave(). */
+    saved: {map: T.Texture | null} | null;
+    /** State the current map was rendered for: sun height, air, up and depth. */
+    key: {mu: number; air: number; up: T.Vector3; depth: number; at: number} | null;
+  };
+  constructor(group: T.Object3D, tier: RenderTier = 'high') {
+    this.tier = tier;
+    this.tracked = [];
+    this.environment = {scene: null, generator: null, target: null, saved: null, key: null};
+    // The planet and the Moon shade themselves. What is left on layer 1 is the night's fill light for
+    // everything: three.js selects lights by the camera's layers, so these reach the craft as well.
+    const moonlight = new T.DirectionalLight(0x8ca5cc, 0.03);
+    this.moonlight = moonlight;
+    moonlight.layers.set(1);
+    moonlight.position.copy(center).addScaledVector(SUN_DIRECTION, 1000000);
+    moonlight.target.position.copy(center);
+    group.add(moonlight, moonlight.target);
+    const starlight = new T.AmbientLight(0x8ca5cc, 0.1);
     starlight.layers.set(1);
     group.add(starlight);
     this.waterFog = new T.FogExp2('#073a49', 0.012);
-    const uniforms = {
-      waterDepth: {value: 0},
-      sunDir: {value: SUN_DIRECTION.clone()},
-      up: {value: new T.Vector3(0, 1, 0)},
-      air: {value: 1},
-      day: {value: 1}
-    };
+    this.airFog = new T.FogExp2('#9fbdc5', 0);
+    const noise = noiseTextures(),
+      uniforms: SkyUniforms = {
+        waterDepth: {value: 0},
+        sunDir: {value: SUN_DIRECTION.clone()},
+        up: {value: new T.Vector3(0, 1, 0)},
+        air: {value: 1},
+        day: {value: 1},
+        planetRel: {value: center.clone()},
+        moonRel: {value: bodyState(MOON, 0).position},
+        skyGain: {value: skyGain(0)},
+        hazeColor: {value: new T.Color(0, 0, 0)},
+        hazeDensity: {value: 0},
+        waterColor: {value: new T.Color(0, 0, 0)},
+        starVis: {value: 0},
+        skyTime: {value: 0},
+        cloudFrame: {value: new T.Matrix3()},
+        cloudPhase: {value: 0},
+        noiseA: {value: noise.gradient},
+        noiseB: {value: noise.cell},
+        skyAmbientMap: {value: skyAmbientTexture()}
+      };
     this.uniforms = uniforms;
-    const material = new T.ShaderMaterial({
-      side: T.BackSide,
-      depthTest: false,
-      depthWrite: false,
-      uniforms,
-      vertexShader:
-        'varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `varying vec3 direction;uniform vec3 sunDir,up;uniform float air,day,waterDepth;
-    void main(){vec3 d=normalize(direction);float h=max(0.,dot(d,up));float s=max(0.,dot(d,sunDir));
-    vec3 sky=mix(vec3(.36,.57,.75),vec3(.035,.18,.44),pow(h,.35));
-    sky*=mix(.018,1.,day);sky+=vec3(.65,.22,.055)*pow(1.-h,5.)*(1.-abs(day*2.-1.))*.6;
-    vec3 color=mix(vec3(.0006,.001,.003),sky,air);
-    float disk=smoothstep(.99994,.99997,s);float halo=pow(s,350.)*.15+pow(s,35.)*.025;
-    color+=vec3(1.,.88,.64)*(disk*5.+halo)*(1.-air*.25);
-    if(waterDepth>0.)color=vec3(.027,.14,.18)*mix(.35,1.,day)*exp(-waterDepth/120.);
-    gl_FragColor=vec4(color,1.);
-    #include <tonemapping_fragment>
-    #include <colorspace_fragment>
-   }`
-    });
-    this.sky = new T.Mesh(new T.SphereGeometry(10000000, 48, 24), material);
+    this.sky = new T.Mesh(new T.SphereGeometry(10000000, 48, 24), skyMaterial(uniforms, tier, false));
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -1000;
     group.add(this.sky);
-    let seed = 87231;
-    const random = () => {
-      seed = (1664525 * seed + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-    const positions = [],
-      colors = [];
-    for (let i = 0; i < 2800; i++) {
-      const y = random() * 2 - 1,
-        a = random() * Math.PI * 2,
-        r = Math.sqrt(1 - y * y),
-        b = 0.25 + random() * 0.75;
-      positions.push(Math.cos(a) * r * 9000000, y * 9000000, Math.sin(a) * r * 9000000);
-      colors.push(b, b * (0.82 + random() * 0.18), b * (0.7 + random() * 0.3));
-    }
-    const starsGeometry = new T.BufferGeometry();
-    starsGeometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-    starsGeometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     const starsMaterial = new T.PointsMaterial({
       size: 1.5,
       sizeAttenuation: false,
       vertexColors: true,
       transparent: true,
+      blending: T.AdditiveBlending,
       depthTest: true,
-      depthWrite: false,
-      toneMapped: false
+      depthWrite: false
     });
     // Transparent stars render after opaque surfaces. Treat their depth as infinity
-    // so terrain, vessels and even bodies beyond the star sphere occlude them.
+    // so terrain, vessels and even bodies beyond the star sphere occlude them. Each star dims with the
+    // air its sight line crosses, so stars sink into the haze at the horizon and at the planet's limb.
     starsMaterial.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <logdepthbuf_fragment>',
-        '#include <logdepthbuf_fragment>\n gl_FragDepth=1.0;'
-      );
+      shader.uniforms.planetRel = uniforms.planetRel;
+      shader.vertexShader =
+        'attribute float magnitude;uniform vec3 planetRel;varying float starFade;\n' +
+        shader.vertexShader.replace(
+          'gl_PointSize = size;',
+          `gl_PointSize = size * magnitude;
+          vec3 starDir=normalize(position),eye=-planetRel;
+          float along=dot(eye,starDir),height=length(eye);
+          float lowest=(along<0.?length(eye-starDir*along):height)-${PLANET.radius.toFixed(1)};
+          starFade=exp(-.3*exp(-max(lowest,0.)/7500.)*(along<0.?24.:1./(along/height+.08)));`
+        );
+      shader.fragmentShader =
+        'varying float starFade;\n' +
+        shader.fragmentShader
+          .replace(
+            '#include <color_fragment>',
+            '#include <color_fragment>\n diffuseColor.a*=starFade*smoothstep(.5,.12,length(gl_PointCoord-.5));'
+          )
+          .replace('#include <logdepthbuf_fragment>', '#include <logdepthbuf_fragment>\n gl_FragDepth=1.0;');
     };
-    starsMaterial.customProgramCacheKey = () => 'stars-infinite-depth-v1';
-    this.stars = new T.Points(starsGeometry, starsMaterial);
+    starsMaterial.customProgramCacheKey = () => 'stars-infinite-depth-v2';
+    this.stars = new T.Points(starField(DETAIL[tier].stars), starsMaterial);
     this.stars.frustumCulled = false;
     this.stars.renderOrder = -999;
     group.add(this.stars);
-    const shell = new T.ShaderMaterial({
-      side: T.BackSide,
-      transparent: true,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-      uniforms: {sunDir: uniforms.sunDir},
-      vertexShader: `varying vec3 normalWorld;varying vec3 worldPos;
-#include <common>
-#include <logdepthbuf_pars_vertex>
-    void main(){normalWorld=normalize(mat3(modelMatrix)*normal);worldPos=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-    #include <logdepthbuf_vertex>
-   }`,
-      fragmentShader: `varying vec3 normalWorld;varying vec3 worldPos;uniform vec3 sunDir;
-    #include <logdepthbuf_pars_fragment>
-    void main(){
-    #include <logdepthbuf_fragment>
-    vec3 n=normalize(normalWorld),v=normalize(cameraPosition-worldPos);float rim=pow(1.-abs(dot(n,v)),5.);float day=smoothstep(-.25,.35,dot(n,sunDir));vec3 c=cameraPosition-vec3(0.,-600000.,0.);vec3 ray=normalize(worldPos-cameraPosition);float impact=length(c-ray*dot(c,ray));float column=smoothstep(0.,.85,clamp((612000.-impact)/12000.,0.,1.));gl_FragColor=vec4(vec3(.12,.38,.9),rim*column*day*.65);}`
-    });
-    this.shell = new T.Mesh(new T.SphereGeometry(PLANET.radius + 12000, 128, 64), shell);
-    this.shell.position.copy(center);
-    group.add(this.shell);
+  }
+  /** Body materials to follow each frame in addition to those passed to update. */
+  track(...materials: T.Material[]): void {
+    this.tracked.push(...materials);
   }
   update(
     camera: T.Camera,
     time: number,
     light: T.Light,
     ambient: T.Light,
-    materials: Iterable<T.Material | null | undefined>
-  ): T.FogExp2 | null {
+    materials: Iterable<T.Material | null | undefined>,
+    view: SkyView | null = null
+  ): T.FogExp2 {
     const radial = camera.position.clone().sub(center),
       alt = radial.length() - PLANET.radius,
       up = radial.normalize();
     const depth = alt < 0 && overWater(camera.position, time) ? -alt : 0;
-    this.uniforms.waterDepth.value = depth;
-    this.shell.visible = depth === 0;
-    const day = T.MathUtils.smoothstep(up.dot(SUN_DIRECTION), -0.16, 0.18),
+    const mu = up.dot(SUN_DIRECTION),
+      day = T.MathUtils.smoothstep(mu, -0.16, 0.18),
       air = Math.exp(-Math.max(0, alt) / 16000);
-    this.uniforms.up.value.copy(up);
-    this.uniforms.air.value = air;
-    this.uniforms.day.value = day;
+    const u = this.uniforms;
+    u.waterDepth.value = depth;
+    u.up.value.copy(up);
+    u.air.value = air;
+    u.day.value = day;
+    u.planetRel.value.copy(center).sub(camera.position);
+    u.moonRel.value.copy(bodyState(MOON, time).position).sub(camera.position);
+    u.skyGain.value = skyGain(alt);
+    u.skyTime.value = wrap(time, WAVE_PERIOD);
+    const clouds = cloudClock(time);
+    u.cloudFrame.value.copy(clouds.frame);
+    u.cloudPhase.value = clouds.phase;
     this.sky.position.copy(camera.position);
     this.stars.position.copy(camera.position);
-    this.stars.material.opacity = depth > 0 ? 0 : 1 - air * day;
-    const attenuation = Math.exp(-depth / 40);
-    light.intensity = inEclipse(camera.position, time) ? 0 : 2.4 * attenuation;
-    ambient.intensity = (0.12 + 0.55 * air * day) * Math.max(0.08, attenuation);
+    this.stars.material.opacity = u.starVis.value = depth > 0 ? 0 : 1 - air * day;
+    // Water takes red first, then green: the deep is blue-black.
     this.waterFog.color
-      .setRGB(0.027, 0.14, 0.18)
-      .multiplyScalar((0.35 + 0.65 * day) * Math.exp(-depth / 120));
-    const inverse = new T.Matrix3().setFromMatrix4(
-      new T.Matrix4().makeRotationFromQuaternion(surfaceOrientation(time).invert())
+      .setRGB(0.02 * Math.exp(-depth / 18), 0.13 * Math.exp(-depth / 90), 0.19 * Math.exp(-depth / 160))
+      .multiplyScalar(0.25 + 0.75 * day);
+    u.waterColor.value.copy(this.waterFog.color);
+    // Low haze: the horizon sky's colour off to the side of the sun, a little whitened, thinning with height.
+    const height = Math.max(alt, 2),
+      horizon = skyRadiance(
+        [0, PLANET.radius + height, 0],
+        [0, 0.026, 0.99966],
+        [Math.sqrt(Math.max(0, 1 - mu * mu)), mu, 0],
+        8
+      ),
+      gain = skyGain(height),
+      grey = (0.18 * (horizon[0] + horizon[1] + horizon[2])) / 3;
+    this.airFog.color.setRGB(
+      gain * (0.82 * horizon[0] + grey),
+      gain * (0.82 * horizon[1] + grey),
+      gain * (0.82 * horizon[2] + grey)
     );
-    for (const m of materials) {
-      m?.userData.rotation?.value.copy(inverse);
-      if (m?.userData.time) m.userData.time.value = time % (Math.PI * 20);
+    this.airFog.density = depth > 0 ? 0 : 2e-4 * Math.exp(-height / 3000);
+    u.hazeColor.value.copy(this.airFog.color);
+    u.hazeDensity.value = this.airFog.density;
+    // Moonlight: from where the Moon is, by its phase; no shadows. A trace stays when it is down.
+    const moonDir = bodyState(MOON, time).position.sub(center).normalize(),
+      phase = 0.5 * (1 - moonDir.dot(SUN_DIRECTION)),
+      moonUp = T.MathUtils.smoothstep(up.dot(moonDir), -0.05, 0.2);
+    this.moonlight.position.copy(camera.position).addScaledVector(moonDir, 1000000);
+    this.moonlight.target.position.copy(camera.position);
+    this.moonlight.intensity = 0.012 + 0.2 * phase * moonUp * Math.exp(-depth / 40);
+    const water: BodyMedium = {
+      depth,
+      color: this.waterFog.color,
+      day,
+      hazeColor: this.airFog.color,
+      hazeDensity: this.airFog.density,
+      moonDir,
+      moonLight: 0.07 * phase
+    };
+    for (const m of materials) if (m) viewBody(m, camera.position, time, water);
+    for (const m of this.tracked) viewBody(m, camera.position, time, water);
+    const attenuation = Math.exp(-depth / 40);
+    // The shadow-casting sun carries all of the sunlight as an HDR colour (intensity stays the workshop's
+    // 2.4): warm and dim through a long path of air, white above it.
+    const through = sunTransmittance(alt, mu);
+    light.intensity = inEclipse(camera.position, time) ? 0 : 2.4 * attenuation;
+    light.color.setRGB(2 * through[0] ** 0.6, 2 * through[1] ** 0.6, 2 * through[2] ** 0.6);
+    // The hemisphere light is a small fill in the sky's own colour; most ambient comes from the
+    // environment map below. Above the air the "ground" side is the sunlit planet.
+    const irradiance = skyAmbient(mu),
+      peak = Math.max(irradiance[0], irradiance[1], irradiance[2], 1e-6);
+    ambient.intensity = (0.11 + 0.25 * air * day) * Math.max(0.08, attenuation);
+    ambient.color.setRGB(
+      0.55 + (0.45 * irradiance[0]) / peak,
+      0.55 + (0.45 * irradiance[1]) / peak,
+      0.55 + (0.45 * irradiance[2]) / peak
+    );
+    if (ambient instanceof T.HemisphereLight)
+      ambient.groundColor.setRGB(0.42 * through[0] ** 0.6, 0.38 * through[1] ** 0.6, 0.3 * through[2] ** 0.6);
+    // On and near the Moon the sunlit regolith is the only fill there is.
+    const moonHeight = u.moonRel.value.length() - MOON.radius;
+    if (moonHeight < MOON.radius) {
+      ambient.intensity = 0.35 * (1 - moonHeight / MOON.radius);
+      ambient.color.setRGB(0.05, 0.06, 0.08);
+      if (ambient instanceof T.HemisphereLight) ambient.groundColor.setRGB(1, 0.97, 0.93);
     }
-    return depth > 0 ? this.waterFog : null;
+    if (view) this.syncEnvironment(view, {mu, air, up, depth});
+    return depth > 0 ? this.waterFog : this.airFog;
+  }
+  /**
+   * Replaces the scene's environment map by one rendered from the sky, so the craft reflects the sky and
+   * the planet instead of the workshop. Re-rendered only when the sun's height, the air density, the
+   * direction of the planet or the water state changed visibly, and at most every 1.5 s.
+   */
+  syncEnvironment(
+    {renderer, scene}: SkyView,
+    state: {mu: number; air: number; up: T.Vector3; depth: number}
+  ): void {
+    // Near the Moon the planet's direction hardly matters; the Moon's own does.
+    if (this.uniforms.moonRel.value.length() < 2 * MOON.radius)
+      state = {...state, up: this.uniforms.moonRel.value.clone().normalize().negate()};
+    const e = this.environment,
+      now = performance.now();
+    e.saved ??= {map: scene.environment};
+    const key = e.key;
+    if (
+      key &&
+      (now - key.at < 1500 ||
+        (Math.abs(key.mu - state.mu) < 0.015 &&
+          Math.abs(key.air - state.air) < 0.04 &&
+          key.up.dot(state.up) > 0.9992 &&
+          key.depth > 0 === state.depth > 0 &&
+          Math.abs(key.depth - state.depth) < 5))
+    )
+      return;
+    if (!e.scene) {
+      e.scene = new T.Scene();
+      // The copy shares the dome's uniform objects, so it always shows the current sky.
+      e.scene.add(new T.Mesh(new T.SphereGeometry(10, 32, 16), skyMaterial(this.uniforms, this.tier, true)));
+    }
+    e.generator ??= new T.PMREMGenerator(renderer);
+    const target = e.generator.fromScene(e.scene, 0.03, 0.1, 100, {size: DETAIL[this.tier].environment});
+    scene.environment = target.texture;
+    e.target?.dispose();
+    e.target = target;
+    e.key = {...state, up: state.up.clone(), at: now};
+  }
+  /** Ends a flight: the workshop's environment map and light colours come back. */
+  leave(scene: T.Scene, light: T.Light, ambient: T.Light): void {
+    const e = this.environment;
+    if (e.saved) scene.environment = e.saved.map;
+    e.target?.dispose();
+    e.generator?.dispose();
+    e.target = e.generator = e.key = e.saved = null;
+    light.color.copy(WORKSHOP_SUN);
+    ambient.color.set(0xc7e8ff);
+    if (ambient instanceof T.HemisphereLight) ambient.groundColor.set(0x414346);
   }
 }

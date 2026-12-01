@@ -1,40 +1,57 @@
-"""Dedicated Blender source for packed and deployed recovery parachute; meters, GLB +Y up."""
-import bpy, math, os
-from mathutils import Vector
-root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False)
-def mat(name,color,metal=0):
- m=bpy.data.materials.new(name);m.diffuse_color=(*color,1);m.use_nodes=True;p=m.node_tree.nodes.get('Principled BSDF');p.inputs['Base Color'].default_value=(*color,1);p.inputs['Metallic'].default_value=metal;p.inputs['Roughness'].default_value=.55;return m
-white=mat('Woven ivory fabric',(.83,.84,.77));orange=mat('Rescue orange',(.95,.19,.025));metal=mat('Brushed aluminium',(.38,.44,.48),.7);dark=mat('Pack graphite',(.06,.08,.10),.4)
-def P(x,y,z):return (x,-z,y)
-def cylinder(name,xyz,r,depth,material):
- bpy.ops.mesh.primitive_cylinder_add(vertices=64,radius=r,depth=depth,location=P(*xyz));o=bpy.context.object;o.name=name;o.data.materials.append(material)
- for f in o.data.polygons:f.use_smooth=len(f.vertices)==4
- return o
-def export(objects,name):
- bpy.ops.object.select_all(action='DESELECT')
- for o in objects:o.select_set(True)
- bpy.ops.export_scene.gltf(filepath=os.path.join(root,'src/assets/parts',name+'.glb'),export_format='GLB',use_selection=True,export_yup=True)
-pack=[cylinder('Pressure sealed recovery pack',(0,0,0),.4,.32,dark),cylinder('Top release cap',(0,.18,0),.37,.04,white),cylinder('Attachment rim',(0,-.18,0),.4,.04,metal),cylinder('Safety band',(0,.09,0),.402,.045,orange)]
-# Exact mounting envelope 0.8 x 0.4 x 0.8.
-for o in pack:o.scale.x*=.4/.402;o.scale.y*=.4/.402
-for i in range(12):
- a=math.tau*i/12;pack.append(cylinder('Cap fastener',(.31*math.cos(a),.199,.31*math.sin(a)),.018,.002,metal))
-export(pack,'parachute')
-canopy=[];segments=48;rings=10;radius=7
-for gore in range(24):
- verts=[];faces=[]
- for j in range(rings+1):
-  t=.05+(math.pi/2-.05)*j/rings
-  for k in range(3):
-   a=math.tau*(gore+k/2)/24;rad=radius*math.sin(t);y=9+3*math.cos(t);verts.append(P(rad*math.cos(a),y,rad*math.sin(a)))
- for j in range(rings):
-  for k in range(2):a=j*3+k;faces.append((a,a+1,a+4,a+3))
- mesh=bpy.data.meshes.new('Stitched gore');mesh.from_pydata(verts,[],faces);mesh.update();o=bpy.data.objects.new('Canopy panel %02d'%gore,mesh);bpy.context.collection.objects.link(o);o.data.materials.append(orange if gore%4<2 else white)
- for f in mesh.polygons:f.use_smooth=True
- canopy.append(o)
- a=math.tau*gore/24;start=Vector(P(.22*math.cos(a),.2,.22*math.sin(a)));end=Vector(P(radius*math.cos(a),9,radius*math.sin(a)));delta=end-start
- bpy.ops.mesh.primitive_cylinder_add(vertices=6,radius=.018,depth=delta.length,location=(start+end)/2);o=bpy.context.object;o.name='Suspension line %02d'%gore;o.rotation_euler=delta.to_track_quat('Z','Y').to_euler();o.data.materials.append(white);canopy.append(o)
-export(canopy,'parachute-open')
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'assets-source','recovery-parachute.blend'))
+"""Recovery parachute: the packed canister (a catalogue part, 0.8 x 0.4 x 0.8 m) and the deployed 24-gore
+canopy the game shows above it (parachute-open.glb: apex 12 m above the pack, 14 m across, unscaled).
+Run with  blender --background --python assets-source/generate_parachute.py
+"""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nemonaut_kit import *
+
+reset_scene()
+white = material('Woven ivory fabric', (.83, .84, .77))
+orange = material('Rescue orange', (.95, .19, .025))
+metal = material('Brushed aluminium', (.38, .44, .48), .7)
+dark = material('Pack graphite', (.06, .08, .10), .4)
+
+p = Part('parachute', (.8, .4, .8))
+n = 32
+p.flange(-.2, .4, metal, .03, -1, n, .375, 12, dark)
+p.lathe([(-.155, .375), (.03, .375), (.03, .385, .004), (.075, .385, .004), (.075, .372)], dark, n, (False, False))
+p.lathe([(.075, .372), (.08, .392, .004), (.115, .392, .004), (.12, .372)], orange, n, (False, False))
+# Soft cover: a quilted dome held down by six straps that meet at the release fitting.
+dome = [(.12, .372), (.15, .345), (.175, .28), (.186, .19), (.19, .1)]
+p.lathe(dome, white, n, (False, False))
+p.lathe([(.19, .1), (.2, .092), (.2, .04), (.19, .03), (.19, 0)], metal, 16, (False, False))
+for a in angles(6):
+    c, s = math.cos(a), math.sin(a)
+    points = [(r * c, y, r * s) for y, r in dome]
+    normals = [Vector((c * .5, 1, s * .5)).normalized() if i > 1 else Vector((c, .5, s)).normalized() for i in range(len(dome))]
+    p.strip(points, .05, .006, orange, normals, taper=False)
+    p.box((0, .1, 0), (.07, .05, .014), metal, .004, at=polar(a, .385, 0))
+p.export()
+
+canopy = Part('parachute-open', (14, 12, 14))
+gores, rings_, across = 24, 10, 4
+radius = 7
+lines = []
+for gore in range(gores):
+    rows = []
+    for j in range(rings_ + 1):
+        t = .05 + (math.pi / 2 - .05) * j / rings_
+        row = []
+        for k in range(across + 1):
+            u = k / across
+            a = TAU * (gore + u) / gores
+            # Each gore billows out between its lines, most at the skirt, and the hem is scalloped.
+            billow = 1 + .045 * math.sin(math.pi * u) * math.sin(t) ** 2
+            r = radius * math.sin(t) * billow
+            y = 9 + 3 * math.cos(t) + (.22 * math.sin(math.pi * u) if j == rings_ else 0)
+            row.append((r * math.cos(a), y, r * math.sin(a)))
+        rows.append(row)
+    canopy.loft(rows, orange if gore % 4 < 2 else white, closed=False)
+    a = TAU * gore / gores
+    canopy.tube((.22 * math.cos(a), .2, .22 * math.sin(a)), (radius * math.cos(a), 9, radius * math.sin(a)), .018, white, 4,
+                cap=(False, False))
+canopy.torus(radius * math.sin(.05) + .02, .03, 9 + 3 * math.cos(.05), white, 24, 4)
+canopy.export(fit=False)
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'recovery-parachute.blend'))
 print('Recovery pack and 24-gore canopy exported')

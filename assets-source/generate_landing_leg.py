@@ -1,53 +1,50 @@
-"""LL-16 fixed landing leg. Blender Z-up; exported game Y-up, 0.65 x 1.6 x 0.65 m."""
-import bpy, math, os
-from mathutils import Vector
+"""LL-16 fixed landing leg: oleo strut with a gas reservoir, torque links and a swivelling foot pad.
+Run with  blender --background --python assets-source/generate_landing_leg.py
+Game coordinates: +Y up, mount flange on top, 0.65 x 1.6 x 0.65 m.
+"""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from nemonaut_kit import *
 
-root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# Run in a disposable background Blender process; never overwrite input blend.
-bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.context.scene.unit_settings.system='METRIC'
+reset_scene()
+ivory = material('LL thermal ivory', (.80, .82, .77), .2)
+metal = material('LL polished piston', (.42, .48, .53), .85, .22)
+dark = material('LL pad tread', (.045, .055, .06), .25, .7)
+orange = material('LL travel marks', (.95, .24, .035), .2)
 
-def material(name,color,metal=0,rough=.4):
-    m=bpy.data.materials.new(name);m.diffuse_color=(*color,1);m.use_nodes=True
-    p=m.node_tree.nodes.get('Principled BSDF');p.inputs['Base Color'].default_value=(*color,1)
-    p.inputs['Metallic'].default_value=metal;p.inputs['Roughness'].default_value=rough
-    return m
-
-ivory=material('LL thermal ivory',(.80,.82,.77),.2)
-metal=material('LL polished piston',(.42,.48,.53),.85,.22)
-dark=material('LL pad tread',(.045,.055,.06),.25,.7)
-orange=material('LL travel marks',(.95,.24,.035),.2)
-
-def cylinder(name,radius,depth,z,mat,vertices=48):
-    bpy.ops.mesh.primitive_cylinder_add(vertices=vertices,radius=radius,depth=depth,location=(0,0,z))
-    o=bpy.context.object;o.name=name;o.data.materials.append(mat)
-    for face in o.data.polygons:face.use_smooth=len(face.vertices)==4
-    bevel=o.modifiers.new('Machined edge bevel','BEVEL');bevel.width=.008;bevel.segments=2
-    o.modifiers.new('Weighted face normals','WEIGHTED_NORMAL')
-    return o
-
-def beam(name,a,b,radius,mat):
-    a,b=Vector(a),Vector(b);o=cylinder(name,radius,(b-a).length,0,mat,24)
-    o.location=(a+b)/2;o.rotation_mode='QUATERNION';o.rotation_quaternion=(b-a).to_track_quat('Z','Y')
-    return o
-
-cylinder('Wide tread pad',.325,.08,-.76,dark,64)
-cylinder('Pad structural dish',.30,.055,-.6925,metal,64)
-cylinder('Foot articulation cover',.13,.12,-.605,ivory)
-cylinder('Exposed shock piston',.067,.63,-.23,metal)
-cylinder('Hydraulic shock sleeve',.115,.64,.38,ivory)
-cylinder('Lower sleeve seal',.124,.045,.075,dark)
-cylinder('Upper mount flange',.19,.10,.75,metal)
-cylinder('Mount cap',.15,.04,.72,ivory)
-for z in [.12,.20,.28]:cylinder('Piston travel stripe',.117,.022,z,orange)
-for angle in [0,math.pi/2,math.pi,3*math.pi/2]:
-    x,y=.23*math.cos(angle),.23*math.sin(angle)
-    beam('Pad stabilizer brace',(x,y,-.66),(0,0,-.30),.018,metal)
-    bolt=cylinder('Pad bolt',.022,.018,-.658,orange,16);bolt.location.x=x;bolt.location.y=y
-for angle in [math.pi/4,3*math.pi/4,5*math.pi/4,7*math.pi/4]:
-    bolt=cylinder('Mount bolt',.022,.014,.793,metal,16)
-    bolt.location.x=.145*math.cos(angle);bolt.location.y=.145*math.sin(angle)
-
-bpy.context.view_layer.update()
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'assets-source','landing-leg.blend'))
-bpy.ops.export_scene.gltf(filepath=os.path.join(root,'src/assets/parts','landingLeg.glb'),export_format='GLB',export_yup=True)
+p = Part('landingLeg', (.65, 1.6, .65))
+# Mount: flange with its bolt circle, a gusseted socket.
+p.flange(.8, .19, metal, .04, 1, 24, .13, 6, metal)
+p.lathe([(.66, .118), (.7, .15, .012), (.745, .15)], ivory, 24, (False, False))
+for a in angles(4, math.pi / 4):
+    p.prism([(0, 0), (.058, .1), (0, .1)], .016, metal, at=polar(a, .112, .645) @ turn('Y', -math.pi / 2))
+# Housing: sleeve with two clamp bands and the gland nut; gas reservoir strapped to its side.
+p.lathe([(.07, .1), (.07, .124, .008), (.12, .124, .008), (.12, .112), (.3, .112), (.3, .12, .004), (.34, .12, .004), (.34, .112),
+         (.52, .112), (.52, .12, .004), (.56, .12, .004), (.56, .112), (.66, .112)], ivory, 24, (False, False))
+p.lathe([(.05, .064), (.05, .1, .006), (.07, .1)], dark, 24, (False, False))
+p.lathe([(.2, 0), (.2, .042, .012), (.6, .042, .012), (.6, 0)], ivory, 12, at=move(0, 0, -.158))
+for y in (.32, .54):
+    p.box((0, y, -.15), (.11, .03, .1), metal, .008)
+p.pipe([(0, .6, -.158), (0, .64, -.158), (0, .68, -.1)], .012, metal, 6, bend=.02, cap=(False, False))
+# Piston with its travel marks.
+p.lathe([(-.6, .06), (.05, .06)], metal, 16, (False, False))
+for y in (-.08, -.16, -.24):
+    p.lathe([(y - .011, .061), (y + .011, .061)], orange, 16, (False, False))
+# Torque links on the front: two forked arms meeting at a knee.
+for sign, y_lug in ((1, .1), (-1, -.5)):
+    knee = Vector((0, -.2, .27))
+    lug = Vector((0, y_lug, .105))
+    for x in (-.035, .035):
+        p.tube(lug + Vector((x, 0, 0)), knee + Vector((x * .5, 0, 0)), .014, metal, 6)
+    p.cyl(tuple(lug), .02, .1, dark, 8, .004, 'X')
+p.cyl((0, -.2, .27), .022, .06, dark, 8, .004, 'X')
+p.lathe([(-.53, .061), (-.53, .085, .006), (-.47, .085, .006), (-.47, .061)], ivory, 16, (False, False))
+# Foot: ball joint, dished pad with ribs, tread.
+p.sphere((0, -.615, 0), (.095, .075, .095), ivory, 16, 6)
+p.lathe([(-.72, .31), (-.705, .31, .006), (-.655, .11, .01), (-.635, .085)], metal, 32, (False, False), flip=False)
+p.lathe([(-.8, .3), (-.785, .325, .006), (-.735, .325, .006), (-.72, .31)], dark, 32, (True, False))
+for a in angles(8, math.pi / 8):
+    p.prism([(0, 0), (.19, 0), (0, .05)], .012, metal, at=polar(a, .1, -.712) @ turn('Y', -math.pi / 2))
+p.bolts(.27, -.711, 8, orange, .012)
+p.export()
+bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'landing-leg.blend'))

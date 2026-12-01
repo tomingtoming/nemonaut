@@ -81,7 +81,7 @@ export function updateDebrisVisuals(root: Flight, now: number) {
       if (cp) updateScrewVisual(o, f, cp);
       updateGearVisual(o, f);
       if (o.userData.debrisFlame) {
-        updateEnginePlume(o.userData.debrisFlame, f.engineThrust.get(id) || 0, f.crashed, now);
+        updateEnginePlume(o.userData.debrisFlame, f.engineThrust.get(id) || 0, f.crashed);
       }
       if (o.userData.hinge) o.userData.hinge.rotation.x = f.deflections.get(id) || 0;
       if (o.userData.gimbal) {

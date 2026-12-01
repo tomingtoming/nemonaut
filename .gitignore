@@ -6,3 +6,4 @@ assets-source/*.log
 engine/target/
 .wrangler/
 .playwright-cli/
+assets-source/__pycache__/

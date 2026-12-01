@@ -63,6 +63,7 @@ import {
 } from './center-ui.js';
 import {wireKeyboard, wireCameraKeys} from './keyboard-input.js';
 import {startFrameLoop} from './frame-loop.js';
+import {buildTestWorld} from './flight-world.js';
 import {metrics} from './metrics.js';
 wireHooks({
   updateInfo,
@@ -215,6 +216,13 @@ async function boot() {
     $('#loading', 'div').hidden = true;
     metrics.begin(state.parkedWorld ? 'resume' : 'fresh');
     await initializeCenter();
+    // The flight world (terrain caps, launch sites, vegetation) takes a tenth of a second to build: done
+    // while the player looks at the centre, not inside the first launch.
+    const prepare = () => {
+      if (!state.flight) buildTestWorld(state.universalTime);
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(prepare, {timeout: 4000});
+    else setTimeout(prepare, 1500);
   } catch (e) {
     console.error(e);
     $('#loading', 'div').innerHTML =

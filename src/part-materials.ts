@@ -1,0 +1,333 @@
+// Materials of the vehicle parts, tuned at load. The GLBs carry flat untextured materials (about 95 names
+// over about 25 parameter sets); here every one of them is replaced by a shared PartMaterial chosen by its
+// name: painted panels with a clear coat, brushed metal, coated glass, solar cells, foil, rubber, fabric,
+// ablator. Fine detail (panel seams, rivets, brushing, grime, cell and weave patterns) is procedural in
+// the fragment shader, in the model's own space, so no model needs UVs or a re-export.
+//  - One material instance per name, shared by every part and every clone: a 200-part craft adds no
+//    materials. Code that clones a part's material (placement ghost, wreck tint, stage highlight) gets a
+//    PartMaterial back, because the shader hook and its uniforms live in the subclass, not on the instance.
+//  - All PartMaterials compile to the same program per feature set (clear coat or not): the class of a
+//    surface is a uniform, not a define.
+//  - Panel seams are counted from the model's own corner in runs that divide its extents evenly
+//    (`partGrid`/`partCell`, baked per vertex), so seams start and end at the part's edges.
+//  - Detail coordinates are baked per vertex into `partPos`/`partNrm` (model-root space): a model of many
+//    nodes (119 heat-shield tiles) gets one continuous pattern, and moving a node later (gimbal, rotor) does
+//    not slide the pattern over it.
+import * as T from 'three';
+import {surfaceNoise} from './surface-noise.js';
+/** Detail pattern of a surface (the z of `detail`). */
+const PATTERN = {none: 0, solar: 1, fabric: 2, foil: 3, tile: 4};
+const VERTEX_PARS = /* glsl */ `
+attribute vec3 partPos;
+attribute vec3 partNrm;
+attribute vec3 partGrid;
+attribute vec3 partCell;
+varying vec3 vPartPos;
+varying vec3 vPartNrm;
+varying vec3 vPartGrid;
+varying vec3 vPartCell;
+`;
+const FRAGMENT_PARS = /* glsl */ `
+varying vec3 vPartPos;
+varying vec3 vPartNrm;
+varying vec3 vPartGrid;
+varying vec3 vPartCell;
+uniform sampler2D partNoise;
+uniform vec4 partDetail; // x panel seams, y brushing, z pattern, w grime
+vec4 partTriplanar(vec3 p, vec3 w) {
+  return texture2D(partNoise, p.yz) * w.x + texture2D(partNoise, p.xz) * w.y + texture2D(partNoise, p.xy) * w.z;
+}
+// Panel seams on one projection plane and the rivet rows beside them: x groove, y rivet. 'g' counts
+// panels from the model's corner (seams at whole numbers: every panel run starts and ends at the part's
+// own edges), 'cell' is a panel's size in metres. Seams differ in weight, so the grid does not read as
+// tiling; rivets are pitched to divide each panel evenly. Lines thinner than a pixel are drawn a pixel wide
+// and proportionally fainter, so they fade with distance instead of aliasing.
+vec2 partSeams(vec2 g, vec2 cell, float px) {
+  vec2 line = floor(g + 0.5);
+  vec2 a = abs(g - line) * cell;
+  vec2 weight = 0.45 + 0.55 * fract(sin(line * 12.9898 + 4.1) * 43758.5453);
+  float w = max(0.004, px);
+  vec2 grooves = (1.0 - smoothstep(0.5 * w, 1.5 * w, a)) * weight * (0.004 / w);
+  vec2 pitch = cell / max(vec2(1.0), floor(cell / 0.06 + 0.5));
+  vec2 along = abs(fract(g.yx * cell.yx / pitch.yx) - 0.5) * pitch.yx;
+  vec2 d = vec2(length(vec2(a.x - 0.03, along.x)), length(vec2(a.y - 0.03, along.y)));
+  vec2 rivets = (1.0 - smoothstep(0.0035, 0.0065, d)) * weight;
+  return vec2(max(grooves.x, grooves.y), max(rivets.x, rivets.y) * clamp(0.005 / px - 0.6, 0.0, 1.0));
+}
+// Lines at the centre of cells of size 'cell', 'width' wide, faded like the seams.
+float partGrid(vec2 q, float cell, float width, float px) {
+  vec2 a = abs((fract(q / cell) - 0.5) * cell);
+  float w = max(width, px);
+  return (1.0 - smoothstep(0.5 * w, 1.5 * w, min(a.x, a.y))) * (width / w);
+}
+`;
+const FRAGMENT_DETAIL = /* glsl */ `
+{
+  vec3 pp = vPartPos;
+  vec3 pn = normalize(vPartNrm);
+  vec3 tw = pow(abs(pn), vec3(4.0));
+  tw /= tw.x + tw.y + tw.z;
+  float px = max(length(dFdx(pp)), length(dFdy(pp)));
+  // Projection plane of the dominant axis, for patterns that must not be blended.
+  vec2 flatUv = tw.y > max(tw.x, tw.z) ? pp.xz : (tw.x > tw.z ? pp.yz : pp.xy);
+  float height = 0.0;
+  vec4 cloud = partTriplanar(pp * 0.41, tw);
+  vec4 grain = partTriplanar(pp * 4.7, tw);
+  // Grime: cloudy patches, darker and rougher; fine grain breaks up every highlight a little.
+  // Streaks run down the model's long axis (Y) on its sides, where fluids and handling leave them.
+  float streak = (texture2D(partNoise, vec2(pp.z * 1.3, pp.y * 0.4)).g * tw.x
+    + texture2D(partNoise, vec2(pp.x * 1.3, pp.y * 0.4)).g * tw.z) / max(tw.x + tw.z, 0.001);
+  float grime = partDetail.w * smoothstep(0.38, 0.74, cloud.r * 0.55 + grain.g * 0.2 + streak * 0.25 * (tw.x + tw.z) + 0.25 * tw.y * cloud.a);
+  diffuseColor.rgb *= 1.0 - 0.24 * grime;
+  roughnessFactor += 0.24 * grime + (grain.g - 0.5) * 0.12 + (cloud.a - 0.5) * 0.14;
+  // Edge wear: where the surface turns tightly (curvature from the normal's screen derivative, 1/m), paint
+  // is rubbed thin in specks.
+  float curvature = length(fwidth(pn)) / max(px, 0.0002);
+  float wear = partDetail.w * smoothstep(5.0, 18.0, curvature) * smoothstep(0.35, 0.6, grain.b * 0.6 + grain.g * 0.4);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + 0.1, 0.5 * wear);
+  roughnessFactor += 0.2 * wear;
+  if (partDetail.x > 0.0) {
+    vec3 pg = vPartGrid, pc = vPartCell;
+    vec2 seam = tw.x * partSeams(pg.yz, pc.yz, px) + tw.y * partSeams(pg.xz, pc.xz, px)
+      + tw.z * partSeams(pg.xy, pc.xy, px);
+    seam *= partDetail.x;
+    diffuseColor.rgb *= (1.0 - 0.38 * seam.x) * (1.0 - 0.1 * seam.y);
+    roughnessFactor += 0.25 * seam.x;
+    height += 0.0011 * seam.y - 0.0022 * seam.x;
+  }
+  if (partDetail.y > 0.0) {
+    // Turned metal: streaks run around the model's long axis (Y), concentric on its end faces.
+    float around = atan(pp.z, pp.x) * 0.15915;
+    float streak = texture2D(partNoise, vec2(around, pp.y * 5.3)).g * (tw.x + tw.z)
+      + texture2D(partNoise, vec2(around, length(pp.xz) * 5.3)).g * tw.y;
+    roughnessFactor += (streak - 0.5) * 0.42 * partDetail.y;
+    diffuseColor.rgb *= 1.0 + (streak - 0.5) * 0.16 * partDetail.y;
+  }
+  if (partDetail.z > 0.5 && partDetail.z < 1.5) {
+    // Solar cells: dark gaps, two silver busbars per cell, cell-to-cell tint and a violet sheen at grazing
+    // angles, under the clear cover glass.
+    const float CELL = 0.16;
+    float gap = partGrid(flatUv + 0.5 * CELL, CELL, 0.005, px);
+    float bus = partGrid(vec2(flatUv.x, 0.0), CELL * 0.5, 0.0022, px);
+    float fingers = 0.5 + 0.5 * sin(flatUv.y * 2513.0);
+    float fine = clamp(0.0005 / px - 0.3, 0.0, 1.0);
+    float tint = texture2D(partNoise, (floor(flatUv / CELL) + 0.5) / 256.0).b;
+    diffuseColor.rgb *= 0.8 + 0.45 * tint;
+    diffuseColor.rgb += vec3(0.05, 0.0, 0.11) * pow(clamp(1.0 - abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.64, 0.66), max(bus, 0.5 * fingers * fine) * (1.0 - gap));
+    diffuseColor.rgb *= 1.0 - 0.85 * gap;
+    roughnessFactor += 0.25 * gap + 0.12 * fingers * fine;
+  } else if (partDetail.z < 2.5 && partDetail.z > 1.5) {
+    // Ripstop fabric: a fine weave under a 25 mm reinforcement grid.
+    float rip = partGrid(flatUv, 0.025, 0.0016, px);
+    float weave = sin(flatUv.x * 3927.0) * sin(flatUv.y * 3927.0) * clamp(0.0006 / px, 0.0, 1.0);
+    diffuseColor.rgb *= 1.0 - 0.22 * rip + 0.08 * weave;
+    height += 0.0005 * rip + 0.0002 * weave;
+  } else if (partDetail.z < 3.5 && partDetail.z > 2.5) {
+    // Foil: crinkles.
+    vec4 crinkle = partTriplanar(pp * 0.9, tw);
+    height += 0.004 * (crinkle.g - 0.5) + 0.012 * (crinkle.r - 0.5);
+    roughnessFactor += (crinkle.g - 0.5) * 0.15;
+  } else if (partDetail.z > 3.5) {
+    // Ablator: mottled and pitted.
+    diffuseColor.rgb *= 0.82 + 0.36 * grain.g;
+    height += 0.004 * (grain.g - 0.5) * clamp(0.02 / px, 0.0, 1.0);
+  }
+  roughnessFactor = clamp(roughnessFactor, 0.045, 1.0);
+  // Bump from the height (metres) through screen-space derivatives.
+  vec3 sigmaX = dFdx(-vViewPosition), sigmaY = dFdy(-vViewPosition);
+  vec3 r1 = cross(sigmaY, normal), r2 = cross(normal, sigmaX);
+  float det = dot(sigmaX, r1) * faceDirection;
+  vec3 gradient = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
+  normal = normalize(abs(det) * normal - gradient);
+}
+`;
+/** MeshPhysicalMaterial with the procedural part detail; `detail` is (seams, brushing, pattern, grime). */
+export class PartMaterial extends T.MeshPhysicalMaterial {
+  readonly detail = new T.Vector4();
+  onBeforeCompile(shader: T.WebGLProgramParametersWithUniforms) {
+    shader.uniforms.partNoise = {value: surfaceNoise()};
+    shader.uniforms.partDetail = {value: this.detail};
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>' + VERTEX_PARS)
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvPartPos = partPos;\nvPartNrm = partNrm;\nvPartGrid = partGrid;\nvPartCell = partCell;'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>' + FRAGMENT_PARS)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + FRAGMENT_DETAIL);
+  }
+  customProgramCacheKey() {
+    return 'part-detail';
+  }
+  copy(source: T.MeshPhysicalMaterial) {
+    super.copy(source);
+    if (source instanceof PartMaterial) this.detail.copy(source.detail);
+    return this;
+  }
+}
+type Look = {
+  /** Multiplies the model's base colour (linear). */
+  tint?: number;
+  /** Replaces the model's base colour (linear RGB). */
+  color?: T.Vector3Tuple;
+  metalness: number;
+  /** Roughness; null keeps the model's. */
+  roughness: number | null;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  envMapIntensity?: number;
+  detail: [seams: number, brushing: number, pattern: number, grime: number];
+};
+// First match wins. Albedo stays physically plausible (white paint at most 0.8) so the same materials hold
+// up under the flight's sun.
+const LOOKS: [RegExp, Look][] = [
+  [/fabric|Rescue orange/, {metalness: 0, roughness: 0.82, detail: [0, 0, PATTERN.fabric, 0.3]}],
+  [
+    /Optical/,
+    {
+      color: [0.1, 0.27, 0.42],
+      metalness: 0.92,
+      roughness: 0.05,
+      clearcoat: 1,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.25,
+      detail: [0, 0, 0, 0.15]
+    }
+  ],
+  [
+    /Photovoltaic/,
+    {
+      color: [0.02, 0.045, 0.2],
+      metalness: 0.55,
+      roughness: 0.3,
+      clearcoat: 1,
+      clearcoatRoughness: 0.04,
+      detail: [0, 0, PATTERN.solar, 0.1]
+    }
+  ],
+  [/foil/, {metalness: 1, roughness: 0.3, detail: [0, 0, PATTERN.foil, 0.25]}],
+  // Charred ablator: the model's brown is the virgin resin; a flown shield is near black.
+  [/Phenolic|Charcoal/, {tint: 0.3, metalness: 0, roughness: 0.95, detail: [0, 0, PATTERN.tile, 0.6]}],
+  [/rubber|tread|seal|gasket|joints/, {metalness: 0, roughness: 0.86, detail: [0, 0, 0, 0.8]}],
+  [
+    /white|ivory|Ceramic|Insulated/i,
+    {
+      tint: 0.97,
+      metalness: 0,
+      roughness: 0.4,
+      clearcoat: 0.6,
+      clearcoatRoughness: 0.24,
+      detail: [1, 0, 0, 0.85]
+    }
+  ],
+  [
+    /vermilion|amber|ochre|marking|marks|insulator/,
+    {metalness: 0, roughness: 0.38, clearcoat: 0.6, clearcoatRoughness: 0.16, detail: [0.5, 0, 0, 0.7]}
+  ],
+  [
+    /titanium|Brushed|aluminium|ring|piston|rims/,
+    {tint: 1.5, metalness: 1, roughness: null, detail: [0, 1, 0, 0.45]}
+  ],
+  [/Graphite|graphite|liner/, {tint: 1.25, metalness: 0.35, roughness: 0.46, detail: [0.7, 0, 0, 0.6]}]
+];
+const SCREW_BRONZE: Look = {color: [0.4, 0.26, 0.11], metalness: 1, roughness: 0.4, detail: [0, 0.7, 0, 0.5]};
+const FALLBACK: Look = {metalness: 0.2, roughness: null, detail: [0, 0, 0, 0.5]};
+const shared = new Map<string, PartMaterial>();
+/** The shared material for a model's material: one per name, Blender's `.001` duplicate suffixes dropped. */
+function partMaterial(source: T.Material, clearcoat: boolean, screw: boolean): T.Material {
+  if (!(source instanceof T.MeshStandardMaterial) || source instanceof PartMaterial) return source;
+  // A marine screw's blades carry the foil's name (the catalogue finds the rotor by it) but are cast bronze:
+  // the name stays, the recipe and the shared instance differ.
+  const name = source.name.replace(/\.\d{3}$/, ''),
+    bronze = screw && /foil/.test(name),
+    key = bronze ? name + '|screw' : name,
+    known = shared.get(key);
+  if (known) return known;
+  const look = bronze ? SCREW_BRONZE : (LOOKS.find(([pattern]) => pattern.test(name))?.[1] ?? FALLBACK),
+    material = new PartMaterial();
+  material.name = name;
+  material.side = source.side;
+  if (look.color) material.color.setRGB(...look.color);
+  else material.color.copy(source.color).multiplyScalar(look.tint ?? 1);
+  // No channel above 0.8: brighter paint than that does not exist, and it would clip in sunlight.
+  material.color.multiplyScalar(
+    Math.min(1, 0.8 / Math.max(material.color.r, material.color.g, material.color.b))
+  );
+  material.metalness = look.metalness;
+  material.roughness = look.roughness ?? source.roughness + 0.06;
+  if (clearcoat && look.clearcoat) {
+    material.clearcoat = look.clearcoat;
+    material.clearcoatRoughness = look.clearcoatRoughness ?? 0;
+  } else if (look.clearcoat) material.roughness = Math.max(0.05, material.roughness - 0.1);
+  material.envMapIntensity = look.envMapIntensity ?? 1;
+  material.detail.fromArray(look.detail);
+  shared.set(key, material);
+  return material;
+}
+/**
+ * Prepares a loaded part model for drawing: shared tuned materials, and the model-space position and
+ * normal of every vertex baked into `partPos`/`partNrm` for the detail shader. The model's own materials
+ * are disposed. `clearcoat` gives paint and glass their second, glossy layer (an extra specular lobe per
+ * light: left out below the `high` tier, where the base layer is made a little glossier instead).
+ */
+export function tunePartModel(model: T.Object3D, clearcoat: boolean, screw = false) {
+  model.updateMatrixWorld(true);
+  const toModel = model.matrixWorld.clone().invert(),
+    // Panel runs of about 0.62 m that divide each extent of the model evenly, counted from its corner.
+    box = new T.Box3().setFromObject(model).applyMatrix4(model.matrixWorld.clone().invert()),
+    extent = box.getSize(new T.Vector3()),
+    cell = extent
+      .clone()
+      .divide(
+        extent
+          .clone()
+          .divideScalar(0.62)
+          .round()
+          .max(new T.Vector3(1, 1, 1))
+      )
+      .max(new T.Vector3(0.01, 0.01, 0.01)),
+    matrix = new T.Matrix4(),
+    normalMatrix = new T.Matrix3(),
+    baked = new Map<T.BufferGeometry, string>();
+  model.traverse(node => {
+    if (!(node instanceof T.Mesh)) return;
+    const sources: T.Material[] = Array.isArray(node.material) ? node.material : [node.material];
+    const tuned = sources.map(source => partMaterial(source, clearcoat, screw));
+    for (const [i, source] of sources.entries()) if (tuned[i] !== source) source.dispose();
+    node.material = Array.isArray(node.material) ? tuned : tuned[0];
+    matrix.multiplyMatrices(toModel, node.matrixWorld);
+    normalMatrix.getNormalMatrix(matrix);
+    const key = matrix.elements.map(e => e.toFixed(5)).join(),
+      geometry: T.BufferGeometry = node.geometry;
+    // A geometry drawn by several nodes (duplicated bolts) needs its own copy per placement.
+    let target = geometry;
+    if (baked.has(geometry) && baked.get(geometry) !== key) node.geometry = target = geometry.clone();
+    if (baked.get(target) === key) return;
+    baked.set(target, key);
+    const position = target.getAttribute('position'),
+      normal = target.getAttribute('normal'),
+      partPos = new Float32Array(position.count * 3),
+      partNrm = new Float32Array(position.count * 3),
+      partGrid = new Float32Array(position.count * 3),
+      partCell = new Float32Array(position.count * 3),
+      v = new T.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i)
+        .applyMatrix4(matrix)
+        .toArray(partPos, i * 3);
+      v.sub(box.min)
+        .divide(cell)
+        .toArray(partGrid, i * 3);
+      cell.toArray(partCell, i * 3);
+      if (normal) v.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
+      else v.set(0, 1, 0);
+      v.toArray(partNrm, i * 3);
+    }
+    target.setAttribute('partPos', new T.BufferAttribute(partPos, 3));
+    target.setAttribute('partNrm', new T.BufferAttribute(partNrm, 3));
+    target.setAttribute('partGrid', new T.BufferAttribute(partGrid, 3));
+    target.setAttribute('partCell', new T.BufferAttribute(partCell, 3));
+  });
+}

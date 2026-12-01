@@ -7,6 +7,7 @@ import type {FlightPart, Flight} from './core.js';
 import {RCS_DIRECTIONS, rcsOutlet} from './rcs.js';
 import {syncCargoVisual} from './cargo-geometry.js';
 import {disposeWreckVisual} from './failure-visuals.js';
+import {createPlume, isPlume, releasePlume, setPlumePower, type PlumeMesh} from './engine-plume.js';
 import {state} from './app-state.js';
 import {sceneCore, editorMarkers, objects, partObject} from './scene.js';
 import {assetModel} from './asset-loader.js';
@@ -21,28 +22,19 @@ import {
   isRetractable
 } from './landing-gear.js';
 type MeshLike = T.Object3D & {geometry?: T.BufferGeometry; material?: T.Material | T.Material[]};
-// RCS plumes share one cone and fade through a material each. The materials of removed visuals are used
-// again, not disposed: the renderer drops a shader program with its last material and would compile it
-// again at the next jet.
-let rcsPlumeGeometry: T.ConeGeometry | null = null;
-const sparePlumeMaterials = new Set<T.MeshBasicMaterial>();
-function plumeMaterial(): T.MeshBasicMaterial {
-  for (const spare of sparePlumeMaterials) {
-    sparePlumeMaterials.delete(spare);
-    return spare;
-  }
-  return new T.MeshBasicMaterial({color: '#b7e9ff', transparent: true, opacity: 0.6, depthWrite: false});
-}
+/** Exit radius and length (m) of an RCS jet's plume: a short, wide puff of cold gas. */
+const RCS_PLUME = {radius: 0.035, length: 0.75};
 /**
- * Frees what the visuals under `root`, which is leaving the scene, own: wreck tints, RCS plume materials,
- * and the geometry and materials of other meshes that are not clones of a loaded model (engine plumes).
+ * Frees what the visuals under `root`, which is leaving the scene, own: wreck tints, the materials of
+ * engine and RCS plumes (pooled by engine-plume.ts, which shares their geometry), and the geometry and
+ * materials of other meshes that are not clones of a loaded model.
  */
 export function disposeVisuals(root: T.Object3D) {
   disposeWreckVisual(root);
   root.traverse((o: MeshLike) => {
     if (o.userData.sharedAsset) return;
-    if (o.userData.rcsPlume) {
-      if (o.material instanceof T.MeshBasicMaterial) sparePlumeMaterials.add(o.material);
+    if (isPlume(o)) {
+      releasePlume(o);
       return;
     }
     o.geometry?.dispose();
@@ -54,7 +46,8 @@ export function cloneModel(type: string) {
   model.traverse(m => {
     if (m instanceof T.Mesh) {
       m.castShadow = true;
-      m.receiveShadow = true;
+      // A canopy is thin cloth lit through: its own coarse shadow would lie on it in blocks.
+      m.receiveShadow = type !== 'parachute-open';
       m.userData.sharedAsset = true;
     }
   });
@@ -110,12 +103,10 @@ export function makePartVisual(p: FlightPart) {
   }
   if (PARTS[p.type].rcsThrust) {
     o.userData.rcsPlumes = RCS_DIRECTIONS.map(direction => {
-      const plume = new T.Mesh((rcsPlumeGeometry ??= new T.ConeGeometry(0.07, 0.5, 12)), plumeMaterial());
-      plume.userData.rcsPlume = true;
-      const exhaust = new T.Vector3(...direction).negate();
-      plume.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), exhaust.clone().negate());
-      plume.position.copy(rcsOutlet(PARTS[p.type].size, direction)).addScaledVector(exhaust, 0.25);
-      plume.visible = false;
+      // The plume runs along its -Y: turn +Y to the thrust direction, opposite to the exhaust.
+      const plume = createPlume('rcs', RCS_PLUME.radius, RCS_PLUME.length);
+      plume.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(...direction));
+      plume.position.copy(rcsOutlet(PARTS[p.type].size, direction));
       o.add(plume);
       return plume;
     });
@@ -165,10 +156,10 @@ export function updateGearVisual(o: T.Object3D | undefined, f: Flight) {
 export function updateRCSVisual(o: T.Object3D | undefined, f: Flight) {
   if (!o?.userData.rcsPlumes) return;
   const jets = f.rcsJets.filter(j => j.id === o.userData.partId);
-  o.userData.rcsPlumes.forEach((mesh: T.Mesh<T.ConeGeometry, T.MeshBasicMaterial>, index: number) => {
+  o.userData.rcsPlumes.forEach((mesh: PlumeMesh, index: number) => {
     const level = jets.find(j => j.index === index)?.level || 0;
     mesh.visible = level > 0.01 && !f.crashed;
-    mesh.material.opacity = 0.25 + 0.4 * level;
+    setPlumePower(mesh, level);
   });
 }
 /** Rebuilds the objects of the workshop craft (state.parts) under craftRoot, with the wheel mounts. */

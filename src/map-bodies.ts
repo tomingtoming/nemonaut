@@ -1,8 +1,7 @@
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
-import {SUN_DIRECTION} from './power.js';
-import {surfaceOrientation} from './surface-frame.js';
-import {surfaceMaterial} from './flight-scenery.js';
+import {MOON, bodyState} from './celestial.js';
+import {moonMaterial, surfaceMaterial, viewBody} from './flight-scenery.js';
 
 // Inverse of projectTrackingPoint: screen right/up/toward camera to inertial.
 export function mapViewVector(x: number, y: number, z: number, yaw: number, pitch: number): T.Vector3 {
@@ -16,7 +15,9 @@ export interface MapBodyImage {
   key: string | null;
 }
 // One small reusable WebGL context; the map's lines and picking remain Canvas.
-// Surface colours reuse the flight material, not an independent fictional map.
+// Surface colours reuse the flight materials, not an independent fictional map: they light themselves
+// (sun, terminator, haze), so the scene holds no lights. The cloud layer is left out to keep the ground
+// readable.
 export class MapBodies {
   declare cache: Map<MapBodyKind, MapBodyImage>;
   declare camera: T.OrthographicCamera;
@@ -33,16 +34,12 @@ export class MapBodies {
     const r = PLANET.radius;
     this.camera = new T.OrthographicCamera(-r, r, r, -r, r * 0.1, r * 6);
     this.materials = {
-      planet: surfaceMaterial(),
-      moon: new T.MeshStandardMaterial({color: 0x999b9e, roughness: 1})
+      planet: surfaceMaterial({tier: 'medium', clouds: false}),
+      moon: moonMaterial({tier: 'medium'})
     };
     this.mesh = new T.Mesh(new T.SphereGeometry(r, 96, 64), this.materials.planet);
     this.mesh.position.copy(center);
     this.scene.add(this.mesh);
-    const sun = new T.DirectionalLight(0xfff0d8, 2.4);
-    sun.position.copy(center).addScaledVector(SUN_DIRECTION, r * 3);
-    sun.target.position.copy(center);
-    this.scene.add(sun, sun.target, new T.AmbientLight(0x8ca5cc, 0.08));
     this.cache = new Map();
   }
   image(
@@ -62,13 +59,20 @@ export class MapBodies {
       entry = {canvas, key: null};
       this.cache.set(kind, entry);
     }
+    // The Moon is drawn where it is, at its own size: its material works relative to the Moon's centre.
+    const origin = kind === 'moon' ? bodyState(MOON, tick * 10).position : center,
+      radius = kind === 'moon' ? MOON.radius : PLANET.radius;
     this.mesh.material = this.materials[kind];
-    this.mesh.material.userData.rotation?.value.setFromMatrix4(
-      new T.Matrix4().makeRotationFromQuaternion(surfaceOrientation(tick * 10).invert())
-    );
-    this.camera.position.copy(center).addScaledVector(mapViewVector(0, 0, 1, yaw, pitch), PLANET.radius * 3);
+    this.mesh.position.copy(origin);
+    this.mesh.scale.setScalar(radius / PLANET.radius);
+    Object.assign(this.camera, {left: -radius, right: radius, top: radius, bottom: -radius});
+    this.camera.near = radius * 0.1;
+    this.camera.far = radius * 6;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.copy(origin).addScaledVector(mapViewVector(0, 0, 1, yaw, pitch), radius * 3);
     this.camera.up.copy(mapViewVector(0, 1, 0, yaw, pitch));
-    this.camera.lookAt(center);
+    this.camera.lookAt(origin);
+    viewBody(this.mesh.material, this.camera.position, tick * 10);
     this.camera.updateMatrixWorld();
     this.renderer.render(this.scene, this.camera);
     const ctx = entry.canvas.getContext('2d');

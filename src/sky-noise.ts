@@ -1,0 +1,214 @@
+// Tileable 3D noise volumes shared by the sky, terrain, ocean, cloud and moon shaders. Built once from
+// typed arrays (no canvas, no WebGL: the tests construct the scenery in Node). RGBA8 so that the GPU may
+// generate the mip chain everywhere; the mips are what band-limit every octave by pixel footprint.
+import * as T from 'three';
+
+/** Voxels per side: the gradient volume (16 per coarsest cell, 4 per finest), then the cell volume. */
+const GRADIENT_SIZE = 128,
+  CELL_SIZE = 64;
+/** Lattice cells of the coarsest octave across one tile; a lookup at `p / (8 * cell)` has cells of `cell`. */
+export const NOISE_CELLS = 8;
+/** The stored gradient is d(value)/d(base cell) divided by this, mapped to 0..1. */
+export const NOISE_GRADIENT_RANGE = 4;
+
+function generator(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+function volume(data: Uint8Array, size: number): T.Data3DTexture {
+  const texture = new T.Data3DTexture(data, size, size, size);
+  texture.format = T.RGBAFormat;
+  texture.type = T.UnsignedByteType;
+  texture.wrapS = texture.wrapT = texture.wrapR = T.RepeatWrapping;
+  texture.minFilter = T.LinearMipmapLinearFilter;
+  texture.magFilter = T.LinearFilter;
+  texture.generateMipmaps = true;
+  texture.unpackAlignment = 1;
+  texture.needsUpdate = true;
+  return texture;
+}
+// Quintic fade and its derivative: C2 across cells, so the stored gradient has no creases.
+const fade = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10),
+  slope = (t: number): number => 30 * t * t * (t * (t - 2) + 1);
+const byte = (v: number): number => Math.max(0, Math.min(255, Math.round(v * 255)));
+
+/**
+ * Three octaves of gradient (Perlin) noise, 8, 16 and 32 cells per tile, in R with their summed analytic
+ * gradient in GBA: one lookup yields a smooth height and its slope, so relief normals need no finite
+ * differences. Gradient noise, not value noise: thresholded value noise shows its square cells.
+ */
+/** Fills the gradient volume slab by slab: `step(layers)` returns true once every layer is written. */
+function gradientNoise(): {data: Uint8Array; step: (layers: number) => boolean} {
+  const n = GRADIENT_SIZE,
+    data = new Uint8Array(n * n * n * 4),
+    octaves = [
+      {cells: NOISE_CELLS, amplitude: 0.56},
+      {cells: NOISE_CELLS * 2, amplitude: 0.28},
+      {cells: NOISE_CELLS * 4, amplitude: 0.16}
+    ],
+    random = generator(90217),
+    // A unit vector per lattice point.
+    lattices = octaves.map(o => {
+      const vectors = new Float32Array(o.cells ** 3 * 3);
+      for (let k = 0; k < vectors.length; k += 3) {
+        const y = random() * 2 - 1,
+          a = random() * 2 * Math.PI,
+          r = Math.sqrt(1 - y * y);
+        vectors[k] = r * Math.cos(a);
+        vectors[k + 1] = y;
+        vectors[k + 2] = r * Math.sin(a);
+      }
+      return vectors;
+    });
+  // Stretch of the summed value about 0.5: its standard deviation comes out near 0.2.
+  const contrast = 1.6;
+  let i = 0,
+    z = 0;
+  const layer = () => {
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        let value = 0,
+          gx = 0,
+          gy = 0,
+          gz = 0;
+        for (let o = 0; o < octaves.length; o++) {
+          const {cells, amplitude} = octaves[o],
+            lattice = lattices[o],
+            scale = cells / n,
+            px = (x + 0.5) * scale,
+            py = (y + 0.5) * scale,
+            pz = (z + 0.5) * scale,
+            ix = Math.floor(px),
+            iy = Math.floor(py),
+            iz = Math.floor(pz),
+            fx = px - ix,
+            fy = py - iy,
+            fz = pz - iz,
+            ux = fade(fx),
+            uy = fade(fy),
+            uz = fade(fz),
+            sx = slope(fx),
+            sy = slope(fy),
+            sz = slope(fz),
+            // Gradients are per base cell: a finer octave changes `cells / NOISE_CELLS` times faster.
+            k = (amplitude * cells) / NOISE_CELLS;
+          for (let corner = 0; corner < 8; corner++) {
+            const cx = corner & 1,
+              cy = (corner >> 1) & 1,
+              cz = corner >> 2,
+              at = 3 * (((ix + cx) % cells) + cells * (((iy + cy) % cells) + cells * ((iz + cz) % cells))),
+              vx = lattice[at],
+              vy = lattice[at + 1],
+              vz = lattice[at + 2],
+              ramp = vx * (fx - cx) + vy * (fy - cy) + vz * (fz - cz),
+              wx = cx ? ux : 1 - ux,
+              wy = cy ? uy : 1 - uy,
+              wz = cz ? uz : 1 - uz;
+            value += amplitude * wx * wy * wz * ramp;
+            gx += k * ((cx ? sx : -sx) * wy * wz * ramp + wx * wy * wz * vx);
+            gy += k * ((cy ? sy : -sy) * wx * wz * ramp + wx * wy * wz * vy);
+            gz += k * ((cz ? sz : -sz) * wx * wy * ramp + wx * wy * wz * vz);
+          }
+        }
+        data[i++] = byte(0.5 + value * contrast);
+        data[i++] = byte(0.5 + (gx * contrast) / (2 * NOISE_GRADIENT_RANGE));
+        data[i++] = byte(0.5 + (gy * contrast) / (2 * NOISE_GRADIENT_RANGE));
+        data[i++] = byte(0.5 + (gz * contrast) / (2 * NOISE_GRADIENT_RANGE));
+      }
+    z++;
+  };
+  return {
+    data,
+    step: layers => {
+      for (let k = 0; k < layers && z < n; k++) layer();
+      return z >= n;
+    }
+  };
+}
+
+/**
+ * Cellular noise, one feature point per cell (8 cells per tile): RGB is the vector from the nearest
+ * feature point in cell units (mapped from -1..1), A its length. A crater bowl's slope is linear in that
+ * vector, so its normals interpolate exactly. Where two cells meet the filtered vector passes through
+ * zero, so "near a feature point" must be read from A, and features must end within a quarter cell.
+ */
+function cellNoise(): T.Data3DTexture {
+  const n = CELL_SIZE,
+    cells = NOISE_CELLS,
+    data = new Uint8Array(n * n * n * 4),
+    random = generator(41233),
+    // Feature points keep to the middle half of their cells: no two are closer than half a cell, so
+    // whatever stays within a quarter cell of its point never meets a neighbour's.
+    points = Float32Array.from({length: cells ** 3 * 4}, (_, k) =>
+      k % 4 === 3 ? random() : 0.25 + 0.5 * random()
+    );
+  let i = 0;
+  for (let z = 0; z < n; z++)
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        const px = ((x + 0.5) * cells) / n,
+          py = ((y + 0.5) * cells) / n,
+          pz = ((z + 0.5) * cells) / n,
+          ix = Math.floor(px),
+          iy = Math.floor(py),
+          iz = Math.floor(pz);
+        let best = Infinity,
+          bx = 0,
+          by = 0,
+          bz = 0;
+        for (let dz = -1; dz <= 1; dz++)
+          for (let dy = -1; dy <= 1; dy++)
+            for (let dx = -1; dx <= 1; dx++) {
+              const cx = ix + dx,
+                cy = iy + dy,
+                cz = iz + dz,
+                cell =
+                  4 * (((cx % cells) + cells) % cells) +
+                  4 * cells * ((((cy % cells) + cells) % cells) + cells * (((cz % cells) + cells) % cells)),
+                vx = px - (cx + points[cell]),
+                vy = py - (cy + points[cell + 1]),
+                vz = pz - (cz + points[cell + 2]),
+                d = vx * vx + vy * vy + vz * vz;
+              if (d < best) {
+                best = d;
+                bx = vx;
+                by = vy;
+                bz = vz;
+              }
+            }
+        data[i++] = byte(0.5 + bx * 0.5);
+        data[i++] = byte(0.5 + by * 0.5);
+        data[i++] = byte(0.5 + bz * 0.5);
+        data[i++] = byte(Math.sqrt(best));
+      }
+  return volume(data, n);
+}
+
+let textures: {gradient: T.Data3DTexture; cell: T.Data3DTexture} | null = null,
+  pending: ReturnType<typeof gradientNoise> | null = null;
+/** The two shared volumes, never disposed (every flight reuses them). Finishes whatever warmNoise left. */
+export function noiseTextures(): {gradient: T.Data3DTexture; cell: T.Data3DTexture} {
+  if (textures) return textures;
+  pending ??= gradientNoise();
+  pending.step(GRADIENT_SIZE);
+  textures = {gradient: volume(pending.data, GRADIENT_SIZE), cell: cellNoise()};
+  pending = null;
+  return textures;
+}
+/**
+ * Builds the gradient volume (most of a second of work in one go) a few layers at a time while the
+ * browser is idle, so the first flight does not stall on it. Does nothing where there is no idle callback.
+ */
+export function warmNoise(): void {
+  if (textures || pending || typeof requestIdleCallback !== 'function') return;
+  const builder = gradientNoise();
+  pending = builder;
+  const slice = (): void => {
+    if (pending !== builder) return;
+    if (!builder.step(3)) requestIdleCallback(slice, {timeout: 400});
+  };
+  requestIdleCallback(slice, {timeout: 400});
+}
