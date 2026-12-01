@@ -94,3 +94,94 @@ test('the default scheme leaves a model on the shared materials; a scheme swaps 
   // The shared originals are untouched.
   assert.ok(Math.max(...before.find(m => m.role === 'body').color.toArray()) > 0.5);
 });
+
+test('paint survives the flight save, the world save and the game record', async () => {
+  const {Flight} = await import('../dist/core.js');
+  const {saveFlight, loadFlight} = await import('../dist/flight-save.js');
+  const {worldFromFlight, validateWorld, flightFromWorld} = await import('../dist/world-save.js');
+  const {gameRecord, validateGame, editingParts} = await import('../dist/game-save.js');
+  const plain = preset('launcher'),
+    parts = paintParts(plain, new Set(plain.slice(0, 3).map(p => p.id)), 'gold'),
+    expected = parts.map(p => p.paint ?? null),
+    f = new Flight(parts, 'orbit');
+  try {
+    const saved = JSON.parse(JSON.stringify(saveFlight(f))),
+      // The quick save stores exactly this record.
+      loaded = loadFlight(saved);
+    assert.deepEqual(
+      loaded.parts.map(p => p.paint ?? null),
+      expected
+    );
+    loaded.dispose();
+    const world = validateWorld(JSON.parse(JSON.stringify(worldFromFlight(saved)))),
+      again = loadFlight(flightFromWorld(world, world.vessels[0].vesselId));
+    assert.deepEqual(
+      again.parts.map(p => p.paint ?? null),
+      expected
+    );
+    again.dispose();
+    const game = validateGame(
+      JSON.parse(
+        JSON.stringify(gameRecord({world, draft: {parts, name: 'Painted', bay: 'vab', environment: 'land'}}))
+      )
+    );
+    assert.deepEqual(
+      editingParts(game).map(p => p.paint ?? null),
+      expected
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('the engine cover wears the paint of the stage it stands on and follows a repaint', async () => {
+  const {Object3D} = await import('three');
+  const {engineShrouds, syncEngineShrouds} = await import('../dist/engine-shrouds.js');
+  const source = await model('engine-shroud'),
+    plain = preset('launcher'),
+    spec = engineShrouds(plain)[0];
+  assert.ok(spec, 'the launcher has a covered engine');
+  const objects = new Map(plain.map(p => [p.id, new Object3D()])),
+    coverMaterials = () => materials(objects.get(spec.engineId).userData.engineShroud);
+  syncEngineShrouds(plain, objects, source);
+  const unpainted = coverMaterials();
+  assert.deepEqual(unpainted, materials(source));
+  const painted = paintParts(plain, new Set([spec.supportId]), 'insulation');
+  syncEngineShrouds(painted, objects, source);
+  assert.notDeepEqual(coverMaterials(), unpainted);
+  // Painting the engine itself does not change the cover.
+  syncEngineShrouds(paintParts(painted, new Set([spec.engineId]), 'submarine'), objects, source);
+  const after = objects.get(spec.engineId).userData.engineShroud;
+  syncEngineShrouds(paintParts(painted, new Set([spec.engineId]), 'red'), objects, source);
+  assert.equal(objects.get(spec.engineId).userData.engineShroud, after);
+  syncEngineShrouds(plain, objects, source);
+  assert.deepEqual(coverMaterials(), unpainted);
+});
+
+test('radiator panels and dish reflectors are not painted; a floodlight lens is lit', async () => {
+  const tune = async (file, variant) => {
+    const data = await readFile(new URL(`../dist/assets/parts/${file}.glb`, import.meta.url));
+    const {scene} = await new GLTFLoader().parseAsync(
+      data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+      ''
+    );
+    tunePartModel(scene, true, variant);
+    return scene;
+  };
+  for (const file of ['radiator', 'dishLarge']) {
+    const fixed = materials(await tune(file, 'unpainted'));
+    assert.ok(
+      fixed.every(m => m.role !== 'body'),
+      file
+    );
+    assert.ok(
+      fixed.some(m => m.role === 'trim'),
+      file + ' keeps a paintable frame'
+    );
+  }
+  const lens = materials(await tune('floodlight', 'lamp')).find(m => /Optical/.test(m.name));
+  assert.ok(lens.emissiveIntensity * Math.max(...lens.emissive.toArray()) > 4);
+  // The same names in an ordinary model keep their recipes.
+  const window_ = materials(await tune('capsule')).find(m => /Optical/.test(m.name));
+  assert.equal(window_.emissiveIntensity * Math.max(...window_.emissive.toArray()), 0);
+});

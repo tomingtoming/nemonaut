@@ -1,21 +1,48 @@
 import {PARTS, nodes, nodeAxis, type PartType} from './catalog.js';
 import * as T from 'three';
+import {
+  bodyHitPose,
+  bodyTarget,
+  definitionMount,
+  definitionMountsBySurface,
+  definitionSkinRadius,
+  mountPose,
+  type PlacementPose,
+  type SurfaceMount,
+  type SurfaceTarget
+} from './surface-mount.js';
 
-// One transform source for the visible placement ghosts and committed parts.
-export interface PlacementPose {
-  pos: T.Vector3;
-  q: T.Quaternion;
+export type {PlacementPose, SurfaceMount, SurfaceTarget};
+/** The part a surface placement lands on: its type and pose in the frame the hit is given in. */
+export interface SurfaceParent {
+  type: string;
+  position: T.Vector3;
+  rotation: T.Quaternion;
 }
-/** Place the declared mounting point on the target, with opposing outward normals. */
-export function surfacePlacementPose(type: string, point: T.Vector3, normal: T.Vector3): PlacementPose {
-  const d = PARTS[type];
-  const [x, y, z, nx, ny, nz] = d.surfaceMount ?? [0, -d.size[1] / 2, 0, 0, -1, 0];
-  const q = new T.Quaternion().setFromUnitVectors(
-    new T.Vector3(nx, ny, nz).normalize(),
-    normal.clone().normalize().negate()
-  );
-  return {pos: point.clone().sub(new T.Vector3(x, y, z).applyQuaternion(q)), q};
-}
+const body = (parent: SurfaceParent) => ({
+  definition: PARTS[parent.type],
+  position: parent.position,
+  rotation: parent.rotation
+});
+// By part type; the maths and its documentation are in surface-mount.ts.
+export const surfaceMountOf = (type: string): SurfaceMount => definitionMount(PARTS[type]);
+export const mountsBySurface = (type: string): boolean => definitionMountsBySurface(PARTS[type]);
+export const skinRadius = (type: string, y: number): number | null => definitionSkinRadius(PARTS[type], y);
+export const surfaceTarget = (parent: SurfaceParent, point: T.Vector3, normal: T.Vector3): SurfaceTarget =>
+  bodyTarget(body(parent), point, normal);
+export const surfacePlacementPose = (
+  type: string,
+  point: T.Vector3,
+  normal: T.Vector3,
+  parent?: Pick<SurfaceParent, 'rotation'>
+): PlacementPose => mountPose(PARTS[type], point, normal, parent);
+export const surfaceHitPose = (
+  type: string,
+  parent: SurfaceParent,
+  point: T.Vector3,
+  normal: T.Vector3,
+  vertical?: T.Vector3
+): PlacementPose => bodyHitPose(PARTS[type], body(parent), point, normal, vertical);
 export function symmetryPlacementPoses(
   position: T.Vector3,
   rotation: T.Quaternion,

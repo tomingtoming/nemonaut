@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {PARTS, type Part} from './catalog.js';
+import {paintModel} from './part-materials.js';
 export interface EngineShroudSpec {
   engineId: string;
   supportId: string;
@@ -57,12 +58,22 @@ export function syncEngineShrouds(
   shrouds: readonly EngineShroudSpec[] = engineShrouds(parts)
 ): void {
   if (!source) return;
-  const specs = new Map<string, EngineShroudSpec>(shrouds.map(s => [s.engineId, s]));
+  const specs = new Map<string, EngineShroudSpec>(shrouds.map(s => [s.engineId, s])),
+    paints = new Map<string, string | undefined>(parts.map(p => [p.id, p.paint]));
   for (const [id, object] of objects) {
     const spec = specs.get(id);
     let cover: T.Object3D | undefined = object.userData.engineShroud;
+    // The cover is the top of the stage the engine stands on: it wears that part's paint, and is made
+    // again when that changes (its meshes hold the scheme's shared materials, nothing of their own).
+    const paint = spec ? paints.get(spec.supportId) : undefined;
+    if (spec && cover && cover.userData.paint !== paint) {
+      cover.removeFromParent();
+      cover = undefined;
+    }
     if (spec && !cover) {
       cover = source.clone(true);
+      paintModel(cover, paint);
+      cover.userData.paint = paint;
       cover.name = 'Automatic engine shroud';
       cover.traverse(o => {
         if ('isMesh' in o && o.isMesh) {
@@ -82,4 +93,13 @@ export function syncEngineShrouds(
       }
     }
   }
+}
+
+/**
+ * The nozzle deflection to draw. Under a cover the bell stays centred: swung, it would pass through the
+ * cover and into the part below. The flight's own gimbal state (and its thrust vector) is not changed.
+ */
+export function drawnGimbal<G extends {x: number; z: number}>(object: T.Object3D, gimbal: G | undefined) {
+  const cover: unknown = object.userData.engineShroud;
+  return cover instanceof T.Object3D && cover.visible ? undefined : gimbal;
 }

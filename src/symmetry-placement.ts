@@ -6,7 +6,7 @@ import * as T from 'three';
 import {PARTS, nodes, nodeAxis, type PartType, type PartAttachment} from './catalog.js';
 import type {FlightPart} from './core.js';
 import {bindMatchingNode, assertNodeAttachments} from './attachment-nodes.js';
-import {symmetryPlacementPoses, type PlacementPose} from './placement-poses.js';
+import {symmetryPlacementPoses, skinRadius, type PlacementPose} from './placement-poses.js';
 import {placementSymmetryFrame, symmetryTargets, hasSymmetryGeometry} from './symmetry.js';
 
 export type SymmetryAxisMode = 'vessel' | 'parent';
@@ -204,12 +204,27 @@ export function symmetricParts(
     };
   });
   if (source.attachment.mode === 'node') {
-    const own = axis === 'parent' && copies.length > 1;
-    created = created.map(p => bindMatchingNode(own ? parts.filter(q => q.id === p.parent) : parts, p));
-    assertNodeAttachments(
-      [...parts, ...created],
-      created.map(p => p.id)
-    );
+    const own = axis === 'parent' && copies.length > 1,
+      target = parts.find(p => p.id === source.parent),
+      index = source.attachment.parentNode;
+    // Side nodes stand at quarter turns only. Three, six or eight copies around a round body have its
+    // whole skin to stand on, so they attach to the surface with the very same poses.
+    if (
+      ![1, 2, 4].includes(mode === 'mirror' ? 2 : Number(mode)) &&
+      target &&
+      index !== undefined &&
+      index > 1 &&
+      !PARTS[target.type].attachmentNodes &&
+      skinRadius(target.type, 0) !== null
+    )
+      for (const p of created) p.attachment = {mode: 'surface'};
+    else {
+      created = created.map(p => bindMatchingNode(own ? parts.filter(q => q.id === p.parent) : parts, p));
+      assertNodeAttachments(
+        [...parts, ...created],
+        created.map(p => p.id)
+      );
+    }
   }
   if (created.length > 1) {
     const group = makeId();

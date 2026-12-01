@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PARTS, part, preset} from '../dist/catalog.js';
-import {engineShrouds, syncEngineShrouds} from '../dist/engine-shrouds.js';
+import {engineShrouds, syncEngineShrouds, drawnGimbal} from '../dist/engine-shrouds.js';
 import {Flight} from '../dist/core.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 
@@ -129,4 +129,17 @@ test('support capability preserves existing mounts and accepts new structural pa
     PARTS.truss = truss;
     PARTS.adapterSmall = adapter;
   }
+});
+
+test('a covered engine draws its bell centred and swings it again once the cover is gone', () => {
+  const engine = new T.Group(),
+    gimbal = new T.Vector3(0.1, 0, -0.05);
+  assert.equal(drawnGimbal(engine, gimbal), gimbal);
+  assert.equal(drawnGimbal(engine, undefined), undefined);
+  const cover = new T.Group();
+  engine.add(cover);
+  engine.userData.engineShroud = cover;
+  assert.equal(drawnGimbal(engine, gimbal), undefined);
+  cover.visible = false;
+  assert.equal(drawnGimbal(engine, gimbal), gimbal);
 });

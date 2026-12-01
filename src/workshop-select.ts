@@ -6,9 +6,9 @@ import {equipmentSwitches, isEquipmentKey} from './part-settings.js';
 import {selectReference} from './command-frame.js';
 import {PARTS, nodes} from './catalog.js';
 import {attachmentProfile} from './attachment-profile.js';
-import {attachmentProfileLabel, attachmentSizeLabel} from './attachment-label.js';
-import {descendants} from './core.js';
-import {occupiedNodes, nodeAvailable, nodeConnection} from './attachment-nodes.js';
+import {attachmentProfileLabel, attachmentSizeLabel, attachmentModeLabel} from './attachment-label.js';
+import {descendants, type FlightPart} from './core.js';
+import {occupiedNodes, nodeAvailable, nodeConnection, releasedAttachments} from './attachment-nodes.js';
 import {editSymmetryPose} from './symmetry-geometry.js';
 import {symmetryTargets, editSymmetrySetting, normalizeSymmetry, hasSymmetryGeometry} from './symmetry.js';
 import {extractBranch} from './assembly-branch.js';
@@ -127,6 +127,7 @@ function renderInspector() {
           pose[el.dataset.field === 'r' ? 'rotation' : 'position'][Number(el.dataset.axis)] =
             el.dataset.field === 'r' ? (v * Math.PI) / 180 : v;
           const next = editSymmetryPose(state.parts, p.id, pose, state.linkSymmetry);
+          notifyReleased(state.parts, next);
           checkpoint();
           state.parts = next;
           hooks.rebuild();
@@ -155,6 +156,11 @@ function renderInspector() {
     }
   };
   $('#deletePart', 'button').onclick = deleteSelected;
+}
+/** Says so when an edit moved node-mounted parts off their joints (they become free attachments). */
+function notifyReleased(before: readonly FlightPart[], after: readonly FlightPart[]) {
+  const count = releasedAttachments(before, after);
+  if (count) notify(`${attachmentModeLabel('node')} → ${attachmentModeLabel('free')} ×${count}`);
 }
 function dragPose() {
   if (!state.selected) throw Error('部品が選択されていません');
@@ -224,6 +230,7 @@ export function wireSelection() {
       try {
         if (!state.selected) throw Error('部品が選択されていません');
         const next = editSymmetryPose(state.saveDrag, state.selected, dragPose(), state.linkSymmetry);
+        notifyReleased(state.saveDrag, next);
         checkpoint();
         state.parts = next;
       } catch (error) {

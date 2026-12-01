@@ -56,7 +56,17 @@ export async function loadAssets(onProgress: (done: number, total: number) => vo
   await Promise.all(
     types.map(async type => {
       const gltf = await loader.loadAsync(`./assets/parts/${PARTS[type].model || type}.glb`);
-      tunePartModel(gltf.scene, clearcoat, !!PARTS[type].screwBlades);
+      tunePartModel(
+        gltf.scene,
+        clearcoat,
+        PARTS[type].screwBlades
+          ? 'screw'
+          : type === 'floodlight'
+            ? 'lamp'
+            : /^(radiator|dish)/.test(type)
+              ? 'unpainted'
+              : null
+      );
       assets.set(type, gltf.scene);
       assetBounds.set(type, new T.Box3().setFromObject(gltf.scene));
       count();
@@ -129,7 +139,8 @@ export async function renderThumbnails(onThumbnail: (type: string, url: string) 
     corner = new T.Vector3();
   // Three-quarter view; engines are seen from slightly below, so the bell's size and length show.
   const aim = (type: string) => {
-    toEye.set(1.25, PARTS[type].thrust ? -0.32 : 0.75, 1.7).normalize();
+    // Heat shields show their ablator face, engines their bell.
+    toEye.set(1.25, /^heatShield/.test(type) ? -0.8 : PARTS[type].thrust ? -0.32 : 0.75, 1.7).normalize();
     right.crossVectors(new T.Vector3(0, 1, 0), toEye).normalize();
     up.crossVectors(toEye, right);
   };
@@ -156,6 +167,13 @@ export async function renderThumbnails(onThumbnail: (type: string, url: string) 
     const cat = PARTS[type].cat;
     widest.set(cat, Math.max(widest.get(cat) ?? 0, fit(b, b.getCenter(new T.Vector3()))));
   }
+  const sheet = document.createElement('canvas');
+  sheet.width = 360;
+  sheet.height = 240;
+  const card = sheet.getContext('2d');
+  if (!card) throw Error('部品画像を描けません');
+  card.font = '600 18px sans-serif';
+  card.textBaseline = 'middle';
   let rendered = 0;
   for (const type of Object.keys(PARTS)) {
     const model = assets.get(type);
@@ -170,7 +188,31 @@ export async function renderThumbnails(onThumbnail: (type: string, url: string) 
     tc.position.copy(center).addScaledVector(toEye, distance);
     tc.lookAt(center);
     thumbRenderer.render(ts, tc);
-    const url = thumbRenderer.domElement.toDataURL();
+    // Size is what tells siblings apart: a one-metre bar at the part's own scale and its diameter (or
+    // its longest side) are drawn into the image.
+    card.drawImage(thumbRenderer.domElement, 0, 0);
+    const metre = 240 / (2 * distance * tan),
+      d = PARTS[type],
+      diameters = (d.stackDiameters ?? []).filter((v): v is number => typeof v === 'number'),
+      label = diameters.length
+        ? '⌀' + [...new Set(diameters)].join('–') + ' m'
+        : Math.max(...d.size).toFixed(Math.max(...d.size) < 10 ? 1 : 0) + ' m';
+    card.fillStyle = '#0e171ccc';
+    card.fillRect(8, 204, card.measureText(label).width + 16, 28);
+    card.fillStyle = '#e8f1f2';
+    card.fillText(label, 16, 219);
+    const bar = Math.min(metre, 150),
+      shown = bar < metre ? bar / metre : 1;
+    card.fillStyle = '#ffb45c';
+    card.fillRect(344 - bar, 222, bar, 4);
+    card.fillRect(344 - bar, 216, 2, 10);
+    card.fillRect(342, 216, 2, 10);
+    card.font = '600 16px sans-serif';
+    card.textAlign = 'right';
+    card.fillText(shown === 1 ? '1 m' : shown.toFixed(1) + ' m', 344, 205);
+    card.textAlign = 'left';
+    card.font = '600 18px sans-serif';
+    const url = sheet.toDataURL();
     thumbnails.set(type, url);
     onThumbnail(type, url);
     ts.remove(clone);

@@ -3,12 +3,18 @@
 // app.ts calls wirePlacement at the original place. Calls up into app.ts through app-hooks. The raycaster
 // and pointer vector are plain values; no import-time side effects.
 import * as T from 'three';
-import {paintClick} from './workshop-paint.js';
-import {attachmentSizeLabel} from './attachment-label.js';
+import {paintClick, newPartPaint} from './workshop-paint.js';
+import {attachmentSizeLabel, attachmentModeLabel, attachmentMismatch} from './attachment-label.js';
+import {attachmentFit} from './attachment-profile.js';
 import {PARTS, nodes, nodePoint, nodeAxis, type PartType, type PartAttachment} from './catalog.js';
 import {occupiedNodes, nodeAvailable} from './attachment-nodes.js';
 import {symmetryCopies, symmetricParts, type SymmetryAxisMode} from './symmetry-placement.js';
-import {surfacePlacementPose, nodePlacementRotation} from './placement-poses.js';
+import {
+  surfaceHitPose,
+  nodePlacementRotation,
+  mountsBySurface,
+  type SurfaceParent
+} from './placement-poses.js';
 import {placeBranch, moveBranch, type PartBranch} from './assembly-branch.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -188,17 +194,46 @@ export function pointer(e: {clientX: number; clientY: number}) {
   mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, (-(e.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(mouse, camera);
 }
-export function hitPart() {
+/** The nearest part under the pointer; `outside` skips faces seen from behind (the inside of a hollow part). */
+export function hitPart(outside = false) {
   const hits = raycaster.intersectObjects(
     [...objects.values()].filter(o => !state.movingBranch?.ids.has(o.userData.partId)),
     true
   );
   for (const h of hits) {
+    if (
+      outside &&
+      h.face &&
+      h.face.normal.clone().transformDirection(h.object.matrixWorld).dot(raycaster.ray.direction) > 0
+    )
+      continue;
     let o: T.Object3D | null = h.object;
     while (o && !o.userData.partId) o = o.parent;
     if (o) return {...h, id: o.userData.partId, root: o};
   }
   return null;
+}
+const MISMATCH_TINT = new T.Color('#ff9a2e');
+/** Tints the ghost amber while its joint joins two different declared profiles. */
+function tintGhost(ghost: T.Object3D, mismatch: boolean) {
+  if (ghost.userData.mismatch === mismatch) return;
+  ghost.userData.mismatch = mismatch;
+  ghost.traverse(o => {
+    if (!(o instanceof T.Mesh)) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (!(m instanceof T.MeshStandardMaterial)) continue;
+      const base: unknown = m.userData.ghostColor;
+      if (!(base instanceof T.Color)) m.userData.ghostColor = m.color.clone();
+      const color = m.userData.ghostColor;
+      if (color instanceof T.Color) m.color.copy(color).lerp(MISMATCH_TINT, mismatch ? 0.75 : 0);
+      m.emissive.copy(MISMATCH_TINT).multiplyScalar(mismatch ? 0.35 : 0);
+    }
+  });
+}
+/** The horizontal bay's up axis, along which running gear hangs; a rocket in the vertical bay has none. */
+const bayVertical = () => (state.bayMode === 'sph' ? new T.Vector3(0, 1, 0) : undefined);
+function surfaceParent(type: string, root: T.Object3D): SurfaceParent {
+  return {type, position: root.position, rotation: root.quaternion};
 }
 function rejectNodePlacement(message: string) {
   state.pendingPose = null;
@@ -211,8 +246,8 @@ function posePlacement(e: PointerEvent) {
   const shape = state.ghost;
   if (!shape) throw Error('配置中の部品がありません');
   pointer(e);
-  const hit = hitPart(),
-    kind = $('#attach', 'select').value;
+  const kind = $('#attach', 'select').value,
+    hit = hitPart(kind === 'surface');
   if (state.movingBranch && !hit && (kind === 'node' || kind === 'surface')) {
     state.pendingPose = null;
     shape.visible = false;
@@ -227,52 +262,90 @@ function posePlacement(e: PointerEvent) {
   if (draft) q.setFromEuler(new T.Euler(...partById(draft.parts, draft.rootId).r));
   else if (horizontal) q.setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2);
   if (hit && kind === 'node') {
-    let best = null,
-      dist = Infinity;
-    const used = occupiedNodes(state.parts.filter(p => !state.movingBranch?.ids.has(p.id)));
+    const used = occupiedNodes(state.parts.filter(p => !state.movingBranch?.ids.has(p.id))),
+      target = partById(state.parts, hit.id),
+      internal = state.branchDraft ? occupiedNodes(state.branchDraft.parts) : new Map(),
+      placing = state.placing,
+      rootId = state.branchDraft?.rootId;
     hit.root.updateWorldMatrix(true, false);
-    for (const [index, n] of nodes(partById(state.parts, hit.id).type).entries()) {
-      if (!nodeAvailable(used, hit.id, index)) continue;
-      const pt = hit.root.localToWorld(new T.Vector3(...nodePoint(n))),
-        d = pt.distanceTo(hit.point);
-      if (d < dist) {
-        dist = d;
-        best = {
-          index,
-          point: pt,
-          normal: new T.Vector3(...nodeAxis(n)).transformDirection(hit.root.matrixWorld)
-        };
+    /** The pose on one free node of the target: the own node that faces it, or null when none does. */
+    const onNode = (index: number) => {
+      const n = nodes(target.type)[index],
+        point = hit.root.localToWorld(new T.Vector3(...nodePoint(n))),
+        normal = new T.Vector3(...nodeAxis(n)).transformDirection(hit.root.matrixWorld),
+        rotation = nodePlacementRotation(placing, normal, hit.root.quaternion),
+        anchor = new T.Vector3();
+      let ownNode = -1,
+        score = -Infinity;
+      for (const [own, m] of nodes(placing).entries()) {
+        if (rootId !== undefined && !nodeAvailable(internal, rootId, own)) continue;
+        const value = new T.Vector3(...nodeAxis(m)).applyQuaternion(rotation).dot(normal.clone().negate());
+        if (value > score) {
+          score = value;
+          ownNode = own;
+          anchor.fromArray(m);
+        }
       }
-    }
-    if (!best) {
+      return {
+        index,
+        point,
+        normal,
+        rotation,
+        anchor,
+        ownNode: score < 1 - 1e-6 ? -1 : ownNode,
+        distance: point.distanceTo(hit.point)
+      };
+    };
+    const free = nodes(target.type)
+      .map((_, index) => index)
+      .filter(index => nodeAvailable(used, hit.id, index))
+      .map(onNode)
+      .sort((a, b) => a.distance - b.distance);
+    if (!free.length) {
       rejectNodePlacement('この部品の接続点はすべて使用済みです');
       return;
     }
-    const anchor = new T.Vector3(),
-      internal = state.branchDraft ? occupiedNodes(state.branchDraft.parts) : new Map();
-    let ownNode = -1,
-      score = -Infinity;
-    q.copy(nodePlacementRotation(state.placing, best.normal, hit.root.quaternion));
-    for (const [index, n] of nodes(state.placing).entries()) {
-      if (state.branchDraft && !nodeAvailable(internal, state.branchDraft.rootId, index)) continue;
-      const normal = new T.Vector3(...nodeAxis(n)).applyQuaternion(q),
-        value = normal.dot(best.normal.clone().negate());
-      if (value > score) {
-        score = value;
-        ownNode = index;
-        anchor.fromArray(n);
+    // Among the nodes about as near as the nearest, one whose declared profile matches comes first.
+    const reach = free[0].distance * 1.5 + 0.1,
+      best =
+        free.find(
+          c =>
+            c.distance <= reach &&
+            c.ownNode >= 0 &&
+            attachmentFit(target.type, c.index, placing, c.ownNode) === 'matched'
+        ) ?? free[0];
+    if (!PARTS[target.type].attachmentNodes && best.index > 1 && mountsBySurface(placing)) {
+      // A side node is a snap point on the skin: the part mounts there as it does on the surface.
+      const pose = surfaceHitPose(
+        placing,
+        surfaceParent(target.type, hit.root),
+        best.point,
+        best.normal,
+        bayVertical()
+      );
+      q.copy(pose.q);
+      pos.copy(pose.pos);
+      attachment = {mode: 'surface'};
+    } else {
+      if (best.ownNode < 0) {
+        rejectNodePlacement('取出した枝の取付側に空いた接続点がありません');
+        return;
       }
+      q.copy(best.rotation);
+      pos.copy(best.point).sub(best.anchor.applyQuaternion(q));
+      attachment = {mode: 'node', parentNode: best.index, ownNode: best.ownNode};
     }
-    if (ownNode < 0 || score < 1 - 1e-6) {
-      rejectNodePlacement('取出した枝の取付側に空いた接続点がありません');
-      return;
-    }
-    pos.copy(best.point).sub(anchor.applyQuaternion(q));
-    attachment = {mode: 'node', parentNode: best.index, ownNode};
   } else if (hit && kind === 'surface') {
-    if (!hit.face) throw Error('取付面の向きが分かりません');
-    const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-    const pose = surfacePlacementPose(state.placing, hit.point, normal);
+    // The interpolated normal already faces the ray; the flat facet normal would skew the part.
+    const local = hit.normal ?? hit.face?.normal;
+    if (!local) throw Error('取付面の向きが分かりません');
+    const pose = surfaceHitPose(
+      state.placing,
+      surfaceParent(partById(state.parts, hit.id).type, hit.root),
+      hit.point,
+      local.clone().transformDirection(hit.object.matrixWorld),
+      bayVertical()
+    );
     q.copy(pose.q);
     pos.copy(pose.pos);
   } else {
@@ -294,16 +367,23 @@ function posePlacement(e: PointerEvent) {
   shape.quaternion.copy(q);
   shape.visible = true;
   state.pendingPose = {pos, q, parent, attachment};
-  const target = state.parts.find(p => p.id === parent);
-  const sizeLabel =
-    target &&
-    state.placing &&
-    attachment.mode === 'node' &&
-    attachment.parentNode !== undefined &&
-    attachment.ownNode !== undefined
-      ? attachmentSizeLabel(target.type, attachment.parentNode, state.placing, attachment.ownNode)
-      : '';
-  placementHint(placementSubject() + (sizeLabel ? ' · ' + sizeLabel : ''));
+  const target = state.parts.find(p => p.id === parent),
+    joint =
+      target &&
+      attachment.mode === 'node' &&
+      attachment.parentNode !== undefined &&
+      attachment.ownNode !== undefined
+        ? ([target.type, attachment.parentNode, state.placing, attachment.ownNode] as const)
+        : null,
+    sizeLabel = joint ? attachmentSizeLabel(...joint) : '',
+    mismatch = !!joint && attachmentMismatch(...joint);
+  tintGhost(shape, mismatch);
+  placementHint(
+    placementSubject() +
+      ' · ' +
+      attachmentModeLabel(attachment.mode) +
+      (sizeLabel ? ' · ' + (mismatch ? '⚠ ' : '') + sizeLabel : '')
+  );
 }
 function place() {
   if (!state.pendingPose) return;
@@ -350,6 +430,8 @@ function place() {
     notify(errorMessage(e));
     return;
   }
+  const paint = newPartPaint();
+  if (paint) for (const p of created) p.paint = paint;
   checkpoint();
   state.parts.push(...created);
   state.selected = created[0].id;

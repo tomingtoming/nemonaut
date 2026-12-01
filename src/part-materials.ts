@@ -243,7 +243,7 @@ const LOOKS: [RegExp, Look][] = [
     }
   ],
   [
-    /titanium|Brushed|aluminium|ring|piston|rims/,
+    /[Tt]itanium|Brushed|aluminium|ring|piston|rims/,
     {tint: 1.5, metalness: 1, roughness: null, detail: [0, 1, 0, 0.45]}
   ],
   [
@@ -252,19 +252,29 @@ const LOOKS: [RegExp, Look][] = [
   ]
 ];
 const SCREW_BRONZE: Look = {color: [0.4, 0.26, 0.11], metalness: 1, roughness: 0.4, detail: [0, 0.7, 0, 0.5]};
+const LAMP_LENS: Look = {color: [0.6, 0.58, 0.5], metalness: 0, roughness: 0.2, detail: [0, 0, 0, 0]};
+/** A model whose materials depart from the recipes their names select. */
+export type PartVariant = 'screw' | 'lamp' | 'unpainted';
 const FALLBACK: Look = {metalness: 0.2, roughness: null, detail: [0, 0, 0, 0.5]};
 const shared = new Map<string, PartMaterial>();
 /** The shared material for a model's material: one per name, Blender's `.001` duplicate suffixes dropped. */
-function partMaterial(source: T.Material, clearcoat: boolean, screw: boolean): T.Material {
+function partMaterial(source: T.Material, clearcoat: boolean, variant: PartVariant | null): T.Material {
   if (!(source instanceof T.MeshStandardMaterial) || source instanceof PartMaterial) return source;
   // A marine screw's blades carry the foil's name (the catalogue finds the rotor by it) but are cast bronze:
   // the name stays, the recipe and the shared instance differ.
   const name = source.name.replace(/\.\d{3}$/, ''),
-    bronze = screw && /foil/.test(name),
-    key = bronze ? name + '|screw' : name,
+    bronze = variant === 'screw' && /foil/.test(name),
+    lens = variant === 'lamp' && /Optical/.test(name),
+    // Radiator panels and dish reflectors keep their white whatever the scheme: only their trim paints.
+    fixed = variant === 'unpainted' && /white/i.test(name),
+    key = bronze || lens || fixed ? name + '|' + variant : name,
     known = shared.get(key);
   if (known) return known;
-  const look = bronze ? SCREW_BRONZE : (LOOKS.find(([pattern]) => pattern.test(name))?.[1] ?? FALLBACK),
+  const look = bronze
+      ? SCREW_BRONZE
+      : lens
+        ? LAMP_LENS
+        : (LOOKS.find(([pattern]) => pattern.test(name))?.[1] ?? FALLBACK),
     material = new PartMaterial();
   material.name = name;
   material.side = source.side;
@@ -282,7 +292,12 @@ function partMaterial(source: T.Material, clearcoat: boolean, screw: boolean): T
   } else if (look.clearcoat) material.roughness = Math.max(0.05, material.roughness - 0.1);
   material.envMapIntensity = look.envMapIntensity ?? 1;
   material.detail.fromArray(look.detail);
-  material.role = look.role ?? null;
+  material.role = fixed ? null : (look.role ?? null);
+  if (lens) {
+    // A lit lamp: no real light, but bright enough to bloom (HDR convention: emitters at 4–16).
+    material.emissive.setRGB(1, 0.9, 0.72);
+    material.emissiveIntensity = 7;
+  }
   shared.set(key, material);
   return material;
 }
@@ -292,7 +307,7 @@ function partMaterial(source: T.Material, clearcoat: boolean, screw: boolean): T
  * are disposed. `clearcoat` gives paint and glass their second, glossy layer (an extra specular lobe per
  * light: left out below the `high` tier, where the base layer is made a little glossier instead).
  */
-export function tunePartModel(model: T.Object3D, clearcoat: boolean, screw = false) {
+export function tunePartModel(model: T.Object3D, clearcoat: boolean, variant: PartVariant | null = null) {
   model.updateMatrixWorld(true);
   const toModel = model.matrixWorld.clone().invert(),
     // Panel runs of about 0.62 m that divide each extent of the model evenly, counted from its corner.
@@ -314,7 +329,7 @@ export function tunePartModel(model: T.Object3D, clearcoat: boolean, screw = fal
   model.traverse(node => {
     if (!(node instanceof T.Mesh)) return;
     const sources: T.Material[] = Array.isArray(node.material) ? node.material : [node.material];
-    const tuned = sources.map(source => partMaterial(source, clearcoat, screw));
+    const tuned = sources.map(source => partMaterial(source, clearcoat, variant));
     for (const [i, source] of sources.entries()) if (tuned[i] !== source) source.dispose();
     node.material = Array.isArray(node.material) ? tuned : tuned[0];
     matrix.multiplyMatrices(toModel, node.matrixWorld);

@@ -117,6 +117,24 @@ export function catalogContractErrors(parts) {
       )
         fail('surfaceMount');
     }
+    if (part.surfaceUp !== undefined) {
+      const up = part.surfaceUp,
+        n = part.surfaceMount?.slice(3) ?? (part.stackDiameters ? [0, 0, -1] : [0, -1, 0]);
+      // The roll is settled by the part of `surfaceUp` across the mount direction: it must not vanish.
+      if (
+        !vector(up) ||
+        !vector(n) ||
+        !(
+          Math.hypot(up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]) >
+          0.1 * Math.hypot(...up)
+        )
+      )
+        fail('surfaceUp');
+    }
+    if (part.surfaceEmbed !== undefined && !(Number.isFinite(part.surfaceEmbed) && part.surfaceEmbed >= 0))
+      fail('surfaceEmbed');
+    if (part.surfaceRound !== undefined && typeof part.surfaceRound !== 'boolean') fail('surfaceRound');
+    if (part.surfaceUpright !== undefined && typeof part.surfaceUpright !== 'boolean') fail('surfaceUpright');
     if (part.stackRectangles !== undefined) {
       const ends = part.stackRectangles;
       if (

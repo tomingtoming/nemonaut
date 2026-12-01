@@ -102,6 +102,7 @@ export interface ScalablePart {
   code: string;
   size: number[];
   surfaceMount?: readonly [number, number, number, number, number, number];
+  surfaceEmbed?: number;
   attachmentNodes?: readonly (readonly [number, number, number, number, number, number])[];
   stackDiameters?: readonly [number | null, number | null];
   stackRectangles?: readonly [readonly [number, number] | null, readonly [number, number] | null];
@@ -148,6 +149,7 @@ export function installLargeParts(parts: Record<string, ScalablePart>): void {
       const [x, y, z, nx, ny, nz] = d.surfaceMount;
       d.surfaceMount = [x * s, y * s, z * s, nx, ny, nz];
     }
+    if (d.surfaceEmbed) d.surfaceEmbed *= s;
     if (d.stackDiameters) {
       const [top, bottom] = d.stackDiameters;
       d.stackDiameters = [top === null ? null : top * s, bottom === null ? null : bottom * s];

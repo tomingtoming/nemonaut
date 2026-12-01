@@ -144,3 +144,8 @@ export function releaseDisplacedAttachments<P extends NodePart = Part>(parts: P[
     if (p.attachment?.mode === 'node' && !nodeConnection(parts, p)) p.attachment = {mode: 'free'};
   return parts;
 }
+/** How many node joints an edit turned into free attachments (`after` is the edited copy of `before`). */
+export function releasedAttachments(before: readonly NodePart[], after: readonly NodePart[]): number {
+  const mode = new Map(after.map(p => [p.id, p.attachment?.mode]));
+  return before.filter(p => p.attachment?.mode === 'node' && mode.get(p.id) === 'free').length;
+}

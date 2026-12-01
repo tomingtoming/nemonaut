@@ -31,8 +31,11 @@ test('declared placement and mirror rotations preserve all legacy catalog poses'
     const expected = new T.Quaternion().setFromRotationMatrix(
       new T.Matrix4().makeRotationFromQuaternion(parent).premultiply(reflect).multiply(reflect)
     );
-    if (legacyWings.has(type))
+    // Stabilisers and control surfaces turn about Y as wings do.
+    if (legacyWings.has(type) || PARTS[type].wing || type === 'radialDecoupler')
       expected.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI));
+    else if (PARTS[type].solarPower)
+      expected.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI));
     assert.ok(
       symmetryPlacementPoses(new T.Vector3(2, 3, 4), parent, 'mirror', 'sph', type)[1].q.angleTo(expected) <
         1e-7,

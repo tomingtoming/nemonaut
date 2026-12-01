@@ -164,6 +164,49 @@ export function updateRCSVisual(o: T.Object3D | undefined, f: Flight) {
     setPlumePower(mesh, level);
   });
 }
+/**
+ * Lays a strut from its fixed top (in the wheel's frame) to the axle, which the suspension has moved down by
+ * `extension`: only the tube stretches, the top fitting keeps its proportions, and the fork arms' X stays
+ * on the resting axle.
+ */
+function poseStrut(mount: T.Object3D, top: T.Vector3, width: number, extension: number) {
+  const axle = new T.Vector3(0, -extension, 0),
+    delta = top.clone().sub(axle),
+    length = delta.length(),
+    along = delta.clone().normalize(),
+    across = new T.Vector3(1, 0, 0).projectOnPlane(along);
+  if (across.lengthSq() < 1e-6) across.set(0, 0, 1).projectOnPlane(along);
+  across.normalize();
+  mount.position.copy(axle).add(top).multiplyScalar(0.5);
+  mount.quaternion.setFromRotationMatrix(
+    new T.Matrix4().makeBasis(across, along, across.clone().cross(along))
+  );
+  mount.scale.set(width, length, width);
+  // The end fittings are modelled in strut widths about their own ends: undo the stretch.
+  for (const name of ['StrutTop', 'StrutFork']) {
+    const end = mount.getObjectByName(name);
+    if (end) end.scale.y = width / length;
+  }
+}
+/** Stretches a wheel's strut to the axle after the suspension moved it (the fork rides on the wheel itself). */
+export function updateStrutVisual(o: T.Object3D | undefined) {
+  const strut: unknown = o?.userData.strut,
+    steering: unknown = o?.userData.steeringVisual;
+  if (!isStrut(strut) || !(steering instanceof T.Group)) return;
+  poseStrut(strut.mount, strut.top, strut.width, -steering.position.y);
+}
+function isStrut(value: unknown): value is {mount: T.Object3D; top: T.Vector3; width: number} {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'mount' in value &&
+    value.mount instanceof T.Object3D &&
+    'top' in value &&
+    value.top instanceof T.Vector3 &&
+    'width' in value &&
+    typeof value.width === 'number'
+  );
+}
 /** Rebuilds the objects of the workshop craft (state.parts) under craftRoot, with the wheel mounts. */
 export function rebuildCraft() {
   const {craftRoot} = sceneCore(),
@@ -181,22 +224,12 @@ export function rebuildCraft() {
     if (!PARTS[p.type].wheel) continue;
     const parent = state.parts.find(a => a.id === p.parent);
     if (!parent) continue;
+    // A drive wheel standing on a surface by its hub needs no strut.
+    if (p.attachment?.mode === 'surface' && !isRetractable(p.type)) continue;
     const wheel = partObject(p.id),
       from = new T.Vector3(...p.p),
       to = gearStrutTop(p, parent);
     if (to) {
-      const delta = to.clone().sub(from),
-        mount = cloneModel('gear-strut');
-      mount.position.copy(from).add(to).multiplyScalar(0.5);
-      mount.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), delta.clone().normalize());
-      const width = 0.12 * gearStrutScale(p.type);
-      mount.scale.set(width, delta.length(), width);
-      // The strut's end fittings are modelled in strut widths about their own ends: undo the stretch.
-      for (const name of ['StrutTop', 'StrutFork']) {
-        const end = mount.getObjectByName(name);
-        if (end) end.scale.y = width / delta.length();
-      }
-      craftRoot.add(mount);
       const fold = wheel.userData.gearFold,
         inner = wheel.userData.gearInner;
       if (fold instanceof T.Group && inner instanceof T.Group) {
@@ -204,10 +237,25 @@ export function rebuildCraft() {
         fold.position.copy(gearFoldPivot(p, parent));
         inner.position.copy(fold.position).negate();
       }
-      wheel.updateMatrixWorld();
-      craftRoot.updateMatrixWorld(true);
-      const holder = wheel.userData.gearInner;
-      (holder instanceof T.Group ? holder : wheel).attach(mount);
+      // The strut lives in the wheel's own frame, where the resting axle is the origin: the top fitting
+      // and the tube hang from a fixed point there, the fork rides on the steered, sprung wheel.
+      const holder = inner instanceof T.Group ? inner : wheel,
+        steering = wheel.userData.steeringVisual,
+        mount = cloneModel('gear-strut'),
+        forkEnd = mount.getObjectByName('StrutFork'),
+        width = 0.12 * gearStrutScale(p.type),
+        top = to.sub(from).applyQuaternion(wheel.quaternion.clone().invert());
+      holder.add(mount);
+      wheel.userData.strut = {mount, top, width};
+      poseStrut(mount, top, width, 0);
+      if (forkEnd && steering instanceof T.Group) {
+        // Uniform in strut widths, leaning with the resting strut, turning and travelling with the wheel.
+        forkEnd.removeFromParent();
+        forkEnd.position.set(0, 0, 0);
+        forkEnd.quaternion.copy(mount.quaternion);
+        forkEnd.scale.setScalar(width);
+        steering.add(forkEnd);
+      }
     }
   }
 }

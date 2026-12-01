@@ -83,6 +83,15 @@ export function paintClick(id: string | null): boolean {
   if (id !== null) applyPaint(id, tool.scheme, tool.scope);
   return true;
 }
+/**
+ * The scheme a part placed now starts in: while the paint panel is open, the scheme chosen in it (the
+ * player is visibly painting); otherwise none, the default.
+ */
+export function newPartPaint(): string | undefined {
+  if (!tool.panel || tool.panel.hidden) return undefined;
+  const id = paintScheme(tool.scheme).id;
+  return id === DEFAULT_PAINT ? undefined : id;
+}
 /** Adds the paint tool to the workshop toolbar: a button that opens the palette panel above it. */
 export function wirePaint() {
   const toolbar = $('#toolbar', 'div'),

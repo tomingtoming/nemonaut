@@ -4,7 +4,7 @@
 import * as T from 'three';
 import {markWreckVisual} from './failure-visuals.js';
 import {syncCargoVisual} from './cargo-geometry.js';
-import {syncEngineShrouds} from './engine-shrouds.js';
+import {syncEngineShrouds, drawnGimbal} from './engine-shrouds.js';
 import {createEnginePlume, updateEnginePlume} from './engine-plume.js';
 import {PARTS} from './catalog.js';
 import type {Flight, FlightPart} from './core.js';
@@ -15,6 +15,7 @@ import {
   cloneModel,
   makePartVisual,
   updateGearVisual,
+  updateStrutVisual,
   updateRCSVisual,
   updateScrewVisual
 } from './part-visuals.js';
@@ -85,7 +86,7 @@ export function updateDebrisVisuals(root: Flight, now: number) {
       }
       if (o.userData.hinge) o.userData.hinge.rotation.x = f.deflections.get(id) || 0;
       if (o.userData.gimbal) {
-        const g = f.gimbals.get(id);
+        const g = drawnGimbal(o, f.gimbals.get(id));
         o.userData.gimbal.rotation.set(g?.x || 0, 0, g?.z || 0);
       }
       if (o.userData.rollingVisual) {
@@ -93,6 +94,7 @@ export function updateDebrisVisuals(root: Flight, now: number) {
         o.userData.steeringVisual.position.y = -(wheel?.extension ?? 0);
         o.userData.steeringVisual.rotation.y = wheel?.steer || 0;
         o.userData.rollingVisual.rotation.x = wheel?.angle || 0;
+        updateStrutVisual(o);
       }
     }
   }

@@ -1,6 +1,9 @@
 import {randomId} from './random-id.js';
 import {installCargoParts} from './cargo-parts.js';
 import {installLargeParts} from './large-parts.js';
+import * as T from 'three';
+import {SKIN_RATIO, bodyHitPose} from './surface-mount.js';
+export {SKIN_RATIO};
 /** Catalog entry: base parts below, large variants (large-parts.ts) and the cargo bay (cargo-parts.ts) are installed at load. */
 export type PartDefinition = {
   name: string;
@@ -75,8 +78,33 @@ export type PartDefinition = {
   planingArea?: number;
   ballast?: number;
   attachmentNodes?: readonly AttachmentNode[];
-  /** Local surface mounting point and outward normal; default is the lower Y face. */
+  /**
+   * Surface mount: the local point that lands on the parent's surface and the local direction that points
+   * from the part into that surface. `surfaceUp` is the local direction laid along the parent's own axis
+   * (the parent's local +Y, the nose end; the parent's local +Z on a face square to that axis), which fixes
+   * the roll about the normal wherever around the parent the part goes; only its component across the
+   * mount direction counts, so a tilted pair makes a part lean (the landing leg). `surfaceEmbed` buries the
+   * point that deep (metres) so roots and pads do not float on a curved skin.
+   * Defaults when `surfaceMount` is absent: a round stack body (`stackDiameters`) lies alongside the
+   * parent, touching by its -Z side at its largest radius with +Y along the parent's axis, and on a face
+   * square to that axis it stands in line instead (lower face on a top end, upper face under a bottom end,
+   * anywhere on the face: an engine cluster); any other part sits on its lower Y face with +Z along the axis. A mount without `surfaceUp` takes the shortest turn
+   * (wings and fins). Keep the mount direction and `surfaceUp` in the local YZ plane where the shape allows:
+   * a mirrored copy is then exactly what placing on the other side gives. A mount along X needs
+   * `mirrorRotation`. On a side node, parts with a declared mount or stack diameters mount this way too.
+   * A `decoupler` lying in a skin is a radial seat: a stack body put on its face lies alongside, +Y along
+   * the ring's local +Z (so a ring's own `surfaceUp` is +Z and its seat face is +Y).
+   */
   surfaceMount?: AttachmentNode;
+  surfaceUp?: PartVector;
+  surfaceEmbed?: number;
+  /**
+   * Running gear: in the horizontal bay it hangs along the bay's vertical (local +Y up) whatever the slope
+   * of the skin it is put on, its mount point still on the surface.
+   */
+  surfaceUpright?: boolean;
+  /** A body of revolution about local Y without stack diameters: surface normals take the exact radial azimuth. */
+  surfaceRound?: boolean;
   /** Circular stack interfaces at node 0 (+Y) and node 1 (-Y), in metres; null and other nodes remain unspecified. */
   stackDiameters?: readonly [number | null, number | null];
   /** Rectangular +Y/-Y interfaces, local X/Z extents in metres. Mutually exclusive with diameters. */
@@ -175,6 +203,10 @@ const BASE_PARTS = {
     desc: '上面1.25 m／下面2.5 m。燃料は通過。回転して逆向きにも接続可能。'
   },
   decouplerSmall: {
+    surfaceMount: [0, -0.08, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    // Flat on a 1.25 m skin with a 1.25 m body lying alongside, the ring is buried equally in both.
+    surfaceEmbed: 0.066,
     stackDiameters: [0.625, 0.625],
     shroudSupport: true,
     name: '分離リング 0.625 m',
@@ -186,6 +218,9 @@ const BASE_PARTS = {
     desc: '直径0.625 m。ステージで接続枝を分離。燃料通過は設定で切替。'
   },
   decouplerLarge: {
+    surfaceMount: [0, -0.16, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    surfaceEmbed: 0.08,
     stackDiameters: [2.5, 2.5],
     shroudSupport: true,
     name: '分離リング 2.5 m',
@@ -197,6 +232,11 @@ const BASE_PARTS = {
     desc: '直径2.5 m。ステージで接続枝を分離。燃料通過は設定で切替。'
   },
   radialDecoupler: {
+    // The core side: its rails straddle the skin, its height along the parent's axis. A body on the far
+    // face (+X) lies alongside the core by the ordinary rule.
+    surfaceMount: [-0.15, 0, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    mirrorRotation: [0, Math.PI, 0],
     attachmentNodes: [
       [-0.15, 0, 0, -1, 0, 0],
       [0.15, 0, 0, 1, 0, 0]
@@ -230,6 +270,9 @@ const BASE_PARTS = {
     desc: '上面3.75 m／下面6 m。燃料は通過。回転して逆向きにも接続可能。'
   },
   decouplerXL: {
+    surfaceMount: [0, -0.2, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    surfaceEmbed: 0.1,
     stackDiameters: [3.75, 3.75],
     shroudSupport: true,
     name: '分離リング 3.75 m',
@@ -241,6 +284,9 @@ const BASE_PARTS = {
     desc: '直径3.75 m。ステージで接続枝を分離。燃料通過は設定で切替。'
   },
   decouplerXXL: {
+    surfaceMount: [0, -0.25, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    surfaceEmbed: 0.12,
     stackDiameters: [6, 6],
     shroudSupport: true,
     name: '分離リング 6 m',
@@ -348,6 +394,9 @@ const BASE_PARTS = {
     desc: '直径2.5 m。推力 海面82.2／真空250 kN、比推力 120／365 s。ジンバル6°。'
   },
   battery: {
+    surfaceMount: [0, -0.15, 0, 0, -1, 0],
+    surfaceUp: [1, 0, 0],
+    surfaceEmbed: 0.005,
     name: 'バッテリー',
     code: 'BP-1000',
     cat: '装備',
@@ -357,6 +406,9 @@ const BASE_PARTS = {
     desc: '1000 ECの蓄電池。機体全体へ給電し、太陽電池から充電。姿勢制御装置は内蔵しません。'
   },
   landingLeg: {
+    // The saddle on the -Z side, between its two rails.
+    surfaceMount: [0, 0.4, -0.325, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
     name: '固定式着陸脚',
     code: 'LL-16',
     cat: '構造',
@@ -366,6 +418,9 @@ const BASE_PARTS = {
     desc: '幅65 cmの接地パッドと支柱。固定式。四脚で推進器を地面から離し、低速で接地してください。'
   },
   heatShield: {
+    surfaceMount: [0, 0.14, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    surfaceRound: true,
     name: '熱シールド',
     code: 'HS-20',
     cat: '構造',
@@ -381,6 +436,9 @@ const BASE_PARTS = {
     desc: '直径2 mの曲面耐熱材。茶色の面（ローカル−Y）を進行方向へ。消耗材40 kgで加熱を吸収。'
   },
   heatShieldSmall: {
+    surfaceMount: [0, 0.1, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    surfaceRound: true,
     name: '熱シールド 1.25 m',
     code: 'HS-12.5',
     cat: '構造',
@@ -396,6 +454,9 @@ const BASE_PARTS = {
     desc: '直径1.25 mの曲面耐熱材。茶色の面（ローカル−Y）を進行方向へ。消耗材16 kg。'
   },
   heatShieldLarge: {
+    surfaceMount: [0, 0.17, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    surfaceRound: true,
     name: '熱シールド 2.5 m',
     code: 'HS-25',
     cat: '構造',
@@ -411,6 +472,8 @@ const BASE_PARTS = {
     desc: '直径2.5 mの曲面耐熱材。茶色の面（ローカル−Y）を進行方向へ。消耗材62 kg。'
   },
   dockingPort: {
+    surfaceMount: [0, -0.121, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
     name: 'ドッキングポート',
     code: 'DP-12',
     cat: '構造',
@@ -431,6 +494,8 @@ const BASE_PARTS = {
     desc: '直径0.625 mの小型ポート。正面はローカル+Y。ポート面を向き合わせて低速で結合。'
   },
   rcs: {
+    surfaceMount: [0, -0.24, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
     name: 'RCSブロック',
     code: 'RCS-6',
     cat: '推進',
@@ -442,6 +507,7 @@ const BASE_PARTS = {
     desc: '6方向・各120 N。内蔵単一推進剤12 kg。配置と重心で姿勢制御の効きが変わります。'
   },
   capsule: {
+    surfaceRound: true,
     name: 'コマンドポッド',
     code: 'CP-1',
     cat: '指令',
@@ -457,6 +523,7 @@ const BASE_PARTS = {
     desc: '耐熱外殻と姿勢制御を備える有人カプセル。'
   },
   probe: {
+    surfaceRound: true,
     name: '探査コア',
     code: 'OC-4',
     cat: '指令',
@@ -470,6 +537,7 @@ const BASE_PARTS = {
     desc: '小型無人機のための軽量制御ユニット。'
   },
   cockpit: {
+    surfaceRound: true,
     name: 'コックピット',
     code: 'FC-2',
     cat: '指令',
@@ -507,6 +575,7 @@ const BASE_PARTS = {
     desc: '45 kN・最大6度のジンバル。ノズルを傾けて推力方向を制御。'
   },
   jet: {
+    stackDiameters: [1.25, null],
     name: 'ターボジェット',
     code: 'TJ-18',
     cat: '推進',
@@ -519,6 +588,8 @@ const BASE_PARTS = {
     desc: '大気中専用。高度とともに推力が低下する。'
   },
   propeller: {
+    surfaceMount: [0, 0.25, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
     name: 'スクリュー',
     code: 'MP-6',
     screwBlades: 'Thermal foil',
@@ -533,6 +604,7 @@ const BASE_PARTS = {
     desc: '水中専用推進器。船・潜水艇の推進に。'
   },
   nose: {
+    surfaceRound: true,
     streamlinedNose: true,
     name: 'ノーズコーン',
     code: 'NC-1',
@@ -613,6 +685,9 @@ const BASE_PARTS = {
     desc: '2 m角の補強板。床や側板に。'
   },
   decoupler: {
+    surfaceMount: [0, -0.11, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    surfaceEmbed: 0.05,
     stackDiameters: [1.25, 1.25],
     shroudSupport: true,
     name: '分離リング',
@@ -636,6 +711,7 @@ const BASE_PARTS = {
     desc: 'ローバーや宇宙機の骨組み。6方向に接続可能。'
   },
   wing: {
+    surfaceEmbed: 0.012,
     attachmentNodes: [
       [-1, 0, 0, -1, 0, 0],
       [1, 0, 0, 1, 0, 0]
@@ -659,6 +735,7 @@ const BASE_PARTS = {
       [-1.5, 0, 0, -1, 0, 0],
       [1.5, 0, 0, 1, 0, 0]
     ],
+    surfaceEmbed: 0.012,
     surfaceMount: [-1.5, 0, 0, -1, 0, 0],
     placementNode: 0,
     mirrorRotation: [0, Math.PI, 0],
@@ -678,6 +755,7 @@ const BASE_PARTS = {
       [-1.75, 0, 0, -1, 0, 0],
       [1.75, 0, 0, 1, 0, 0]
     ],
+    surfaceEmbed: 0.012,
     surfaceMount: [-1.75, 0, 0, -1, 0, 0],
     placementNode: 0,
     mirrorRotation: [0, Math.PI, 0],
@@ -697,6 +775,7 @@ const BASE_PARTS = {
       [-1.25, 0, 0, -1, 0, 0],
       [1.25, 0, 0, 1, 0, 0]
     ],
+    surfaceEmbed: 0.012,
     surfaceMount: [-1.25, 0, 0, -1, 0, 0],
     placementNode: 0,
     mirrorRotation: [0, Math.PI, 0],
@@ -712,6 +791,7 @@ const BASE_PARTS = {
     desc: '翼根の長い三角翼。直線の後縁にエレボンを取り付けます。'
   },
   fin: {
+    surfaceEmbed: 0.012,
     attachmentNodes: [
       [-1, 0, 0, -1, 0, 0],
       [1, 0, 0, 1, 0, 0]
@@ -735,6 +815,10 @@ const BASE_PARTS = {
     desc: '全遊動フィン。配置に合わせてピッチ・ヨー・ロールへ混合。気流が必要。'
   },
   stabilizer: {
+    surfaceMount: [-0.9, 0, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    surfaceEmbed: 0.01,
+    mirrorRotation: [0, Math.PI, 0],
     name: '水平・垂直安定板',
     code: 'ST-1.8',
     cat: '空力',
@@ -746,6 +830,9 @@ const BASE_PARTS = {
     desc: '固定安定板。回転させて垂直尾翼にも使えます。'
   },
   flap: {
+    surfaceMount: [0, 0.2, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    mirrorRotation: [0, Math.PI, 0],
     name: 'フラップ',
     code: 'FP-1.8',
     cat: '空力',
@@ -759,6 +846,9 @@ const BASE_PARTS = {
     desc: '主翼後縁に取り付ける高揚力装置。Fで段階的に展開。'
   },
   elevator: {
+    surfaceMount: [0, 0.2, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    mirrorRotation: [0, Math.PI, 0],
     name: 'エレベーター',
     code: 'EL-1.8',
     cat: '空力',
@@ -772,6 +862,9 @@ const BASE_PARTS = {
     desc: '水平尾翼の昇降舵。空気速度と重心からの腕で効きが変化。'
   },
   aileron: {
+    surfaceMount: [0, 0.15, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    mirrorRotation: [0, Math.PI, 0],
     name: 'エルロン',
     code: 'AL-1.4',
     cat: '空力',
@@ -785,6 +878,9 @@ const BASE_PARTS = {
     desc: '主翼後縁の独立した補助翼。左右の揚力差でロール。'
   },
   rudder: {
+    surfaceMount: [0, 0.2, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    mirrorRotation: [0, Math.PI, 0],
     name: 'ラダー',
     code: 'RD-0.8',
     cat: '空力',
@@ -798,6 +894,9 @@ const BASE_PARTS = {
     desc: '垂直尾翼の方向舵。横方向の空気力でヨーを制御。'
   },
   nosegear: {
+    surfaceUpright: true,
+    surfaceMount: [0, 0.35, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
     name: '操向前脚',
     code: 'NG-0.7',
     cat: '走行',
@@ -811,6 +910,9 @@ const BASE_PARTS = {
     desc: '前輪1輪の操向脚。地上のA/D入力で操向。飛行中は格納可能。'
   },
   maingear: {
+    surfaceUpright: true,
+    surfaceMount: [0, 0.35, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
     name: '主脚',
     code: 'MG-0.7',
     cat: '走行',
@@ -823,6 +925,9 @@ const BASE_PARTS = {
     desc: '航空機の自由転動する主脚。ブレーキ付き。飛行中は格納可能。'
   },
   wheel: {
+    surfaceUpright: true,
+    surfaceMount: [-0.17, 0, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
     name: '駆動輪',
     code: 'RW-0.7',
     cat: '走行',
@@ -835,6 +940,8 @@ const BASE_PARTS = {
     desc: '接地中に駆動・ブレーキ・操舵できるサスペンション輪。'
   },
   parachute: {
+    surfaceMount: [0, -0.2, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
     name: '回収パラシュート',
     code: 'PC-14',
     cat: '装備',
@@ -845,6 +952,11 @@ const BASE_PARTS = {
     desc: '耐熱限界500 K。再突入中は熱シールドの背後に。Hで待機。高度5 km以下・250 m/s未満で縮帆、1.5 km以下・80 m/s未満で全開。'
   },
   solar: {
+    // By a short edge as a hinge, standing out like a deployed array, cells along the parent's axis.
+    surfaceMount: [-1, 0, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    surfaceEmbed: 0.025,
+    mirrorRotation: [0, 0, Math.PI],
     name: 'ソーラーパネル',
     code: 'SP-2',
     cat: '装備',
@@ -854,6 +966,8 @@ const BASE_PARTS = {
     desc: '最大0.8 EC/s。表面の向きと天体の影で発電量が変化。'
   },
   dishSmall: {
+    surfaceMount: [0, -0.175, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
     name: 'パラボラアンテナ 0.6 m',
     code: 'DA-0.6',
     cat: '装備',
@@ -862,6 +976,8 @@ const BASE_PARTS = {
     desc: '小型の皿型アンテナ。外観用。'
   },
   dishLarge: {
+    surfaceMount: [0, -0.4, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
     name: 'パラボラアンテナ 1.6 m',
     code: 'DA-1.6',
     cat: '装備',
@@ -870,6 +986,9 @@ const BASE_PARTS = {
     desc: '大型の皿型アンテナ。外観用。'
   },
   whipAntenna: {
+    // By the base, standing off the skin.
+    surfaceMount: [0, -0.5, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
     name: 'ホイップアンテナ',
     code: 'WA-1',
     cat: '装備',
@@ -878,6 +997,8 @@ const BASE_PARTS = {
     desc: '細い棒状アンテナ。外観用。'
   },
   floodlight: {
+    surfaceMount: [0, -0.15, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
     name: '投光器',
     code: 'WL-1',
     cat: '装備',
@@ -886,6 +1007,9 @@ const BASE_PARTS = {
     desc: '首を振った作業灯。外観用で、点灯しません。'
   },
   ladder: {
+    // Flat against the body, rungs outward, its length along the parent's axis.
+    surfaceMount: [0, 0, -0.06, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
     name: 'はしご 2 m',
     code: 'LD-2',
     cat: '装備',
@@ -894,6 +1018,9 @@ const BASE_PARTS = {
     desc: '機体側面に沿わせるはしご。外観用。'
   },
   cameraMast: {
+    // By the base, standing off the skin.
+    surfaceMount: [0, -0.5, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
     name: 'カメラマスト',
     code: 'CM-1',
     cat: '装備',
@@ -902,6 +1029,10 @@ const BASE_PARTS = {
     desc: '二眼カメラを載せた支柱。外観用。'
   },
   radiator: {
+    // Edge-on: a long edge on the skin, the panel standing out, its length along the parent's axis.
+    surfaceMount: [0, -0.5, 0, 0, -1, 0],
+    surfaceUp: [1, 0, 0],
+    surfaceEmbed: 0.02,
     name: 'ラジエーターパネル',
     code: 'RP-2',
     cat: '装備',
@@ -910,6 +1041,9 @@ const BASE_PARTS = {
     desc: '放熱フィンのパネル。外観用で、冷却効果はありません。'
   },
   pontoon: {
+    // The deck saddle.
+    surfaceMount: [0, 0, 0.4, 0, 0, 1],
+    surfaceUp: [0, 1, 0],
     name: 'フロート',
     code: 'FL-3',
     cat: '船舶',
@@ -921,6 +1055,7 @@ const BASE_PARTS = {
     desc: '水密の浮体。水没体積に応じた浮力を生む。'
   },
   ballast: {
+    stackDiameters: [1.25, 1.25],
     name: 'バラストタンク',
     code: 'BT-1.05',
     cat: '船舶',
@@ -937,8 +1072,13 @@ installCargoParts(PARTS);
 export const CATEGORIES = ['すべて', '指令', '燃料', '推進', '構造', '空力', '走行', '装備', '船舶'];
 export function nodes(type: PartType): AttachmentNode[] {
   const d = PARTS[type],
-    [x, y, z] = d.size;
+    [, y] = d.size;
   if (d.attachmentNodes) return d.attachmentNodes.map(n => [...n]);
+  // Side nodes of a cylinder or cone sit on its skin at mid height, not on the envelope box.
+  const [top, bottom] = d.stackDiameters ?? [null, null],
+    round = top !== null && bottom !== null,
+    x = round ? (SKIN_RATIO * (top + bottom)) / 2 : d.size[0],
+    z = round ? x : d.size[2];
   return [
     [0, y / 2, 0, 0, 1, 0],
     [0, -y / 2, 0, 0, -1, 0],
@@ -970,6 +1110,30 @@ export function preset(kind: string): Part[] {
     a.push(o);
     return a.length - 1;
   };
+  /**
+   * Mounts a part on a body's surface exactly as the workshop's surface placement does: `at` and `out` are
+   * the point aimed at and the outward direction there, in the frame of part `on` (the tree parent unless a
+   * part buried between the two, such as a ring used as a radial decoupler, is the parent).
+   */
+  const mount = (t: PartType, par: number, at: PartVector, out: PartVector, stage = 0, on = par) => {
+    const body = a[on],
+      rotation = new T.Quaternion().setFromEuler(new T.Euler(...body.r)),
+      position = new T.Vector3(...body.p),
+      pose = bodyHitPose(
+        PARTS[t],
+        {definition: PARTS[body.type], position, rotation},
+        new T.Vector3(...at).applyQuaternion(rotation).add(position),
+        new T.Vector3(...out).applyQuaternion(rotation)
+      ),
+      e = new T.Euler().setFromQuaternion(pose.q),
+      index = add(t, pose.pos.toArray(), [e.x, e.y, e.z], par, stage);
+    a[index].attachment = {mode: 'surface'};
+    return index;
+  };
+  // Where surface placement puts things on a 1.25 m skin: the centre of a fin or wing standing on it by its
+  // root (buried by its embed depth), and the axis of a 1.25 m body lying alongside.
+  const finArm = SKIN_RATIO * 0.625 + PARTS.fin.size[0] / 2 - (PARTS.fin.surfaceEmbed ?? 0),
+    radialArm = SKIN_RATIO * 0.625 + 0.625;
   if (kind === 'atlas') {
     add('probe', [0, 0, 0]);
     const upper = add('tank', [0, -1.2, 0]);
@@ -989,15 +1153,18 @@ export function preset(kind: string): Part[] {
     const upper = add('tank', [0, 3.95, 0]);
     const lower = add('tank', [0, 1.95, 0], [0, 0, 0], upper);
     add('engineSeaMedium', [0, 0.25, 0], [0, 0, 0], lower);
-    for (const z of [-1, 1]) add('fin', [0, 1.6, z * 1.625], [0, (-z * Math.PI) / 2, 0], lower);
+    for (const z of [-1, 1]) add('fin', [0, 1.6, z * finArm], [0, (-z * Math.PI) / 2, 0], lower);
     for (const side of [-1, 1]) {
-      const ring = add('decouplerSmall', [side * 0.705, 1.95, 0], [0, 0, (-side * Math.PI) / 2], lower, 1);
+      // The ring lies flat in the core's skin as a radial decoupler; the booster lies alongside the core
+      // where radial attachment puts it, with the ring buried between the two skins.
+      const ring = mount('decouplerSmall', lower, [side, 0, 0], [side, 0, 0], 1);
       a[ring].fuelCrossfeed = true;
-      const tank = add('tank', [side * 1.41, 1.95, 0], [0, 0, 0], ring);
-      const top = add('tank', [side * 1.41, 3.95, 0], [0, 0, 0], tank);
-      add('nose', [side * 1.41, 5.45, 0], [0, 0, 0], top);
-      add('engineSeaMedium', [side * 1.41, 0.25, 0], [0, 0, 0], tank);
-      add('fin', [side * 3.035, 1.6, 0], [0, side > 0 ? 0 : Math.PI, 0], tank);
+      const tank = mount('tank', ring, [side, 0, 0], [side, 0, 0], 0, lower),
+        x = a[tank].p[0];
+      const top = add('tank', [x, 3.95, 0], a[tank].r, tank);
+      add('nose', [x, 5.45, 0], a[tank].r, top);
+      add('engineSeaMedium', [x, 0.25, 0], a[tank].r, tank);
+      add('fin', [x + side * finArm, 1.6, 0], [0, side > 0 ? 0 : Math.PI, 0], tank);
     }
   }
   if (kind === 'rocket') {
@@ -1006,7 +1173,7 @@ export function preset(kind: string): Part[] {
     add('engine', [0, 0.35, 0], [0, 0, 0], 1);
     for (let i = 0; i < 4; i++) {
       const t = (i * Math.PI) / 2;
-      add('fin', [1.625 * Math.cos(t), 0.8, -1.625 * Math.sin(t)], [0, t, 0], 1);
+      add('fin', [finArm * Math.cos(t), 0.8, -finArm * Math.sin(t)], [0, t, 0], 1);
     }
   }
   if (kind === 'launcher' || kind === 'returner') {
@@ -1021,7 +1188,7 @@ export function preset(kind: string): Part[] {
     for (const x of [-0.7, 0.7]) for (const z of [-0.7, 0.7]) add('engine', [x, -7.07, z], [0, 0, 0], 7);
     for (let i = 0; i < 4; i++) {
       const t = (i * Math.PI) / 2;
-      add('fin', [1.625 * Math.cos(t), -5.5, -1.625 * Math.sin(t)], [0, t, 0], 7);
+      add('fin', [finArm * Math.cos(t), -5.5, -finArm * Math.sin(t)], [0, t, 0], 7);
     }
   }
   if (kind === 'returner') {
@@ -1068,13 +1235,13 @@ export function preset(kind: string): Part[] {
     }
     for (let i = 0; i < 4; i++) {
       const angle = (i * Math.PI) / 2;
-      add('fin', [1.625 * Math.cos(angle), -18.99, -1.625 * Math.sin(angle)], [0, angle, 0], tank);
+      add('fin', [finArm * Math.cos(angle), -18.99, -finArm * Math.sin(angle)], [0, angle, 0], tank);
     }
   }
   if (kind === 'lunar-surface-expedition') {
     a = preset('lunar-expedition');
     const tank = presetPart(a, p => p.type === 'tank');
-    for (const x of [-1.3, 1.3]) a.push(part('tank', [x, -2.15, 0], [0, 0, 0], tank.id));
+    for (const x of [-radialArm, radialArm]) a.push(part('tank', [x, -2.15, 0], [0, 0, 0], tank.id));
     for (const [x, z] of [
       [1, 0],
       [-1, 0],
@@ -1087,9 +1254,9 @@ export function preset(kind: string): Part[] {
     for (const p of a.filter(p => p.type === 'solar')) p.p[0] *= 1.8;
     const middle = presetPart(a, p => p.type === 'tank' && p.p[1] === -5.57),
       lower = presetPart(a, p => p.type === 'tank' && p.p[1] < -18);
-    for (const x of [-1.3, 1.3]) a.push(part('tank', [x, -5.57, 0], [0, 0, 0], middle.id));
+    for (const x of [-radialArm, radialArm]) a.push(part('tank', [x, -5.57, 0], [0, 0, 0], middle.id));
     for (const z of [-1.4, 1.4]) a.push(part('engine', [0, -9.17, z], [0, 0, 0], middle.id, 1));
-    for (const x of [-1.3, 1.3])
+    for (const x of [-radialArm, radialArm])
       for (const y of [-14.99, -16.99]) a.push(part('tank', [x, y, 0], [0, 0, 0], lower.id));
     for (const [x, z] of [
       [2.5, 0],
@@ -1147,13 +1314,13 @@ export function preset(kind: string): Part[] {
     add('tank', [0, 1.3, 0]);
     add('engine', [0, -0.3, 0], [0, 0, 0], 1, 0);
     add('decoupler', [0, -1.01, 0], [0, 0, 0], 2, 1);
-    add('probe', [0, -1.35, 0], [0, 0, 0], 3);
-    add('tank', [0, -2.55, 0], [0, 0, 0], 4);
-    add('engine', [0, -4.15, 0], [0, 0, 0], 5, 2);
+    add('probe', [0, -1.32, 0], [0, 0, 0], 3);
+    add('tank', [0, -2.52, 0], [0, 0, 0], 4);
+    add('engine', [0, -4.12, 0], [0, 0, 0], 5, 2);
     add('solar', [1.6, 2.5, 0]);
     add('solar', [-1.6, 2.5, 0]);
-    add('solar', [1.6, -1.35, 0], [0, 0, 0], 4);
-    add('solar', [-1.6, -1.35, 0], [0, 0, 0], 4);
+    add('solar', [1.6, -1.32, 0], [0, 0, 0], 4);
+    add('solar', [-1.6, -1.32, 0], [0, 0, 0], 4);
   }
   if (kind === 'rendezvous') {
     a = preset('twin');
@@ -1181,7 +1348,7 @@ export function preset(kind: string): Part[] {
     for (const x of [-0.7, 0.7]) for (const z of [-0.7, 0.7]) add('engine', [x, -9.72, z], [0, 0, 0], tank);
     for (let i = 0; i < 4; i++) {
       const angle = (i * Math.PI) / 2;
-      add('fin', [1.625 * Math.cos(angle), -8.15, -1.625 * Math.sin(angle)], [0, angle, 0], tank);
+      add('fin', [finArm * Math.cos(angle), -8.15, -finArm * Math.sin(angle)], [0, angle, 0], tank);
     }
   }
   if (kind === 'docking') {
@@ -1267,9 +1434,11 @@ export function preset(kind: string): Part[] {
     add('truss', [0, 0.9, 0]);
     add('truss', [0, 0.9, 1], [0, 0, 0]);
     add('probe', [0, 1.6, 0.5], [0, 0, 0]);
-    for (const x of [-0.7, 0.7])
+    // Hubs on the frame's side faces.
+    for (const x of [-0.67, 0.67])
       for (const z of [-0.4, 1.4]) {
-        const i = add('wheel', [x, 0.4, z], [0, 0, 0]);
+        const i = add('wheel', [x, 0.4, z], [0, 0, 0], z < 0.5 ? 0 : 1);
+        a[i].attachment = {mode: 'surface'};
         if (z < 0.5) a[i].steeringEnabled = false;
       }
     add('solar', [0, 1.6 + PARTS.probe.size[1] / 2 + PARTS.solar.size[2] / 2, 0.3], [-Math.PI / 2, 0, 0], 2);

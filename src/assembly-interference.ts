@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
+import {PARTS, SKIN_RATIO, type Part} from './catalog.js';
 export interface OrientedBounds {
   center: T.Vector3;
   half: T.Vector3;
@@ -88,6 +88,12 @@ export function overlapDepth(a: OrientedBounds, b: OrientedBounds, tolerance = 0
   }
   return depth;
 }
+/** How far a mounted joint may reach into this part's envelope: its skin standoff and its embed depth. */
+function seatDepth(type: string): number {
+  const d = PARTS[type],
+    diameter = Math.max(d.stackDiameters?.[0] ?? 0, d.stackDiameters?.[1] ?? 0);
+  return ((1 - SKIN_RATIO) * diameter) / 2 + (d.surfaceEmbed ?? 0);
+}
 export function assemblyInterferences(
   parts: readonly Part[],
   bounds: ReadonlyMap<string, T.Box3>,
@@ -98,7 +104,7 @@ export function assemblyInterferences(
         const shapes = partInterferenceBounds(p, bounds),
           aabb = new T.Box3();
         for (const s of shapes) aabb.union(s.aabb);
-        return {id: p.id, shapes, aabb};
+        return {id: p.id, parent: p.parent, type: p.type, shapes, aabb};
       })
       .sort((a, b) => a.aabb.min.x - b.aabb.min.x),
     pairs: InterferencePair[] = [];
@@ -108,9 +114,12 @@ export function assemblyInterferences(
       const a = boxes[i],
         b = boxes[j];
       if (b.aabb.min.x >= a.aabb.max.x - tolerance) break;
+      // A part standing on its parent reaches into the parent's envelope by design: the skin of a round
+      // body lies inside its box, and mounts are buried by their embed depth.
+      const seated = a.parent === b.id || b.parent === a.id ? seatDepth(a.type) + seatDepth(b.type) : 0;
       let depth = 0;
       for (const x of a.shapes)
-        for (const y of b.shapes) depth = Math.max(depth, overlapDepth(x, y, tolerance));
+        for (const y of b.shapes) depth = Math.max(depth, overlapDepth(x, y, tolerance + seated));
       if (!depth) continue;
       total++;
       if (pairs.length < limit) pairs.push({a: a.id, b: b.id, depth});

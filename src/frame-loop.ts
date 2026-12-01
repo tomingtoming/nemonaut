@@ -14,7 +14,7 @@ import {markWreckVisual} from './failure-visuals.js';
 import type {mountFailureLog} from './failure-feedback.js';
 import {failureCaption} from './failure-events.js';
 import {syncCargoVisual} from './cargo-geometry.js';
-import {engineShrouds, syncEngineShrouds, type EngineShroudSpec} from './engine-shrouds.js';
+import {engineShrouds, syncEngineShrouds, drawnGimbal, type EngineShroudSpec} from './engine-shrouds.js';
 import {updateFlightEffects} from './flight-fx.js';
 import {chuteNames} from './recovery.js';
 import {constrainSurfaceCamera, orbitByArrows} from './camera-up.js';
@@ -32,7 +32,7 @@ import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
 import {sceneCore, selectionOverlays, objects, flightFocus, setCameraUp} from './scene.js';
 import {assets} from './asset-loader.js';
-import {updateGearVisual, updateRCSVisual, updateScrewVisual} from './part-visuals.js';
+import {updateGearVisual, updateRCSVisual, updateScrewVisual, updateStrutVisual} from './part-visuals.js';
 import {updateWorldGeometry, warmFlightWorld, planetMaterial, patchMaterial} from './flight-world.js';
 import {updateFlightChallenges} from './exploration-ui.js';
 import {updatePlacementCopies} from './workshop-place.js';
@@ -286,7 +286,7 @@ export function startFrameLoop(
         if (o) syncCargoVisual(o, p, PARTS[p.type]);
         if (o?.userData.hinge) o.userData.hinge.rotation.x = state.flight.deflections.get(p.id) || 0;
         if (o?.userData.gimbal) {
-          const g = state.flight.gimbals.get(p.id);
+          const g = drawnGimbal(o, state.flight.gimbals.get(p.id));
           o.userData.gimbal.rotation.set(g?.x || 0, 0, g?.z || 0);
         }
         if (o?.userData.rollingVisual) {
@@ -294,6 +294,7 @@ export function startFrameLoop(
           o.userData.steeringVisual.position.y = -(wheel?.extension ?? 0);
           o.userData.steeringVisual.rotation.y = wheel?.steer || 0;
           o.userData.rollingVisual.rotation.x = wheel?.angle || 0;
+          updateStrutVisual(o);
         }
       }
       for (const [id, canopy] of parachuteVisuals) {

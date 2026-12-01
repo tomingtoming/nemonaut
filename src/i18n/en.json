@@ -2325,5 +2325,6 @@
  "カメラマスト": "Camera mast",
  "二眼カメラを載せた支柱。外観用。": "Mast carrying a twin camera. Cosmetic.",
  "ラジエーターパネル": "Radiator panel",
- "放熱フィンのパネル。外観用で、冷却効果はありません。": "Panel of cooling fins. Cosmetic; it does not cool anything."
+ "放熱フィンのパネル。外観用で、冷却効果はありません。": "Panel of cooling fins. Cosmetic; it does not cool anything.",
+ "部品画像を描けません": "Cannot draw the part images"
 }
