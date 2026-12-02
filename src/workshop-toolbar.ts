@@ -105,6 +105,10 @@ export function wireWorkshopToolbar() {
           (b.onclick = () => {
             const k = dataValue(b, 'example');
             checkpoint();
+            // End any placement first: setBay redraws the attach markers from the parts' scene objects,
+            // which the new craft does not have until the rebuild below.
+            cancelPlacement();
+            state.selected = null;
             state.parts = preset(k);
             metrics.example(k);
             $('#craftName', 'input').value = exampleTable[k][0];
@@ -127,8 +131,6 @@ export function wireWorkshopToolbar() {
             $('#environment', 'select').value = exampleTable[k][3];
             $('#targetPractice', 'select').value = exampleTable[k][4] === 'rendezvous' ? 'rendezvous' : '';
             updateDepartureButton(document, $('#environment', 'select').value);
-            state.selected = null;
-            cancelPlacement();
             hooks.rebuild();
             frame();
             $('#modal', 'dialog').close();
