@@ -7,6 +7,8 @@ interface WingSample {
   angle: number;
   medium: number;
   area: number;
+  /** Aspect ratio of the lifting surface the part belongs to (wing-aspect.ts). */
+  aspect: number;
 }
 
 /** Results use the input part order. Copy them before any subsequent shared-engine call can grow memory. */
@@ -14,7 +16,7 @@ export function wingLoads(samples: readonly WingSample[]) {
   if (!samples.length) return [];
   const wasm = sharedPhysics();
   if (!wasm) throw Error('翼の物理エンジンが未初期化です');
-  const stride = 14;
+  const stride = 15;
   const ptr = wasm.wing_prepare(samples.length);
   const rows = new Float64Array(wasm.memory.buffer, ptr, samples.length * stride);
   const span = new Vector3(),
@@ -39,6 +41,7 @@ export function wingLoads(samples: readonly WingSample[]) {
       .toArray(rows, j + 9);
     rows[j + 12] = sample.medium;
     rows[j + 13] = sample.area;
+    rows[j + 14] = sample.aspect;
   }
   wasm.wing_batch();
   return samples.map((_, i) => ({

@@ -94,5 +94,29 @@ export function separationDue(
   stage: number
 ): boolean {
   const level = separationFuelLevels(parts, fuel).get(stage + 1);
-  return !!level && level.remaining < 0.001;
+  return (!!level && level.remaining < 0.001) || spentSolidsDue(parts, fuel, stage);
+}
+/**
+ * True when the stage after `stage` discards solid motors and every one of them has burnt out: spent
+ * boosters are dead weight from that moment, whatever the core is still doing.
+ */
+export function spentSolidsDue(
+  parts: readonly ResourcePart[],
+  fuel: ReadonlyMap<string, number>,
+  stage: number
+): boolean {
+  const dropped = new Set<string | null | undefined>(
+    parts.filter(p => p.parent && PARTS[p.type].decoupler && p.stage === stage + 1).map(p => p.id)
+  );
+  if (!dropped.size) return false;
+  for (let more = true; more;) {
+    more = false;
+    for (const p of parts)
+      if (dropped.has(p.parent) && !dropped.has(p.id)) {
+        dropped.add(p.id);
+        more = true;
+      }
+  }
+  const solids = parts.filter(p => dropped.has(p.id) && PARTS[p.type].solidMotor);
+  return solids.length > 0 && solids.every(p => (fuel.get(p.id) || 0) < 0.001);
 }

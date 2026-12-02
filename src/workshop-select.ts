@@ -74,7 +74,8 @@ function renderInspector() {
         : '',
     endLabels = [0, 1]
       .map(i => {
-        const profile = attachmentProfile(p.type, i);
+        // A part may declare fewer than two nodes (a fairing half has one).
+        const profile = nodes(p.type)[i] ? attachmentProfile(p.type, i) : null;
         return profile ? (i === 0 ? '+Y' : '−Y') + ' ' + attachmentProfileLabel(profile) + ' m' : '';
       })
       .filter(Boolean)

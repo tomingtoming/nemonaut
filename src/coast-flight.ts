@@ -1,3 +1,4 @@
+import {vesselHeatStep, type VesselHeatReading} from './vessel-heat.js';
 import {sharedPhysics} from './physics.js';
 import {updateNavigationFrame, type NavigationFrameFlight} from './navigation-frame.js';
 import {
@@ -55,6 +56,8 @@ export interface CoastVessel
   throttle: number;
   failureDynamics?: boolean;
   thermal: ThermalMap;
+  loopTemperature: number;
+  heat: VesselHeatReading | null;
   charge: ChargeMap;
   observations: ObservationMap;
   orbit?: OrbitState | null;
@@ -86,6 +89,7 @@ interface FrozenCoastUpdate extends FrozenSurfaceState {
 }
 interface LiveCoastUpdate {
   kind: 'live';
+  heat: VesselHeatReading;
   v: CoastVessel;
   parked: boolean | undefined;
   air: {density: number; pressure: number; temperature: number};
@@ -210,6 +214,12 @@ export function coastBlocker(root: CoastVessel, options: CoastOptions = {}): Coa
   return worldCoastBlocker(fleet(root), root.universalTime, root, options);
 }
 function throttleBlocksCoast(v: CoastVessel, active: CoastVessel): boolean {
+  // A lit solid motor thrusts whatever the throttle says, until it is spent.
+  if (
+    v.started &&
+    v.parts.some(p => PARTS[p.type].solidMotor && v.active.has(p.id) && (v.fuel.get(p.id) || 0) > 0)
+  )
+    return true;
   if (v.throttle === 0) return false;
   // Keep the pilot's cutoff requirement. Only inert, uncontrolled debris may
   // retain an inherited throttle setting; wheels and marine drives need physics.
@@ -439,7 +449,18 @@ export function advanceWorldCoast(
         dt
       );
       coolStationary(v.parts, thermal, dt, air);
+      // The heat loop over the same span: no engines in a coast; sunlight and the power drawn as sampled
+      // at mid-step. Equipment does not fail inside a coast step; the flight's own steps decide that.
+      const heat = vesselHeatStep(v.parts, v.loopTemperature, dt, {
+        thrust: new Map(),
+        consumption: power.consumption,
+        eclipse: power.eclipse,
+        density: air.density,
+        airTemperature: air.temperature,
+        failed: id => !!thermal.get(id)?.failed
+      });
       return {
+        heat,
         kind: 'live',
         v,
         parked,
@@ -476,6 +497,8 @@ export function advanceWorldCoast(
       v.charge = u.charge;
       v.observations = u.observations;
       v.thermal = u.thermal;
+      v.loopTemperature = u.heat.temperature;
+      v.heat = u.heat;
       v.orbit = u.orbit;
       v.landed = u.parked;
       v.landedTime = u.parked ? Math.max(0.500001, v.landedTime) + dt : 0;

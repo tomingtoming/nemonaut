@@ -18,22 +18,22 @@ const good = {
   wheelTrack: {minAlong: 100, maxAlong: 1250, maxCross: 5, samples: 100}
 };
 
-test('full-fuel small jet can lift off yet lacks the required runway reserve', async () => {
-  const f = new Flight(preset('plane'), 'runway', 674.2);
+test('full-fuel transport can lift off yet lacks the required runway reserve', async () => {
+  const f = new Flight(preset('transport'), 'runway', 674.2);
   f.stageNext();
   f.brake = true;
   for (let i = 0; i < 120; i++) f.step(1 / 120, {});
   const s = new TakeoffSession({
     cancel() {},
     async request(f, p) {
-      return previewTakeoff(f, p, {seconds: 40});
+      return previewTakeoff(f, p, {seconds: 60});
     }
   });
   try {
     const result = await s.prepare(f, {...target, heading: 90});
     assert.equal(result.status, 'airborne');
     assert.equal(result.accepted, false);
-    assert.ok(result.wheelTrack.maxAlong > 1525 && result.wheelTrack.maxAlong < 1600);
+    assert.ok(result.wheelTrack.maxAlong > 2250 && result.wheelTrack.maxAlong < 2450);
     assert.throws(() => s.start(f, {...target, heading: 90}), /再予測/);
   } finally {
     s.cancel();

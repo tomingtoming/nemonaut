@@ -19,7 +19,7 @@ for (const time of [0, PRIMARY_ROTATION_PERIOD / 4])
       pilot = new LaunchPilot();
     let restored;
     try {
-      assert.equal(parts.length, 23);
+      assert.equal(parts.length, 24);
       const rcsIds = parts.filter(p => p.type === 'rcs').length;
       assert.equal(rcsIds, 4);
       for (let i = 0; i < 600 * 120 && !pilot.done && !f.crashed; i++) {

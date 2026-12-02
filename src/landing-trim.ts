@@ -3,8 +3,9 @@
 import * as T from 'three';
 import {PARTS} from './catalog.js';
 import {partRotation, partCenter, aeroPoint, surfaceForce, controlDeflection} from './aero.js';
-import {engineMaxThrust, fuelNetworks} from './resources.js';
+import {engineMaxThrust, fuelNetworks, thrustLapse} from './resources.js';
 import {bodyDrag, type BodyAerodynamics} from './body-drag.js';
+import {wingAspects} from './wing-aspect.js';
 import type {ControlPart} from './aero.js';
 import type {ResourcePart, EngineSet} from './resources.js';
 export interface LandingTrimFlight {
@@ -13,6 +14,8 @@ export interface LandingTrimFlight {
   stats: {mass: number; com: T.Vector3};
   fuel: ReadonlyMap<string, number>;
   active: EngineSet;
+  /** Aspect ratio of each wing part's lifting surface, where the caller keeps it (wing-aspect.ts). */
+  wingAspect?: ReadonlyMap<string, number>;
 }
 export interface TrimAir {
   density?: number;
@@ -45,7 +48,16 @@ export function planLandingTrim(
 ): LandingPlan | null {
   // Bounded diagnostic search with 20% elevator travel held in reserve by
   // landingTrim. The additional speed margin is a candidate for flight testing.
-  for (let speed = 40; speed <= 160; speed += 2) {
+  // Start just under the craft's own stall (lift of its level surfaces at CL 1.18), on the 2 m/s grid:
+  // the lowest speed with a trim is the craft's, not a fixed floor.
+  let area = 0;
+  for (const p of f.parts) {
+    const wing = PARTS[p.type].wing;
+    if (wing) area += wing * new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2;
+  }
+  const stall = Math.sqrt((2 * f.stats.mass * gravity) / (density * Math.max(area, 1e-6) * 1.18)),
+    first = Math.min(160, Math.max(20, 2 * Math.floor((0.9 * stall) / 2)));
+  for (let speed = first; speed <= 160; speed += 2) {
     if (!landingTrim(f, {speed, density, gravity})) continue;
     const selected = landingTrim(f, {speed: speed * 1.05, density, gravity});
     if (selected) return {...selected, minimumSample: speed, density, gravity, mass: f.stats.mass};
@@ -70,6 +82,8 @@ export function trimForces(
   const force = bodyDrag(f.bodyAerodynamics, new T.Quaternion(), velocity, density).force,
     torque = new T.Vector3();
   let stalled = false;
+  // The flight keeps its surfaces' aspect ratios; a bare part list is grouped here.
+  const aspects = f.wingAspect ?? wingAspects(f.parts);
   for (const p of f.parts) {
     if (!PARTS[p.type].wing) continue;
     const a = surfaceForce(
@@ -77,7 +91,8 @@ export function trimForces(
       partRotation(p),
       velocity,
       density,
-      controlDeflection(p, f.stats.com, {pitch: pitchCommand})
+      controlDeflection(p, f.stats.com, {pitch: pitchCommand}),
+      aspects.get(p.id)
     );
     force.add(a.force);
     torque.add(aeroPoint(p).sub(f.stats.com).cross(a.force));
@@ -91,7 +106,7 @@ export function trimForces(
       if (PARTS[p.type].thrustMedium !== 'air' || !f.active.has(p.id)) continue;
       const engine = new T.Vector3(0, 1, 0)
         .applyQuaternion(partRotation(p))
-        .multiplyScalar((engineMaxThrust(p) * density) / 1.225);
+        .multiplyScalar((engineMaxThrust(p) * thrustLapse(p.type, speed) * density) / 1.225);
       thrust.add(engine);
       thrustTorque.add(partCenter(p).sub(f.stats.com).cross(engine));
     }

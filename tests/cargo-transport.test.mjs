@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {departurePitch} from './fixtures/departure.mjs';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {PARTS, preset} from '../dist/catalog.js';
@@ -44,7 +45,7 @@ for (const [label, unloaded, open] of [
     try {
       for (let i = 0; i < 120 * 120; i++) {
         const t = i / 120;
-        f.step(1 / 120, {pitch: t > 15 && t < 45 ? -1 : 0});
+        f.step(1 / 120, {pitch: departurePitch(f, t, {rotate: 15, attitude: 10})});
         assert.equal(f.crashed, false);
       }
       assert.ok(f.orbit.altitude > 400);

@@ -3,7 +3,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 type Vec3 = [f64; 3];
-type BoxRow = [f64; 17]; // center, half sizes, three local unit axes, disc flag, nose flag
+// center, half sizes, three local unit axes, drag coefficient of the +Y face, of the -Y face
+type BoxRow = [f64; 17];
 
 #[derive(Default)]
 struct Model {
@@ -99,12 +100,13 @@ impl Model {
                         }
                     }
                 }
-                let coefficient = if axis == 1 && b[15] != 0.0 {
-                    std::f64::consts::FRAC_PI_4 * 1.1
-                } else if axis == 1 && b[16] != 0.0 && incident > 0.0 {
-                    0.15
-                } else {
+                // The ends of the part's axis carry the coefficients of its shape; a side is a bluff face.
+                let coefficient = if axis != 1 {
                     0.4
+                } else if incident > 0.0 {
+                    b[15]
+                } else {
+                    b[16]
                 };
                 area += 4.0 * b[3 + u] * b[3 + v] * incident.abs() * exposed as f64 / 16.0
                     * coefficient;

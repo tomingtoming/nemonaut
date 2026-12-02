@@ -32,7 +32,7 @@ test('Empty stage slots represent real Space presses before ignition', () => {
 test('Whole-stage swaps preserve every other property, fuel topology and save compatibility', () => {
   const parts = preset('launcher'),
     before = structuredClone(parts);
-  parts[8].symmetryGroup = parts[9].symmetryGroup = 'engines';
+  parts[9].symmetryGroup = parts[10].symmetryGroup = 'engines';
   const source = structuredClone(parts),
     result = moveStage(parts, 0, 1);
   assert.deepEqual(parts, source);

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {departurePitch} from './fixtures/departure.mjs';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {manualAttitudeTarget} from '../dist/sas-attitude.js';
@@ -100,18 +101,8 @@ test('large aircraft can hold a banked turn and recover without fighting its ori
     try {
       for (let i = 0; i < 150 * 120; i++) {
         const t = i / 120;
-        const pitch =
-          t >= 33.6 && t < 41.6
-            ? -1
-            : t >= 41.6 && t < 43.6
-              ? 1
-              : t >= 43.6 && t < 44.3
-                ? -1
-                : t >= 67.8 && t < 68.15
-                  ? -1
-                  : t >= 84 && t < 84.3
-                    ? -1
-                    : 0;
+        // Hand-flown to a steady 10° climb, then hands off the stick except for the bank and its recovery.
+        const pitch = t < 44.3 ? departurePitch(f, t, {attitude: 10}) : 0;
         const roll =
           sign *
           (t >= 44.3 && t < 45.5

@@ -47,9 +47,11 @@ function standing(type, point, into) {
   if (radius !== null && Math.abs(into.y) < 0.9) {
     gap = Math.abs(point.y) <= y / 2 + GAP ? Math.hypot(point.x, point.z) - radius : Infinity;
     // A cone's skin leans by its slope: only the azimuth is checked there.
-    const [top, bottom] = PARTS[type].stackDiameters;
+    const [top, bottom] = PARTS[type].stackDiameters ?? [0, 1];
     normal = new T.Vector3(point.x, 0, point.z).normalize();
     if (top !== bottom) normal.multiplyScalar(Math.hypot(into.x, into.z)).setY(-into.y);
+    // Depth is measured square to the leaning skin.
+    if (Number.isFinite(gap)) gap *= Math.hypot(into.x, into.z);
   } else {
     // The envelope face the mount looks into.
     const axis = [0, 1, 2].reduce((a, b) =>
@@ -67,7 +69,8 @@ function standing(type, point, into) {
 /**
  * How a part meets its parent: 'node' (an aligned node pair), 'surface' (its mount stands on the parent's
  * skin or envelope face, square to it, no further off than 5 mm and no deeper than its embed depth), or
- * 'open' with the measured gap in millimetres (negative: buried). A shape that is the same from both
+ * 'overhang' (it touches, face to face or in line on an end face, but reaches past the parent's face by the
+ * amount given), or 'open' with the measured gap in millimetres (negative: buried). A shape that is the same from both
  * sides (no wing) may stand on the mirror image of its mount, and a part behind a ring lying in a skin as
  * a radial decoupler may stand on the body the ring is buried in.
  */
@@ -95,6 +98,28 @@ function joint(parts, child) {
         found = standing(body.type, centre.clone().addScaledVector(into, mount.point.length()), into);
       if (parallel && found.square && found.gap <= GAP && found.gap >= -0.001) return {kind: 'surface'};
     }
+  // ...or stand in line on an end face, anywhere on it (an engine cluster under a thrust plate).
+  if (!PARTS[child.type].surfaceMount && PARTS[child.type].stackDiameters)
+    for (const end of [1, -1]) {
+      const inverse = quaternion(parent).invert(),
+        half = PARTS[child.type].size[1] / 2,
+        point = new T.Vector3(0, end * half, 0)
+          .applyQuaternion(quaternion(child))
+          .add(new T.Vector3(...child.p))
+          .sub(new T.Vector3(...parent.p))
+          .applyQuaternion(inverse),
+        found = standing(
+          parent.type,
+          point,
+          new T.Vector3(0, end, 0).applyQuaternion(quaternion(child)).applyQuaternion(inverse)
+        );
+      if (found.square && Math.abs(found.gap) <= GAP) {
+        // In line on an end face: how far the body's rim stands out past the face's own rim.
+        const over =
+          Math.hypot(point.x, point.z) + PARTS[child.type].size[0] / 2 - PARTS[parent.type].size[0] / 2;
+        return over > GAP ? {kind: 'overhang', amount: over} : {kind: 'surface'};
+      }
+    }
   for (const body of bodies)
     for (const flip of PARTS[child.type].wing ? [1] : [1, -1]) {
       const inverse = quaternion(body).invert(),
@@ -107,6 +132,37 @@ function joint(parts, child) {
       if (found.square && found.gap <= GAP && found.gap >= -mount.embed - 0.001) return {kind: 'surface'};
       if (Math.abs(found.gap) < Math.abs(best.gap)) best = found;
     }
+  // ...or two envelopes with parallel axes may simply meet face to face: one axis along which they touch
+  // (no further apart than 5 mm, no deeper than the embed depth) while they overlap across the other two.
+  {
+    const relative = quaternion(parent).invert().multiply(quaternion(child)),
+      centre = new T.Vector3(...child.p)
+        .sub(new T.Vector3(...parent.p))
+        .applyQuaternion(quaternion(parent).invert()),
+      axes = [0, 1, 2].map(i => new T.Vector3().setComponent(i, 1).applyQuaternion(relative)),
+      aligned = axes.every(v => Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)) > Math.cos(ANGLE));
+    if (aligned) {
+      const own = PARTS[child.type].size,
+        half = [0, 1, 2].map(i =>
+          axes.reduce((sum, v, j) => sum + (Math.abs(v.getComponent(i)) * own[j]) / 2, 0)
+        ),
+        gaps = [0, 1, 2].map(
+          i => Math.abs(centre.getComponent(i)) - half[i] - PARTS[parent.type].size[i] / 2
+        ),
+        touching = gaps.filter(g => g <= GAP && g >= -mount.embed - 0.001),
+        apart = gaps.filter(g => g > GAP);
+      if (touching.length === 1 && !apart.length) {
+        // Face to face; anything reaching past the parent's face across the other two axes overhangs.
+        const along = gaps.indexOf(touching[0]),
+          over = Math.max(
+            ...[0, 1, 2]
+              .filter(i => i !== along)
+              .map(i => Math.abs(centre.getComponent(i)) + half[i] - PARTS[parent.type].size[i] / 2)
+          );
+        return over > GAP ? {kind: 'overhang', amount: over} : {kind: 'surface'};
+      }
+    }
+  }
   return {kind: 'open', gap: Number.isFinite(best.gap) ? Math.round(best.gap * 1000) : null};
 }
 function openJoints(kind) {
@@ -115,9 +171,10 @@ function openJoints(kind) {
   for (const p of parts) {
     if (!p.parent) continue;
     const j = joint(parts, p);
-    if (j.kind !== 'open') continue;
+    if (j.kind === 'node' || j.kind === 'surface') continue;
     const parent = parts.find(q => q.id === p.parent),
-      key = `${p.type} on ${parent.type}`;
+      key =
+        `${p.type} on ${parent.type}` + (j.kind === 'overhang' ? ` overhangs ${j.amount.toFixed(2)} m` : '');
     open[key] = (open[key] ?? 0) + 1;
   }
   return open;
@@ -129,60 +186,63 @@ function openJoints(kind) {
  */
 const OPEN = {
   atlas: {},
-  asparagus: {},
-  // The fin roots reach 15 cm below the tank's lower end, beside the engine.
-  rocket: {'fin on tank': 4},
-  // Engine clusters wider than the tank above them wait for a thrust plate.
-  launcher: {'engine on tank': 4},
-  returner: {'engine on tank': 4},
+  // The braces near the booster tops lean across the gap between the skins, their ends let into both.
+  asparagus: {
+    'boom1 on tank': 2
+  },
+  rocket: {},
+  // Four 1.25 m engines cannot stand inside the thrust plate's 2.5 m face (accepted).
+  launcher: {
+    'engine on adapterLarge overhangs 0.26 m': 4
+  },
+  returner: {
+    'engine on adapterLarge overhangs 0.26 m': 4
+  },
   reentry: {},
   'lunar-return': {},
-  // The stage ring below a pair of engines hangs from the tank above them.
-  'lunar-expedition': {'engine on tank': 8, 'decoupler on tank': 1},
-  // The panels are moved out beyond the side tanks.
-  // Leg frames overlap the tank; the legs stand under the frames' outer edge. Four side tanks of the
-  // first stage touch the tanks beside them but hang from the lowest tank of the stack.
+  'lunar-expedition': {},
+  // The second stage keeps two pairs of legacy engines (one pair overhangs its tank, the other hangs
+  // beside it) with the stage ring hung from the tank; the leg frames stand off the craft at the stance
+  // its landing needs, with nothing at their station to stand on.
   'lunar-surface-expedition': {
-    'solar on tank': 2,
-    'tank on tank': 4,
-    'engine on tank': 18,
+    'engine on tank overhangs 0.70 m': 2,
     'decoupler on tank': 1,
     'truss on tank': 4,
-    'landingLeg on truss': 4
+    'landingLeg on truss': 4,
+    'engine on tank': 2
   },
   recovery: {},
-  // RCS blocks sit at lever-arm stations off the ends of their bodies, on their X faces (the foot is -Y).
-  rcs: {'rcs on truss': 4},
+  rcs: {},
   orbiter: {},
-  lander: {'truss on tank': 4, 'landingLeg on truss': 4},
+  lander: {},
   twin: {},
-  rendezvous: {'rcs on probe': 8},
-  'orbital-tug': {'rcs on tank': 4},
-  'tug-launcher': {'rcs on tank': 4, 'engine on tank': 4},
-  docking: {'rcs on probe': 8},
-  // Aircraft: pinned by tests/golden/aero-integration.json. Wing roots stand 28 mm off the skin, the tail
-  // passes through the jet (it waits for the tail cone), gear hangs from drawn struts.
+  rendezvous: {},
+  'orbital-tug': {},
+  'tug-launcher': {
+    'engine on adapterLarge overhangs 0.26 m': 4
+  },
+  docking: {},
+  // Aircraft are being re-tuned for the new drag model: ailerons hang level behind pitched wings, tail
+  // roots are let level into the nacelle or cone, gear hangs from drawn struts, the large jet's engines
+  // have no pylons, the transport's shoulder roots, pylons and tailplane are let in.
   plane: {
-    'wing on tank': 2,
     'aileron on wing': 2,
-    'stabilizer on tank': 3,
+    'stabilizer on jet': 3,
     'nosegear on cockpit': 1,
     'maingear on tank': 2
   },
   'plane-large': {
     'jetLarge on fuselageLarge': 2,
-    'wingLarge on fuselageLarge': 2,
     'aileronLarge on wingLarge': 2,
-    'stabilizerLarge on fuselageLarge': 3,
     'nosegearLarge on cockpitLarge': 1,
-    'maingearLarge on fuselageLarge': 2
+    'maingearLarge on fuselageLarge': 2,
+    'stabilizerLarge on noseLarge': 3
   },
-  // The high wing's roots end 1.1 m outside the fuselage at that height (it waits for a centre section).
   transport: {
     'transportWingRoot on transportFuselage': 2,
-    'enginePylon on transportWingRoot': 4,
+    'enginePylon on transportWingRoot': 2,
     'transportJet on enginePylon': 6,
-    'enginePylon on transportWing': 2,
+    'enginePylon on transportWing': 4,
     'aileronLarge on transportWingRoot': 2,
     'aileronLarge on transportWing': 4,
     'transportStabilizer on transportFuselage': 2,
@@ -193,9 +253,9 @@ const OPEN = {
   },
   'transport-cargo': {
     'transportWingRoot on cargoBay': 2,
-    'enginePylon on transportWingRoot': 4,
+    'enginePylon on transportWingRoot': 2,
     'transportJet on enginePylon': 6,
-    'enginePylon on transportWing': 2,
+    'enginePylon on transportWing': 4,
     'aileronLarge on transportWingRoot': 2,
     'aileronLarge on transportWing': 4,
     'transportStabilizer on transportFuselage': 2,
@@ -205,18 +265,31 @@ const OPEN = {
     'nosegearLarge on transportFuselage': 4,
     'solar on probe': 2
   },
-  'cargo-lab': {'solar on probe': 2},
-  // Wheels stand off the frame on drawn struts.
-  courier: {'truss on decoupler': 1, 'wheel on truss': 4},
-  // The panel lies flat on top of the core.
-  rover: {'solar on probe': 1},
-  // Boats and submarines are laid out by buoyancy and trim, not by joints.
-  boat: {'truss on cockpit': 1, 'pontoon on truss': 2, 'propeller on truss': 1, 'rudder on truss': 1},
-  'boat-large': {
-    'marineFrame on marineCabin': 1,
-    'hullLarge on marineFrame': 2,
-    'propellerLarge on marineFrame': 1
+  // Its panels pass through the payload core; the same payload rides in the cargo transport.
+  'cargo-lab': {
+    'solar on probe': 2
   },
+  // The wide track that keeps the courier upright in a steering correction needs the drawn struts; its
+  // frame is wider than the ring it hangs from.
+  courier: {
+    'truss on decoupler overhangs 0.58 m': 1,
+    'wheel on truss': 4
+  },
+  // The panel lying on the core is wider than the core.
+  rover: {
+    'solar on probe overhangs 0.38 m': 1
+  },
+  // The floats are longer than the frame they flank. The screw hangs below and behind the frame for its
+  // depth and the rudder behind it in its wash (it waits for a stern bracket).
+  boat: {
+    'truss on cockpit overhangs 0.07 m': 1,
+    'pontoon on truss overhangs 1.50 m': 2,
+    'propeller on truss': 1,
+    'rudder on truss': 1
+  },
+  'boat-large': {},
+  // Laid out by buoyancy and trim: ballast drums 5 cm off the pod, the frame 7.5 cm above it, screw,
+  // rudder and planes at their trimmed stations off the hull (it waits for a tail boom).
   sub: {
     'truss on cockpit': 1,
     'propeller on truss': 1,
@@ -225,11 +298,7 @@ const OPEN = {
     'elevator on cockpit': 2,
     'elevator on truss': 2
   },
-  'sub-large': {
-    'marineFrame on marineCabin': 1,
-    'propellerLarge on marineFrame': 1,
-    'ballastLarge on marineFrame': 2
-  }
+  'sub-large': {}
 };
 test('example craft joints are node joints or touching surface mounts, but for the listed open ones', () => {
   const report = {};
@@ -238,10 +307,10 @@ test('example craft joints are node joints or touching surface mounts, but for t
   assert.deepEqual(Object.keys(OPEN).sort(), [...KINDS].sort());
   for (const kind of KINDS) assert.deepEqual(report[kind], OPEN[kind], kind);
 });
-test('asparagus boosters lie alongside the core where radial attachment puts them', () => {
+test('asparagus boosters lie alongside the core on radial decouplers that pass fuel', () => {
   const parts = preset('asparagus'),
-    core = parts.filter(p => p.type === 'tank' && p.p[0] === 0).at(-1),
-    rings = parts.filter(p => p.type === 'decouplerSmall');
+    core = parts.find(p => p.type === 'tank' && p.p[0] === 0),
+    rings = parts.filter(p => p.type === 'radialDecoupler');
   assert.equal(rings.length, 2);
   for (const ring of rings) {
     assert.equal(ring.parent, core.id);
@@ -249,18 +318,22 @@ test('asparagus boosters lie alongside the core where radial attachment puts the
     const booster = parts.find(p => p.parent === ring.id),
       side = Math.sign(ring.p[0]),
       parent = {type: 'tank', position: new T.Vector3(...core.p), rotation: quaternion(core)},
-      expected = surfaceHitPose('tank', parent, new T.Vector3(side, core.p[1], 0), new T.Vector3(side, 0, 0));
+      seat = surfaceHitPose(
+        'radialDecoupler',
+        parent,
+        new T.Vector3(side, core.p[1], 0),
+        new T.Vector3(side, 0, 0)
+      );
+    assert.ok(seat.pos.distanceTo(new T.Vector3(...ring.p)) < 1e-9);
+    assert.ok(seat.q.angleTo(quaternion(ring)) < 1e-9);
     assert.equal(booster.type, 'tank');
-    assert.ok(expected.pos.distanceTo(new T.Vector3(...booster.p)) < 1e-9);
-    assert.ok(expected.q.angleTo(quaternion(booster)) < 1e-9);
-    // Axis parallel to the core, flange on the core's skin, the ring buried equally in both skins.
+    // Axis parallel to the core; core skin, decoupler and booster flange in a row.
     assert.ok(
       new T.Vector3(0, 1, 0).applyQuaternion(quaternion(booster)).distanceTo(new T.Vector3(0, 1, 0)) < 1e-9
     );
-    assert.ok(Math.abs(Math.abs(booster.p[0]) - (skinRadius('tank', 0) + 0.625)) < 1e-9);
-    const inner = skinRadius('tank', 0),
-      outer = Math.abs(booster.p[0]) - skinRadius('tank', 0);
-    assert.ok(Math.abs(Math.abs(ring.p[0]) - (inner + outer) / 2) < 1e-3);
+    assert.ok(Math.abs(Math.abs(ring.p[0]) - (skinRadius('tank', 0) + 0.15)) < 1e-9);
+    assert.ok(Math.abs(Math.abs(booster.p[0]) - (skinRadius('tank', 0) + 0.3 + 0.625)) < 1e-9);
+    assert.equal(booster.p[1], core.p[1]);
   }
 });
 test('three, six or eight copies on a side node stand on the skin; an edit off a node is counted', async () => {
@@ -344,4 +417,123 @@ test('running gear hangs upright in the horizontal bay; flat faces ignore chamfe
       axisOf(type, [0, 1, 0]).distanceTo(side) < 1e-9 && axisOf(type, [0, 0, 1]).distanceTo(up) < 1e-9,
       type
     );
+});
+test('wings stay level in the horizontal bay, control surfaces stand out from a body, fairing halves close', () => {
+  const lying = new T.Quaternion().setFromEuler(new T.Euler(Math.PI / 2, 0, 0)),
+    fuselage = {type: 'tank', position: new T.Vector3(0, 1.3, 0), rotation: lying},
+    up = new T.Vector3(0, 1, 0),
+    r = skinRadius('tank', 0);
+  // A root clicked high (56 degrees up), mid and low on the flank: the span is level every time.
+  for (const degrees of [56, 0, -40])
+    for (const type of ['wing', 'wingDelta', 'stabilizer']) {
+      const a = (degrees * Math.PI) / 180,
+        radial = new T.Vector3(Math.cos(a), Math.sin(a), 0),
+        point = radial.clone().multiplyScalar(r).add(fuselage.position),
+        pose = surfaceHitPose(type, fuselage, point, radial, up),
+        mount = surfaceMountOf(type);
+      assert.ok(
+        new T.Vector3(1, 0, 0).applyQuaternion(pose.q).distanceTo(new T.Vector3(1, 0, 0)) < 1e-9,
+        type
+      );
+      assert.ok(
+        new T.Vector3(0, 1, 0).applyQuaternion(pose.q).distanceTo(new T.Vector3(0, 0, 1)) < 1e-9,
+        type
+      );
+      const root = mount.point.clone().applyQuaternion(pose.q).add(pose.pos);
+      assert.ok(Math.abs(root.y - point.y) < 1e-9 && Math.abs(root.z - point.z) < 1e-9, type);
+      // In the vertical bay (no bay vertical) the root stays square to the skin.
+      const radialPose = surfaceHitPose(type, fuselage, point, radial);
+      assert.ok(new T.Vector3(1, 0, 0).applyQuaternion(radialPose.q).distanceTo(radial) < 1e-9, type);
+    }
+  // On the crest a fin still stands up.
+  const crest = surfaceHitPose('fin', fuselage, new T.Vector3(0, 1.3 + r, 0), up, up);
+  assert.ok(new T.Vector3(1, 0, 0).applyQuaternion(crest.q).distanceTo(up) < 1e-9);
+  // A float under the belly keeps its deck up although the skin leans 30 degrees.
+  const lean = new T.Vector3(Math.sin(0.52), -Math.cos(0.52), 0),
+    float = surfaceHitPose(
+      'pontoon',
+      fuselage,
+      lean.clone().multiplyScalar(r).add(fuselage.position),
+      lean,
+      up
+    );
+  assert.ok(new T.Vector3(0, 0, 1).applyQuaternion(float.q).distanceTo(up) < 1e-9);
+  // On a nose cone, whose skin faces forward, the float still lies level with its deck up.
+  const nose = new T.Vector3(0, -0.2, 1).normalize(),
+    ahead = surfaceHitPose('pontoon', fuselage, new T.Vector3(0, 1.2, 1.2), nose, up);
+  assert.ok(new T.Vector3(0, 0, 1).applyQuaternion(ahead.q).distanceTo(up) < 1e-9);
+  assert.ok(Math.abs(new T.Vector3(0, 1, 0).applyQuaternion(ahead.q).y) < 1e-9);
+  // A dive plane on a hull stands out by its root, chord along the hull; behind a wing it hangs by its hinge.
+  const side = new T.Vector3(1, 0, 0),
+    plane = surfaceHitPose(
+      'elevator',
+      fuselage,
+      side.clone().multiplyScalar(r).add(fuselage.position),
+      side,
+      up
+    );
+  assert.ok(new T.Vector3(1, 0, 0).applyQuaternion(plane.q).distanceTo(side) < 1e-9);
+  assert.ok(new T.Vector3(0, 1, 0).applyQuaternion(plane.q).distanceTo(new T.Vector3(0, 0, 1)) < 1e-9);
+  const wing = {type: 'wing', position: new T.Vector3(), rotation: lying},
+    hung = surfaceHitPose('aileron', wing, new T.Vector3(0.1, 0, -0.8), new T.Vector3(0, 0, -1), up);
+  assert.ok(new T.Vector3(0, 1, 0).applyQuaternion(hung.q).distanceTo(new T.Vector3(0, 0, 1)) < 1e-9);
+  assert.ok(Math.abs(hung.pos.z + 0.8 + 0.15) < 1e-9);
+  // A fairing half on the top of a stage stands on its axis, facing the side hit; half a turn or a mirror
+  // gives the half that closes the shell.
+  const stage = {type: 'tank', position: new T.Vector3(0, 0, 0), rotation: new T.Quaternion()},
+    half = surfaceHitPose('fairingHalfSmall', stage, new T.Vector3(0.4, 1, 0.1), up),
+    out = new T.Vector3(0.4, 0, 0.1).normalize(),
+    base = surfaceMountOf('fairingHalfSmall').point.clone().applyQuaternion(half.q).add(half.pos);
+  assert.ok(base.distanceTo(new T.Vector3(0, 1, 0)) < 1e-9);
+  assert.ok(new T.Vector3(1, 0, 0).applyQuaternion(half.q).distanceTo(out) < 1e-9);
+  assert.ok(new T.Vector3(0, 1, 0).applyQuaternion(half.q).distanceTo(up) < 1e-9);
+  const front = surfaceHitPose('fairingHalfSmall', stage, new T.Vector3(0.4, 1, 0), up),
+    mirror = new T.Matrix4().makeScale(-1, 1, 1),
+    mirrored = new T.Quaternion()
+      .setFromRotationMatrix(
+        new T.Matrix4().makeRotationFromQuaternion(front.q).premultiply(mirror).multiply(mirror)
+      )
+      .multiply(new T.Quaternion().setFromEuler(new T.Euler(...PARTS.fairingHalfSmall.mirrorRotation)));
+  assert.ok(new T.Vector3(1, 0, 0).applyQuaternion(mirrored).distanceTo(new T.Vector3(-1, 0, 0)) < 1e-9);
+  assert.ok(new T.Vector3(0, 1, 0).applyQuaternion(mirrored).distanceTo(up) < 1e-9);
+});
+test('staged fairing halves part sideways with a tipping spin and leave the payload alone', async () => {
+  const {Flight} = await import('../dist/core.js'),
+    {part} = await import('../dist/catalog.js'),
+    probe = part('probe', [0, 1.2, 0]),
+    tank = part('tank', [0, 0, 0], [0, 0, 0], probe.id),
+    payload = part('tankSmall', [0, 1.9, 0], [0, 0, 0], probe.id),
+    stage = {type: 'probe', position: new T.Vector3(0, 1.2, 0), rotation: new T.Quaternion()},
+    halves = [1, -1].map(side => {
+      const pose = surfaceHitPose(
+          'fairingHalfSmall',
+          stage,
+          new T.Vector3(side * 0.4, 1.4, 0),
+          new T.Vector3(0, 1, 0)
+        ),
+        e = new T.Euler().setFromQuaternion(pose.q);
+      return {
+        ...part('fairingHalfSmall', pose.pos.toArray(), [e.x, e.y, e.z], probe.id, 1),
+        id: 'half' + side
+      };
+    }),
+    f = new Flight([probe, tank, payload, ...halves], 'orbit');
+  try {
+    f.separateRoots(f.parts.filter(p => p.type === 'fairingHalfSmall'));
+    assert.equal(f.detached.length, 2);
+    const apart = () => f.detached.map(v => v.pos.clone().add(v.stats.com.clone().applyQuaternion(v.q)));
+    for (let i = 0; i < 240; i++) f.step(1 / 120);
+    const [a, b] = apart(),
+      own = f.pos.clone().add(f.stats.com.clone().applyQuaternion(f.q)),
+      axis = new T.Vector3(0, 1, 0).applyQuaternion(f.q),
+      lateral = v => v.clone().sub(own).addScaledVector(axis, -v.clone().sub(own).dot(axis));
+    // Two seconds on: each half has moved off to its own side, opposite the other.
+    assert.ok(lateral(a).length() > 0.8 && lateral(b).length() > 0.8);
+    assert.ok(lateral(a).normalize().dot(lateral(b).normalize()) < -0.9);
+    assert.ok(f.detached.every(v => v.omega.length() > 0.1));
+    assert.equal(f.failureEvents.length, 0);
+    assert.equal(f.parts.length, 3);
+  } finally {
+    f.dispose();
+  }
 });

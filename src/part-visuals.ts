@@ -128,8 +128,16 @@ export function updateScrewVisual(o: T.Object3D | undefined, f: Flight, p: Fligh
   const last = o.userData.rotorTime,
     dt = typeof last === 'number' ? Math.min(0.1, Math.max(0, f.universalTime - last)) : 0,
     speed = typeof o.userData.rotorSpeed === 'number' ? o.userData.rotorSpeed : 0,
-    thrust = f.crashed ? 0 : f.engineThrust.get(p.id) || 0,
-    next = screwSpinStep(speed, screwSpinTarget(thrust, engineMaxThrust(p), PARTS[p.type].size[0] / 2), dt);
+    delivered = f.crashed ? 0 : f.engineThrust.get(p.id) || 0,
+    full = engineMaxThrust(p),
+    // An airscrew's thrust falls with airspeed while its engine keeps turning: its rotor follows the
+    // throttle whenever it delivers anything; a water screw follows the thrust it gives.
+    thrust = PARTS[p.type].thrustLapseSpeed ? (delivered > 0 ? full * f.throttle : 0) : delivered,
+    next = screwSpinStep(
+      speed,
+      screwSpinTarget(thrust, full, PARTS[p.type].size[0] / 2, PARTS[p.type].screwTipSpeed),
+      dt
+    );
   o.userData.rotorTime = f.universalTime;
   o.userData.rotorSpeed = next;
   rotor.rotation.y = (rotor.rotation.y + next * dt) % (2 * Math.PI);
@@ -246,6 +254,10 @@ export function rebuildCraft() {
         width = 0.12 * gearStrutScale(p.type),
         top = to.sub(from).applyQuaternion(wheel.quaternion.clone().invert());
       holder.add(mount);
+      // The end fittings' shadows fall within the tube's and the wheel's. As casters they are six of the
+      // strut's nine draws in the shadow pass: a CPU cost on many-wheeled craft.
+      for (const name of ['StrutTop', 'StrutFork'])
+        mount.getObjectByName(name)?.traverse(m => (m.castShadow = false));
       wheel.userData.strut = {mount, top, width};
       poseStrut(mount, top, width, 0);
       if (forkEnd && steering instanceof T.Group) {

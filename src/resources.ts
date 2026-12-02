@@ -42,6 +42,12 @@ export interface StagePerformance {
   twr: number;
   fuel: number;
   dv: number;
+  /**
+   * More than one supply burns in this stage (boosters beside a core, solid or liquid). The figures then
+   * assume they all burn dry before the next stage, which overstates this stage and understates the next.
+   * Set only when true and not enumerable: a note for the read-out, not one of the stage's figures.
+   */
+  parallel?: boolean;
 }
 /** The current fuel map stores total onboard propellant mass; it includes oxidizer for rockets. */
 export function usesTankPropellant(p: Pick<ResourcePart, 'type'>): boolean {
@@ -63,6 +69,39 @@ export function engineIsp(p: Pick<ResourcePart, 'type'>, pressure = 0): number {
     ? isp
     : isp + (d.ispSeaLevel - isp) * Math.max(0, Math.min(1, pressure / 101325));
 }
+/** Thrust of a solid motor as a fraction of nominal, at `burnt` (0..1) of its loaded propellant. */
+export function solidThrustFraction(type: string, burnt: number): number {
+  const curve = PARTS[type].thrustCurve;
+  if (!curve?.length) return 1;
+  const x = Math.min(1, Math.max(0, burnt));
+  if (x <= curve[0][0]) return curve[0][1];
+  for (let i = 1; i < curve.length; i++) {
+    const [x0, y0] = curve[i - 1],
+      [x1, y1] = curve[i];
+    if (x <= x1) return x1 > x0 ? y0 + ((y1 - y0) * (x - x0)) / (x1 - x0) : y1;
+  }
+  return curve[curve.length - 1][1];
+}
+/** Fraction of static thrust an air-breathing engine keeps at `airspeed` (m/s); 1 without a lapse speed. */
+export function thrustLapse(type: string, airspeed: number): number {
+  const half = PARTS[type].thrustLapseSpeed;
+  return half && half > 0 && airspeed > 0 ? 1 / (1 + airspeed / half) : 1;
+}
+/** True for an engine that, once lit, takes no throttle, limit or stop command (a solid motor). */
+export const committedThrust = (p: Pick<ResourcePart, 'type'>): boolean => !!PARTS[p.type].solidMotor;
+type SolidVessel = {
+  parts: readonly Pick<ResourcePart, 'id' | 'type'>[];
+  active: EngineSet;
+  fuel: ReadonlyMap<string, number>;
+};
+/** True while a lit solid motor still has propellant: thrust the vessel cannot take back. */
+export const solidBurning = (f: SolidVessel): boolean =>
+  f.parts.some(p => PARTS[p.type].solidMotor && f.active.has(p.id) && (f.fuel.get(p.id) || 0) > 0);
+/** True while any solid motor aboard still has propellant, lit or not. */
+export const solidUnspent = (f: SolidVessel): boolean =>
+  f.parts.some(p => PARTS[p.type].solidMotor && (f.fuel.get(p.id) || 0) > 0);
+/** What an autopilot that needs to command thrust says while a solid burns. */
+export const SOLID_BURNING = '固体モーターの燃焼が終わるまで開始できません';
 export const createFuel = (parts: readonly ResourcePart[]): FuelMap =>
   new Map<string, number>(
     parts.flatMap(p => {
@@ -91,6 +130,9 @@ export function fuelNetworks<P extends ResourcePart = Part>(parts: readonly P[])
     for (
       let parent = root.parent ? byId.get(root.parent) : undefined;
       parent &&
+      // A solid motor is a supply of its own: nothing joins it from below, and nothing passes through it.
+      !PARTS[root.type].solidMotor &&
+      !PARTS[parent.type].solidMotor &&
       !(PARTS[root.type].decoupler && root.fuelCrossfeed !== true) &&
       !(PARTS[root.type].docking && root.fuelCrossfeed === false) &&
       !(PARTS[parent.type].docking && parent.fuelCrossfeed === false);
@@ -105,7 +147,7 @@ export function fuelNetworks<P extends ResourcePart = Part>(parts: readonly P[])
       groups.set(root.id, group);
     }
     group.parts.push(p);
-    if (PARTS[p.type].fuel && p.fuelEnabled !== false) {
+    if (PARTS[p.type].fuel && (p.fuelEnabled !== false || PARTS[p.type].solidMotor)) {
       group.tanks.push(p);
       depths.set(p.id, depth);
     }
@@ -165,6 +207,12 @@ export function stageDrain<P extends ResourcePart>(
   }
   return group.tanks;
 }
+/**
+ * One step of every lit engine: returns the thrust delivered per engine and draws the propellant.
+ * `airspeed` (m/s through the air) only matters to engines with a `thrustLapseSpeed`. Solid motors are
+ * burnt in a pass of their own at full throttle whatever `throttle` says, their thrust following their
+ * `thrustCurve`; vessels without them take exactly the path they always took.
+ */
 export function engineBurn<P extends ResourcePart>(
   networks: Pick<FuelNetworks<P>, 'groups'>,
   fuel: FuelMap,
@@ -173,21 +221,44 @@ export function engineBurn<P extends ResourcePart>(
   density: number,
   dt: number,
   pressure = (density / 1.225) * 101325,
-  intakeExposure?: (engine: P) => number
+  intakeExposure?: (engine: P) => number,
+  airspeed = 0
 ): Map<string, number> {
+  const thrust = new Map<string, number>(),
+    liquid: FuelGroup<P>[] = [],
+    solid: FuelGroup<P>[] = [];
+  for (const group of networks.groups)
+    (group.engines.some(p => PARTS[p.type].solidMotor) ? solid : liquid).push(group);
+  burnGroups(liquid, fuel, active, throttle, density, dt, pressure, intakeExposure, airspeed, thrust);
+  if (solid.length)
+    burnGroups(solid, fuel, active, 1, density, dt, pressure, intakeExposure, airspeed, thrust);
+  return thrust;
+}
+function burnGroups<P extends ResourcePart>(
+  networkGroups: readonly FuelGroup<P>[],
+  fuel: FuelMap,
+  active: EngineSet,
+  throttle: number,
+  density: number,
+  dt: number,
+  pressure: number,
+  intakeExposure: ((engine: P) => number) | undefined,
+  airspeed: number,
+  thrust: Map<string, number>
+): void {
   const groups = [];
   let length = 0;
-  for (const {engines, tanks, tiers} of networks.groups) {
+  for (const {engines, tanks, tiers} of networkGroups) {
     const lit = engines.filter(p => active.has(p.id));
     if (!lit.length) continue;
-    const exposure = lit.map(p =>
-      PARTS[p.type].oxidizerSource === 'atmosphere' ? (intakeExposure?.(p) ?? 1) : 1
-    );
+    const exposure = lit.map(p => {
+      const intake = PARTS[p.type].oxidizerSource === 'atmosphere' ? (intakeExposure?.(p) ?? 1) : 1;
+      return PARTS[p.type].thrustLapseSpeed ? intake * thrustLapse(p.type, airspeed) : intake;
+    });
     groups.push({lit, tanks, tiers, exposure, start: length});
     length += 2 + lit.length * 5 + tanks.length;
   }
-  const thrust = new Map<string, number>();
-  if (!length) return thrust;
+  if (!length) return;
   const wasm = sharedPhysics();
   if (!wasm) throw Error('Rust燃焼計算を初期化できませんでした');
   const ptr = wasm.fuel_prepare(length);
@@ -199,7 +270,10 @@ export function engineBurn<P extends ResourcePart>(
     for (const [index, p] of lit.entries()) {
       const d = PARTS[p.type],
         air = d.oxidizerSource === 'atmosphere';
-      buf[i++] = engineMaxThrust(p);
+      buf[i++] = d.solidMotor
+        ? engineMaxThrust(p) *
+          solidThrustFraction(p.type, 1 - (fuel.get(p.id) || 0) / ((d.fuel || 1) * (p.fuelLoad ?? 1) || 1))
+        : engineMaxThrust(p);
       const isp = vacuumIsp(p);
       buf[i++] = isp;
       buf[i++] = d.ispSeaLevel ?? isp;
@@ -229,14 +303,15 @@ export function engineBurn<P extends ResourcePart>(
       drainTiers(tiers, fuel, before - after);
     }
   }
-  return thrust;
 }
 // Sequential reference burn: vacuum Isp, no gravity/drag losses, burn connected tanks dry before next stage
 // (a crossfeeding supply: only as far as the tanks the next separation discards, see stageDrain).
 export function stagePerformance(
   parts: readonly ResourcePart[],
   fuel: ReadonlyMap<string, number> = createFuel(parts),
-  thermal: ReadonlyMap<string, {ablator?: number}> | null = null
+  thermal: ReadonlyMap<string, {ablator?: number}> | null = null,
+  /** rocketOnly leaves air-breathing engines unlit: a Δv is a rocket's figure (a jet's would count air as free propellant). */
+  {rocketOnly = false}: {rocketOnly?: boolean} = {}
 ): StagePerformance[] {
   let remaining = structuredClone(parts),
     propellant = new Map<string, number>(fuel),
@@ -256,7 +331,13 @@ export function stagePerformance(
         }
     }
     remaining = remaining.filter(p => !removed.has(p.id));
-    for (const p of remaining) if (p.stage === stage && usesTankPropellant(p)) active.add(p.id);
+    for (const p of remaining)
+      if (
+        p.stage === stage &&
+        usesTankPropellant(p) &&
+        !(rocketOnly && PARTS[p.type].oxidizerSource !== 'onboard')
+      )
+        active.add(p.id);
     const networks = fuelNetworks(remaining),
       burning = networks.groups.filter(
         g =>
@@ -288,6 +369,7 @@ export function stagePerformance(
       fuel,
       dv: isp * 9.81 * Math.log(before / Math.max(1, before - fuel))
     });
+    if (burning.length > 1) Object.defineProperty(plan[plan.length - 1], 'parallel', {value: true});
     for (const tanks of drained) for (const p of tanks) propellant.set(p.id, 0);
   }
   return plan;

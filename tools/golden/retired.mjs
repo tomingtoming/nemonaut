@@ -7,7 +7,14 @@ export const retired=[
   // From about t = 1 s the capsule rests on the ground with SAS on. The recorded charge (990.82393)
   // includes SAS power spent against the jitter of stale ground contacts, which the engine no longer
   // produces (990.82551 now; the tolerance is 0.001). tests/golden/js-v3.json pins the corrected run.
-  reason:'SAS power spent against stale-contact jitter while resting on the ground'}
+  reason:'SAS power spent against stale-contact jitter while resting on the ground'},
+ // The winged craft of this case flies at 500 m/s through the stall. Its wing drag follows the
+ // corrected polar, so SAS meets other moments and draws other power: the charge differs by up to
+ // 0.0096 at the three checkpoints after the start (tolerance 0.001). Position, velocity, attitude and
+ // the overload failures still match the recording. tests/golden/js-v3.json pins the corrected run
+ // as wing-overload-corrected-polar.
+ ...[1,2,3].map(sample=>({version:1,case:'wing-overload',path:`result.samples[${sample}].vessels[0].resources[0].charge`,
+  reason:'wing drag polar corrected (aspect-ratio-dependent induced drag), owner ruling 2026-12-02'}))
 ];
 /**
  * The retired paths of each case of one baseline, as a Map from case name to paths. Throws when an

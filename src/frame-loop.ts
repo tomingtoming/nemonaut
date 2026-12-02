@@ -83,6 +83,7 @@ export function startFrameLoop(
     shroudSpecs: EngineShroudSpec[] = [];
   let shadowParts: readonly FlightPart[] | null = null,
     shadowRadiusOfParts = 0;
+  let shownHeat: 'ok' | 'warning' | 'over' = 'ok';
   let shownMode: 'centre' | 'flight' | 'workshop' | null = null;
   function animate(now: number) {
     requestAnimationFrame(animate);
@@ -111,6 +112,14 @@ export function startFrameLoop(
             metrics.failure(e.cause);
           }
         }
+    // The heat loop warns once when it crosses the warning level and once when it passes the limit.
+    const heatState = state.flight?.heat?.state ?? 'ok';
+    if (heatState !== shownHeat) {
+      if (heatState === 'warning' && shownHeat === 'ok')
+        notify('機内温度が上昇中 · ラジエーターを増やすか、電力消費と噴射を減らしてください');
+      if (heatState === 'over') notify('機内温度が限界を超えました · 指令部品とバッテリーが故障します');
+      shownHeat = heatState;
+    }
     if (state.atCenter) {
       state.last = now;
       state.centerView?.render();

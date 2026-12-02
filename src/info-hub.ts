@@ -93,8 +93,20 @@ export function designStatistics() {
     state.flight?.fuel,
     state.flight?.thermal
   );
-  $('#twr', 'b').textContent = (plan[0]?.twr || 0).toFixed(2);
-  $('#dv', 'b').textContent = Math.round(plan.reduce((s, p) => s + p.dv, 0)).toLocaleString();
+  // The workshop shows what lifts the craft off the launch site: sea-level thrust (vacuum thrust reads
+  // up to a third too high for sea-level engines). In flight the figure stays the vacuum one.
+  const liftoff = (state.flight ? plan[0]?.twr : plan[0]?.seaTwr) || 0;
+  $('#twr', 'b').textContent = liftoff.toFixed(2);
+  // Δv belongs to the rocket stages; a craft with air-breathing engines only has none to show.
+  const rockets = stagePerformance(
+    state.flight ? state.flight.parts : state.parts,
+    state.flight?.fuel,
+    state.flight?.thermal,
+    {rocketOnly: true}
+  );
+  $('#dv', 'b').textContent = rockets.length
+    ? Math.round(rockets.reduce((s, p) => s + p.dv, 0)).toLocaleString()
+    : '—';
   const power = state.flight
       ? powerTotals(state.flight.parts, state.flight.charge)
       : {capacity: viewParts.reduce((n, p) => n + (PARTS[p.type].battery || 0), 0), stored: null},
@@ -152,8 +164,8 @@ export function designStatistics() {
     ]);
   if ((state.flight?.environment ?? $('#environment', 'select').value) === 'land' && engines.length)
     warnings.push([
-      (plan[0]?.twr || 0) > 1,
-      (plan[0]?.twr || 0) > 1 ? '垂直離陸に必要な推力あり' : '垂直離陸には推力が不足'
+      (plan[0]?.seaTwr || 0) > 1,
+      (plan[0]?.seaTwr || 0) > 1 ? '垂直離陸に必要な推力あり' : '垂直離陸には推力が不足'
     ]);
   // Flight refreshes the checks on a timer and rebuilds them only when they change; the workshop
   // renders on edits and always rebuilds (its list of unfed engines has buttons).
@@ -201,7 +213,19 @@ export function designStatistics() {
           (g.tiers ? ' · 外側のタンクから消費' : '')
         );
       }),
-    ...plan.map(p => '段 ' + p.stage + ' · Δv ' + Math.round(p.dv) + ' m/s · TWR ' + p.twr.toFixed(2))
+    ...plan.map(
+      p =>
+        '段 ' +
+        p.stage +
+        ' · ' +
+        (rockets.some(r => r.stage === p.stage)
+          ? 'Δv ' + Math.round(rockets.find(r => r.stage === p.stage)?.dv ?? 0) + ' m/s · '
+          : '') +
+        (Math.abs(p.seaTwr - p.twr) > 0.01
+          ? 'TWR 地' + p.seaTwr.toFixed(2) + ' / 空' + p.twr.toFixed(2)
+          : 'TWR ' + p.twr.toFixed(2)) +
+        (p.parallel ? ' · 並列燃焼のためΔvは概算' : '')
+    )
   ];
   // The lines are kept and their text updated in place; they are recreated only when their number changes.
   const fuelInfo = $('#fuelInfo', 'div');

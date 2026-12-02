@@ -287,6 +287,164 @@ def fin():
     return p
 
 
+@part('cockpitFighter')
+def cockpit_fighter():
+    """Fighter nose: pointed radome, a bubble canopy over the spine, intake-side strakes."""
+    p = Part('cockpitFighter', (1.25, 2.5, 1.25))
+    rs = skin_radius(1.25)
+    neck = stack_flanges(p, 1.25, 2.5, top=False)
+    y0 = -1.25 + neck
+    stations = [(y0, rs, rs, -rs, 0), (-.8, rs, .597, -rs, 0), (-.35, .56, .6, -.56, -.04), (.05, .5, .585, -.5, -.1),
+                (.4, .4, .42, -.44, -.16), (.75, .27, .16, -.36, -.2), (1.05, .13, -.06, -.28, -.22), (1.2, .04, -.17, -.25, -.22)]
+    sheet = fuselage_sheet(stations)
+    ys = [y0, -1.05, -.99, -.8, -.6, -.4, -.2, 0, .2, .4, .55, .7, .85, 1, 1.1, 1.2]
+    around = 32
+
+    def mats(j, i):
+        y = (ys[j] + ys[min(j + 1, len(ys) - 1)]) / 2
+        if j == 1:
+            return orange
+        if y > .85:
+            return dark
+        if -.62 < y < .56 and 4 <= i <= 11:
+            return blue  # the canopy: the upper arc of the spine
+        return white
+    rings = [[sheet(TAU * i / around, y) for i in range(around)] for y in ys]
+    rings.append([(.01 * math.cos(TAU * i / around), 1.215, -.22 + .01 * math.sin(TAU * i / around)) for i in range(around)])
+    p.loft(rings, white, (False, True), mats=mats, flip=True)
+    p.tube((0, 1.2, -.22), (0, 1.25, -.22), .007, silver, 6)
+    # Canopy frame: sill rails, front and rear bows, the centre bow.
+    for y in (-.62, -.02, .56):
+        pts = [Vector(sheet(TAU * i / around, y)) for i in range(4, 13)]
+        p.pipe([q + (q - Vector((0, y, 0))).normalized() * .004 for q in pts], .016, dark, 6, cap=(True, True))
+    for i in (4, 12):
+        p.pipe([Vector(sheet(TAU * i / around, y)) * 1.005 for y in (-.62, -.3, 0, .3, .56)], .016, dark, 6)
+    for side in (-1, 1):
+        p.pad(sheet, math.pi / 2 + side * math.radians(95), -.75, .3, .34, dark, lift=.008, corner=.04)
+    return p
+
+
+@part('intake')
+def intake():
+    """Side or belly air intake: a raked lip, a splitter plate standing off the skin, a duct fairing that
+    runs aft into the body. Mounts by its -Z face with the mouth forward (+Y). Cosmetic."""
+    p = Part('intake', (.8, 1.6, .45))
+    # Sections from the mouth aft: (y, half width, depth); the duct shrinks into the skin.
+    rings = []
+    for y, w, d in ((.72, .36, .36), (.5, .4, .4), (.1, .37, .4), (-.35, .27, .28), (-.7, .14, .1), (-.8, .05, .02)):
+        outline = rounded_rect(2 * w, d, min(.12, d * .45), 3)
+        rings.append([(x, y, -.225 + .05 + d / 2 + z) for x, z in outline])
+    p.loft(rings, white, (False, True))
+    lip = rounded_rect(.72, .36, .12, 3)
+    inner = rounded_rect(.64, .28, .09, 3)
+    p.loft([[(x, .8, -.225 + .05 + .18 + z) for x, z in lip], [(x, .72, -.225 + .05 + .18 + z) for x, z in lip]], silver, (False, False))
+    p.loft([[(x, .72, -.225 + .05 + .18 + z) for x, z in inner], [(x, .8, -.225 + .05 + .18 + z) for x, z in inner]], silver, (False, False))
+    p.add([(x, .8, -.225 + .05 + .18 + z) for x, z in lip] + [(x, .8, -.225 + .05 + .18 + z) for x, z in inner],
+          [(i, (i + 1) % 16, 16 + (i + 1) % 16, 16 + i) for i in range(16)], silver, flip=True)
+    p.add([(x, .3, -.225 + .05 + .18 + z) for x, z in inner], [tuple(range(16))], black, flip=True)
+    p.loft([[(x, .72, -.225 + .05 + .18 + z) for x, z in inner], [(x, .3, -.225 + .05 + .18 + z) for x, z in inner]], black, (False, False), flip=True)
+    # Splitter plate between the mouth and the skin, and the boundary-layer diverter under it.
+    p.box((0, .49, -.225 + .035), (.74, .6, .014), silver, .004)
+    p.prism([(-.1, 0), (.1, 0), (0, .3)], .05, dark, at=move(0, .3, -.2) @ turn('X', 0))
+    return p
+
+
+@part('jetAfterburner')
+def jet_afterburner():
+    """Afterburning turbojet, 2.4 m: stack flange forward, a long burner can, a convergent-divergent nozzle
+    of long petals."""
+    p = Part('jetAfterburner', (1.25, 2.4, 1.25))
+    n, rs = 48, skin_radius(1.25)
+    neck = stack_flanges(p, 1.25, 2.4, bottom=False)
+    y1 = 1.2 - neck
+    p.lathe([(-.35, .56), (-.2, rs, .03), (.9, rs)], white, n, (False, False))
+    p.lathe([(.9, rs), (.905, rs + .004), (.99, rs + .004), (.995, rs), (y1, rs)], orange, n, (False, False))
+    for y in (.0, .45):
+        p.lathe([(y - .03, rs), (y - .02, rs + .018), (y + .02, rs + .018), (y + .03, rs)], silver, n, (False, False))
+    # Burner can and nozzle: two rows of petals, the inner row seen through the outer one's gaps.
+    p.lathe([(-1.2, .44), (-1.2, .47), (-.75, .575), (-.35, .575)], dark, 20, (False, False), flat=True)
+    p.lathe([(-.35, .56), (-.75, .52), (-1.2, .44)], dark, 20, (False, False), flat=True)
+    p.lathe([(-.6, 0), (-.6, .52)], black, 20, (False, False))
+    for i in range(3):
+        p.torus(.14 + .14 * i, .012, -.58, silver, 20, 4)
+    for a in angles(8):
+        p.box((0, -.58, 0), (.012, .03, .44), silver, 0, at=polar(a, .3, 0))
+    p.lathe([(-.75, 0), (-.74, .03, .01), (-.6, .12)], silver, 12, (False, False))
+    for a in angles(20, math.pi / 20):
+        p.box((0, -.55, 0), (.05, .34, .014), silver, .004, at=polar(a, .583, 0))
+    barrel = Rev([(-.2, rs), (.9, rs)])
+    for a in (math.pi / 2, -math.pi / 2):
+        p.pad(barrel, a, .25, .24, .3, dark, lift=.008, corner=.03)
+    return p
+
+
+@part('airscrewSmall')
+def airscrew_small():
+    """Piston engine in a slim nacelle with a two-blade airscrew. Aft, the nacelle widens into the 1.25 m
+    stack flange (a nose or tail engine); its belly (-Z) carries a saddle for standing on a wing, thrust
+    along the chord. The spinner and blades are the one black mesh the game spins (as the marine screw)."""
+    p = Part('airscrewSmall', (2, 1.4, 1.25))
+    n, rs = 48, skin_radius(1.25)
+    stack_flanges(p, 1.25, 1.4, top=False)
+    y0 = -.7 + .0525
+    # Flat-sided cowling: from a rounded square just inside the firewall ring to a smaller mouth, the way a
+    # light aircraft's cowl tapers; two cooling inlets flank the spinner, exhaust stacks underneath.
+    def cowl(y, w, h, c):
+        return [(x, y, z) for x, z in rounded_rect(w, h, c, 4)]
+    p.loft([cowl(y0, 1.16, 1.16, .34), cowl(-.2, 1.1, 1.06, .32), cowl(.2, .96, .86, .28), cowl(.45, .8, .66, .24), cowl(.5, .7, .56, .2)],
+           white, (False, True))
+    for sx in (-1, 1):
+        p.box((sx * .2, .5, .06), (.2, .012, .13), black, .004)
+        p.box((sx * .25, -.2, -.535), (.1, .5, .03), dark, .006)
+        p.tube((sx * .25, -.45, -.54), (sx * .25, -.62, -.585), .03, silver, 6)
+    p.box((0, .5, -.16), (.3, .012, .08), black, .004)
+    rotor = black
+    p.lathe([(.5, .15), (.56, .15, .03), (.67, .06, .03), (.7, 0)], rotor, 16, (False, False))
+    section = aerofoil(5, .1)
+    for a in (0, math.pi):
+        rings = []
+        for r, chord, pitch, t in ((.1, .1, 60, .04), (.35, .17, 40, .028), (.7, .15, 24, .018), (.96, .08, 16, .01), (1., .03, 15, .006)):
+            q = math.radians(pitch)
+            ring = []
+            for c, z in section:
+                u = (c - .35) * chord
+                s_, y_ = u * math.cos(q) - z * t * math.sin(q), .58 + u * math.sin(q) + z * t * math.cos(q)
+                ring.append((r * math.cos(a) - s_ * math.sin(a), y_, r * math.sin(a) + s_ * math.cos(a)))
+            rings.append(ring)
+        p.loft(rings, rotor)
+    return p
+
+
+@part('airscrewPod')
+def airscrew_pod():
+    """Wing-mounted engine pod: a closed, tapered nacelle hung from the wing by its upper aft part (+Z),
+    spinner and two-blade airscrew forward. The same engine as airscrewSmall."""
+    p = Part('airscrewPod', (2, 2.2, .7))
+
+    def ring(y, w, h):
+        return [(x, y, z) for x, z in rounded_rect(w, h, min(w, h) * .42, 4)]
+    p.loft([ring(.8, .52, .5), ring(.6, .66, .68), ring(.1, .7, .7), ring(-.4, .6, .62), ring(-.85, .34, .36), ring(-1.1, .08, .08)],
+           white, (True, True))
+    for sx in (-1, 1):
+        p.box((sx * .17, .8, .04), (.14, .012, .11), black, .004)
+        p.tube((sx * .3, .3, -.2), (sx * .345, .15, -.3), .025, silver, 6)
+    rotor = black
+    p.lathe([(.8, .14), (.86, .14, .03), (.97, .05, .03), (1.1, 0)], rotor, 16, (False, False))
+    section = aerofoil(5, .1)
+    for a in (0, math.pi):
+        rings = []
+        for r, chord, pitch, t in ((.1, .1, 60, .04), (.35, .17, 40, .028), (.7, .15, 24, .018), (.96, .08, 16, .01), (1., .03, 15, .006)):
+            q = math.radians(pitch)
+            ring_ = []
+            for c, z in section:
+                u = (c - .35) * chord
+                s_, y_ = u * math.cos(q) - z * t * math.sin(q), .88 + u * math.sin(q) + z * t * math.cos(q)
+                ring_.append((r * math.cos(a) - s_ * math.sin(a), y_, r * math.sin(a) + s_ * math.cos(a)))
+            rings.append(ring_)
+        p.loft(rings, rotor)
+    return p
+
+
 @part('wheel')
 def wheel():
     p = Part('wheel', (.34, .7, .7))
@@ -325,6 +483,12 @@ def truss():
     for i, (a, b) in enumerate([((-e, -e), (e, -e)), ((e, -e), (e, e)), ((e, e), (-e, e)), ((-e, e), (-e, -e))]):
         lo, hi = (-e, e) if i % 2 == 0 else (e, -e)
         p.tube((a[0], lo, a[1]), (b[0], hi, b[1]), .02, silver, 6, cap=(False, False))
+        # Mounting pad at the middle of each side face, on the diagonal: equipment stands on it.
+        mid = ((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2)
+        p.box(mid, (.3 if a[1] == b[1] else .03, .3, .03 if a[1] == b[1] else .3), dark, .008)
+    for y in (-e, e):
+        # Closed node plate at each end.
+        p.box((0, y, 0), (.84, .03, .84), dark, .01)
     return p
 
 
@@ -465,6 +629,7 @@ for ident_, span_, chord_, thick_ in [('stabilizer', 1.8, .65, .09), ('elevator'
 
 print('COMPLETE: %d GLB parts' % len(parts))
 if not ONLY:
+    scaled_copy('airscrewLarge', 'airscrewSmall', 3)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'orbital-parts.blend'))
 studio_render(os.path.join(ROOT, 'assets-source', 'parts-preview.png'),
               [(objects, ((i % 5 - 2) * 3.1, (i // 5 - 1.5) * 3.4, 1.65), ident.upper()) for i, (ident, objects) in enumerate(parts.items())])

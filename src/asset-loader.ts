@@ -1,11 +1,14 @@
 // Part and scenery models: the loaded GLB scenes by part type, their bounds,
 // and the start-up loading with the catalogue thumbnails. No import-time side effects: boot() in app.ts calls
 // loadAssets() at the place where the models were loaded before.
+import {openThumbnailCache} from './thumbnail-cache.js';
+import {BUILD_ID} from './build-id.js';
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PARTS} from './catalog.js';
 import {mainRenderQuality} from './scene.js';
 import {hangarEnvironment} from './hangar-environment.js';
+import {thumbnailEye, thumbnailScale} from './thumbnail-view.js';
 import {tunePartModel} from './part-materials.js';
 /** Part type (or scenery name) → its loaded model; clone it, never add it to a scene directly. */
 export const assets = new Map<string, T.Object3D>();
@@ -96,19 +99,46 @@ export async function loadAssets(onProgress: (done: number, total: number) => vo
   assets.set('launchpad', pad.scene);
   count();
 }
-/** Yields to input and painting between slices of background work. */
-const idle = () =>
+let lastInput = 0,
+  paused: () => boolean = () => false;
+/**
+ * Resolves when the browser reports idle time and the player has left the pointer, wheel and keys alone
+ * for a moment: background work never competes with a drag or a camera move.
+ */
+const quiet = () =>
   new Promise<void>(resolve => {
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), {timeout: 300});
-    else setTimeout(resolve, 30);
+    const attempt = () => {
+      if (paused()) setTimeout(attempt, 1000);
+      else if (performance.now() - lastInput < 400) setTimeout(attempt, 200);
+      else if (typeof requestIdleCallback === 'function')
+        requestIdleCallback(() => resolve(), {timeout: 300});
+      else setTimeout(resolve, 30);
+    };
+    attempt();
   });
 /**
- * Renders the catalogue thumbnails a few at a time while the page is idle (they are only seen in the
- * workshop, and rendering all 66 in one go blocked start-up for over a second). `onThumbnail` is called
- * for each one so that a catalogue already on screen can swap its placeholder.
+ * Fills the catalogue thumbnails after start-up: from the cache of this build where there is one, the
+ * rest rendered one per idle slice while the player's hands are off the controls, their PNG encoded off
+ * the main thread and stored for the next visit. `onThumbnail` is called for each one so that a catalogue
+ * already on screen can swap its placeholder.
  */
-export async function renderThumbnails(onThumbnail: (type: string, url: string) => void = () => {}) {
-  await idle();
+export async function renderThumbnails(
+  onThumbnail: (type: string, url: string) => void = () => {},
+  /** True while the work should wait (in flight: the catalogue is not on screen and frames matter). */
+  wait: () => boolean = () => false
+) {
+  paused = wait;
+  for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown'])
+    addEventListener(type, () => (lastInput = performance.now()), {passive: true, capture: true});
+  const cache = await openThumbnailCache(BUILD_ID + (mainRenderQuality().tier === 'high' ? ':h' : ':m'));
+  for (const [type, image] of cache.entries) {
+    if (!PARTS[type]) continue;
+    const url = URL.createObjectURL(image);
+    thumbnails.set(type, url);
+    onThumbnail(type, url);
+  }
+  if (Object.keys(PARTS).every(type => thumbnails.has(type))) return;
+  await quiet();
   // Rendered at twice the card's size, so the images stay crisp on dense screens.
   const thumbRenderer = new T.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
   thumbRenderer.setSize(360, 240);
@@ -139,8 +169,7 @@ export async function renderThumbnails(onThumbnail: (type: string, url: string) 
     corner = new T.Vector3();
   // Three-quarter view; engines are seen from slightly below, so the bell's size and length show.
   const aim = (type: string) => {
-    // Heat shields show their ablator face, engines their bell.
-    toEye.set(1.25, /^heatShield/.test(type) ? -0.8 : PARTS[type].thrust ? -0.32 : 0.75, 1.7).normalize();
+    toEye.set(...thumbnailEye(type, !!PARTS[type].thrust)).normalize();
     right.crossVectors(new T.Vector3(0, 1, 0), toEye).normalize();
     up.crossVectors(toEye, right);
   };
@@ -174,11 +203,12 @@ export async function renderThumbnails(onThumbnail: (type: string, url: string) 
   if (!card) throw Error('部品画像を描けません');
   card.font = '600 18px sans-serif';
   card.textBaseline = 'middle';
-  let rendered = 0;
   for (const type of Object.keys(PARTS)) {
     const model = assets.get(type);
-    if (!model) continue;
+    if (!model || thumbnails.has(type)) continue;
     const clone = model.clone(true);
+    // Display only: long or thin parts are drawn shortened and thickened (thumbnail-view.ts).
+    clone.scale.set(...thumbnailScale(PARTS[type].size));
     ts.add(clone);
     const b = new T.Box3().setFromObject(clone),
       center = b.getCenter(new T.Vector3());
@@ -212,11 +242,19 @@ export async function renderThumbnails(onThumbnail: (type: string, url: string) 
     card.fillText(shown === 1 ? '1 m' : shown.toFixed(1) + ' m', 344, 205);
     card.textAlign = 'left';
     card.font = '600 18px sans-serif';
-    const url = sheet.toDataURL();
-    thumbnails.set(type, url);
-    onThumbnail(type, url);
     ts.remove(clone);
-    if (++rendered % 3 === 0) await idle();
+    // The PNG is encoded off the main thread; the sheet is not touched again until it is done.
+    const image = await new Promise<Blob | null>(resolve => sheet.toBlob(resolve));
+    if (image) {
+      const url = URL.createObjectURL(image);
+      thumbnails.set(type, url);
+      onThumbnail(type, url);
+      cache.put(type, image);
+    }
+    // A part seen for the first time costs tens of milliseconds (its programs are compiled for this
+    // renderer): spaced out, so an idle scene drops a frame now and then instead of stuttering.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    await quiet();
   }
   backdrop.dispose();
   environment.dispose();

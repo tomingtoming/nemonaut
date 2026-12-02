@@ -8,9 +8,13 @@ import {previewTakeoff} from '../dist/takeoff-preview.js';
 import {runwayApproach, RUNWAY} from '../dist/runway-navigation.js';
 import {extendWheelTrack} from '../dist/runway-wheel-track.js';
 
-for (const fraction of [1, 0.5])
-  test(`cargo forecast preserves live state and distinguishes runway capacity (${fraction} fuel)`, () => {
-    const f = new Flight(preset('transport-cargo'), 'runway', 161700);
+// The full transport needs more runway than there is; the half-fuelled cargo version lifts off within it.
+for (const [kind, fraction, fits] of [
+  ['transport', 1, false],
+  ['transport-cargo', 0.5, true]
+])
+  test(`${kind} forecast preserves live state and distinguishes runway capacity (${fraction} fuel)`, () => {
+    const f = new Flight(preset(kind), 'runway', 161700);
     f.stageNext();
     for (const [id, v] of f.fuel) f.fuel.set(id, v * fraction);
     f.stats = statistics(f.parts, f.fuel, f.ballast, f.thermal);
@@ -40,7 +44,7 @@ for (const fraction of [1, 0.5])
       assert.equal(p.pitchBias, bias);
       assert.equal(p.phase, phase);
       assert.equal(prediction.status, 'airborne');
-      assert.equal(prediction.lastGround.along < RUNWAY.length - 75, fraction === 0.5);
+      assert.equal(prediction.lastGround.along < RUNWAY.length - 75, fits);
       let actual = null,
         actualTrack = null;
       for (let i = 0; i < 20 * 120; i++) {

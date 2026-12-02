@@ -120,7 +120,11 @@ export function renderStageStack(
   host.replaceChildren();
   const gauges = new Map<number, StageGauge>();
   stageGauges.set(host, gauges);
-  const performance = new Map((flight ? [] : stagePerformance(parts)).map(p => [p.stage, p]));
+  const performance = new Map((flight ? [] : stagePerformance(parts)).map(p => [p.stage, p])),
+    // Δv is shown for rocket stages only (air-breathing engines count no oxidizer).
+    rockets = new Map(
+      (flight ? [] : stagePerformance(parts, undefined, null, {rocketOnly: true})).map(p => [p.stage, p.dv])
+    );
   for (const slot of stagePlan(parts).reverse()) {
     const row = document.createElement('section');
     row.className = 'stageStackRow';
@@ -200,8 +204,9 @@ export function renderStageStack(
       readout.setAttribute('aria-label', '段 ' + slot.stage + ' の参考性能');
       readout.title =
         '設定した搭載燃料で順番に燃焼・分離した参考値。重力・空気抵抗の損失は含みません。Δvは真空、TWRは母星地表重力9.81 m/s²基準。地＝海面推力、空＝真空推力。';
+      const dv = rockets.get(slot.stage);
       for (const text of [
-        'Δv ' + Math.round(perf.dv) + ' m/s',
+        ...(dv === undefined ? [] : ['Δv ' + Math.round(dv) + ' m/s']),
         Math.abs(perf.seaTwr - perf.twr) > 0.01
           ? 'TWR 地' + perf.seaTwr.toFixed(2) + ' / 空' + perf.twr.toFixed(2)
           : 'TWR ' + perf.twr.toFixed(2)

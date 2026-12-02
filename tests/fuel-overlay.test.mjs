@@ -16,7 +16,8 @@ test('Fuel overlay follows the selected feed network without changing source mes
         return [p.id, mesh];
       })
     );
-  const target = parts[8],
+  // The first engine of the cluster under the thrust plate.
+  const target = parts[9],
     network = fuelNetworks(parts).network.get(target.id),
     view = createFuelOverlay(scene);
   view.show(parts, target.id, objects);

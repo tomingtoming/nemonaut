@@ -53,7 +53,9 @@ for (const kind of ['plane', 'plane-large'])
     assert.ok(candidate.touch.impact > -3);
     assert.ok(Math.abs(candidate.final.heading - 90) < 5);
   });
-test('slow roll response makes acceleration guidance miss cargo final: preserve the counterexample', () => {
+// This profile aborted for wheel clearance while the wing roots stood 1.4 m further out; with the roots on
+// the fuselage the transport rolls quickly enough for acceleration guidance at this gain.
+test('acceleration guidance at roll gain 4 now captures the cargo final it used to miss', () => {
   const r = runLandingProfile({
     kind: 'transport-cargo',
     offset: 200,
@@ -62,11 +64,10 @@ test('slow roll response makes acceleration guidance miss cargo final: preserve 
     rollGain: 4,
     useTrimPlan: false
   });
-  assert.equal(r.result, 'go-around');
-  assert.deepEqual(r.abort.reasons, ['wheel-clearance']);
-  assert.equal(r.touch, null);
+  assert.equal(r.result, 'stopped');
   assert.equal(r.crashed, false);
-  assert.ok(r.final.vs > 0);
+  assert.ok(r.touch.impact > -3);
+  assert.ok(Math.abs(r.final.heading - 90) < 5);
 });
 test('sustained sink before the final corridor triggers recovery without contact', () => {
   const r = runLandingProfile({kind: 'transport-cargo', fuelLoad: 0.25, speedFloor: 0, useTrimPlan: false});

@@ -51,7 +51,7 @@ test('large twin jet departs normally with both engines and restores airborne st
       f = restored;
       assert.ok(f.pos.distanceTo(old.pos) < 1e-5);
       old.dispose();
-      assert.equal(f.parts.length, 17);
+      assert.equal(f.parts.length, 19);
       assert.equal(f.rocketAxes, false);
     } finally {
       f.dispose();

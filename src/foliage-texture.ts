@@ -2,6 +2,7 @@
 // scenery too). Trees are drawn as leaf clusters over a darker interior with a visible trunk, lit from
 // the upper left, with alpha for the gaps; the vegetation cards carry them (scenery-vegetation.ts).
 import * as T from 'three';
+import {followContentTier, textureAnisotropy} from './render-quality.js';
 
 type Rgb = readonly [number, number, number];
 const TILE = 256;
@@ -80,8 +81,10 @@ function texture(data: Uint8Array, width: number, height: number) {
   map.magFilter = T.LinearFilter;
   map.minFilter = T.LinearMipmapLinearFilter;
   map.generateMipmaps = true;
-  map.anisotropy = 4;
-  map.needsUpdate = true;
+  followContentTier(() => {
+    map.anisotropy = textureAnisotropy();
+    map.needsUpdate = true;
+  });
   return map;
 }
 

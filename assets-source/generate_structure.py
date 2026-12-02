@@ -16,6 +16,8 @@ def boom(ident, length):
     p = Part(ident, (.12, length, .12))
     for sign in (1, -1):
         p.box((0, sign * (length / 2 - .012), 0), (.12, .024, .12), silver, .006)
+        # Ball joint behind the pad: the strut looks attached at any angle to a skin.
+        p.sphere((0, sign * (length / 2 - .06), 0), (.06, .06, .06), silver, 12, 6)
         p.lathe([(0, .04), (.03, .04, .006), (.09, .032)], dark, 12, (False, False),
                 at=move(0, sign * (length / 2 - .024), 0) @ turn('X', 0 if sign < 0 else math.pi))
     p.lathe([(-length / 2 + .1, .03), (length / 2 - .1, .03)], white, 12, (False, False))
@@ -40,6 +42,11 @@ def girder(ident, length, bays):
         for i, (a, b) in enumerate([((-e, -e), (e, -e)), ((e, -e), (e, e)), ((e, e), (-e, e)), ((-e, e), (-e, -e))]):
             lo, hi = (y0, y1) if (i + k) % 2 == 0 else (y1, y0)
             p.tube((a[0], lo, a[1]), (b[0], hi, b[1]), .02, silver, 6, cap=(False, False))
+            mid = ((a[0] + b[0]) / 2, (y0 + y1) / 2, (a[1] + b[1]) / 2)
+            p.box(mid, (.3 if a[1] == b[1] else .03, .3, .03 if a[1] == b[1] else .3), dark, .008)
+    for y in (ys[0], ys[-1]):
+        # Closed node plate at each end: equipment and round skins have a face to meet.
+        p.box((0, y, 0), (.84, .03, .84), dark, .01)
     return p
 
 

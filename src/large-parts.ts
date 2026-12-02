@@ -103,6 +103,8 @@ export interface ScalablePart {
   size: number[];
   surfaceMount?: readonly [number, number, number, number, number, number];
   surfaceEmbed?: number;
+  bodyMount?: readonly [number, number, number, number, number, number];
+  skinProfile?: readonly (readonly [number, number])[];
   attachmentNodes?: readonly (readonly [number, number, number, number, number, number])[];
   stackDiameters?: readonly [number | null, number | null];
   stackRectangles?: readonly [readonly [number, number] | null, readonly [number, number] | null];
@@ -120,6 +122,7 @@ export interface ScalablePart {
   massCenter?: number[];
   chord?: number;
   screwPivot?: number[];
+  dragBox?: {size: number[]; center?: number[]};
   hingePivot?: number[];
   wing?: number;
   wheel?: boolean;
@@ -150,6 +153,11 @@ export function installLargeParts(parts: Record<string, ScalablePart>): void {
       d.surfaceMount = [x * s, y * s, z * s, nx, ny, nz];
     }
     if (d.surfaceEmbed) d.surfaceEmbed *= s;
+    if (d.bodyMount) {
+      const [x, y, z, nx, ny, nz] = d.bodyMount;
+      d.bodyMount = [x * s, y * s, z * s, nx, ny, nz];
+    }
+    if (d.skinProfile) d.skinProfile = d.skinProfile.map(([y, r]) => [y * s, r * s]);
     if (d.stackDiameters) {
       const [top, bottom] = d.stackDiameters;
       d.stackDiameters = [top === null ? null : top * s, bottom === null ? null : bottom * s];
@@ -163,6 +171,8 @@ export function installLargeParts(parts: Record<string, ScalablePart>): void {
     for (const key of ['volume', 'ballast'] as const) if (d[key]) d[key] *= s ** 3;
     for (const key of ['ac', 'massCenter', 'hingePivot', 'screwPivot'] as const)
       if (d[key]) d[key] = d[key].map(v => v * s);
+    if (d.dragBox)
+      d.dragBox = {size: d.dragBox.size.map(v => v * s), center: d.dragBox.center?.map(v => v * s)};
     if (d.chord) d.chord *= s;
     if (d.wing) d.wing *= s * s;
     if (d.planingArea) d.planingArea *= s * s;

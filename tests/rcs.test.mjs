@@ -164,8 +164,8 @@ test('Tug RCS removes cancelling nozzles without losing axial thrust or torque b
     }
     // This off-center command is constrained: preserve its pre-cleanup wrench.
     if (translation.z === 1) {
-      assert.ok(Math.abs(force.z - 463.83289807191943) < 1e-6);
-      assert.ok(Math.abs(torque.x - 30.289461935971275) < 1e-6);
+      assert.ok(Math.abs(force.z - 454.6184451472221) < 1e-6);
+      assert.ok(Math.abs(torque.x - 49.546209935418574) < 1e-6);
     }
   }
 });

@@ -33,7 +33,19 @@ function render() {
     list = $('#thermalParts', 'div');
   setText(
     $('#thermalSummary', 'p'),
-    capacity ? '消耗材 ' + remaining.toFixed(2) + ' / ' + capacity + ' kg' : '熱シールド未搭載'
+    (capacity ? '消耗材 ' + remaining.toFixed(2) + ' / ' + capacity + ' kg' : '熱シールド未搭載') +
+      // The vessel's heat loop: its temperature against the 400 K limit, what goes in and what leaves.
+      (heated?.heat
+        ? ' · 機内 ' +
+          heated.loopTemperature.toFixed(0) +
+          ' / 400 K' +
+          (heated.heat.state === 'ok' ? '' : heated.heat.state === 'warning' ? ' ⚠ 放熱不足' : ' ⚠ 過熱') +
+          ' · 熱入力 ' +
+          ((heated.heat.engines + heated.heat.sunlight + heated.heat.electrical) / 1000).toFixed(1) +
+          ' kW · 放熱 ' +
+          ((heated.heat.hull + heated.heat.radiators) / 1000).toFixed(1) +
+          ' kW'
+        : '')
   );
   if (!heated) {
     if (list.firstChild) list.replaceChildren();

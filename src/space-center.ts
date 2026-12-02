@@ -2,7 +2,7 @@ import * as T from 'three';
 import {loadCampus} from './campus-scenery.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {CENTER_FACILITIES} from './center-facilities.js';
-import {renderQuality, tierOverride, defaultTier} from './render-quality.js';
+import {renderQuality, tierOverride, defaultTier, setContentTier} from './render-quality.js';
 import {RenderPipeline, supportedTier} from './render-pipeline.js';
 import {isTouchDevice} from './touch-device.js';
 import {CenterScenery, FacilityGlow} from './center-scenery.js';
@@ -43,6 +43,7 @@ export class SpaceCenter {
     const touch = isTouchDevice(),
       tier = supportedTier(tierOverride(location.search) ?? defaultTier(touch)),
       quality = renderQuality(touch, devicePixelRatio, 'center', tier);
+    setContentTier(tier);
     this.renderer = new T.WebGLRenderer({canvas, antialias: quality.antialias});
     this.renderer.setPixelRatio(quality.pixelRatio);
     this.renderer.toneMapping = T.ACESFilmicToneMapping;

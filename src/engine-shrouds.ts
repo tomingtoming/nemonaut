@@ -50,6 +50,19 @@ export function engineShrouds(parts: readonly Part[]): EngineShroudSpec[] {
   return result;
 }
 
+const covered = new WeakMap<readonly Part[], {count: number; ids: ReadonlySet<string>}>();
+/**
+ * Ids of the engines under a cover, by the same connectivity as the drawn covers. Kept per parts list
+ * and recomputed when its length changes (staging, fracture and docking all change it).
+ */
+export function shroudedEngines(parts: readonly Part[]): ReadonlySet<string> {
+  const known = covered.get(parts);
+  if (known && known.count === parts.length) return known.ids;
+  const ids = new Set(engineShrouds(parts).map(s => s.engineId));
+  covered.set(parts, {count: parts.length, ids});
+  return ids;
+}
+
 /** Shows a cover on each engine in `objects` that has one; `shrouds` is engineShrouds(parts) when the caller kept it. */
 export function syncEngineShrouds(
   parts: readonly Part[],
@@ -97,7 +110,8 @@ export function syncEngineShrouds(
 
 /**
  * The nozzle deflection to draw. Under a cover the bell stays centred: swung, it would pass through the
- * cover and into the part below. The flight's own gimbal state (and its thrust vector) is not changed.
+ * cover and into the part below. The flight locks its gimbal by the same connectivity (core.ts), so this
+ * only bridges the frame in which a cover appears or goes.
  */
 export function drawnGimbal<G extends {x: number; z: number}>(object: T.Object3D, gimbal: G | undefined) {
   const cover: unknown = object.userData.engineShroud;

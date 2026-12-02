@@ -6,7 +6,8 @@ import {
   fixedToInertial,
   launchSiteOrientation,
   overWater,
-  PRIMARY_ROTATION_PERIOD
+  PRIMARY_ROTATION_PERIOD,
+  surfaceVelocity
 } from '../dist/surface-frame.js';
 import {Flight} from '../dist/core.js';
 import {preset, PARTS} from '../dist/catalog.js';
@@ -66,7 +67,8 @@ test('Propeller readout follows actual immersion force and clears when stopped',
         launchSiteOrientation('water')
       );
       f.pos.copy(fixedToInertial(seaPoint, f.universalTime)).sub(partCenter(p));
-      f.vel.set(0, 0, 0);
+      // At rest on the water, which the planet's rotation carries along.
+      f.vel.copy(surfaceVelocity(f.pos, f.universalTime));
       const expected = engineMedium(f, p).submersion;
       assert.ok(Math.abs(expected - fraction) < 0.001);
       f.step(1 / 120);

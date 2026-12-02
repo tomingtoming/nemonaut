@@ -78,6 +78,8 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
   declare elapsed: number;
   declare commands: AutopilotCommands;
   declare cruise: G | null;
+  /** Throttle the climb last commanded; the capture starts from it when it exceeds half. */
+  declare climbThrottle: number;
   declare abort: TakeoffAbort | undefined;
   declare telemetry: TakeoffTelemetry | undefined;
   declare guidanceSample: PitchGuidance['telemetry'] | null;
@@ -109,6 +111,7 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
     this.elapsed = 0;
     this.commands = {};
     this.cruise = null;
+    this.climbThrottle = 0;
   }
   update(this: TakeoffPrototype, f: Flight, dt: number): AutopilotCommands {
     if (f.vesselId !== this.owner || f.crashed || !Number.isFinite(dt) || dt < 0) {
@@ -175,11 +178,14 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
         -5,
         12
       );
+      // Hand over near the target altitude, not at a fixed height: a capture levels off just below a
+      // 300 m target and would never cross 300 m.
+      const handoffHeight = Math.min(300, this.target.altitude - 30);
       if (
-        height > 300 &&
+        height > handoffHeight &&
         Math.abs(vertical) < 5 &&
         Math.abs(pitch) < 15 &&
-        !cruiseReadiness(f) &&
+        !cruiseReadiness(f, handoffHeight) &&
         !cruiseTargetReadiness(f, this.target)
       ) {
         const beforeThrottle = f.throttle;
@@ -216,7 +222,18 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
     f.sas = false;
     f.trim = 0;
     f.brake = false;
-    f.throttle = this.phase === 'capture' ? clamp(0.5 + (this.target.speed - speed) * 0.03, 0.1, 1) : 1;
+    // Full power until the craft flies; in the climb the throttle holds the target speed (never below
+    // a margin over the minimum), so a clean aircraft does not arrive far above it.
+    const climbSpeed = Math.max(this.target.speed, minimum * 1.2);
+    // Levelling off starts from half throttle, or from the climb's own throttle where the climb needed
+    // more: a craft with little thrust to spare would sink back on half.
+    if (this.phase === 'climb') this.climbThrottle = clamp(1 + (climbSpeed - speed) * 0.05, 0.1, 1);
+    f.throttle =
+      this.phase === 'capture'
+        ? clamp(Math.max(0.5, this.climbThrottle) + (this.target.speed - speed) * 0.03, 0.1, 1)
+        : this.phase === 'climb'
+          ? this.climbThrottle
+          : 1;
     const error = pitch - targetPitch,
       raw = error * 0.2 + pitchRate * 0.12 + this.pitchBias;
     if (this.integral && (Math.abs(raw) < 1 || error * raw < 0))

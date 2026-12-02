@@ -1,8 +1,9 @@
-// Independent pre-migration wing calculation used by parity tests and benchmarks.
+// Independent wing calculation used by parity tests and benchmarks.
 import * as T from 'three';
 import {PARTS} from '../../dist/catalog.js';
+import {panelAspect} from '../../dist/wing-aspect.js';
 
-export function surfaceForce(p, orientation, velocity, density, deflection = 0) {
+export function surfaceForce(p, orientation, velocity, density, deflection = 0, aspect = panelAspect(p.type)) {
   const d = PARTS[p.type],
     normal = new T.Vector3(0, 0, 1),
     forward = new T.Vector3(0, 1, 0),
@@ -21,7 +22,9 @@ export function surfaceForce(p, orientation, velocity, density, deflection = 0) 
     a <= stall
       ? 4.5 * alpha
       : Math.sign(alpha) * 1.18 * Math.cos(Math.min(Math.PI / 2, (a - stall) * 1.4));
-  const cd = 0.022 + 0.065 * cl * cl + 1.2 * Math.sin(alpha) ** 2;
+  const edge = Math.sin(stall) ** 2,
+    separated = a > stall ? (1.2 * (Math.sin(alpha) ** 2 - edge)) / (1 - edge) : 0;
+  const cd = 0.01 + (cl * cl) / (Math.PI * 0.8 * aspect) + separated;
   const direction = flow.clone().normalize();
   const lift = normal.clone().addScaledVector(direction, -normal.dot(direction)).normalize();
   if (d.wing === undefined) throw Error('翼面積のない部品です');

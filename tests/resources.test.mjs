@@ -95,9 +95,20 @@ test('Reference performance excludes fuel-starved clusters from thrust and Isp',
 import {stageFuelLevels} from '../dist/stage-fuel.js';
 
 test('Every thrust part burns and gauges fuel as its family did before thrustMedium existed', () => {
-  for (const [type, saved] of Object.entries(PARTS).filter(([, d]) => d.thrust > 0)) {
+  // Solid motors are not part of the frozen families: they burn their own propellant at full throttle
+  // (tests/solid-motor.test.mjs). An airscrew at rest is an air-breathing engine like the jets.
+  for (const [type, saved] of Object.entries(PARTS).filter(([, d]) => d.thrust > 0 && !d.solidMotor)) {
     // Frozen pre-migration families: the expected calculation must not read thrustMedium.
-    const air = ['jet', 'jetLarge', 'transportJet'].includes(type);
+    const air = [
+      'jet',
+      'jetLarge',
+      'transportJet',
+      'testAirscrew',
+      'jetAfterburner',
+      'airscrewSmall',
+      'airscrewPod',
+      'airscrewLarge'
+    ].includes(type);
     const water = ['propeller', 'propellerLarge'].includes(type);
     const parts = [
       {id: 'supply', type: 'tank', stage: 0},

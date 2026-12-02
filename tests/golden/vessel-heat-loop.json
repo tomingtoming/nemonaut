@@ -1,0 +1,420 @@
+{
+  "provenance": {
+    "revision": "67c1835dc1a48614641f56d09dff30920c8836f0",
+    "node": "v24.14.0",
+    "platform": "linux",
+    "arch": "x64",
+    "physics": "rust-wasm",
+    "engineWasmSHA256": "8cd73320c565ed2810f154ea83f20a6db603541c65046df53ad766b11c5536af",
+    "recordedAt": "2026-12-02T02:54:19.816Z"
+  },
+  "tolerances": {
+    "position": 0.05,
+    "velocity": 0.02,
+    "angularVelocity": 0.002,
+    "quaternionRadians": 0.002,
+    "time": 0.0001,
+    "eventTime": 0.1,
+    "fuelAbsolute": 0.0001,
+    "fuelRelative": 0.00001,
+    "charge": 0.001,
+    "temperature": 0.1,
+    "ablator": 0.0001,
+    "heatFlowAbsolute": 0.5,
+    "heatFlowRelative": 0.002
+  },
+  "cases": [
+    {
+      "name": "capsule",
+      "parts": [
+        "capsule"
+      ],
+      "consumption": 12.12435565298214,
+      "stepSeconds": 60,
+      "samples": [
+        {
+          "hours": 1,
+          "heat": {
+            "temperature": 335.19223758512913,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 5511.607336701764,
+            "radiators": 0,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 2,
+          "heat": {
+            "temperature": 364.96907184171465,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 7746.877920752432,
+            "radiators": 0,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 3,
+          "heat": {
+            "temperature": 382.32838191751637,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 9329.290474486112,
+            "radiators": 0,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 6,
+          "heat": {
+            "temperature": 398.7398449427894,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 11037.253133994116,
+            "radiators": 0,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 12,
+          "heat": {
+            "temperature": 400.95802489496555,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 11284.91001601576,
+            "radiators": 0,
+            "state": "over"
+          }
+        },
+        {
+          "hours": 24,
+          "heat": {
+            "temperature": 400.987011315102,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 11288.173645591467,
+            "radiators": 0,
+            "state": "over"
+          }
+        },
+        {
+          "hours": 36,
+          "heat": {
+            "temperature": 400.98701606054976,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 11288.174179947322,
+            "radiators": 0,
+            "state": "over"
+          }
+        },
+        {
+          "hours": 48,
+          "heat": {
+            "temperature": 400.9870160613245,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 11288.174180034559,
+            "radiators": 0,
+            "state": "over"
+          }
+        },
+        {
+          "hours": 60,
+          "heat": {
+            "temperature": 400.9870160613245,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 11288.174180034559,
+            "radiators": 0,
+            "state": "over"
+          }
+        },
+        {
+          "hours": 72,
+          "heat": {
+            "temperature": 400.9870160613245,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 11288.174180034559,
+            "radiators": 0,
+            "state": "over"
+          }
+        }
+      ]
+    },
+    {
+      "name": "capsule-radiator",
+      "parts": [
+        "capsule",
+        "radiator"
+      ],
+      "consumption": 12.12435565298214,
+      "stepSeconds": 60,
+      "samples": [
+        {
+          "hours": 1,
+          "heat": {
+            "temperature": 324.19278589619665,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 4822.984259254743,
+            "radiators": 2254.9017315996202,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 2,
+          "heat": {
+            "temperature": 344.17022186118896,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 6126.262849663954,
+            "radiators": 2864.2267868558743,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 3,
+          "heat": {
+            "temperature": 354.6334212149858,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 6905.913061942064,
+            "radiators": 3228.7385744144717,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 6,
+          "heat": {
+            "temperature": 363.3439842398826,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 7609.819510055401,
+            "radiators": 3557.8376930129148,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 12,
+          "heat": {
+            "temperature": 364.31104840120395,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 7691.15969102582,
+            "radiators": 3595.8668685315524,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 24,
+          "heat": {
+            "temperature": 364.3203076503702,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 7691.941628105086,
+            "radiators": 3596.2324495036764,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 36,
+          "heat": {
+            "temperature": 364.32030847673417,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 7691.941697893603,
+            "radiators": 3596.2324821320744,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 48,
+          "heat": {
+            "temperature": 364.32030847680574,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 7691.941697899648,
+            "radiators": 3596.2324821349002,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 60,
+          "heat": {
+            "temperature": 364.32030847680574,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 7691.941697899648,
+            "radiators": 3596.2324821349002,
+            "state": "warning"
+          }
+        },
+        {
+          "hours": 72,
+          "heat": {
+            "temperature": 364.32030847680574,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 7691.941697899648,
+            "radiators": 3596.2324821349002,
+            "state": "warning"
+          }
+        }
+      ]
+    },
+    {
+      "name": "capsule-radiator-large",
+      "parts": [
+        "capsule",
+        "radiatorLarge"
+      ],
+      "consumption": 12.12435565298214,
+      "stepSeconds": 60,
+      "samples": [
+        {
+          "hours": 1,
+          "heat": {
+            "temperature": 288.3298011832323,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 3017.5924657661444,
+            "radiators": 8464.934709162171,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 2,
+          "heat": {
+            "temperature": 287.6247635199929,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2988.1855072814014,
+            "radiators": 8382.44246198419,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 3,
+          "heat": {
+            "temperature": 287.3250198878015,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2975.748602941045,
+            "radiators": 8347.554522535918,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 6,
+          "heat": {
+            "temperature": 287.1193113298114,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2967.235875552247,
+            "radiators": 8323.674663886823,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 12,
+          "heat": {
+            "temperature": 287.1020198672989,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2966.5211453096176,
+            "radiators": 8321.669706323084,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 24,
+          "heat": {
+            "temperature": 287.10191386549695,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2966.5167641991443,
+            "radiators": 8321.657416454742,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 36,
+          "heat": {
+            "temperature": 287.1019138615626,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2966.5167640365353,
+            "radiators": 8321.657415998594,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 48,
+          "heat": {
+            "temperature": 287.1019138615626,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2966.5167640365353,
+            "radiators": 8321.657415998594,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 60,
+          "heat": {
+            "temperature": 287.1019138615626,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2966.5167640365353,
+            "radiators": 8321.657415998594,
+            "state": "ok"
+          }
+        },
+        {
+          "hours": 72,
+          "heat": {
+            "temperature": 287.1019138615626,
+            "engines": 0,
+            "sunlight": 982.4718750000001,
+            "electrical": 10305.70230503482,
+            "hull": 2966.5167640365353,
+            "radiators": 8321.657415998594,
+            "state": "ok"
+          }
+        }
+      ]
+    }
+  ]
+}

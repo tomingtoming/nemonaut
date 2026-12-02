@@ -6,7 +6,7 @@ import {saveFlight, loadFlight} from './flight-save.js';
 import {bodyAltitude, bodyUp, bodyGravity, referenceBody} from './celestial.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import {atmosphere} from './planet.js';
-import {engineBurn} from './resources.js';
+import {engineBurn, solidUnspent} from './resources.js';
 import {partRotation} from './aero.js';
 import type {Flight} from './core.js';
 
@@ -20,6 +20,8 @@ export function ascentReadiness(f: Flight | null | undefined): string | null {
     referenceBody(f.pos, f.universalTime).id !== 'planet'
   )
     return '母星の制御可能なロケットが必要';
+  // The guided ascent shapes its trajectory with the throttle; a solid motor leaves it nothing to shape.
+  if (solidUnspent(f)) return '固体モーターを積んだ機体は誘導上昇に対応していません';
   if (
     bodyAltitude(f.pos, f.universalTime) > 100 ||
     surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length() > 2

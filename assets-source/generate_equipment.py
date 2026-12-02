@@ -110,9 +110,49 @@ def radiator():
     return p
 
 
+def solar_wing(ident, width, length, thick, panels):
+    """Deployed solar wing: `panels` hinged cell panels on a boom, the yoke at the hinge edge (-X when done)."""
+    p = Part(ident, (width, length, thick))
+    yoke = .06 * length
+    step = (length - yoke) / panels
+    for i in range(panels):
+        y = -length / 2 + yoke + step * (i + .5)
+        for sx in (-1, 1):
+            p.box((sx * width * .255, y, thick * .1), (width * .47, step * .96, thick * .5), cell, .004)
+            p.box((sx * width * .255, y, -thick * .2), (width * .49, step * .98, thick * .3), silver, .004)
+        p.cyl((0, y - step / 2, 0), thick * .28, width * .98, dark, 6, 0, 'X')
+    p.box((0, yoke / 2, 0), (width * .05, length - yoke, thick), silver, .006)
+    p.box((0, -length / 2 + yoke * .25, 0), (width * .3, yoke * .5, thick), dark, .01)
+    for sx in (-1, 1):
+        p.tube((sx * width * .12, -length / 2 + yoke * .4, 0), (sx * width * .46, -length / 2 + yoke, 0), thick * .22, silver, 6)
+    p.box((0, length / 2 - .01, 0), (width, .02, thick), silver, .004)
+    # Built along Y; the catalogue's solar parts run along X with the hinge edge at -X.
+    for g in p.nodes.values():
+        g['verts'] = [Vector((v.y, -v.x, v.z)) for v in g['verts']]
+    p.size = (length, width, thick)
+    return p
+
+
+def radiator_large():
+    """Deployable radiator wing lying on -Z: three folding panels of fins on a coolant boom."""
+    p = Part('radiatorLarge', (2, 6, .08))
+    for i in range(3):
+        y = -3 + .3 + 1.9 * (i + .5)
+        p.box((0, y, -.02), (1.96, 1.84, .016), silver, .004)
+        for k in range(12):
+            p.box((-.88 + k * .16, y, 0), (.14, 1.8, .024), white, .004)
+        p.cyl((0, y - .95, 0), .03, 1.96, dark, 8, .006, 'X')
+    for x in (-.97, .97):
+        p.cyl((x, .15, 0), .03, 5.7, dark, 8, .006)
+    p.box((0, -2.85, 0), (.5, .3, .08), dark, .015)
+    p.box((0, 2.99, 0), (2, .02, .08), silver, .004)
+    return p
+
+
 builders = {'radialDecoupler': radial_decoupler, 'dishSmall': lambda: dish('dishSmall', .6, .35),
             'dishLarge': lambda: dish('dishLarge', 1.6, .8), 'whipAntenna': whip, 'floodlight': floodlight, 'ladder': ladder,
-            'cameraMast': camera_mast, 'radiator': radiator}
+            'cameraMast': camera_mast, 'radiator': radiator, 'radiatorLarge': radiator_large,
+            'solarLarge': lambda: solar_wing('solarLarge', 2, 8, .08, 4), 'solarArray': lambda: solar_wing('solarArray', 4, 16, .1, 8)}
 parts = {ident: build().export() for ident, build in builders.items() if not ONLY or ident in ONLY}
 if not ONLY:
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'equipment.blend'))

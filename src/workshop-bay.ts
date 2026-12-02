@@ -15,7 +15,7 @@
 import * as T from 'three';
 import {workshopLayout, workshopFrame, type WorkshopLayout} from './workshop-layout.js';
 import {state} from './app-state.js';
-import {sceneCore, editorMarkers, setWorkshopFog} from './scene.js';
+import {sceneCore, editorMarkers, mainRenderQuality, setWorkshopFog} from './scene.js';
 import {surfaceNoise} from './surface-noise.js';
 import {buildProps, PROP_KINDS, type PropKind} from './hangar-props.js';
 
@@ -900,7 +900,10 @@ function layoutHall(parts: Bay, hall: Hall) {
   instanced(parts.roundGeometry, parts.structureMaterial, rounds);
   instanced(parts.boxGeometry, parts.glowMaterial, glows);
   instanced(parts.shaftGeometry, parts.openingMaterial, openings);
-  const haze = instanced(parts.shaftGeometry, parts.shaftMaterial, shafts);
+  // The shafts are screen-filling additive quads (0.9 ms of a 3.2 ms frame on `low`, 0.5 ms on `medium`,
+  // Radeon 780M): only `high` draws them; the door and windows still show the daylight.
+  const haze =
+    mainRenderQuality().tier === 'high' ? instanced(parts.shaftGeometry, parts.shaftMaterial, shafts) : null;
   if (haze) haze.renderOrder = 5;
   for (const kind of PROP_KINDS) {
     const matrices = props.get(kind);
@@ -931,7 +934,10 @@ function lightWorkshop(bounds: T.Box3) {
   ambient.intensity = 0.22;
   for (const [name, intensity] of STUDIO_LIGHTS) {
     const light = scene.getObjectByName(name);
-    if (light instanceof T.DirectionalLight) light.intensity = intensity;
+    if (light instanceof T.DirectionalLight) {
+      light.intensity = intensity;
+      light.visible = true;
+    }
   }
   Object.assign(shadow.camera, {
     left: -radius,
@@ -950,7 +956,11 @@ function lightWorkshop(bounds: T.Box3) {
   if (scene.background instanceof T.Color) scene.background.set(HALL_BACKGROUND);
 }
 const HALL_BACKGROUND = '#0b1217';
-/** The workshop-only lights of scene.ts and their intensity in the workshop (0 in flight). */
+/**
+ * The workshop-only lights of scene.ts and their intensity in the workshop. In flight they leave the light
+ * list: dark, they still cost every lit pixel (0.17 ms on the pad, Radeon 780M). The flight adds its own
+ * lights anyway, so lit programs differ between the two light sets whatever these do; three.js keeps both.
+ */
 const STUDIO_LIGHTS: [name: string, intensity: number][] = [
   ['workshopFill', 0.32],
   ['workshopRim', 2.3]
@@ -964,7 +974,10 @@ export function leaveWorkshopLighting() {
   const {scene, sun} = sceneCore();
   for (const [name] of STUDIO_LIGHTS) {
     const light = scene.getObjectByName(name);
-    if (light instanceof T.DirectionalLight) light.intensity = 0;
+    if (light instanceof T.DirectionalLight) {
+      light.intensity = 0;
+      light.visible = false;
+    }
   }
   Object.assign(sun.shadow.camera, {left: -18, right: 18, top: 18, bottom: -18, near: 0.1, far: 100});
   sun.shadow.camera.updateProjectionMatrix();

@@ -16,8 +16,13 @@ export interface MountDefinition {
   surfaceEmbed?: number;
   surfaceRound?: boolean;
   surfaceUpright?: boolean;
+  surfaceLevel?: 'horizontal' | 'vertical';
+  surfaceCentred?: boolean;
+  bodyMount?: readonly [number, number, number, number, number, number];
+  wing?: number;
   placementNode?: number;
   stackDiameters?: readonly [number | null, number | null];
+  skinProfile?: readonly (readonly [number, number])[];
   decoupler?: boolean;
 }
 // One transform source for the visible placement ghosts and committed parts.
@@ -47,6 +52,8 @@ export interface SurfaceTarget {
   normal: T.Vector3;
 }
 const END_CAP = 0.9,
+  // cos 20°
+  LEVEL_LIMIT = 0.94,
   // cos 12°
   FLAT_FACE = 0.978,
   DEGENERATE = 0.05;
@@ -85,10 +92,29 @@ export function definitionMountsBySurface(d: MountDefinition): boolean {
 }
 /** Skin radius of a round stack body at a height in its own frame; null when the part declares no such profile. */
 export function definitionSkinRadius(d: MountDefinition, y: number): number | null {
+  return skinAt(d, y)?.radius ?? null;
+}
+/**
+ * Radius of a body of revolution's skin at a height and how fast it grows with height: from the declared
+ * profile ([height, radius] pairs, lowest first), or else the cone between two declared stack diameters.
+ */
+function skinAt(d: MountDefinition, y: number): {radius: number; slope: number} | null {
+  const profile = d.skinProfile;
+  if (profile && profile.length > 1) {
+    let i = 1;
+    while (i < profile.length - 1 && y > profile[i][0]) i++;
+    const [y0, r0] = profile[i - 1],
+      [y1, r1] = profile[i],
+      slope = (r1 - r0) / (y1 - y0);
+    return {radius: r0 + slope * (T.MathUtils.clamp(y, y0, y1) - y0), slope};
+  }
   const [top, bottom] = d.stackDiameters ?? [null, null];
   if (top === null || bottom === null) return null;
   const t = T.MathUtils.clamp(y / d.size[1] + 0.5, 0, 1);
-  return (SKIN_RATIO * (bottom + (top - bottom) * t)) / 2;
+  return {
+    radius: (SKIN_RATIO * (bottom + (top - bottom) * t)) / 2,
+    slope: (SKIN_RATIO * (top - bottom)) / 2 / d.size[1]
+  };
 }
 /**
  * Where a hit on a parent's mesh really attaches. A round stack body (declared diameters at both ends) is
@@ -102,11 +128,10 @@ export function bodyTarget(parent: SurfaceBody, point: T.Vector3, normal: T.Vect
     inverse = parent.rotation.clone().invert(),
     p = point.clone().sub(parent.position).applyQuaternion(inverse),
     n = normal.clone().normalize().applyQuaternion(inverse),
-    round = !!d.stackDiameters || d.surfaceRound === true;
+    round = !!d.stackDiameters || !!d.skinProfile || d.surfaceRound === true;
   if (round) {
     const half = d.size[1] / 2,
-      [top, bottom] = d.stackDiameters ?? [null, null],
-      profiled = top !== null && bottom !== null;
+      profiled = skinAt(d, 0) !== null;
     if (Math.abs(n.y) > END_CAP) {
       n.set(0, Math.sign(n.y), 0);
       if (profiled) p.y = n.y * half;
@@ -118,12 +143,9 @@ export function bodyTarget(parent: SurfaceBody, point: T.Vector3, normal: T.Vect
             : new T.Vector3(n.x, 0, n.z).normalize();
       if (profiled) {
         p.y = T.MathUtils.clamp(p.y, -half, half);
-        const radius = definitionSkinRadius(d, p.y) ?? 0;
-        n.copy(radial)
-          .multiplyScalar(d.size[1])
-          .setY((SKIN_RATIO * (bottom - top)) / 2)
-          .normalize();
-        p.set(radial.x * radius, p.y, radial.z * radius);
+        const skin = skinAt(d, p.y) ?? {radius: 0, slope: 0};
+        n.copy(radial).setY(-skin.slope).normalize();
+        p.set(radial.x * skin.radius, p.y, radial.z * skin.radius);
       } else {
         // Keep the slope of the hit; turn it to the exact azimuth.
         const across = Math.hypot(n.x, n.z);
@@ -153,7 +175,12 @@ export function mountPose(
   d: MountDefinition,
   point: T.Vector3,
   normal: T.Vector3,
-  parent?: Pick<SurfaceBody, 'rotation'> & {seat?: boolean; vertical?: T.Vector3}
+  parent?: Pick<SurfaceBody, 'rotation'> & {
+    seat?: boolean;
+    vertical?: T.Vector3;
+    wing?: boolean;
+    position?: T.Vector3;
+  }
 ): PlacementPose {
   const inward = normal.clone().normalize().negate(),
     along = inward.dot(
@@ -161,6 +188,24 @@ export function mountPose(
     ),
     mount = definitionMount(d),
     q = new T.Quaternion();
+  if (d.bodyMount && parent?.wing === false) {
+    // A control surface on a body, not behind a wing, stands out by its root like a fin.
+    const [x, y, z, nx, ny, nz] = d.bodyMount;
+    mount.point.set(x, y, z);
+    mount.normal.set(nx, ny, nz).normalize();
+    mount.up = new T.Vector3(0, 1, 0);
+  }
+  if (d.surfaceLevel && parent?.vertical) {
+    // In the horizontal bay a wing's mount keeps to the bay's horizontal wherever its root lands on a
+    // round fuselage, unless the skin there is within 20 degrees of vertical (a fin on the crest). A
+    // float's deck always faces up (down only on a skin that clearly faces up), even on a nose cone.
+    const up = parent.vertical.clone().normalize(),
+      rise = inward.dot(up),
+      flat = inward.clone().addScaledVector(up, -rise);
+    if (d.surfaceLevel === 'horizontal') {
+      if (Math.abs(rise) < LEVEL_LIMIT) inward.copy(flat).normalize();
+    } else inward.copy(up).multiplyScalar(rise < -0.5 ? -1 : 1);
+  }
   if (!d.surfaceMount && d.stackDiameters && Math.abs(along) > END_CAP && !parent?.seat) {
     // On an end face a stack body stands in line with the parent instead of lying on it. A separation
     // ring is the exception: lying in a skin it is a radial seat, and the body lies alongside (its +Y
@@ -200,6 +245,25 @@ export function mountPose(
       to = new T.Matrix4().makeBasis(up, inward.clone().cross(up), inward);
     q.setFromRotationMatrix(to.multiply(from.transpose()));
   }
+  if (d.surfaceCentred && parent?.position) {
+    // A shell around a payload: its mount stands on the parent's axis at the face hit, and it faces the
+    // side of the axis that was hit (so two copies half a turn apart close around the payload).
+    const axis = new T.Vector3(0, 1, 0).applyQuaternion(parent.rotation),
+      offset = point.clone().sub(parent.position),
+      centre = parent.position.clone().addScaledVector(axis, offset.dot(axis)),
+      out = offset.addScaledVector(axis, -offset.dot(axis));
+    if (out.lengthSq() < 1e-8) out.set(1, 0, 0).applyQuaternion(parent.rotation);
+    out.normalize();
+    const down = axis.clone().multiplyScalar(-Math.sign(axis.dot(normal)) || -1),
+      own = mount.normal.clone(),
+      side = new T.Vector3(1, 0, 0).addScaledVector(own, -own.x).normalize();
+    q.setFromRotationMatrix(
+      new T.Matrix4()
+        .makeBasis(out, down.clone().cross(out), down)
+        .multiply(new T.Matrix4().makeBasis(side, own.clone().cross(side), own).transpose())
+    );
+    return {pos: centre.sub(mount.point.clone().applyQuaternion(q)), q};
+  }
   return {
     pos: point.clone().addScaledVector(inward, mount.embed).sub(mount.point.clone().applyQuaternion(q)),
     q
@@ -217,6 +281,8 @@ export function bodyHitPose(
   return mountPose(d, at.point, at.normal, {
     rotation: parent.rotation,
     seat: parent.definition.decoupler === true,
-    vertical
+    vertical,
+    wing: !!parent.definition.wing,
+    position: parent.position
   });
 }

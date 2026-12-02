@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {departurePitch} from './fixtures/departure.mjs';
 import assert from 'node:assert/strict';
 import {Flight} from '../dist/core.js';
 import {preset, part} from '../dist/catalog.js';
@@ -26,7 +27,7 @@ for (const epoch of [0, 5000])
     try {
       original.stageNext();
       original.throttle = 1;
-      for (let i = 0; i < 7200; i++) original.step(1 / 120, {pitch: i > 1200 ? -1 : 0});
+      for (let i = 0; i < 7200; i++) original.step(1 / 120, {pitch: departurePitch(original, i / 120)});
       assert.equal(original.failureEvents.length, 0);
       assert.equal(original.parts.length, 17);
       assert.ok(original.orbit.altitude > 500, 'must climb clear of the sea, not merely bounce');
@@ -35,7 +36,7 @@ for (const epoch of [0, 5000])
       restored = loadFlight(saveFlight(original));
       assert.ok(restored.pos.distanceTo(original.pos) < 0.001);
       assert.deepEqual([...restored.fuel], [...original.fuel]);
-      for (let i = 0; i < 600; i++) restored.step(1 / 120, {pitch: -1});
+      for (let i = 0; i < 600; i++) restored.step(1 / 120, {pitch: departurePitch(restored, 60 + i / 120)});
       assert.equal(restored.failureEvents.length, 0);
       assert.equal(restored.parts.length, 17);
       assert.ok(restored.orbit.altitude > original.orbit.altitude);

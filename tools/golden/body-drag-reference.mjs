@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {PARTS} from '../../dist/catalog.js';
-import {bodyDragBoxes} from '../../dist/body-drag.js';
+import {bodyDragBoxes, axialDragCoefficients} from '../../dist/body-drag.js';
 const axes = ['x', 'y', 'z'];
 function hitBox(point, direction, box) {
   const wind = box.wind;
@@ -69,14 +69,9 @@ export function createBodyAerodynamics(parts, gearDeployed = true) {
               const start = p.clone().addScaledVector(wind, 1e-7);
               if (!boxes.some(other => other !== box && hitBox(start, wind, other) !== null)) exposed++;
             }
-          const round = PARTS[box.type].bodyDragShape === 'disc-y' && axis === 1 ? Math.PI / 4 : 1;
-          const cd =
-            PARTS[box.type].bodyDragShape === 'disc-y' && axis === 1
-              ? 1.1
-              : PARTS[box.type].streamlinedNose && axis === 1 && sign > 0
-                ? 0.15
-                : 0.4;
-          cdArea += ((4 * box.half[u] * box.half[v] * cos * exposed) / 16) * round * cd;
+          const [front, rear] = axialDragCoefficients(PARTS[box.type]),
+            cd = axis !== 1 ? 0.4 : sign > 0 ? front : rear;
+          cdArea += ((4 * box.half[u] * box.half[v] * cos * exposed) / 16) * cd;
         }
       }
       lastDirection = wind;

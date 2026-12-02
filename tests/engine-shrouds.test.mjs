@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PARTS, part, preset} from '../dist/catalog.js';
-import {engineShrouds, syncEngineShrouds, drawnGimbal} from '../dist/engine-shrouds.js';
+import {engineShrouds, syncEngineShrouds, drawnGimbal, shroudedEngines} from '../dist/engine-shrouds.js';
 import {Flight} from '../dist/core.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 
@@ -142,4 +142,24 @@ test('a covered engine draws its bell centred and swings it again once the cover
   assert.equal(drawnGimbal(engine, gimbal), undefined);
   cover.visible = false;
   assert.equal(drawnGimbal(engine, gimbal), gimbal);
+});
+
+test('a covered engine keeps its gimbal locked in flight and swings once the stage below has left', () => {
+  const f = new Flight(preset('atlas'), 'orbit');
+  try {
+    const upper = f.parts.find(p => p.type === 'engineVacMedium'),
+      lower = f.parts.find(p => p.type === 'engineSeaLarge');
+    assert.deepEqual([...shroudedEngines(f.parts)], [upper.id]);
+    f.stageNext();
+    f.throttle = 1;
+    for (let i = 0; i < 60; i++) f.step(1 / 120, {pitch: 1, yaw: 0.5});
+    assert.equal((f.gimbals.get(upper.id) ?? new T.Vector3()).length(), 0);
+    assert.ok(f.gimbals.get(lower.id).length() > 0.05);
+    f.stageNext();
+    assert.equal(shroudedEngines(f.parts).size, 0);
+    for (let i = 0; i < 60; i++) f.step(1 / 120, {pitch: 1, yaw: 0.5});
+    assert.ok(f.gimbals.get(upper.id).length() > 0.01);
+  } finally {
+    f.dispose();
+  }
 });

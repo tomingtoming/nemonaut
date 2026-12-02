@@ -158,3 +158,79 @@ test('each supported propulsion model declares a compatible oxidizer source', ()
     );
   }
 });
+
+test('the opt-in behaviour fields are validated: solid motors, lapse, rotor, radiator, placement hints', () => {
+  const errors = (base, change) => {
+    const part = structuredClone(base);
+    change(part);
+    return catalogContractErrors({mutated: part});
+  };
+  const rejects = (base, change, expected) =>
+    assert.ok(
+      errors(base, change).some(e => e.includes(expected)),
+      expected + ': ' + errors(base, change).join()
+    );
+  // The shipped entries are clean.
+  for (const type of ['srbLarge', 'srbMedium', 'airscrewSmall', 'radiator', 'testSolid', 'testAirscrew'])
+    assert.deepEqual(catalogContractErrors({[type]: PARTS[type]}), [], type);
+  rejects(PARTS.srbMedium, p => delete p.fuel, 'solidMotor requires thrust and fuel');
+  rejects(PARTS.srbMedium, p => (p.solidMotor = 'yes'), 'solidMotor');
+  rejects(
+    PARTS.jet,
+    p => Object.assign(p, {solidMotor: true, fuel: 100}),
+    'solidMotor requires independent thrust'
+  );
+  rejects(PARTS.engine, p => (p.thrustCurve = [[0, 1]]), 'thrustCurve requires solidMotor');
+  for (const curve of [
+    [],
+    [[0, 1, 2]],
+    [
+      [0.5, 1],
+      [0.2, 1]
+    ],
+    [[0, -1]],
+    [
+      [0, 0],
+      [1, 0]
+    ],
+    [
+      [0, 1],
+      [1.2, 0.5]
+    ],
+    'flat'
+  ])
+    rejects(PARTS.srbMedium, p => (p.thrustCurve = curve), 'thrustCurve');
+  assert.deepEqual(
+    errors(
+      PARTS.srbMedium,
+      p =>
+        (p.thrustCurve = [
+          [0, 1],
+          [0.8, 0.9],
+          [1, 0.3]
+        ])
+    ),
+    []
+  );
+  rejects(PARTS.airscrewSmall, p => (p.thrustLapseSpeed = 0), 'thrustLapseSpeed');
+  rejects(PARTS.engine, p => (p.thrustLapseSpeed = 120), 'thrustLapseSpeed requires an air-breathing engine');
+  rejects(PARTS.airscrewSmall, p => (p.screwTipSpeed = -1), 'screwTipSpeed');
+  rejects(PARTS.jet, p => (p.screwTipSpeed = 40), 'screwTipSpeed requires screwBlades');
+  rejects(PARTS.radiator, p => (p.radiatorArea = 0), 'radiatorArea');
+  rejects(PARTS.radiator, p => delete p.emissivity, 'radiatorArea requires emissivity');
+  rejects(PARTS.radiator, p => (p.emissivity = 1.4), 'emissivity');
+  rejects(PARTS.tank, p => (p.hidden = 1), 'hidden');
+  const levelled = Object.keys(PARTS).find(k => PARTS[k].surfaceLevel),
+    centred = Object.keys(PARTS).find(k => PARTS[k].surfaceCentred),
+    bodied = Object.keys(PARTS).find(k => PARTS[k].bodyMount),
+    parting = Object.keys(PARTS).find(k => PARTS[k].separation);
+  rejects(PARTS[levelled], p => (p.surfaceLevel = 'sideways'), 'surfaceLevel');
+  rejects(PARTS[levelled], p => delete p.surfaceMount, 'surfaceLevel requires surfaceMount');
+  rejects(PARTS[centred], p => (p.surfaceCentred = 'yes'), 'surfaceCentred');
+  rejects(PARTS[bodied], p => (p.bodyMount = [0, 0, 0, 2, 0, 0]), 'bodyMount');
+  rejects(PARTS[bodied], p => (p.bodyMount = [0, 0, 0]), 'bodyMount');
+  rejects(PARTS.tank, p => (p.bodyMount = [0, 0, 0, 1, 0, 0]), 'bodyMount requires a control surface');
+  rejects(PARTS[parting], p => (p.separation = {direction: [1, 1, 0]}), 'separation');
+  rejects(PARTS[parting], p => (p.separation.spin = [0, 0]), 'separation');
+  rejects(PARTS.tank, p => (p.separation = {direction: [1, 0, 0]}), 'separation requires decoupler');
+});

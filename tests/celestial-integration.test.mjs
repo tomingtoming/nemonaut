@@ -77,7 +77,8 @@ function near(actual, expected, tolerance, label) {
 function vectorNear(actual, expected, tolerance, label) {
   near(new Vector3(...actual).distanceTo(new Vector3(...expected)), 0, tolerance, label);
 }
-// Captured at c0396f3. Distances are metres, speed m/s, epochs seconds.
+// Captured at c0396f3 (the burn again with the 1.25 m heat shield on the returner). Distances are metres,
+// speed m/s, epochs seconds.
 for (const [name, run] of [
   ['flight', sampleFlight],
   ['burn', sampleBurn],

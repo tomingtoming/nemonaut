@@ -1,5 +1,6 @@
 // Automatic burn of a fixed maneuver node: holds the burn attitude, waits for the planned start,
 // throttles to the plan, and stops when the node completes or the vessel or plan changes.
+import {solidBurning, SOLID_BURNING} from './resources.js';
 import * as T from 'three';
 import {transferBurnTiming} from './timed-rendezvous.js';
 import {canControl} from './fleet.js';
@@ -218,6 +219,11 @@ export class ManeuverSession {
     );
     if (!engines.some(p => f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0))) {
       this.stop('failed', '燃料切れ · 噴射未達');
+      return;
+    }
+    // A solid cannot be cut at the end of the burn: the node would be overshot by whatever it has left.
+    if (solidBurning(f)) {
+      this.stop('failed', SOLID_BURNING);
       return;
     }
     this.state = 'burning';

@@ -18,7 +18,9 @@ test('declared adapter and engine mount diameters match the exported Blender fla
     'engineSeaMedium',
     'engineVacMedium',
     'engineSeaLarge',
-    'engineVacLarge'
+    'engineVacLarge',
+    'engineSeaXL',
+    'engineVacXL'
   ];
   for (const type of types) {
     const data = await readFile(new URL(`../src/assets/parts/${type}.glb`, import.meta.url));

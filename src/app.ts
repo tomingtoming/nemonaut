@@ -216,22 +216,32 @@ wireCatalog();
  */
 async function afterBoot() {
   try {
-    await renderThumbnails((type, url) => {
-      const image = document.querySelector(`#parts .partcard[data-type="${CSS.escape(type)}"] img`);
-      if (image instanceof HTMLImageElement) image.src = url;
-    });
+    await renderThumbnails(
+      (type, url) => {
+        const image = document.querySelector(`#parts .partcard[data-type="${CSS.escape(type)}"] img`);
+        if (image instanceof HTMLImageElement) image.src = url;
+      },
+      () => !!state.flight
+    );
+    // Building the flight world is one task of most of a second: it waits until the player has not
+    // touched anything for ten seconds, so that it does not land on a click or a camera move. A launch
+    // before that builds it itself, as it always did.
+    let touched = performance.now();
+    for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown'])
+      addEventListener(type, () => (touched = performance.now()), {passive: true, capture: true});
     const prepare = () => {
-      if (!state.flight) buildTestWorld(state.universalTime);
+      if (state.flight) return;
+      if (performance.now() - touched < 10000) setTimeout(prepare, 2000);
+      else buildTestWorld(state.universalTime);
     };
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(prepare, {timeout: 4000});
-    else setTimeout(prepare, 1500);
+    setTimeout(prepare, 10000);
   } catch (e) {
     console.warn(e);
   }
 }
 async function boot() {
   try {
-    $('#catalogCount', 'span').textContent = String(Object.keys(PARTS).length);
+    $('#catalogCount', 'span').textContent = String(Object.values(PARTS).filter(d => !d.hidden).length);
     bootStage('parts');
     await loadAssets((done, total) => bootStage('parts', done / total, `${done} / ${total}`));
     bootStage('workshop');

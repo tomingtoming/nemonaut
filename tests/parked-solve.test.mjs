@@ -228,7 +228,9 @@ test('a parked stage hit by another vessel starts moving', () => {
       side = new T.Vector3(0, 0, 1).applyQuaternion(a.q);
     b.sas = false;
     b.universalTime = a.universalTime;
-    b.q.copy(a.q);
+    // Turned an eighth of a turn, the incoming craft's outriggers pass either side of the parked one's
+    // and its first contact is a square push, not a graze of two pads.
+    b.q.copy(a.q).multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 4));
     b.pos.copy(a.pos).addScaledVector(side, 6);
     b.vel.copy(surfaceVelocity(b.pos, b.universalTime)).addScaledVector(side, -5);
     b.omega.copy(a.omega);

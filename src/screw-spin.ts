@@ -7,10 +7,18 @@ import * as T from 'three';
 export const SCREW_TIP_SPEED = 12;
 /** Time constant (s) of the rotor speeding up and running down. */
 export const SCREW_SPIN_LAG = 0.4;
-/** Rotor speed (rad/s) for `thrust` (N) out of `maxThrust` (N) on a screw of blade `radius` (m). */
-export function screwSpinTarget(thrust: number, maxThrust: number, radius: number): number {
+/**
+ * Rotor speed (rad/s) for `thrust` (N) out of `maxThrust` (N) on a screw of blade `radius` (m) whose
+ * tips move at `tipSpeed` (m/s) at full thrust (the catalogue's `screwTipSpeed`; water screws use 12).
+ */
+export function screwSpinTarget(
+  thrust: number,
+  maxThrust: number,
+  radius: number,
+  tipSpeed = SCREW_TIP_SPEED
+): number {
   if (!(maxThrust > 0) || !(radius > 0)) return 0;
-  return (Math.min(1, Math.max(0, thrust / maxThrust)) * SCREW_TIP_SPEED) / radius;
+  return (Math.min(1, Math.max(0, thrust / maxThrust)) * tipSpeed) / radius;
 }
 /** Rotor speed after `dt` seconds of following `target` with the lag of the rotor's inertia. */
 export function screwSpinStep(speed: number, target: number, dt: number): number {

@@ -17,6 +17,7 @@ test('batched wing loads preserve mixed media, part order and previous reads on 
     velocity: new Vector3(2, 20 + i, 3),
     angle: i * 0.16,
     area: PARTS.wing.wing,
+    aspect: 3 + i,
     medium
   }));
   const loads = wingLoads(rows);
@@ -24,7 +25,14 @@ test('batched wing loads preserve mixed media, part order and previous reads on 
   wingLoads([...rows, ...rows].reverse());
   assert.equal(loads.length, rows.length);
   rows.forEach((row, i) => {
-    const reference = surfaceForce({type: 'wing'}, row.orientation, row.velocity, row.medium, row.angle);
+    const reference = surfaceForce(
+      {type: 'wing'},
+      row.orientation,
+      row.velocity,
+      row.medium,
+      row.angle,
+      row.aspect
+    );
     assert.equal(loads[i].stalled, reference.stalled);
     assert.ok(Math.abs(loads[i].alpha - reference.alpha) < 1e-12);
     assert.ok(Math.abs(loads[i].cl - reference.cl) < 1e-12);

@@ -304,37 +304,43 @@ test('Reference performance of an asparagus rocket matches the hand computation 
     twin = structuredClone(parts);
   for (const p of twin) delete p.fuelCrossfeed;
   const dry = type => PARTS[type].mass,
-    booster = 2 * dry('tank') + dry('engineSeaMedium') + dry('nose') + dry('fin') + dry('decouplerSmall'),
-    core = dry('probe') + 2 * dry('tank') + dry('engineSeaMedium') + 2 * dry('fin'),
-    m0 = core + 2 * booster + 6 * 1800,
+    booster =
+      8 * dry('tank') +
+      dry('engineSeaMedium') +
+      dry('nose') +
+      dry('fin') +
+      dry('radialDecoupler') +
+      dry('boom1'),
+    core = dry('probe') + 8 * dry('tank') + dry('engineSeaMedium') + 2 * dry('fin'),
+    m0 = core + 2 * booster + 24 * 1800,
     isp = 320;
-  assert.equal(m0, 13670);
+  assert.equal(m0, 50602);
   // No crossfeed: the three stacks burn side by side and nothing is dropped before burnout.
-  const single = isp * G * Math.log(m0 / (m0 - 10800));
+  const single = isp * G * Math.log(m0 / (m0 - 43200));
   const plain = stagePerformance(twin);
   assert.equal(plain.length, 1);
   assert.ok(Math.abs(plain[0].dv - single) < 1e-9);
-  // Crossfeed: three engines empty the booster tanks (7200 kg), the empty boosters are dropped, and
-  // the core burns its own 3600 kg alone.
-  const first = isp * G * Math.log(m0 / (m0 - 7200)),
-    m1 = core + 3600,
-    second = isp * G * Math.log(m1 / (m1 - 3600)),
+  // Crossfeed: three engines empty the booster tanks (28800 kg), the empty boosters are dropped, and
+  // the core burns its own 14400 kg alone.
+  const first = isp * G * Math.log(m0 / (m0 - 28800)),
+    m1 = core + 14400,
+    second = isp * G * Math.log(m1 / (m1 - 14400)),
     plan = stagePerformance(parts);
   assert.deepEqual(
     plan.map(p => [p.stage, p.thrust, p.mass, p.fuel]),
     [
-      [0, 270000, m0, 7200],
-      [1, 90000, m1, 3600]
+      [0, 810000, m0, 28800],
+      [1, 270000, m1, 14400]
     ]
   );
   assert.ok(Math.abs(plan[0].dv - first) < 1e-9);
   assert.ok(Math.abs(plan[1].dv - second) < 1e-9);
-  assert.ok(Math.abs(plan[0].twr - 270000 / (m0 * G)) < 1e-12);
-  assert.ok(Math.abs(plan[1].twr - 90000 / (m1 * G)) < 1e-12);
+  assert.ok(Math.abs(plan[0].twr - 810000 / (m0 * G)) < 1e-12);
+  assert.ok(Math.abs(plan[1].twr - 270000 / (m1 * G)) < 1e-12);
   const gain = first + second - single;
-  assert.ok(gain > 2200 && gain < 2300, String(gain));
-  assert.equal(Math.round(single), 4900);
-  assert.equal(Math.round(first + second), 7139);
+  assert.ok(gain > 2600 && gain < 2700, String(gain));
+  assert.equal(Math.round(single), 6034);
+  assert.equal(Math.round(first + second), 8642);
   // Three tiers: stage 1 drops B, stage 2 drops A; each stage burns exactly the tier it is about to drop.
   assert.deepEqual(
     stagePerformance(chain()).map(p => [p.stage, p.thrust, p.fuel]),
@@ -352,7 +358,7 @@ test('Reference performance of an asparagus rocket matches the hand computation 
     late.map(p => [p.stage, p.fuel, p.dv]),
     [
       [0, 0, 0],
-      [1, 3600, second]
+      [1, 14400, second]
     ]
   );
   // The thrust-balance forecast follows the same drain: the core still burns after each separation.
@@ -373,7 +379,7 @@ test('Reference performance of an asparagus rocket matches the hand computation 
 
 test('The crossfeed switch is a separator setting: default off, symmetry-linked, validated and saved', () => {
   const parts = preset('asparagus'),
-    rings = parts.filter(p => p.type === 'decouplerSmall'),
+    rings = parts.filter(p => p.type === 'radialDecoupler'),
     tank = parts.find(p => p.type === 'tank');
   for (const type of ['decoupler', 'decouplerSmall', 'decouplerLarge']) {
     const row = partSettings({id: 'x', type, parent: null, stage: 0, p: [0, 0, 0], r: [0, 0, 0]}).find(
@@ -392,11 +398,11 @@ test('The crossfeed switch is a separator setting: default off, symmetry-linked,
   assert.ok(!validPartSetting(tank, 'fuelCrossfeed', true));
   for (const p of rings) p.symmetryGroup = 'boosters';
   const off = editSymmetrySetting(parts, rings[0].id, 'fuelCrossfeed', false);
-  assert.ok(off.filter(p => p.type === 'decouplerSmall').every(p => p.fuelCrossfeed === false));
+  assert.ok(off.filter(p => p.type === 'radialDecoupler').every(p => p.fuelCrossfeed === false));
   assert.equal(fuelNetworks(off).groups.length, 3);
   const one = editSymmetrySetting(off, rings[1].id, 'fuelCrossfeed', true, false);
   assert.deepEqual(
-    one.filter(p => p.type === 'decouplerSmall').map(p => p.fuelCrossfeed),
+    one.filter(p => p.type === 'radialDecoupler').map(p => p.fuelCrossfeed),
     [false, true]
   );
   assert.throws(() => editSymmetrySetting(parts, rings[0].id, 'fuelCrossfeed', 'on'));
@@ -406,8 +412,8 @@ test('The crossfeed switch is a separator setting: default off, symmetry-linked,
   assert.deepEqual(
     loaded.filter(p => p.fuelCrossfeed !== undefined).map(p => [p.type, p.fuelCrossfeed]),
     [
-      ['decouplerSmall', true],
-      ['decouplerSmall', true]
+      ['radialDecoupler', true],
+      ['radialDecoupler', true]
     ]
   );
   assert.equal(fuelNetworks(loaded).groups.length, 1);
@@ -415,7 +421,7 @@ test('The crossfeed switch is a separator setting: default off, symmetry-linked,
   assert.equal(exampleId(off, 'land'), 'custom');
   for (const value of ['true', 1, null]) {
     const bad = preset('asparagus');
-    bad.find(p => p.type === 'decouplerSmall').fuelCrossfeed = value;
+    bad.find(p => p.type === 'radialDecoupler').fuelCrossfeed = value;
     assert.throws(() => validateCraft({version: 1, parts: bad}), String(value));
   }
   const bad = preset('asparagus');
@@ -427,7 +433,7 @@ test('In flight the switch regroups the supply, transfers cross the separator, a
   const f = new Flight(preset('asparagus'), 'orbit');
   let restored;
   try {
-    const ring = f.parts.find(p => p.type === 'decouplerSmall'),
+    const ring = f.parts.find(p => p.type === 'radialDecoupler'),
       coreTank = f.parts.find(p => p.type === 'tank'),
       boosterTank = f.parts.find(p => p.parent === ring.id),
       boosterEngine = f.parts.find(p => p.parent === boosterTank.id && PARTS[p.type].thrust);
@@ -469,26 +475,26 @@ test('A booster stage reads as spent when its own tanks are empty, not when the 
     fuel = createFuel(parts),
     networks = fuelNetworks(parts),
     [outer, inner] = networks.groups[0].tiers;
-  assert.deepEqual(separationFuelLevels(parts, fuel).get(1), {capacity: 7200, remaining: 7200});
+  assert.deepEqual(separationFuelLevels(parts, fuel).get(1), {capacity: 28800, remaining: 28800});
   assert.equal(separationFuelLevels(parts, fuel).size, 1);
   assert.equal(separationDue(parts, fuel, 0), false);
   // The engine gauge of stage 0 shows the merged supply.
   assert.deepEqual(
     [stageFuelLevels(parts, fuel).get(0).capacity, stageFuelLevels(parts, fuel).get(0).remaining],
-    [10800, 10800]
+    [43200, 43200]
   );
   for (const t of outer) fuel.set(t.id, 0);
-  assert.deepEqual(separationFuelLevels(parts, fuel).get(1), {capacity: 7200, remaining: 0});
+  assert.deepEqual(separationFuelLevels(parts, fuel).get(1), {capacity: 28800, remaining: 0});
   assert.equal(separationDue(parts, fuel, 0), true);
   assert.equal(separationDue(parts, fuel, 1), false);
-  assert.equal(stageFuelLevels(parts, fuel).get(0).remaining, 3600);
+  assert.equal(stageFuelLevels(parts, fuel).get(0).remaining, 14400);
   assert.equal(stageFuelLevels(parts, fuel).get(0).unfed, 0);
-  assert.equal(inner.length, 2);
+  assert.equal(inner.length, 8);
   // A booster tank switched off keeps its fuel out of the supply and out of the signal.
   const held = structuredClone(parts),
     heldFuel = createFuel(held);
   held.find(p => p.id === outer[0].id).fuelEnabled = false;
-  assert.equal(separationFuelLevels(held, heldFuel).get(1).capacity, 5400);
+  assert.equal(separationFuelLevels(held, heldFuel).get(1).capacity, 27000);
   // A chain reports each separation by the tanks it discards; without crossfeed there is no signal.
   const three = chain(),
     threeFuel = createFuel(three);
@@ -511,7 +517,7 @@ test('The asparagus example flies to orbit, staged when the booster tanks are em
     f = new Flight(parts, 'land'),
     pilot = new LaunchPilot();
   try {
-    assert.equal(parts.length, 18);
+    assert.equal(parts.length, 38);
     const boosterTanks = f.networks.groups[0].tiers[0].map(p => p.id),
       coreTanks = f.networks.groups[0].tiers[1].map(p => p.id);
     let previous = new Map(f.fuel),
@@ -528,7 +534,7 @@ test('The asparagus example flies to orbit, staged when the booster tanks are em
         stagedAt = i;
         for (const id of boosterTanks) assert.ok(previous.get(id) < 0.001);
         for (const id of coreTanks) assert.ok(f.fuel.get(id) > 1790, String(f.fuel.get(id)));
-        assert.equal(f.parts.length, 6);
+        assert.equal(f.parts.length, 12);
         assert.equal(f.networks.groups.length, 1);
         assert.equal(f.networks.groups[0].tiers, undefined);
         previous = new Map(f.fuel);
@@ -550,12 +556,13 @@ test('The asparagus example flies to orbit, staged when the booster tanks are em
     assert.equal(f.stage, 1);
     assert.ok(f.orbit.periapsis > 74000);
     assert.ok(f.orbit.apoapsis < 200000);
-    assert.ok(f.fuelRatio > 0.3);
-    assert.ok(Math.abs(burned - (10800 - f.fuelRatio * 3600)) < 1e-6);
+    assert.ok(f.fuelRatio > 0.5);
+    assert.ok(Math.abs(burned - (43200 - f.fuelRatio * 14400)) < 1e-6);
   } finally {
     f.dispose();
   }
-  // The same rocket without crossfeed arrives with its boosters still attached and almost dry.
+  // The same rocket without crossfeed arrives with its boosters still attached and a seventh of its
+  // propellant (the crossfed core keeps over half of its own).
   const twin = preset('asparagus');
   for (const p of twin) delete p.fuelCrossfeed;
   const g = new Flight(twin, 'land'),
@@ -567,7 +574,7 @@ test('The asparagus example flies to orbit, staged when the booster tanks are em
     }
     assert.equal(g.crashed, false);
     assert.equal(g.stage, 0);
-    assert.ok(g.fuelRatio < 0.1);
+    assert.ok(g.fuelRatio < 0.2);
   } finally {
     g.dispose();
   }
@@ -588,8 +595,8 @@ test('The automatic ascent drops the empty boosters of the asparagus example and
     }
     assert.equal(pilot.phase, '周回達成');
     assert.equal(f.crashed, false);
-    assert.equal(f.parts.length, 6);
-    assert.ok(core.length === 2 && core.every(n => n > 1790));
+    assert.equal(f.parts.length, 12);
+    assert.ok(core.length === 8 && core.every(n => n > 1790));
     assert.ok(f.orbit.periapsis >= 88000 && f.orbit.apoapsis <= 92000);
     assert.ok(f.fuelRatio > 0.3);
   } finally {

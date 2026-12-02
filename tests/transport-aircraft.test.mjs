@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {departurePitch} from './fixtures/departure.mjs';
 import assert from 'node:assert/strict';
 import {PARTS, preset, nodes} from '../dist/catalog.js';
 import {Flight, statistics, validateCraft} from '../dist/core.js';
@@ -26,7 +27,7 @@ test('six-engine transport taxis, takes off and preserves all engines and wheels
     try {
       for (let i = 0; i < 120 * 120; i++) {
         const t = i / 120;
-        f.step(1 / 120, {pitch: t > 15 && t < 45 ? -1 : 0});
+        f.step(1 / 120, {pitch: departurePitch(f, t, {rotate: 15, attitude: 10})});
         assert.equal(f.crashed, false);
         if (i === 10 * 120) assert.equal(f.telemetry.contacts, 32);
       }

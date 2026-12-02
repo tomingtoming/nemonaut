@@ -11,19 +11,28 @@ const legacyWings = new Set([
   'transportWing',
   'transportWingRoot',
   'wingStraight',
+  'lightWing',
   'wingMid',
   'wingDelta'
 ]);
 test('declared placement and mirror rotations preserve all legacy catalog poses', () => {
-  const parent = new T.Quaternion().setFromEuler(new T.Euler(0.4, -0.8, 1.3));
+  const parent = new T.Quaternion().setFromEuler(new T.Euler(0.4, -0.8, 1.3)),
+    axis = new T.Vector3(0, 1, 0).applyQuaternion(parent);
   for (const type of Object.keys(PARTS)) {
     for (const normal of [
       new T.Vector3(1, 2, 3).normalize(),
       new T.Vector3(-1, 0, 0),
       new T.Vector3(0, 1, 0)
     ]) {
+      // Wings turn their root into the surface and their chord along the parent's axis.
       const expected = legacyWings.has(type)
-        ? new T.Quaternion().setFromUnitVectors(new T.Vector3(1, 0, 0), normal)
+        ? new T.Quaternion().setFromRotationMatrix(
+            new T.Matrix4().makeBasis(
+              normal,
+              axis.clone().projectOnPlane(normal).normalize(),
+              normal.clone().cross(axis.clone().projectOnPlane(normal).normalize())
+            )
+          )
         : parent;
       assert.ok(nodePlacementRotation(type, normal, parent).angleTo(expected) < 1e-7, type);
     }
@@ -32,9 +41,14 @@ test('declared placement and mirror rotations preserve all legacy catalog poses'
       new T.Matrix4().makeRotationFromQuaternion(parent).premultiply(reflect).multiply(reflect)
     );
     // Stabilisers and control surfaces turn about Y as wings do.
-    if (legacyWings.has(type) || PARTS[type].wing || type === 'radialDecoupler')
+    if (
+      legacyWings.has(type) ||
+      PARTS[type].wing ||
+      type === 'radialDecoupler' ||
+      type.startsWith('fairingHalf')
+    )
       expected.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI));
-    else if (PARTS[type].solarPower)
+    else if (PARTS[type].solarPower || type === 'testRadiator')
       expected.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI));
     assert.ok(
       symmetryPlacementPoses(new T.Vector3(2, 3, 4), parent, 'mirror', 'sph', type)[1].q.angleTo(expected) <

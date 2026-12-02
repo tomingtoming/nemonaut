@@ -77,6 +77,28 @@ const TIERS: Record<
     minRenderScale: 0.6
   }
 };
+// Content that is built without a renderer at hand (procedural textures, part and scenery materials, the
+// hangar) asks for the tier here. Both renderers of a page run on the same tier and announce it before they
+// draw; until then, and everywhere in the node tests, it is `high`.
+let content: RenderTier = 'high';
+const followers: (() => void)[] = [];
+export function setContentTier(tier: RenderTier): void {
+  if (tier === content) return;
+  content = tier;
+  for (const follow of followers) follow();
+}
+export const contentTier = (): RenderTier => content;
+/** Runs `apply` now and again when the tier is announced: for what a module builds while it is imported. */
+export function followContentTier(apply: () => void): void {
+  followers.push(apply);
+  apply();
+}
+/**
+ * Anisotropic filtering of the tiling noise and foliage textures. On ground seen at a grazing angle every
+ * tap of a 4x filter costs up to four: on the space centre's terrain 4x cost 0.9 ms against 1x on `high`
+ * and 2x 0.3 ms on `medium` (Radeon 780M), so only `high` filters, at 2x.
+ */
+export const textureAnisotropy = (): number => ({low: 1, medium: 1, high: 2})[content];
 export const defaultTier = (isTouch: boolean): RenderTier => (isTouch ? 'medium' : 'high');
 /** The `?quality=low|medium|high` override in a URL's query string, or null. */
 export function tierOverride(search: string): RenderTier | null {

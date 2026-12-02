@@ -17,8 +17,9 @@ export interface EnginePlumeDefinition {
   gimbalPivot?: readonly number[];
   isp?: number;
   ispSeaLevel?: number;
+  solidMotor?: boolean;
 }
-export type PlumeKind = 'kerosene' | 'hydrogen' | 'jet' | 'rcs';
+export type PlumeKind = 'kerosene' | 'hydrogen' | 'solid' | 'jet' | 'rcs';
 interface PlumeLook {
   core: readonly [number, number, number];
   mantle: readonly [number, number, number];
@@ -51,6 +52,17 @@ const LOOKS: Record<PlumeKind, PlumeLook> = {
     length: 6,
     light: [0.7, 0.8, 1]
   },
+  // A solid motor: burning aluminium, a brilliant orange-white flame so dense with glowing particles that
+  // it reads opaque; wider and shorter than a liquid engine's, with no shock diamonds to see.
+  solid: {
+    core: [5.6, 4.5, 2.9],
+    mantle: [4.6, 2.3, 0.6],
+    outer: [2.2, 0.85, 0.2],
+    diamonds: 0,
+    spread: 0.2,
+    length: 5.5,
+    light: [1, 0.74, 0.42]
+  },
   jet: {
     core: [1.8, 2.8, 5],
     mantle: [2.4, 1.05, 0.33],
@@ -70,6 +82,10 @@ const LOOKS: Record<PlumeKind, PlumeLook> = {
     light: [0.8, 0.9, 1]
   }
 };
+/** Seconds a solid motor's flame takes to die at burn-out. */
+const TAIL_OFF = 1;
+/** The effect clock (s) as last given to setPlumeAmbient, unwrapped. */
+let clock = 0;
 /** Sea-level pressure (Pa) the expansion is measured against. */
 const SEA_LEVEL_PRESSURE = 101325;
 const ambient = {
@@ -113,6 +129,7 @@ export function setPlumeAmbient(
   groundPoint?: T.Vector3,
   up?: T.Vector3
 ): void {
+  clock = time;
   ambient.uTime.value = time % 512;
   ambient.uVacuum.value = plumeExpansion(pressure);
   ground.present = !!groundPoint && !!up;
@@ -375,6 +392,7 @@ function gimbalPivotY(d: EnginePlumeDefinition): number {
 /** The look of an engine's exhaust: jets breathe air; engines that only work in vacuum burn hydrogen blue. */
 export function enginePlumeKind(d: EnginePlumeDefinition): PlumeKind {
   if (d.thrustMedium === 'air') return 'jet';
+  if (d.solidMotor) return 'solid';
   return d.isp && d.ispSeaLevel && d.ispSeaLevel < 0.5 * d.isp ? 'hydrogen' : 'kerosene';
 }
 /**
@@ -386,13 +404,15 @@ export function setPlumeGain(gain: number): void {
 }
 export function plumeLight(mesh: T.Object3D): readonly [number, number, number] {
   const kind: unknown = mesh.userData.plume;
-  return kind === 'hydrogen' || kind === 'jet' || kind === 'rcs' ? LOOKS[kind].light : LOOKS.kerosene.light;
+  return kind === 'hydrogen' || kind === 'solid' || kind === 'jet' || kind === 'rcs'
+    ? LOOKS[kind].light
+    : LOOKS.kerosene.light;
 }
 // Keep the nozzle exit fixed while scaling the plume along its exhaust axis.
 export function createEnginePlume(definition: EnginePlumeDefinition, gimballed = false): PlumeMesh {
   const diameter = definition.size[0] / 1.25,
     kind = enginePlumeKind(definition),
-    mesh = createPlume(kind, 0.36 * diameter, LOOKS[kind].length * diameter);
+    mesh = createPlume(kind, (kind === 'solid' ? 0.46 : 0.36) * diameter, LOOKS[kind].length * diameter);
   mesh.position.y = -definition.size[1] / 2 - (gimballed ? gimbalPivotY(definition) : 0);
   mesh.userData.nominalThrust = definition.thrust;
   return mesh;
@@ -402,7 +422,28 @@ export function createEnginePlume(definition: EnginePlumeDefinition, gimballed =
 export function updateEnginePlume(mesh: PlumeMesh, thrust: number, crashed: boolean): void {
   const ratio = Math.min(1, Math.max(0, thrust / (mesh.userData.nominalThrust || 1))),
     length: unknown = mesh.userData.plumeLength;
-  mesh.visible = thrust > 1 && !crashed;
-  mesh.scale.y = (typeof length === 'number' ? length : 1) * (0.4 + 0.6 * ratio);
-  setPlumePower(mesh, ratio);
+  let power = ratio,
+    visible = thrust > 1 && !crashed;
+  if (visible) {
+    mesh.userData.burnPower = ratio;
+    mesh.userData.burnEnd = undefined;
+  } else if (mesh.userData.plume === 'solid' && !crashed && typeof mesh.userData.burnPower === 'number') {
+    // Tail-off: a solid motor does not cut out, the last grain sputters for a second.
+    const end: unknown = mesh.userData.burnEnd,
+      since = clock - (typeof end === 'number' ? end : (mesh.userData.burnEnd = clock));
+    if (since >= 0 && since < TAIL_OFF) {
+      const left = 1 - since / TAIL_OFF;
+      power =
+        mesh.userData.burnPower * left * left * (0.55 + 0.45 * Math.sin(since * 61) * Math.sin(since * 23));
+      visible = power > 0.01;
+    }
+  }
+  mesh.visible = visible;
+  mesh.scale.y = (typeof length === 'number' ? length : 1) * (0.4 + 0.6 * power);
+  setPlumePower(mesh, power);
+}
+/** Seconds since a solid motor's plume burnt out, or null while it burns or before it was lit. */
+export function plumeBurnout(mesh: T.Object3D): number | null {
+  const end: unknown = mesh.userData.burnEnd;
+  return mesh.userData.plume === 'solid' && typeof end === 'number' && clock >= end ? clock - end : null;
 }

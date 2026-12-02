@@ -1,6 +1,6 @@
 import {cargoShellBoxes, hasCargoBay, type CargoBox} from './cargo-geometry.js';
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {PARTS, type PartDefinition} from './catalog.js';
 import {partRotation, type AeroPart} from './aero.js';
 import {gearRetracted} from './landing-gear.js';
 import physics, {sharedPhysics} from './physics.js';
@@ -30,6 +30,19 @@ export interface BodyDragResult {
   force: T.Vector3;
   cdArea: number;
 }
+/** Drag coefficient of a bluff box face, on the face area. */
+export const BLUFF_FACE_DRAG = 0.4;
+/**
+ * Drag coefficients of a part's +Y and -Y faces, on the area of the box face. A disc is a round plate
+ * (Cd 1.1 on its circle) either way; a streamlined nose is faired on +Y only; a part may declare both.
+ */
+export function axialDragCoefficients(
+  d: Pick<PartDefinition, 'bodyDragShape' | 'streamlinedNose' | 'axialDrag'>
+): [number, number] {
+  if (d.bodyDragShape === 'disc-y') return [(Math.PI / 4) * 1.1, (Math.PI / 4) * 1.1];
+  if (d.axialDrag) return [d.axialDrag[0], d.axialDrag[1]];
+  return [d.streamlinedNose ? 0.15 : BLUFF_FACE_DRAG, BLUFF_FACE_DRAG];
+}
 export function bodyDragBoxes(parts: BodyDragPart[], gearDeployed = true): BodyDragBox[] {
   return parts
     .filter(p => !PARTS[p.type].wing && !gearRetracted(p, gearDeployed))
@@ -38,7 +51,7 @@ export function bodyDragBoxes(parts: BodyDragPart[], gearDeployed = true): BodyD
         rotation = partRotation(p),
         pieces: CargoBox[] = hasCargoBay(d)
           ? cargoShellBoxes(d, p.cargoOpen)
-          : [{center: [0, 0, 0], size: d.size}];
+          : [{center: d.dragBox?.center ?? [0, 0, 0], size: d.dragBox?.size ?? d.size}];
       return pieces.map(piece => {
         const q = rotation
           .clone()
@@ -68,7 +81,7 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
       sum +
       4 *
         (b.half.x * b.half.y + b.half.y * b.half.z + b.half.z * b.half.x) *
-        (PARTS[b.type].bodyDragShape === 'disc-y' ? 1.1 : 0.4),
+        (PARTS[b.type].bodyDragShape === 'disc-y' ? 1.1 : BLUFF_FACE_DRAG),
     0
   );
   const wasm = sharedPhysics();
@@ -83,8 +96,7 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
       box.center.toArray(rows, j);
       box.half.toArray(rows, j + 3);
       box.axes.forEach((axis, k) => axis.toArray(rows, j + 6 + 3 * k));
-      rows[j + 15] = Number(d.bodyDragShape === 'disc-y');
-      rows[j + 16] = Number(!!d.streamlinedNose);
+      [rows[j + 15], rows[j + 16]] = axialDragCoefficients(d);
     });
     const model: BodyAerodynamics = {
       maxCdArea,

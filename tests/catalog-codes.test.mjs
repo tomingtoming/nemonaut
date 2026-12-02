@@ -15,7 +15,7 @@ test('new cross-category reuse is detected', () => {
 test('model numbers use the same catalog quantity throughout each variant family', () => {
   const families = [
     [['FT', 'AF'], part => part.fuel], // kg
-    [['RE', 'SL', 'VX', 'TJ', 'TF', 'MP'], part => part.thrust / 1000], // kN
+    [['RE', 'SL', 'VX', 'TJ', 'TF', 'MP', 'AP', 'AN', 'SR'], part => part.thrust / 1000], // kN
     [['AD', 'DC'], part => Math.max(...part.stackDiameters) * 100], // larger mating diameter, cm
     [['SW', 'RF', 'ST', 'EL', 'FP', 'AL', 'RD', 'WI', 'TW', 'TS', 'TE'], part => part.size[0]], // span, m
     [['NG', 'MG', 'RW'], part => part.size[1]], // wheel diameter, m
@@ -23,6 +23,9 @@ test('model numbers use the same catalog quantity throughout each variant family
     [['BT'], part => part.ballast / 1000], // ballast capacity, tonnes
     [['HS'], part => part.size[0] * 10], // shield diameter, dm
     [['DA'], part => part.size[0]], // dish diameter, m
+    [['PF'], part => part.size[2] / 1.5], // fairing base diameter, m
+    [['FL'], part => part.size[1]], // float length, m
+    [['SP', 'RP'], part => Math.max(part.size[0], part.size[1])], // longer side, m
     [['DP'], part => Math.floor(part.size[0] * 10)], // port diameter, dm
     [['NC', 'BM', 'TR'], part => part.size[1]] // length, m
   ];

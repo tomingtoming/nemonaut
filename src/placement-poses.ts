@@ -73,14 +73,23 @@ export function symmetryPlacementPoses(
   });
 }
 
-/** Orient a declared attachment node; otherwise inherit the parent's orientation. */
+/**
+ * Orient a declared attachment node; otherwise inherit the parent's orientation. A part whose placement
+ * node is its surface mount (wings, fins) turns exactly as surface placement turns it, so both modes lay
+ * the chord along the parent's axis.
+ */
 export function nodePlacementRotation(type: PartType, normal: T.Vector3, parent: T.Quaternion): T.Quaternion {
-  const index = PARTS[type].placementNode;
+  const d = PARTS[type],
+    index = d.placementNode;
   if (index === undefined) return parent.clone();
   const node = nodes(type)[index];
   if (!node) throw Error('優先接続点がありません');
-  return new T.Quaternion().setFromUnitVectors(
-    new T.Vector3(...nodeAxis(node)).normalize(),
-    normal.clone().normalize().negate()
-  );
+  const axis = new T.Vector3(...nodeAxis(node)).normalize();
+  if (
+    d.surfaceUp &&
+    d.surfaceMount &&
+    axis.distanceTo(new T.Vector3(...d.surfaceMount.slice(3)).normalize()) < 1e-9
+  )
+    return mountPose(d, new T.Vector3(), normal, {rotation: parent}).q;
+  return new T.Quaternion().setFromUnitVectors(axis, normal.clone().normalize().negate());
 }

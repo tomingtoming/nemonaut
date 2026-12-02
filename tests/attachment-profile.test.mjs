@@ -44,7 +44,9 @@ test('engine mount sizes are declared without treating the nozzle as a mating fl
     ['engineSeaMedium', 'tank'],
     ['engineVacMedium', 'tank'],
     ['engineSeaLarge', 'tankLarge'],
-    ['engineVacLarge', 'tankLarge']
+    ['engineVacLarge', 'tankLarge'],
+    ['engineSeaXL', 'fuselageLarge'],
+    ['engineVacXL', 'fuselageLarge']
   ]) {
     assert.equal(attachmentFit(tank, 1, engine, 0), 'matched');
     assert.equal(attachmentProfile(engine, 1), null);

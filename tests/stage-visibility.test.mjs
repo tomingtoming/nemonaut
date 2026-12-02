@@ -61,7 +61,7 @@ test('unchanged stage reapplies to rebuilt objects and releases removed objects'
   assert.equal(replacement.material, source);
 });
 
-test('retained visualization follows 29/13/8 stages and independent reference craft', () => {
+test('retained visualization follows 23/12/8 stages and independent reference craft', () => {
   const rocket = preset('lunar-expedition'),
     other = preset('rocket').map(p => ({
       ...p,
@@ -81,7 +81,7 @@ test('retained visualization follows 29/13/8 stages and independent reference cr
   }
   assert.deepEqual(
     stageThrustDiagnostics(parts, rocket[0].id).stages.map(s => s.partIds.length),
-    [29, 13, 8]
+    [23, 12, 8]
   );
   const otherControl = other.find(p => p.type === 'capsule');
   const otherStage = stageThrustDiagnostics(parts, otherControl.id).stages[0];

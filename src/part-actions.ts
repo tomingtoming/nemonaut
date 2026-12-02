@@ -75,7 +75,10 @@ export function partActions(f: PartActionFlight | null | undefined, id: string):
           }
         ]
       : []),
-    ...(d.thrust ? [{key: 'engine', label: 'エンジン', on: f.active.has(id), globalOff: false}] : []),
+    // No start/stop for a solid motor: staging lights it and it burns out.
+    ...(d.thrust && !d.solidMotor
+      ? [{key: 'engine', label: 'エンジン', on: f.active.has(id), globalOff: false}]
+      : []),
     ...partSettings(p)
       .filter(s => s.type === 'boolean')
       .map(s => ({key: s.key, label: s.label, on: s.value, globalOff: isEquipmentKey(s.key) && !f[s.key]}))
@@ -100,6 +103,8 @@ export function setPartAction(
   }
   if (key === 'engine') {
     if (on && f.thermal.get(id)?.failed) return false;
+    // A solid motor is lit by staging only and, once lit, burns out: no start, stop or relight by hand.
+    if (p && PARTS[p.type].solidMotor) return false;
     if (on) {
       f.active.add(id);
       f.started = true;
@@ -128,6 +133,8 @@ export function setPartThrustLimit(
     !f ||
     !canControl(f) ||
     !PARTS[p.type].thrust ||
+    // Solids are tailored on the ground: their limit is a workshop setting, fixed in flight.
+    PARTS[p.type].solidMotor ||
     !Number.isFinite(value) ||
     value < 0 ||
     value > 1

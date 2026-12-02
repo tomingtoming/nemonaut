@@ -77,8 +77,15 @@ export class LaunchPilot {
       angle = (T.MathUtils.clamp((o.altitude - 800) / 34200, 0, 1) * Math.PI) / 3;
       this.phase = '重力ターン';
     } else {
-      const thrust = f.parts.filter(p => f.active.has(p.id)).reduce((s, p) => s + engineMaxThrust(p), 0),
+      // Solid motors still burning push at full whatever the throttle says: the liquid engines are
+      // throttled for the rest of the acceleration wanted. Spent solids count for nothing.
+      const lit = f.parts.filter(p => f.active.has(p.id)),
+        committed = lit
+          .filter(p => PARTS[p.type].solidMotor && (f.fuel.get(p.id) || 0) > 0)
+          .reduce((s, p) => s + engineMaxThrust(p), 0),
+        thrust = lit.filter(p => !PARTS[p.type].solidMotor).reduce((s, p) => s + engineMaxThrust(p), 0),
         a = thrust / f.stats.mass,
+        pushed = committed / f.stats.mass,
         vt = f.vel.dot(tangent),
         target = T.MathUtils.clamp((90000 - o.altitude) / 50, -100, 500),
         ar = (target - o.vertical) / 12 + o.gravity - (vt * vt) / o.radius;
@@ -86,7 +93,7 @@ export class LaunchPilot {
       // orbital energy while they are still climbing out of the atmosphere.
       const at = T.MathUtils.clamp((o.circularSpeed - vt) / 20, -20, 30);
       angle = Math.atan2(at, ar);
-      f.throttle = T.MathUtils.clamp(Math.hypot(ar, at) / Math.max(a, 0.01), 0, 1);
+      f.throttle = T.MathUtils.clamp((Math.hypot(ar, at) - pushed) / Math.max(a, 0.01), 0, 1);
       this.phase = '軌道投入';
     }
     f.holdQ = new T.Quaternion().setFromUnitVectors(

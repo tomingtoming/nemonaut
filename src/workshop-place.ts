@@ -261,7 +261,23 @@ function posePlacement(e: PointerEvent) {
     draft = state.branchDraft;
   if (draft) q.setFromEuler(new T.Euler(...partById(draft.parts, draft.rootId).r));
   else if (horizontal) q.setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2);
-  if (hit && kind === 'node') {
+  if (hit && kind !== 'free' && PARTS[state.placing].surfaceCentred && !draft) {
+    // A fairing half goes on the end face of the part under the payload, whatever stands on its node:
+    // the nearer end of the part hit, facing the side of the axis that was hit.
+    hit.root.updateWorldMatrix(true, false);
+    const axis = new T.Vector3(0, 1, 0).applyQuaternion(hit.root.quaternion),
+      end = Math.sign(hit.point.clone().sub(hit.root.position).dot(axis)) || 1,
+      pose = surfaceHitPose(
+        state.placing,
+        surfaceParent(partById(state.parts, hit.id).type, hit.root),
+        hit.point,
+        axis.multiplyScalar(end),
+        bayVertical()
+      );
+    q.copy(pose.q);
+    pos.copy(pose.pos);
+    attachment = {mode: 'surface'};
+  } else if (hit && kind === 'node') {
     const used = occupiedNodes(state.parts.filter(p => !state.movingBranch?.ids.has(p.id))),
       target = partById(state.parts, hit.id),
       internal = state.branchDraft ? occupiedNodes(state.branchDraft.parts) : new Map(),

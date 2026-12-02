@@ -17,6 +17,11 @@ const args = process.argv.slice(2),
   only = option('scenes')?.split(','),
   query = option('query') ?? '',
   outDir = path.resolve(root, option('out') ?? 'artifacts/shots', label),
+  // --settle=<s>: extra seconds before measuring (post-boot work: thumbnails, the flight-world prebuild).
+  // --probe=<file>: instead of measuring, evaluates the file's text (an async function expression) in the
+  // page once the scene stands, and prints what it returns.
+  settle = Number(option('settle') ?? 0),
+  probe = option('probe'),
   width = Number(option('width') ?? 1600),
   height = Number(option('height') ?? 900);
 
@@ -96,6 +101,7 @@ const SCENES = [
     camera: {fixed: true, distance: 30, elevation: 6, azimuth: 125}
   },
   // Part line-ups: `parts` replaces the craft by loose parts, [type, position, rotation (radians)].
+  // With `assembled: true` the parts keep their relative heights (a posed aircraft, not a line-up).
   {
     name: 'parts-pods',
     at: 'workshop',
@@ -272,6 +278,109 @@ const SCENES = [
     ],
     camera: {fixed: true, look: [1.6, 1.1, 0], distance: 9.5, elevation: 14, azimuth: -75}
   },
+  {
+    name: 'parts-fairing',
+    at: 'workshop',
+    parts: [
+      ['tank', [0, 1, 0]],
+      ['fairingHalfSmall', [0.46875, 3.5, 0]],
+      ['fairingHalfSmall', [-0.46875, 3.5, 0], [0, 3.14159, 0]],
+      ['fairingHalfMedium', [4, 3, 0], [0, 1.2, 0]]
+    ],
+    camera: {fixed: true, look: [1.5, 2.6, 0], distance: 13, elevation: 10, azimuth: -70}
+  },
+  {
+    name: 'parts-fighter',
+    at: 'workshop',
+    parts: [
+      ['cockpitFighter', [0, 1.5, 3.45], [1.5708, 0, 0]],
+      ['intake', [0, 1.5, 1.7], [1.5708, 0, 0]],
+      ['tank', [0, 1.5, 0.2], [1.5708, 0, 0]],
+      ['jetAfterburner', [0, 1.5, -2], [1.5708, 0, 0]],
+      ['wingDelta', [1.85, 1.5, -0.6], [1.5708, 0, 0]],
+      ['wingDelta', [-1.85, 1.5, -0.6], [1.5708, 3.14159, 0]],
+      ['solarLarge', [5.5, 3, -1], [0, 0, 1.5708]]
+    ],
+    camera: {fixed: true, look: [0.8, 1.5, 0.6], distance: 9, elevation: 22, azimuth: -35}
+  },
+  {
+    name: 'parts-ship',
+    at: 'workshop',
+    parts: [
+      ['hullBow', [0, 1.7, 3], [1.5708, 3.14159, 0]],
+      ['hullStern', [0, 1.7, -3], [1.5708, 3.14159, 0]],
+      ['deckhouse', [0, 4.8, -1], [1.5708, 3.14159, 0]],
+      ['keel', [0, -0.4, 0], [1.5708, 3.14159, 0]],
+      ['pressureHull', [8, 1.6, 0], [1.5708, 0, 0]],
+      ['sail', [8, 3.8, 0], [1.5708, 3.14159, 0]],
+      ['floatSmall', [5, 0.4, 3], [1.5708, 3.14159, 0]]
+    ],
+    camera: {fixed: true, look: [3, 2, 0], distance: 17, elevation: 14, azimuth: -55}
+  },
+  {
+    name: 'parts-motors',
+    at: 'workshop',
+    parts: [
+      ['srbMedium', [0, 3, 0]],
+      ['srbSmall', [-1.3, 1.5, 0]],
+      ['srbLarge', [2.6, 6, 0]],
+      ['airscrewSmall', [-3.2, 1.2, 0], [1.2, 0, 0]],
+      ['radiatorLarge', [-5.6, 3, 0]],
+      ['airscrewLarge', [-10, 3, 0], [1.2, 0, 0]]
+    ],
+    camera: {fixed: true, look: [-2.5, 3.4, 0], distance: 17, elevation: 8, azimuth: -70}
+  },
+  // The light-aircraft family assembled as a high-wing four-seater (parts hang from the cabin).
+  {
+    name: 'parts-light',
+    assembled: true,
+    at: 'workshop',
+    parts: [
+      ['lightCabin', [0, 1.3, 0], [1.5708, 3.1416, 0]],
+      ['lightNose', [0, 1.3, 1.4], [1.5708, 3.1416, 0]],
+      ['airscrewSmall', [0, 1.3, 2.3], [1.5708, 3.1416, 0]],
+      ['lightTail', [0, 1.3, -3.2], [1.5708, 3.1416, 0]],
+      ['lightWing', [3.325, 1.93, 0.2], [1.5708, 0, 0]],
+      ['lightWing', [-3.325, 1.93, 0.2], [1.5708, 3.1416, 0]],
+      ['aileron', [4.9, 1.93, -0.7], [1.5708, 0, 0]],
+      ['aileron', [-4.9, 1.93, -0.7], [1.5708, 3.1416, 0]],
+      ['lightTailplane', [0.9, 1.6, -4.6], [1.5708, 0, 0]],
+      ['lightTailplane', [-0.9, 1.6, -4.6], [1.5708, 3.1416, 0]],
+      ['lightElevator', [0.9, 1.6, -5.15], [1.5708, 0, 0]],
+      ['lightElevator', [-0.9, 1.6, -5.15], [1.5708, 3.1416, 0]],
+      ['lightFin', [0, 2.45, -4.5], [1.5708, 1.5708, 0]],
+      ['lightRudder', [0, 2.5, -5.175], [1.5708, 1.5708, 0]],
+      ['lightNosegear', [0, 0.225, 1], [0, 0, 0]],
+      ['lightMaingear', [0.9, 0.225, -0.4], [0, 0, 0]],
+      ['lightMaingear', [-0.9, 0.225, -0.4], [0, 0, 0]]
+    ],
+    camera: {fixed: true, look: [0, 1.4, -1], distance: 13, elevation: 16, azimuth: -55}
+  },
+  {
+    name: 'parts-light-side',
+    assembled: true,
+    at: 'workshop',
+    parts: [
+      ['lightCabin', [0, 1.3, 0], [1.5708, 3.1416, 0]],
+      ['lightNose', [0, 1.3, 1.4], [1.5708, 3.1416, 0]],
+      ['airscrewSmall', [0, 1.3, 2.3], [1.5708, 3.1416, 0]],
+      ['lightTail', [0, 1.3, -3.2], [1.5708, 3.1416, 0]],
+      ['lightWing', [3.325, 1.93, 0.2], [1.5708, 0, 0]],
+      ['lightWing', [-3.325, 1.93, 0.2], [1.5708, 3.1416, 0]],
+      ['aileron', [4.9, 1.93, -0.7], [1.5708, 0, 0]],
+      ['aileron', [-4.9, 1.93, -0.7], [1.5708, 3.1416, 0]],
+      ['lightTailplane', [0.9, 1.6, -4.6], [1.5708, 0, 0]],
+      ['lightTailplane', [-0.9, 1.6, -4.6], [1.5708, 3.1416, 0]],
+      ['lightElevator', [0.9, 1.6, -5.15], [1.5708, 0, 0]],
+      ['lightElevator', [-0.9, 1.6, -5.15], [1.5708, 3.1416, 0]],
+      ['lightFin', [0, 2.45, -4.5], [1.5708, 1.5708, 0]],
+      ['lightRudder', [0, 2.5, -5.175], [1.5708, 1.5708, 0]],
+      ['lightNosegear', [0, 0.225, 1], [0, 0, 0]],
+      ['lightMaingear', [0.9, 0.225, -0.4], [0, 0, 0]],
+      ['lightMaingear', [-0.9, 0.225, -0.4], [0, 0, 0]]
+    ],
+    camera: {fixed: true, look: [0, 1.4, 0], distance: 14, elevation: 1, azimuth: 90}
+  },
   {name: 'pad-day', environment: 'land', camera: {distance: 19, elevation: 24, azimuth: 35}},
   {name: 'pad-wide', environment: 'land', camera: {distance: 160, elevation: 12, azimuth: 150}},
   {
@@ -353,6 +462,63 @@ const SCENES = [
     keys: ['h'],
     wait: 9,
     camera: {distance: 30, elevation: 5, azimuth: 40}
+  },
+  // Solid boosters: `craft` loads tools/shots-craft/<name>.json (two srbMedium on radial decouplers
+  // beside a 1.25 m core; the second Space drops them).
+  {
+    name: 'srb-liftoff',
+    craft: 'srb-pair',
+    environment: 'land',
+    keys: ['Space', 'z'],
+    wait: 0.1,
+    early: true,
+    camera: {distance: 24, elevation: 8, azimuth: 35}
+  },
+  {
+    name: 'srb-liftoff-night',
+    craft: 'srb-pair',
+    environment: 'land',
+    time: {sunElevation: -30, setting: true},
+    keys: ['Space', 'z'],
+    wait: 0.1,
+    early: true,
+    camera: {distance: 24, elevation: 6, azimuth: 60}
+  },
+  {
+    name: 'srb-ascent',
+    craft: 'srb-pair',
+    environment: 'land',
+    keys: ['Space', 'z'],
+    wait: 9,
+    early: true,
+    camera: {distance: 70, elevation: -8, azimuth: 60}
+  },
+  {
+    name: 'srb-burnout',
+    craft: 'srb-pair',
+    environment: 'land',
+    keys: ['Space', {key: 'z', hold: 40500}],
+    wait: 0.2,
+    early: true,
+    camera: {distance: 30, elevation: 10, azimuth: 60}
+  },
+  {
+    name: 'srb-separation',
+    craft: 'srb-pair',
+    environment: 'land',
+    keys: ['Space', {key: 'z', hold: 43500}, 'Space'],
+    wait: 0.3,
+    early: true,
+    camera: {distance: 30, elevation: 10, azimuth: 60}
+  },
+  {
+    name: 'atlas-liftoff',
+    example: ['rocket', 'atlas'],
+    environment: 'land',
+    keys: ['Space', 'z'],
+    wait: 3.5,
+    early: true,
+    camera: {distance: 80, elevation: 1, azimuth: 35}
   },
   {
     name: 'vacuum-burn',
@@ -526,32 +692,64 @@ try {
         if (!e.matches('#scene, #centerScene') && !e.querySelector('#scene, #centerScene'))
           e.style.visibility = visible ? '' : 'hidden';
     }, visible);
+  // Chromium does not wait for the GPU: with vsync off the page records frames far ahead (a burst of a few
+  // hundred callbacks 0.3 ms apart) and then stalls for about a second while the GPU works them off. The
+  // mean is therefore taken over whole burst-and-stall cycles, and gpuMs is the GPU time of the game's own
+  // render call (EXT_disjoint_timer_query_webgl2; null where the extension is missing).
   const measure = () =>
-    page.evaluate(
-      () =>
-        new Promise(resolve => {
-          const times = [];
-          let last = performance.now();
-          const start = last;
-          const tick = now => {
-            times.push(now - last);
-            last = now;
-            if (now - start < 3000) requestAnimationFrame(tick);
-            else {
-              times.shift();
-              times.sort((a, b) => a - b);
-              const mean = times.reduce((a, b) => a + b, 0) / times.length;
-              resolve({
-                frames: times.length,
-                meanMs: +mean.toFixed(2),
-                medianMs: +times[times.length >> 1].toFixed(2),
-                p95Ms: +times[Math.floor(times.length * 0.95)].toFixed(2)
-              });
+    page.evaluate(async () => {
+      const {state} = await import('./app-state.js');
+      const {sceneCore} = await import('./scene.js');
+      const view = state.atCenter ? state.centerView : sceneCore(),
+        target = view.pipeline ?? view.renderer,
+        gl = view.renderer.getContext(),
+        ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'),
+        render = target.render,
+        queries = [],
+        gpu = [];
+      if (ext)
+        target.render = function (...args) {
+          for (let i = queries.length - 1; i >= 0; i--)
+            if (gl.getQueryParameter(queries[i], gl.QUERY_RESULT_AVAILABLE)) {
+              if (!gl.getParameter(ext.GPU_DISJOINT_EXT))
+                gpu.push(gl.getQueryParameter(queries[i], gl.QUERY_RESULT) / 1e6);
+              gl.deleteQuery(queries[i]);
+              queries.splice(i, 1);
             }
-          };
-          requestAnimationFrame(tick);
-        })
-    );
+          const query = queries.length < 4 ? gl.createQuery() : null;
+          if (query) gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+          render.apply(this, args);
+          if (query) {
+            gl.endQuery(ext.TIME_ELAPSED_EXT);
+            queries.push(query);
+          }
+        };
+      const times = await new Promise(resolve => {
+        const times = [];
+        let last = performance.now();
+        const start = last;
+        const tick = now => {
+          times.push(now - last);
+          last = now;
+          if (now - start < 3000) requestAnimationFrame(tick);
+          else resolve(times.slice(1));
+        };
+        requestAnimationFrame(tick);
+      });
+      target.render = render;
+      const stalls = times.flatMap((t, i) => (t > 250 ? [i] : [])),
+        whole = stalls.length > 1 ? times.slice(stalls[0] + 1, stalls[stalls.length - 1] + 1) : times.slice(),
+        mean = whole.reduce((a, b) => a + b, 0) / whole.length;
+      times.sort((a, b) => a - b);
+      gpu.sort((a, b) => a - b);
+      return {
+        frames: times.length,
+        meanMs: +mean.toFixed(2),
+        medianMs: +times[times.length >> 1].toFixed(2),
+        p95Ms: +times[Math.floor(times.length * 0.95)].toFixed(2),
+        gpuMs: gpu.length ? +gpu[gpu.length >> 1].toFixed(2) : null
+      };
+    });
   const renderInfo = () =>
     page.evaluate(async () => {
       const {sceneCore} = await import('./scene.js');
@@ -583,30 +781,52 @@ try {
         }, scene.example);
         await page.waitForTimeout(1500);
       }
-      if (scene.parts) {
-        await page.evaluate(async list => {
-          const {state} = await import('./app-state.js');
-          const {part} = await import('./catalog.js');
-          const {rebuildCraft} = await import('./part-visuals.js');
-          const parts = [];
-          for (const [type, p, r] of list) parts.push(part(type, p, r ?? [0, 0, 0], parts[0]?.id ?? null));
-          state.parts = parts;
-          rebuildCraft();
-          // Stand every part on the same ground whatever height the scene gave it: loose parts have no
-          // attachment to hold them up, and a guessed height reads as hovering.
-          const T = await import('three');
-          const {objects} = await import('./scene.js');
-          for (const p of parts) {
-            const o = objects.get(p.id);
-            if (!o) continue;
-            const box = new T.Box3();
-            o.traverseVisible(m => m.isMesh && box.expandByObject(m));
-            if (!box.isEmpty()) p.p[1] -= box.min.y;
-          }
-          rebuildCraft();
-          // The hall, its floor height and the shadow fit follow the craft only through this.
+      if (scene.craft) {
+        // A craft the examples do not have, as the workshop holds it (parts with their attachments).
+        const parts = JSON.parse(
+          await readFile(path.join(root, 'tools', 'shots-craft', scene.craft + '.json'), 'utf8')
+        );
+        await page.evaluate(async parts => {
+          (await import('./app-state.js')).state.parts = parts;
+          (await import('./part-visuals.js')).rebuildCraft();
           (await import('./workshop-bay.js')).updateWorkshop();
-        }, scene.parts);
+        }, parts);
+        await page.waitForTimeout(1000);
+      }
+      if (scene.parts) {
+        await page.evaluate(
+          async ({list, assembled}) => {
+            const {state} = await import('./app-state.js');
+            const {part} = await import('./catalog.js');
+            const {rebuildCraft} = await import('./part-visuals.js');
+            const parts = [];
+            for (const [type, p, r] of list) parts.push(part(type, p, r ?? [0, 0, 0], parts[0]?.id ?? null));
+            state.parts = parts;
+            rebuildCraft();
+            // Stand every part on the same ground whatever height the scene gave it: loose parts have no
+            // attachment to hold them up, and a guessed height reads as hovering.
+            const T = await import('three');
+            const {objects} = await import('./scene.js');
+            // A line-up grounds each part by itself; an `assembled` scene keeps the parts' relative heights
+            // and stands the whole assembly on the floor (grounding its wing and tail one by one would
+            // drop them to wheel level).
+            const lowest = [];
+            for (const p of parts) {
+              const o = objects.get(p.id);
+              if (!o) continue;
+              const box = new T.Box3();
+              o.traverseVisible(m => m.isMesh && box.expandByObject(m));
+              if (box.isEmpty()) continue;
+              if (assembled) lowest.push(box.min.y);
+              else p.p[1] -= box.min.y;
+            }
+            if (assembled && lowest.length) for (const p of parts) p.p[1] -= Math.min(...lowest);
+            rebuildCraft();
+            // The hall, its floor height and the shadow fit follow the craft only through this.
+            (await import('./workshop-bay.js')).updateWorkshop();
+          },
+          {list: scene.parts, assembled: !!scene.assembled}
+        );
         await page.waitForTimeout(1000);
       }
       if (scene.environment) {
@@ -711,7 +931,12 @@ try {
         await page.screenshot({path: path.join(outDir, scene.name + '.png')});
         await setUi(true);
       }
-      await page.waitForTimeout(700);
+      await page.waitForTimeout(700 + settle * 1000);
+      if (probe) {
+        const result = await page.evaluate(`(${await readFile(probe, 'utf8')})()`);
+        console.log(`${scene.name}: ${JSON.stringify(result, null, 1)}`);
+        continue;
+      }
       const timing = await measure();
       await place();
       await page.waitForTimeout(300);
@@ -734,7 +959,7 @@ try {
       for (const key of scene.down ?? []) await page.keyboard.up(key);
       metrics.scenes[scene.name] = {...timing, ...info, sunElevation: sun ?? null};
       console.log(
-        `${scene.name}: ${timing.meanMs} ms mean, ${timing.p95Ms} ms p95` +
+        `${scene.name}: ${timing.meanMs} ms mean, ${timing.gpuMs ?? '?'} ms GPU, ${timing.p95Ms} ms p95` +
           (info ? `, ${info.calls} calls, ${info.triangles} tris` : '') +
           ` (${((Date.now() - started) / 1000).toFixed(0)} s)`
       );

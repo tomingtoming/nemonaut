@@ -92,6 +92,8 @@ export interface SavedFlight {
   charge?: [string, number][];
   observations?: [string, ObservationState][];
   thermal?: [string, ThermalState][];
+  /** Heat-loop temperature, K; absent in saves from before the loop existed. */
+  loopTemperature?: number;
   active: string[];
   deflections: [string, number][];
   gimbals: [string, number[]][];
@@ -205,6 +207,7 @@ export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
     charge: [...f.charge],
     observations: [...f.observations],
     thermal: [...f.thermal],
+    loopTemperature: f.loopTemperature,
     active: [...f.active],
     deflections: [...f.deflections],
     gimbals: [...f.gimbals].map(([k, v]) => [k, v.toArray()]),
@@ -442,6 +445,12 @@ export function loadFlight(
   f.vesselName =
     value.vesselName ?? (typeof value.meta?.name === 'string' ? value.meta.name.slice(0, 80) : '機体');
   f.thermal = thermal;
+  if (value.loopTemperature !== undefined) {
+    check(
+      Number.isFinite(value.loopTemperature) && value.loopTemperature >= 3 && value.loopTemperature < 5000
+    );
+    f.loopTemperature = value.loopTemperature;
+  }
   f.dockingPorts = value.dockingPorts ? structuredClone(value.dockingPorts) : null;
   f.portTranslationEnabled = value.portTranslationEnabled ?? false;
   f.targetPartId = value.targetPartId ?? null;

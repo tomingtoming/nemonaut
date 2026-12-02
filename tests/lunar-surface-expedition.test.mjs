@@ -214,9 +214,13 @@ for (const [launchTime, returns] of [
       assert.ok(ret.ready, ret.warnings.join(' / '));
       f.maneuver = lunarReturnNode(ret, f);
       f.sasMode = 'maneuver';
-      assert.ok(
-        advanceCoastFleet(f, ret.startTime - f.universalTime - 60, {maxSteps: 10000}).remaining < 0.001
-      );
+      // The return burn may be planned to start barely more than a minute ahead. A coast refuses to end
+      // inside the minute before a planned burn, so a request of a few hundredths of a second is left
+      // over: burn() steps through whatever remains.
+      const toReturn = advanceCoastFleet(f, ret.startTime - f.universalTime - 60, {maxSteps: 10000});
+      assert.ok(toReturn.remaining < 1, 'the coast to the return burn stopped short');
+      assert.ok(toReturn.remaining < 0.001 || toReturn.blocker?.code === 'maneuver');
+      assert.ok(ret.startTime - f.universalTime <= 61 && ret.startTime - f.universalTime >= 59);
       burn(ret.startTime);
       report('return-burn');
       assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, '月重力圏の境界');

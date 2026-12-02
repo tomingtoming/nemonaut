@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Vector3} from 'three';
 import {Flight} from '../dist/core.js';
-import {preset, PARTS} from '../dist/catalog.js';
-import {AscentPrototype} from '../dist/ascent-prototype.js';
+import {preset, part, PARTS} from '../dist/catalog.js';
+import {AscentPrototype, ASCENT_ACCELERATION_LIMIT} from '../dist/ascent-prototype.js';
 
 for (const kind of ['launcher', 'atlas'])
   // 120 km is flown by the session and inclination tests, which drive this guidance.
@@ -85,6 +85,35 @@ test('guidance follows the surviving thrust axis and cuts throttle when active e
     assert.ok(pilot.done);
     assert.equal(f.throttle, 0);
     assert.match(pilot.completionMessage, /合計推力/);
+  } finally {
+    f.dispose();
+  }
+});
+test('an overpowered booster is held to the acceleration limit through the gravity turn and still reaches orbit', () => {
+  // Three tanks on the 1.25 m sea-level engine: 3.5 g at lift-off and past 10 g as they empty, with the
+  // throttle open.
+  const core = part('probe', [0, 0, 0]),
+    tanks = [part('tank', [0, -1.2, 0], [0, 0, 0], core.id)];
+  for (const y of [-3.2, -5.2]) tanks.push(part('tank', [0, y, 0], [0, 0, 0], tanks.at(-1).id));
+  const engine = part('engineSeaMedium', [0, -6.9, 0], [0, 0, 0], tanks.at(-1).id);
+  const f = new Flight([core, ...tanks, engine], 'land'),
+    pilot = new AscentPrototype({altitude: 90000});
+  try {
+    let turn = 0,
+      peak = 0;
+    for (let i = 0; i < 1200 * 120 && !pilot.done && !f.crashed; i++) {
+      pilot.update(f);
+      f.step(1 / 120);
+      if (pilot.phase === '重力ターン') {
+        turn++;
+        peak = Math.max(peak, f.lastThrust / f.stats.mass);
+      }
+    }
+    assert.ok(turn > 0);
+    assert.ok(peak > 0.9 * ASCENT_ACCELERATION_LIMIT, 'the booster is throttled, not shut down');
+    assert.ok(peak < 1.01 * ASCENT_ACCELERATION_LIMIT, String(peak));
+    assert.equal(pilot.phase, '周回達成');
+    assert.equal(f.crashed, false);
   } finally {
     f.dispose();
   }

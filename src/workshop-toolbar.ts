@@ -214,6 +214,7 @@ export function catalog() {
   $('#parts', 'div').innerHTML = Object.entries(PARTS)
     .filter(
       ([k, d]) =>
+        !d.hidden &&
         (state.category === 'すべて' || state.category === d.cat) &&
         `${d.name} ${d.code} ${k}`.toLowerCase().includes(q)
     )

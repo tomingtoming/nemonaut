@@ -25,7 +25,7 @@ def box(name,center,size,mat,parent=None,bevel=.025):
  o.parent=parent
  return o
 def arc(name,a,b,outer,thickness,length,parent,mat=white):
- N=max(8,round((b-a)*32));verts=[]
+ N=max(6,round((b-a)*14));verts=[]
  for y in [-length/2,length/2]:
   for r in [outer,outer-thickness]:
    for i in range(N+1):
@@ -65,8 +65,19 @@ for name,side,a,b in [('CargoDoorLeft',-1,-math.pi/2,0),('CargoDoorRight',1,0,ma
   seam=arc('Panel seam',a,b,2.996,.005,.018,door,dark);seam.location.z=y
  box('Central gasket',[side*.012,0,2.985],[.018,9.5,.025],dark,door,.003)
 bpy.context.scene.unit_settings.system='METRIC'
+# One mesh per moving node (the frame and the two doors the game slides): a draw call per material each.
+bpy.context.view_layer.update()
+for parent in [root]+[d for d,_ in doors]:
+ kids=[o for o in parent.children if o.type=='MESH']
+ for o in kids:
+  world=o.matrix_world.copy();o.parent=None;o.matrix_world=world
+ bpy.ops.object.select_all(action='DESELECT')
+ for o in kids:o.select_set(True)
+ bpy.context.view_layer.objects.active=kids[0];bpy.ops.object.join();merged=bpy.context.object
+ bpy.ops.object.transform_apply(location=True,rotation=True,scale=True)
+ merged.name=parent.name+' shell';merged.parent=parent
 bpy.ops.object.select_all(action='SELECT')
-bpy.ops.export_scene.gltf(filepath=str(ROOT/'src/assets/parts/cargoBay.glb'),export_format='GLB',use_selection=True,export_yup=True)
+bpy.ops.export_scene.gltf(filepath=str(ROOT/'src/assets/parts/cargoBay.glb'),export_format='GLB',use_selection=True,export_yup=True,export_texcoords=False)
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'assets-source/cargo-bay.blend'))
 # Render the open shell for visual inspection, without changing the saved/exported default.
 for door,side in doors:door.location.x=side*3

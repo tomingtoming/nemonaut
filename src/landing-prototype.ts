@@ -259,10 +259,12 @@ export class LandingPrototype {
         this.commandedSpeed += clamp(selectedSpeed - this.commandedSpeed, -0.5 * elapsed, 0.5 * elapsed);
       const approachSpeed = this.trimPlan ? this.commandedSpeed : selectedSpeed;
       const desiredHeight = groundHeight + Math.max(0, (r.remaining + 180) * Math.tan(3 * rad));
-      const sink =
-        agl < 8
-          ? -clamp(agl * 0.3, 1, 3)
-          : clamp(-speed * Math.tan(3 * rad) + (desiredHeight - h) * 0.08, -6, 3);
+      // The flare starts two seconds of approach sink above the ground, so a faster approach starts higher.
+      const flareHeight = Math.max(8, 2 * speed * Math.tan(3 * rad)),
+        sink =
+          agl < flareHeight
+            ? -clamp((agl * 2.4) / flareHeight, 1, 3)
+            : clamp(-speed * Math.tan(3 * rad) + (desiredHeight - h) * 0.08, -6, 3);
       const targetVs = this.phase === 'go-around' ? 5 : sink,
         error = targetVs - vs;
       this.verticalBias = clamp(this.verticalBias + error * 0.04 * elapsed, -6, 6);

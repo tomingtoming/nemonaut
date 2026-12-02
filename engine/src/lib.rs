@@ -12,5 +12,6 @@ mod kepler;
 mod kernel;
 mod pair;
 mod thermal;
+mod vessel_heat;
 mod water;
 mod wing;

@@ -5,6 +5,7 @@ import {PARTS, SKIN_RATIO, nodes} from '../dist/catalog.js';
 import {catalogContractErrors} from '../tools/catalog-contract.mjs';
 import {
   symmetryPlacementPoses,
+  nodePlacementRotation,
   surfacePlacementPose,
   surfaceMountOf,
   surfaceTarget,
@@ -54,34 +55,59 @@ const wings = [
   'transportWing',
   'transportWingRoot',
   'wingStraight',
+  'lightWing',
   'wingMid',
   'wingDelta'
 ];
-test('wings and fins keep the shortest-turn surface pose, buried by their embed depth', () => {
+test('wings and fins lay their chord along the parent axis; on an upright cylinder nothing changed', () => {
   const point = new T.Vector3(2, 3, 4);
-  for (const type of wings)
+  for (const type of wings) {
+    const d = PARTS[type];
+    assert.ok(d.surfaceEmbed > 0 && d.surfaceEmbed < 0.02 * d.size[0], type);
+    // Around an upright body the pose is the shortest turn it always was.
     for (const values of [
       [1, 0, 0],
       [-1, 0, 0],
-      [0, 1, 0],
-      [0, -1, 0],
       [0, 0, 1],
       [0, 0, -1],
-      [1, 2, 3]
+      [0.6, 0, -0.8]
     ]) {
-      const d = PARTS[type],
-        normal = new T.Vector3(...values).normalize(),
+      const normal = new T.Vector3(...values).normalize(),
         oldQ = new T.Quaternion().setFromUnitVectors(new T.Vector3(1, 0, 0), normal),
         oldPos = point.clone().addScaledVector(normal, d.size[0] / 2 - d.surfaceEmbed);
-      assert.ok(d.surfaceEmbed > 0 && d.surfaceEmbed < 0.02 * d.size[0], type);
-      for (const parent of [undefined, {rotation: new T.Quaternion().setFromEuler(new T.Euler(1, 2, 3))}]) {
+      for (const parent of [undefined, {rotation: new T.Quaternion()}]) {
         const pose = surfacePlacementPose(type, point, normal, parent);
         assert.ok(pose.pos.distanceTo(oldPos) < 1e-9, type);
         assert.ok(pose.q.angleTo(oldQ) < 1e-7, type);
       }
-      assert.deepEqual(point.toArray(), [2, 3, 4]);
-      assert.ok(normal.distanceTo(new T.Vector3(...values).normalize()) < 1e-12);
+      assert.ok(nodePlacementRotation(type, normal, new T.Quaternion()).angleTo(oldQ) < 1e-7, type);
     }
+    // On a lying fuselage, a cone or an oblique hit the leading edge points to the parent's nose end.
+    for (const rotation of [
+      new T.Quaternion().setFromEuler(new T.Euler(Math.PI / 2, 0, 0)),
+      new T.Quaternion().setFromEuler(new T.Euler(0.4, -0.8, 1.3))
+    ])
+      for (const values of [
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0.6, 0.3, 0.8],
+        [1, 2, 3]
+      ]) {
+        const normal = new T.Vector3(...values).normalize().applyQuaternion(rotation),
+          nose = new T.Vector3(0, 1, 0).applyQuaternion(rotation).projectOnPlane(normal).normalize();
+        for (const q of [
+          surfacePlacementPose(type, point, normal, {rotation}).q,
+          nodePlacementRotation(type, normal, rotation)
+        ]) {
+          assert.ok(
+            new T.Vector3(-1, 0, 0).applyQuaternion(q).distanceTo(normal.clone().negate()) < 1e-7,
+            type
+          );
+          assert.ok(new T.Vector3(0, 1, 0).applyQuaternion(q).distanceTo(nose) < 1e-7, type);
+        }
+      }
+  }
+  assert.deepEqual(point.toArray(), [2, 3, 4]);
 });
 const parentRotations = [
   new T.Quaternion(),
@@ -93,7 +119,7 @@ test('every surface mount lands on the target, faces into it and lays its up alo
   for (const type of Object.keys(PARTS)) {
     const mount = surfaceMountOf(type);
     assert.ok(Math.abs(mount.normal.length() - 1) < 1e-9, type);
-    assert.equal(mount.up === null, wings.includes(type), type);
+    assert.ok(mount.up, type);
     for (const rotation of parentRotations)
       for (const values of [
         [1, 0, 0],

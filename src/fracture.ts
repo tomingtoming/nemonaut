@@ -32,6 +32,7 @@ export interface FractureFlight {
   fuel: FuelMap;
   charge: Map<string, number>;
   thermal: import('./thermal.js').ThermalMap;
+  loopTemperature: number;
   chutes: Map<string, import('./recovery.js').ParachuteState>;
   observations: Map<string, object>;
   deflections: Map<string, number>;
@@ -154,6 +155,7 @@ export function fractureVessel(
     v.fuel = copyPartState(before.fuel, ids);
     v.charge = copyPartState(before.charge, ids);
     v.thermal = copyPartState(before.thermal, ids);
+    v.loopTemperature = before.loopTemperature;
     v.chutes = copyPartState(before.chutes, ids);
     v.observations = copyPartState(before.observations, ids);
     v.deflections = copyPartState(before.deflections, ids);

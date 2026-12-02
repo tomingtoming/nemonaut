@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-export const tolerances={position:.05,velocity:.02,angularVelocity:.002,quaternionRadians:.002,time:.0001,eventTime:.1,fuelAbsolute:.0001,fuelRelative:.00001,charge:.001,temperature:.1,ablator:.0001};
+export const tolerances={position:.05,velocity:.02,angularVelocity:.002,quaternionRadians:.002,time:.0001,eventTime:.1,fuelAbsolute:.0001,fuelRelative:.00001,charge:.001,temperature:.1,ablator:.0001,heatFlowAbsolute:.5,heatFlowRelative:.002};
 // `retired` lists paths (tools/golden/retired.mjs) whose recorded value is not compared: the replayed
 // value only has to be a finite number. A listed path that the baseline does not have is a failure.
 export function compareGolden(expected,actual,{mode='trajectory',limits=tolerances,retired=[]}={}){
@@ -18,6 +18,8 @@ export function compareGolden(expected,actual,{mode='trajectory',limits=toleranc
    else if(path.includes('.angularVelocity['))allowed=limits.angularVelocity;
    else if(path.endsWith('.time'))allowed=path.includes('.events[')?limits.eventTime:limits.time;
    else if(path.endsWith('.fuel'))allowed=limits.fuelAbsolute+limits.fuelRelative*Math.abs(e);
+   // W in or out of a vessel's heat loop: 0.1 K of loop temperature moves the radiated power by about 0.15%.
+   else if(path.includes('.heat.')&&!path.endsWith('.temperature'))allowed=limits.heatFlowAbsolute+limits.heatFlowRelative*Math.abs(e);
    else for(const key of ['charge','temperature','ablator'])if(path.endsWith('.'+key))allowed=limits[key];
    const delta=Math.abs(a-e),ratio=allowed?delta/allowed:delta===0?0:Infinity;maxRatio=Math.max(maxRatio,ratio);
    if(!Number.isFinite(a)||delta>allowed)failures.push({path,expected:e,actual:a,delta,allowed});return;

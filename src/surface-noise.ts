@@ -5,6 +5,7 @@
 //   B  white noise per texel (sparkle, speckle)
 //   A  cloudy fBm decorrelated from R
 import * as T from 'three';
+import {followContentTier, textureAnisotropy} from './render-quality.js';
 const SIZE = 256;
 let texture: T.DataTexture | null = null;
 /** Deterministic hash of a lattice point to 0–1. */
@@ -48,12 +49,14 @@ export function surfaceNoise(): T.DataTexture {
       data[i + 2] = 255 * lattice(x, y, 3);
       data[i + 3] = 255 * fbm(u, v, 4, 5, 4);
     }
-  texture = new T.DataTexture(data, SIZE, SIZE, T.RGBAFormat);
+  const made = (texture = new T.DataTexture(data, SIZE, SIZE, T.RGBAFormat));
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
   texture.magFilter = T.LinearFilter;
   texture.minFilter = T.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
-  texture.anisotropy = 4;
-  texture.needsUpdate = true;
+  followContentTier(() => {
+    made.anisotropy = textureAnisotropy();
+    made.needsUpdate = true;
+  });
   return texture;
 }

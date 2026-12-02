@@ -434,3 +434,67 @@ def build_nose(ident, diameter, height, tail=False):
             silver, n, (False, False))
     p.pad(Rev(ogive), math.pi / 2, yb + .1 * d, .14 * d, .1 * d, dark, lift=.006 * d, corner=.02 * d)
     return p
+
+
+# ---------------------------------------------------------------- shells and hulls
+def half_shell(p, profile, m, n=24, wall=.03, frames=(), frame_depth=.05, band=None, band_m=None):
+    """Half of a body of revolution with real wall thickness, standing on the +X side of the YZ plane
+    (the split plane): profile = [(y, outer radius)] bottom-up. `frames`: heights where a ring frame stands
+    `frame_depth` proud on the inside (they show once the half is jettisoned). `band` = (y0, y1) paints the
+    outside between two heights with band_m."""
+    rings = []
+    for y, r in profile:
+        inner = max(.004, r - wall - (frame_depth if any(abs(y - f) < 1e-6 for f in frames) else 0))
+        arc = [(-math.pi / 2 + math.pi * i / n) for i in range(n + 1)]
+        rings.append([(r * math.cos(a), y, r * math.sin(a)) for a in arc] +
+                     [(inner * math.cos(a), y, inner * math.sin(a)) for a in reversed(arc)])
+
+    def mats(j, i):
+        mid = (profile[j][0] + profile[j + 1][0]) / 2
+        return band_m if band and i < n and band[0] <= mid <= band[1] else m
+    p.loft(rings, m, mats=mats if band else None)
+
+
+# THE HULL INTERFACE: the midship section every displacement-hull part ends in (hullBow, hullStern), in
+# metres, +Z the deck: half beam 2.0, keel at -1.6, chine at -0.88, deck at 1.44 (the pontoon's midship
+# section at 4x, i.e. hullLarge's). A joint face is this section, flat, at the part's -Y or +Y end.
+HULL_MIDSHIP = (2.0, -1.6, -.88, 1.44)
+
+
+def hull_ring(y, w, keel, chine, deck):
+    """One hull section at station y: V bottom, chine, rounded bilge and gunwale, flat deck."""
+    g = min(.07 * w / .5, w * .5)
+    side = deck - chine
+    half = fillet([(0, keel), (w * .93, chine, .012 * w / .5), (w, chine + side * .28, side * .12), (w, deck - g, g * .5),
+                   (w - g, deck, g * .5), (0, deck)], segs=2)[:-1]
+    return [(x, y, z) for x, z in half] + [(-x, y, z) for x, z in reversed(half[1:])]
+
+
+def build_srb(ident, diameter, height, gimbal=False):
+    """Solid rocket booster: segmented steel case with joint bands, forward skirt, aft skirt and a fixed
+    nozzle; stack flange on top (a nose cone goes there), radial-attach friendly plain barrel. With
+    `gimbal` the nozzle is its own GimbalNozzle node and turns about the throat (the catalogue's
+    gimbalPivot is [0, -0.35 * height, 0]); the case and skirt stay fixed."""
+    p = Part(ident, (diameter, height, diameter))
+    d, n, R, rs = detail(diameter), segments(diameter), diameter / 2, skin_radius(diameter)
+    neck = stack_flanges(p, diameter, height, bottom=False)
+    top = height / 2 - neck
+    aft = -height / 2 + .16 * height
+    segs = max(2, round((top - aft) / (1.6 * diameter)))
+    profile = [(aft, rs)]
+    for i in range(1, segs):
+        y = aft + (top - aft) * i / segs
+        profile += [(y - .05 * d, rs), (y - .04 * d, rs + .016 * d), (y + .04 * d, rs + .016 * d), (y + .05 * d, rs)]
+    profile += [(top - .16 * d, rs)]
+    p.lathe(profile, white, n, (False, False))
+    p.lathe([(top - .16 * d, rs), (top - .15 * d, rs + .004 * d), (top - .04 * d, rs + .004 * d), (top - .03 * d, rs), (top, rs)], orange, n, (False, False))
+    # Aft skirt flaring to the nominal radius, nozzle with wall thickness inside it.
+    p.lathe([(-height / 2 + .05 * height, R), (-height / 2 + .07 * height, R, .01 * d), (aft, rs)], dark, n, (False, False))
+    p.lathe([(-height / 2 + .05 * height, R * .8), (-height / 2 + .05 * height, R)], dark, n, (False, False))
+    throat = aft - .01 * height
+    bell = [(throat, R * .34), (-height / 2 + .08 * height, R * .5), (-height / 2, R * .78)]
+    inner = [(y, r - .012 * d) for y, r in bell]
+    p.lathe([(throat, 0)] + [(throat, R * .34)] + bell[1:] + list(reversed(inner)) + [(throat + .01 * height, 0)], silver, n,
+            node='GimbalNozzle' if gimbal else None)
+    stringer_skirt(p, rs, top - .28 * d, top - .17 * d, n // 2, d)
+    return p

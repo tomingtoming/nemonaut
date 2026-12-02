@@ -282,6 +282,18 @@ export function mountPartWindows(
       if (d.thrust) values.push('推力 ' + ((f.engineThrust.get(id) || 0) / 1000).toFixed(1) + ' kN');
       const heat = f.thermal.get(id);
       if (heat) values.push('温度 ' + heat.temperature.toFixed(0) + ' K');
+      // A radiator's share of what the vessel's heat loop rejects (nothing once its own skin has failed).
+      if (d.radiatorArea && f.heat)
+        values.push(
+          '放熱 ' +
+            (heat?.failed
+              ? 0
+              : (f.heat.radiatorFlux * d.radiatorArea * (d.emissivity || 0.8)) / 1000
+            ).toFixed(2) +
+            ' kW · 機内 ' +
+            f.loopTemperature.toFixed(0) +
+            ' K'
+        );
       (w.readings ?? missing('部品の計測表示')).textContent = values.join('\n');
     }
   }

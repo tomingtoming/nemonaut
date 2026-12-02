@@ -5,7 +5,9 @@ import {
   createEnginePlume,
   enginePlumeKind,
   plumeExpansion,
+  plumeBurnout,
   releasePlume,
+  setPlumeAmbient,
   updateEnginePlume
 } from '../dist/engine-plume.js';
 import {PARTS} from '../dist/catalog.js';
@@ -102,4 +104,39 @@ test('A wreck tint leaves plume materials alone, so they keep the uniforms all p
   releasePlume(fresh);
   hull.geometry.dispose();
   original.dispose();
+});
+
+test('A solid motor sputters out over a second and then counts the time since; a liquid engine cuts off', () => {
+  const solid = createEnginePlume(PARTS.srbMedium),
+    liquid = createEnginePlume(PARTS.engine),
+    thrust = PARTS.srbMedium.thrust;
+  assert.equal(enginePlumeKind(PARTS.srbMedium), 'solid');
+  // Wider and shorter than a liquid engine's plume for the same nozzle.
+  assert.ok(solid.scale.x / PARTS.srbMedium.size[0] > liquid.scale.x / PARTS.engine.size[0]);
+  setPlumeAmbient(10, 101325);
+  // Never lit: nothing to tail off.
+  updateEnginePlume(solid, 0, false);
+  assert.equal(solid.visible, false);
+  assert.equal(plumeBurnout(solid), null);
+  updateEnginePlume(solid, thrust, false);
+  updateEnginePlume(liquid, PARTS.engine.thrust, false);
+  assert.equal(plumeBurnout(solid), null);
+  updateEnginePlume(solid, 0, false);
+  updateEnginePlume(liquid, 0, false);
+  assert.equal(liquid.visible, false);
+  assert.equal(plumeBurnout(solid), 0);
+  setPlumeAmbient(10.3, 101325);
+  updateEnginePlume(solid, 0, false);
+  assert.ok(solid.material.uniforms.uPower.value < 0.6);
+  assert.ok(Math.abs(plumeBurnout(solid) - 0.3) < 1e-9);
+  setPlumeAmbient(11.2, 101325);
+  updateEnginePlume(solid, 0, false);
+  assert.equal(solid.visible, false);
+  assert.ok(Math.abs(plumeBurnout(solid) - 1.2) < 1e-9);
+  // A paused clock holds the tail where it is; a wreck shows no flame.
+  setPlumeAmbient(10.3, 101325);
+  updateEnginePlume(solid, 0, true);
+  assert.equal(solid.visible, false);
+  releasePlume(solid);
+  releasePlume(liquid);
 });

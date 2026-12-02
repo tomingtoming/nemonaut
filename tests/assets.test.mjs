@@ -7,6 +7,8 @@ import {PARTS} from '../dist/catalog.js';
 
 test('Blender exports preserve assembly dimensions, origins and finite mesh data', async () => {
   for (const [id, part] of Object.entries(PARTS)) {
+    // Hidden test articles borrow another part's model and do not claim its dimensions.
+    if (part.hidden) continue;
     const data = await readFile(new URL(`../dist/assets/parts/${part.model || id}.glb`, import.meta.url));
     const gltf = await new GLTFLoader().parseAsync(
       data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),

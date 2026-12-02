@@ -146,7 +146,7 @@ function landGeometry(): T.BufferGeometry {
   geometry.computeVertexNormals();
   return geometry;
 }
-const TREES: Record<RenderQuality['tier'], number> = {low: 3500, medium: 6000, high: 9000};
+const TREES: Record<RenderQuality['tier'], number> = {low: 1500, medium: 3500, high: 9000};
 
 export class CenterScenery {
   declare context: SceneryContext;

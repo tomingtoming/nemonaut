@@ -3,6 +3,7 @@ import {withinLegacyPositionLimit} from './part-save-frame.js';
 import {instrumentForward, instrumentRotation, usesAxialControls} from './command-frame.js';
 import {isParked} from './ground-rest.js';
 import {fractureVessel, copyPartState} from './fracture.js';
+import {VESSEL_HEAT, vesselHeatStep, overheatVictim, type VesselHeatReading} from './vessel-heat.js';
 import {recordFailure, type FailureEvent} from './failure-events.js';
 import {cargoReleaseAllowed, cargoReleaseDirection} from './cargo-access.js';
 import {createPartColliders, type PartCollider} from './part-colliders.js';
@@ -55,8 +56,10 @@ import {maneuverDirection, advanceManeuver, type ManeuverNodeRecord} from './man
 import {validateSymmetry} from './symmetry.js';
 import * as T from 'three';
 import {PARTS, type Part} from './catalog.js';
+import {shroudedEngines} from './engine-shrouds.js';
 import RAPIER from './physics.js';
 import {wingLoads} from './wing-loads.js';
+import {wingAspects, panelAspect} from './wing-aspect.js';
 import {
   partRotation,
   partMass,
@@ -411,6 +414,8 @@ export class Flight {
   private solvedRest?: {pos: T.Vector3; q: T.Quaternion};
   /** Whether solves have been skipped since the solver last ran. */
   declare bodyAerodynamics: BodyAerodynamics;
+  /** Aspect ratio of each wing part's lifting surface, rebuilt with the colliders. */
+  declare wingAspect: Map<string, number>;
   declare brake: boolean;
   declare charge: ChargeMap;
   declare chutes: Map<string, ParachuteState>;
@@ -477,6 +482,9 @@ export class Flight {
   declare targetPartId: string | null;
   declare telemetry: Partial<FlightTelemetry> & Pick<FlightTelemetry, 'contacts'>;
   declare thermal: ThermalMap;
+  /** Temperature (K) of the vessel's heat loop and its last reading; see vessel-heat.ts. */
+  declare loopTemperature: number;
+  declare heat: VesselHeatReading | null;
   declare throttle: number;
   declare time: number;
   declare trim: number;
@@ -509,6 +517,8 @@ export class Flight {
     this.charge = createCharge(this.parts);
     this.observations = createObservations(this.parts);
     this.thermal = createThermal(this.parts);
+    this.loopTemperature = VESSEL_HEAT.initial;
+    this.heat = null;
     this.networks = fuelNetworks(this.parts);
     this.engineThrust = new Map<string, number>();
     this.rcsEnabled = false;
@@ -645,6 +655,7 @@ export class Flight {
     this.waterGeometry = undefined;
     this.solvedRest = undefined;
     // Retracted gear is inside the body: no drag of its own.
+    this.wingAspect = wingAspects(this.parts);
     const nextDrag = createBodyAerodynamics(this.parts, this.gearDeployed);
     this.bodyAerodynamics?.dispose();
     this.bodyAerodynamics = nextDrag;
@@ -736,7 +747,13 @@ export class Flight {
   }
   separateRoots(roots: FlightPart[]): Set<string> {
     roots = roots.filter(p => cargoReleaseAllowed(this.parts, p));
-    const releaseDirections = roots.map(p => cargoReleaseDirection(this.parts, p));
+    // A declared separation (fairing halves part sideways) replaces the line between the mass centres.
+    const declared = roots.map(p => PARTS[p.type].separation),
+      releaseDirections = roots.map(
+        (p, i) =>
+          cargoReleaseDirection(this.parts, p) ??
+          (declared[i] ? new T.Vector3(...declared[i].direction).applyQuaternion(partRotation(p)) : null)
+      );
     const remove = new Set<string>();
     for (const p of roots) for (const id of descendants(this.parts, p.id)) remove.add(id);
     if (remove.size) {
@@ -779,6 +796,7 @@ export class Flight {
           child[key] = this[key];
         child.active = new Set([...this.active].filter(id => ids.has(id)));
         child.thermal = copyPartState(this.thermal, ids);
+        child.loopTemperature = this.loopTemperature;
         child.chutes = copyPartState(this.chutes, ids);
         child.deflections = copyPartState(this.deflections, ids);
         child.gimbals = copyPartState(this.gimbals, ids);
@@ -822,6 +840,13 @@ export class Flight {
         const impulse = direction.multiplyScalar(0.5 / (1 / child.stats.mass + 1 / remaining.mass));
         child.vel.addScaledVector(impulse, 1 / child.stats.mass);
         this.vel.addScaledVector(impulse, -1 / remaining.mass);
+        const spin = declared[children.indexOf(child)]?.spin;
+        if (spin)
+          child.omega.add(
+            new T.Vector3(...spin)
+              .applyQuaternion(partRotation(roots[children.indexOf(child)]))
+              .applyQuaternion(this.q)
+          );
         child.orbit = bodyOrbitState(centerOfMass(child), child.vel, child.universalTime);
       }
     }
@@ -1063,7 +1088,8 @@ export class Flight {
       density,
       dt,
       air.pressure,
-      p => 1 - engineSubmersion(this, p, startTime)
+      p => 1 - engineSubmersion(this, p, startTime),
+      relativeVelocity.length()
     );
     const wheelContacts: WheelContact[] = [],
       anchor = new T.Vector3();
@@ -1104,7 +1130,8 @@ export class Flight {
             sub,
             medium: mediumDensity(density, sub),
             angle,
-            area: d.wing ?? 0
+            area: d.wing ?? 0,
+            aspect: this.wingAspect.get(p.id) ?? panelAspect(p.type)
           };
         }),
       loads = wingLoads(surfaces),
@@ -1150,6 +1177,7 @@ export class Flight {
           )
         : null;
     let waterIndex = 0;
+    const shrouded = shroudedEngines(this.parts);
     for (const p of this.parts) {
       const waterPart = water?.[waterIndex++],
         d = PARTS[p.type],
@@ -1168,7 +1196,8 @@ export class Flight {
             .dot(up.clone().applyQuaternion(partRotation(p))),
           max = (d.gimbal * Math.PI) / 180;
         const target = new T.Vector3(localIntent.x, 0, localIntent.z).multiplyScalar(
-          Math.sign(lever) * max * (p.gimbalEnabled === false ? 0 : 1)
+          // Under a cover the bell is locked: it cannot swing through the interstage around it.
+          Math.sign(lever) * max * (p.gimbalEnabled === false || shrouded.has(p.id) ? 0 : 1)
         );
         if (target.length() > max) target.setLength(max);
         const current = this.gimbals.get(p.id) || new T.Vector3();
@@ -1591,6 +1620,22 @@ export class Flight {
         ? this.landedTime + dt
         : 0;
     this.landed = this.landedTime > 0.5;
+    // The vessel's heat loop: engines, sunlight and consumed electricity in, hull and radiators out.
+    this.heat = vesselHeatStep(this.parts, this.loopTemperature, dt, {
+      thrust: this.engineThrust,
+      consumption: power.consumption,
+      eclipse: power.eclipse,
+      density,
+      airTemperature: air.temperature,
+      failed: id => !!this.thermal.get(id)?.failed
+    });
+    this.loopTemperature = this.heat.temperature;
+    const cooked = overheatVictim(this.parts, this.loopTemperature, id => !!this.thermal.get(id)?.failed),
+      cookedState = cooked ? this.thermal.get(cooked) : undefined;
+    if (cooked && cookedState) {
+      cookedState.failed = true;
+      thermal.failed.push(cooked);
+    }
     if (thermal.failed.length) {
       for (const id of thermal.failed) {
         failedParts.add(id);

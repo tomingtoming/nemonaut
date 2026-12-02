@@ -21,6 +21,7 @@ import {exhaust, debrisVisuals} from './flight-visuals.js';
 import {failureEnvelope} from './failure-visuals.js';
 import {
   isPlume,
+  plumeBurnout,
   plumeExpansion,
   plumeLight,
   releasePlume,
@@ -35,20 +36,27 @@ import {THERMAL} from './thermal.js';
 
 /** Particles alive at once and emitted per second (trail, ground cloud, re-entry sparks) by tier. */
 const BUDGET: Record<RenderTier, {capacity: number; trail: number; ground: number; sparks: number}> = {
-  low: {capacity: 384, trail: 30, ground: 26, sparks: 30},
-  medium: {capacity: 1024, trail: 60, ground: 64, sparks: 70},
-  high: {capacity: 2048, trail: 120, ground: 110, sparks: 160}
+  low: {capacity: 512, trail: 30, ground: 26, sparks: 30},
+  medium: {capacity: 1536, trail: 60, ground: 64, sparks: 70},
+  high: {capacity: 3072, trail: 120, ground: 110, sparks: 160}
 };
 /** Heat flux (W/m²) at which the sheath starts to show and at which it is at full strength. */
 const SHEATH_FLUX = [25e3, 320e3] as const;
 const SEA_LEVEL_DENSITY = 1.225;
+/** Speeds through the air (m/s) between which the plasma effects fade in. */
+const HYPERSONIC = [1300, 1900] as const;
+/** Climb rates (m/s) between which the plasma effects fade out. */
+const CLIMB = [20, 120] as const;
+/** Seconds a spent solid motor's casing keeps smoking. */
+const SMOULDER = 5;
 
 interface Effects {
   tier: RenderTier;
   particles: FxParticles;
   sheath: ReentrySheath;
-  /** Light of the burning engines, and of the newest explosion. */
+  /** Light of the burning engines, or of the newest explosion when that is brighter. */
   lamp: T.PointLight;
+  /** The explosion's light as computed; not in the scene (every point light costs each lit pixel). */
   flash: T.PointLight;
 }
 let effects: Effects | null = null,
@@ -57,6 +65,7 @@ let effects: Effects | null = null,
 const emission = new WeakMap<T.Object3D, {trail: number; ground: number}>();
 const seenBursts = new Set<string>();
 let sparkDebt = 0,
+  smoulderDebt = 0,
   glowActive = false,
   extentParts: Flight['parts'] | null = null;
 const extent: {center: T.Vector3; radius: number}[] = [];
@@ -68,7 +77,7 @@ function create(): Effects {
     sheath = new ReentrySheath(),
     lamp = new T.PointLight('#ffffff', 0, 0, 2),
     flash = new T.PointLight('#ffd9a0', 0, 0, 2);
-  scene.add(particles.mesh, sheath.mesh, lamp, flash);
+  scene.add(particles.mesh, sheath.mesh, lamp);
   return {tier, particles, sheath, lamp, flash};
 }
 
@@ -95,6 +104,8 @@ const spawn = particleSpawn(),
 const SMOKE: Record<string, {color: readonly [number, number, number]; opacity: number}> = {
   kerosene: {color: [0.8, 0.78, 0.76], opacity: 0.55},
   hydrogen: {color: [0.95, 0.96, 0.98], opacity: 0.32},
+  // Aluminium oxide: a thick, bright white trail.
+  solid: {color: [0.95, 0.94, 0.92], opacity: 0.9},
   jet: {color: [0.6, 0.6, 0.62], opacity: 0.06}
 };
 const smokeOf = (mesh: T.Object3D) => {
@@ -103,6 +114,17 @@ const smokeOf = (mesh: T.Object3D) => {
 };
 const random = (from: number, to: number) => from + (to - from) * Math.random();
 
+/** Every engine plume of the flight, burning or not. */
+function allPlumes(): PlumeMesh[] {
+  const list: PlumeMesh[] = exhaust.map(e => e.mesh);
+  for (const group of debrisVisuals.values())
+    if (group.visible)
+      for (const o of group.children) {
+        const flame: unknown = o.userData.debrisFlame;
+        if (flame instanceof T.Object3D && isPlume(flame) && o.visible) list.push(flame);
+      }
+  return list;
+}
 /** The engines' plumes that burn this frame: the controlled vessel's and those of separated stages. */
 function burningPlumes(): PlumeMesh[] {
   const list: PlumeMesh[] = [];
@@ -142,6 +164,10 @@ function emitSmoke(
     length = mesh.scale.y,
     power: number = mesh.material.uniforms.uPower.value,
     light = plumeLight(mesh),
+    // A solid motor is the smokiest thing on a rocket: more puffs, born at the nozzle, that last.
+    solid = mesh.userData.plume === 'solid',
+    dense = solid ? 1.7 : 1,
+    lasting = solid ? 2.3 : 1,
     long = fx.tier === 'low' ? 0.6 : fx.tier === 'medium' ? 0.8 : 1,
     // Clouds grow with the engine, by the root of its size: a big engine fills the pad, not the sky.
     scale = Math.sqrt(radius / 0.36);
@@ -153,12 +179,12 @@ function emitSmoke(
     landing = down > 0.2 && height / down < length * 1.2;
   if (landing) debt.trail = 0;
   // Uneven emission: a steady rate would lay the puffs out like beads.
-  else debt.trail += budget.trail * share * haze * (0.35 + 0.65 * power) * dt * random(0.3, 1.7);
+  else debt.trail += budget.trail * dense * share * haze * (0.35 + 0.65 * power) * dt * random(0.3, 1.7);
   for (; debt.trail >= 1; debt.trail--) {
     const back = Math.random() * dt;
     spawn.position
       .copy(nozzle)
-      .addScaledVector(axis, length * random(0.45, 0.8))
+      .addScaledVector(axis, length * (solid ? random(0.1, 0.6) : random(0.45, 0.8)))
       .addScaledVector(relative, -back);
     spawn.position.x += random(-1, 1) * radius;
     spawn.position.y += random(-1, 1) * radius;
@@ -169,10 +195,10 @@ function emitSmoke(
     spawn.velocity.z += random(-4, 4);
     spawn.drag = 2.2;
     // Puffs at least as large as the gap the vessel's speed leaves between them: a continuous column.
-    spawn.size = Math.max(radius * random(1.6, 2.4), (1.1 * speed) / (budget.trail * share + 1));
+    spawn.size = Math.max(radius * random(1.6, 2.4), (1.1 * speed) / (budget.trail * dense * share + 1));
     // A fast vessel spaces its puffs out: they grow to close the gaps.
-    spawn.endSize = spawn.size + radius * random(2.5, 4.5) + Math.min(14, speed * 0.012);
-    spawn.life = random(2.6, 4.4) * long;
+    spawn.endSize = spawn.size + radius * random(2.5, 4.5) * (solid ? 1.5 : 1) + Math.min(14, speed * 0.012);
+    spawn.life = random(2.6, 4.4) * long * lasting;
     spawn.color = look.color;
     spawn.opacity = look.opacity * 0.8 * (0.25 + 0.75 * haze);
     // A jet's thin haze barely catches the flame.
@@ -324,18 +350,46 @@ export function updateFlightEffects(flight: Flight): void {
     axis.setFromMatrixColumn(mesh.matrixWorld, 1).normalize().negate();
     // A jet's flame is inside its pipe: its light stays at the nozzle.
     lampAt.addScaledVector(nozzle, weight).addScaledVector(axis, weight * mesh.scale.y * (jet ? 0.03 : 0.18));
-    dim += weight * (jet ? 0.3 : 1);
+    dim += weight * (jet ? 0.3 : mesh.userData.plume === 'solid' ? 1.5 : 1);
     lampColor.r += light[0] * weight;
     lampColor.g += light[1] * weight;
     lampColor.b += light[2] * weight;
     if (steady && thick > 0.004)
       emitSmoke(fx, mesh, dt, weight, thick, nozzle.dot(up) - centre.dot(up) - body.radius, speed);
   }
+  // A spent solid motor smoulders: thin smoke drifts from the casing for a few seconds.
+  if (steady && thick > 0.004)
+    for (const mesh of allPlumes()) {
+      const spent = plumeBurnout(mesh);
+      if (spent === null || spent > SMOULDER) continue;
+      smoulderDebt += BUDGET[fx.tier].trail * 0.2 * (1 - spent / SMOULDER) * Math.min(1, thick ** 0.45) * dt;
+      mesh.updateWorldMatrix(true, false);
+      nozzle.setFromMatrixPosition(mesh.matrixWorld);
+      axis.setFromMatrixColumn(mesh.matrixWorld, 1).normalize().negate();
+      for (; smoulderDebt >= 1; smoulderDebt--) {
+        spawn.position.copy(nozzle).addScaledVector(relative, -Math.random() * dt);
+        spawn.velocity.copy(relative).multiplyScalar(0.1).addScaledVector(axis, random(2, 8));
+        spawn.drag = 2;
+        spawn.size = Math.max(
+          mesh.scale.x * random(0.8, 1.2),
+          (1.1 * speed) / (BUDGET[fx.tier].trail * 0.2 + 1)
+        );
+        spawn.endSize = spawn.size + mesh.scale.x * random(2, 4);
+        spawn.life = random(3, 6);
+        spawn.color = SMOKE.solid.color;
+        spawn.opacity = 0.4 * (1 - spent / SMOULDER);
+        spawn.glow = [0, 0, 0];
+        spawn.cooling = 0;
+        spawn.stretch = 5;
+        spawn.buoyancy = random(0.3, 1.2);
+        fx.particles.spawn(spawn);
+      }
+    }
   const vacuum = plumeExpansion(pressure),
     flicker = 0.86 + 0.09 * Math.sin(clock * 41) + 0.05 * Math.sin(clock * 97 + 1);
   // Compressed and capped: thirty large engines must not outshine the sun a hundredfold.
   lamp.intensity =
-    thrust > 0 ? Math.min(1400, 42 * (thrust / 1000) ** 0.6) * (1 - 0.6 * vacuum) * flicker * dim : 0;
+    thrust > 0 ? Math.min(1800, 42 * (thrust / 1000) ** 0.6 * dim) * (1 - 0.6 * vacuum) * flicker : 0;
   if (thrust > 0) {
     lamp.position.copy(lampAt);
     lamp.color.copy(lampColor);
@@ -371,10 +425,16 @@ export function updateFlightEffects(flight: Flight): void {
       if (r.flux > flux) flux = r.flux;
       if (r.temperature > hottest) hottest = r.temperature;
     }
+  // Air glows only behind a strong shock: plasma belongs to hypersonic flight. The thermal model's flux is
+  // also high at an ascent's maximum dynamic pressure (dense air, Mach 1–3), where a real rocket shows no
+  // glow at all, so the sheath and the flux-driven skin glow fade in between about Mach 4 and Mach 6.
+  // A climbing vessel is leaving the air that heats it: an ascent passes the same speeds as a shallow
+  // entry on this small planet, and must not light up, so the effect also fades out with the climb rate.
+  const hypersonic =
+    T.MathUtils.smoothstep(speed, HYPERSONIC[0], HYPERSONIC[1]) *
+    (1 - T.MathUtils.smoothstep(relative.dot(up), CLIMB[0], CLIMB[1]));
   const heat =
-    speed > 600
-      ? T.MathUtils.clamp((flux - SHEATH_FLUX[0]) / (SHEATH_FLUX[1] - SHEATH_FLUX[0]), 0, 1) ** 0.7
-      : 0;
+    T.MathUtils.clamp((flux - SHEATH_FLUX[0]) / (SHEATH_FLUX[1] - SHEATH_FLUX[0]), 0, 1) ** 0.7 * hypersonic;
   if (heat > 0.01) {
     const direction = side.copy(relative).divideScalar(speed);
     local.copy(direction).applyQuaternion(inverse.copy(flight.q).invert());
@@ -430,13 +490,13 @@ export function updateFlightEffects(flight: Flight): void {
   } else sheath.hide();
   // Skin temperature: the part's own, or what the flux alone would hold a surface at (radiative balance),
   // whichever shows more; the latter discounted since only the windward skin sees it.
-  const skin = 0.5 * (flux / (THERMAL.emissivity * THERMAL.sigma)) ** 0.25;
+  const skin = 0.5 * hypersonic * (flux / (THERMAL.emissivity * THERMAL.sigma)) ** 0.25;
   if (readings && (glowActive || incandescence(Math.max(hottest, skin)) > 0)) {
     glowActive = false;
     for (const [id, r] of readings) {
       const object = objects.get(id);
       if (!object) continue;
-      const balance = 0.5 * (Math.max(0, r.flux) / (THERMAL.emissivity * THERMAL.sigma)) ** 0.25,
+      const balance = 0.5 * hypersonic * (Math.max(0, r.flux) / (THERMAL.emissivity * THERMAL.sigma)) ** 0.25,
         level = flight.crashed ? 0 : incandescence(Math.max(r.temperature, balance));
       setPartGlow(object, level);
       if (level >= 0.02) glowActive = true;
@@ -463,10 +523,13 @@ export function updateFlightEffects(flight: Flight): void {
   ambientColor.b += 0.021 * (1 - daylight);
   lampColor.multiplyScalar(lamp.intensity * 0.1);
   if (flash.intensity > 0) {
-    // One lamp term in the shader: whichever light is stronger.
+    // One lamp for the scene and the particle shader: whichever light is stronger.
     if (flash.intensity > lamp.intensity) {
       lampAt.copy(flash.position);
       lampColor.copy(flash.color).multiplyScalar(flash.intensity * 0.16);
+      lamp.position.copy(flash.position);
+      lamp.color.copy(flash.color);
+      lamp.intensity = flash.intensity;
     }
   }
   // The camera follows the vessel, so sparks streak by its velocity through the air.

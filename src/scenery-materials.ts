@@ -6,6 +6,7 @@
 // the campus model is shared by two renderers that need their own night and time uniforms.
 // No DOM here: the node tests build the pad and the campus copies through these functions.
 import * as T from 'three';
+import {followContentTier, textureAnisotropy} from './render-quality.js';
 
 type Uniforms = Record<string, T.IUniform<unknown>>;
 export type SceneryContext = {
@@ -86,8 +87,11 @@ export function sceneryNoise(): T.DataTexture {
   noise.magFilter = T.LinearFilter;
   noise.minFilter = T.LinearMipmapLinearFilter;
   noise.generateMipmaps = true;
-  noise.anisotropy = 4;
-  noise.needsUpdate = true;
+  const made = noise;
+  followContentTier(() => {
+    made.anisotropy = textureAnisotropy();
+    made.needsUpdate = true;
+  });
   return noise;
 }
 

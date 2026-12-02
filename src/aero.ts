@@ -1,4 +1,5 @@
 import {wingLoads} from './wing-loads.js';
+import {panelAspect} from './wing-aspect.js';
 import * as T from 'three';
 import {PARTS, type PartVector} from './catalog.js';
 import {fuelMass, type FuelMap} from './resources.js';
@@ -87,11 +88,20 @@ export function surfaceForce(
   orientation: T.Quaternion,
   velocity: T.Vector3,
   density: number,
-  deflection = 0
+  deflection = 0,
+  /** Aspect ratio of the surface the part belongs to; on its own, the part as a half wing. */
+  aspect?: number
 ): SurfaceForce {
   const area = PARTS[p.type].wing;
   const [result] = wingLoads([
-    {orientation, velocity, medium: density, angle: deflection, area: area ?? NaN}
+    {
+      orientation,
+      velocity,
+      medium: density,
+      angle: deflection,
+      area: area ?? NaN,
+      aspect: aspect ?? (area === undefined ? NaN : panelAspect(p.type))
+    }
   ]);
   if (area === undefined && Number.isNaN(result.force.x)) throw Error('翼面積のない部品です');
   return result;

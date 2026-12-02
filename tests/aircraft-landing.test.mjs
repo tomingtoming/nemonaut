@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
 import {surfaceRelativeVelocity} from '../dist/surface-frame.js';
+import {departurePitch} from './fixtures/departure.mjs';
 
 // Normal runway departure followed by a straight field landing. This exercises
 // elevator/throttle/brakes only; it does not assert a return to the runway.
 test('Swift can flare without losing airspeed and brake after a normal departure', () => {
   for (const epoch of [0, 159542])
-    for (const descentThrottle of [0.25, 0.4, 0.55]) {
+    for (const descentThrottle of [0.1, 0.15, 0.2]) {
       const f = new Flight(preset('plane'), 'runway', epoch);
       f.stageNext();
       f.throttle = 1;
@@ -20,16 +21,17 @@ test('Swift can flare without losing airspeed and brake after a normal departure
           const t = i / 120,
             h = f.orbit?.altitude ?? 0,
             vs = f.orbit?.vertical ?? 0;
-          let pitch = t >= 10 && t < 26 ? -1 : 0;
+          // Climb at 10° of pitch, descend nose down on part throttle, then hold the nose up for the flare.
+          let pitch = departurePitch(f, t);
           if (t >= 50 && phase === 'climb') {
             phase = 'descend';
             f.throttle = descentThrottle;
           }
-          if (phase === 'descend' && t < 50.5) pitch = 1;
+          if (phase === 'descend') pitch = departurePitch(f, t, {attitude: -4});
           if (phase === 'descend' && h < 60 && vs < 0) phase = 'flare';
           if (phase === 'flare') {
-            pitch = vs < -2 ? -1 : 0;
-            f.throttle = h < 5 ? 0 : 0.55;
+            pitch = departurePitch(f, t, {attitude: vs < -2 ? 6 : 2});
+            f.throttle = h < 5 ? 0 : 0.15;
           }
           f.step(1 / 120, {pitch});
           peak = Math.max(peak, f.orbit.altitude);

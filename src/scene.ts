@@ -11,7 +11,13 @@ import {bodyAltitude, bodyUp} from './celestial.js';
 import {workshopFrame} from './workshop-layout.js';
 import {state} from './app-state.js';
 import {flightCenter} from './current-flight.js';
-import {renderQuality, tierOverride, defaultTier, type RenderQuality} from './render-quality.js';
+import {
+  renderQuality,
+  tierOverride,
+  defaultTier,
+  setContentTier,
+  type RenderQuality
+} from './render-quality.js';
 import {RenderPipeline, supportedTier} from './render-pipeline.js';
 import {installViewSpaceShadows, viewSpaceShadow} from './flight-shadows.js';
 import {isTouchDevice} from './touch-device.js';
@@ -57,6 +63,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const touch = isTouchDevice(),
     tier = supportedTier(tierOverride(location.search) ?? defaultTier(touch)),
     quality = renderQuality(touch, devicePixelRatio, 'main', tier);
+  setContentTier(tier);
   const renderer = new T.WebGLRenderer({canvas, antialias: quality.antialias, logarithmicDepthBuffer: true});
   renderer.setPixelRatio(quality.pixelRatio);
   renderer.shadowMap.enabled = true;
@@ -110,9 +117,8 @@ export function createView(viewport: HTMLElement): SceneCore {
     markers = new T.Group();
   scene.add(bay, testWorld, craftRoot, markers);
   // Workshop-only studio lights: a cool fill from the camera's left and a cool rim from behind (the door's
-  // daylight). `sun` is the warm key and the only shadow caster. They stay in the scene in flight, dark
-  // (workshop-bay.ts sets their intensity): the number of lights never changes, so no lit program has
-  // to be compiled again at the first launch.
+  // daylight). `sun` is the warm key and the only shadow caster. workshop-bay.ts sets their intensity and
+  // takes them out of the light list in flight.
   const fill = new T.DirectionalLight('#9fc3e6', 0.55),
     rim = new T.DirectionalLight('#bfe0ff', 1.5);
   fill.name = 'workshopFill';

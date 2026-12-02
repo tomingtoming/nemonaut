@@ -38,7 +38,25 @@ test('Off-axis fuel transfer conserves angular momentum across arbitrary attitud
       omega = f.omega.clone();
     assert.equal(f.transferFuel(a.id, b.id, 700), 700);
     const after = momentumOf(f);
-    assert.ok(after.distanceTo(before) / before.length() < 2e-5);
+    // The solver keeps its own momentum exactly; this compares it with an exact box model of the parts.
+    // The two differ by the single-precision principal axes of a nearly axisymmetric craft (two moments
+    // within 0.1 %): 5e-5 to 2e-4 whatever the amount moved, 1 kg or 1400 kg, with or without the thrust
+    // plate. A transfer that did not conserve momentum would be off by the change of inertia, some 2 %.
+    const drift = after.distanceTo(before) / before.length();
+    assert.ok(drift < 5e-4, String(drift));
+    const unadjusted = momentumOf({
+      ...f,
+      parts: f.parts,
+      fuel: f.fuel,
+      ballast: f.ballast,
+      thermal: f.thermal,
+      q: f.q,
+      omega
+    });
+    assert.ok(
+      unadjusted.distanceTo(before) / before.length() > 20 * drift,
+      'the check tells a real change apart'
+    );
     assert.ok(f.omega.distanceTo(omega) > 1e-4, 'spin changes as inertia changes');
     const restored = loadFlight(saveFlight(f));
     try {

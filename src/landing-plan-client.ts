@@ -100,7 +100,7 @@ export function validLandingPlan(p: LandingPlan | null | undefined): p is Landin
     (
       ['speed', 'alpha', 'pitchCommand', 'throttle', 'density', 'gravity', 'mass', 'minimumSample'] as const
     ).every(k => Number.isFinite(p[k])) &&
-    p.speed >= 40 &&
+    p.speed >= 20 &&
     p.speed <= 168 &&
     p.alpha >= 0 &&
     p.alpha <= 12 &&
@@ -110,7 +110,7 @@ export function validLandingPlan(p: LandingPlan | null | undefined): p is Landin
     p.density > 0 &&
     p.gravity > 0 &&
     p.mass > 0 &&
-    p.minimumSample >= 40 &&
+    p.minimumSample >= 20 &&
     p.minimumSample <= 160
   );
 }

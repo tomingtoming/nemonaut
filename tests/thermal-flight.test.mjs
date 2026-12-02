@@ -10,12 +10,12 @@ import {dockVessels, undockVessel} from '../dist/docking.js';
 test('Ablator contributes actual mass and COM; hot states survive separation and save without sharing', () => {
   const parts = preset('returner'),
     f = new Flight(parts, 'orbit'),
-    shield = f.parts.find(p => p.type === 'heatShield'),
+    shield = f.parts.find(p => p.type === 'heatShieldSmall'),
     initial = statistics(f.parts, f.fuel, f.ballast, f.thermal);
   f.thermal.get(shield.id).ablator = 7;
   f.thermal.get(shield.id).temperature = 720;
   const changed = statistics(f.parts, f.fuel, f.ballast, f.thermal);
-  assert.ok(Math.abs(initial.mass - changed.mass - 33) < 1e-9);
+  assert.ok(Math.abs(initial.mass - changed.mass - 9) < 1e-9);
   assert.ok(initial.com.distanceTo(changed.com) > 0);
   const tank = f.parts.find(p => p.type === 'tank');
   f.thermal.get(tank.id).temperature = 430;
@@ -32,11 +32,11 @@ test('Ablator contributes actual mass and COM; hot states survive separation and
   const old = saveFlight(f);
   delete old.thermal;
   const migrated = loadFlight(old);
-  assert.equal(migrated.thermal.get(shield.id).ablator, 40);
+  assert.equal(migrated.thermal.get(shield.id).ablator, 16);
   for (const mutate of [
     s => (s.thermal[0][1].temperature = Infinity),
     s => (s.thermal = []),
-    s => (s.thermal.find(([id]) => id === shield.id)[1].ablator = 41),
+    s => (s.thermal.find(([id]) => id === shield.id)[1].ablator = 17),
     s => (s.thermal[0][1].failed = 'yes')
   ]) {
     const s = saveFlight(f);
@@ -146,7 +146,7 @@ test('Thermal geometry follows each Rapier world through separation, memory grow
     for (const vessel of fleet(f))
       assert.equal(vessel.world.exports.thermal_part_count(), vessel.parts.length);
     restored = loadFlight(saveFlight(f));
-    const shield = f.parts.find(p => p.type === 'heatShield');
+    const shield = f.parts.find(p => p.type === 'heatShieldSmall');
     const original = {...f.thermal.get(shield.id)};
     restored.thermal.get(shield.id).temperature = 720;
     restored.step(1 / 120);

@@ -1,5 +1,6 @@
 import {Quaternion, Vector3} from 'three';
-import {partCenter, partRotation, type AeroPart} from './aero.js';
+import {partRotation, type AeroPart} from './aero.js';
+import {partPointToVessel} from './part-frame.js';
 import {displacedVolume} from './buoyancy.js';
 import {PARTS} from './catalog.js';
 import {sharedPhysics} from './physics.js';
@@ -22,7 +23,9 @@ const stride = 15;
 function waterPart(part: AeroPart) {
   const d = PARTS[part.type];
   const rotation = partRotation(part);
-  const center = partCenter(part);
+  // Water acts on the hull's volume, about the part's own origin: a mass centre set below it (fixed
+  // ballast) then gives a righting moment, as in a real hull.
+  const center = partPointToVessel(part, [0, 0, 0]);
   return {
     definition: d,
     rotation,

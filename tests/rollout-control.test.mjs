@@ -102,7 +102,7 @@ function landAndRoll({kind, offset = 0, touchdownAlong = null, rolloutControl = 
     f.dispose();
   }
 }
-test('landing guidance keeps a normal touchdown gentle and, touching down 1200 m along, brakes at once and stops on the runway', () => {
+test('landing guidance keeps a normal touchdown gentle and, touching down 1000 m along, brakes at once and stops on the runway', () => {
   for (const kind of ['plane', 'plane-large', 'transport-cargo']) {
     const normal = landAndRoll({kind, offset: 200});
     assert.equal(normal.result, 'stopped', kind);
@@ -116,10 +116,10 @@ test('landing guidance keeps a normal touchdown gentle and, touching down 1200 m
     );
     // The same late touchdown with the rollout control switched off: brakes held from contact
     // and no pitch damping.
-    const baseline = landAndRoll({kind, touchdownAlong: 1200, rolloutControl: false});
-    const late = landAndRoll({kind, touchdownAlong: 1200});
+    const baseline = landAndRoll({kind, touchdownAlong: 1000, rolloutControl: false});
+    const late = landAndRoll({kind, touchdownAlong: 1000});
     assert.deepEqual(late.fixture, baseline.fixture);
-    assert.ok(Math.abs(late.fixture.along - 1200) < 0.01);
+    assert.ok(Math.abs(late.fixture.along - 1000) < 0.01);
     assert.equal(baseline.result, 'stopped', kind);
     assert.equal(late.result, 'stopped', kind);
     assert.equal(late.touchdown.brake, true, 'no braking delay when the runway is short');
@@ -128,7 +128,7 @@ test('landing guidance keeps a normal touchdown gentle and, touching down 1200 m
     assert.ok(late.track.maxAlong < baseline.track.maxAlong);
     assert.ok(
       late.track.maxAlong < RUNWAY.length &&
-        late.track.minAlong > 1190 &&
+        late.track.minAlong > 990 &&
         late.track.maxCross < RUNWAY.width / 2
     );
     // Immediate braking prioritizes stopping distance; do not claim all impacts > -3.

@@ -23,6 +23,12 @@ for suffix, diameter, sea, vacuum in [('Small', .625, .8, 1), ('Medium', 1.25, 1
     # about the throat at 0.15 of their height (the catalogue's gimbalPivot).
     builders['engineSea' + suffix] = lambda d=diameter, h=sea, s=suffix: build_engine('engineSea' + s, d, h, .66, False, .15 * h)
     builders['engineVac' + suffix] = lambda d=diameter, h=vacuum, s=suffix: build_engine('engineVac' + s, d, h, .94, True, .15 * h)
+# Geometry ahead of their catalogue entries: the 3.75 m engines and the solid boosters.
+builders['engineSeaXL'] = lambda: build_engine('engineSeaXL', 3.75, 3.6, .66, False, .54)
+builders['engineVacXL'] = lambda: build_engine('engineVacXL', 3.75, 4.5, .94, True, .675)
+for ident_, d_, h_ in (('srbSmall', .625, 3), ('srbMedium', 1.25, 6), ('srbLarge', 2.5, 12)):
+    # Only the 2.5 m booster steers (6 degrees, as large real boosters do); the smaller ones are fixed.
+    builders[ident_] = lambda i=ident_, d=d_, h=h_: build_srb(i, d, h, gimbal=(i == 'srbLarge'))
 parts = {ident: build().export() for ident, build in builders.items() if not ONLY or ident in ONLY}
 if not ONLY:
     with open(os.path.join(OUT, 'rocket-family-manifest.json'), 'w') as f:

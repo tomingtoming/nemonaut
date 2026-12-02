@@ -1,3 +1,4 @@
+import {mergedHeat} from './vessel-heat.js';
 import {portPose} from './port-navigation.js';
 export {portPose} from './port-navigation.js';
 import * as T from 'three';
@@ -140,6 +141,7 @@ function rebuilt(source: Flight, parts: FlightPart[], sources: readonly Flight[]
   out.fuel = merged(v => v.fuel);
   out.charge = merged(v => v.charge);
   out.thermal = merged(v => v.thermal);
+  out.loopTemperature = mergedHeat(sources);
   out.chutes = merged(v => v.chutes);
   out.deflections = merged(v => v.deflections);
   out.gimbals = merged(v => v.gimbals);

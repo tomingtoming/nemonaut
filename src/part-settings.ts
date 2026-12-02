@@ -27,7 +27,8 @@ export type PartSettingRow =
 export function partSettings(p: SettablePart): PartSettingRow[] {
   const d = PARTS[p.type];
   const toggles: [unknown, PartToggleKey, string][] = [
-    [d.fuel || d.monoprop, 'fuelEnabled', '燃料使用'],
+    // A solid motor's grain is not a tank to switch off: that would be a way to stop it.
+    [(d.fuel || d.monoprop) && !d.solidMotor, 'fuelEnabled', '燃料使用'],
     [d.docking || d.decoupler, 'fuelCrossfeed', '燃料通過'],
     [d.gimbal, 'gimbalEnabled', 'ジンバル'],
     [d.controlAxis, 'controlEnabled', '操舵面'],

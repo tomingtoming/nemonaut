@@ -7,7 +7,14 @@ import {surfaceRelativeVelocity} from './surface-frame.js';
 import {atmosphere} from './planet.js';
 import {PARTS} from './catalog.js';
 import {partRotation, controlDeflection, type ControlPart} from './aero.js';
-import {fuelNetworks, engineMaxThrust, type ResourcePart, type EngineSet} from './resources.js';
+import {
+  fuelNetworks,
+  engineMaxThrust,
+  solidBurning,
+  SOLID_BURNING,
+  type ResourcePart,
+  type EngineSet
+} from './resources.js';
 import {centerOfMass} from './center-of-mass.js';
 const clamp = T.MathUtils.clamp,
   rad = Math.PI / 180;
@@ -116,6 +123,8 @@ export function hasCruiseHardware(f: CruiseFlight): boolean {
 }
 export function cruiseAuthority(f: CruiseFlight | null | undefined): string | null {
   if (!f || !hasCruiseHardware(f)) return '前方操縦・指令部品・揚力を生む翼が必要';
+  // Cruise, take-off, landing and runway return all set the throttle: not over a burning solid.
+  if (solidBurning(f)) return SOLID_BURNING;
   if (
     !['pitch', 'roll'].every(name =>
       f.parts.some(
@@ -126,14 +135,15 @@ export function cruiseAuthority(f: CruiseFlight | null | undefined): string | nu
     return '昇降舵・補助翼の制御が必要';
   return null;
 }
-export function cruiseReadiness(f: CruiseFlight): string | null {
+/** `floor` (m) is the lowest altitude to take over at: 300 m, or less for a departure levelling off just below a 300 m target. */
+export function cruiseReadiness(f: CruiseFlight, floor = 300): string | null {
   const authority = cruiseAuthority(f);
   if (authority) return authority;
   const up = bodyUp(f.pos, f.universalTime),
     forward = new T.Vector3(0, 0, 1).applyQuaternion(f.q),
     top = new T.Vector3(0, 1, 0).applyQuaternion(f.q);
   if (referenceBody(f.pos, f.universalTime).id !== 'planet') return '大気圏内の巡航用';
-  if (!f.started || f.telemetry.contacts || bodyAltitude(f.pos, f.universalTime) < 300)
+  if (!f.started || f.telemetry.contacts || bodyAltitude(f.pos, f.universalTime) < floor)
     return '離陸後、高度300 m以上で開始';
   const v = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime),
     vertical = v.dot(up),

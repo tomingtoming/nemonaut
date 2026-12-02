@@ -570,6 +570,9 @@ export class FlightScenery {
     // 2.4): warm and dim through a long path of air, white above it.
     const through = sunTransmittance(alt, mu);
     light.intensity = inEclipse(camera.position, time) ? 0 : 2.4 * attenuation;
+    // An eclipsed sun lights nothing, so its shadow map is not redrawn (the pass is 1.1 ms on the pad,
+    // Radeon 780M). It keeps casting, so no lit program changes at dusk.
+    if (light.shadow) light.shadow.autoUpdate = light.intensity > 0;
     light.color.setRGB(2 * through[0] ** 0.6, 2 * through[1] ** 0.6, 2 * through[2] ** 0.6);
     // The hemisphere light is a small fill in the sky's own colour; most ambient comes from the
     // environment map below. Above the air the "ground" side is the sunlit planet.
@@ -639,6 +642,7 @@ export class FlightScenery {
     e.generator?.dispose();
     e.target = e.generator = e.key = e.saved = null;
     light.color.copy(WORKSHOP_SUN);
+    if (light.shadow) light.shadow.autoUpdate = true;
     ambient.color.set(0xc7e8ff);
     if (ambient instanceof T.HemisphereLight) ambient.groundColor.set(0x414346);
   }

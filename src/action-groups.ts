@@ -32,8 +32,15 @@ const spec = (
 ): OperationSpec => ({id, kind, name, on, off, applies});
 // The order here is the order of the rows, of the summary and of the firing notice.
 export const OPERATIONS: readonly OperationSpec[] = [
-  spec('engine', 'toggle', 'エンジン', 'エンジン始動', 'エンジン停止', d => !!d.thrust),
-  spec('fuelEnabled', 'toggle', '燃料使用', '燃料使用 入', '燃料使用 切', d => !!(d.fuel || d.monoprop)),
+  spec('engine', 'toggle', 'エンジン', 'エンジン始動', 'エンジン停止', d => !!d.thrust && !d.solidMotor),
+  spec(
+    'fuelEnabled',
+    'toggle',
+    '燃料使用',
+    '燃料使用 入',
+    '燃料使用 切',
+    d => !!(d.fuel || d.monoprop) && !d.solidMotor
+  ),
   spec(
     'fuelCrossfeed',
     'toggle',

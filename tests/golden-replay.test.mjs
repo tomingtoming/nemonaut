@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs';
 import {replay} from '../tools/golden/replay-js.mjs';
 import {compareGolden, assertGolden} from '../tools/golden/compare.mjs';
 import {retired, retiredFields} from '../tools/golden/retired.mjs';
+import {heatLoopCases} from '../tools/golden/vessel-heat-loop.mjs';
+import {PARTS} from '../dist/catalog.js';
 /** The comparison options of one case: its mode, the baseline's tolerances and its retired fields. */
 function options(baseline, definition) {
   const fields = retiredFields(
@@ -85,7 +87,12 @@ test('golden v2 rejects contact impulses that are read as zero', async () => {
 test('a retired golden field is the only value not compared, and must still be a finite number', () => {
   assert.deepEqual(
     retired.map(({version, case: name, path}) => [version, name, path]),
-    [[2, 'capsule-tank-impulse-ranking', 'result.samples[3].vessels[0].resources[0].charge']]
+    [
+      [2, 'capsule-tank-impulse-ranking', 'result.samples[3].vessels[0].resources[0].charge'],
+      [1, 'wing-overload', 'result.samples[1].vessels[0].resources[0].charge'],
+      [1, 'wing-overload', 'result.samples[2].vessels[0].resources[0].charge'],
+      [1, 'wing-overload', 'result.samples[3].vessels[0].resources[0].charge']
+    ]
   );
   for (const entry of retired) assert.ok(entry.reason.length > 20, 'a retired field states its reason');
   const {definition, expected} = v2.cases.find(c => c.definition.name === 'capsule-tank-impulse-ranking'),
@@ -179,4 +186,135 @@ test('golden v3 rejects replay without vessel-vessel collision', () => {
       false,
       definition.name
     );
+});
+
+/** Replays one v3 case with a catalogue value changed and returns the comparison. */
+function withPart(type, field, value, name) {
+  const {definition, expected} = v3.cases.find(c => c.definition.name === name),
+    original = PARTS[type][field];
+  PARTS[type][field] = value;
+  try {
+    return compareGolden(expected, replay(definition), options(v3, definition));
+  } finally {
+    PARTS[type][field] = original;
+  }
+}
+test('golden v3 heat scenes sample the heat loop, and reject a radiator of half the area', () => {
+  const heated = v3.cases.filter(c => c.definition.heat === true);
+  assert.deepEqual(
+    heated.map(c => c.definition.name),
+    [
+      'heat-loop-capsule',
+      'heat-loop-capsule-radiator',
+      'heat-loop-capsule-radiator-large',
+      'radiator-lost-in-entry',
+      'srb-pair-ascent'
+    ]
+  );
+  for (const {definition, expected} of heated) {
+    assert.equal(expected.samples[0].vessels[0].heat, null, 'no reading before the first step');
+    for (const sample of expected.samples.slice(1))
+      assert.ok(sample.vessels[0].heat.temperature > 3, definition.name);
+  }
+  // Cases recorded without the heat loop keep their schema.
+  assert.equal('heat' in v3.cases[0].expected.samples[0].vessels[0], false);
+  const failed = withPart('radiator', 'radiatorArea', 2, 'heat-loop-capsule-radiator');
+  assert.equal(failed.pass, false);
+  assert.ok(failed.failures.every(f => f.path.includes('.heat.') || f.path.includes('.temperature')));
+  // The panel that breaks off in the entry leaves the loop without its radiator term.
+  const entry = heated.find(c => c.definition.name === 'radiator-lost-in-entry').expected.samples,
+    lost = entry.findIndex(s => s.events.some(e => e.cause === 'thermal'));
+  assert.ok(lost > 1);
+  assert.ok(entry[lost - 1].vessels[0].heat.radiators > 100);
+  for (const sample of entry.slice(lost))
+    for (const vessel of sample.vessels) assert.equal(vessel.heat.radiators, 0);
+});
+test('heat loop values compare within 0.1 K and 0.5 W + 0.2%', () => {
+  const {expected} = v3.cases.find(c => c.definition.name === 'heat-loop-capsule-radiator'),
+    limits = v3.tolerances,
+    changed = mutate => {
+      const copy = structuredClone(expected);
+      mutate(copy.samples[5].vessels[0].heat);
+      return compareGolden(expected, copy, {limits}).pass;
+    };
+  assert.deepEqual([limits.heatFlowAbsolute, limits.heatFlowRelative], [0.5, 0.002]);
+  assert.equal(
+    changed(h => (h.temperature += 0.05)),
+    true
+  );
+  assert.equal(
+    changed(h => (h.temperature += 0.2)),
+    false
+  );
+  assert.equal(
+    changed(h => (h.radiators *= 1.001)),
+    true
+  );
+  assert.equal(
+    changed(h => (h.radiators *= 1.01)),
+    false
+  );
+  assert.equal(
+    changed(h => (h.electrical += 0.4)),
+    true
+  );
+  assert.equal(
+    changed(h => (h.electrical += 1)),
+    false
+  );
+  assert.equal(
+    changed(h => (h.state = 'warning')),
+    false
+  );
+  assert.equal(
+    changed(h => (h.hull = NaN)),
+    false
+  );
+});
+test('golden v3 solid motor scenes: burn-out, separation, and a turn that needs the gimbal', () => {
+  const {definition, expected} = v3.cases.find(c => c.definition.name === 'srb-pair-ascent'),
+    separation = definition.actions.find(a => a.kind === 'stage' && a.tick > 0).tick,
+    at = tick => expected.samples.find(s => s.tick === tick),
+    boosters = sample =>
+      sample.vessels.flatMap(v =>
+        v.resources.filter(r => v.parts.find(p => p.id === r.id).type === 'srbMedium')
+      );
+  // The boosters hold propellant one tick before the separation and none at it; then three vessels.
+  assert.ok(boosters(at(separation - 1)).every(r => r.fuel > 0));
+  assert.deepEqual(
+    boosters(at(separation)).map(r => r.fuel),
+    [0, 0]
+  );
+  assert.equal(at(separation).vessels.length, 1);
+  assert.equal(at(separation + 1).vessels.length, 3);
+  assert.ok(
+    Math.abs(separation / 120 - (8000 * 250 * 9.80665) / 450000) < 0.05,
+    'burn time ' + separation / 120
+  );
+  assert.ok(at(1200).vessels[0].heat.engines > 1000, 'engine waste heat reaches the loop');
+  assert.equal(withPart('srbLarge', 'gimbal', 0, 'srb-large-gimbal-turn').pass, false);
+});
+// The documented overheating case at the level of the heat loop's step function.
+test('vessel heat loop record: saturated wheels settle at 401 K bare, 364 K and 287 K with radiators', () => {
+  const record = JSON.parse(readFileSync(new URL('./golden/vessel-heat-loop.json', import.meta.url), 'utf8')),
+    result = compareGolden({cases: record.cases}, {cases: heatLoopCases()}, {limits: record.tolerances});
+  assert.ok(result.pass, JSON.stringify(result.failures.slice(0, 12), null, 2));
+  assert.deepEqual(
+    record.cases.map(c => [
+      c.name,
+      Math.round(c.samples.at(-1).heat.temperature),
+      c.samples.at(-1).heat.state
+    ]),
+    [
+      ['capsule', 401, 'over'],
+      ['capsule-radiator', 364, 'warning'],
+      ['capsule-radiator-large', 287, 'ok']
+    ]
+  );
+  const changed = structuredClone(record.cases);
+  changed[0].samples[5].heat.electrical *= 1.01;
+  assert.equal(
+    compareGolden({cases: record.cases}, {cases: changed}, {limits: record.tolerances}).pass,
+    false
+  );
 });

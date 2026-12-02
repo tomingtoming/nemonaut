@@ -8,9 +8,11 @@ import {Flight, validateCraft} from '../dist/core.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {atmosphere} from '../dist/planet.js';
 import {bodyAltitude, referenceBody} from '../dist/celestial.js';
-const types = Object.keys(PARTS).filter(k => PARTS[k].ispSeaLevel);
-test('six sized engines trade sea-level thrust for vacuum Isp without changing mass flow', () => {
-  assert.equal(types.length, 6);
+// The eight liquid engines of the family, a sea-level and a vacuum engine per stack diameter
+// (solid motors also carry a sea-level Isp).
+const types = Object.keys(PARTS).filter(k => PARTS[k].ispSeaLevel && !PARTS[k].solidMotor);
+test('eight sized engines trade sea-level thrust for vacuum Isp without changing mass flow', () => {
+  assert.equal(types.length, 8);
   for (const type of types) {
     const tank = part('tankLarge'),
       engine = part(type, [0, -3, 0], [0, 0, 0], tank.id),
@@ -68,7 +70,8 @@ test('flight uses atmospheric pressure for new engines and applies gimbal comman
 test('adapters pass fuel, matching separators isolate fuel, and axial sockets meet', () => {
   for (const [tankType, adapterType, decType, engineType] of [
     ['tankSmall', 'adapterSmall', 'decouplerSmall', 'engineSeaSmall'],
-    ['tankLarge', 'adapterLarge', 'decouplerLarge', 'engineSeaLarge']
+    ['tankLarge', 'adapterLarge', 'decouplerLarge', 'engineSeaLarge'],
+    ['fuselageLarge', 'adapterXL', 'decouplerXL', 'engineSeaXL']
   ]) {
     const tank = part(tankType),
       adapter = part(adapterType, [0, 0, 0], [0, 0, 0], tank.id),

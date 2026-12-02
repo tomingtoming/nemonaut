@@ -15,7 +15,7 @@ test('Symmetric expedition stages balance thrust and preserve design data', () =
   );
   assert.deepEqual(
     result.stages.map(s => s.partIds.length),
-    [29, 13, 8]
+    [23, 12, 8]
   );
   for (const stage of result.stages) {
     assert.ok(stage.full.offset < 1e-10);
@@ -31,7 +31,7 @@ test('Inactive stages retain the actual return capsule and its recovery equipmen
     all = stageThrustDiagnostics(parts, null, {includeInactive: true});
   assert.deepEqual(
     all.stages.map(s => s.partIds.length),
-    [29, 13, 8, 3, 3]
+    [23, 12, 8, 3, 3]
   );
   for (const s of all.stages.slice(3)) {
     assert.deepEqual(

@@ -62,10 +62,10 @@ test('releasing the brake lets go of the ground and the aircraft rolls under low
     f.brake = false;
     const [one, ten] = travel(f, [1, 10]);
     assert.equal(gripped(f), 0);
-    // The roll of an aircraft whose tyres never gripped: 0.2936 m after 1 s, 28.267 m after 10 s.
+    // The roll of an aircraft whose tyres never gripped: 0.2936 m after 1 s, 28.299 m after 10 s.
     assert.ok(Math.abs(one.x - 0.2936) < 1e-3, `after 1 s: ${one.x}`);
-    assert.ok(Math.abs(ten.x - 28.267) < 0.01, `after 10 s: ${ten.x}`);
-    assert.ok(Math.abs(ten.v - 5.5307) < 1e-3, `speed ${ten.v}`);
+    assert.ok(Math.abs(ten.x - 28.299) < 0.01, `after 10 s: ${ten.x}`);
+    assert.ok(Math.abs(ten.v - 5.5434) < 1e-3, `speed ${ten.v}`);
   } finally {
     f.dispose();
   }
@@ -113,7 +113,7 @@ test('braking from a roll stops in the same distance and stays there', () => {
   for (const [from, distance] of [
     [1, 0.1333],
     [5, 1.6412],
-    [15, 14.1944]
+    [15, 14.2474]
   ]) {
     const f = new Flight(preset('plane'), 'runway');
     try {

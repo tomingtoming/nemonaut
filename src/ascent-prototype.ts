@@ -9,6 +9,8 @@ import {atmosphere, localUp, orbitState, radial} from './planet.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
 import {separationDue} from './stage-fuel.js';
+/** Greatest thrust acceleration (m/s²) the gravity turn commands below 35 km: 4 g. */
+export const ASCENT_ACCELERATION_LIMIT = 4 * 9.81;
 export interface AscentTarget {
   altitude?: number;
   tolerance?: number;
@@ -102,7 +104,9 @@ export class AscentPrototype {
         .multiplyScalar(a * Math.cos(angle))
         .addScaledVector(tangent, a * Math.sin(angle))
         .addScaledVector(this.plane, lateral);
-      f.throttle = 1;
+      // Full thrust up to the acceleration limit: an overpowered booster would otherwise cross the
+      // dense air at several times the dynamic pressure of the flight the pitch programme is made for.
+      f.throttle = Math.min(1, ASCENT_ACCELERATION_LIMIT / a);
       this.phase = '重力ターン';
     } else {
       const vt = f.vel.dot(tangent),

@@ -35,7 +35,7 @@ export function runCargoFlight(epoch = 161776.1) {
           const targetVs = h > 150 ? -5 : h > 20 ? -2 : -1,
             targetAngle = phase === 'climb' ? 15 : T.MathUtils.clamp(6 + (targetVs - vs) * 0.5, -5, 15);
           command = T.MathUtils.clamp((angle - targetAngle) * 0.2 + rate * 0.12, -1, 1);
-          f.throttle = phase === 'climb' ? 1 : T.MathUtils.clamp(0.4 + (90 - speed) * 0.03, 0, 1);
+          f.throttle = phase === 'climb' ? 1 : T.MathUtils.clamp(0.15 + (90 - speed) * 0.03, 0, 1);
         }
         input = command;
       }

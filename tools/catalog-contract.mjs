@@ -47,6 +47,26 @@ export function catalogContractErrors(parts) {
       if (!source || source !== part.oxidizerSource) fail('oxidizerSource');
     } else if (part.oxidizerSource !== undefined) fail('oxidizerSource requires thrust');
     if (part.bodyDragShape !== undefined && part.bodyDragShape !== 'disc-y') fail('bodyDragShape');
+    // A declared face is at most a bluff face: body-drag.ts bounds the drag area with that coefficient.
+    if (
+      part.axialDrag !== undefined &&
+      (!Array.isArray(part.axialDrag) ||
+        part.axialDrag.length !== 2 ||
+        part.axialDrag.some(c => !Number.isFinite(c) || c <= 0 || c > 0.4) ||
+        part.bodyDragShape !== undefined)
+    )
+      fail('axialDrag');
+    if (part.dragBox !== undefined) {
+      const {size, center = [0, 0, 0]} = part.dragBox;
+      if (
+        !vector(size) ||
+        !vector(center) ||
+        !vector(part.size) ||
+        size.some((n, i) => n <= 0 || Math.abs(center[i]) + n / 2 > part.size[i] / 2 + 1e-9)
+      )
+        fail('dragBox');
+      if (part.cargoBay) fail('dragBox on a cargo bay');
+    }
     if (part.commandFrame !== undefined) {
       if (!['axial', 'forward', 'legacy-auto'].includes(part.commandFrame)) fail('commandFrame');
       if (!part.control) fail('commandFrame requires control');
@@ -149,6 +169,62 @@ export function catalogContractErrors(parts) {
         fail('stackRectangles');
       if (part.stackDiameters || part.attachmentNodes)
         fail('stackRectangles requires unambiguous standard axial nodes');
+    }
+    // --- Opt-in behaviours and placement hints added with the visual overhaul.
+    const node = value => Array.isArray(value) && value.length === 6 && value.every(Number.isFinite);
+    const unit = v => Math.abs(Math.hypot(...v) - 1) < 1e-6;
+    if (part.hidden !== undefined && typeof part.hidden !== 'boolean') fail('hidden');
+    if (part.solidMotor !== undefined) {
+      if (part.solidMotor !== true) fail('solidMotor');
+      if (!(part.thrust > 0) || !(part.fuel > 0)) fail('solidMotor requires thrust and fuel');
+      if (part.thrustMedium !== 'independent') fail('solidMotor requires independent thrust');
+    }
+    if (part.thrustCurve !== undefined) {
+      const curve = part.thrustCurve;
+      if (!part.solidMotor) fail('thrustCurve requires solidMotor');
+      if (
+        !Array.isArray(curve) ||
+        !curve.length ||
+        curve.some(
+          point =>
+            !Array.isArray(point) ||
+            point.length !== 2 ||
+            !point.every(Number.isFinite) ||
+            point[0] < 0 ||
+            point[0] > 1 ||
+            point[1] < 0
+        ) ||
+        curve.some((point, i) => i > 0 && point[0] <= curve[i - 1][0]) ||
+        !curve.some(point => point[1] > 0)
+      )
+        fail('thrustCurve');
+    }
+    if (part.thrustLapseSpeed !== undefined) {
+      if (!(Number.isFinite(part.thrustLapseSpeed) && part.thrustLapseSpeed > 0)) fail('thrustLapseSpeed');
+      if (part.thrustMedium !== 'air') fail('thrustLapseSpeed requires an air-breathing engine');
+    }
+    if (part.screwTipSpeed !== undefined) {
+      if (!(Number.isFinite(part.screwTipSpeed) && part.screwTipSpeed > 0)) fail('screwTipSpeed');
+      if (!part.screwBlades) fail('screwTipSpeed requires screwBlades');
+    }
+    if (part.radiatorArea !== undefined) {
+      if (!(Number.isFinite(part.radiatorArea) && part.radiatorArea > 0)) fail('radiatorArea');
+      if (part.emissivity === undefined) fail('radiatorArea requires emissivity');
+    }
+    if (part.emissivity !== undefined && !(part.emissivity > 0 && part.emissivity <= 1)) fail('emissivity');
+    if (part.surfaceLevel !== undefined) {
+      if (!['horizontal', 'vertical'].includes(part.surfaceLevel)) fail('surfaceLevel');
+      if (!node(part.surfaceMount)) fail('surfaceLevel requires surfaceMount');
+    }
+    if (part.surfaceCentred !== undefined && typeof part.surfaceCentred !== 'boolean') fail('surfaceCentred');
+    if (part.bodyMount !== undefined) {
+      if (!node(part.bodyMount) || !unit(part.bodyMount.slice(3))) fail('bodyMount');
+      if (!part.controlAxis && !part.flapAngles) fail('bodyMount requires a control surface');
+    }
+    if (part.separation !== undefined) {
+      const {direction, spin} = part.separation ?? {};
+      if (!vector(direction) || !unit(direction) || (spin !== undefined && !vector(spin))) fail('separation');
+      if (!part.decoupler) fail('separation requires decoupler');
     }
   }
   return errors;

@@ -25,6 +25,15 @@ test('propellant tanks retain dry and fueled envelope densities at actual load s
       p.fuelLoad = fill;
       const mass = partMass(p, createFuel([p]));
       assert.equal(mass, d.mass + fill * d.fuel, type);
+      // Solid motors are a cast grain in a case, not a tank: a band of their own (the proposal's scale,
+      // about 1100 kg/m³ of grain in the cylinder and a case of 14% of the propellant).
+      if (d.solidMotor) {
+        if (fill === 0) inBand(mass / box, 90, 150, type + ' dry');
+        if (fill === 1) inBand(mass / box, 850, 1100, type + ' full');
+        continue;
+      }
+      // A light-aircraft wing carries a little fuel in a wet wing: no tank band applies.
+      if (d.wing && type.startsWith('light')) continue;
       if (fill === 0) inBand(mass / box, 10, 64, type + ' dry');
       if (fill === 1) inBand(mass / box, 141, 640, type + ' full');
     }
@@ -37,7 +46,9 @@ test('thin surfaces retain both envelope density and dry mass per lifting area',
   for (const [type, d] of wings) {
     const mass = partMass(part(type), 0);
     inBand(mass / volume(d.size), 20, 447, type);
-    inBand(mass / d.wing, 16, 32, type + ' kg/m²');
+    // The light-aircraft family carries the areal mass of real light aircraft (6-12 kg/m² with fittings).
+    if (type.startsWith('light')) inBand(mass / d.wing, 6, 12, type + ' kg/m²');
+    else inBand(mass / d.wing, 16, 32, type + ' kg/m²');
   }
 });
 
@@ -54,7 +65,9 @@ test('sealed floats and ballast use displaced volume to determine neutral buoyan
     assert.ok(displacement > 0 && displacement <= box, type);
     // The band is the light hull of floats and ballast tanks; a crewed pod is a heavier construction that
     // floats on its pressure hull's volume (the check below).
-    if (!d.control) inBand(empty / box, 35, 71, type + ' empty envelope');
+    // A submarine pressure hull is a heavy shell with fixed ballast (87 % of its displacement: it must float
+    // low and upright), not a light float.
+    if (!d.control && type !== 'pressureHull') inBand(empty / box, 35, 71, type + ' empty envelope');
     assert.ok(empty / displacement < WATER_DENSITY, type);
     if (d.ballast) {
       const neutralFill = (WATER_DENSITY * displacement - empty) / d.ballast;
