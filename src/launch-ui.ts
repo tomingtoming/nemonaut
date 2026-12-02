@@ -11,7 +11,7 @@ import {fleet} from './fleet.js';
 import {launchHint} from './vessel-controls.js';
 import {editingParts, gameRecord} from './game-save.js';
 import {worldFromFlight, flightFromWorld} from './world-save.js';
-import type {LaunchSiteError} from './launch-clearance.js';
+import {blockerLabel, type LaunchSiteError} from './launch-clearance.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify, showModal} from './ui-common.js';
@@ -140,7 +140,7 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}) {
           name = document.createElement('strong'),
           button = document.createElement('button');
         row.className = 'facilityRow';
-        name.textContent = item.name;
+        name.textContent = blockerLabel(item);
         button.textContent = '追跡施設で確認';
         button.onclick = () => {
           hooks.showCenter();

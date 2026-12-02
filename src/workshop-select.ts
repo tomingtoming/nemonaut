@@ -218,6 +218,17 @@ export function deleteSelected() {
   hooks.rebuild();
   notify(`${ids.size} 部品を取り外しました`);
 }
+/** Escape during a gizmo drag: drop the drag without committing it and put the parts back. */
+export function cancelGizmoDrag(): boolean {
+  const {gizmo} = editorMarkers();
+  if (!gizmo.dragging || !state.saveDrag) return false;
+  state.saveDrag = null;
+  // Ends the drag as a release would; with saveDrag cleared the release commits nothing.
+  gizmo.pointerUp(null);
+  hooks.rebuild();
+  notify('移動を取り消しました');
+  return true;
+}
 export function wireSelection() {
   wirePaint();
   const {controls} = sceneCore();

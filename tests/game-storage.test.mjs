@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {GAME_KEY, readStoredGame, writeStoredGame, backupStoredGame} from '../dist/game-storage.js';
+import {
+  GAME_KEY,
+  readStoredGame,
+  writeStoredGame,
+  backupStoredGame,
+  storedGameChanged,
+  StaleSaveError
+} from '../dist/game-storage.js';
 import {editingParts, gameRecord} from '../dist/game-save.js';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
@@ -100,4 +107,26 @@ test('absent or oversized saves do not silently become a default game', () => {
   assert.equal(readStoredGame(s), null);
   s.setItem(GAME_KEY, 'x'.repeat(4000001));
   assert.throws(() => readStoredGame(s), /大きすぎ/);
+});
+
+test('a page never overwrites a save another tab wrote after this page read it', () => {
+  // Two tabs share one storage; each page remembers the save it last read or wrote.
+  const shared = storage(),
+    tab = () => ({getItem: k => shared.getItem(k), setItem: (k, v) => shared.setItem(k, v)}),
+    a = tab(),
+    b = tab();
+  assert.equal(readStoredGame(a), null);
+  assert.equal(readStoredGame(b), null);
+  writeStoredGame(a, empty(300));
+  writeStoredGame(a, empty(400));
+  assert.equal(storedGameChanged(a), false);
+  assert.equal(storedGameChanged(b), true);
+  const newer = shared.getItem(GAME_KEY);
+  assert.throws(() => writeStoredGame(b, empty(10)), StaleSaveError);
+  assert.equal(shared.getItem(GAME_KEY), newer);
+  // After reading the newer save (a reload), the other tab may save again, and now the first one is stale.
+  assert.equal(readStoredGame(b).world.universalTime, 400);
+  writeStoredGame(b, empty(500));
+  assert.throws(() => writeStoredGame(a, empty(450)), StaleSaveError);
+  assert.equal(readStoredGame(a).world.universalTime, 500);
 });

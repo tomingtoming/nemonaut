@@ -44,3 +44,19 @@ export function hangarEnvironment(renderer: T.WebGLRenderer): T.Texture {
   for (const material of materials) material.dispose();
   return texture;
 }
+
+// A PMREM map is the content of a render target, which a lost WebGL context empties: after the context comes
+// back the map samples black and nothing reflects. The view then builds a new one; whoever kept the old map
+// to put back later (the flight's saved workshop map) asks for its replacement here.
+const renewed = new WeakMap<T.Texture, T.Texture>();
+export function renewHangarEnvironment(renderer: T.WebGLRenderer, old: T.Texture): T.Texture {
+  const fresh = hangarEnvironment(renderer);
+  renewed.set(old, fresh);
+  return fresh;
+}
+/** The map that replaced `map` after a lost context, or `map` itself. */
+export function currentEnvironment(map: T.Texture | null): T.Texture | null {
+  let current = map;
+  while (current && renewed.has(current)) current = renewed.get(current) ?? null;
+  return current;
+}

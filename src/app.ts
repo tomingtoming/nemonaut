@@ -32,7 +32,7 @@ import {openTracking} from './tracking-recovery.js';
 import {saveDesign, openLaunchLibrary} from './design-library-ui.js';
 import {checkpoint} from './workshop-undo.js';
 import {createWorkshopOverlays, renderInterferences} from './workshop-panels.js';
-import {cancelPlacement, pointer, hitPart, wirePlacement} from './workshop-place.js';
+import {cancelPlacement, pointer, hitPart, wirePlacement, refreshPlacement} from './workshop-place.js';
 import {select, wireSelection} from './workshop-select.js';
 import {loadData, setBay, wireWorkshopToolbar, catalog, wireCatalog} from './workshop-toolbar.js';
 import {initDockingUi, wireDockingPorts, updateDocking} from './docking-ui.js';
@@ -149,12 +149,16 @@ const {gizmo} = createEditorMarkers();
 state.parts = preset('rocket');
 createWorkshopOverlays();
 function rebuild() {
+  // A rebuild in the middle of a gizmo drag (Ctrl+Z or Delete with the button held) replaces the dragged
+  // object and the design: the drag is dropped, so that its release does not commit the copy taken when it began.
+  state.saveDrag = null;
   rebuildCraft();
   if (state.selected && !objects.has(state.selected)) state.selected = null;
   select(state.selected);
   updateInfo();
   renderInterferences();
   updateWorkshop();
+  refreshPlacement();
 }
 createSelectionOverlays();
 wireSelection();

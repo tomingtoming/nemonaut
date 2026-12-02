@@ -33,6 +33,7 @@ export interface FlightControlsVessel extends ControllableVessel {
   driveEnabled: boolean;
   flapStage: number;
   gearDeployed: boolean;
+  sas: boolean;
 }
 export function showBrakeState(button: HTMLButtonElement, engaged: boolean): void {
   setText(button, engaged ? 'BRAKE ON' : 'BRAKE OFF');
@@ -47,6 +48,10 @@ export function updateFlightControls(
   const controllable = canControl(flight),
     parts = flight.parts;
   for (const [id, tag] of commands) element(root, '#' + id, tag).disabled = !controllable;
+  // A wreck loses its SAS in the physics step (fracture), where no button is pressed.
+  const sas = element(root, '#sas', 'button');
+  setText(sas, 'SAS ' + (flight.sas ? 'ON' : 'OFF'));
+  sas.classList.toggle('active', flight.sas);
   for (const [key, available] of [
     [toggleRcs.input, parts.some(p => PARTS[p.type][toggleRcs.capability])],
     ...equipmentSwitches.map(

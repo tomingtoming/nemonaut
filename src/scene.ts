@@ -21,7 +21,7 @@ import {
 import {RenderPipeline, supportedTier} from './render-pipeline.js';
 import {installViewSpaceShadows, viewSpaceShadow} from './flight-shadows.js';
 import {isTouchDevice} from './touch-device.js';
-import {hangarEnvironment} from './hangar-environment.js';
+import {hangarEnvironment, renewHangarEnvironment} from './hangar-environment.js';
 import {PartOutline} from './part-outline.js';
 export type SceneCore = {
   canvas: HTMLCanvasElement;
@@ -98,7 +98,14 @@ export function createView(viewport: HTMLElement): SceneCore {
   controls.minDistance = 2;
   controls.maxDistance = 80;
   controls.mouseButtons = {LEFT: null, MIDDLE: T.MOUSE.PAN, RIGHT: T.MOUSE.ROTATE};
-  scene.environment = hangarEnvironment(renderer);
+  let hangar = hangarEnvironment(renderer);
+  scene.environment = hangar;
+  // The hall's map is lost with the WebGL context; rebuilt when the context comes back.
+  canvas.addEventListener('webglcontextrestored', () => {
+    const lost = hangar;
+    hangar = renewHangarEnvironment(renderer, lost);
+    if (scene.environment === lost) scene.environment = hangar;
+  });
   const ambient = new T.HemisphereLight('#c7e8ff', '#414346', 0.9);
   scene.add(ambient);
   installViewSpaceShadows();

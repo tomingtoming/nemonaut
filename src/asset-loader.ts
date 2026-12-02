@@ -1,7 +1,7 @@
 // Part and scenery models: the loaded GLB scenes by part type, their bounds,
 // and the start-up loading with the catalogue thumbnails. No import-time side effects: boot() in app.ts calls
 // loadAssets() at the place where the models were loaded before.
-import {openThumbnailCache} from './thumbnail-cache.js';
+import {openThumbnailCache, usableThumbnail} from './thumbnail-cache.js';
 import {BUILD_ID} from './build-id.js';
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -131,8 +131,11 @@ export async function renderThumbnails(
   for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown'])
     addEventListener(type, () => (lastInput = performance.now()), {passive: true, capture: true});
   const cache = await openThumbnailCache(BUILD_ID + (mainRenderQuality().tier === 'high' ? ':h' : ':m'));
-  for (const [type, image] of cache.entries) {
-    if (!PARTS[type]) continue;
+  // Entries are checked (decoded at the size rendered below) before use; a bad one is rendered again.
+  const entries = [...cache.entries].filter(([type]) => Object.hasOwn(PARTS, type)),
+    usable = await Promise.all(entries.map(([, image]) => usableThumbnail(image, 360, 240)));
+  for (const [i, [type, image]] of entries.entries()) {
+    if (!usable[i]) continue;
     const url = URL.createObjectURL(image);
     thumbnails.set(type, url);
     onThumbnail(type, url);

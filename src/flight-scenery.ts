@@ -16,6 +16,7 @@ import {
   skyRadiance,
   sunTransmittance
 } from './atmosphere.js';
+import {currentEnvironment} from './hangar-environment.js';
 import {noiseTextures} from './sky-noise.js';
 import {coastGLSL} from './coast.js';
 import {
@@ -407,11 +408,13 @@ export class FlightScenery {
     saved: {map: T.Texture | null} | null;
     /** State the current map was rendered for: sun height, air, up and depth. */
     key: {mu: number; air: number; up: T.Vector3; depth: number; at: number} | null;
+    /** The canvas listened to for a restored WebGL context, and the listener; removed by leave(). */
+    restored: {canvas: HTMLCanvasElement; listener: () => void} | null;
   };
   constructor(group: T.Object3D, tier: RenderTier = 'high') {
     this.tier = tier;
     this.tracked = [];
-    this.environment = {scene: null, generator: null, target: null, saved: null, key: null};
+    this.environment = {scene: null, generator: null, target: null, saved: null, key: null, restored: null};
     // The planet and the Moon shade themselves. What is left on layer 1 is the night's fill light for
     // everything: three.js selects lights by the camera's layers, so these reach the craft as well.
     const moonlight = new T.DirectionalLight(0x8ca5cc, 0.03);
@@ -611,6 +614,14 @@ export class FlightScenery {
     const e = this.environment,
       now = performance.now();
     e.saved ??= {map: scene.environment};
+    // A lost context empties the map and the generator's targets: both are made again at the next frame.
+    if (!e.restored) {
+      const listener = () => {
+        e.generator = e.target = e.key = null;
+      };
+      e.restored = {canvas: renderer.domElement, listener};
+      renderer.domElement.addEventListener('webglcontextrestored', listener);
+    }
     const key = e.key;
     if (
       key &&
@@ -637,10 +648,11 @@ export class FlightScenery {
   /** Ends a flight: the workshop's environment map and light colours come back. */
   leave(scene: T.Scene, light: T.Light, ambient: T.Light): void {
     const e = this.environment;
-    if (e.saved) scene.environment = e.saved.map;
+    if (e.saved) scene.environment = currentEnvironment(e.saved.map);
     e.target?.dispose();
     e.generator?.dispose();
-    e.target = e.generator = e.key = e.saved = null;
+    e.restored?.canvas.removeEventListener('webglcontextrestored', e.restored.listener);
+    e.target = e.generator = e.key = e.saved = e.restored = null;
     light.color.copy(WORKSHOP_SUN);
     if (light.shadow) light.shadow.autoUpdate = true;
     ambient.color.set(0xc7e8ff);

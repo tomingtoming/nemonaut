@@ -203,13 +203,20 @@ export class CenterScenery {
     this.sky.frustumCulled = false;
     this.sky.renderOrder = -1000;
     // Image-based ambient and reflections from the sky itself (without the disc: the sun is a light).
-    const pmrem = new T.PMREMGenerator(renderer),
-      skyOnly = new T.Scene();
-    skyOnly.add(this.sky);
-    scene.environment = pmrem.fromScene(skyOnly, 0, 1, 40000).texture;
-    pmrem.dispose();
-    disc.value = 1;
-    scene.add(this.sky);
+    let environment: T.WebGLRenderTarget | null = null;
+    const captureEnvironment = () => {
+      const pmrem = new T.PMREMGenerator(renderer),
+        skyOnly = new T.Scene();
+      disc.value = 0;
+      skyOnly.add(this.sky);
+      environment?.dispose();
+      environment = pmrem.fromScene(skyOnly, 0, 1, 40000);
+      scene.environment = environment.texture;
+      pmrem.dispose();
+      disc.value = 1;
+      scene.add(this.sky);
+    };
+    captureEnvironment();
     scene.environmentIntensity = 0.55;
     this.sun = new T.DirectionalLight(SUN_COLOR, 6.5);
     // One static shadow map fitted to the campus: neither the light nor any caster moves, so it is
@@ -232,6 +239,12 @@ export class CenterScenery {
     this.sun.shadow.autoUpdate = false;
     this.sun.shadow.needsUpdate = true;
     scene.add(this.sun, this.sun.target);
+    // A lost and restored WebGL context comes back with empty render targets: the environment and the
+    // static shadow map were drawn once, so draw them again (an empty shadow map darkens the campus).
+    renderer.domElement.addEventListener('webglcontextrestored', () => {
+      captureEnvironment();
+      this.sun.shadow.needsUpdate = true;
+    });
 
     const land = new T.Mesh(landGeometry(), this.terrainMaterial());
     land.receiveShadow = true;

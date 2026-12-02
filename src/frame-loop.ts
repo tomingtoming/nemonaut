@@ -28,6 +28,7 @@ import {setText} from './dom.js';
 import {navigationVelocity} from './navigation.js';
 import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
 import {state} from './app-state.js';
+import {keepAboveFloor} from './workshop-camera.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
 import {sceneCore, selectionOverlays, objects, flightFocus, setCameraUp} from './scene.js';
@@ -428,6 +429,8 @@ export function startFrameLoop(
       if (!state.atCenter) orbitByArrows(controls, cameraKeys, cameraDt);
     }
     controls.update();
+    if (!state.flight && !state.atCenter)
+      keepAboveFloor(camera.position, controls.target, state.workshopFloor);
     if (state.flight) {
       const body = referenceBody(controls.target, state.flight.universalTime);
       if (!overWater(camera.position, state.flight.universalTime, body))

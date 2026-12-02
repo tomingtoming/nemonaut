@@ -36,6 +36,24 @@ test('language comes from the saved choice, else the browser language', () => {
     'en'
   );
 });
+test('a page whose localStorage property throws (site data blocked) still gets a language', () => {
+  // Chrome and Firefox throw a SecurityError from the window.localStorage getter itself when the
+  // site may not store data; app.ts calls currentLanguage() with no arguments at start-up.
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('The operation is insecure.', 'SecurityError');
+    }
+  });
+  try {
+    assert.equal(currentLanguage(undefined, 'en-US'), 'en');
+    assert.equal(currentLanguage(undefined, 'ja'), 'ja');
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'localStorage', had);
+    else delete globalThis.localStorage;
+  }
+});
 test('text nodes and labels translate; typed input values do not', () => {
   const t = makeTranslator({保存: 'Save', 機体名: 'Craft name'});
   const text = {nodeType: 3, data: '保存'},

@@ -33,12 +33,14 @@ const ATTRIBUTES = ['title', 'aria-label', 'placeholder', 'label'];
 const SKIP = new Set(['SCRIPT', 'STYLE']),
   FIELDS = new Set(['TEXTAREA', 'INPUT']);
 
+// `storage` left out means the page's localStorage. Reading that property itself throws where the browser
+// blocks site data (SecurityError), so it is read inside the try like any other storage failure.
 export function currentLanguage(
-  storage: Storage | null | undefined = globalThis.localStorage,
+  storage?: Storage | null,
   navigatorLanguage: string | null | undefined = globalThis.navigator?.language
 ): Language {
   try {
-    const v = storage?.getItem(LANG_KEY);
+    const v = (storage === undefined ? globalThis.localStorage : storage)?.getItem(LANG_KEY);
     if (v === 'ja' || v === 'en') return v;
   } catch {}
   return String(navigatorLanguage || 'ja')
@@ -47,9 +49,9 @@ export function currentLanguage(
     ? 'ja'
     : 'en';
 }
-export function setLanguage(language: Language, storage: Storage = globalThis.localStorage): void {
+export function setLanguage(language: Language, storage?: Storage): void {
   try {
-    storage.setItem(LANG_KEY, language);
+    (storage ?? globalThis.localStorage).setItem(LANG_KEY, language);
   } catch {}
   globalThis.location?.reload();
 }

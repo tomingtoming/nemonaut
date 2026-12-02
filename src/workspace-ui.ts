@@ -6,7 +6,14 @@ import {ReturnPilot} from './return-pilot.js';
 import {saveFlight} from './flight-save.js';
 import {editingParts, gameRecord} from './game-save.js';
 import {worldFromFlight} from './world-save.js';
-import {readStoredGame, writeStoredGame, backupStoredGame} from './game-storage.js';
+import {
+  readStoredGame,
+  writeStoredGame,
+  backupStoredGame,
+  storedGameChanged,
+  StaleSaveError,
+  GAME_KEY
+} from './game-storage.js';
 import {updateDepartureButton} from './departure-mode.js';
 import {state} from './app-state.js';
 import {$, errorMessage, notify} from './ui-common.js';
@@ -40,12 +47,24 @@ export function parkFlight() {
   keys.clear();
   physicsClock.reset();
 }
+const SAVE_FAILED =
+  'ブラウザへの保存に失敗しました。ページを閉じず、機体JSON出力・飛行保存を確認してください。';
+// A later save that succeeds (space freed, storage back) withdraws the failure warning it no longer applies to.
+// The warning is recognised by its text node, not its text: English display rewrites that node's text in place,
+// and any other message written to the notice replaces the node.
+let failureShown: ChildNode | null = null;
+function saved() {
+  const notice = $('#centerNotice', 'p');
+  if (failureShown && notice.firstChild === failureShown) notice.textContent = '';
+  failureShown = null;
+  return true;
+}
 export function persistWorkspace() {
   if (state.workspaceError) return false;
   try {
     if (state.practiceSession) {
       state.practiceSession.saveHome(localStorage);
-      return true;
+      return saved();
     }
     const world = state.flight
       ? worldFromFlight(flightRecord())
@@ -62,19 +81,42 @@ export function persistWorkspace() {
         }
       })
     );
-    return true;
+    return saved();
   } catch (e) {
-    const message =
-      'ブラウザへの保存に失敗しました。ページを閉じず、機体JSON出力・飛行保存を確認してください。';
+    if (e instanceof StaleSaveError) {
+      savedElsewhere();
+      return false;
+    }
     // The centre notice keeps the warning for the next visit; the toast shows it in the workshop and in flight.
-    $('#centerNotice', 'p').textContent = message;
-    if (!state.atCenter) notify(message);
+    const notice = $('#centerNotice', 'p');
+    notice.textContent = SAVE_FAILED;
+    failureShown = notice.firstChild;
+    if (!state.atCenter) notify(SAVE_FAILED);
     return false;
   }
 }
-export function restoreWorkspace() {
+// Storage the browser refuses outright (site data blocked: reading localStorage throws, or it is missing) is
+// not a damaged save. Nothing can be saved, so autosave stops and the notice says why.
+const STORAGE_UNAVAILABLE =
+  'このブラウザでは保存できません。サイトデータの保存がブロックされているため、タブを閉じると進行は失われます。';
+function usableStorage(): Storage | null {
   try {
-    const game = readStoredGame(localStorage);
+    const storage = window.localStorage;
+    storage.getItem(GAME_KEY);
+    return storage;
+  } catch {
+    return null;
+  }
+}
+export function restoreWorkspace() {
+  const storage = usableStorage();
+  if (!storage) {
+    state.workspaceError = true;
+    $('#centerNotice', 'p').textContent = STORAGE_UNAVAILABLE;
+    return;
+  }
+  try {
+    const game = readStoredGame(storage);
     if (!game) return;
     const w = game.workshop;
     $('#centerNotice', 'p').textContent = '';
@@ -109,8 +151,31 @@ export function restoreWorkspace() {
     $('#centerNotice', 'p').after(reset);
   }
 }
+// Another tab saved the game after this page read it. Writing now would replace that newer world with this
+// page's older one, so autosave stops here and the player is offered a reload, which shows the newer save.
+const SAVED_ELSEWHERE =
+  '別のタブでゲームが保存されました。古い状態で上書きしないよう、このタブの自動保存を停止しています。';
+let elsewhereShown = false;
+function savedElsewhere() {
+  state.workspaceError = true;
+  if (!state.atCenter) notify(SAVED_ELSEWHERE);
+  if (elsewhereShown) return;
+  elsewhereShown = true;
+  const notice = $('#centerNotice', 'p');
+  notice.textContent = SAVED_ELSEWHERE;
+  const reload = document.createElement('button');
+  reload.textContent = '再読み込みして最新の保存を開く';
+  reload.onclick = () => location.reload();
+  notice.after(reload);
+}
 export function wireWorkspacePersistence() {
   window.addEventListener('beforeunload', () => {
     if (state.centerReady) persistWorkspace();
+  });
+  window.addEventListener('storage', e => {
+    try {
+      if (e.storageArea !== localStorage || (e.key !== null && e.key !== GAME_KEY)) return;
+      if (!state.workspaceError && storedGameChanged(localStorage)) savedElsewhere();
+    } catch {}
   });
 }

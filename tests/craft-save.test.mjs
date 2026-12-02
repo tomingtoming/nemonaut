@@ -67,3 +67,14 @@ test('invalid formats and malformed encoded poses reject without mutating input'
   assert.throws(() => saveCraft([], 'empty'));
   assert.throws(() => loadCraft({...good, parts: []}));
 });
+test('a part type named like an Object.prototype property is not a catalogue part', () => {
+  // PARTS is a plain object: PARTS.toString and PARTS.__proto__ exist. A craft file (an import, a saved
+  // design or the workshop draft of the game save) with such a type was accepted, and the stored draft
+  // then failed every start-up with "parts could not be loaded".
+  for (const type of Object.getOwnPropertyNames(Object.prototype)) {
+    const parts = preset('rocket');
+    parts[1].type = type;
+    assert.throws(() => validateCraft({version: 1, parts}), undefined, type);
+    assert.throws(() => loadCraft(saveCraft(parts, 'name')), undefined, type);
+  }
+});

@@ -226,7 +226,7 @@ export function validateCraft<A extends FlightPart[] = FlightPart[]>(
   const ids = new Set();
   for (const p of value.parts) {
     if (
-      !PARTS[p.type] ||
+      !Object.hasOwn(PARTS, p.type) ||
       typeof p.id !== 'string' ||
       ids.has(p.id) ||
       !(['p', 'r'] as const).every(

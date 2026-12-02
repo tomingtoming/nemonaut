@@ -81,6 +81,30 @@ export function showNodes() {
     }
   }
 }
+/**
+ * After a rebuild during a placement (a part deleted or moved from the inspector while placing): the node
+ * markers are redrawn from the new craft, a branch being moved stays hidden, and a shown pose whose attach
+ * target is gone is dropped, so that a click or a commit tap cannot attach the part to a part that no
+ * longer exists.
+ */
+export function refreshPlacement() {
+  if (!state.placing) return;
+  // The rebuilt objects of a branch being moved are hidden again, as beginPlacement hid the old ones.
+  if (state.movingBranch)
+    for (const id of state.movingBranch.ids) {
+      const o = objects.get(id);
+      if (o) o.visible = false;
+    }
+  showNodes();
+  const parent = state.pendingPose?.parent;
+  if (parent && !state.parts.some(p => p.id === parent)) {
+    state.pendingPose = null;
+    if (state.ghost) state.ghost.visible = false;
+    updatePlacementCopies();
+    clearTouchPreview();
+    placementHint(placementSubject());
+  }
+}
 export function updatePlacementCopies() {
   const {placementCopies} = selectionOverlays();
   const shape = state.ghost;

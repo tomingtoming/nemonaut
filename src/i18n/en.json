@@ -617,6 +617,7 @@
  "停止精度 ": "Cutoff precision ",
  "傾き ": "Tilt ",
  "元に戻しました": "Undone",
+ "移動を取り消しました": "Move cancelled",
  "元に戻す Ctrl+Z": "Undo Ctrl+Z",
  "元データを退避して新しく始める": "Set aside original data and start fresh",
  "先頭 ": "First ",
@@ -2071,6 +2072,7 @@
  "高速航行中 · 姿勢固定 / SAS・RCS停止 · 発電・冷却は継続": "On-rails warp · Attitude locked / SAS and RCS off · Power generation and cooling continue",
  "高速航行：全機体の姿勢を固定しSAS/RCSを停止。角速度は通常速度に戻ると再開。発電・日陰・冷却は継続し、燃料は不変。接近・予定噴射・操作で通常速度へ。地上静止機は地表上の位置を保持して発電・温度を更新。大気中を移動する機体・推力設定のある機体が残る間は利用できません。": "On-rails warp: Locks attitude of all craft and stops SAS/RCS. Angular velocity resumes when returning to normal speed. Power generation, shadow and cooling continue; fuel is unchanged. Returns to normal speed on approach, planned burn or input. Craft stationary on the ground keep their surface position and update power and temperature. Unavailable while craft moving in the atmosphere or craft with a thrust setting remain.",
  "（あと ": " (in ",
+ "（まだ上空を飛行中）": " (still in the air above the site)",
  "（全開）。": " (full throttle). ",
  "（対象外の部品）": " (excluded part)",
  "（鉛直のみ ": " (vertical only ",
@@ -2416,5 +2418,9 @@
  "軽飛行機の防火壁": "Light-aircraft firewall",
  "キャビン前面に付けるエンジン架。前面は直径1.25 mの接続面。": "Engine mount for the front of the cabin. Its front is a 1.25 m stack face.",
  "プロペラエンジンポッド 4.5 kN": "Airscrew engine pod 4.5 kN",
- "主翼に吊るす閉じたナセル。性能はプロペラエンジン 4.5 kNと同じ。": "Closed nacelle that hangs from a wing. Performs as the 4.5 kN airscrew engine."
+ "主翼に吊るす閉じたナセル。性能はプロペラエンジン 4.5 kNと同じ。": "Closed nacelle that hangs from a wing. Performs as the 4.5 kN airscrew engine.",
+ "別のタブでゲームが保存されました。古い状態で上書きしないよう、このタブの自動保存を停止しています。": "The game was saved in another tab. Autosave is stopped in this tab so it does not overwrite that save with older progress.",
+ "再読み込みして最新の保存を開く": "Reload to open the latest save",
+ "別のタブでゲームが保存されています": "The game has been saved in another tab",
+ "このブラウザでは保存できません。サイトデータの保存がブロックされているため、タブを閉じると進行は失われます。": "This browser cannot save the game. Site data is blocked, so progress is lost when the tab is closed."
 }

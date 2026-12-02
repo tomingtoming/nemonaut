@@ -10,7 +10,17 @@ function controls() {
   return {
     querySelector(id) {
       if (!elements.has(id))
-        elements.set(id, {disabled: false, checked: false, hidden: false, parentElement: {hidden: false}});
+        elements.set(id, {
+          disabled: false,
+          checked: false,
+          hidden: false,
+          textContent: '',
+          classList: new Set(),
+          parentElement: {hidden: false}
+        });
+      const element = elements.get(id);
+      element.classList.toggle ??= (name, on) =>
+        on ? element.classList.add(name) : element.classList.delete(name);
       return elements.get(id);
     }
   };
@@ -85,6 +95,27 @@ test('observing an uncontrolled separated stage disables commands even with RCS 
     assert.equal(ui.querySelector('#rcsEnabled').parentElement.hidden, false);
     assert.equal(ui.querySelector('#rcsEnabled').disabled, true);
     assert.equal(ui.querySelector('#stage').disabled, true);
+  } finally {
+    flight.dispose();
+  }
+});
+
+test('an impact that wrecks the piloted vessel turns its SAS button off', () => {
+  // Recovery capsule dropped from 1 km without its parachute armed: the impact fractures it and the wreck
+  // loses SAS inside the physics step, where no button is pressed.
+  const flight = new Flight(preset('recovery'), 'drop'),
+    ui = controls();
+  try {
+    updateFlightControls(ui, flight);
+    assert.equal(ui.querySelector('#sas').textContent, 'SAS ON');
+    assert.ok(ui.querySelector('#sas').classList.has('active'));
+    for (let i = 0; i < 60 * 120 && !flight.crashed; i++) flight.step(1 / 120);
+    assert.ok(flight.crashed);
+    assert.equal(flight.sas, false);
+    updateFlightControls(ui, flight);
+    assert.equal(ui.querySelector('#sas').textContent, 'SAS OFF');
+    assert.equal(ui.querySelector('#sas').classList.has('active'), false);
+    assert.equal(ui.querySelector('#sas').disabled, true);
   } finally {
     flight.dispose();
   }

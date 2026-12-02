@@ -22,7 +22,7 @@ import {$} from './ui-common.js';
 import {frame} from './scene.js';
 import {undo, redo} from './workshop-undo.js';
 import {cancelPlacement} from './workshop-place.js';
-import {setMode, deleteSelected} from './workshop-select.js';
+import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
 import {toggleOrbitMap} from './orbit-map-ui.js';
 import {keys} from './flight-shared.js';
@@ -100,6 +100,7 @@ export function wireKeyboard() {
       e.preventDefault();
       undo();
     } else if (e.code === 'Escape') {
+      if (cancelGizmoDrag()) return;
       cancelPlacement();
       setMode('select');
     } else if (e.code === 'KeyG') setMode('translate');
