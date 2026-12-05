@@ -91,7 +91,14 @@ test('a retired golden field is the only value not compared, and must still be a
       [2, 'capsule-tank-impulse-ranking', 'result.samples[3].vessels[0].resources[0].charge'],
       [1, 'wing-overload', 'result.samples[1].vessels[0].resources[0].charge'],
       [1, 'wing-overload', 'result.samples[2].vessels[0].resources[0].charge'],
-      [1, 'wing-overload', 'result.samples[3].vessels[0].resources[0].charge']
+      [1, 'wing-overload', 'result.samples[3].vessels[0].resources[0].charge'],
+      [1, 'rover-drive-turn-brake-save', 'result.samples[2].vessels[0].position[2]'],
+      [1, 'rover-drive-turn-brake-save', 'result.samples[2].vessels[0].velocity[2]'],
+      [1, 'rover-drive-turn-brake-save', 'result.samples[3].vessels[0].position[2]'],
+      [1, 'rover-drive-turn-brake-save', 'result.samples[3].vessels[0].quaternion'],
+      [1, 'fuel-tank-impact', 'result.samples[2].vessels[0].resources[0].charge'],
+      [1, 'fuel-tank-impact', 'result.samples[3].vessels[0].resources[0].charge'],
+      [1, 'fuel-tank-impact', 'result.samples[2].vessels[1].state.landed']
     ]
   );
   for (const entry of retired) assert.ok(entry.reason.length > 20, 'a retired field states its reason');
@@ -127,6 +134,41 @@ test('a retired golden field is the only value not compared, and must still be a
     changed(r => (r.samples[3].vessels[0].state.crashed = !r.samples[3].vessels[0].state.crashed)).pass,
     false
   );
+});
+test('a retired attitude must stay a unit quaternion and a retired flag a flag', () => {
+  for (const [name, path, ok, bad] of [
+    [
+      'rover-drive-turn-brake-save',
+      'result.samples[3].vessels[0].quaternion',
+      r => (r.samples[3].vessels[0].quaternion = [0, 0, 0, 1]),
+      r => (r.samples[3].vessels[0].quaternion = [0, 0, 0, 2])
+    ],
+    [
+      'fuel-tank-impact',
+      'result.samples[2].vessels[1].state.landed',
+      r => (r.samples[2].vessels[1].state.landed = !r.samples[2].vessels[1].state.landed),
+      r => (r.samples[2].vessels[1].state.landed = 1)
+    ]
+  ]) {
+    const {definition, expected} = baseline.cases.find(c => c.definition.name === name),
+      actual = replay(definition),
+      opts = options(baseline, definition),
+      changed = mutate => {
+        const copy = structuredClone(actual);
+        mutate(copy);
+        return compareGolden(expected, copy, opts);
+      };
+    assert.ok(opts.retired.includes(path));
+    assert.equal(compareGolden(expected, actual, opts).pass, true, name);
+    assert.equal(changed(ok).pass, true, name);
+    assert.equal(changed(bad).pass, false, name);
+    // Without the listing the field is compared again.
+    const strict = compareGolden(expected, actual, {...opts, retired: opts.retired.filter(p => p !== path)});
+    assert.deepEqual(
+      strict.failures.map(f => f.path),
+      [path]
+    );
+  }
 });
 test('a retired golden field that matches nothing fails', () => {
   const {definition, expected} = v2.cases[0],

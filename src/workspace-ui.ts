@@ -3,7 +3,8 @@
 // storage, and saving it before the page unloads. No import-time side effects; app.ts calls
 // wireWorkspacePersistence at the original place.
 import {ReturnPilot} from './return-pilot.js';
-import {saveFlight} from './flight-save.js';
+import {saveFlight, type SavedFlightMeta} from './flight-save.js';
+import {recordWithoutPilots} from './pilot-release.js';
 import {editingParts, gameRecord} from './game-save.js';
 import {worldFromFlight} from './world-save.js';
 import {
@@ -22,6 +23,7 @@ import {updateExploration} from './exploration-ui.js';
 import {setBay} from './workshop-toolbar.js';
 import {keys, physicsClock} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
+import {dockingPilot} from './docking-ui.js';
 export function flightRecord() {
   updateExploration();
   const recorded = currentFlight(),
@@ -32,18 +34,29 @@ export function flightRecord() {
           released: !!state.launchPilot.released
         }
       : null;
-  return saveFlight(recorded, {
-    name: recorded.vesselName || state.activeFlightName || $('#craftName', 'input').value,
-    pilot,
-    worldHistory: state.parkedWorld?.history ?? []
-  });
+  // Saves resume only the launch/return demo: the other autopilots are recorded as stopped, with the
+  // vessel's own settings, and named so the restore can say they did not resume.
+  const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels(),
+    meta: SavedFlightMeta = {
+      name: recorded.vesselName || state.activeFlightName || $('#craftName', 'input').value,
+      pilot,
+      worldHistory: state.parkedWorld?.history ?? []
+    },
+    {record, stopped} = recordWithoutPilots(
+      recorded,
+      [maneuverPanel.release(), orbitalPanel.release(), cruisePanel.release(), dockingPilot.release()],
+      () => saveFlight(recorded, meta)
+    );
+  if (stopped.length) record.meta = {...record.meta, stoppedPilots: stopped};
+  return record;
 }
 export function parkFlight() {
-  flightPanels().cruisePanel.stop();
   if (state.flight) {
     state.universalTime = state.flight.universalTime;
     state.parkedWorld = worldFromFlight(flightRecord());
   }
+  flightPanels().cruisePanel.stop();
+  dockingPilot.stop('cancelled');
   keys.clear();
   physicsClock.reset();
 }

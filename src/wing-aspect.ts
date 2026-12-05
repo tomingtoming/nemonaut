@@ -87,3 +87,18 @@ export function wingAspects(parts: readonly AspectPart[]): Map<string, number> {
   }
   return aspects;
 }
+/** Bounds on a section's thickness-to-chord ratio: a thin supersonic section to a thick subsonic one. */
+export const THICKNESS_LIMITS: readonly [number, number] = [0.04, 0.12];
+/** Share of the section chord a hinged control surface takes behind the surface it hangs on. */
+const HINGED_CHORD_SHARE = 0.25;
+/**
+ * Thickness-to-chord ratio of a wing part's section, for its transonic wave drag: the thickness of
+ * its box over its chord. A hinged control surface (a part with a `bodyMount`) is the aft quarter
+ * of the section it hangs on, so its thickness counts against four times its own chord.
+ */
+export function wingThickness(type: string): number {
+  const d = PARTS[type];
+  if (!d.wing) throw Error('翼面積のない部品です');
+  const chord = d.bodyMount ? d.size[1] / HINGED_CHORD_SHARE : d.size[1];
+  return Math.min(THICKNESS_LIMITS[1], Math.max(THICKNESS_LIMITS[0], d.size[2] / chord));
+}

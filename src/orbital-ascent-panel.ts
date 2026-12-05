@@ -7,6 +7,7 @@ import {preserveManualControlEdit, isControlTarget} from './manual-control-edit.
 import {element, missing} from './dom.js';
 import {metrics} from './metrics.js';
 import type {Flight} from './core.js';
+import type {PilotRelease} from './pilot-release.js';
 
 export type OrbitalAscentFlight = Flight;
 export interface OrbitalAscentState {
@@ -24,6 +25,8 @@ export interface OrbitalAscentPanel {
   stop(): void;
   close(): void;
   readonly active: boolean;
+  /** While flying: the settings its stop restores, for a flight record that does not resume it. */
+  release(): PilotRelease | null;
 }
 export function mountOrbitalAscent(
   root: Document,
@@ -204,6 +207,10 @@ export function mountOrbitalAscent(
     close,
     get active() {
       return !!session.owner;
-    }
+    },
+    release: () =>
+      session.owner && session.previous
+        ? {name: '自動投入', owner: session.owner, settings: {...session.previous, throttle: 0}}
+        : null
   };
 }

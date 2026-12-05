@@ -135,8 +135,9 @@ test('a submerged surface gives the same coefficients with the force of the wate
   const rudder = part('rudder', [0, 0, 0], [Math.PI / 2, Math.PI / 2, 0]),
     q = new T.Quaternion().setFromEuler(new T.Euler(...rudder.r)),
     flow = new T.Vector3(0.3, 0, -4);
-  const air = surfaceForce(rudder, q, flow, AIR, 0.3),
-    water = surfaceForce(rudder, q, flow, mediumDensity(AIR, 1), 0.3);
+  // At 4 m/s neither fluid is anywhere near the Mach numbers where drag changes; water has none.
+  const air = surfaceForce(rudder, q, flow, AIR, 340, 0.3),
+    water = surfaceForce(rudder, q, flow, mediumDensity(AIR, 1), Infinity, 0.3);
   assert.equal(water.cl, air.cl);
   assert.equal(water.stalled, air.stalled);
   assert.ok(

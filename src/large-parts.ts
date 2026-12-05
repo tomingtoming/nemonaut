@@ -28,6 +28,10 @@ export const LARGE_VARIANTS = {
     code: 'AF-45000'
   },
   transportTail: {base: 'nose', scale: 4.8, massScale: 25, name: '輸送機テールコーン', code: 'TT-6'},
+  // Closes a 3.75 m fuselage behind side-mounted engines: 4.5 m long and as heavy as the adapter and 2.5 m
+  // cone that closed it before. Those were 3.25 m long; the new cone's middle, where the tail stands, is
+  // where the old cone's was, so the tail arm is the same and the craft 1.25 m longer.
+  tailConeLarge: {base: 'tailCone', scale: 3, massScale: 6, name: '大型テールコーン', code: 'TL-4.5'},
   transportWingRoot: {base: 'wing', scale: 7, massScale: 'area', name: '大型内翼区画', code: 'WI-14'},
   enginePylon: {base: 'truss', scale: 1.5, massScale: 4, name: 'エンジンパイロン', code: 'PY-15'},
   transportWing: {base: 'wing', scale: 7, massScale: 'area', name: '大型外翼区画', code: 'TW-14'},

@@ -72,11 +72,11 @@ Object.assign(examples, {
   'transport-cargo': [
     'Colossus Cargo / 37',
     '貨物輸送機',
-    '下面開閉貨物室 · 探査機搭載 · 6発・32輪',
+    '下面開閉貨物室 · 探査機搭載 · 6発・20輪',
     'runway'
   ],
   'cargo-lab': ['Cargo Lab / 36', '貨物搬出練習機', '軌道練習 · 貨物扉を開く → 内部リングを切離す', 'orbit'],
-  transport: ['Colossus / 35', '超大型6発輸送機', '6 m胴体 · 連結高翼 · 双尾翼 · 32輪', 'runway'],
+  transport: ['Colossus / 35', '超大型6発輸送機', '6 m胴体 · 連結高翼 · 双尾翼 · 20輪', 'runway'],
   'plane-large': ['Albatross / 32', '大型双発機', '大型胴体・主翼・独立舵面 · 90 kN ×2', 'runway'],
   'boat-large': ['Pelican / 33', '大型双胴船', '12 m船体 ×2 · 可動スクリュー', 'water'],
   'sub-large': ['Leviathan / 34', '大型潜水艦', '大型水密区画・バラスト・可動推進器', 'water']

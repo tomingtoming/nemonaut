@@ -87,7 +87,7 @@ export class WaterGeometry {
         if (!frame.waterAt(point)) continue;
         const up = frame.localUp(point).applyQuaternion(inverse),
           size = p.definition.size;
-        const extent = (Math.abs(up.x) * size[0] + Math.abs(up.y) * size[1] + Math.abs(up.z) * size[2]) / 2;
+        const extent = Math.hypot(up.x * size[0], up.y * size[1], up.z * size[2]) / 2;
         const height = frame.altitude(point);
         if (height >= Math.max(0.12, extent * 1.2) / 2) continue;
         anyWet = true;

@@ -1,16 +1,47 @@
 // Automatic ascent guidance to a circular orbit at a target altitude and inclination: gravity turn
-// to 35 km, then a closed-loop insertion. Commands the same throttle, staging and attitude
-// actuators as the player.
+// to 35 km, then an insertion on the apsides: burn until the apoapsis reaches the target, coast to
+// it, and circularise around it. Commands the same throttle, staging and attitude actuators as the
+// player.
 import {ascentPlane, orbitInclination} from './ascent-plane.js';
 import {availableEngineForce} from './descent.js';
 import * as T from 'three';
 import {PARTS} from './catalog.js';
-import {atmosphere, localUp, orbitState, radial} from './planet.js';
+import {PLANET, atmosphere, localUp, orbitState, radial} from './planet.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
 import {separationDue} from './stage-fuel.js';
 /** Greatest thrust acceleration (m/s²) the gravity turn commands below 35 km: 4 g. */
 export const ASCENT_ACCELERATION_LIMIT = 4 * 9.81;
+/**
+ * Least throttle of an insertion burn. A burn ends by cutting the engine rather than by throttling
+ * down: at a few percent of a heavy booster's thrust the gimbal no longer turns the stack.
+ */
+export const INSERTION_THROTTLE_FLOOR = 0.3;
+/** Seconds of thrust at the cap over which a burn's remaining speed change sets its throttle. */
+const INSERTION_TIME_CONSTANT = 4;
+/** The apoapsis (m) is circularised within this much of the target; the completion check allows the tolerance. */
+const CIRCULAR_WINDOW = 500;
+/**
+ * Seconds to the apoapsis the raising burn holds by its pitch: half the burn still needed for the
+ * orbital speed, so the burn ends around the apoapsis, but within these bounds.
+ */
+const APOAPSIS_LEAD: readonly [number, number] = [30, 150];
+/**
+ * Degrees of pitch per second of difference from the wanted lead, and how far below and above the
+ * flight path the burn may point (a stage of about 1 g needs the upper range to hold its climb).
+ */
+const LEAD_GAIN = 0.5,
+  LEAD_RANGE: readonly [number, number] = [20, 45];
+/** A sinking circularisation climbs back over this time (s), at most this speed (m/s). */
+const CLIMB_TIME = 15,
+  CLIMB_SPEED = 100,
+  /** The climb fades out over the last speed change from twice this (m/s) to this. */
+  CLIMB_FADE = 150;
+/** The circularisation does not end inside the window before the plane is within this (deg). */
+const PLANE_WINDOW = 0.1;
+/** Degrees per second the insertion's commanded thrust direction may turn. */
+const INSERTION_TURN_RATE = 3;
+type InsertionBurn = 'raise' | 'coast' | 'circularise';
 export interface AscentTarget {
   altitude?: number;
   tolerance?: number;
@@ -26,6 +57,16 @@ export class AscentPrototype {
   declare done: boolean;
   declare message: string;
   declare actualInclination: number | null | undefined;
+  declare insertion: InsertionBurn;
+  /** The last commanded insertion direction and its time (s), for the turn rate limit. */
+  declare command: T.Vector3 | null;
+  declare commandTime: number;
+  /** The circularisation burn's thrust direction, frozen for its last quarter second. */
+  declare burnAxis: T.Vector3 | null;
+  /** The speed change the circularisation burn still needed at the previous step (m/s). */
+  declare burnRemaining: number;
+  /** When the circularisation burn is due to start at full thrust (universal time, s). */
+  declare ignition: number;
   constructor({altitude = 90000, tolerance = 2000, inclination = 0}: AscentTarget = {}) {
     if (!Number.isFinite(altitude) || altitude < 80000 || altitude > 500000)
       throw Error('Target altitude outside 80–500 km');
@@ -41,6 +82,12 @@ export class AscentPrototype {
     this.phase = '離昇';
     this.done = false;
     this.message = '自動投入：離昇';
+    this.insertion = 'raise';
+    this.command = null;
+    this.commandTime = 0;
+    this.burnAxis = null;
+    this.burnRemaining = Infinity;
+    this.ignition = 0;
   }
   update(f: Flight): void {
     f.navigationAuto = false;
@@ -96,7 +143,7 @@ export class AscentPrototype {
         ? T.MathUtils.clamp(-f.vel.dot(this.plane) / 60 - r.dot(this.plane) / 3600, -3, 3) *
           T.MathUtils.clamp((o.altitude - 800) / 5000, 0, 1)
         : T.MathUtils.clamp(-f.vel.dot(this.plane) / 10 - r.dot(this.plane) / 400, -20, 20);
-    let command;
+    let command: T.Vector3;
     if (o.altitude < 35000) {
       const angle = (T.MathUtils.clamp((o.altitude - 800) / 34200, 0, 1) * Math.PI) / 3;
       command = up
@@ -109,19 +156,25 @@ export class AscentPrototype {
       f.throttle = Math.min(1, ASCENT_ACCELERATION_LIMIT / a);
       this.phase = '重力ターン';
     } else {
-      const vt = f.vel.dot(tangent),
-        target = T.MathUtils.clamp((this.altitude - o.altitude) / 50, -100, 500),
-        ar = (target - o.vertical) / 12 + o.gravity - (vt * vt) / o.radius;
-      const at = T.MathUtils.clamp((o.circularSpeed - vt) / 20, -20, 30);
-      command = up
-        .clone()
-        .multiplyScalar(ar)
-        .addScaledVector(tangent, at)
-        .addScaledVector(this.plane, lateral);
-      f.throttle = T.MathUtils.clamp(command.length() / Math.max(a, 0.01), 0, 1);
-      this.phase = '軌道投入';
+      ({command, throttle: f.throttle} = this.insert(f, com, o, this.plane, tangent, up, force, a, lateral));
+      // A heavy stack swung by its gimbal overshoots a sudden change of direction and can be set
+      // spinning: the command turns at most INSERTION_TURN_RATE.
+      const unit = command.clone().normalize(),
+        last = this.command,
+        step = ((INSERTION_TURN_RATE * Math.PI) / 180) * Math.max(0, f.universalTime - this.commandTime);
+      if (last && command.lengthSq() > 0) {
+        const angle = last.angleTo(unit);
+        if (angle > step)
+          command = last
+            .clone()
+            .lerp(unit, step / angle)
+            .normalize();
+      }
+      if (command.lengthSq() > 0) this.command = command.clone().normalize();
+      this.commandTime = f.universalTime;
     }
-    f.holdQ = new T.Quaternion().setFromUnitVectors(force.normalize(), command.normalize());
+    if (command.lengthSq() > 0)
+      f.holdQ = new T.Quaternion().setFromUnitVectors(force.normalize(), command.normalize());
     f.sas = true;
     f.sasMode = 'hold';
     this.actualInclination = orbitInclination(r, f.vel);
@@ -139,4 +192,197 @@ export class AscentPrototype {
 
     this.message = '自動投入：' + this.phase;
   }
+  /**
+   * One step of the insertion above 35 km: the commanded thrust direction (or the attitude to hold
+   * while coasting) and the throttle. `lateral` (m/s²) keeps the orbit in the target plane.
+   */
+  insert(
+    f: Flight,
+    com: T.Vector3,
+    o: ReturnType<typeof orbitState>,
+    plane: T.Vector3,
+    tangent: T.Vector3,
+    up: T.Vector3,
+    force: T.Vector3,
+    a: number,
+    lateral: number
+  ): {command: T.Vector3; throttle: number} {
+    const target = this.altitude,
+      cap = Math.min(1, ASCENT_ACCELERATION_LIMIT / a),
+      floor = Math.min(INSERTION_THROTTLE_FLOOR, cap),
+      throttleFor = (dv: number) =>
+        T.MathUtils.clamp(dv / (a * cap * INSERTION_TIME_CONSTANT), floor / cap, 1) * cap,
+      inPlane = f.vel.clone().addScaledVector(plane, -f.vel.dot(plane)),
+      prograde = inPlane.lengthSq() > 0 ? inPlane.normalize() : tangent.clone(),
+      // How far one m/s along a direction moves the apoapsis (m).
+      apoapsisSlope = (direction: T.Vector3) =>
+        orbitState(com, f.vel.clone().add(direction)).apoapsis - o.apoapsis,
+      inAir = o.altitude < PLANET.atmosphereTop;
+    const axis = force.clone().applyQuaternion(f.q).normalize(),
+      // The direction along which thrust leaves the apoapsis where it is, turned up or down by the
+      // apoapsis error (positive raises it).
+      holding = (error: number) => {
+        const gu = apoapsisSlope(up),
+          gt = apoapsisSlope(tangent),
+          gradient = up.clone().multiplyScalar(gu).addScaledVector(tangent, gt).normalize();
+        return tangent
+          .clone()
+          .multiplyScalar(gu)
+          .addScaledVector(up, -gt)
+          .normalize()
+          .addScaledVector(gradient, error)
+          .normalize();
+      };
+    const coast = (): {command: T.Vector3; throttle: number} => {
+      this.insertion = 'coast';
+      this.phase = '遠点へ慣性飛行';
+      // Engine off: along the flight while the air would turn the vessel, then where the
+      // circularisation will push.
+      return {command: inAir ? prograde : tangent.clone(), throttle: 0};
+    };
+    if (this.insertion === 'coast') {
+      if (o.apoapsis < target - CIRCULAR_WINDOW && o.vertical > 0 && o.periapsis < PLANET.atmosphereTop)
+        // Drag in the upper air lowered the apoapsis while coasting: raise it again.
+        this.insertion = 'raise';
+      else {
+        // The burn is centred on an apsis and moves the other one to the target: on the way up the
+        // apoapsis, and in a closed orbit left outside the tolerance the apsis nearer the target.
+        const closed = o.periapsis >= PLANET.atmosphereTop,
+          atPeriapsis = closed && Math.abs(o.periapsis - target) < Math.abs(o.apoapsis - target),
+          apsis = (atPeriapsis ? o.periapsis : o.apoapsis) + PLANET.radius,
+          other = (atPeriapsis ? o.apoapsis : o.periapsis) + PLANET.radius,
+          speed = (r: number, s: number) => Math.sqrt((2 * PLANET.mu * s) / (r * (r + s))),
+          dv = Math.abs(speed(apsis, target + PLANET.radius) - speed(apsis, other)),
+          wait = closed ? timeToApsis(o, atPeriapsis) : o.vertical > 0 ? timeToApsis(o, false) : 0;
+        // A stack that turns only on its gimbal leaves the coast early enough to turn at the
+        // commanded rate under the floor thrust; once pointed it waits for the ignition unpowered.
+        const turn =
+            Math.acos(T.MathUtils.clamp(axis.dot(tangent), -1, 1)) / ((INSERTION_TURN_RATE * Math.PI) / 180),
+          ignition = wait - dv / (a * cap) / 2;
+        if (ignition > turn) return coast();
+        this.ignition = f.universalTime + ignition;
+        this.insertion = 'circularise';
+      }
+    }
+    if (this.insertion === 'raise') {
+      this.phase = '遠点上昇';
+      if (o.energy < 0 && o.apoapsis < target) {
+        // Pitch about the flight path so that the apoapsis stays half the remaining burn ahead, and
+        // at least high enough that the apoapsis reaches the target before the horizontal speed is
+        // built.
+        const path = Math.asin(T.MathUtils.clamp(prograde.dot(up), -1, 1)),
+          lead = o.vertical > 0 ? timeToApsis(o, false) : 0,
+          deficit = Math.max(1, Math.sqrt(PLANET.mu / (target + PLANET.radius)) - f.vel.dot(tangent)),
+          wanted = T.MathUtils.clamp(deficit / (a * cap) / 2, ...APOAPSIS_LEAD),
+          gu = apoapsisSlope(up),
+          gt = apoapsisSlope(tangent),
+          steepest = Math.atan2(gu, gt),
+          needed = (target - o.apoapsis) / deficit / Math.hypot(gu, gt),
+          lowest = needed >= 1 ? steepest : steepest - Math.acos(Math.max(-1, needed)),
+          held = T.MathUtils.clamp(
+            path + ((LEAD_GAIN * Math.PI) / 180) * (wanted - lead),
+            path - (LEAD_RANGE[0] * Math.PI) / 180,
+            path + (LEAD_RANGE[1] * Math.PI) / 180
+          ),
+          pitch = Math.min(Math.max(held, lowest), Math.PI / 2),
+          direction = tangent.clone().multiplyScalar(Math.cos(pitch)).addScaledVector(up, Math.sin(pitch)),
+          slope = apoapsisSlope(direction),
+          dv = slope > 0 ? (target - o.apoapsis) / slope : Infinity;
+        return {
+          command: direction.multiplyScalar(a).addScaledVector(plane, lateral),
+          throttle: throttleFor(dv)
+        };
+      }
+      if (o.energy < 0 && o.apoapsis <= target + CIRCULAR_WINDOW) return coast();
+      // Above the target (an overpowered gravity turn): turn below the direction that holds the
+      // apoapsis, so the burn lowers it while it still adds the horizontal speed the orbit needs.
+      return {command: holding(-0.5).multiplyScalar(a).addScaledVector(plane, lateral), throttle: cap};
+    }
+    // Circularise: steer the velocity to that of the orbit with an apsis here and the other at the
+    // target, in a plane of the target inclination (the out-of-plane part is removed too). Centred
+    // on an apoapsis at the target, that is the target orbit.
+    this.phase = '円軌道化';
+    // The horizontal speed at this radius of the orbit whose other apsis is at the target.
+    const radius = o.radius,
+      targetRadius = target + PLANET.radius,
+      horizontal = inclinedTangent(plane, up, this.inclination).multiplyScalar(
+        Math.sqrt((2 * PLANET.mu * targetRadius) / (radius * (radius + targetRadius)))
+      ),
+      // A long burn sinks below the apoapsis it is centred on. Below a quarter of the tolerance it
+      // climbs back while much of the burn remains; near its end the vertical speed is brought to
+      // zero, since any left over moves both apsides.
+      remaining = horizontal.clone().sub(f.vel).length(),
+      desired = horizontal.addScaledVector(
+        up,
+        T.MathUtils.clamp((target - this.tolerance / 4 - o.altitude) / CLIMB_TIME, 0, CLIMB_SPEED) *
+          T.MathUtils.clamp(remaining / CLIMB_FADE - 1, 0, 1)
+      ),
+      dv = desired.sub(f.vel),
+      along = dv.dot(axis);
+    if (
+      (o.periapsis >= target - CIRCULAR_WINDOW &&
+        o.apoapsis <= target + CIRCULAR_WINDOW &&
+        this.actualInclination != null &&
+        Math.abs(this.actualInclination - this.inclination) <= PLANE_WINDOW) ||
+      dv.length() < 0.5 ||
+      // On the frozen axis the burn ends once it no longer closes the gap.
+      (this.burnAxis && (along < 0.3 || dv.length() > this.burnRemaining))
+    ) {
+      this.burnAxis = null;
+      this.burnRemaining = Infinity;
+      // Done with this burn: hold the attitude. Outside the tolerance the apoapsis is raised again
+      // where it is short, and otherwise circularised again at the next apoapsis.
+      if (!(o.periapsis >= target - this.tolerance && o.apoapsis <= target + this.tolerance))
+        this.insertion =
+          o.apoapsis < target - CIRCULAR_WINDOW && o.periapsis < PLANET.atmosphereTop ? 'raise' : 'coast';
+      return {command: axis, throttle: 0};
+    }
+    this.burnRemaining = dv.length();
+    // In its last quarter second the remaining change turns quickly as it shrinks; the burn keeps
+    // its axis then instead of swinging the vessel after it.
+    if (dv.length() < 0.25 * a * cap) this.burnAxis ??= dv.clone().normalize();
+    if (this.burnAxis) return {command: this.burnAxis.clone(), throttle: throttleFor(along)};
+    // Off the commanded direction the engine stays at the floor: its gimbal is what turns a heavy
+    // stack, and the closed loop takes back what it pushes the wrong way.
+    const aligned = along / dv.length();
+    // Before the ignition the floor only turns the vessel.
+    if (f.universalTime < this.ignition)
+      return {command: dv, throttle: aligned > Math.cos((10 * Math.PI) / 180) ? 0 : floor};
+    return {
+      command: dv,
+      throttle: aligned > Math.cos((20 * Math.PI) / 180) ? throttleFor(dv.length()) : floor
+    };
+  }
+}
+/** Seconds until the periapsis or apoapsis of a bound orbit (0 at an unbound or circular one). */
+function timeToApsis(o: ReturnType<typeof orbitState>, periapsis: boolean): number {
+  if (!(o.energy < 0) || o.eccentricity < 1e-6) return 0;
+  const semiMajor = -PLANET.mu / (2 * o.energy),
+    cosE = T.MathUtils.clamp((1 - o.radius / semiMajor) / o.eccentricity, -1, 1),
+    E = o.vertical > 0 ? Math.acos(cosE) : 2 * Math.PI - Math.acos(cosE),
+    M = E - o.eccentricity * Math.sin(E),
+    n = Math.sqrt(PLANET.mu / semiMajor ** 3);
+  return (periapsis ? 2 * Math.PI - M : (3 * Math.PI - M) % (2 * Math.PI)) / n;
+}
+/**
+ * The horizontal direction of flight, at the position `up`, of the orbit with the given inclination
+ * whose plane is nearest `plane`. Off the launch plane by a few kilometres, the launch plane itself
+ * would leave the orbit a few tenths of a degree off its inclination.
+ */
+function inclinedTangent(plane: T.Vector3, up: T.Vector3, inclination: number): T.Vector3 {
+  const e1 = plane.clone().addScaledVector(up, -plane.dot(up)).normalize(),
+    e2 = up.clone().cross(e1),
+    s = Math.hypot(e1.x, e2.x),
+    c = Math.cos((inclination * Math.PI) / 180);
+  let normal = e1;
+  if (s > 1e-9 && Math.abs(c) <= s) {
+    const base = Math.atan2(e2.x, e1.x),
+      spread = Math.acos(c / s),
+      // Of the two planes with that inclination through here, the one turned less from `plane`.
+      phi = [base + spread, base - spread]
+        .map(x => Math.atan2(Math.sin(x), Math.cos(x)))
+        .reduce((p, q) => (Math.abs(q) < Math.abs(p) ? q : p));
+    normal = e1.clone().multiplyScalar(Math.cos(phi)).addScaledVector(e2, Math.sin(phi));
+  }
+  return normal.cross(up).normalize();
 }

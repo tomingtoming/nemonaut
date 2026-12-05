@@ -195,7 +195,12 @@ export class LandingPrototype {
       this.telemetry = {h, agl, speed, vs, remaining: r.remaining, cross: r.crossTrack, heading};
       const angular = f.omega.clone().sub(surfaceAngularVelocity()).applyQuaternion(f.q.clone().invert());
       const control = this.rolloutControl?.step(
-        {speed, pitchRate: -angular.x / rad, remaining: RUNWAY.length + r.remaining},
+        {
+          speed,
+          pitchRate: -angular.x / rad,
+          remaining: RUNWAY.length + r.remaining,
+          allWheels: f.telemetry.contacts >= f.parts.filter(p => PARTS[p.type].wheel).length
+        },
         dt
       );
       if (control && this.phase === 'rollout') f.brake = control.brake;

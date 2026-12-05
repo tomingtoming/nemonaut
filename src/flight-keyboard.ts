@@ -44,6 +44,14 @@ type AxisKeys = readonly [string, string];
 export function keyAxis(held: ReadonlySet<string>, [positive, negative]: AxisKeys): number {
   return Number(held.has(positive)) - Number(held.has(negative));
 }
+/**
+ * The roll command of the held keys: Q rolls left (counter-clockwise seen from behind), E right, as the touch
+ * buttons label them and as A/D yaw left/right. A positive roll command turns the craft about its forward
+ * (+Z) axis and lifts its +X side, which is the pilot's left: Q, the first key of the pair, is negated.
+ */
+export function rollCommand(held: ReadonlySet<string>): number {
+  return -keyAxis(held, rollKeys);
+}
 export function axisLabel(pair: AxisKeys, separator = ' / '): string {
   return pair.map(code => code.slice(3)).join(separator);
 }

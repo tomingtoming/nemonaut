@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
 export const tolerances={position:.05,velocity:.02,angularVelocity:.002,quaternionRadians:.002,time:.0001,eventTime:.1,fuelAbsolute:.0001,fuelRelative:.00001,charge:.001,temperature:.1,ablator:.0001,heatFlowAbsolute:.5,heatFlowRelative:.002};
 // `retired` lists paths (tools/golden/retired.mjs) whose recorded value is not compared: the replayed
-// value only has to be a finite number. A listed path that the baseline does not have is a failure.
+// value only has to be a finite number, a unit quaternion or a flag, like the recorded one.
+// A listed path that the baseline does not have is a failure.
 export function compareGolden(expected,actual,{mode='trajectory',limits=tolerances,retired=[]}={}){
  const failures=[];let maxRatio=0;const unmatched=new Set(retired);
  const finite=(v,path)=>{if(typeof v==='number'&&!Number.isFinite(v))failures.push({path,reason:'nonfinite value'});else if(v&&typeof v==='object')for(const [k,n]of Object.entries(v))finite(n,path+'.'+k);};finite(actual,'result');
  const visit=(e,a,path)=>{
   if(unmatched.delete(path)){
-   if(typeof e!=='number')failures.push({path,reason:'retired field is not a recorded number'});
-   else if(typeof a!=='number'||!Number.isFinite(a))failures.push({path,expected:e,actual:a,reason:'retired field is missing or nonfinite'});
+   // A retired number must replay as a finite number, a retired attitude as a finite unit quaternion,
+   // a retired flag as a flag; a retired field of any other shape is a failure.
+   const quaternion=path.endsWith('.quaternion')&&Array.isArray(e)&&e.length===4&&e.every(v=>typeof v==='number');
+   if(typeof e==='number'){if(typeof a!=='number'||!Number.isFinite(a))failures.push({path,expected:e,actual:a,reason:'retired field is missing or nonfinite'});}
+   else if(quaternion){if(!Array.isArray(a)||a.length!==4||!a.every(Number.isFinite)||Math.abs(Math.hypot(...a)-1)>.0001)failures.push({path,expected:e,actual:a,reason:'retired attitude is missing or not a unit quaternion'});}
+   else if(typeof e==='boolean'){if(typeof a!=='boolean')failures.push({path,expected:e,actual:a,reason:'retired flag is missing or not a flag'});}
+   else failures.push({path,reason:'retired field is not a recorded number, attitude or flag'});
    return;
   }
   if(typeof e==='number'){

@@ -4,9 +4,13 @@ import type {LandingPlanClient} from './landing-plan-client.js';
 import type {AutopilotCommands} from './takeoff-prototype.js';
 import type {Flight} from './core.js';
 
+/** Approaches flown before a return gives up and hands the aircraft back. */
+export const RETURN_ATTEMPTS = 3;
 // Owns one complete return/landing attempt. Promise completion never starts
 // actuators: handoff occurs only on the next unpaused simulation step.
 export class ReturnSession {
+  declare settings: ReturnSettings | undefined;
+  declare attempts: number;
   declare landing: LandingSession;
   declare generation: number;
   declare state: string;
@@ -26,6 +30,8 @@ export class ReturnSession {
   start(f: Flight, settings?: ReturnSettings): ReturnPilot {
     if (this.owner) throw Error('現在の自動操縦を停止してください');
     const pilot = new ReturnPilot(f, settings);
+    this.settings = settings;
+    this.attempts = 1;
     this.generation++;
     this.owner = f;
     this.pilot = pilot;
@@ -78,6 +84,8 @@ export class ReturnSession {
       return {};
     }
     if (dt === 0) return {};
+    // After a go-around the landing climbs to 600 m and holds; the return flies the circuit again.
+    if (this.landing.pilot?.phase === 'recovery-hold') return this.retry(f, dt);
     if (this.landing.pilot) {
       const commands = this.landing.step(f, dt);
       this.telemetry = this.landing.telemetry;
@@ -117,11 +125,35 @@ export class ReturnSession {
     }
     if (pilot.phase.startsWith('recovery')) {
       if (this.pending || this.landing.state !== 'idle') this.recover(pilot.recoveryReason);
+      else if (pilot.phase === 'recovery-hold') return this.retry(f, dt);
       this.state = pilot.phase;
       return commands;
     }
     if (pilot.phase === 'capture' && !this.pending && this.landing.state === 'idle') this.prepare(f);
     else if (!this.pending) this.state = pilot.phase;
     return commands;
+  }
+  /** Starts the return again from where the recovery holds, up to RETURN_ATTEMPTS approaches in all. */
+  retry(f: Flight, dt: number): AutopilotCommands {
+    if (this.attempts >= RETURN_ATTEMPTS) {
+      this.message = `${RETURN_ATTEMPTS}回進入しても着陸できませんでした · 手動操縦へ`;
+      this.stop('fault');
+      return {};
+    }
+    this.landing.stop('manual');
+    this.pilot?.stop('handoff');
+    try {
+      this.pilot = new ReturnPilot(f, this.settings);
+    } catch (error) {
+      this.message = (error instanceof Error ? error.message : String(error)) + ' · 再進入できません';
+      this.stop('fault');
+      return {};
+    }
+    this.attempts++;
+    this.generation++;
+    this.pending = null;
+    this.state = 'return';
+    this.message = `再進入 ${this.attempts}/${RETURN_ATTEMPTS}`;
+    return this.pilot.update(f, dt);
   }
 }

@@ -85,6 +85,7 @@ function rawFlight(world: SavedWorld, activeId: string | null = world.activeVess
   if (selected !== world.activeVesselId) {
     meta.name = active.vesselName;
     meta.pilot = null;
+    delete meta.stoppedPilots;
   }
   return structuredClone({
     ...active,

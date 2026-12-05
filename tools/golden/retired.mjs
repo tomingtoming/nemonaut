@@ -1,7 +1,8 @@
 // Fields of a frozen baseline that are no longer compared. A frozen baseline (v1, v2) cannot be
 // recorded again, so a recorded value that embodied an engine defect which has since been fixed is
 // listed here instead, with the reason. Everything else in its case is still compared, and a retired
-// field must still be present in the replay as a finite number.
+// field must still be present in the replay in the recorded shape: a finite number, a unit quaternion
+// (an attitude) or a flag. Nothing else can be retired, and only a listed path is.
 export const retired=[
  {version:2,case:'capsule-tank-impulse-ranking',path:'result.samples[3].vessels[0].resources[0].charge',
   // From about t = 1 s the capsule rests on the ground with SAS on. The recorded charge (990.82393)
@@ -9,12 +10,29 @@ export const retired=[
   // produces (990.82551 now; the tolerance is 0.001). tests/golden/js-v3.json pins the corrected run.
   reason:'SAS power spent against stale-contact jitter while resting on the ground'},
  // The winged craft of this case flies at 500 m/s through the stall. Its wing drag follows the
- // corrected polar, so SAS meets other moments and draws other power: the charge differs by up to
- // 0.0096 at the three checkpoints after the start (tolerance 0.001). Position, velocity, attitude and
- // the overload failures still match the recording. tests/golden/js-v3.json pins the corrected run
- // as wing-overload-corrected-polar.
+ // corrected polar, and since the drag became Mach-dependent also the wave drag and supersonic drag
+ // due to lift, so SAS meets other moments and draws other power: the charge differs by up to 0.049
+ // at the three checkpoints after the start (tolerance 0.001). Position, velocity, attitude and the
+ // overload failures still match the recording. tests/golden/js-v3.json pins the corrected run as
+ // wing-overload-corrected-polar.
  ...[1,2,3].map(sample=>({version:1,case:'wing-overload',path:`result.samples[${sample}].vessels[0].resources[0].charge`,
-  reason:'wing drag polar corrected (aspect-ratio-dependent induced drag), owner ruling 2026-12-02'}))
+  reason:'wing drag polar corrected (aspect-ratio-dependent induced drag), owner ruling 2026-12-02'})),
+ // Bodies gained subsonic skin friction on their wetted area and base drag on bluff aft ends. The
+ // rover of this case now lags its recording along z by 0.067 m and 0.036 m/s at the third
+ // checkpoint and by 0.135 m at the last (tolerances 0.05 m and 0.02 m/s). Its attitude at the last
+ // checkpoint also differs by 0.0029 rad (tolerance 0.002); the owner ruled on 2026-12-05 that this
+ // attitude is retired too.
+ ...['result.samples[2].vessels[0].position[2]','result.samples[2].vessels[0].velocity[2]','result.samples[3].vessels[0].position[2]','result.samples[3].vessels[0].quaternion']
+  .map(path=>({version:1,case:'rover-drive-turn-brake-save',path,reason:'body skin friction and base drag, owner ruling 2026-12-05'})),
+ // The probe of this case spends other SAS power under the new body drag: its charge differs by
+ // 0.017 at the last two checkpoints (tolerance 0.001). The wreck's landed flag at checkpoint 180
+ // also differs. In both runs it is set from tick 149; it now clears at tick 181 instead of 180, so
+ // the checkpoint falls on the other side of that tick; the owner ruled on 2026-12-05 that this flag
+ // is retired too.
+ ...[2,3].map(sample=>({version:1,case:'fuel-tank-impact',path:`result.samples[${sample}].vessels[0].resources[0].charge`,
+  reason:'body skin friction and base drag, owner ruling 2026-12-05'})),
+ {version:1,case:'fuel-tank-impact',path:'result.samples[2].vessels[1].state.landed',
+  reason:'body skin friction and base drag: the landed flag clears one tick later, owner ruling 2026-12-05'}
 ];
 /**
  * The retired paths of each case of one baseline, as a Map from case name to paths. Throws when an

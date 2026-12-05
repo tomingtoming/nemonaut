@@ -45,7 +45,9 @@ test('thin surfaces retain both envelope density and dry mass per lifting area',
   assert.ok(wings.length);
   for (const [type, d] of wings) {
     const mass = partMass(part(type), 0);
-    inBand(mass / volume(d.size), 20, 447, type);
+    // The thin stabilizer packs the stabilizer's areal mass into a 5 % section, a third of its depth: a
+    // denser envelope of its own (about 660 kg/m³), as a fighter's thin tail is.
+    inBand(mass / volume(d.size), 20, type === 'stabilizerThin' ? 700 : 447, type);
     // The light-aircraft family carries the areal mass of real light aircraft (6-12 kg/m² with fittings).
     if (type.startsWith('light')) inBand(mass / d.wing, 6, 12, type + ' kg/m²');
     else inBand(mass / d.wing, 16, 32, type + ' kg/m²');

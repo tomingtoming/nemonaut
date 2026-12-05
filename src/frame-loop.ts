@@ -1,5 +1,5 @@
 import {showBrakeState} from './flight-controls.js';
-import {rollKeys, throttleUp, throttleDown, keyAxis, pitchKeys, yawKeys} from './flight-keyboard.js';
+import {rollCommand, throttleUp, throttleDown, keyAxis, pitchKeys, yawKeys} from './flight-keyboard.js';
 import {overWater, surfaceOrientation} from './surface-frame.js';
 import {applyShadowFit, fitShadow, partsRadius} from './flight-shadows.js';
 import {SUN_DIRECTION} from './power.js';
@@ -61,6 +61,8 @@ export function startFrameLoop(
     autoLaunch: $('#autoLaunch', 'button'),
     brake: $('#brake', 'button'),
     sas: $('#sas', 'button'),
+    trim: $('#trim', 'input'),
+    trimVal: $('#trimVal', 'b'),
     portPower: $('#portPower', 'select'),
     precisionControl: $('#precisionControl', 'button'),
     chuteStatus: $('#chuteStatus', 'small'),
@@ -236,7 +238,7 @@ export function startFrameLoop(
                 drive: pitch,
                 pitch,
                 yaw: keyAxis(keys, yawKeys),
-                roll: keyAxis(keys, rollKeys),
+                roll: rollCommand(keys),
                 assemblyAttitude: autopilotCommands,
                 ...dockingCommands
               });
@@ -382,6 +384,10 @@ export function startFrameLoop(
         hud.navigationAuto.setAttribute('aria-pressed', navigationAuto);
       setText(hud.vspeed, (state.flight.orbit?.vertical || 0).toFixed(1));
       setText(hud.throttleVal, Math.round(state.flight.throttle * 100) + '%');
+      // The trim follows the flight: switching SAS off hands its pitch trim over (sas-trim.ts).
+      const trimPercent = String(Math.round(state.flight.trim * 100));
+      if (hud.trim.value !== trimPercent && document.activeElement !== hud.trim) hud.trim.value = trimPercent;
+      setText(hud.trimVal, trimPercent + '%');
       setText(
         hud.activeVessel,
         (canControl(state.flight) ? '操縦中：' : '観察中：') +

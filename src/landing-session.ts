@@ -28,6 +28,7 @@ import type {AutopilotCommands} from './takeoff-prototype.js';
 import type {LandingPlan} from './landing-trim.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
+import {setGear} from './landing-gear.js';
 /** The pilot of a running landing, as the flight loop and panel see it. */
 export type LandingPilot = LandingPrototype;
 export type LandingPrepareResult = LandingPlanResult;
@@ -146,6 +147,8 @@ export class LandingSession {
     const p = this.prepared;
     if (!p) throw TypeError('No prepared landing');
     const pilot = new LandingPrototype(f, {end: p.end, preparedPlan: p.plan, preparedContext: p.context});
+    // The approach ends on the wheels: gear the pilot retracted after take-off comes down with the approach.
+    setGear(f, true);
     this.previous = {sas: f.sas, sasMode: f.sasMode, trim: f.trim};
     this.owner = f;
     this.pilot = pilot;

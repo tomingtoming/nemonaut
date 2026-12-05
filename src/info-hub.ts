@@ -11,6 +11,7 @@ import {renderStagingPanel} from './staging-panel.js';
 import {powerTotals} from './power.js';
 import {PARTS} from './catalog.js';
 import {statistics} from './core.js';
+import {neutralPoint} from './aero.js';
 import {usesTankPropellant, fuelNetworks, stagePerformance} from './resources.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -126,13 +127,15 @@ export function designStatistics() {
       : '');
   $('#count', 'b').textContent = String((state.flight ? state.flight.parts : state.parts).length);
   comMarker.position.copy(st.com);
-  aeroMarker.position.copy(st.aero.center);
+  const stability = st.aero.weight ? neutralPoint(viewParts, st.com) : null;
+  if (stability) aeroMarker.position.copy(stability.center);
+  else aeroMarker.position.set(0, 0, 0);
   if (state.flight) {
     comMarker.position.applyQuaternion(state.flight.q).add(state.flight.pos);
     aeroMarker.position.applyQuaternion(state.flight.q).add(state.flight.pos);
   }
   $('#aeroInfo', 'p').textContent = st.aero.weight
-    ? `翼面積 ${st.aero.area.toFixed(2)} m² · 静安定余裕（近似） ${((st.aero.staticMargin ?? 0) * 100).toFixed(0)}% MAC`
+    ? `翼面積 ${st.aero.area.toFixed(2)} m² · 静安定余裕 ${((stability?.staticMargin ?? 0) * 100).toFixed(0)}% MAC`
     : st.aero.area
       ? `翼面積 ${st.aero.area.toFixed(2)} m² · 縦向きの翼：水平飛行用の静安定余裕は対象外`
       : '空力部品なし';

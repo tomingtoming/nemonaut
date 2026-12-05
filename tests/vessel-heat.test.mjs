@@ -186,10 +186,11 @@ test('a flight over the limit loses its command part through the thermal failure
 
 test('a radiator is stripped by re-entry heating and its term goes with it', () => {
   assert.equal(PARTS.radiator.maxTemperature, 600);
-  const parts = preset('orbital-tug'),
-    root = parts.find(p => PARTS[p.type].fuel) ?? parts[0],
+  // A bare tank: on the orbital tug the panel now peaks at 592 K, since the tug's Mach-dependent drag
+  // slows it higher up (tests/golden/README.md, radiator-lost-in-entry).
+  const root = part('tank'),
     radiator = part('radiator', [1.2, 0, 0], [0, 0, 0], root.id, 0),
-    f = new Flight([...parts, radiator], 'entry');
+    f = new Flight([root, radiator], 'entry');
   try {
     f.step(1 / 60);
     assert.ok(f.heat.radiators > 0, 'working at the start');

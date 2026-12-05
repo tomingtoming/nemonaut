@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ReturnSession} from '../dist/return-session.js';
-import {ReturnPilot} from '../dist/runway-return-pilot.js';
+import {ReturnPilot, approachSpeedLimit} from '../dist/runway-return-pilot.js';
 import {landingFixture} from '../tools/landing-profile.mjs';
 import {landingPlanContext} from '../dist/landing-plan-client.js';
 import {LandingPrototype} from '../dist/landing-prototype.js';
@@ -198,6 +198,50 @@ test('physical final approach passes its endpoint and recovers when no landing p
     assert.ok(f.throttle > 0);
   } finally {
     pilot.stop();
+    f.dispose();
+  }
+});
+test('a return asked to fly fast is capped to a speed its approach can slow down from', () => {
+  const f = landingFixture({fuelLoad: 0.9});
+  try {
+    const limit = approachSpeedLimit(f),
+      pilot = new ReturnPilot(f, {speed: 160});
+    // The Albatross plans its approach near 97 m/s at this load; 160 m/s on the return went around.
+    assert.ok(limit > 97 && limit < 130, `limit ${limit}`);
+    assert.equal(pilot.driver.cruise.target.speed, limit);
+    assert.equal(new ReturnPilot(f, {speed: 95}).driver.cruise.target.speed, 95, 'slower requests are kept');
+  } finally {
+    f.dispose();
+  }
+});
+test('after a go-around the return flies the circuit again, and gives up after three approaches', async () => {
+  const f = landingFixture(),
+    s = new ReturnSession({
+      cancel() {},
+      async request() {
+        return ready(f);
+      }
+    });
+  try {
+    capture(s, f);
+    await s.pending;
+    s.step(f, 1 / 120);
+    assert.ok(s.landing.pilot, 'the approach has started');
+    const first = s.pilot;
+    s.landing.pilot.phase = 'recovery-hold';
+    s.step(f, 1 / 120);
+    assert.equal(s.landing.pilot, null);
+    assert.notEqual(s.pilot, first);
+    assert.equal(s.state, 'return');
+    assert.equal(s.attempts, 2);
+    assert.match(s.message, /再進入 2\/3/);
+    s.retry(f, 1 / 120);
+    assert.equal(s.attempts, 3);
+    s.retry(f, 1 / 120);
+    assert.equal(s.owner, null, 'the third failed approach hands the aircraft back');
+    assert.match(s.message, /3回進入しても着陸できませんでした/);
+  } finally {
+    s.stop();
     f.dispose();
   }
 });

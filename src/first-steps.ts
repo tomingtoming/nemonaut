@@ -15,15 +15,23 @@ export function ignitionHint({
   firstStage,
   throttle,
   touch = false,
-  thrust = true
+  thrust = true,
+  braked = false
 }: {
   firstStage: boolean;
   throttle: number;
   touch?: boolean;
   thrust?: boolean;
+  /** The wheel brake is on: the start keeps it, so the first stage says how to release it. */
+  braked?: boolean;
 }): string {
-  if (!firstStage || throttle !== 0 || !thrust) return '';
-  return touch ? 'スロットル0%です。「全推力」で全開、「推力0」で停止' : 'スロットル0%です。Zで全開、Xで停止';
+  const brake =
+    firstStage && braked ? (touch ? 'ブレーキ中です。BRAKEボタンで解除' : 'ブレーキ中です。Bで解除') : '';
+  if (!firstStage || throttle !== 0 || !thrust) return brake;
+  const throttleHint = touch
+    ? 'スロットル0%です。「全推力」で全開、「推力0」で停止'
+    : 'スロットル0%です。Zで全開、Xで停止';
+  return brake ? throttleHint + ' · ' + brake : throttleHint;
 }
 export function renderFirstSteps(
   host: HTMLElement,

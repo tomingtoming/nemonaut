@@ -148,7 +148,7 @@ test('retracting in the air removes the gear drag and folds its mass and collide
     f.omega.set(0.01, 0.02, 0.03);
     const forward = new T.Vector3(0, 0, 1),
       gear = f.parts.filter(p => isRetractable(p.type)),
-      drag = f.bodyAerodynamics.dragArea(forward),
+      drag = f.bodyAerodynamics.dragArea(forward, 0),
       down = f.vesselStats().com,
       center = f.pos.clone().add(down.clone().applyQuaternion(f.q)),
       mass = f.body.mass(),
@@ -194,11 +194,12 @@ test('retracting in the air removes the gear drag and folds its mass and collide
       'no jump in space'
     );
     assert.ok(angularMomentum(f.body, f.q, f.omega).distanceTo(momentum) < 0.01, 'angular momentum kept');
-    const less = f.bodyAerodynamics.dragArea(forward);
-    // Three gear legs of 0.34 m × 0.7 m frontal box at Cd 0.4 in the body-drag model: ~0.095 m² each.
-    assert.ok(drag - less > 0.2 && drag - less < 0.3, `gear CdA ${drag - less}`);
+    const less = f.bodyAerodynamics.dragArea(forward, 0);
+    // Three gear legs of 0.34 m × 0.7 m frontal box at Cd 0.4 in the body-drag model: ~0.095 m² each,
+    // and the skin friction of their wetted area (about 0.016 m²).
+    assert.ok(drag - less > 0.2 && drag - less < 0.32, `gear CdA ${drag - less}`);
     assert.equal(setGear(f, true), 'deployed');
-    assert.ok(Math.abs(f.bodyAerodynamics.dragArea(forward) - drag) < 1e-9);
+    assert.ok(Math.abs(f.bodyAerodynamics.dragArea(forward, 0) - drag) < 1e-9);
     assert.ok(Math.abs(f.colliders.get(gear[0].id).radius() - 0.35) < 1e-6);
     assert.ok(f.vesselStats().com.distanceTo(down) < 1e-9, 'back to the gear-down mass centre');
     assert.ok(new T.Vector3().copy(f.body.localCom()).distanceTo(down) < 1e-5);
@@ -342,7 +343,7 @@ test('the flag is per vessel: a separated stage keeps the gear state it had, the
 test('the heavy transport supports every wheel and folds around the mounted end', () => {
   const craft = preset('transport');
   const wheels = craft.filter(p => PARTS[p.type].wheel);
-  assert.equal(wheels.length, 32);
+  assert.equal(wheels.length, 20);
   for (const p of wheels) {
     const parent = craft.find(q => q.id === p.parent);
     const top = gearStrutTop(p, parent);

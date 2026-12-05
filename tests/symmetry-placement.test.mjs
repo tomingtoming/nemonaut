@@ -280,13 +280,32 @@ test('Vessel mode creates exactly the parts it created before the axis choice ex
     pending: source([1, 0, 0], [0, 0, 0], 'hub', {mode: 'node', parentNode: 2, ownNode: 3})
   });
   let placed = 0,
-    refused = 0;
+    refused = 0,
+    merged = 0;
   for (const c of cases) {
     let expected, error;
     try {
       expected = referencePlacement(c.parts, c.type, c.pending, c.sym, c.bay, ids());
     } catch (e) {
       error = e.message;
+    }
+    // Copies the old code stacked on one spot (a pick on the mirror plane or the axis of turn) are one part.
+    const spots = expected?.filter(
+      (p, i) => expected.findIndex(q => q.p.every((v, k) => v === p.p[k])) === i
+    );
+    if (spots && spots.length < expected.length) {
+      for (const axis of [undefined, 'vessel']) {
+        const actual = symmetricParts(c.parts, c.type, c.pending, c.sym, c.bay, axis, ids());
+        assert.equal(actual.length, spots.length);
+        near(
+          actual.flatMap(p => p.p),
+          spots.flatMap(p => p.p),
+          1e-9
+        );
+        if (actual.length === 1) assert.equal(actual[0].symmetryGroup, undefined);
+      }
+      merged++;
+      continue;
     }
     for (const axis of [undefined, 'vessel']) {
       if (error) {
@@ -308,7 +327,10 @@ test('Vessel mode creates exactly the parts it created before the axis choice ex
         JSON.stringify(expected)
       );
   }
-  assert.ok(placed > 2000 && refused === 2, `${placed} placed, ${refused} refused`);
+  assert.ok(
+    placed > 1500 && refused === 2 && merged > 100,
+    `${placed} placed, ${refused} refused, ${merged} merged`
+  );
   const full = Array.from({length: 398}, (_, i) =>
     part('p' + i, 'truss', [i, 0, 0], [0, 0, 0], i ? 'p0' : null)
   );
@@ -318,6 +340,39 @@ test('Vessel mode creates exactly the parts it created before the axis choice ex
     });
     assert.equal(symmetricParts(full, 'rcs', source([1, 1, 0], [0, 0, 0], 'p0'), '2', 'vab', axis).length, 2);
   }
+});
+
+test('a part picked on the mirror plane or the axis of turn is placed once, also on a centreline node', () => {
+  // The cockpit's nose and tail nodes lie on the plane mirror mode reflects across: the mirrored copy
+  // wanted the same node, found it taken and the click placed nothing (seen in the browser).
+  const cockpit = part('ck', 'cockpit', [0, 1.3, 0], [Math.PI / 2, Math.PI, 0]);
+  for (const [at, r, parentNode, ownNode] of [
+    [[0, 1.3, -2], [Math.PI / 2, 0, 0], 1, 0],
+    [[0, 1.3, 2], [-Math.PI / 2, 0, -Math.PI], 0, 1]
+  ])
+    for (const [sym, axis] of [
+      ['mirror', 'vessel'],
+      ['mirror', 'parent'],
+      ['1', 'vessel']
+    ]) {
+      const [tank, ...rest] = symmetricParts(
+        [cockpit],
+        'tank',
+        source(at, r, 'ck', {mode: 'node', parentNode, ownNode}),
+        sym,
+        'sph',
+        axis,
+        ids()
+      );
+      assert.equal(rest.length, 0, sym + ' ' + axis);
+      assert.deepEqual(tank.p, at);
+      assert.equal(tank.symmetryGroup, undefined);
+      assert.equal(tank.attachment.parentNode, parentNode);
+    }
+  // A stack picked on the VAB's axis with four-way symmetry is one part too.
+  assert.equal(symmetricParts([], 'tank', source([0, 3, 0]), '4', 'vab').length, 1);
+  // Copies apart from each other are all placed, however close to the plane.
+  assert.equal(symmetricParts([], 'tank', source([0.01, 3, 0]), 'mirror', 'sph').length, 2);
 });
 
 test('Parent mode on a parent with symmetric counterparts places the set on each, in one linked group', () => {

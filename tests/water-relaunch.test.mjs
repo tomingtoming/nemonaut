@@ -21,7 +21,8 @@ const floatplane = jetHeight => {
 };
 
 test('water relaunch preserves wreck hazards; the same epoch in a clear world is safe', () => {
-  const old = new Flight(floatplane(1.3), 'water');
+  // A jet 1.7 m up pitches the floatplane over at full throttle and breaks its wings (1.3 m no longer capsizes it).
+  const old = new Flight(floatplane(1.7), 'water');
   let saved;
   try {
     const world = new WorldRuntime(old);

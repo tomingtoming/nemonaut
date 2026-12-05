@@ -6,6 +6,7 @@ import {partRotation, partCenter, aeroPoint, surfaceForce, controlDeflection} fr
 import {engineMaxThrust, fuelNetworks, thrustLapse} from './resources.js';
 import {bodyDrag, type BodyAerodynamics} from './body-drag.js';
 import {wingAspects} from './wing-aspect.js';
+import {AOA_LIMIT, mainWings, wingAngleOfAttack} from './aoa-protection.js';
 import type {ControlPart} from './aero.js';
 import type {ResourcePart, EngineSet} from './resources.js';
 export interface LandingTrimFlight {
@@ -60,9 +61,20 @@ export function planLandingTrim(
   for (let speed = first; speed <= 160; speed += 2) {
     if (!landingTrim(f, {speed, density, gravity})) continue;
     const selected = landingTrim(f, {speed: speed * 1.05, density, gravity});
-    if (selected) return {...selected, minimumSample: speed, density, gravity, mass: f.stats.mass};
+    // The approach leaves the flare room under the angle-of-attack protection: its main wing flies at
+    // most APPROACH_WING_ALPHA, about the 1.23 times the stall speed of an airliner's reference speed.
+    if (selected && approachWingAlpha(f, selected.alpha) <= APPROACH_WING_ALPHA)
+      return {...selected, minimumSample: speed, density, gravity, mass: f.stats.mass};
   }
   return null;
+}
+/** The highest angle of attack (rad) the approach plan lets the main wing fly at: 2° under the protection limit. */
+export const APPROACH_WING_ALPHA = AOA_LIMIT - 2 * rad;
+/** The main wing's angle of attack (rad) at the body angle of attack `alpha` (degrees) of a trim. */
+function approachWingAlpha(f: LandingTrimFlight, alpha: number): number {
+  const wings = mainWings(f.parts);
+  if (!wings.length) return -Infinity;
+  return wingAngleOfAttack(wings, new T.Vector3(0, -Math.sin(alpha * rad), Math.cos(alpha * rad)));
 }
 export function trimForces(
   f: LandingTrimFlight,
@@ -79,27 +91,8 @@ export function trimForces(
     velocity = flow.clone().multiplyScalar(speed);
   const pitch = (alpha + slope) * rad,
     up = new T.Vector3(0, Math.cos(pitch), Math.sin(pitch));
-  const force = bodyDrag(f.bodyAerodynamics, new T.Quaternion(), velocity, density).force,
-    torque = new T.Vector3();
-  let stalled = false;
-  // The flight keeps its surfaces' aspect ratios; a bare part list is grouped here.
-  const aspects = f.wingAspect ?? wingAspects(f.parts);
-  for (const p of f.parts) {
-    if (!PARTS[p.type].wing) continue;
-    const a = surfaceForce(
-      p,
-      partRotation(p),
-      velocity,
-      density,
-      controlDeflection(p, f.stats.com, {pitch: pitchCommand}),
-      aspects.get(p.id)
-    );
-    force.add(a.force);
-    torque.add(aeroPoint(p).sub(f.stats.com).cross(a.force));
-    stalled ||= a.stalled;
-  }
-  const thrust = new T.Vector3(),
-    thrustTorque = new T.Vector3();
+  // The air-breathing engines that can fire, with their thrust at full throttle.
+  const engines: {id: string; force: T.Vector3; torque: T.Vector3}[] = [];
   for (const group of fuelNetworks(f.parts).groups) {
     if (!group.tanks.some(p => (f.fuel.get(p.id) || 0) > 0)) continue;
     for (const p of group.engines) {
@@ -107,15 +100,47 @@ export function trimForces(
       const engine = new T.Vector3(0, 1, 0)
         .applyQuaternion(partRotation(p))
         .multiplyScalar((engineMaxThrust(p) * thrustLapse(p.type, speed) * density) / 1.225);
-      thrust.add(engine);
-      thrustTorque.add(partCenter(p).sub(f.stats.com).cross(engine));
+      engines.push({id: p.id, force: engine, torque: partCenter(p).sub(f.stats.com).cross(engine)});
     }
   }
-  const available = thrust.dot(flow),
-    throttle =
-      available > 0
-        ? (f.stats.mass * gravity * Math.sin(slope * rad) - force.dot(flow)) / available
-        : Infinity;
+  const thrust = engines.reduce((sum, e) => sum.add(e.force), new T.Vector3()),
+    thrustTorque = engines.reduce((sum, e) => sum.add(e.torque), new T.Vector3()),
+    available = thrust.dot(flow);
+  // Approach speeds stay far below Mach 0.6, where drag does not depend on the Mach number: Mach 0
+  // (an infinite speed of sound) is exact there. Firing engines have no base drag behind them: take
+  // the drag with them firing, and idle if the approach then needs no thrust.
+  const drag = (firing: boolean): T.Vector3 => {
+    f.bodyAerodynamics.burning(new Map(firing ? engines.map(e => [e.id, 1]) : []));
+    return bodyDrag(f.bodyAerodynamics, new T.Quaternion(), velocity, density, Infinity).force;
+  };
+  const balance = (force: T.Vector3): number =>
+    available > 0 ? (f.stats.mass * gravity * Math.sin(slope * rad) - force.dot(flow)) / available : Infinity;
+  const torque = new T.Vector3();
+  let stalled = false;
+  // The flight keeps its surfaces' aspect ratios; a bare part list is grouped here.
+  const aspects = f.wingAspect ?? wingAspects(f.parts);
+  const wings = new T.Vector3();
+  for (const p of f.parts) {
+    if (!PARTS[p.type].wing) continue;
+    const a = surfaceForce(
+      p,
+      partRotation(p),
+      velocity,
+      density,
+      Infinity,
+      controlDeflection(p, f.stats.com, {pitch: pitchCommand}),
+      aspects.get(p.id)
+    );
+    wings.add(a.force);
+    torque.add(aeroPoint(p).sub(f.stats.com).cross(a.force));
+    stalled ||= a.stalled;
+  }
+  let force = drag(true).add(wings),
+    throttle = balance(force);
+  if (!(throttle > 0)) {
+    force = drag(false).add(wings);
+    throttle = balance(force);
+  }
   force.addScaledVector(thrust, throttle);
   torque.addScaledVector(thrustTorque, throttle);
   return {

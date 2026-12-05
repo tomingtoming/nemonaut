@@ -8,6 +8,7 @@ import {
   cruiseAuthority,
   hasCruiseHardware,
   cruisePropulsion,
+  thrustSignature,
   type CruiseSettings,
   type CruisePrevious
 } from './cruise-pilot.js';
@@ -32,6 +33,7 @@ import * as T from 'three';
 import {element} from './dom.js';
 import {metrics} from './metrics.js';
 import type {Flight} from './core.js';
+import type {PilotRelease} from './pilot-release.js';
 /** The takeoff, landing and return sessions snapshot the whole vessel, so the panel works on a Flight. */
 export type CruisePanelFlight = Flight;
 export interface CruisePanelState {
@@ -41,6 +43,8 @@ export interface CruisePanelState {
 export interface CruisePanelHooks {
   claim(): void;
   sync(): void;
+  /** A notice for the player when an autopilot stops by itself. */
+  notice?(text: string): void;
 }
 export interface CruisePanel {
   update(): void;
@@ -48,6 +52,8 @@ export interface CruisePanel {
   stop(reason?: string): void;
   close(): void;
   readonly active: boolean;
+  /** While flying: the settings its stop restores, for a flight record that does not resume it. */
+  release(): PilotRelease | null;
 }
 type CruiseNumberKey = Exclude<keyof CruiseSettings, 'mode'>;
 const RETURN_STATUS: Readonly<Record<string, string | undefined>> = {
@@ -79,7 +85,7 @@ const TAKEOFF_STATUS: Readonly<Record<string, string | undefined>> = {
 export function mountCruisePanel(
   root: Document,
   getState: () => CruisePanelState,
-  {claim, sync}: CruisePanelHooks
+  {claim, sync, notice = () => {}}: CruisePanelHooks
 ): CruisePanel {
   let panel: FloatingWindow | null = null,
     pilot: CruisePilot | null = null,
@@ -90,6 +96,8 @@ export function mountCruisePanel(
   let takeoff: TakeoffPilot | null = null,
     takeoffPrevious: CruisePrevious | null = null,
     landingNotice: string | null = null;
+  // The lit engines when an autopilot took the vessel: a change stops every aircraft autopilot.
+  let thrustAtStart: string | null = null;
   const departure = new TakeoffSession(
     new TakeoffPreviewClient(
       () => new Worker(new URL('./takeoff-forecast-worker.js', import.meta.url), {type: 'module'})
@@ -511,6 +519,20 @@ export function mountCruisePanel(
       returnReadiness(f, defaults(f).speed, runwaySelection.end) || '';
   }
   function step(f: CruisePanelFlight, dt: number): AutopilotCommands | undefined {
+    if (!pilot && !takeoff && !landing.pilot && !returning.owner) thrustAtStart = null;
+    else {
+      const thrust = thrustSignature(f);
+      thrustAtStart ??= thrust;
+      if (thrust !== thrustAtStart) {
+        const wasTakeoff = !!takeoff;
+        stop('異常停止');
+        message = (wasTakeoff ? '離陸中止' : '異常停止') + ' · エンジンの推力が変わりました。手動操縦へ';
+        notice(message);
+        thrustAtStart = null;
+        update();
+        return {};
+      }
+    }
     if (returning.owner) {
       const wasSas = f.sas,
         wasMode = f.sasMode,
@@ -527,6 +549,21 @@ export function mountCruisePanel(
       return commands;
     }
     if (landing.pilot) {
+      // A landing started on its own (着陸開始) that went around flies the return circuit for another try.
+      if (landing.pilot.phase === 'recovery-hold') {
+        landing.stop('manual');
+        try {
+          returning.start(f, {speed: defaults(f).speed, end: runwaySelection.end});
+          owner = f;
+          message = '再進入';
+        } catch (error) {
+          message = '異常停止 · ' + (error instanceof Error ? error.message : String(error));
+          notice(message);
+        }
+        sync();
+        update();
+        return {};
+      }
       const wasSas = f.sas,
         wasMode = f.sasMode,
         commands = landing.step(f, dt);
@@ -555,8 +592,14 @@ export function mountCruisePanel(
       const wasSas = f.sas,
         wasMode = f.sasMode;
       const commands = takeoff.update(f, dt);
-      if (takeoff.phase === 'stopped') stop('異常停止');
-      else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
+      if (takeoff.phase === 'stopped') {
+        const reason = takeoff.reason;
+        stop('異常停止');
+        if (reason) {
+          message = '離陸中止 · ' + reason;
+          notice(message);
+        }
+      } else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
       return commands;
     }
     if (!pilot) return;
@@ -635,6 +678,21 @@ export function mountCruisePanel(
     close,
     get active() {
       return !!pilot || !!takeoff || !!landing.pilot || !!returning.owner;
+    },
+    release() {
+      const returnPrevious = returning.owner
+          ? (returning.pilot?.previous ?? returning.landing.previous)
+          : null,
+        [name, previous] = takeoff
+          ? ['自動離陸', takeoffPrevious]
+          : pilot
+            ? ['自動操縦', pilot.previous]
+            : landing.pilot
+              ? ['自動着陸', landing.previous]
+              : ['自動帰投', returnPrevious];
+      return owner && previous && (takeoff || pilot || landing.pilot || returning.owner)
+        ? {name, owner, settings: {...previous}}
+        : null;
     }
   };
 }

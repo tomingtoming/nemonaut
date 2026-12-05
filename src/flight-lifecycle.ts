@@ -26,6 +26,7 @@ import {leaveWorkshopLighting} from './workshop-bay.js';
 import {updateOrbit} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio} from './flight-shared.js';
 import {flightPanels, partWindowPanels} from './flight-panels.js';
+import {dockingPilot} from './docking-ui.js';
 import {updateInfo} from './info-hub.js';
 import {parachuteVisuals, debrisVisuals, exhaust} from './flight-visuals.js';
 import {showCoastBlocker, updateDebrisList, updateNavigation} from './flight-hud.js';
@@ -195,6 +196,7 @@ export function endFlight() {
   orbitalPanel.close();
   cruisePanel.stop();
   cruisePanel.close();
+  dockingPilot.clear();
   flightPause.set(false);
   dockingWindow.close();
   partWindows.clear();
@@ -235,17 +237,18 @@ export function stage() {
   if (!state.flight || !canControl(state.flight)) return;
   // A press with nothing left to stage changes nothing, so it gets a notice instead of the staging sound and toast.
   if (!stagePressRuns(state.flight.parts, state.flight.stage)) {
-    state.flight.stageNext();
+    state.flight.stageNext({keepBrake: true});
     notify('次の段はありません');
     return;
   }
   const firstStage = !state.flight.started,
-    removed = state.flight.stageNext(),
+    removed = state.flight.stageNext({keepBrake: true}),
     hint = ignitionHint({
       firstStage,
       throttle: state.flight.throttle,
       touch: document.body.classList.contains('touch'),
-      thrust: state.flight.parts.some(p => PARTS[p.type].thrust)
+      thrust: state.flight.parts.some(p => PARTS[p.type].thrust),
+      braked: state.flight.brake && state.flight.parts.some(p => PARTS[p.type].wheel)
     });
   gameAudio().play('stage');
   updateFlightControls(document, state.flight);

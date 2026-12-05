@@ -17,6 +17,7 @@ import {
   cruiseReadiness,
   cruiseSettings,
   cruiseTargetReadiness,
+  minimumCruiseSpeed,
   type CruisePrevious,
   type CruiseTelemetry
 } from './cruise-pilot.js';
@@ -47,8 +48,17 @@ function cruisePilot(driver: TakeoffPrototype): CruisePilot {
   if (!driver.cruise) throw TypeError('The return guidance has no cruise pilot');
   return driver.cruise;
 }
+/**
+ * The fastest return the approach can still slow down from: 1.3 × the slowest cruise speed at the 350 m
+ * return altitude (the wing at 12°), and never under the cruise pilot's 40 m/s. A return requested faster
+ * (the cruise speed or the current speed) flies at this, so the final approach starts near its plan speed.
+ */
+export function approachSpeedLimit(f: Flight): number {
+  return Math.max(40, Math.round(1.3 * minimumCruiseSpeed(f, 350)));
+}
 // Initial local return envelope; no terrain/obstacle avoidance.
-export function returnReadiness(f: Flight, speed = 90, end = '09'): string | null {
+export function returnReadiness(f: Flight, requested = 90, end = '09'): string | null {
+  const speed = Math.min(requested, approachSpeedLimit(f));
   if (!['09', '27'].includes(end)) return '着陸方向を選択してください';
   const problem = cruiseReadiness(f);
   if (problem) return problem;
@@ -75,7 +85,8 @@ export class ReturnPilot {
   declare recoveryReason: string | undefined;
   declare faultMessage: string | undefined;
   declare telemetry: ReturnTelemetry | CruiseTelemetry | undefined;
-  constructor(f: Flight, {speed = 90, end = '09'}: ReturnSettings = {}) {
+  constructor(f: Flight, {speed: requested = 90, end = '09'}: ReturnSettings = {}) {
+    const speed = Math.min(requested, approachSpeedLimit(f));
     const problem = returnReadiness(f, speed, end);
     if (problem) throw Error(problem);
     this.end = end;

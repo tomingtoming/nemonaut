@@ -4,6 +4,7 @@ import {landingFixture} from '../tools/landing-profile.mjs';
 import {landingPlanContext} from '../dist/landing-plan-client.js';
 import {LandingSession, landingReadiness} from '../dist/landing-session.js';
 import {LandingPrototype} from '../dist/landing-prototype.js';
+import {setGear} from '../dist/landing-gear.js';
 // Synthetic plans exercise ownership only; flight performance is covered by
 // landing-prototype and return-flight integration tests using computed plans.
 const result = f => {
@@ -199,6 +200,21 @@ test('computed cargo approach completes through session ownership and releases o
     assert.equal(f.trim, 0.1);
   } finally {
     s.stop();
+    f.dispose();
+  }
+});
+test('the landing autopilot lowers gear the pilot retracted after take-off', async () => {
+  const f = landingFixture();
+  try {
+    // One step in the air: an unstepped runway start still counts as standing on the ground.
+    f.step(1 / 120, {});
+    assert.equal(setGear(f, false), 'retracted');
+    const s = new LandingSession(immediate());
+    assert.equal((await s.prepare(f)).status, 'ready');
+    assert.equal(f.gearDeployed, false, 'preparing alone leaves the gear as it is');
+    s.start(f);
+    assert.equal(f.gearDeployed, true);
+  } finally {
     f.dispose();
   }
 });

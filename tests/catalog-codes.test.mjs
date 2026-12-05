@@ -17,7 +17,7 @@ test('model numbers use the same catalog quantity throughout each variant family
     [['FT', 'AF'], part => part.fuel], // kg
     [['RE', 'SL', 'VX', 'TJ', 'TF', 'MP', 'AP', 'AN', 'SR'], part => part.thrust / 1000], // kN
     [['AD', 'DC'], part => Math.max(...part.stackDiameters) * 100], // larger mating diameter, cm
-    [['SW', 'RF', 'ST', 'EL', 'FP', 'AL', 'RD', 'WI', 'TW', 'TS', 'TE'], part => part.size[0]], // span, m
+    [['SW', 'RF', 'ST', 'TP', 'EL', 'FP', 'AL', 'RD', 'WI', 'TW', 'TS', 'TE'], part => part.size[0]], // span, m
     [['NG', 'MG', 'RW'], part => part.size[1]], // wheel diameter, m
     [['FC', 'MC'], part => part.size[1]], // cabin length, m
     [['BT'], part => part.ballast / 1000], // ballast capacity, tonnes
@@ -27,7 +27,7 @@ test('model numbers use the same catalog quantity throughout each variant family
     [['FL'], part => part.size[1]], // float length, m
     [['SP', 'RP'], part => Math.max(part.size[0], part.size[1])], // longer side, m
     [['DP'], part => Math.floor(part.size[0] * 10)], // port diameter, dm
-    [['NC', 'BM', 'TR'], part => part.size[1]] // length, m
+    [['NC', 'BM', 'TR', 'TL'], part => part.size[1]] // length, m
   ];
   const quantities = new Map(
     families.flatMap(([prefixes, quantity]) => prefixes.map(prefix => [prefix, quantity]))

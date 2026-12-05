@@ -12,13 +12,25 @@ import {deorbitPlan} from '../dist/deorbit-plan.js';
 import {finiteBurnPreview} from '../dist/finite-burn.js';
 
 test('batched wing loads preserve mixed media, part order and previous reads on resize', () => {
-  const rows = [0, 1.225, 500, 1000].map((medium, i) => ({
+  // Air at rest and in subsonic, transonic and supersonic flow, and water (no compressibility).
+  const rows = [
+    [0, 340, 20],
+    [1.225, 340, 21],
+    [500, Infinity, 22],
+    [1000, Infinity, 23],
+    [1.225, 340, 290],
+    [0.4, 300, 330],
+    [0.4, 300, 420],
+    [0.2, 295, 900]
+  ].map(([medium, soundSpeed, speed], i) => ({
     orientation: new Quaternion().setFromEuler(new Euler(0.03 * i, 0.6, -0.2)),
-    velocity: new Vector3(2, 20 + i, 3),
-    angle: i * 0.16,
+    velocity: new Vector3(2, speed, 3),
+    angle: (i % 4) * 0.16,
     area: PARTS.wing.wing,
-    aspect: 3 + i,
-    medium
+    aspect: 3 + (i % 4),
+    medium,
+    soundSpeed,
+    thickness: 0.04 + 0.02 * (i % 5)
   }));
   const loads = wingLoads(rows);
   assert.deepEqual(wingLoads([]), []);
@@ -30,14 +42,19 @@ test('batched wing loads preserve mixed media, part order and previous reads on 
       row.orientation,
       row.velocity,
       row.medium,
+      row.soundSpeed,
       row.angle,
-      row.aspect
+      row.aspect,
+      row.thickness
     );
     assert.equal(loads[i].stalled, reference.stalled);
     assert.ok(Math.abs(loads[i].alpha - reference.alpha) < 1e-12);
     assert.ok(Math.abs(loads[i].cl - reference.cl) < 1e-12);
     assert.ok(loads[i].force.distanceTo(reference.force) <= 1e-8 + reference.force.length() * 1e-10);
   });
+  // A missing speed of sound is an error, not silently subsonic flight.
+  const [missing] = wingLoads([{...rows[1], soundSpeed: undefined}]);
+  assert.ok(Number.isNaN(missing.force.x));
 });
 
 function flightLoads(kind, localFlow, fuel) {

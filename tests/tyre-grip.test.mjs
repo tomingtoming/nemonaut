@@ -62,10 +62,11 @@ test('releasing the brake lets go of the ground and the aircraft rolls under low
     f.brake = false;
     const [one, ten] = travel(f, [1, 10]);
     assert.equal(gripped(f), 0);
-    // The roll of an aircraft whose tyres never gripped: 0.2936 m after 1 s, 28.299 m after 10 s.
+    // The roll of an aircraft whose tyres never gripped: 0.2936 m after 1 s, 28.295 m after 10 s
+    // (28.299 m and 5.5434 m/s before bodies had skin friction and base drag).
     assert.ok(Math.abs(one.x - 0.2936) < 1e-3, `after 1 s: ${one.x}`);
-    assert.ok(Math.abs(ten.x - 28.299) < 0.01, `after 10 s: ${ten.x}`);
-    assert.ok(Math.abs(ten.v - 5.5434) < 1e-3, `speed ${ten.v}`);
+    assert.ok(Math.abs(ten.x - 28.295) < 0.01, `after 10 s: ${ten.x}`);
+    assert.ok(Math.abs(ten.v - 5.5416) < 1e-3, `speed ${ten.v}`);
   } finally {
     f.dispose();
   }
@@ -113,7 +114,7 @@ test('braking from a roll stops in the same distance and stays there', () => {
   for (const [from, distance] of [
     [1, 0.1333],
     [5, 1.6412],
-    [15, 14.2474]
+    [15, 14.1363]
   ]) {
     const f = new Flight(preset('plane'), 'runway');
     try {
@@ -203,7 +204,10 @@ test('a braked aircraft springs back from a light bump and is shoved along by a 
   try {
     const {moved, fastest} = pushed(hard, rammed(hard, nose, 12, 8.5), nose);
     assert.ok(fastest > 0.8, `${fastest} m/s`);
-    assert.ok(moved > 0.01 && moved < 0.15, `the tyres slide: ${moved} m`);
+    // 10.7 mm at up to 0.96 m/s before bodies had skin friction and base drag, 9.1 mm at 0.82 m/s
+    // since. The rover arrives only 0.16 % slower (8.302 against 8.315 m/s); the shove is sensitive to
+    // how the contact falls on the steps, so both bounds sit close to this run.
+    assert.ok(moved > 0.005 && moved < 0.15, `the tyres slide: ${moved} m`);
   } finally {
     hard.dispose();
   }

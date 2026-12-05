@@ -112,7 +112,8 @@ for (const kind of requested ? [requested] : ['plane', 'plane-large', 'transport
         const com = f.pos.clone().add(f.stats.com.clone().applyQuaternion(f.q)),
           velocity = surfaceRelativeVelocity(com, f.vel, f.universalTime),
           omega = f.omega.clone().sub(surfaceAngularVelocity()),
-          density = atmosphere(f.orbit.altitude).density;
+          air = atmosphere(f.orbit.altitude),
+          density = air.density;
         for (const p of f.parts.filter(p => PARTS[p.type].wing)) {
           const local = velocity
             .clone()
@@ -122,6 +123,7 @@ for (const kind of requested ? [requested] : ['plane', 'plane-large', 'transport
             f.q.clone().multiply(partRotation(p)),
             local,
             density,
+            air.soundSpeed,
             f.deflections.get(p.id) || 0
           );
           if (a.stalled) {

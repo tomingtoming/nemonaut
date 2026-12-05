@@ -87,6 +87,18 @@ export function thrustLapse(type: string, airspeed: number): number {
   const half = PARTS[type].thrustLapseSpeed;
   return half && half > 0 && airspeed > 0 ? 1 / (1 + airspeed / half) : 1;
 }
+/** Fraction of the density-scaled static thrust an air-breathing engine gives at `mach`: its ram rise. */
+export function thrustMachFactor(type: string, mach: number): number {
+  const curve = PARTS[type].thrustMachCurve;
+  if (!curve?.length || !(mach > 0)) return curve?.[0]?.[1] ?? 1;
+  if (mach <= curve[0][0]) return curve[0][1];
+  for (let i = 1; i < curve.length; i++) {
+    const [x0, y0] = curve[i - 1],
+      [x1, y1] = curve[i];
+    if (mach <= x1) return x1 > x0 ? y0 + ((y1 - y0) * (mach - x0)) / (x1 - x0) : y1;
+  }
+  return curve[curve.length - 1][1];
+}
 /** True for an engine that, once lit, takes no throttle, limit or stop command (a solid motor). */
 export const committedThrust = (p: Pick<ResourcePart, 'type'>): boolean => !!PARTS[p.type].solidMotor;
 type SolidVessel = {
@@ -209,7 +221,8 @@ export function stageDrain<P extends ResourcePart>(
 }
 /**
  * One step of every lit engine: returns the thrust delivered per engine and draws the propellant.
- * `airspeed` (m/s through the air) only matters to engines with a `thrustLapseSpeed`. Solid motors are
+ * `airspeed` (m/s through the air) only matters to engines with a `thrustLapseSpeed`, and with
+ * `soundSpeed` (m/s of the surrounding air) to those with a `thrustMachCurve`. Solid motors are
  * burnt in a pass of their own at full throttle whatever `throttle` says, their thrust following their
  * `thrustCurve`; vessels without them take exactly the path they always took.
  */
@@ -222,16 +235,41 @@ export function engineBurn<P extends ResourcePart>(
   dt: number,
   pressure = (density / 1.225) * 101325,
   intakeExposure?: (engine: P) => number,
-  airspeed = 0
+  airspeed = 0,
+  soundSpeed = Infinity
 ): Map<string, number> {
   const thrust = new Map<string, number>(),
     liquid: FuelGroup<P>[] = [],
     solid: FuelGroup<P>[] = [];
   for (const group of networks.groups)
     (group.engines.some(p => PARTS[p.type].solidMotor) ? solid : liquid).push(group);
-  burnGroups(liquid, fuel, active, throttle, density, dt, pressure, intakeExposure, airspeed, thrust);
+  burnGroups(
+    liquid,
+    fuel,
+    active,
+    throttle,
+    density,
+    dt,
+    pressure,
+    intakeExposure,
+    airspeed / soundSpeed,
+    airspeed,
+    thrust
+  );
   if (solid.length)
-    burnGroups(solid, fuel, active, 1, density, dt, pressure, intakeExposure, airspeed, thrust);
+    burnGroups(
+      solid,
+      fuel,
+      active,
+      1,
+      density,
+      dt,
+      pressure,
+      intakeExposure,
+      airspeed / soundSpeed,
+      airspeed,
+      thrust
+    );
   return thrust;
 }
 function burnGroups<P extends ResourcePart>(
@@ -243,6 +281,7 @@ function burnGroups<P extends ResourcePart>(
   dt: number,
   pressure: number,
   intakeExposure: ((engine: P) => number) | undefined,
+  mach: number,
   airspeed: number,
   thrust: Map<string, number>
 ): void {
@@ -252,8 +291,10 @@ function burnGroups<P extends ResourcePart>(
     const lit = engines.filter(p => active.has(p.id));
     if (!lit.length) continue;
     const exposure = lit.map(p => {
-      const intake = PARTS[p.type].oxidizerSource === 'atmosphere' ? (intakeExposure?.(p) ?? 1) : 1;
-      return PARTS[p.type].thrustLapseSpeed ? intake * thrustLapse(p.type, airspeed) : intake;
+      const d = PARTS[p.type],
+        intake = d.oxidizerSource === 'atmosphere' ? (intakeExposure?.(p) ?? 1) : 1,
+        ram = d.thrustMachCurve ? thrustMachFactor(p.type, mach) : 1;
+      return (d.thrustLapseSpeed ? intake * thrustLapse(p.type, airspeed) : intake) * ram;
     });
     groups.push({lit, tanks, tiers, exposure, start: length});
     length += 2 + lit.length * 5 + tanks.length;

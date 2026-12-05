@@ -99,6 +99,18 @@ export function cruiseSettings(value: Partial<CruiseSettingsInput> | null | unde
 }
 // Conservative pre-stall estimate at the requested altitude, including a
 // 20-degree bank. This is an admission check, not a certified stall speed.
+/** The slowest the cruise pilot flies at a height: the wing at 12° in a 20° bank. */
+export function minimumCruiseSpeed(
+  f: Pick<CruiseFlight, 'pos' | 'universalTime' | 'stats'>,
+  height: number
+): number {
+  const density = atmosphere(height).density,
+    area = f.stats.aero.weight;
+  return Math.sqrt(
+    (2 * f.stats.mass * bodyGravity(f.pos, f.universalTime).length()) /
+      (density * area * 4.5 * (12 * rad) * Math.cos(20 * rad))
+  );
+}
 export function cruiseTargetReadiness(
   f: Pick<CruiseFlight, 'pos' | 'universalTime' | 'stats'>,
   target: {speed: number; altitude: number; mode?: string; heading?: number | null; vertical?: number}
@@ -107,12 +119,7 @@ export function cruiseTargetReadiness(
     bodyAltitude(f.pos, f.universalTime),
     target.mode === 'vertical' ? 0 : target.altitude
   );
-  const density = atmosphere(height).density,
-    area = f.stats.aero.weight;
-  const minimum = Math.sqrt(
-    (2 * f.stats.mass * bodyGravity(f.pos, f.universalTime).length()) /
-      (density * area * 4.5 * (12 * rad) * Math.cos(20 * rad))
-  );
+  const minimum = minimumCruiseSpeed(f, height);
   return !Number.isFinite(minimum) || target.speed < minimum
     ? '巡航速度不足 · 目安 ' +
         (Number.isFinite(minimum) ? Math.ceil(minimum) + ' m/s以上' : '大気・翼面積を確認')
@@ -151,6 +158,17 @@ export function cruiseReadiness(f: CruiseFlight, floor = 300): string | null {
   if (v.length() < 40 || Math.abs(vertical) > 15 || top.dot(up) < 0.75 || pitch < -10 || pitch > 30)
     return '姿勢と昇降率を安定させてください';
   return cruisePropulsion(f);
+}
+/**
+ * The thrust the autopilots fly with: the lit air-breathing engines still on the vessel. An engine stopped
+ * or started by hand, failed or broken away changes it, and the aircraft autopilots stop on that change.
+ */
+export function thrustSignature(f: Pick<CruiseFlight, 'parts' | 'active'>): string {
+  return f.parts
+    .filter(p => PARTS[p.type].thrustMedium === 'air' && f.active.has(p.id))
+    .map(p => p.id)
+    .sort()
+    .join(',');
 }
 export function cruisePropulsion(f: CruiseFlight): string | null {
   let thrust = 0,
@@ -221,6 +239,12 @@ export class CruisePilot {
       return;
     }
     if (dt === 0) return;
+    // Cruise starts in the air (cruiseReadiness): touching the ground means it is no longer flying.
+    if (f.telemetry.contacts) {
+      this.stop(f, 'fault');
+      this.faultMessage = '飛行中に接地しました';
+      return;
+    }
     const authority = cruiseAuthority(f) || cruisePropulsion(f);
     if (authority) {
       this.stop(f, 'fault');

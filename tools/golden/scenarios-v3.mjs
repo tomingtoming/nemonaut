@@ -33,6 +33,18 @@ export function scenarios(){
  const overload=v1.cases.find(c=>c.definition.name==='wing-overload');
  if(!overload)throw Error('js-v1.json has no wing-overload case');
  result.push({...overload.definition,name:'wing-overload-corrected-polar'});
+ // v1 rover-drive-turn-brake-save and fuel-tank-impact again: v1 no longer compares some of their
+ // values (tools/golden/retired.mjs), since bodies gained skin friction and base drag.
+ for(const name of ['rover-drive-turn-brake-save','fuel-tank-impact']){
+  const again=v1.cases.find(c=>c.definition.name===name);
+  if(!again)throw Error(`js-v1.json has no ${name} case`);
+  // The debris of fuel-tank-impact counts as landed from step 149 to 180 and from 311, the probe
+  // from 231. v1's checkpoint at 180 sits on the debris's edge, so this run takes its third sample
+  // at 270 instead: 39 steps after the probe lands and 41 before the debris does (and 30 steps after
+  // the save/restore at 240).
+  const checkpoints=name==='fuel-tank-impact'?[0,90,270,360]:again.definition.checkpoints;
+  result.push({...again.definition,name:`${name}-body-friction`,checkpoints});
+ }
  // The cases below have one vessel, or vessels that only part: they are built without vessel-vessel
  // collision, and `heat` adds each vessel's heat loop to the samples.
  const define=(name,f,ticks,mode,actions,checkpoints,heat=false)=>{result.push({name,dt:1/120,ticks,mode,...(heat?{heat:true}:{}),initial:saveFlight(f),actions,checkpoints});f.dispose();};
@@ -56,11 +68,12 @@ export function scenarios(){
   if(radiator)parts.push(part(radiator,[PARTS.capsule.size[0]/2+PARTS[radiator].size[1]/2-.02,0,0],[0,0,-Math.PI/2],pod.id,0));
   define(name,new Flight(parts,'orbit'),240+firstOrbit+72,'trajectory',heatActions,heatCheckpoints,true);
  }
- // A radiator on the orbital tug's tank through an unshielded entry: its skin passes 600 K, the panel
- // breaks off and the loop's radiator term goes with it.
+ // A radiator on a bare tank through an unshielded entry: its skin passes 600 K, the panel breaks off
+ // and the loop's radiator term goes with it. (The orbital tug carried it until the drag became
+ // Mach-dependent; its larger drag now slows it high enough that the panel peaks at 592 K.)
  {
-  const tug=preset('orbital-tug'),tank=tug.find(p=>PARTS[p.type].fuel)??tug[0];
-  const f=new Flight([...tug,part('radiator',[1.2,0,0],[0,0,0],tank.id,0)],'entry');
+  const tank=part('tank');
+  const f=new Flight([tank,part('radiator',[1.2,0,0],[0,0,0],tank.id,0)],'entry');
   define('radiator-lost-in-entry',f,ENTRY.ticks,'impact',[],ENTRY.checkpoints,true);
  }
  // Two srbMedium on radial decouplers beside a liquid core (the craft of the shot harness), straight up
@@ -94,6 +107,6 @@ export function scenarios(){
  }
  return result;
 }
-// Ticks of radiator-lost-in-entry: the panel fails at about 203.4 s, between the checkpoints at 200 s
-// and 204 s.
-const ENTRY={ticks:26400,checkpoints:[0,12000,24000,24480,26400]};
+// Ticks of radiator-lost-in-entry: the panel fails at about 75.3 s, between the checkpoints at 75 s
+// and 75.5 s.
+const ENTRY={ticks:12000,checkpoints:[0,6000,9000,9060,12000]};

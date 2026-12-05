@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {PARTS} from '../dist/catalog.js';
-import {nodePlacementRotation, symmetryPlacementPoses} from '../dist/placement-poses.js';
+import {
+  nodePlacementRotation,
+  symmetryPlacementPoses,
+  surfacePlacementPose
+} from '../dist/placement-poses.js';
 import {catalogContractErrors} from '../tools/catalog-contract.mjs';
 const legacyWings = new Set([
   'wing',
@@ -13,8 +17,13 @@ const legacyWings = new Set([
   'wingStraight',
   'lightWing',
   'wingMid',
-  'wingDelta'
+  'wingDelta',
+  // The light family's stabilisers snap onto the fuselage's own nodes root first, as its wing does.
+  'lightTailplane',
+  'lightFin'
 ]);
+// Gear placed on a node stands upright as surface mounting stands it, whatever the parent's turn.
+const uprightGear = new Set(['lightNosegear', 'lightMaingear']);
 test('declared placement and mirror rotations preserve all legacy catalog poses', () => {
   const parent = new T.Quaternion().setFromEuler(new T.Euler(0.4, -0.8, 1.3)),
     axis = new T.Vector3(0, 1, 0).applyQuaternion(parent);
@@ -25,6 +34,15 @@ test('declared placement and mirror rotations preserve all legacy catalog poses'
       new T.Vector3(0, 1, 0)
     ]) {
       // Wings turn their root into the surface and their chord along the parent's axis.
+      if (uprightGear.has(type)) {
+        assert.ok(
+          nodePlacementRotation(type, normal, parent).angleTo(
+            surfacePlacementPose(type, new T.Vector3(), normal, {rotation: parent}).q
+          ) < 1e-7,
+          type
+        );
+        continue;
+      }
       const expected = legacyWings.has(type)
         ? new T.Quaternion().setFromRotationMatrix(
             new T.Matrix4().makeBasis(

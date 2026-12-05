@@ -1,5 +1,5 @@
 import {wingLoads} from './wing-loads.js';
-import {panelAspect} from './wing-aspect.js';
+import {panelAspect, wingAspects, wingThickness, type AspectPart} from './wing-aspect.js';
 import * as T from 'three';
 import {PARTS, type PartVector} from './catalog.js';
 import {fuelMass, type FuelMap} from './resources.js';
@@ -26,11 +26,13 @@ export interface ControlPart extends AeroPart {
   controlLimit?: number;
 }
 export interface AeroAnalysis {
-  center: T.Vector3;
   area: number;
   chord: number;
   weight: number;
-  staticMargin: number | null;
+}
+export interface NeutralPoint {
+  center: T.Vector3;
+  staticMargin: number;
 }
 export interface SurfaceForce {
   force: T.Vector3;
@@ -57,8 +59,8 @@ export function aeroPoint(p: AeroPart): T.Vector3 {
   const d = PARTS[p.type];
   return partPointToVessel(p, d.ac || [0, 0, 0]);
 }
-export function aeroAnalysis(parts: readonly AeroPart[], com: T.Vector3): AeroAnalysis {
-  const center = new T.Vector3();
+/** Wing area of a craft: all surfaces, and weighted by how level they lie, with their mean chord. */
+export function aeroAnalysis(parts: readonly AeroPart[]): AeroAnalysis {
   let weight = 0,
     chord = 0,
     area = 0;
@@ -67,14 +69,59 @@ export function aeroAnalysis(parts: readonly AeroPart[], com: T.Vector3): AeroAn
     if (!d.wing) continue;
     const normal = new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)),
       w = d.wing * normal.y ** 2;
-    center.addScaledVector(aeroPoint(p), w);
     weight += w;
     chord += w * (d.chord || 1);
     area += d.wing;
   }
-  center.divideScalar(weight || 1);
   chord /= weight || 1;
-  return {center, area, chord, weight, staticMargin: weight ? (com.z - center.z) / (chord || 1) : null};
+  return {area, chord, weight};
+}
+/** Airspeed (m/s) of the workshop's stability analysis: well below the transonic rise. */
+const ANALYSIS_SPEED = 80;
+/**
+ * Longitudinal stability of a craft for the workshop readout. `center` is the neutral point: the point
+ * along the craft about which the surfaces' pitching moment does not change with the angle of attack. It
+ * is found as the flight does it, from the surfaces' forces (with the aspect ratios of their groups) at two
+ * angles of attack a little apart in sea-level air, so the tail's smaller lift slope and every surface's
+ * own aerodynamic centre count. `staticMargin` is its distance behind the centre of mass in chords of the
+ * main wing (the widest level surface's chord): positive when the craft is stable, null without level
+ * surfaces. About as costly as a few physics steps' wing loads, so it is not part of statistics(), which
+ * every step reads.
+ */
+export function neutralPoint(parts: readonly AspectPart[], com: T.Vector3): NeutralPoint | null {
+  const aspects = wingAspects(parts),
+    // Flow along the craft at 1 and 3 degrees of attack.
+    flows = [1, 3].map(degrees => {
+      const alpha = T.MathUtils.degToRad(degrees);
+      return new T.Vector3(0, -Math.sin(alpha), Math.cos(alpha)).multiplyScalar(ANALYSIS_SPEED);
+    }),
+    center = new T.Vector3();
+  let weight = 0,
+    chord = 0,
+    lift = 0,
+    moment = 0;
+  for (const p of parts) {
+    const d = PARTS[p.type];
+    if (!d.wing) continue;
+    const rotation = partRotation(p),
+      normal = new T.Vector3(0, 0, 1).applyQuaternion(rotation),
+      w = d.wing * normal.y ** 2,
+      point = aeroPoint(p),
+      arm = point.clone().sub(com),
+      [low, high] = flows.map(
+        flow => surfaceForce(p, rotation, flow, 1.225, 340, 0, aspects.get(p.id) ?? panelAspect(p.type)).force
+      );
+    center.addScaledVector(point, w);
+    weight += w;
+    if (normal.y ** 2 > 0.5) chord = Math.max(chord, d.chord || 1);
+    lift += high.y - low.y;
+    moment += arm.clone().cross(high).x - arm.clone().cross(low).x;
+  }
+  if (!weight || lift <= 0) return null;
+  // A pitch-down moment (+x) growing with lift puts the neutral point behind the centre of mass.
+  const behind = moment / lift;
+  center.divideScalar(weight).setZ(com.z - behind);
+  return {center, staticMargin: behind / (chord || 1)};
 }
 /** Positive local X rotation moves the trailing edge toward local -Z. Keep mirrored panels down together. */
 export function flapDeflection(p: AeroPart, stage: number): number {
@@ -83,11 +130,13 @@ export function flapDeflection(p: AeroPart, stage: number): number {
   const normal = new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p));
   return T.MathUtils.degToRad(normal.y < 0 ? -degrees : degrees);
 }
+/** `soundSpeed` (m/s) is that of the fluid (planet.ts atmosphere(); Infinity in water). */
 export function surfaceForce(
   p: Pick<AeroPart, 'type'>,
   orientation: T.Quaternion,
   velocity: T.Vector3,
   density: number,
+  soundSpeed: number,
   deflection = 0,
   /** Aspect ratio of the surface the part belongs to; on its own, the part as a half wing. */
   aspect?: number
@@ -100,7 +149,9 @@ export function surfaceForce(
       medium: density,
       angle: deflection,
       area: area ?? NaN,
-      aspect: aspect ?? (area === undefined ? NaN : panelAspect(p.type))
+      aspect: aspect ?? (area === undefined ? NaN : panelAspect(p.type)),
+      soundSpeed,
+      thickness: area === undefined ? NaN : wingThickness(p.type)
     }
   ]);
   if (area === undefined && Number.isNaN(result.force.x)) throw Error('翼面積のない部品です');
@@ -108,6 +159,8 @@ export function surfaceForce(
 }
 /** Lift slope per radian of the surfaces below the stall (cl = 4.5·alpha in surfaceForce). */
 export const SURFACE_LIFT_SLOPE = 4.5;
+/** Angle of attack (rad) at which a surface stalls: its lift peaks there (engine/src/wing.rs). */
+export const SURFACE_STALL_ANGLE = (15 * Math.PI) / 180;
 /**
  * Factor (0..1] on the force of one of `surfaces` lifting surfaces for a physics step of `dt` (s), so
  * that the step stays stable when the fluid is dense. Near zero angle of attack the force

@@ -9,14 +9,14 @@ test('modular six-engine transport retains independent wings, gear and a connect
   const craft = preset('transport');
   assert.deepEqual(validateCraft({version: 1, parts: craft}), craft);
   assert.equal(craft.filter(p => PARTS[p.type].thrustMedium === 'air').length, 6);
-  assert.equal(craft.filter(p => PARTS[p.type].wheel).length, 32);
+  assert.equal(craft.filter(p => PARTS[p.type].wheel).length, 20);
   assert.equal(craft.filter(p => PARTS[p.type].steer).length, 4);
   assert.equal(craft.filter(p => p.type === 'transportFuselage').length, 3);
   assert.deepEqual(nodes('transportWingRoot'), [
     [-7, 0, 0, -1, 0, 0],
     [7, 0, 0, 1, 0, 0]
   ]);
-  assert.ok(statistics(craft).mass > 200000);
+  assert.ok(statistics(craft).mass > 195000);
   for (const p of craft) if (p.parent) assert.ok(craft.some(parent => parent.id === p.parent));
 });
 test('six-engine transport taxis, takes off and preserves all engines and wheels through airborne save', () => {
@@ -29,7 +29,7 @@ test('six-engine transport taxis, takes off and preserves all engines and wheels
         const t = i / 120;
         f.step(1 / 120, {pitch: departurePitch(f, t, {rotate: 15, attitude: 10})});
         assert.equal(f.crashed, false);
-        if (i === 10 * 120) assert.equal(f.telemetry.contacts, 32);
+        if (i === 10 * 120) assert.equal(f.telemetry.contacts, 20);
       }
       assert.ok(f.orbit.altitude > 400);
       assert.ok(f.orbit.vertical > 5);

@@ -36,6 +36,20 @@ export function seedSasTrim(v: SasTrimVessel, commands: SasTrimCommands | null |
   pending.set(v, {mode: v.sasMode, value: new T.Vector3(commands.pitch, commands.yaw, commands.roll)});
   return true;
 }
+/** The pitch trim slider's range (#trim, -60..60 %). */
+export const PITCH_TRIM_LIMIT = 0.6;
+/**
+ * Switching SAS off hands its learnt pitch trim to the pitch trim: returns the trim the vessel should hold
+ * so the elevator stays where the SAS left it, and clears the controller memory. Without memory (SAS was
+ * not trimming: on the ground, slow, rocket axes) the trim is returned unchanged.
+ */
+export function handOverSasTrim(v: SasTrimVessel, trim: number): number {
+  const state = memory.get(v);
+  memory.delete(v);
+  pending.delete(v);
+  if (!state || !Number.isFinite(state.value.x)) return trim;
+  return T.MathUtils.clamp(trim + state.value.x, -PITCH_TRIM_LIMIT, PITCH_TRIM_LIMIT);
+}
 export function sasTrim(
   v: SasTrimVessel,
   error: T.Vector3,

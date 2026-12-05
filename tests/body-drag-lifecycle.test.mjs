@@ -9,8 +9,8 @@ import {createBodyAerodynamics as reference} from '../tools/golden/body-drag-ref
 
 const wind = new Vector3(0.7, 0.4, 0.8);
 function checkShape(f) {
-  const expected = reference(f.parts, f.gearDeployed).dragArea(wind);
-  const actual = f.bodyAerodynamics.dragArea(wind);
+  const expected = reference(f.parts, f.gearDeployed).dragArea(wind, 0);
+  const actual = f.bodyAerodynamics.dragArea(wind, 0);
   assert.ok(Math.abs(actual - expected) < 1e-8);
   return actual;
 }
@@ -22,7 +22,7 @@ test('staging and an atmospheric forecast keep independent shapes for parent and
     f.stageNext();
     f.stageNext();
     assert.ok(f.detached.length > 0);
-    assert.ok(Number.isNaN(old.dragArea(wind)));
+    assert.ok(Number.isNaN(old.dragArea(wind, 0)));
     const children = f.detached.map(checkShape);
     const parent = checkShape(f);
     assert.ok(children.some(area => area !== parent));
@@ -34,7 +34,7 @@ test('staging and an atmospheric forecast keep independent shapes for parent and
   } finally {
     f.dispose();
   }
-  assert.ok(Number.isNaN(f.bodyAerodynamics.dragArea(wind)));
+  assert.ok(Number.isNaN(f.bodyAerodynamics.dragArea(wind, 0)));
 });
 
 test('fracture gives the remaining airframe and its debris their own drag models', () => {

@@ -12,7 +12,7 @@ test('loaded cargo transport departs, lands gently, stops and restores the entir
     assert.ok(result.touch.speed > 80);
     assert.equal(f.crashed, false);
     assert.equal(f.landed, true);
-    assert.equal(f.parts.length, 72);
+    assert.equal(f.parts.length, 60);
     assert.equal(f.detached.length, 0);
     assert.equal(f.throttle, 0);
     assert.equal(f.brake, true);

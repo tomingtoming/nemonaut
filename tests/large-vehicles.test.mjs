@@ -51,7 +51,8 @@ test('large twin jet departs normally with both engines and restores airborne st
       f = restored;
       assert.ok(f.pos.distanceTo(old.pos) < 1e-5);
       old.dispose();
-      assert.equal(f.parts.length, 19);
+      // One tail cone closes the fuselage where an adapter and a 2.5 m cone did.
+      assert.equal(f.parts.length, 18);
       assert.equal(f.rocketAxes, false);
     } finally {
       f.dispose();
@@ -152,5 +153,54 @@ test('large submarine can dive under full propulsion without pitching back to th
     } finally {
       f.dispose();
     }
+  }
+});
+test('large submarine runs at a real submarine’s surface speed and keeps its planes in a full turn', () => {
+  const f = new Flight(preset('sub-large'), 'water');
+  try {
+    for (let i = 0; i < 5 * 120; i++) f.step(1 / 120);
+    f.stageNext();
+    f.throttle = 1;
+    for (let i = 0; i < 60 * 120; i++) f.step(1 / 120);
+    const speed = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length();
+    assert.ok(speed > 10 && speed < 15, `surface speed ${speed}`);
+    const parts = f.parts.length;
+    for (let i = 0; i < 10 * 120; i++) f.step(1 / 120, {yaw: 1});
+    assert.equal(f.parts.length, parts);
+    assert.deepEqual(f.failureEvents ?? [], []);
+  } finally {
+    f.dispose();
+  }
+});
+test('the Pelican lies still at rest and runs at a ferry’s speed without porpoising', () => {
+  const f = new Flight(preset('boat-large'), 'water');
+  const pitch = () =>
+    Math.asin(new T.Vector3(0, 0, 1).applyQuaternion(f.q).dot(bodyUp(f.pos, f.universalTime))) /
+    (Math.PI / 180);
+  const swing = seconds => {
+    let low = Infinity,
+      high = -Infinity;
+    for (let i = 0; i < seconds * 120; i++) {
+      f.step(1 / 120);
+      low = Math.min(low, pitch());
+      high = Math.max(high, pitch());
+    }
+    return high - low;
+  };
+  try {
+    f.sas = true;
+    for (let i = 0; i < 40 * 120; i++) f.step(1 / 120);
+    const resting = swing(20);
+    assert.ok(resting < 1.5, `pitch swing at rest ${resting}`);
+    f.stageNext();
+    f.throttle = 1;
+    for (let i = 0; i < 60 * 120; i++) f.step(1 / 120);
+    const running = swing(30),
+      speed = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length();
+    assert.ok(speed > 10 && speed < 16, `speed ${speed}`);
+    assert.ok(running < 2.5, `pitch swing under way ${running}`);
+    assert.equal(f.crashed, false);
+  } finally {
+    f.dispose();
   }
 });

@@ -1,9 +1,19 @@
 // Independent wing calculation used by parity tests and benchmarks.
 import * as T from 'three';
 import {PARTS} from '../../dist/catalog.js';
-import {panelAspect} from '../../dist/wing-aspect.js';
+import {panelAspect, wingThickness} from '../../dist/wing-aspect.js';
+import {wingWave, supersonicLiftDrag} from './mach-reference.mjs';
 
-export function surfaceForce(p, orientation, velocity, density, deflection = 0, aspect = panelAspect(p.type)) {
+export function surfaceForce(
+  p,
+  orientation,
+  velocity,
+  density,
+  soundSpeed,
+  deflection = 0,
+  aspect = panelAspect(p.type),
+  thickness = wingThickness(p.type)
+) {
   const d = PARTS[p.type],
     normal = new T.Vector3(0, 0, 1),
     forward = new T.Vector3(0, 1, 0),
@@ -12,6 +22,7 @@ export function surfaceForce(p, orientation, velocity, density, deflection = 0, 
   normal.applyQuaternion(hinge).applyQuaternion(orientation);
   forward.applyQuaternion(hinge).applyQuaternion(orientation);
   span.applyQuaternion(orientation);
+  if (Number.isNaN(1 / soundSpeed)) return {force: new T.Vector3(NaN, NaN, NaN), alpha: NaN, cl: NaN, stalled: false};
   const flow = velocity.clone().addScaledVector(span, -velocity.dot(span)),
     speed = flow.length();
   if (speed < 0.05) return {force: new T.Vector3(), alpha: 0, cl: 0, stalled: false};
@@ -24,7 +35,10 @@ export function surfaceForce(p, orientation, velocity, density, deflection = 0, 
       : Math.sign(alpha) * 1.18 * Math.cos(Math.min(Math.PI / 2, (a - stall) * 1.4));
   const edge = Math.sin(stall) ** 2,
     separated = a > stall ? (1.2 * (Math.sin(alpha) ** 2 - edge)) / (1 - edge) : 0;
-  const cd = 0.01 + (cl * cl) / (Math.PI * 0.8 * aspect) + separated;
+  const m = speed * (1 / soundSpeed),
+    induced = (cl * cl) / (Math.PI * 0.8 * aspect),
+    liftDrag = m > 1 ? Math.max(induced, cl * cl * supersonicLiftDrag(m)) : induced;
+  const cd = 0.01 + wingWave(m, thickness) + liftDrag + separated;
   const direction = flow.clone().normalize();
   const lift = normal.clone().addScaledVector(direction, -normal.dot(direction)).normalize();
   if (d.wing === undefined) throw Error('翼面積のない部品です');

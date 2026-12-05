@@ -18,14 +18,14 @@ test('cargo transport keeps belly hatch, aligned internal payload and two fuel t
     bay = craft.find(p => p.type === 'cargoBay'),
     ring = craft.find(p => p.type === 'decoupler');
   assert.deepEqual(validateCraft({version: 1, parts: craft}), craft);
-  assert.equal(craft.length, 72);
+  assert.equal(craft.length, 60);
   const direction = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...bay.r));
   assert.ok(direction.y < -0.999999);
   assert.equal(nodeConnection(craft, ring).parentNode, 6);
   assert.equal(statistics(craft).fuel, 90000);
   assert.equal(statistics(preset('transport')).fuel, 135000);
   assert.equal(craft.filter(p => PARTS[p.type].thrustMedium === 'air').length, 6);
-  assert.equal(craft.filter(p => PARTS[p.type].wheel).length, 32);
+  assert.equal(craft.filter(p => PARTS[p.type].wheel).length, 20);
   assert.equal(examples['transport-cargo'][3], 'runway');
   assert.ok(exampleGroups.find(g => g.id === 'vehicle').keys.includes('transport-cargo'));
 });
@@ -51,7 +51,7 @@ for (const [label, unloaded, open] of [
       assert.ok(f.orbit.altitude > 400);
       assert.ok(f.orbit.vertical > 5);
       assert.equal(f.telemetry.contacts, 0);
-      assert.equal(f.parts.length, unloaded ? 67 : 72);
+      assert.equal(f.parts.length, unloaded ? 55 : 60);
       assert.ok(
         f.parts.filter(p => PARTS[p.type].thrustMedium === 'air').every(p => f.engineThrust.get(p.id) > 0)
       );
@@ -65,7 +65,7 @@ for (const [label, unloaded, open] of [
       assert.ok(Math.abs(f.fuelRatio - fuel) < 1e-8);
       assert.ok(f.stats.com.distanceTo(com) < 1e-5);
       assert.equal(f.parts.find(p => p.type === 'cargoBay').cargoOpen, open);
-      assert.equal(f.parts.length, unloaded ? 67 : 72);
+      assert.equal(f.parts.length, unloaded ? 55 : 60);
       for (let i = 0; i < 120; i++) f.step(1 / 120);
       assert.equal(f.crashed, false);
     } finally {

@@ -4,7 +4,8 @@ import {showBrakeState} from './flight-controls.js';
 // autopilot. No import-time side effects (the storage key is a constant string); app.ts calls wireQuickSave.
 import {storageKey} from './app-id.js';
 import {worldFromFlight} from './world-save.js';
-import {saveFlight, loadFlight, type SavedFlight} from './flight-save.js';
+import {loadFlight, type SavedFlight} from './flight-save.js';
+import {stoppedPilots} from './pilot-release.js';
 import {ReturnPilot} from './return-pilot.js';
 import {LaunchPilot} from './launch-pilot.js';
 import {state} from './app-state.js';
@@ -25,23 +26,7 @@ export function quickSave() {
       notify('練習中の飛行を一時保存しました。練習終了・再読込で破棄されます。');
       return;
     }
-    const pilot = state.launchPilot
-      ? {
-          kind: state.launchPilot instanceof ReturnPilot ? 'return' : 'launch',
-          done: state.launchPilot.done,
-          released: !!state.launchPilot.released
-        }
-      : null;
-    localStorage.setItem(
-      flightSaveKey,
-      JSON.stringify(
-        saveFlight(state.flight, {
-          name: state.flight.vesselName || state.activeFlightName || $('#craftName', 'input').value,
-          pilot,
-          worldHistory: state.parkedWorld?.history ?? []
-        })
-      )
-    );
+    localStorage.setItem(flightSaveKey, JSON.stringify(flightRecord()));
     notify('飛行を保存しました · T+ ' + state.flight.time.toFixed(1) + 's');
   } catch (e) {
     notify('飛行を保存できませんでした：' + errorMessage(e));
@@ -119,7 +104,13 @@ export function restoreFlight(data: SavedFlight) {
       $('#autoLaunch', 'button').textContent = '自動実演を解除';
     }
     flightPanels().flightPause.set(true);
-    notify('飛行を復元しました · 一時停止 · T+ ' + restoredFlight.time.toFixed(1) + 's');
+    const stopped = stoppedPilots(data.meta);
+    notify(
+      '飛行を復元しました · 一時停止 · T+ ' +
+        restoredFlight.time.toFixed(1) +
+        's' +
+        (stopped.length ? ' · 再開しない自動操縦：' + stopped.join('・') : '')
+    );
     return true;
   } catch (e) {
     if (restored && restored !== state.flight) restored.dispose();

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {preset, part} from '../dist/catalog.js';
 import {flapDeflection, partRotation, surfaceForce} from '../dist/aero.js';
+import {atmosphere} from '../dist/planet.js';
+// Flight below Mach 0.6, where the surfaces' drag does not depend on the Mach number.
+const SOUND = atmosphere(0).soundSpeed;
 import {Flight} from '../dist/core.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 
@@ -14,7 +17,7 @@ test('both mirrored wing flaps increase lift and drag at each deployment step in
     for (let stage = 0; stage <= 3; stage++) {
       const angle = flapDeflection(flap, stage);
       assert.ok(Math.abs(Math.abs(T.MathUtils.radToDeg(angle)) - stage * 5) < 1e-9);
-      const {force} = surfaceForce(flap, partRotation(flap), new T.Vector3(0, 0, 55), 1.225, angle);
+      const {force} = surfaceForce(flap, partRotation(flap), new T.Vector3(0, 0, 55), 1.225, SOUND, angle);
       assert.ok(force.y > lift && -force.z > drag);
       lift = force.y;
       drag = -force.z;

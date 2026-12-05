@@ -35,11 +35,22 @@ export function rotationEstimate(f, {density = 1.225, gravity = 9.81, current = 
         new T.Vector3(0, 1, 0).applyQuaternion(q).multiplyScalar(f.engineThrust.get(p.id) || 0)
       );
     if (d.wing) {
-      const force = surfaceForce(p, q, wind, density, controlDeflection(p, f.stats.com, {pitch: -1})).force;
+      // A unit wind: the moment per unit dynamic pressure at rotation speed, far below Mach 0.6.
+      const force = surfaceForce(
+        p,
+        q,
+        wind,
+        density,
+        Infinity,
+        controlDeflection(p, f.stats.com, {pitch: -1})
+      ).force;
       aeroMoment += about(aeroPoint(p), force);
     }
   }
-  aeroMoment += about(f.stats.com, bodyDrag(f.bodyAerodynamics, new T.Quaternion(), wind, density).force);
+  aeroMoment += about(
+    f.stats.com,
+    bodyDrag(f.bodyAerodynamics, new T.Quaternion(), wind, density, Infinity).force
+  );
   const speed = fixedMoment <= 0 ? 0 : aeroMoment < 0 ? Math.sqrt(-fixedMoment / aeroMoment) : Infinity;
   return {speed, fixedMoment, aeroMoment, pivot: pivot.toArray()};
 }

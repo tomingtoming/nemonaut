@@ -4,6 +4,7 @@ import {partCenter} from './aero.js';
 import {canControl, fleet} from './fleet.js';
 import {bodyOrbitState} from './celestial.js';
 import type {DockingPortPair} from './relative-navigation.js';
+import type {PilotRelease} from './pilot-release.js';
 import {centerOfMass} from './center-of-mass.js';
 import {portGuidance, type PortGuidance} from './port-navigation.js';
 import {dockingStatus} from './docking.js';
@@ -85,6 +86,8 @@ function reach(v: Flight, point: T.Vector3): number {
 }
 export class DockingAutopilot {
   declare elapsed: number;
+  /** Set once the pilot has switched to its docking settings; a later change to them is a manual takeover. */
+  declare engaged: boolean;
   declare state: DockingAutopilotState;
   declare message: string;
   declare ownParts: Set<string>;
@@ -141,6 +144,7 @@ export class DockingAutopilot {
     this.ownShape = signature(f);
     this.targetShape = signature(target);
     this.elapsed = 0;
+    this.engaged = false;
     this.stable = 0;
     this.state = 'aligning';
     this.message = 'ポート整列';
@@ -155,6 +159,16 @@ export class DockingAutopilot {
     this.owner = null;
     this.state = state;
     this.message = message;
+  }
+  /** While running: the settings its stop restores, for a flight record that does not resume it. */
+  release(): PilotRelease | null {
+    return this.owner ? {name: '自動ドッキング', owner: this.owner, settings: {...this.previous}} : null;
+  }
+  /** The flight ended: stop, restoring the vessel's settings, and leave no message for the next flight. */
+  clear(): void {
+    this.stop('cancelled');
+    this.state = 'idle';
+    this.message = '待機';
   }
   // Geometry of the route: safety sphere around the target and the standby point on the port axis.
   plan(f: Flight, nav: PortGuidance): DockingPlan {
@@ -209,7 +223,7 @@ export class DockingAutopilot {
       this.stop('cancelled', '主エンジン操作');
       return zero();
     }
-    if (this.elapsed > 0 && (!f.sas || f.sasMode !== 'dock' || !f.rcsEnabled || !f.portTranslationEnabled)) {
+    if (this.engaged && (!f.sas || f.sasMode !== 'dock' || !f.rcsEnabled || !f.portTranslationEnabled)) {
       const expected = {sas: true, sasMode: 'dock', rcsEnabled: true, portTranslationEnabled: true};
       const changed = Object.fromEntries(
         (['sas', 'sasMode', 'rcsEnabled', 'portTranslationEnabled'] as const)
@@ -252,6 +266,7 @@ export class DockingAutopilot {
     f.sasMode = 'dock';
     f.rcsEnabled = true;
     f.portTranslationEnabled = true;
+    this.engaged = true;
     const aligned = nav.angle < (5 * Math.PI) / 180 && f.omega.clone().sub(this.target.omega).length() < 0.03;
     this.stable = aligned ? this.stable + dt : 0;
     const relative = nav.outward

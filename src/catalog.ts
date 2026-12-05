@@ -74,6 +74,8 @@ export type PartDefinition = {
   poweredWheel?: boolean;
   /** Landing gear that folds away in flight: G toggles it for the whole vessel. */
   retractable?: boolean;
+  /** A wheel without a brake, such as a light aircraft's steered nose wheel: B leaves it rolling freely. */
+  unbraked?: boolean;
   /** Maximum wheel steering angle in radians at rest. */
   steer?: number;
   parachute?: number;
@@ -162,6 +164,12 @@ export type PartDefinition = {
    * dependence. Fuel flow falls with it. Absent: no fall with speed (jets).
    */
   thrustLapseSpeed?: number;
+  /**
+   * Air-breathing engines: thrust as a fraction of the density-scaled static `thrust` against the flight
+   * Mach number, piecewise linear between [mach, fraction] points (ram rise). Fuel flow follows it.
+   * Absent: no change with Mach.
+   */
+  thrustMachCurve?: readonly (readonly [number, number])[];
   /** Blade-tip speed in m/s of a `screwBlades` rotor at full thrust, for the on-screen spin only; default 12. */
   screwTipSpeed?: number;
   /**
@@ -208,6 +216,8 @@ export interface Part {
   symmetryGroup?: string;
   symmetryFrame?: number[];
   cargoOpen?: boolean;
+  /** Fraction 0…1 of the rated thrust (an example may ship an engine limited, as the part settings set it). */
+  thrustLimit?: number;
   /** Paint scheme id (paint.ts); absent is the default scheme. */
   paint?: string;
   /** Action groups: operation id → group numbers 0…9 (action-groups.ts). */
@@ -643,6 +653,21 @@ const BASE_PARTS = {
   },
   lightCabin: {
     // PROPOSAL: light-aircraft family, real areal masses.
+    // The six face nodes, then the light family's own: the wing roots on the roof shoulders, the nose gear
+    // under the front and the main gear under the rear seats, where the replica puts them.
+    attachmentNodes: [
+      [0, 1.2, 0, 0, 1, 0],
+      [0, -1.2, 0, 0, -1, 0],
+      [0.625, 0, 0, 1, 0, 0],
+      [-0.625, 0, 0, -1, 0, 0],
+      [0, 0, 0.625, 0, 0, 1],
+      [0, 0, -0.625, 0, 0, -1],
+      [-0.575, 0.2, 0.63, -1, 0, 0],
+      [0.575, 0.2, 0.63, 1, 0, 0],
+      [0, 1.15, -0.85, 0, 0, -1],
+      [-0.9, -0.55, -0.85, 0, 0, -1],
+      [0.9, -0.55, -0.85, 0, 0, -1]
+    ],
     surfaceRound: true,
     name: '軽飛行機キャビン',
     code: 'FC-2.4',
@@ -720,15 +745,31 @@ const BASE_PARTS = {
     axialDrag: [0.05, 0.4],
     stackDiameters: [1.25, null],
     name: 'アフターバーナー付きターボジェット',
-    code: 'TJ-55',
+    code: 'TJ-79',
     cat: '推進',
-    mass: 700,
+    // An F404 in the same envelope: about 2.9 m³ here against its 2.5 m³ (0.89 m by 4.0 m), 79 kN with
+    // reheat for 1036 kg. At 55 kN for 700 kg this part gave 45 kN per m² of face, under even the dry
+    // thrust of real turbojets of its diameter (J79: 53 kN dry, 80 wet on 0.79 m²; F100: 106-129 kN wet on 1.1 m²).
+    mass: 1000,
     size: [1.25, 2.4, 1.25],
-    desc: '再燃焼器付き。55 kN。大気中専用で燃費は悪い。',
-    thrust: 55000,
+    desc: '再燃焼器付き。79 kN。大気中専用で燃費は悪い。',
+    thrust: 79000,
     thrustMedium: 'air',
     oxidizerSource: 'atmosphere',
-    isp: 1200
+    isp: 1200,
+    // Ram rise of an afterburning turbojet at a fixed air density (J79/F404 class): about flat through
+    // the subsonic range, 1.3 by Mach 1.2 and 1.45 by Mach 1.5, levelling off near Mach 2 and falling
+    // past it as the intake and the turbine temperature limit the engine.
+    thrustMachCurve: [
+      [0, 1],
+      [0.6, 1.02],
+      [0.9, 1.12],
+      [1.2, 1.3],
+      [1.5, 1.45],
+      [2, 1.5],
+      [2.5, 1.3],
+      [3, 0.9]
+    ]
   },
   airscrewSmall: {
     stackDiameters: [null, 1.25],
@@ -897,8 +938,21 @@ const BASE_PARTS = {
   },
   lightTail: {
     // PROPOSAL: light-aircraft family, real areal masses.
+    // The six face nodes, then the tailplane roots and the fin root near the tail end.
+    attachmentNodes: [
+      [0, 2, 0, 0, 1, 0],
+      [0, -2, 0, 0, -1, 0],
+      [0.625, 0, 0, 1, 0, 0],
+      [-0.625, 0, 0, -1, 0, 0],
+      [0, 0, 0.625, 0, 0, 1],
+      [0, 0, -0.625, 0, 0, -1],
+      [-0.1, -1.4, 0.3, -1, 0, 0],
+      [0.1, -1.4, 0.3, 1, 0, 0],
+      [0, -1.3, 0.4, 0, 0, 1]
+    ],
     surfaceRound: true,
-    streamlinedNose: true,
+    // It tapers aft (-Y): faired there, so no base drag behind it; +Y meets the cabin.
+    axialDrag: [0.4, 0.15],
     name: '軽飛行機の後部胴体',
     code: 'LT-4',
     cat: '構造',
@@ -1132,7 +1186,9 @@ const BASE_PARTS = {
     surfaceLevel: 'horizontal',
     attachmentNodes: [
       [-2.75, 0, 0, -1, 0, 0],
-      [2.75, 0, 0, 1, 0, 0]
+      [2.75, 0, 0, 1, 0, 0],
+      // The aileron hinge on the outboard trailing edge.
+      [1.575, -0.75, 0, 0, -1, 0]
     ],
     surfaceEmbed: 0.012,
     surfaceMount: [-2.75, 0, 0, -1, 0, 0],
@@ -1237,8 +1293,36 @@ const BASE_PARTS = {
     ac: [0, 0.16, 0],
     desc: '固定安定板。回転させて垂直尾翼にも使えます。'
   },
+  stabilizerThin: {
+    // The stabilizer's planform with a 5 % section (0.0325 m on its 0.65 m chord), as fighters' tails are:
+    // the 12 % stabilizer's wave drag (16/3 (t/c)² / sqrt(M² - 1)) is about six times this one's.
+    surfaceLevel: 'horizontal',
+    surfaceMount: [-0.9, 0, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    surfaceEmbed: 0.01,
+    mirrorRotation: [0, Math.PI, 0],
+    name: '薄翼安定板',
+    code: 'TP-1.8',
+    cat: '空力',
+    mass: 25,
+    size: [1.8, 0.65, 0.0325],
+    wing: 1.05,
+    chord: 0.65,
+    ac: [0, 0.16, 0],
+    desc: '翼厚5 %の薄い固定安定板。音速付近と超音速で抵抗が小さい。回転させて垂直尾翼にも使えます。'
+  },
   lightTailplane: {
     // PROPOSAL: light-aircraft family, real areal masses.
+    // The six face nodes, declared so the root (node 3) places it as surface mounting does.
+    attachmentNodes: [
+      [0, 0.35, 0, 0, 1, 0],
+      [0, -0.35, 0, 0, -1, 0],
+      [0.8, 0, 0, 1, 0, 0],
+      [-0.8, 0, 0, -1, 0, 0],
+      [0, 0, 0.045, 0, 0, 1],
+      [0, 0, -0.045, 0, 0, -1]
+    ],
+    placementNode: 3,
     surfaceLevel: 'horizontal',
     surfaceMount: [-0.8, 0, 0, -1, 0, 0],
     surfaceUp: [0, 1, 0],
@@ -1257,6 +1341,17 @@ const BASE_PARTS = {
   },
   lightFin: {
     // PROPOSAL: light-aircraft family, real areal masses.
+    // The six face nodes, then the rudder hinge on the trailing edge.
+    attachmentNodes: [
+      [0, 0.45, 0, 0, 1, 0],
+      [0, -0.45, 0, 0, -1, 0],
+      [0.75, 0, 0, 1, 0, 0],
+      [-0.75, 0, 0, -1, 0, 0],
+      [0, 0, 0.045, 0, 0, 1],
+      [0, 0, -0.045, 0, 0, -1],
+      [0.05, -0.45, 0, 0, -1, 0]
+    ],
+    placementNode: 3,
     surfaceLevel: 'horizontal',
     surfaceMount: [-0.75, 0, 0, -1, 0, 0],
     surfaceUp: [0, 1, 0],
@@ -1401,6 +1496,16 @@ const BASE_PARTS = {
   },
   lightNosegear: {
     // PROPOSAL: light-aircraft family, real areal masses.
+    // The six face nodes, declared so the strut top (node 0) stands the wheel upright on any parent.
+    attachmentNodes: [
+      [0, 0.225, 0, 0, 1, 0],
+      [0, -0.225, 0, 0, -1, 0],
+      [0.1093, 0, 0, 1, 0, 0],
+      [-0.1093, 0, 0, -1, 0, 0],
+      [0, 0, 0.225, 0, 0, 1],
+      [0, 0, -0.225, 0, 0, -1]
+    ],
+    placementNode: 0,
     surfaceUpright: true,
     surfaceMount: [0, 0.225, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
@@ -1412,6 +1517,7 @@ const BASE_PARTS = {
     wheel: true,
     suspensionTravel: 0.12,
     steer: 0.4,
+    unbraked: true,
     model: 'lightWheel',
     desc: '直径45 cmの固定式操向前脚。'
   },
@@ -1432,6 +1538,16 @@ const BASE_PARTS = {
   },
   lightMaingear: {
     // PROPOSAL: light-aircraft family, real areal masses.
+    // The six face nodes, declared so the strut top (node 0) stands the wheel upright on any parent.
+    attachmentNodes: [
+      [0, 0.225, 0, 0, 1, 0],
+      [0, -0.225, 0, 0, -1, 0],
+      [0.1093, 0, 0, 1, 0, 0],
+      [-0.1093, 0, 0, -1, 0, 0],
+      [0, 0, 0.225, 0, 0, 1],
+      [0, 0, -0.225, 0, 0, -1]
+    ],
+    placementNode: 0,
     surfaceUpright: true,
     surfaceMount: [0, 0.225, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
@@ -2220,10 +2336,14 @@ export function preset(kind: string): Part[] {
     add('cockpit', [0, 1.3, 2.2], r);
     add('tank', [0, 1.3, 0.2], r);
     add('jet', [0, 1.3, -1.4], r, 1);
-    // Wing roots on the tank's skin with 0.045 rad of incidence, ailerons on their trailing edges.
+    // Wing roots on the cockpit's skin 0.55 m behind its middle, with 0.045 rad of incidence, ailerons on
+    // their trailing edges. On the tank, 1.2 m further aft, the neutral point lay 0.73 chords behind the
+    // centre of mass: the craft was so stable in pitch that it took the elevators a long run to lift the nose.
+    // Here the static margin is about 13 % of the chord (and about 15 % for the Albatross scaled from it);
+    // with SAS on, the angle-of-attack protection (aoa-protection.ts) keeps full stick short of the stall.
     for (const side of [1, -1]) {
       // The aileron is hung on the level wing, which is then pitched: the aileron itself stays level.
-      const wing = mount('wing', 1, [side, 0.25, 0], [side, 0, 0]);
+      const wing = mount('wing', 0, [(side * PARTS.cockpit.size[0]) / 2, -0.55, 0], [side, 0, 0]);
       mount('aileron', wing, [0.115, -0.8, 0], [0, -1, 0]);
       incidence(wing, 0.045);
     }
@@ -2237,9 +2357,17 @@ export function preset(kind: string): Part[] {
     const fin = mount('stabilizer', 2, [0, -0.2, -TAIL_ROOT], [0, 0, -1], 0, 2, {shoulder: true});
     mount('rudder', fin, [0.35, -0.325, 0], [0, -1, 0]);
     add('nosegear', [0, 0.4, 2.0], [0, 0, 0], 0);
+    // The mains stand 0.66 m behind the centre of mass, 26° back from it at its 1.3 m height (29° for the
+    // Albatross): past the 15° that keeps a tail-down touchdown from tipping the craft onto its tail. Closer in
+    // they bought no shorter run and left the parked nose gear too lightly loaded to hold the brakes.
     add('maingear', [1.05, 0.4, -0.25], [0, 0, 0], 1);
     add('maingear', [-1.05, 0.4, -0.25], [0, 0, 0], 1);
   }
+  // Colossus main gear rows (m along the craft). The rearmost stands 3.5 m behind the centre of mass (35°
+  // tip-back at its 5 m height): with seven rows reaching 7 m behind it the elevators could not lift the nose
+  // about them until 125 m/s and the run took 2.4 km of the 1.6 km runway. Every row has the same springs, so
+  // the rows stay about the centre of mass, where the parked nose gear still carries its share.
+  const MAIN_ROWS = [-2.5, -0.5, 1.5, 3.5];
   if (kind === 'transport') {
     const r: PartVector = [Math.PI / 2, 0, 0],
       left: PartVector = [Math.PI / 2, Math.PI, 0],
@@ -2272,7 +2400,7 @@ export function preset(kind: string): Part[] {
       add('transportElevator', [sign * 4.5, 6, -15.125], sr, tail);
       const fin = add('transportStabilizer', [sign * 8, 10, -12.5], vertical, tail);
       add('rudderLarge', [sign * 8, 10, -14.7], vertical, fin);
-      for (const z of [-6, -4, -2, 0, 2, 4, 6])
+      for (const z of MAIN_ROWS)
         for (const x of [3.2, 4.25]) add('maingearLarge', [sign * x, 1.05, z], [0, 0, 0], mid);
       for (const z of [15, 17]) add('nosegearLarge', [sign * 0.65, 1.05, z], [0, 0, 0], front);
     }
@@ -2353,7 +2481,11 @@ export function preset(kind: string): Part[] {
     const bridge = add('deckhouse', [0, 4.7, 1], afloat),
       hulls = [1, -1].map(side => mount('hullLarge', bridge, [side * 2, 0, -1.5], [0, 0, -1]));
     for (const hull of hulls) mount('keel', hull, [0, 0, -1.6], [0, 0, -1]);
-    mount('propellerLarge', hulls[0], [-2, -6, -0.6], [0, -1, 0]);
+    // The screw hangs from the lower edge of the transom, deep enough to stay in the water: 1 m higher,
+    // it straddled the waterline, drove only when the stern dipped and kept the hull pitching 2 degrees
+    // either way at rest and under way. Its 384 kN pushed under would pitch the 26 t hull over; a fifth
+    // of it gives about 13 m/s, a fast ferry's speed.
+    a[mount('propellerLarge', hulls[0], [-2, -6, -1.6], [0, -1, 0])].thrustLimit = 0.2;
   }
   if (kind === 'sub-large') {
     // Pressure hulls in a row behind a crewed bow, a sail amidships, planes fore and aft and a steerable
@@ -2364,7 +2496,10 @@ export function preset(kind: string): Part[] {
       neck = stack('adapterLarge', fore, 1);
     stack('cockpit', neck, 1);
     const stern = stack('adapterLarge', aft, -1, 0, true);
-    mount('propellerLarge', stern, [0, 0.5, 0], [0, 1, 0]);
+    // The screw's 384 kN is a harbour tug's bollard pull and drove this 49 t hull at 53 m/s. Limited to a
+    // quarter (96 kN) it gives about 14 m/s surfaced and 10 m/s submerged, a real submarine's speeds. Set
+    // 0.4 m above the axis, its thrust line cancels the hull's bow-up moment under power.
+    a[mount('propellerLarge', stern, [0, 0.5, 0.4], [0, 1, 0])].thrustLimit = 0.25;
     mount('sail', mid, [0, 0, 1], [0, 0, 1]);
     for (const hull of [fore, aft])
       for (const side of [1, -1]) mount('elevator', hull, [side, 0, 0], [side, 0, 0]);
@@ -2391,23 +2526,24 @@ export function preset(kind: string): Part[] {
     }
     {
       const engine = presetPart(a, p => p.type === 'jetLarge');
-      engine.p = [3, 2.7, -1.2];
-      a.push(part('jetLarge', [-3, 2.7, -1.2], [...engine.r], engine.parent, engine.stage));
-      // With the engines beside the fuselage its end is closed by an adapter and a cone, and the tail
-      // stands on the cone (turned about: the reversed cone's own nose end points aft).
+      // The engines stand against the fuselage on its axis, the thrust line through the centre of mass: 1.2 m
+      // lower, their thrust pitched the nose up harder than the elevators can push it down near the stall
+      // (a deflected elevator stalls first), and the craft pitched up past the stall on lifting off.
+      const side = PARTS.fuselageLarge.size[0] / 2 + PARTS.jetLarge.size[0] / 2;
+      engine.p = [side, 3.9, -1.2];
+      a.push(part('jetLarge', [-side, 3.9, -1.2], [...engine.r], engine.parent, engine.stage));
+      // With the engines beside the fuselage its end is closed by a tail cone of the fuselage's own diameter,
+      // and the tail stands on it (turned about: the cone's narrow end points aft). An adapter to a 2.5 m cone
+      // closed it before; the body drag sampled the adapter's narrow end over its whole 3.75 m face and charged
+      // the uncovered corners base drag (0.44 m² of the craft's 3.8 m² at full thrust).
       a = a.filter(p => !['stabilizerLarge', 'elevatorLarge', 'rudderLarge'].includes(p.type));
       const body = a.findIndex(p => p.type === 'fuselageLarge'),
         aft: PartVector = [-Math.PI / 2, 0, 0],
         end = a[body].p[2] - PARTS.fuselageLarge.size[1] / 2,
-        neck = add('adapterXL', [0, a[body].p[1], end - PARTS.adapterXL.size[1] / 2], aft, body),
-        cone = add(
-          'noseLarge',
-          [0, a[body].p[1], end - PARTS.adapterXL.size[1] - PARTS.noseLarge.size[1] / 2],
-          aft,
-          neck
-        );
-      // Level and unswept like the small craft's, its roots let into the cone at this radius.
-      const root = 0.7,
+        cone = add('tailConeLarge', [0, a[body].p[1], end - PARTS.tailConeLarge.size[1] / 2], aft, body);
+      // Level and unswept like the small craft's, its roots let into the cone at this radius (its skin
+      // stands 1.06 m out there).
+      const root = 0.9,
         level = {turn: Math.PI, shoulder: true};
       for (const side of [1, -1]) {
         const tail = mount('stabilizerLarge', cone, [side * root, 0, 0], [side, 0, 0], 0, cone, level);

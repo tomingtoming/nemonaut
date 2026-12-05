@@ -158,11 +158,13 @@ export function symmetryCopies(
   const count = mode === 'mirror' ? 2 : Number(mode),
     parent = axis === 'parent' && count > 1 ? parts.find(p => p.id === source.parent) : undefined;
   if (!parent)
-    return symmetryPlacementPoses(source.pos, source.q, mode, bay, type).map((pose, i, all) => ({
-      ...pose,
-      parent: source.parent,
-      frame: placementSymmetryFrame(mode, bay, i, all.length)
-    }));
+    return distinctCopies(
+      symmetryPlacementPoses(source.pos, source.q, mode, bay, type).map((pose, i, all) => ({
+        ...pose,
+        parent: source.parent,
+        frame: placementSymmetryFrame(mode, bay, i, all.length)
+      }))
+    );
   const frames = parentSymmetryFrames(parent, mode, bay),
     first = {pos: source.pos, q: source.q},
     copies: SymmetryCopy[] = [];
@@ -173,7 +175,20 @@ export function symmetryCopies(
         parent: target.id,
         frame: target.mapping.clone().multiply(frame).toArray()
       });
-  return copies;
+  return distinctCopies(copies);
+}
+/** Copies closer than this (m) to an earlier one stand on the same spot. */
+const SAME_SPOT = 1e-3;
+/**
+ * The copies without those landing where an earlier one already stands: a part picked on the mirror plane
+ * or on the axis of turn (a nose gear, a tail cone, an engine on the centreline in mirror mode) is one
+ * part. Placed twice it would overlap itself, and on a node the second copy found the node taken, so
+ * the click placed nothing.
+ */
+function distinctCopies(copies: SymmetryCopy[]): SymmetryCopy[] {
+  return copies.filter((copy, i) =>
+    copies.slice(0, i).every(other => other.pos.distanceTo(copy.pos) >= SAME_SPOT)
+  );
 }
 /**
  * The parts one symmetric placement adds (not yet in `parts`). Node-mounted copies each need a free,

@@ -181,6 +181,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
   );
   const cruisePanel = mountCruisePanel(document, () => ({flight: state.flight, atCenter: state.atCenter}), {
     sync: () => hooks.syncFlightControls(),
+    notice: text => notify(text),
     claim: () => {
       maneuverPanel.stop();
       orbitalPanel.stop();

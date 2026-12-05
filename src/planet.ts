@@ -64,11 +64,30 @@ function curve(points: readonly (readonly number[])[], h: number): number {
   }
   return points[points.length - 1][1];
 }
+/** Molar mass of air (kg/mol), the molar gas constant (J/(mol·K)) and air's ratio of specific heats. */
+const MOLAR_MASS = 0.0289644,
+  GAS_CONSTANT = 8.314462618,
+  HEAT_RATIO = 1.4;
+/** Speed of sound (m/s) in air at `temperature` (K): sqrt(gamma R T / M), 340.3 m/s at 288.15 K. */
+export const soundSpeed = (temperature: number): number =>
+  Math.sqrt((HEAT_RATIO * GAS_CONSTANT * temperature) / MOLAR_MASS);
 export function atmosphere(h: number) {
   const temp = curve(temperature, h),
     p = h >= PLANET.atmosphereTop ? 0 : Math.max(0, curve(pressure, h)) * 1000;
-  return {pressure: p, temperature: temp, density: (p * 0.0289644) / (8.314462618 * temp)};
+  return {
+    pressure: p,
+    temperature: temp,
+    density: (p * MOLAR_MASS) / (GAS_CONSTANT * temp),
+    soundSpeed: soundSpeed(temp)
+  };
 }
+/** Conditions where there is no air (the Moon, space): the 3 K of empty space and no density. */
+export const VACUUM: Readonly<ReturnType<typeof atmosphere>> = Object.freeze({
+  pressure: 0,
+  temperature: 3,
+  density: 0,
+  soundSpeed: soundSpeed(3)
+});
 export function orbitState(pos: T.Vector3, vel: T.Vector3) {
   const r = radial(pos),
     radius = r.length(),

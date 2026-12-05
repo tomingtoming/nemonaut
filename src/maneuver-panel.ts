@@ -9,6 +9,7 @@ import {element, missing} from './dom.js';
 import type {Flight} from './core.js';
 import {metrics} from './metrics.js';
 import type {ManeuverNodeRecord} from './maneuver-node.js';
+import type {PilotRelease} from './pilot-release.js';
 
 export type ManeuverPanelFlight = Flight;
 interface ManeuverWindow {
@@ -34,6 +35,8 @@ export interface ManeuverPanel {
   close(): void;
   readonly active: boolean;
   warpBudget(f: ManeuverPanelFlight): number;
+  /** While burning: the settings its stop restores, for a flight record that does not resume it. */
+  release(): PilotRelease | null;
 }
 export function mountManeuverPanel(
   root: Document,
@@ -223,6 +226,10 @@ export function mountManeuverPanel(
     get active() {
       return !!session.owner;
     },
-    warpBudget: f => maneuverWarpBudget(session, f)
+    warpBudget: f => maneuverWarpBudget(session, f),
+    release: () =>
+      session.owner && session.previous
+        ? {name: '自動噴射', owner: session.owner, settings: {...session.previous, throttle: 0}}
+        : null
   };
 }

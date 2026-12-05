@@ -224,7 +224,8 @@ const OPEN = {
   docking: {},
   // Aircraft are being re-tuned for the new drag model: ailerons hang level behind pitched wings, tail
   // roots are let level into the nacelle or cone, gear hangs from drawn struts, the large jet's engines
-  // have no pylons, the transport's shoulder roots, pylons and tailplane are let in.
+  // have no pylons (they stand against the fuselage on its axis, their nozzles 0.6 m past its end), the
+  // transport's shoulder roots, pylons and tailplane are let in.
   plane: {
     'aileron on wing': 2,
     'stabilizer on jet': 3,
@@ -232,11 +233,11 @@ const OPEN = {
     'maingear on tank': 2
   },
   'plane-large': {
-    'jetLarge on fuselageLarge': 2,
+    'jetLarge on fuselageLarge overhangs 0.60 m': 2,
     'aileronLarge on wingLarge': 2,
     'nosegearLarge on cockpitLarge': 1,
     'maingearLarge on fuselageLarge': 2,
-    'stabilizerLarge on noseLarge': 3
+    'stabilizerLarge on tailConeLarge': 3
   },
   transport: {
     'transportWingRoot on transportFuselage': 2,
@@ -248,7 +249,7 @@ const OPEN = {
     'transportStabilizer on transportFuselage': 2,
     'transportStabilizer on transportStabilizer': 2,
     'rudderLarge on transportStabilizer': 2,
-    'maingearLarge on transportFuselage': 28,
+    'maingearLarge on transportFuselage': 16,
     'nosegearLarge on transportFuselage': 4
   },
   'transport-cargo': {
@@ -261,7 +262,7 @@ const OPEN = {
     'transportStabilizer on transportFuselage': 2,
     'transportStabilizer on transportStabilizer': 2,
     'rudderLarge on transportStabilizer': 2,
-    'maingearLarge on cargoBay': 28,
+    'maingearLarge on cargoBay': 16,
     'nosegearLarge on transportFuselage': 4,
     'solar on probe': 2
   },

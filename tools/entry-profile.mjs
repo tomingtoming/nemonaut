@@ -44,7 +44,8 @@ for (const dt of [1 / 120, 1 / 240])
         const gate = gates.shift(),
           axis = new T.Vector3(0, 1, 0).applyQuaternion(f.q),
           error = (axis.angleTo(v.clone().negate()) * 180) / Math.PI,
-          density = atmosphere(h).density;
+          air = atmosphere(h),
+          density = air.density;
         rows.push({
           time: +t.toFixed(2),
           gate,
@@ -52,8 +53,8 @@ for (const dt of [1 / 120, 1 / 240])
           speed: Math.round(speed),
           attitudeErrorDeg: +error.toFixed(2),
           density: +density.toFixed(4),
-          cdArea: +bodyDrag(f.bodyAerodynamics, f.q, v, density).cdArea.toFixed(3),
-          dragN: Math.round(bodyDrag(f.bodyAerodynamics, f.q, v, density).force.length()),
+          cdArea: +bodyDrag(f.bodyAerodynamics, f.q, v, density, air.soundSpeed).cdArea.toFixed(3),
+          dragN: Math.round(bodyDrag(f.bodyAerodynamics, f.q, v, density, air.soundSpeed).force.length()),
           mass: Math.round(f.stats.mass),
           chute: [...f.chutes.values()][0].status
         });

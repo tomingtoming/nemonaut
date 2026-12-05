@@ -45,6 +45,18 @@ for (const kind of ['plane', 'plane-large'])
     assert.equal(baseline.touch, null);
     assert.equal(baseline.crashed, false);
     const candidate = runLandingProfile({...options, lateralMode: 'acceleration', rollGain: 4});
+    // The lateral capture is what this pair isolates: the candidate meets the runway on its centreline and
+    // heading. Without the trim plan the full-fuel Albatross comes in at 96 m/s; since its faired tail cone
+    // cut its drag by a tenth it floats about 25 m further and meets the runway 717 m along it, 10 m past
+    // the line from which the go-around rule no longer counts on stopping (it stopped from 696 m). That
+    // longitudinal abort is the pilot's rule working, not a lateral failure.
+    assert.ok(Math.abs(candidate.touch.cross) < 2 && Math.abs(candidate.touch.heading - 90) < 2);
+    if (kind === 'plane-large') {
+      assert.equal(candidate.result, 'go-around');
+      assert.deepEqual(candidate.abort.reasons, ['stopping-distance']);
+      assert.equal(candidate.crashed, false);
+      return;
+    }
     assert.equal(candidate.result, 'stopped');
     assert.equal(candidate.landed, true);
     assert.equal(candidate.crashed, false);
@@ -52,6 +64,17 @@ for (const kind of ['plane', 'plane-large'])
     assert.ok(candidate.track.maxCross < RUNWAY.width / 2);
     assert.ok(candidate.touch.impact > -3);
     assert.ok(Math.abs(candidate.final.heading - 90) < 5);
+  });
+// The game flies the pilot through assemblyAttitude, which the angle-of-attack protection limits. An
+// approach planned at the lowest trimmed speed flew the main wing past the protection's limit, and the
+// protection then left too little elevator to stop the sink: both craft struck short of the runway.
+for (const kind of ['plane', 'plane-large'])
+  test(`${kind} lands through the angle-of-attack protection as the game flies it`, () => {
+    const r = runLandingProfile({kind, offset: 0, guided: true});
+    assert.equal(r.result, 'stopped');
+    assert.equal(r.crashed, false);
+    assert.ok(r.touch.impact > -3);
+    assert.ok(r.track.minAlong >= 0 && r.track.maxAlong < RUNWAY.length);
   });
 // This profile aborted for wheel clearance while the wing roots stood 1.4 m further out; with the roots on
 // the fuselage the transport rolls quickly enough for acceleration guidance at this gain.

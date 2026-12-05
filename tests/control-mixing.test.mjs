@@ -4,6 +4,9 @@ import * as T from 'three';
 import {preset, PARTS} from '../dist/catalog.js';
 import {Flight, statistics, validateCraft} from '../dist/core.js';
 import {controlAxes, controlDeflection, surfaceForce, partRotation, aeroPoint} from '../dist/aero.js';
+import {atmosphere} from '../dist/planet.js';
+// Flight below Mach 0.6, where the surfaces' drag does not depend on the Mach number.
+const SOUND = atmosphere(0).soundSpeed;
 import {setPartAction, setPartControlLimit, partActions} from '../dist/part-actions.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 const run = (f, input) => {
@@ -21,8 +24,14 @@ test('Aileron pair can mix pitch and roll with physical moments and bounded trav
   const verticalForces = command =>
     ailerons.map(
       p =>
-        surfaceForce(p, partRotation(p), new T.Vector3(0, 0, 80), 1.225, controlDeflection(p, com, command))
-          .force.y
+        surfaceForce(
+          p,
+          partRotation(p),
+          new T.Vector3(0, 0, 80),
+          1.225,
+          SOUND,
+          controlDeflection(p, com, command)
+        ).force.y
     );
   const pitch = verticalForces({pitch: 1}),
     roll = verticalForces({roll: 1});
@@ -35,7 +44,7 @@ test('Aileron pair can mix pitch and roll with physical moments and bounded trav
     let moment = 0;
     for (const p of ailerons) {
       const angle = controlDeflection(p, com, command),
-        force = surfaceForce(p, partRotation(p), new T.Vector3(0, 0, 80), 1.225, angle).force;
+        force = surfaceForce(p, partRotation(p), new T.Vector3(0, 0, 80), 1.225, SOUND, angle).force;
       moment += aeroPoint(p).sub(com).cross(force)[axis];
     }
     assert.ok(moment > 1);

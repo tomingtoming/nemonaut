@@ -9,7 +9,9 @@ import {departurePitch} from './fixtures/departure.mjs';
 // elevator/throttle/brakes only; it does not assert a return to the runway.
 test('Swift can flare without losing airspeed and brake after a normal departure', () => {
   for (const epoch of [0, 159542])
-    for (const descentThrottle of [0.1, 0.15, 0.2]) {
+    // Part throttle for the descent: with skin friction and base drag, below 0.2 the descent at 4°
+    // nose down comes in faster than 4 m/s.
+    for (const descentThrottle of [0.2, 0.25, 0.3]) {
       const f = new Flight(preset('plane'), 'runway', epoch);
       f.stageNext();
       f.throttle = 1;

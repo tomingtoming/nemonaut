@@ -35,6 +35,13 @@ test('runway reserve permits bounded delay; pause does not consume it', () => {
   assert.equal(c.step(state, 0.01).brake, true);
   assert.equal(c.step(state, 0).pitch, -0.5);
 });
+test('the brakes wait for the nose wheel after the delay, but not when the runway runs short', () => {
+  const c = new RolloutControl(),
+    up = {speed: 70, pitchRate: -2, remaining: 1400, allWheels: false};
+  for (let i = 0; i < 30; i++) assert.equal(c.step(up, 0.1).brake, false);
+  assert.equal(c.step({...up, allWheels: true}, 0.01).brake, true);
+  assert.equal(new RolloutControl().step({...up, remaining: 500}, 0.01).brake, true);
+});
 test('non-finite observations fail to braking instead of producing NaN commands', () => {
   for (const key of ['speed', 'pitchRate', 'remaining']) {
     const state = {speed: 70, pitchRate: 0, remaining: 1400, [key]: NaN};

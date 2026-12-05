@@ -10,6 +10,7 @@ mod fuel;
 mod kepler;
 #[cfg(feature = "diagnostics")]
 mod kernel;
+mod mach;
 mod pair;
 mod thermal;
 mod vessel_heat;

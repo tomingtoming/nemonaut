@@ -47,6 +47,8 @@ export function runLandingProfile({
   approachAlpha = 8,
   useTrimPlan = true,
   fuelLoad = 0.5,
+  // Fly the pilot's commands as the game does (assemblyAttitude), through the angle-of-attack protection.
+  guided = false,
   log = () => {}
 } = {}) {
   const f = landingFixture({kind, offset, headingOffset, fuelLoad});
@@ -64,7 +66,13 @@ export function runLandingProfile({
   try {
     for (let i = 0; i < seconds * 120 && !f.crashed && !['stopped', 'failed'].includes(pilot.phase); i++) {
       const before = {...pilot.telemetry};
-      f.step(1 / 120, pilot.update(f, 1 / 120));
+      const commands = pilot.update(f, 1 / 120);
+      f.step(
+        1 / 120,
+        guided
+          ? {assemblyAttitude: {pitch: commands.pitch ?? 0, yaw: commands.yaw ?? 0, roll: commands.roll ?? 0}}
+          : commands
+      );
       if (f.telemetry.contacts) {
         touch ??= {...before, time: f.time, impact: f.telemetry.wheelImpactSpeed};
         track = extendWheelTrack(track, f.telemetry.wheelContacts);

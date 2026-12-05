@@ -1,9 +1,11 @@
 //! Batched wing loads for a single physics step. The caller supplies the deflected surface basis in world coordinates.
+use crate::mach;
 use std::cell::RefCell;
 use std::f64::consts::{FRAC_PI_2, PI};
 
-/// Velocity, span, normal and forward axes, fluid density, area, aspect ratio.
-const STRIDE: usize = 15;
+/// Velocity, span, normal and forward axes, fluid density, area, aspect ratio, the inverse of the
+/// speed of sound (0 in water: no compressibility), and the section's thickness-to-chord ratio.
+const STRIDE: usize = 17;
 /// Section profile drag of an aerofoil with its gaps and roughness.
 const PROFILE_DRAG: f64 = 0.01;
 /// Span efficiency of the induced drag, CL²/(π·e·AR).
@@ -36,6 +38,8 @@ fn calculate(input: [f64; STRIDE]) -> [f64; 6] {
         density,
         area,
         aspect,
+        slowness,
+        thickness,
     ] = input;
     let velocity = [vx, vy, vz];
     let span = [sx, sy, sz];
@@ -43,6 +47,10 @@ fn calculate(input: [f64; STRIDE]) -> [f64; 6] {
     let across = dot(velocity, span);
     let flow = std::array::from_fn(|i| velocity[i] - across * span[i]);
     let speed = dot(flow, flow).sqrt();
+    // A missing speed of sound is a caller error: make it visible rather than subsonic.
+    if slowness.is_nan() {
+        return [f64::NAN; 6];
+    }
     let mut result = [0.0; 6];
     if speed >= 0.05 {
         let alpha = (-dot(flow, normal)).atan2(dot(flow, [fx, fy, fz]));
@@ -62,7 +70,17 @@ fn calculate(input: [f64; STRIDE]) -> [f64; 6] {
         } else {
             0.0
         };
-        let cd = PROFILE_DRAG + cl * cl / (PI * OSWALD * aspect) + separated;
+        // The Mach number of the flow across the span (mach.rs): wave drag and, above Mach 1, the
+        // supersonic drag due to lift. Lift itself does not change with Mach.
+        // Above Mach 1 the lift costs at least the supersonic drag due to lift.
+        let m = speed * slowness;
+        let induced = cl * cl / (PI * OSWALD * aspect);
+        let lift_drag = if m > 1.0 {
+            induced.max(cl * cl * mach::supersonic_lift_drag(m))
+        } else {
+            induced
+        };
+        let cd = PROFILE_DRAG + mach::wing_wave(m, thickness) + lift_drag + separated;
         let direction = flow.map(|v| v * speed.recip());
         let along = dot(normal, direction);
         let lift = std::array::from_fn(|i| normal[i] - along * direction[i]);

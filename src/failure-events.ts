@@ -1,7 +1,8 @@
 import {randomId} from './random-id.js';
 import {PARTS, type PartType} from './catalog.js';
 type Vector3 = import('three').Vector3;
-export type FailureCause = 'impact' | 'thermal' | 'structural';
+export type FailureCause = 'impact' | 'thermal' | 'structural' | 'scrape';
+const CAUSES: readonly string[] = ['impact', 'thermal', 'structural', 'scrape'];
 export type FailureEffect = 'fuel-burst' | 'fragments';
 export interface FailureEvent {
   id: string;
@@ -30,7 +31,8 @@ export function failureCaption(e: Pick<FailureEvent, 'type' | 'cause' | 'effect'
   return (
     (PARTS[e.type]?.code ?? e.type) +
     ' · ' +
-    ({impact: '衝突で破損', thermal: '熱損傷', structural: '荷重で破断'}[e.cause] ?? '破損') +
+    ({impact: '衝突で破損', thermal: '熱損傷', structural: '荷重で破断', scrape: '地面で擦り切れ'}[e.cause] ??
+      '破損') +
     (e.effect === 'fuel-burst' ? ' · 推進剤破裂' : '')
   );
 }
@@ -41,7 +43,7 @@ export function recordFailure(
   cause: FailureCause,
   {speed = 0, position}: {speed?: number; position?: Vector3 | null} = {}
 ): FailureEvent | null {
-  if (!part || !['impact', 'thermal', 'structural'].includes(cause)) throw Error('Invalid failure cause');
+  if (!part || !CAUSES.includes(cause)) throw Error('Invalid failure cause');
   f.failureEvents ??= [];
   if (f.failureEvents.some(e => e.partId === part.id)) return null;
   const d = PARTS[part.type],
@@ -84,7 +86,7 @@ function isFailureEventList(value: unknown): value is FailureEvent[] {
       !e.partId.length ||
       e.partId.length > 200 ||
       !Object.hasOwn(PARTS, e.type) ||
-      !['impact', 'thermal', 'structural'].includes(e.cause)
+      !CAUSES.includes(e.cause)
     )
       return false;
     ids.add(e.id);

@@ -142,6 +142,52 @@ test('a completed automatic docking leaves RCS as it was before the autopilot sw
     }
   }
 });
+test('started with the ports already within the docking condition, the autopilot waits for the coupling', () => {
+  // Found by the round-3 monkey: right after an undock the ports still meet the docking condition. The
+  // first step saw the condition and returned before switching to the docking settings; the next step,
+  // before the docking wait coupled the vessels, read the untouched settings as a manual change and
+  // cancelled with "操縦設定の変更" although the vessels then docked.
+  const f = fixture(0.05, 0);
+  let docked = null;
+  try {
+    f.sas = true;
+    f.sasMode = 'hold';
+    f.rcsEnabled = false;
+    const ports = {...f.dockingPorts},
+      target = f.navigationTarget;
+    assert.ok(dockingStatus(f, ports.own, target, ports.target).ready, 'fixture starts within the condition');
+    const pilot = new DockingAutopilot();
+    pilot.start(f);
+    for (let i = 0; i < 3; i++) pilot.step(f, 1 / 120);
+    assert.equal(pilot.state, 'docking', pilot.message);
+    assert.equal(pilot.active, true);
+    docked = dockVessels(f, target, ports.own, ports.target);
+    pilot.step(docked, 1 / 120);
+    assert.equal(pilot.state, 'complete');
+    assert.equal(docked.rcsEnabled, false, 'RCS stays as the player left it');
+    assert.equal(docked.sasMode, 'hold');
+  } finally {
+    (docked ?? f).dispose();
+  }
+});
+test('clearing the autopilot when the flight ends restores the settings and leaves it idle', () => {
+  const f = fixture(30, 0);
+  try {
+    f.sas = false;
+    f.rcsEnabled = false;
+    const pilot = new DockingAutopilot();
+    pilot.start(f);
+    for (let i = 0; i < 30; i++) pilot.step(f, 1 / 30);
+    assert.equal(f.rcsEnabled, true, 'the pilot switched RCS on');
+    pilot.clear();
+    assert.equal(pilot.active, false);
+    assert.equal(pilot.state, 'idle', 'no cancellation message carries over to the next flight');
+    assert.equal(f.sas, false);
+    assert.equal(f.rcsEnabled, false);
+  } finally {
+    f.dispose();
+  }
+});
 test('start refuses unsafe conditions', () => {
   const f = fixture(30, 0);
   try {

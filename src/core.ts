@@ -9,7 +9,7 @@ import {cargoReleaseAllowed, cargoReleaseDirection} from './cargo-access.js';
 import {createPartColliders, type PartCollider} from './part-colliders.js';
 import {attitudeCommands} from './flight-input.js';
 import {updateNavigationFrame, type NavigationFrame} from './navigation-frame.js';
-import {sasTrim, type SasTrimAxes} from './sas-trim.js';
+import {sasTrim, handOverSasTrim, type SasTrimAxes} from './sas-trim.js';
 import {followBankHeading, manualAttitudeTarget} from './sas-attitude.js';
 import {
   createObservations,
@@ -59,7 +59,8 @@ import {PARTS, type Part} from './catalog.js';
 import {shroudedEngines} from './engine-shrouds.js';
 import RAPIER from './physics.js';
 import {wingLoads} from './wing-loads.js';
-import {wingAspects, panelAspect} from './wing-aspect.js';
+import {mainWings, protectPitch, wingAngleOfAttack} from './aoa-protection.js';
+import {wingAspects, panelAspect, wingThickness} from './wing-aspect.js';
 import {
   partRotation,
   partMass,
@@ -73,7 +74,7 @@ import {
   type MassPart,
   type AeroAnalysis
 } from './aero.js';
-import {PLANET, atmosphere} from './planet.js';
+import {PLANET, VACUUM, atmosphere} from './planet.js';
 import {
   MOON,
   referenceBody,
@@ -99,6 +100,7 @@ import {
   type ResourcePart
 } from './resources.js';
 import {centerOfMass} from './center-of-mass.js';
+import {scrapes, scrapeStep, type ScrapeContact} from './belly-scrape.js';
 import {validateActionGroups} from './action-groups.js';
 import {isPaintId} from './paint.js';
 await RAPIER.init();
@@ -200,6 +202,10 @@ export type FlightTarget = PortVessel;
 /** Throws for state the flight must hold (a lookup that cannot miss for a valid craft). */
 function missing(what: string, id: string): never {
   throw Error(what + 'が見つかりません: ' + id);
+}
+/** A mode that points along the velocity: bobbing at the surface flips it end over end, so it holds there. */
+function velocityMode(mode: string): boolean {
+  return mode === 'prograde' || mode === 'retrograde' || mode === 'normal' || mode === 'antinormal';
 }
 /** The NavDirections entry an SAS mode names, or undefined for the other modes. */
 function navDirection(d: NavDirections, mode: string): T.Vector3 | null | undefined {
@@ -392,7 +398,7 @@ export function statistics(
         9.81 *
         Math.log(mass / (dry + ballast * parts.reduce((s, p) => s + (PARTS[p.type].ballast || 0), 0)))
       : 0,
-    aero: aeroAnalysis(parts, com)
+    aero: aeroAnalysis(parts)
   };
 }
 const up = new T.Vector3(0, 1, 0);
@@ -410,6 +416,8 @@ export class Flight {
   declare ballast: number;
   declare body: import('./physics.js').RigidBody;
   private waterGeometry?: WaterGeometry;
+  /** Whether any water sample was wet on the last step: SAS velocity modes read it before this step's loads. */
+  private afloat = false;
   /** The pose a held (parked and quiet) step left the vessel in, once a solve has run from that rest. */
   private solvedRest?: {pos: T.Vector3; q: T.Quaternion};
   /** Whether solves have been skipped since the solver last ran. */
@@ -429,6 +437,8 @@ export class Flight {
   declare engineThrust: Map<string, number>;
   declare environment: string;
   declare failureDynamics: boolean;
+  /** Abrasion of each part's hull by ground sliding (J/kg); see belly-scrape.ts. */
+  declare scrapeWear: Map<string, number>;
   declare failureEvents: FailureEvent[];
   declare floor: number;
   declare fuel: FuelMap;
@@ -507,6 +517,7 @@ export class Flight {
     this.separationCount = 0;
     this.failureEvents = [];
     this.failureDynamics = false;
+    this.scrapeWear = new Map();
     this.environment = environment;
     this.physicsOrigin = null;
     this.q = new T.Quaternion();
@@ -712,8 +723,12 @@ export class Flight {
     forgetThermalShape(this.world);
     this.world.free();
   }
-  stageNext() {
-    if (!this.started) this.brake = false;
+  /**
+   * Starts the flight or fires the next stage. The first press releases the wheel brake unless keepBrake is
+   * set: the player's Space and stage button keep it (B toggles it), while scripted starts roll at once.
+   */
+  stageNext({keepBrake = false}: {keepBrake?: boolean} = {}) {
+    if (!this.started && !keepBrake) this.brake = false;
     this.started = true;
     // The first press starts the flight at stage 0 even with nothing staged. After that the number stops
     // at the last staged part: it is saved, and a save rejects a runaway value.
@@ -967,7 +982,7 @@ export class Flight {
     this.stats = st;
     const mass = st.mass,
       com = st.com.clone().applyQuaternion(this.q).add(this.pos),
-      air = reference.id === 'planet' ? atmosphere(height) : {density: 0, pressure: 0, temperature: 3},
+      air = reference.id === 'planet' ? atmosphere(height) : VACUUM,
       density = air.density;
     this.body.resetForces(true);
     this.body.resetTorques(true);
@@ -1023,7 +1038,15 @@ export class Flight {
                 ? relativeState(this, navigationTarget)?.braking
                 : this.sasMode === 'maneuver'
                   ? maneuverDirection(this.maneuver)
-                  : navDirection(navDirections(com, this.vel, startTime, this.navigationFrame), this.sasMode),
+                  : this.afloat &&
+                      this.navigationFrame === 'surface' &&
+                      velocityMode(this.sasMode) &&
+                      relativeVelocity.length() < 2
+                    ? null
+                    : navDirection(
+                        navDirections(com, this.vel, startTime, this.navigationFrame),
+                        this.sasMode
+                      ),
         forward =
           this.sasMode === 'dock' && guide
             ? new T.Vector3(0, 1, 0).applyQuaternion(partRotation(guide.own.part))
@@ -1078,8 +1101,25 @@ export class Flight {
         ['roll', 'z']
       ] as const)
         commands[name] = T.MathUtils.clamp(commands[name] + correction[axis], -1, 1);
-    } else sasTrim(this, null, null, null, dt, false);
+    } else this.trim = handOverSasTrim(this, this.trim);
     commands.pitch = T.MathUtils.clamp(commands.pitch + this.trim, -1, 1);
+    // Angle-of-attack protection while SAS or an autopilot flies a winged craft through the air: the pitch
+    // command eases off before the main wing stalls (aoa-protection.ts). With SAS off the stick is raw.
+    if (
+      (this.sas || guided) &&
+      !this.rocketAxes &&
+      st.aero.weight > 0 &&
+      (density * relativeVelocity.lengthSq()) / 2 > 50
+    ) {
+      const inverse = this.q.clone().invert(),
+        wings = mainWings(this.parts);
+      if (wings.length)
+        commands.pitch = protectPitch(
+          commands.pitch,
+          wingAngleOfAttack(wings, relativeVelocity.clone().applyQuaternion(inverse)),
+          -relativeOmega.clone().applyQuaternion(inverse).x
+        );
+    }
     this.engineThrust = engineBurn(
       this.networks,
       this.fuel,
@@ -1089,7 +1129,8 @@ export class Flight {
       dt,
       air.pressure,
       p => 1 - engineSubmersion(this, p, startTime),
-      relativeVelocity.length()
+      relativeVelocity.length(),
+      air.soundSpeed
     );
     const wheelContacts: WheelContact[] = [],
       anchor = new T.Vector3();
@@ -1097,7 +1138,11 @@ export class Flight {
 
     let stallCount = 0,
       contacts = 0,
-      wheelImpactSpeed = 0;
+      wheelImpactSpeed = 0,
+      // A steered, driven wheel on the ground: the craft is a ground vehicle steering with its wheels.
+      groundSteering = false;
+    // Steering input eases off with speed, as a driver steers: full lock when slow, a few degrees fast.
+    const steerScale = 1 / (1 + relativeVelocity.lengthSq() / 9);
     this.lastThrust = 0;
     // Every surface feels water for the part of it that is submerged: fins, rudders and wings
     // alike, with the flow relative to the water at rest on the surface.
@@ -1129,9 +1174,12 @@ export class Flight {
             velocity,
             sub,
             medium: mediumDensity(density, sub),
+            // A surface in water feels no compressibility.
+            soundSpeed: sub > 0 ? Infinity : air.soundSpeed,
             angle,
             area: d.wing ?? 0,
-            aspect: this.wingAspect.get(p.id) ?? panelAspect(p.type)
+            aspect: this.wingAspect.get(p.id) ?? panelAspect(p.type),
+            thickness: wingThickness(p.type)
           };
         }),
       loads = wingLoads(surfaces),
@@ -1176,6 +1224,7 @@ export class Flight {
             dt
           )
         : null;
+    this.afloat = !!water?.some(part => part.samples.some(sample => sample.wet));
     let waterIndex = 0;
     const shrouded = shroudedEngines(this.parts);
     for (const p of this.parts) {
@@ -1290,9 +1339,10 @@ export class Flight {
       if (onWheels(p) && (!waterAt(wp) || rimOnLand)) {
         const travel = suspensionTravel(p.type),
           radius = d.size[1] / 2,
+          braked = this.brake && !d.unbraked,
           steer =
             d.steer && this.steeringEnabled && p.steeringEnabled !== false
-              ? (T.MathUtils.clamp(input.yaw || 0, -1, 1) * d.steer) / (1 + relativeVelocity.lengthSq() / 9)
+              ? T.MathUtils.clamp(input.yaw || 0, -1, 1) * d.steer * steerScale
               : 0;
         // The visual steers about part-local Y and rolls about the steered local X axle.
         const axle = new T.Vector3(Math.cos(steer), 0, -Math.sin(steer)).applyQuaternion(orientation);
@@ -1304,12 +1354,13 @@ export class Flight {
         motion.speed =
           bottom < travel
             ? pv.dot(rollingDirection) / radius
-            : motion.speed * Math.exp(-dt * (this.brake ? 12 : 0.3));
+            : motion.speed * Math.exp(-dt * (braked ? 12 : 0.3));
         motion.angle = (motion.angle + motion.speed * dt) % (2 * Math.PI);
         this.wheelMotion.set(p.id, motion);
         if (bottom >= travel) delete motion.anchor;
         else {
           contacts++;
+          if (steer !== 0 && d.poweredWheel === true) groundSteering = true;
           wheelImpactSpeed = Math.min(wheelImpactSpeed, pv.dot(normal));
           const share = mass / Math.max(1, wheelCount),
             spring = Math.max(0, (travel - bottom) * share * 150 - pv.dot(normal) * share * 12);
@@ -1321,7 +1372,7 @@ export class Flight {
             point = wp.clone().addScaledVector(normal, -radius),
             sideSpeed = pv.dot(side),
             forwardSpeed = pv.dot(forward),
-            rolling = this.brake ? 8 : 0.012;
+            rolling = braked ? 8 : 0.012;
           wheelContacts.push({
             id: p.id,
             point: point.toArray(),
@@ -1332,7 +1383,7 @@ export class Flight {
             forwardStretch = 0;
           // The hold ends with the brake, and where the sliding tyre's own resistance reaches the grip limit.
           if (
-            !this.brake ||
+            !braked ||
             Math.abs(sideSpeed) * share * 6 >= limit ||
             Math.abs(forwardSpeed) * share * rolling >= limit
           )
@@ -1424,7 +1475,8 @@ export class Flight {
       );
     }
     // Body drag at COM; wing drag and lift above act at individual aerodynamic centers.
-    const bodyAero = bodyDrag(this.bodyAerodynamics, this.q, relativeVelocity, density);
+    this.bodyAerodynamics.burning(this.engineThrust);
+    const bodyAero = bodyDrag(this.bodyAerodynamics, this.q, relativeVelocity, density, air.soundSpeed);
     apply(bodyAero.force, com);
     const reaction = this.parts.reduce(
       (s, p) => s + (p.reactionEnabled === false ? 0 : PARTS[p.type].reactionTorque || 0),
@@ -1443,7 +1495,13 @@ export class Flight {
     );
     advanceObservations(this, this.observations, power, dt, startTime);
     if (this.reactionEnabled && reaction) {
-      const wheels = new T.Vector3(commands.pitch, commands.yaw, commands.roll)
+      // A ground vehicle's yaw follows its steering: at speed a full reaction-wheel yaw slews the body
+      // past what the tyres hold, and a rover at full lock tipped over at 15 m/s.
+      const wheels = new T.Vector3(
+        commands.pitch,
+        commands.yaw * (groundSteering ? steerScale : 1),
+        commands.roll
+      )
         .multiplyScalar(reaction * power.ratio)
         .applyQuaternion(this.q);
       // A zero torque leaves the solver's accumulator as it is.
@@ -1593,6 +1651,37 @@ export class Flight {
         speed: Math.max(-wheelImpactSpeed, -impactSpeed, 0),
         position: hit.point
       });
+    }
+    // A hull sliding on the ground wears through (belly-scrape.ts); wheels and legs are not worn.
+    if (supported && !skip && !freeFlight && this.ground && !this.failureDynamics) {
+      const endCOM = this.pos.clone().add(st.com.clone().applyQuaternion(this.q)),
+        endOmega = this.omega.clone().sub(spin),
+        scraping: ScrapeContact[] = [];
+      for (const p of this.parts) {
+        if (!scrapes(p.type) || failedParts.has(p.id)) continue;
+        let impulse = 0;
+        for (const {collider} of this.colliderGroups.get(p.id) ?? missing('部品のコライダー', p.id))
+          this.world.contactPair(collider, this.ground, m => {
+            for (let i = 0; i < m.numContacts(); i++) impulse += m.contactImpulse(i);
+          });
+        if (!(impulse > 0)) continue;
+        const arm = partCenter(p).applyQuaternion(this.q).add(this.pos).sub(endCOM),
+          velocity = endRelativeVelocity.clone().add(endOmega.clone().cross(arm));
+        scraping.push({
+          id: p.id,
+          load: impulse / dt,
+          slide: velocity.addScaledVector(normal, -velocity.dot(normal)).length(),
+          mass: partMass(p, this.fuel, this.ballast, this.thermal)
+        });
+      }
+      for (const id of scrapeStep(this.scrapeWear, scraping, dt)) {
+        const p = this.parts.find(p => p.id === id) ?? missing('擦り切れた部品', id);
+        failedParts.add(id);
+        recordFailure(this, p, 'scrape', {
+          speed: scraping.find(c => c.id === id)?.slide ?? 0,
+          position: partCenter(p).applyQuaternion(this.q).add(this.pos)
+        });
+      }
     }
     // Only read where support is not already established.
     const touching =

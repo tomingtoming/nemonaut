@@ -81,6 +81,8 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
   /** Throttle the climb last commanded; the capture starts from it when it exceeds half. */
   declare climbThrottle: number;
   declare abort: TakeoffAbort | undefined;
+  /** Why the take-off stopped by itself, shown with 離陸中止. */
+  declare reason: string | undefined;
   declare telemetry: TakeoffTelemetry | undefined;
   declare guidanceSample: PitchGuidance['telemetry'] | null;
   declare attitudeTarget: T.Quaternion | undefined;
@@ -163,6 +165,12 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
         return {};
       }
       return this.pitchServo(f, 0, dt);
+    }
+    // Back on the ground after the rotation (sinking after an engine failure): abandon the take-off.
+    if (['climb', 'capture'].includes(this.phase) && f.telemetry.contacts) {
+      this.phase = 'stopped';
+      this.reason = '上昇中に接地';
+      return {};
     }
     if (this.phase === 'roll' && speed > minimum * 0.95) this.phase = 'rotate';
     if (this.phase === 'rotate' && height > 30 && !f.telemetry.contacts) this.phase = 'climb';

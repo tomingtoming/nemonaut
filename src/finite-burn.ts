@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {atmosphere} from './planet.js';
+import {VACUUM, atmosphere} from './planet.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import {createBodyAerodynamics, bodyDrag} from './body-drag.js';
 import {PARTS, type Part} from './catalog.js';
@@ -108,13 +108,14 @@ export function finiteBurnPreview(
       if ((orbit.altitude < 50000 && orbit.bodyId === 'planet') || orbit.altitude < 1000)
         throw Error('噴射中に低高度へ入るため熱・接地を含む予測が必要です');
       atmospheric ||= orbit.altitude < orbit.body.atmosphereTop;
-      const air = orbit.bodyId === 'planet' ? atmosphere(orbit.altitude) : {density: 0, pressure: 0},
+      const air = orbit.bodyId === 'planet' ? atmosphere(orbit.altitude) : VACUUM,
         relative = surfaceRelativeVelocity(pos, vel, time, orbit.body);
       const before = new Map<string, number>(fuel),
         beforeMass = sum(fuel),
         forces = engineBurn(networks, fuel, active, throttle, air.density, step, air.pressure),
         force = [...forces.values()].reduce((a, b) => a + b, 0);
       if (!(force > 0)) throw Error('噴射途中で燃料が不足しました');
+      aerodynamics.burning(forces);
       const fraction = Math.min(1, (deltaV - tolerance - delivered) / ((force / mass) * step)),
         dt = step * fraction;
       if (fraction < 1)
@@ -129,7 +130,7 @@ export function finiteBurnPreview(
         direction
           .clone()
           .multiplyScalar(force)
-          .add(bodyDrag(aerodynamics, orientation, relative, air.density).force)
+          .add(bodyDrag(aerodynamics, orientation, relative, air.density, air.soundSpeed).force)
           .divideScalar(mass),
         dt,
         time

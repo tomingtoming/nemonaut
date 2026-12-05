@@ -10,7 +10,9 @@ const design = fuelLoad => {
   const parts = preset('plane').filter(p => !['nosegear', 'maingear'].includes(p.type));
   parts.find(p => p.type === 'jet').p[1] = 0.8;
   parts.find(p => p.type === 'tank').fuelLoad = fuelLoad;
-  for (const p of parts) if (p.type === 'wing') p.r[0] = Math.PI / 2 - Math.PI / 18;
+  // 6° of wing incidence for the water run. The Swift's wing now stands ahead of the centre of mass at
+  // a real static margin: the 10° this craft had with the old aft wing pitched it up past the stall.
+  for (const p of parts) if (p.type === 'wing') p.r[0] = Math.PI / 2 - Math.PI / 30;
   for (const x of [-1.4, 1.4])
     for (const z of [-1.2, 2]) {
       const float = part('pontoon', [x, -0.3, z], [Math.PI / 2, 0, 0]);

@@ -23,8 +23,8 @@ export function lightAircraft() {
   add('lightElevator', [-0.9, 1.6, -5.15], left, tailLeft);
   const fin = add('lightFin', [0, 2.45, -4.5], vertical, tail);
   add('lightRudder', [0, 2.5, -5.175], vertical, fin);
-  add('lightNosegear', [0, 0.225, 1.0], [0, 0, 0], 0);
-  add('lightMaingear', [0.9, 0.225, -0.4], [0, 0, 0], 0);
-  add('lightMaingear', [-0.9, 0.225, -0.4], [0, 0, 0], 0);
+  add('lightNosegear', [0, 0.225, 1.15], [0, 0, 0], 0);
+  add('lightMaingear', [0.9, 0.225, -0.55], [0, 0, 0], 0);
+  add('lightMaingear', [-0.9, 0.225, -0.55], [0, 0, 0], 0);
   return a;
 }

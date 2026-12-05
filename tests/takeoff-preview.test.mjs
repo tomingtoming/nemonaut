@@ -8,13 +8,14 @@ import {previewTakeoff} from '../dist/takeoff-preview.js';
 import {runwayApproach, RUNWAY} from '../dist/runway-navigation.js';
 import {extendWheelTrack} from '../dist/runway-wheel-track.js';
 
-// The full transport needs more runway than there is; the half-fuelled cargo version lifts off within it.
-for (const [kind, fraction, fits] of [
-  ['transport', 1, false],
-  ['transport-cargo', 0.5, true]
+// The full transport lifts off within the runway; with its two outer engines gone it needs more than there is.
+const outerEnginesOff = parts => parts.filter(p => !(p.type === 'transportJet' && Math.abs(p.p[0]) > 20));
+for (const [kind, fraction, fits, edit] of [
+  ['transport', 1, true, parts => parts],
+  ['transport', 1, false, outerEnginesOff]
 ])
-  test(`${kind} forecast preserves live state and distinguishes runway capacity (${fraction} fuel)`, () => {
-    const f = new Flight(preset(kind), 'runway', 161700);
+  test(`${kind} forecast preserves live state and distinguishes runway capacity (${fits ? 'six' : 'four'} engines)`, () => {
+    const f = new Flight(edit(preset(kind)), 'runway', 161700);
     f.stageNext();
     for (const [id, v] of f.fuel) f.fuel.set(id, v * fraction);
     f.stats = statistics(f.parts, f.fuel, f.ballast, f.thermal);

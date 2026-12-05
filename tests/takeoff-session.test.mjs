@@ -18,7 +18,7 @@ const good = {
   wheelTrack: {minAlong: 100, maxAlong: 1250, maxCross: 5, samples: 100}
 };
 
-test('full-fuel transport can lift off yet lacks the required runway reserve', async () => {
+test('the full-fuel transport is cleared for take-off with the runway reserve to spare', async () => {
   const f = new Flight(preset('transport'), 'runway', 674.2);
   f.stageNext();
   f.brake = true;
@@ -32,9 +32,9 @@ test('full-fuel transport can lift off yet lacks the required runway reserve', a
   try {
     const result = await s.prepare(f, {...target, heading: 90});
     assert.equal(result.status, 'airborne');
-    assert.equal(result.accepted, false);
-    assert.ok(result.wheelTrack.maxAlong > 2250 && result.wheelTrack.maxAlong < 2450);
-    assert.throws(() => s.start(f, {...target, heading: 90}), /再予測/);
+    // Before its main gear moved forward the run reached 2350 m and the forecast refused it.
+    assert.equal(result.accepted, true, JSON.stringify(result.wheelTrack));
+    assert.ok(result.wheelTrack.maxAlong < 1600 - 75 - 150, `maxAlong ${result.wheelTrack.maxAlong}`);
   } finally {
     s.cancel();
     f.dispose();
