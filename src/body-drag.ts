@@ -9,14 +9,23 @@ await physics.init();
 // projected area; this is a game model, not measured Cd or CFD. Compressibility
 // (engine/src/mach.rs) scales each face's coefficient with the Mach number along
 // its normal: bluff faces with the stagnation pressure, faired ends with a
-// transonic wave-drag hump, discs on their forebody share. Below Mach 0.6 the
-// coefficients are those at rest. Wings have their own lift/drag and are excluded.
+// transonic wave-drag hump on their wave drag basis (axialWaveDrag), discs on their
+// forebody share. Below Mach 0.6 the coefficients are those at rest. Wings have
+// their own lift/drag and are excluded.
+//
+// - Ends of a part's axis: its axial drag coefficients on the end's true
+//   cross-section (π/4 of the box face on a round part).
+// - Sides: a round part's sides take crossflow drag (CROSSFLOW_DRAG on the planform,
+//   sin³α along the wind: Allen and Perkins); a box's sides take BLUFF_FACE_DRAG on each
+//   face the same way. The crossflow's normal force also gives a body lift, which
+//   is not modelled.
 //
 // Two terms carry what the faces facing the wind miss on a streamlined body:
 // - Base drag: a blunt end of a part's axis facing aft into open air (rays downstream
-//   leave the craft) pays BASE_DRAG on its box face, with its own Mach curve
-//   (mach.rs base), except the exhaust end of an engine that is firing, whose plume
-//   fills the dead air behind it. Faired and disc ends have none (a disc's 1.1
+//   from the end's own diameter leave the craft) pays BASE_DRAG on its area, with its
+//   own Mach curve (mach.rs base), except the exhaust end of an engine that is firing,
+//   whose plume fills the dead air behind it, and an air-breathing jet's exhaust,
+//   which passes air even at idle. Faired and disc ends have none (a disc's 1.1
 //   already holds its base suction).
 // - Skin friction: SKIN_FRICTION on the wetted area, the box faces not inside another
 //   box, times π/4 on round parts (a circle's perimeter and area against its box's).
@@ -52,6 +61,12 @@ export interface BodyDragResult {
 /** Drag coefficient of a bluff box face, on the face area. */
 export const BLUFF_FACE_DRAG = 0.4;
 /**
+ * Crossflow drag coefficient of a body of revolution, on its planform (diameter times length):
+ * Allen and Perkins' viscous crossflow, a circular cylinder's drag across its axis. The sides of a
+ * body at angle of attack α feel the crossflow's dynamic pressure, sin²α of the free stream's.
+ */
+export const CROSSFLOW_DRAG = 0.7;
+/**
  * Base drag coefficient of a blunt aft end, on its area, at low speed: Hoerner (Fluid-Dynamic Drag,
  * ch. 3) gives 0.029 / sqrt(C_Df) on the base area for a cylinder with a flat base, C_Df the forebody's
  * friction drag on that area, about 0.1–0.2 for rocket and fuselage proportions.
@@ -78,18 +93,26 @@ export function faceKind(coefficient: number, disc: boolean): number {
   return disc ? 2 : coefficient < BLUFF_FACE_DRAG ? 1 : 0;
 }
 /**
- * Drag coefficients of a part's +Y and -Y faces, on the area of the box face. A disc is a round plate
- * (Cd 1.1 on its circle) either way; a streamlined nose is faired on +Y only; a part may declare both.
+ * Subsonic drag coefficients of a part's +Y and -Y faces, on the end's true cross-section (the circle
+ * of a round part). A disc is a round plate (Cd 1.1 on its circle) either way; a streamlined nose is
+ * faired on +Y only; a part may declare both.
  */
 export function axialDragCoefficients(
   d: Pick<PartDefinition, 'bodyDragShape' | 'streamlinedNose' | 'axialDrag'>
 ): [number, number] {
-  if (d.bodyDragShape === 'disc-y') return [(Math.PI / 4) * 1.1, (Math.PI / 4) * 1.1];
+  if (d.bodyDragShape === 'disc-y') return [1.1, 1.1];
   if (d.axialDrag) return [d.axialDrag[0], d.axialDrag[1]];
   return [d.streamlinedNose ? 0.15 : BLUFF_FACE_DRAG, BLUFF_FACE_DRAG];
 }
+/** Wave drag bases of a part's +Y and -Y faces (mach.rs face): axialWaveDrag, else axialDragCoefficients. */
+export function waveDragBases(
+  d: Pick<PartDefinition, 'bodyDragShape' | 'streamlinedNose' | 'axialDrag' | 'axialWaveDrag'>
+): [number, number] {
+  if (d.bodyDragShape !== 'disc-y' && d.axialWaveDrag) return [d.axialWaveDrag[0], d.axialWaveDrag[1]];
+  return axialDragCoefficients(d);
+}
 /** Whether a part is a body of revolution about its axis (its box overstates its surface by 4/π). */
-function round(d: PartDefinition): boolean {
+export function round(d: PartDefinition): boolean {
   return !!(d.stackDiameters || d.surfaceRound || d.skinProfile || d.bodyDragShape === 'disc-y');
 }
 /**
@@ -99,6 +122,9 @@ function round(d: PartDefinition): boolean {
  */
 export function baseDragCoefficients(d: PartDefinition): [number, number] {
   if (d.bodyDragShape === 'disc-y') return [0, 0];
+  // An air-breathing jet passes air through its exhaust end even when it gives no thrust (idle or
+  // windmilling): there is no dead air behind it.
+  const flowThrough = flowThroughExhaust(d);
   const [front, rear] = axialDragCoefficients(d),
     face = d.size[0] * d.size[2],
     end = (coefficient: number, diameter: number | null | undefined): number => {
@@ -106,7 +132,26 @@ export function baseDragCoefficients(d: PartDefinition): [number, number] {
       if (diameter) return (BASE_DRAG * (Math.PI / 4) * diameter * diameter) / face;
       return round(d) ? (Math.PI / 4) * BASE_DRAG : BASE_DRAG;
     };
-  return [end(front, d.stackDiameters?.[0]), end(rear, d.stackDiameters?.[1])];
+  return [end(front, d.stackDiameters?.[0]), flowThrough ? 0 : end(rear, d.stackDiameters?.[1])];
+}
+/** Whether a part's -Y end is the exhaust of an air-breathing jet (not a propeller's nacelle). */
+export function flowThroughExhaust(d: PartDefinition): boolean {
+  return (
+    !!d.thrust &&
+    d.oxidizerSource === 'atmosphere' &&
+    d.thrustMedium === 'air' &&
+    !d.dragBox &&
+    d.stackDiameters?.[1] === null
+  );
+}
+/**
+ * Share of the box face's side spanned by each end's own diameter, where its base is sampled: a
+ * narrow end (an adapter's) has its base only behind its own disc.
+ */
+export function baseSpans(d: PartDefinition): [number, number] {
+  const side = Math.min(d.size[0], d.size[2]),
+    span = (diameter: number | null | undefined) => (diameter ? Math.min(1, diameter / side) : 1);
+  return [span(d.stackDiameters?.[0]), span(d.stackDiameters?.[1])];
 }
 /**
  * Wetted area of the boxes: each face's share (of 4×4 points just outside it) not inside another box,
@@ -192,7 +237,7 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
         sum +
         4 *
           (b.half.x * b.half.y + b.half.y * b.half.z + b.half.z * b.half.x) *
-          (PARTS[b.type].bodyDragShape === 'disc-y' ? 1.1 : BLUFF_FACE_DRAG) +
+          (PARTS[b.type].bodyDragShape === 'disc-y' ? 1.1 : Math.max(BLUFF_FACE_DRAG, CROSSFLOW_DRAG)) +
         8 * b.half.x * b.half.z * BASE_DRAG * BASE_DRAG_MAX,
       0
     ) + friction;
@@ -200,7 +245,7 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
   if (!wasm) throw Error('胴体抵抗の物理エンジンが未初期化です');
   const id = wasm.drag_create(boxes.length);
   try {
-    const stride = 22;
+    const stride = 28;
     const rows = new Float64Array(wasm.memory.buffer, wasm.drag_rows(id), boxes.length * stride);
     boxes.forEach((box, i) => {
       const j = i * stride,
@@ -214,6 +259,10 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
       [rows[j + 17], rows[j + 18]] = [faceKind(front, disc), faceKind(rear, disc)];
       [rows[j + 19], rows[j + 20]] = baseDragCoefficients(d);
       rows[j + 21] = 0;
+      rows[j + 22] = round(d) ? CROSSFLOW_DRAG : 0;
+      [rows[j + 23], rows[j + 24]] = baseSpans(d);
+      rows[j + 25] = round(d) ? Math.PI / 4 : 1;
+      [rows[j + 26], rows[j + 27]] = waveDragBases(d);
     });
     // Rows of the parts that can fire out of their -Y end.
     const engines = boxes.flatMap((box, i) =>

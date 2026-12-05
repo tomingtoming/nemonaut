@@ -98,7 +98,12 @@ test('a retired golden field is the only value not compared, and must still be a
       [1, 'rover-drive-turn-brake-save', 'result.samples[3].vessels[0].quaternion'],
       [1, 'fuel-tank-impact', 'result.samples[2].vessels[0].resources[0].charge'],
       [1, 'fuel-tank-impact', 'result.samples[3].vessels[0].resources[0].charge'],
-      [1, 'fuel-tank-impact', 'result.samples[2].vessels[1].state.landed']
+      [1, 'fuel-tank-impact', 'result.samples[2].vessels[1].state.landed'],
+      [1, 'rover-drive-turn-brake-save', 'result.samples[2].vessels[0].velocity[0]'],
+      [1, 'rover-drive-turn-brake-save', 'result.samples[2].vessels[0].quaternion'],
+      [1, 'rover-drive-turn-brake-save', 'result.samples[3].vessels[0].position[0]'],
+      [2, 'capsule-tank-impulse-ranking', 'result.samples[1].vessels[0].resources[0].charge'],
+      [2, 'capsule-tank-impulse-ranking', 'result.samples[2].vessels[0].resources[0].charge']
     ]
   );
   for (const entry of retired) assert.ok(entry.reason.length > 20, 'a retired field states its reason');
@@ -111,14 +116,16 @@ test('a retired golden field is the only value not compared, and must still be a
       mutate(copy);
       return compareGolden(expected, copy, opts);
     };
-  assert.equal(opts.retired.length, 1);
+  assert.equal(opts.retired.length, 3);
   assert.equal(compareGolden(expected, actual, opts).pass, true);
-  // Without the entry the recorded value is compared and differs by more than the tolerance.
+  // Without the entries the recorded values are compared, and only retired ones differ by more than
+  // the tolerance. (samples[3] now falls back within it under the corrected body drag: its SAS power
+  // stops differing by chance, 2026-12-05; it stays retired because its recorded value is not trusted.)
   const strict = compareGolden(expected, actual, {...opts, retired: []});
-  assert.deepEqual(
-    strict.failures.map(f => f.path),
-    opts.retired
-  );
+  assert.deepEqual(strict.failures.map(f => f.path).sort(), [
+    'result.samples[1].vessels[0].resources[0].charge',
+    'result.samples[2].vessels[0].resources[0].charge'
+  ]);
   // Any value passes there, but it has to be a finite number.
   assert.equal(changed(r => (field(r).charge += 5)).pass, true);
   assert.equal(changed(r => (field(r).charge = NaN)).pass, false);
@@ -128,7 +135,7 @@ test('a retired golden field is the only value not compared, and must still be a
   // Every other field of the case is still compared: the same vessel, the same sample, the same key.
   assert.equal(changed(r => (field(r).fuel += 1)).pass, false);
   assert.equal(changed(r => (field(r).temperature += 1)).pass, false);
-  assert.equal(changed(r => (r.samples[2].vessels[0].resources[0].charge += 0.01)).pass, false);
+  assert.equal(changed(r => (r.samples[0].vessels[0].resources[0].charge += 0.01)).pass, false);
   assert.equal(changed(r => (r.samples[3].vessels[1].resources[0].charge += 0.01)).pass, false);
   assert.equal(
     changed(r => (r.samples[3].vessels[0].state.crashed = !r.samples[3].vessels[0].state.crashed)).pass,

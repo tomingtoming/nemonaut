@@ -32,7 +32,19 @@ export const retired=[
  ...[2,3].map(sample=>({version:1,case:'fuel-tank-impact',path:`result.samples[${sample}].vessels[0].resources[0].charge`,
   reason:'body skin friction and base drag, owner ruling 2026-12-05'})),
  {version:1,case:'fuel-tank-impact',path:'result.samples[2].vessels[1].state.landed',
-  reason:'body skin friction and base drag: the landed flag clears one tick later, owner ruling 2026-12-05'}
+  reason:'body skin friction and base drag: the landed flag clears one tick later, owner ruling 2026-12-05'},
+ // The body crossflow law (Allen and Perkins, Cdc 0.7 on a round part's planform) adds sideways drag
+ // on the rover's round parts while it turns: at the third checkpoint its x velocity differs by 0.023
+ // m/s (tolerance 0.02) and its attitude by 0.0027 rad (tolerance 0.002), at the last its x position
+ // by 0.108 m (tolerance 0.05). The rover still passes at Cdc 0.4 and fails from about 0.55; the
+ // owner ruled on 2026-12-05 to keep 0.7 and retire these.
+ ...['result.samples[2].vessels[0].velocity[0]','result.samples[2].vessels[0].quaternion','result.samples[3].vessels[0].position[0]']
+  .map(path=>({version:1,case:'rover-drive-turn-brake-save',path,reason:'body crossflow drag on round parts (Cdc 0.7), owner ruling 2026-12-05'})),
+ // The body drag correction (crossflow, round ends on their circle) moves the capsule slightly
+ // differently, so SAS draws other power: the charge differs by 0.0015 and 0.0030 at the second and
+ // third checkpoints (tolerance 0.001). tests/golden/js-v3.json pins the corrected run.
+ ...[1,2].map(sample=>({version:2,case:'capsule-tank-impulse-ranking',path:`result.samples[${sample}].vessels[0].resources[0].charge`,
+  reason:'SAS power under the corrected body drag (crossflow, round ends on their circle), owner ruling 2026-12-05'}))
 ];
 /**
  * The retired paths of each case of one baseline, as a Map from case name to paths. Throws when an

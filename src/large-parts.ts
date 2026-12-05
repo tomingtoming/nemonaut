@@ -2,14 +2,34 @@
 interface LargeVariant {
   base: string;
   scale: number;
+  /** Scale along the part's Y axis (its length), when it differs from `scale` (across it). */
+  axialScale?: number;
   /** Gameplay dry mass follows the area ratio, volume ratio, or an individually tuned multiplier. */
   massScale: 'area' | 'volume' | number;
   fuel?: number;
   thrust?: number;
   battery?: number;
+  /** Thrust against Mach at a fixed air density (catalog.ts thrustMachCurve), when it differs from the base's. */
+  thrustMachCurve?: readonly (readonly [number, number])[];
   name: string;
   code: string;
 }
+/**
+ * Thrust lapse of a high-bypass turbofan at a fixed air density (CFM56, GE90 class): the ram drag of the
+ * large air flow grows with the flight speed faster than the gross thrust, so thrust falls steeply
+ * through take-off speeds (about 0.86 at Mach 0.25, near published take-off lapse) and flattens as ram
+ * compression helps, about 0.72 by Mach 0.8: the 20-30 % fall such engines show at cruise Mach before
+ * the density lapse.
+ */
+const HIGH_BYPASS_LAPSE = [
+  [0, 1],
+  [0.1, 0.93],
+  [0.25, 0.86],
+  [0.4, 0.8],
+  [0.6, 0.75],
+  [0.8, 0.72],
+  [1, 0.7]
+] as const;
 export const LARGE_VARIANTS = {
   transportCockpit: {
     base: 'cockpit',
@@ -35,11 +55,16 @@ export const LARGE_VARIANTS = {
   transportWingRoot: {base: 'wing', scale: 7, massScale: 'area', name: '大型内翼区画', code: 'WI-14'},
   enginePylon: {base: 'truss', scale: 1.5, massScale: 4, name: 'エンジンパイロン', code: 'PY-15'},
   transportWing: {base: 'wing', scale: 7, massScale: 'area', name: '大型外翼区画', code: 'TW-14'},
+  // A 180 kN high-bypass nacelle, 2.5 m across and 4.8 m long, as the RB211-535 or PW2037 class (about
+  // 190 and 170 kN, fans 1.9-2.0 m, nacelles about 2.5 m across and 5 m long; from memory). Scaled 3 times
+  // all round it stood 3.75 m across, and its nacelle cost 6 kN of drag at cruise.
   transportJet: {
     base: 'jet',
-    scale: 3,
+    scale: 2,
+    axialScale: 4,
     massScale: 10,
     thrust: 180000,
+    thrustMachCurve: HIGH_BYPASS_LAPSE,
     name: '輸送機ターボファン',
     code: 'TF-180'
   },
@@ -73,7 +98,18 @@ export const LARGE_VARIANTS = {
     name: '大型航空燃料胴体',
     code: 'AF-16200'
   },
-  jetLarge: {base: 'jet', scale: 3, massScale: 5, thrust: 90000, name: '大型ターボファン', code: 'TF-90'},
+  // A 90 kN high-bypass nacelle, 1.875 m across and 3.6 m long, as the CFM56-3 class (89-104 kN, fan
+  // 1.52 m, nacelle about 1.9 m across and 3.5-4 m long; from memory).
+  jetLarge: {
+    base: 'jet',
+    scale: 1.5,
+    axialScale: 3,
+    massScale: 5,
+    thrust: 90000,
+    thrustMachCurve: HIGH_BYPASS_LAPSE,
+    name: '大型ターボファン',
+    code: 'TF-90'
+  },
   wingLarge: {base: 'wing', scale: 3, massScale: 'area', name: '大型主翼', code: 'SW-6'},
   stabilizerLarge: {base: 'stabilizer', scale: 3, massScale: 'area', name: '大型安定板', code: 'ST-5.4'},
   elevatorLarge: {base: 'elevator', scale: 3, massScale: 'area', name: '大型エレベーター', code: 'EL-5.4'},
@@ -103,6 +139,7 @@ export const LARGE_VARIANTS = {
 } satisfies Record<string, LargeVariant>;
 export interface ScalablePart {
   name: string;
+  thrustMachCurve?: readonly (readonly [number, number])[];
   code: string;
   size: number[];
   surfaceMount?: readonly [number, number, number, number, number, number];
@@ -140,13 +177,16 @@ function requiredVolume(volume: number | undefined): number {
 export function installLargeParts(parts: Record<string, ScalablePart>): void {
   for (const [id, spec] of Object.entries<LargeVariant>(LARGE_VARIANTS)) {
     const {base, scale: s, massScale, name, code} = spec,
-      d = structuredClone(parts[base]);
+      a = spec.axialScale ?? s,
+      d = structuredClone(parts[base]),
+      // A point or extent in the part's axes: X and Z across it, Y along it.
+      point = (v: readonly number[]): number[] => v.map((x, i) => x * (i === 1 ? a : s));
     delete d.model;
     d.name = name;
     d.code = code;
-    d.size = d.size.map(v => v * s);
+    d.size = point(d.size);
     if (d.attachmentNodes)
-      d.attachmentNodes = d.attachmentNodes.map(([x, y, z, nx, ny, nz]) => [x * s, y * s, z * s, nx, ny, nz]);
+      d.attachmentNodes = d.attachmentNodes.map(([x, y, z, nx, ny, nz]) => [x * s, y * a, z * s, nx, ny, nz]);
     if (d.stackRectangles) {
       const scaleEnd = (end: readonly [number, number] | null): readonly [number, number] | null =>
         end === null ? null : [end[0] * s, end[1] * s];
@@ -154,32 +194,33 @@ export function installLargeParts(parts: Record<string, ScalablePart>): void {
     }
     if (d.surfaceMount) {
       const [x, y, z, nx, ny, nz] = d.surfaceMount;
-      d.surfaceMount = [x * s, y * s, z * s, nx, ny, nz];
+      d.surfaceMount = [x * s, y * a, z * s, nx, ny, nz];
     }
     if (d.surfaceEmbed) d.surfaceEmbed *= s;
     if (d.bodyMount) {
       const [x, y, z, nx, ny, nz] = d.bodyMount;
-      d.bodyMount = [x * s, y * s, z * s, nx, ny, nz];
+      d.bodyMount = [x * s, y * a, z * s, nx, ny, nz];
     }
-    if (d.skinProfile) d.skinProfile = d.skinProfile.map(([y, r]) => [y * s, r * s]);
+    if (d.skinProfile) d.skinProfile = d.skinProfile.map(([y, r]) => [y * a, r * s]);
     if (d.stackDiameters) {
       const [top, bottom] = d.stackDiameters;
       d.stackDiameters = [top === null ? null : top * s, bottom === null ? null : bottom * s];
     }
     if (d.mass !== undefined)
-      d.mass *= massScale === 'area' ? s ** 2 : massScale === 'volume' ? s ** 3 : massScale;
+      d.mass *= massScale === 'area' ? s ** 2 : massScale === 'volume' ? s * s * a : massScale;
     for (const key of ['fuel', 'thrust', 'battery'] as const) {
       const rating = spec[key];
       if (rating !== undefined) d[key] = rating;
     }
-    for (const key of ['volume', 'ballast'] as const) if (d[key]) d[key] *= s ** 3;
+    if (spec.thrustMachCurve) d.thrustMachCurve = spec.thrustMachCurve;
+    for (const key of ['volume', 'ballast'] as const) if (d[key]) d[key] *= s * s * a;
     for (const key of ['ac', 'massCenter', 'hingePivot', 'screwPivot'] as const)
-      if (d[key]) d[key] = d[key].map(v => v * s);
+      if (d[key]) d[key] = point(d[key]);
     if (d.dragBox)
-      d.dragBox = {size: d.dragBox.size.map(v => v * s), center: d.dragBox.center?.map(v => v * s)};
-    if (d.chord) d.chord *= s;
-    if (d.wing) d.wing *= s * s;
-    if (d.planingArea) d.planingArea *= s * s;
+      d.dragBox = {size: point(d.dragBox.size), center: d.dragBox.center && point(d.dragBox.center)};
+    if (d.chord) d.chord *= a;
+    if (d.wing) d.wing *= s * a;
+    if (d.planingArea) d.planingArea *= s * a;
     if (id === 'transportWingRoot') {
       d.wing = 156.8;
       d.chord = 11.2;

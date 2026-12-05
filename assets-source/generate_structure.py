@@ -69,6 +69,7 @@ builders = {
     'tailCone': lambda: build_nose('tailCone', 1.25, 1.5, tail=True),
     'adapterXL': lambda: build_adapter('adapterXL', 2.5, 3.75, 1.25),
     'adapterXXL': lambda: build_adapter('adapterXXL', 3.75, 6, 2),
+    'adapterNacelle': lambda: build_adapter('adapterNacelle', 1.875, 3.75, 1.5),
     'decouplerXL': lambda: build_decoupler('decouplerXL', 3.75, .4),
     'decouplerXXL': lambda: build_decoupler('decouplerXXL', 6, .5),
     'boom1': lambda: boom('boom1', 1),

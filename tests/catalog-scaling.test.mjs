@@ -10,6 +10,7 @@ test('all installed large variants obey dimensional contracts with explicit rede
 });
 for (const [id, field] of [
   ['jetLarge', 'mass'],
+  ['jetLarge', 'size'],
   ['transportJet', 'thrust'],
   ['marineCabin', 'battery'],
   ['transportFuselage', 'fuel'],
@@ -32,8 +33,12 @@ for (const [id, field] of [
 test('redesigned inner wing cannot silently pass as a similar copy', () => {
   assert.ok(scalingErrors(PARTS, LARGE_VARIANTS).some(e => e.startsWith('transportWingRoot:')));
 });
-test('equal-size engines retain distinct dry masses and thrust ratings', () => {
-  assert.equal(LARGE_VARIANTS.jetLarge.scale, LARGE_VARIANTS.transportJet.scale);
+test('the turbofans keep their dry masses and thrust ratings apart from their nacelle sizes', () => {
+  assert.deepEqual(
+    PARTS.jetLarge.size,
+    [1.875, 3.6, 1.875].map((v, i) => (i === 1 ? 1.2 * 3 : v))
+  );
+  assert.deepEqual(PARTS.transportJet.size, [2.5, 1.2 * 4, 2.5]);
   assert.deepEqual([PARTS.jetLarge.mass, PARTS.jetLarge.thrust], [1150, 90000]);
   assert.deepEqual([PARTS.transportJet.mass, PARTS.transportJet.thrust], [2300, 180000]);
 });

@@ -19,7 +19,9 @@ test('Swift can flare without losing airspeed and brake after a normal departure
         peak = 0,
         touch = null;
       try {
-        for (let i = 0; i < 150 * 120 && !f.crashed && !f.landed; i++) {
+        // 240 s: with the corrected body drag (2026-12-05) it touches down at 90-97 m/s and rolls
+        // past 150 s before the brakes stop it.
+        for (let i = 0; i < 240 * 120 && !f.crashed && !f.landed; i++) {
           const t = i / 120,
             h = f.orbit?.altitude ?? 0,
             vs = f.orbit?.vertical ?? 0;

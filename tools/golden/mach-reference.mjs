@@ -42,11 +42,14 @@ export function faired(m) {
   if (!(m > divergence)) return 1;
   return 1 + (factor - 1) * hump(m, divergence, peak, floor, width);
 }
-/** Drag coefficient of a body face of `kind` (0 bluff, 1 faired, 2 disc) whose normal sees Mach `m`. */
-export function face(coefficient, kind, m) {
+/**
+ * Drag coefficient of a body face of `kind` (0 bluff, 1 faired, 2 disc) whose normal sees Mach `m`; a
+ * faired face rises as one of subsonic coefficient `wave` would (mach.rs face).
+ */
+export function face(coefficient, wave, kind, m) {
   if (!(m > ONSET)) return coefficient;
   if (kind === 2) return coefficient * disc(m);
-  if (kind === 1) return Math.min(coefficient * faired(m), BLUFF_FACE * bluff(m));
+  if (kind === 1) return Math.min(coefficient + wave * (faired(m) - 1), BLUFF_FACE * bluff(m));
   return coefficient * bluff(m);
 }
 export function base(m) {

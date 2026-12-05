@@ -79,16 +79,17 @@
   },
   "transportJet": {
     "base": "jet",
-    "scale": 3,
+    "scale": 2,
     "factor": 10,
     "name": "輸送機ターボファン",
     "code": "TF-180",
     "source": "jet",
     "size": [
-      3.75,
-      3.5999999999999996,
-      3.75
-    ]
+      2.5,
+      4.8,
+      2.5
+    ],
+    "axialScale": 4
   },
   "transportStabilizer": {
     "base": "stabilizer",

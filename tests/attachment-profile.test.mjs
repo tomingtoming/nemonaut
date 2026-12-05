@@ -4,6 +4,7 @@ import {PARTS, nodes, part} from '../dist/catalog.js';
 import {attachmentProfile, attachmentFit} from '../dist/attachment-profile.js';
 import {nodeConnection, nodePose} from '../dist/attachment-nodes.js';
 import {catalogContractErrors} from '../tools/catalog-contract.mjs';
+import {fuelNetworks} from '../dist/resources.js';
 
 test('adapter interfaces bridge the three tank sizes without using their envelope diameter', () => {
   for (const [small, adapter, large] of [
@@ -15,6 +16,16 @@ test('adapter interfaces bridge the three tank sizes without using their envelop
     assert.equal(attachmentFit(small, 1, adapter, 1), 'different-size');
     assert.equal(attachmentFit(small, 1, large, 0), 'different-size');
   }
+});
+
+test('the nacelle adapter fits the large turbofan to a 3.75 m fuselage and passes its fuel', () => {
+  assert.equal(attachmentFit('fuselageLarge', 1, 'jetLarge', 0), 'different-size');
+  assert.equal(attachmentFit('fuselageLarge', 1, 'adapterNacelle', 1), 'matched');
+  assert.equal(attachmentFit('adapterNacelle', 0, 'jetLarge', 0), 'matched');
+  const tank = part('fuselageLarge'),
+    adapter = part('adapterNacelle', [0, 0, 0], [0, 0, 0], tank.id),
+    engine = part('jetLarge', [0, 0, 0], [0, 0, 0], adapter.id);
+  assert.equal(fuelNetworks([tank, adapter, engine]).network.get(engine.id).tanks[0].id, tank.id);
 });
 
 test('rings use their declared size and scaled fuselages scale the interface diameter', () => {

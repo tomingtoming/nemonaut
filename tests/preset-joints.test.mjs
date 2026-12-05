@@ -241,9 +241,8 @@ const OPEN = {
   },
   transport: {
     'transportWingRoot on transportFuselage': 2,
-    'enginePylon on transportWingRoot': 2,
-    'transportJet on enginePylon': 6,
-    'enginePylon on transportWing': 4,
+    'pylonFaired on transportWingRoot': 2,
+    'pylonFaired on transportWing': 4,
     'aileronLarge on transportWingRoot': 2,
     'aileronLarge on transportWing': 4,
     'transportStabilizer on transportFuselage': 2,
@@ -254,9 +253,8 @@ const OPEN = {
   },
   'transport-cargo': {
     'transportWingRoot on cargoBay': 2,
-    'enginePylon on transportWingRoot': 2,
-    'transportJet on enginePylon': 6,
-    'enginePylon on transportWing': 4,
+    'pylonFaired on transportWingRoot': 2,
+    'pylonFaired on transportWing': 4,
     'aileronLarge on transportWingRoot': 2,
     'aileronLarge on transportWing': 4,
     'transportStabilizer on transportFuselage': 2,

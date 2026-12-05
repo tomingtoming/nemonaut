@@ -11,6 +11,7 @@ with open(os.path.join(ROOT, 'assets-source', 'large-parts-spec.json')) as f:
     spec = json.load(f)
 for ident, item in spec.items():
     # The screw keeps its historical node name; the game finds the rotor by the blades' material.
-    scaled_copy(ident, item['source'], item['scale'], 'GimbalNozzle' if ident == 'propellerLarge' else None)
+    scaled_copy(ident, item['source'], item['scale'], 'GimbalNozzle' if ident == 'propellerLarge' else None,
+                item.get('axialScale'))
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets-source', 'large-vehicles.blend'))
 print('COMPLETE large vehicles: %d' % len(spec))

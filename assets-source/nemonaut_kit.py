@@ -682,10 +682,11 @@ def studio_render(path, placements, ortho=22, eye=(9, -16, 20), samples=32, reso
     bpy.ops.render.render(write_still=True)
 
 
-def scaled_copy(ident, source, scale, node=None):
+def scaled_copy(ident, source, scale, node=None, axial=None):
     """A catalogue part that is another part's GLB scaled up: imports src/assets/parts/<source>.glb, bakes
     the scale into one joined mesh (custom normals survive a uniform scale) and exports it as <ident>.glb.
-    Returns the object, renamed '<ident>' so that `node` stays free."""
+    `axial` scales the part's Y axis (its length) apart from `scale` across it; the normals are then
+    rebuilt as export() builds them. Returns the object, renamed '<ident>' so that `node` stays free."""
     bpy.ops.object.select_all(action='DESELECT')
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=os.path.join(OUT, source + '.glb'))
@@ -693,7 +694,9 @@ def scaled_copy(ident, source, scale, node=None):
     meshes = [o for o in imported if o.type == 'MESH']
     bpy.context.view_layer.update()
     for o in meshes:
-        transform = Matrix.Scale(scale, 4) @ o.matrix_world.copy()
+        # The part's Y axis is Blender's Z once imported.
+        stretch = Matrix.Scale(scale, 4) if axial is None else Matrix.Diagonal((scale, scale, axial, 1))
+        transform = stretch @ o.matrix_world.copy()
         o.data = o.data.copy()
         o.data.transform(transform)
         o.parent = None
@@ -708,6 +711,15 @@ def scaled_copy(ident, source, scale, node=None):
     if len(meshes) > 1:
         bpy.ops.object.join()
     ob = bpy.context.object
+    if axial is not None and abs(axial - scale) > 1e-9:
+        mesh = ob.data
+        if mesh.has_custom_normals:
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
+        mesh.set_sharp_from_angle(angle=SHARP)
+        mod = ob.modifiers.new('Weighted normals', 'WEIGHTED_NORMAL')
+        mod.keep_sharp = True
+        mod.weight = 50
+        bpy.ops.object.modifier_apply(modifier='Weighted normals')
     ob.name = node or ident
     export_glb(os.path.join(OUT, ident + '.glb'))
     ob.name = ident

@@ -41,6 +41,8 @@ interface PreparedLanding {
 
 // Initial capture envelope, based on the approach and normal-return trials.
 // This is not a route planner from arbitrary positions or a landing guarantee.
+/** Largest cross-track (m) from the centreline at which a landing can be prepared. */
+export const LANDING_CORRIDOR = 250;
 export function landingReadiness(f: Flight, end = '09'): string | null {
   if (!['09', '27'].includes(end)) return '着陸方向を選択してください';
   const problem = cruiseAuthority(f) || cruisePropulsion(f);
@@ -62,7 +64,7 @@ export function landingReadiness(f: Flight, end = '09'): string | null {
     h > 400 ||
     r.remaining < 5000 ||
     r.remaining > 10000 ||
-    Math.abs(r.crossTrack) > 250 ||
+    Math.abs(r.crossTrack) > LANDING_CORRIDOR ||
     Math.abs(((heading - (end === '27' ? 270 : 90) + 540) % 360) - 180) > 15
   )
     return `${end}端の手前5〜10 km・高度300〜400 mで進入方向へ整列してください`;

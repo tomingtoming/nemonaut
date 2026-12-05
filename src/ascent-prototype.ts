@@ -13,10 +13,12 @@ import {separationDue} from './stage-fuel.js';
 /** Greatest thrust acceleration (m/s²) the gravity turn commands below 35 km: 4 g. */
 export const ASCENT_ACCELERATION_LIMIT = 4 * 9.81;
 /**
- * Least throttle of an insertion burn. A burn ends by cutting the engine rather than by throttling
- * down: at a few percent of a heavy booster's thrust the gimbal no longer turns the stack.
+ * Least thrust acceleration (m/s²) of an insertion burn. A burn ends by cutting the engine rather
+ * than by throttling down: at a few percent of a heavy booster's thrust the gimbal no longer turns
+ * the stack. As an acceleration rather than a share of the thrust, the pulses that turn a heavy
+ * stack before its burn stay small.
  */
-export const INSERTION_THROTTLE_FLOOR = 0.3;
+export const INSERTION_ACCELERATION_FLOOR = 3;
 /** Seconds of thrust at the cap over which a burn's remaining speed change sets its throttle. */
 const INSERTION_TIME_CONSTANT = 4;
 /** The apoapsis (m) is circularised within this much of the target; the completion check allows the tolerance. */
@@ -209,7 +211,7 @@ export class AscentPrototype {
   ): {command: T.Vector3; throttle: number} {
     const target = this.altitude,
       cap = Math.min(1, ASCENT_ACCELERATION_LIMIT / a),
-      floor = Math.min(INSERTION_THROTTLE_FLOOR, cap),
+      floor = Math.min(INSERTION_ACCELERATION_FLOOR / a, cap),
       throttleFor = (dv: number) =>
         T.MathUtils.clamp(dv / (a * cap * INSERTION_TIME_CONSTANT), floor / cap, 1) * cap,
       inPlane = f.vel.clone().addScaledVector(plane, -f.vel.dot(plane)),
@@ -247,6 +249,8 @@ export class AscentPrototype {
       else {
         // The burn is centred on an apsis and moves the other one to the target: on the way up the
         // apoapsis, and in a closed orbit left outside the tolerance the apsis nearer the target.
+        // That correction is untested: in every run so far the next apsis came after the 1200 s the
+        // tests and comparisons fly, and none completed through it.
         const closed = o.periapsis >= PLANET.atmosphereTop,
           atPeriapsis = closed && Math.abs(o.periapsis - target) < Math.abs(o.apoapsis - target),
           apsis = (atPeriapsis ? o.periapsis : o.apoapsis) + PLANET.radius,

@@ -5,12 +5,15 @@ export function scalingErrors(parts, variants, overrides = {}) {
   for (const [id, spec] of Object.entries(variants)) {
     const base = parts[spec.base],
       part = parts[id],
-      s = spec.scale;
+      s = spec.scale,
+      a = spec.axialScale ?? s;
     if (
       !base ||
       !part ||
       !Number.isFinite(s) ||
       s <= 0 ||
+      !Number.isFinite(a) ||
+      a <= 0 ||
       (!['area', 'volume'].includes(spec.massScale) &&
         !(Number.isFinite(spec.massScale) && spec.massScale > 0))
     ) {
@@ -18,7 +21,7 @@ export function scalingErrors(parts, variants, overrides = {}) {
       continue;
     }
     const massFactor =
-      spec.massScale === 'area' ? s ** 2 : spec.massScale === 'volume' ? s ** 3 : spec.massScale;
+      spec.massScale === 'area' ? s ** 2 : spec.massScale === 'volume' ? s * s * a : spec.massScale;
     const expected = {mass: base.mass * massFactor};
     for (const field of ['fuel', 'thrust', 'battery']) {
       if (base[field] === undefined && spec[field] === undefined) continue;
@@ -27,16 +30,17 @@ export function scalingErrors(parts, variants, overrides = {}) {
       else expected[field] = spec[field];
     }
     for (const field of ['size', 'ac', 'massCenter', 'hingePivot']) {
-      if (base[field] !== undefined) expected[field] = base[field].map(v => v * s);
+      // X and Z across the part, Y along it.
+      if (base[field] !== undefined) expected[field] = base[field].map((v, i) => v * (i === 1 ? a : s));
     }
-    for (const [field, power] of [
-      ['chord', 1],
-      ['wing', 2],
-      ['planingArea', 2],
-      ['volume', 3],
-      ['ballast', 3]
+    for (const [field, factor] of [
+      ['chord', a],
+      ['wing', s * a],
+      ['planingArea', s * a],
+      ['volume', s * s * a],
+      ['ballast', s * s * a]
     ]) {
-      if (base[field] !== undefined) expected[field] = base[field] * s ** power;
+      if (base[field] !== undefined) expected[field] = base[field] * factor;
     }
     Object.assign(expected, overrides[id]);
     for (const [field, value] of Object.entries(expected)) {

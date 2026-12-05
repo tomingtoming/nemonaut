@@ -14,8 +14,11 @@
 //! - Faired faces (nose cones, cockpits, nacelles: any end face below 0.4) gain wave drag: flat to
 //!   the drag-divergence Mach 0.8, a smooth rise to 2.8 times at Mach 1.1, then a fall that keeps
 //!   0.3 of the rise in the hypersonic limit and is about 1/sqrt(M²-1) in between. A nose cone on a
-//!   cylinder (0.19 on its circle) then runs 0.19 / 0.54 / 0.37 / 0.33 at Mach 0.8 / 1.1 / 2 / 3.
-//!   A faired face never pays more than a bluff face would at the same Mach number.
+//!   cylinder (0.15 on its circle) then runs 0.15 / 0.42 / 0.29 / 0.26 at Mach 0.8 / 1.1 / 2 / 3.
+//!   The rise is that of the face's wave drag basis (catalog axialWaveDrag), its subsonic
+//!   coefficient unless a part declares one: a cockpit or inlet blended into its body has almost no
+//!   subsonic pressure drag but meets the wave drag of its shape. A faired face never pays more than
+//!   a bluff face would at the same Mach number.
 //! - Wings (unswept: the game has no sweep) gain zero-lift wave drag set by the section's
 //!   thickness-to-chord ratio t/c (wing-aspect.ts): from the drag-divergence Mach 0.87 - t/c (Korn's
 //!   relation for a conventional section at zero lift) to 7 (t/c)² at Mach 1.15 (0.07 at 10%), then
@@ -118,15 +121,17 @@ pub fn faired(m: f64) -> f64 {
 }
 
 /// Drag coefficient of a body face with subsonic coefficient `coefficient`, of `kind` (0 bluff,
-/// 1 faired, 2 disc), whose normal sees Mach `m`.
-pub fn face(coefficient: f64, kind: f64, m: f64) -> f64 {
+/// 1 faired, 2 disc), whose normal sees Mach `m`. A faired face's transonic rise is that of a face
+/// whose subsonic coefficient is `wave`: the wave drag follows the shape's fineness, not its subsonic
+/// pressure drag, which a nose blended into its body nearly lacks.
+pub fn face(coefficient: f64, wave: f64, kind: f64, m: f64) -> f64 {
     if !(m > ONSET) {
         return coefficient;
     }
     if kind == 2.0 {
         coefficient * disc(m)
     } else if kind == 1.0 {
-        (coefficient * faired(m)).min(BLUFF_FACE * bluff(m))
+        (coefficient + wave * (faired(m) - 1.0)).min(BLUFF_FACE * bluff(m))
     } else {
         coefficient * bluff(m)
     }

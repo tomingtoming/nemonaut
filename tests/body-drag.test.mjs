@@ -7,7 +7,8 @@ import {
   bodyDrag,
   MIN_BODY_DRAG_FORCE,
   SKIN_FRICTION,
-  BASE_DRAG
+  BASE_DRAG,
+  CROSSFLOW_DRAG
 } from '../dist/body-drag.js';
 import {atmosphere} from '../dist/planet.js';
 import {base, bluff} from '../tools/golden/mach-reference.mjs';
@@ -45,9 +46,9 @@ test('near-rest shortcut bounds omitted force while resolving meaningful low-spe
 test('Body drag uses dimensions and incidence, not attached part count', () => {
   const tank = part('tank'),
     m = createBodyAerodynamics([tank]);
-  // The blunt front and the base behind (on its circle).
-  near(pressure(m, y), 0.4 * 1.25 * 1.25 + BASE_DRAG * (Math.PI / 4) * 1.25 * 1.25);
-  near(pressure(m, new T.Vector3(1, 0, 0)), 0.4 * 1.25 * 2);
+  // The blunt front and the base behind, both on its circle; broadside, crossflow on its planform.
+  near(pressure(m, y), (0.4 + BASE_DRAG) * (Math.PI / 4) * 1.25 * 1.25);
+  near(pressure(m, new T.Vector3(1, 0, 0)), CROSSFLOW_DRAG * 1.25 * 2);
   const aligned = createBodyAerodynamics([tank, part('tank', [0, -2, 0])]);
   near(pressure(aligned, y), pressure(m, y));
   const side = createBodyAerodynamics([tank, part('tank', [2, 0, 0])]);
@@ -69,7 +70,7 @@ test('Shield orientation and rigid transforms change drag consistently', () => {
     model = createBodyAerodynamics([shield]);
   // A disc's 1.1 holds its own base suction: no base drag.
   near(pressure(model, y), Math.PI * 1.1);
-  near(pressure(model, new T.Vector3(1, 0, 0)), 2 * 0.28 * 0.4);
+  near(pressure(model, new T.Vector3(1, 0, 0)), 2 * 0.28 * CROSSFLOW_DRAG);
   const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), 0.7),
     v = new T.Vector3(0, 100, 0);
   const a = bodyDrag(model, new T.Quaternion(), v, 1, SOUND),
@@ -98,12 +99,12 @@ test('disc drag follows shape capability independently of name and thermal prote
     PARTS.tank = {...savedShield, heatShield: false};
     const alias = createBodyAerodynamics([part('tank')]);
     near(pressure(alias, y), Math.PI * 1.1);
-    near(pressure(alias, new T.Vector3(1, 0, 0)), 2 * 0.28 * 0.4);
+    near(pressure(alias, new T.Vector3(1, 0, 0)), 2 * 0.28 * CROSSFLOW_DRAG);
     for (const direction of [y, y.clone().negate(), new T.Vector3(1, 2, 3).normalize()])
       assert.ok(alias.dragArea(direction, 0) <= alias.maxCdArea);
     PARTS.heatShield = {...savedShield, bodyDragShape: undefined};
     const box = createBodyAerodynamics([part('heatShield')]);
-    near(pressure(box, y), 4 * 0.4 + 4 * (Math.PI / 4) * BASE_DRAG);
+    near(pressure(box, y), 4 * (Math.PI / 4) * (0.4 + BASE_DRAG));
     assert.ok(box.maxCdArea < alias.maxCdArea);
   } finally {
     PARTS.tank = savedTank;
@@ -117,7 +118,7 @@ test('skin friction on the wetted area and base drag behind blunt ends, but not 
     wetted = (Math.PI / 4) * (2 * 1.25 * 1.25 + 4 * 1.25 * 2);
   near(tank.wettedArea, wetted);
   near(SKIN_FRICTION, 0.003);
-  near(tank.dragArea(y, 0), 0.4 * 1.25 * 1.25 + BASE_DRAG * (Math.PI / 4) * 1.25 * 1.25 + 0.003 * wetted);
+  near(tank.dragArea(y, 0), (0.4 + BASE_DRAG) * (Math.PI / 4) * 1.25 * 1.25 + 0.003 * wetted);
   // Two tanks stacked: the touching ends are not wetted.
   near(
     createBodyAerodynamics([part('tank'), part('tank', [0, -2, 0])]).wettedArea,
@@ -135,11 +136,11 @@ test('skin friction on the wetted area and base drag behind blunt ends, but not 
   // Flying backwards the engine's end leads and the tank's top is the base: firing does not remove it.
   stack.burning(new Map([[engine.id, 1000]]));
   const back = y.clone().negate();
-  near(pressure(stack, back), 0.4 * 1.25 * 1.25 + baseArea);
+  near(pressure(stack, back), 0.4 * (Math.PI / 4) * 1.25 * 1.25 + baseArea);
   // The base keeps its subsonic value to Mach 0.8, peaks at 2.5 times at Mach 1 and never exceeds a
   // vacuum behind it, 1/(0.7 M²) on its circle.
   const face = 1.25 * 1.25,
-    tankBase = m => (pressure(tank, y, m) - 0.4 * face * bluff(m)) / face;
+    tankBase = m => (pressure(tank, y, m) - 0.4 * (Math.PI / 4) * face * bluff(m)) / face;
   for (const m of [0, 0.5, 0.8]) near(tankBase(m), BASE_DRAG * (Math.PI / 4));
   near(tankBase(1), 2.5 * BASE_DRAG * (Math.PI / 4));
   for (const m of [1.5, 2, 3, 5]) near(tankBase(m), BASE_DRAG * (Math.PI / 4) * base(m));

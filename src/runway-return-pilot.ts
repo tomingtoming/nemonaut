@@ -22,7 +22,7 @@ import {
   type CruiseTelemetry
 } from './cruise-pilot.js';
 import {TakeoffPrototype, type AutopilotCommands} from './takeoff-prototype.js';
-import {landingReadiness} from './landing-session.js';
+import {LANDING_CORRIDOR, landingReadiness} from './landing-session.js';
 import {planReturnRoute, routePoint, type ReturnRoute} from './return-route.js';
 import {rollServo} from './roll-servo.js';
 import type {Flight} from './core.js';
@@ -43,6 +43,21 @@ export interface ReturnTelemetry extends Partial<CruiseTelemetry> {
 // A cruise target must hold a number: a missing compass heading becomes NaN, which the cruise
 // pilot's target check rejects on its next guidance sample exactly as it rejected null.
 const unknownHeading = (heading: number | null): number => heading ?? NaN;
+/**
+ * Seconds of flight the landing plan must stay valid for once requested: the worker answers in about
+ * half a second at real time, longer under time warp or a loaded machine. A plan requested while the
+ * craft still drifts across the centreline after its turn onto final (overshoots reach about 250 m, the
+ * corridor's edge) went stale before it arrived.
+ */
+export const CAPTURE_LATENCY = 10;
+/**
+ * Where the route meets the extended centreline, metres before the threshold. It ended 8850 m out and the
+ * landing was prepared from 10 km: the turn onto final overshot the centreline by up to 340 m and the craft
+ * had not settled inside the 250 m corridor by then. It now ends 46 s of flight further out (13.85 km for
+ * plane-large at 108 m/s, 10.9 km for the light aircraft at 45 m/s), so the craft settles on the centreline
+ * before the landing is prepared; a fixed 13.85 km kept a slow craft on final for 5 minutes.
+ */
+const finalLeg = (speed: number) => 8850 + 46 * speed;
 // The driver's cruise pilot is installed by the constructor and never removed.
 function cruisePilot(driver: TakeoffPrototype): CruisePilot {
   if (!driver.cruise) throw TypeError('The return guidance has no cruise pilot');
@@ -80,6 +95,7 @@ export class ReturnPilot {
   declare progress: number;
   declare maxRouteError: number;
   declare elapsed: number;
+  declare lastCross: number | undefined;
   declare driver: TakeoffPrototype;
   declare reason: string | undefined;
   declare recoveryReason: string | undefined;
@@ -112,7 +128,7 @@ export class ReturnPilot {
       {x: local.x, y: local.z, heading: Math.atan2(v.z, v.x)},
       {
         x: 0,
-        y: RUNWAY.center + (end === '27' ? 1 : -1) * (RUNWAY.length / 2 + 8850),
+        y: RUNWAY.center + (end === '27' ? 1 : -1) * (RUNWAY.length / 2 + finalLeg(speed)),
         heading: end === '27' ? -Math.PI / 2 : Math.PI / 2
       },
       {radius, minLength}
@@ -211,8 +227,9 @@ export class ReturnPilot {
       }
     }
     this.progress = Math.max(this.progress, nearest);
-    this.maxRouteError = Math.max(this.maxRouteError, error);
     const nearEnd = this.progress > this.route.length - 1200;
+    // Past the route's end the craft flies the centreline on, away from the route's last point.
+    if (!nearEnd) this.maxRouteError = Math.max(this.maxRouteError, error);
     // After capture, distance to the finished route grows during normal final
     // approach. Measure centreline deviation instead of distance to its endpoint.
     if (
@@ -238,7 +255,11 @@ export class ReturnPilot {
     cruise.target.heading = nearEnd
       ? this.heading - (Math.atan2(r.crossTrack, 1500) * 180) / Math.PI
       : unknownHeading(compassHeading(target.sub(center), center, f.universalTime));
-    this.phase = nearEnd && !landingReadiness(f, this.end) ? 'capture' : 'return';
+    // Capture only where the craft will still be inside the corridor when the plan arrives.
+    const crossRate = this.lastCross === undefined ? 0 : (r.crossTrack - this.lastCross) / dt;
+    this.lastCross = r.crossTrack;
+    const settled = Math.abs(r.crossTrack + crossRate * CAPTURE_LATENCY) <= LANDING_CORRIDOR;
+    this.phase = nearEnd && settled && !landingReadiness(f, this.end) ? 'capture' : 'return';
     // Reaching the end without an accepted landing handoff must not turn back
     // towards a waypoint behind the aircraft.
     if (nearEnd && r.remaining < 5000) {

@@ -110,6 +110,7 @@ test('support capability preserves existing mounts and accepts new structural pa
     'decouplerLarge',
     'adapterXL',
     'adapterXXL',
+    'adapterNacelle',
     'decouplerXL',
     'decouplerXXL',
     'tank',

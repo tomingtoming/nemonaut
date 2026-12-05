@@ -7,7 +7,8 @@ import {
   bodyDrag,
   baseDragCoefficients,
   MACH_DRAG_MAX,
-  MACH_DRAG_ONSET
+  MACH_DRAG_ONSET,
+  CROSSFLOW_DRAG
 } from '../dist/body-drag.js';
 import {surfaceForce} from '../dist/aero.js';
 import {wingThickness} from '../dist/wing-aspect.js';
@@ -130,17 +131,17 @@ test('every curve is continuous with a continuous slope', () => {
 test('a nose cone on a tank lands in the range of real slender bodies', () => {
   // Real slender rockets (from memory, unverified): about 0.25-0.4 subsonic, the lower figure under
   // power (the plume fills the base), 0.5-0.6 near Mach 1-1.2 under power and more without, falling
-  // supersonic. The nose (0.19 on its circle) with skin friction and a blunt base behind the tank.
+  // supersonic. The nose (0.15 on its circle) with skin friction and a blunt base behind the tank.
   const model = createBodyAerodynamics([part('nose', [0, 1.5, 0]), part('tank')]),
     circle = (Math.PI / 4) * 1.25 ** 2,
     cd = m => model.dragArea(y, m) / circle;
-  near(cd(0.5), 0.191 + 0.12 + (0.003 * model.wettedArea) / circle, 0.001);
+  near(cd(0.5), 0.15 + 0.12 + (0.003 * model.wettedArea) / circle, 0.001);
   near(cd(0.8), cd(0.5), 1e-12);
   assert.ok(cd(0.5) > 0.3 && cd(0.5) < 0.4, `Mach 0.5: ${cd(0.5)}`);
-  assert.ok(cd(1.1) > 0.8 && cd(1.1) < 0.95, `Mach 1.1: ${cd(1.1)}`);
+  assert.ok(cd(1.1) > 0.7 && cd(1.1) < 0.95, `Mach 1.1: ${cd(1.1)}`);
   assert.ok(cd(2) > 0.55 && cd(2) < 0.7, `Mach 2: ${cd(2)}`);
   assert.ok(cd(3) > 0.45 && cd(3) < 0.6, `Mach 3: ${cd(3)}`);
-  // With an engine firing under two tanks the base is gone: about 0.26 subsonic, 0.6 at Mach 1.1.
+  // With an engine firing under two tanks the base is gone: about 0.22 subsonic, 0.5 at Mach 1.1.
   const engine = part('engine', [0, -2.6, 0]),
     stack = createBodyAerodynamics([
       part('nose', [0, 2.5, 0]),
@@ -150,8 +151,8 @@ test('a nose cone on a tank lands in the range of real slender bodies', () => {
     ]);
   stack.burning(new Map([[engine.id, 1]]));
   const powered = m => stack.dragArea(y, m) / circle;
-  assert.ok(powered(0.5) > 0.22 && powered(0.5) < 0.3, `powered Mach 0.5: ${powered(0.5)}`);
-  assert.ok(powered(1.1) > 0.5 && powered(1.1) < 0.65, `powered Mach 1.1: ${powered(1.1)}`);
+  assert.ok(powered(0.5) > 0.2 && powered(0.5) < 0.3, `powered Mach 0.5: ${powered(0.5)}`);
+  assert.ok(powered(1.1) > 0.45 && powered(1.1) < 0.65, `powered Mach 1.1: ${powered(1.1)}`);
   // A blunt face is worse at every Mach number and keeps rising with the stagnation pressure.
   const blunt = createBodyAerodynamics([part('tank')]),
     bluntCd = m => blunt.dragArea(y, m) / circle;
@@ -160,18 +161,41 @@ test('a nose cone on a tank lands in the range of real slender bodies', () => {
   near(front(2) / front(0), curve(BLUFF, 2), 1e-12);
 });
 
+test('a blended nose has little subsonic pressure drag but the wave drag of its shape', () => {
+  // The cockpit's front is 0.02 subsonic; its transonic rise is that of a 0.08 face. Without the
+  // wave basis the rise would be that of the 0.02 face.
+  const saved = PARTS.cockpit,
+    circle = (Math.PI / 4) * 1.25 ** 2,
+    craft = () => createBodyAerodynamics([part('cockpit', [0, 2, 0]), part('tank')]);
+  try {
+    const shaped = craft();
+    PARTS.cockpit = {...saved, axialWaveDrag: undefined};
+    const plain = craft();
+    near(shaped.dragArea(y, 0.5), plain.dragArea(y, 0.5), 1e-12);
+    near(
+      shaped.dragArea(y, 1.1) - plain.dragArea(y, 1.1),
+      circle * (0.08 - 0.02) * (curve(FAIRED, 1.1) - 1),
+      1e-9
+    );
+  } finally {
+    PARTS.cockpit = saved;
+  }
+});
+
 test('each face sees the Mach number along its normal, and faired faces never exceed bluff ones', () => {
   const tank = createBodyAerodynamics([part('tank')]),
     side = new T.Vector3(1, 0, 0),
     friction = 0.003 * tank.wettedArea,
     circle = (Math.PI / 4) * 1.25 ** 2;
-  // Broadside, the side sees the full Mach number; at 60° from the axis each face sees its cosine,
-  // and the base behind its aft end (half of it facing aft) the free-stream Mach number.
+  // Broadside, the side sees the full Mach number; at 60° from the axis the front end sees its
+  // cosine, the crossflow on the sides (sin³ of the angle along the wind) the Mach number across the
+  // axis, and the base behind its aft end (half of it facing aft) the free-stream Mach number.
   near(tank.dragArea(side, 2) - friction, (tank.dragArea(side, 0) - friction) * curve(BLUFF, 2), 1e-12);
-  const slant = new T.Vector3(Math.sin(Math.PI / 3), Math.cos(Math.PI / 3), 0),
+  const across = Math.sin(Math.PI / 3),
+    slant = new T.Vector3(across, Math.cos(Math.PI / 3), 0),
     expected =
-      0.4 * 1.25 * 1.25 * 0.5 * curve(BLUFF, 2 * 0.5) +
-      0.4 * 1.25 * 2 * Math.sin(Math.PI / 3) * curve(BLUFF, 2 * Math.sin(Math.PI / 3));
+      0.4 * circle * 0.5 * curve(BLUFF, 2 * 0.5) +
+      CROSSFLOW_DRAG * 1.25 * 2 * across ** 3 * curve(BLUFF, 2 * across);
   near(tank.dragArea(slant, 2), expected + 0.12 * circle * 0.5 * curve(BASE, 2) + friction, 1e-12);
   // A capsule (0.28, faired) would pass a flat face near its peak without the cap.
   const capsule = createBodyAerodynamics([part('capsule')]),

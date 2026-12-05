@@ -3,7 +3,7 @@
 import * as T from 'three';
 import {PARTS} from './catalog.js';
 import {partRotation, partCenter, aeroPoint, surfaceForce, controlDeflection} from './aero.js';
-import {engineMaxThrust, fuelNetworks, thrustLapse} from './resources.js';
+import {engineMaxThrust, fuelNetworks, thrustLapse, thrustMachFactor} from './resources.js';
 import {bodyDrag, type BodyAerodynamics} from './body-drag.js';
 import {wingAspects} from './wing-aspect.js';
 import {AOA_LIMIT, mainWings, wingAngleOfAttack} from './aoa-protection.js';
@@ -99,7 +99,15 @@ export function trimForces(
       if (PARTS[p.type].thrustMedium !== 'air' || !f.active.has(p.id)) continue;
       const engine = new T.Vector3(0, 1, 0)
         .applyQuaternion(partRotation(p))
-        .multiplyScalar((engineMaxThrust(p) * thrustLapse(p.type, speed) * density) / 1.225);
+        // A turbofan's thrust falls with Mach even on the approach (resources.ts thrustMachFactor): take it at
+        // the speed of sound of air near the ground.
+        .multiplyScalar(
+          (engineMaxThrust(p) *
+            thrustLapse(p.type, speed) *
+            thrustMachFactor(p.type, speed / 340) *
+            density) /
+            1.225
+        );
       engines.push({id: p.id, force: engine, torque: partCenter(p).sub(f.stats.com).cross(engine)});
     }
   }

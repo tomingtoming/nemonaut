@@ -46,10 +46,11 @@ for (const kind of ['plane', 'plane-large'])
     assert.equal(baseline.crashed, false);
     const candidate = runLandingProfile({...options, lateralMode: 'acceleration', rollGain: 4});
     // The lateral capture is what this pair isolates: the candidate meets the runway on its centreline and
-    // heading. Without the trim plan the full-fuel Albatross comes in at 96 m/s; since its faired tail cone
-    // cut its drag by a tenth it floats about 25 m further and meets the runway 717 m along it, 10 m past
-    // the line from which the go-around rule no longer counts on stopping (it stopped from 696 m). That
-    // longitudinal abort is the pilot's rule working, not a lateral failure.
+    // heading. Without the trim plan the full-fuel Albatross comes in at 94 m/s; since the body drag
+    // correction of 2026-12-05 (crossflow, round ends on their circle, a 0.02 cockpit nose and jet inlets)
+    // it floats further and meets the runway about 713 m along it, past the line from which the
+    // go-around rule no longer counts on stopping. That longitudinal abort is the pilot's rule working,
+    // not a lateral failure.
     assert.ok(Math.abs(candidate.touch.cross) < 2 && Math.abs(candidate.touch.heading - 90) < 2);
     if (kind === 'plane-large') {
       assert.equal(candidate.result, 'go-around');

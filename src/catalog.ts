@@ -48,10 +48,17 @@ export type PartDefinition = {
   commandFrame?: 'axial' | 'forward' | 'legacy-auto';
   streamlinedNose?: boolean;
   /**
-   * Drag coefficients of the +Y and -Y faces, on the area of the drag box face (a circle inscribed in
-   * that face is 0.785 of it). Overrides streamlinedNose; absent, a face is bluff (0.4).
+   * Subsonic drag coefficients of the +Y and -Y faces, on the end's true cross-section (the circle
+   * for a round part, the box face otherwise). Overrides streamlinedNose; absent, a face is bluff (0.4).
    */
   axialDrag?: readonly [number, number];
+  /**
+   * Wave drag basis of the +Y and -Y faces: a faired face's transonic and supersonic rise is that of
+   * a face whose subsonic coefficient is this (its fineness), added to axialDrag. Absent, axialDrag.
+   * A nose or inlet blended into the body has almost no subsonic pressure drag (skin friction carries
+   * it) but still meets the wave drag of its shape.
+   */
+  axialWaveDrag?: readonly [number, number];
   /** Aerodynamic envelope where the placement box (size) holds more than the body, such as a rotor disc. */
   dragBox?: {size: number[]; center?: number[]};
   /** Node whose outward normal is aligned opposite the target during initial placement. */
@@ -333,6 +340,17 @@ const BASE_PARTS = {
     mass: 700,
     size: [6, 2, 6],
     desc: '上面3.75 m／下面6 m。燃料は通過。回転して逆向きにも接続可能。'
+  },
+  adapterNacelle: {
+    // Brings a 3.75 m fuselage end down to the 1.875 m intake of the large turbofan (jetLarge).
+    stackDiameters: [1.875, 3.75],
+    shroudSupport: true,
+    name: '異径アダプター 1.875–3.75',
+    code: 'NA-187.5',
+    cat: '構造',
+    mass: 300,
+    size: [3.75, 1.5, 3.75],
+    desc: '上面1.875 m／下面3.75 m。大型ターボファンを3.75 mの胴体へ。燃料は通過。回転して逆向きにも接続可能。'
   },
   decouplerXL: {
     surfaceMount: [0, -0.2, 0, 0, -1, 0],
@@ -637,9 +655,13 @@ const BASE_PARTS = {
     desc: '小型無人機のための軽量制御ユニット。'
   },
   cockpit: {
-    // A faired fuselage nose with its canopy: about 0.1 on the frontal circle for the whole body,
-    // since the bodies stacked behind it pay nothing.
-    axialDrag: [0.08, 0.4],
+    // A faired fuselage nose with its canopy. Subsonic, a nose blended into its fuselage has almost
+    // no pressure drag (Hoerner ch. 3: about 0.01–0.02 on the frontal area for ogive or elliptic
+    // noses); its skin friction and the fuselage's form factor already carry the rest, so 0.02 on
+    // the circle. Its wave drag still follows the blunt canopy shape: the transonic rise keeps the
+    // basis of a 0.08 face (0.16 at Mach 1.1).
+    axialDrag: [0.02, 0.4],
+    axialWaveDrag: [0.08, 0.4],
     surfaceRound: true,
     name: 'コックピット',
     code: 'FC-2',
@@ -681,7 +703,9 @@ const BASE_PARTS = {
   },
   cockpitFighter: {
     surfaceRound: true,
-    axialDrag: [0.08, 0.4],
+    // As cockpit: little subsonic pressure drag, the wave drag of a 0.08 face.
+    axialDrag: [0.02, 0.4],
+    axialWaveDrag: [0.08, 0.4],
     name: '戦闘機コックピット',
     code: 'FC-2.5',
     cat: '指令',
@@ -719,9 +743,12 @@ const BASE_PARTS = {
     desc: '45 kN・最大6度のジンバル。ノズルを傾けて推力方向を制御。'
   },
   jet: {
-    // An open intake swallows the air a blunt face would stop: the nacelle's external drag is about
-    // 0.06 on its frontal circle.
-    axialDrag: [0.05, 0.4],
+    // An open intake swallows the air a blunt face would stop. At its design mass flow a subsonic
+    // pitot intake spills little: the cowl lip's pressure drag is about 0.02 on its frontal circle,
+    // the nacelle's skin friction counted apart. Transonic and supersonic it meets the cowl's wave
+    // drag and spillage ahead of the normal shock: the rise keeps the basis of a 0.05 face.
+    axialDrag: [0.02, 0.4],
+    axialWaveDrag: [0.05, 0.4],
     // Measured on the model (nozzle lip to intake lip).
     skinProfile: [
       [-0.6, 0.36],
@@ -742,7 +769,9 @@ const BASE_PARTS = {
     desc: '大気中専用。高度とともに推力が低下する。'
   },
   jetAfterburner: {
-    axialDrag: [0.05, 0.4],
+    // As jet: a 0.02 subsonic cowl, the wave drag of a 0.05 face.
+    axialDrag: [0.02, 0.4],
+    axialWaveDrag: [0.05, 0.4],
     stackDiameters: [1.25, null],
     name: 'アフターバーナー付きターボジェット',
     code: 'TJ-79',
@@ -1136,6 +1165,23 @@ const BASE_PARTS = {
     mass: 65,
     size: [1, 1, 1],
     desc: 'ローバーや宇宙機の骨組み。6方向に接続可能。'
+  },
+  pylonFaired: {
+    // An airliner's engine pylon: a 4.8 m long, 0.5 m thick fairing with a rounded nose and a sharp tail,
+    // 1.3 m deep between the wing and the nacelle, which lie against its broad faces (the nodes on its Z
+    // axis). Its ends are faired, so it has no base drag. The boxy truss pylon (enginePylon) was bluff fore and
+    // aft and cost 5 kN at cruise (Mach 0.78, 10.5 km), this one about 0.6 kN.
+    attachmentNodes: [
+      [0, 0, 0.65, 0, 0, 1],
+      [0, 0, -0.65, 0, 0, -1]
+    ],
+    axialDrag: [0.08, 0.08],
+    name: '流線形エンジンパイロン',
+    code: 'PY-48',
+    cat: '構造',
+    mass: 300,
+    size: [0.5, 4.8, 1.3],
+    desc: '主翼の下にエンジンを吊る流線形の支柱。前後が整形され、抵抗が小さい。'
   },
   wing: {
     surfaceLevel: 'horizontal',
@@ -2363,11 +2409,13 @@ export function preset(kind: string): Part[] {
     add('maingear', [1.05, 0.4, -0.25], [0, 0, 0], 1);
     add('maingear', [-1.05, 0.4, -0.25], [0, 0, 0], 1);
   }
-  // Colossus main gear rows (m along the craft). The rearmost stands 3.5 m behind the centre of mass (35°
+  // Colossus main gear rows (m along the craft). The rearmost stands 3.1 m behind the centre of mass (32°
   // tip-back at its 5 m height): with seven rows reaching 7 m behind it the elevators could not lift the nose
-  // about them until 125 m/s and the run took 2.4 km of the 1.6 km runway. Every row has the same springs, so
-  // the rows stay about the centre of mass, where the parked nose gear still carries its share.
-  const MAIN_ROWS = [-2.5, -0.5, 1.5, 3.5];
+  // about them until 125 m/s and the run took 2.4 km of the 1.6 km runway, and with the rearmost 3.6 m behind
+  // it the full-fuel run, once the turbofans lost thrust with speed, ran 1580 m, past the runway's reserve.
+  // Every row has the same springs. Rows 1 m further forward left the braked craft creeping on the runway, and
+  // the wheels (2.1 m across) cannot stand closer than 2 m apart.
+  const MAIN_ROWS = [-2, 0, 2, 4];
   if (kind === 'transport') {
     const r: PartVector = [Math.PI / 2, 0, 0],
       left: PartVector = [Math.PI / 2, Math.PI, 0],
@@ -2386,13 +2434,21 @@ export function preset(kind: string): Part[] {
         wing = mount('transportWingRoot', mid, [sign * reach, 1, -high], [sign, 0, 0], 0, mid, {
           shoulder: true
         });
-      incidence(wing, 0.045);
+      // 0.05 rad of incidence: 0.005 rad more than the small craft's took 70 m off the full-fuel run. More
+      // (a real wing's setting and camber, about 0.1 rad) flew the fuselage level in cruise, but from 0.06 rad
+      // a cargo final (acceleration guidance) went around and the rollout control held off the brakes on a
+      // touchdown 1000 m along.
+      incidence(wing, 0.05);
       const span = PARTS.transportWingRoot.size[0],
         outer = add('transportWing', [a[wing].p[0] + sign * span, 7.5, 1], a[wing].r, wing),
         joint = Math.abs(a[wing].p[0]) + span / 2;
+      // Each nacelle hangs on a streamlined pylon from the wing's underside (0.42 m below its 7.5 m centre).
+      const pylonTop = 7.5 - PARTS.transportWing.size[2] / 2,
+        pylonY = pylonTop - PARTS.pylonFaired.size[2] / 2,
+        jetY = pylonTop - PARTS.pylonFaired.size[2] - PARTS.transportJet.size[0] / 2;
       for (const x of [8, 16, 24]) {
-        const pylon = add('enginePylon', [sign * x, 6.75, 1], [0, 0, 0], x < joint ? wing : outer);
-        add('transportJet', [sign * x, 4.5, 1], r, pylon);
+        const pylon = add('pylonFaired', [sign * x, pylonY, 1], r, x < joint ? wing : outer);
+        add('transportJet', [sign * x, jetY, 1], r, pylon);
       }
       for (const x of [10.6, 20.6, 26.6])
         add('aileronLarge', [sign * x, 7.5, -4.4], sr, x < joint ? wing : outer);

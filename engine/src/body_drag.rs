@@ -8,15 +8,26 @@ type Vec3 = [f64; 3];
 // center, half sizes, three local unit axes, drag coefficient of the +Y face, of the -Y face, the
 // kind of each (0 bluff, 1 faired, 2 disc; mach.rs), the subsonic base drag coefficient of the +Y
 // and the -Y end when it faces aft (0: no base drag), and whether an engine fires out of the -Y end
-// (nonzero: its plume fills the base, so it has no base drag). The caller may rewrite the last
-// field between calls.
-type BoxRow = [f64; 22];
-const ROW: usize = 22;
+// (nonzero: its plume fills the base, so it has no base drag; the caller may rewrite this field
+// between calls), the crossflow drag coefficient on the planform of a body of revolution about its
+// Y axis (0: not round, its sides are box faces), the share of the box face's side that the +Y and
+// the -Y end's own diameter spans (where its base is sampled), and the share of the box face that
+// an end face covers (π/4 for a round part), and the +Y and -Y ends' wave drag basis (the subsonic
+// coefficient whose faired transonic rise the end follows).
+type BoxRow = [f64; 28];
+const ROW: usize = 28;
 const BASE: usize = 19;
 const FIRING: usize = 21;
+const CROSSFLOW: usize = 22;
+const BASE_SPAN: usize = 23;
+const END_AREA: usize = 25;
+const WAVE: usize = 26;
+/// Drag coefficient of a box's side face broadside to the wind, on the face area.
+const SIDE_FACE: f64 = 0.4;
 // Per exposed face for the cached wind: area times incidence and exposed share, the incidence
-// (cosine between the wind and the face normal), the subsonic coefficient and the kind.
-type Face = [f64; 4];
+// (cosine between the wind and the face normal), the subsonic coefficient, the kind and the wave
+// drag basis.
+type Face = [f64; 5];
 // Per exposed aft end for the cached wind: area times incidence and exposed share, the box and the
 // end (0 +Y, 1 -Y).
 type Base = (f64, usize, usize);
@@ -91,8 +102,8 @@ impl Model {
             self.expose(wind);
         }
         let mut area = 0.0;
-        for &[weight, incidence, coefficient, kind] in &self.faces {
-            area += weight * mach::face(coefficient, kind, mach * incidence);
+        for &[weight, incidence, coefficient, kind, wave] in &self.faces {
+            area += weight * mach::face(coefficient, wave, kind, mach * incidence);
         }
         // Base drag of the exposed aft ends, at the free-stream Mach number; none behind a firing engine.
         for &(weight, index, end) in &self.bases {
@@ -107,7 +118,16 @@ impl Model {
 
     /// Share (of 16 points) of the face of box `index` on `axis` at side `side` (±1) from which a
     /// ray along `ray` (world) leaves the craft without meeting another box.
-    fn exposed(&self, index: usize, axis: usize, side: f64, ray: Vec3, flip: f64) -> usize {
+    /// Samples cover `span` of the face's extent about its centre (1: the whole face).
+    fn exposed(
+        &self,
+        index: usize,
+        axis: usize,
+        side: f64,
+        ray: Vec3,
+        flip: f64,
+        span: f64,
+    ) -> usize {
         let b = &self.boxes[index];
         let u = (axis + 1) % 3;
         let v = (axis + 2) % 3;
@@ -116,8 +136,8 @@ impl Model {
             for j in 0..4 {
                 let mut local = [0.0; 3];
                 local[axis] = side * b[3 + axis];
-                local[u] = b[3 + u] * ((i as f64 + 0.5) / 2.0 - 1.0);
-                local[v] = b[3 + v] * ((j as f64 + 0.5) / 2.0 - 1.0);
+                local[u] = span * b[3 + u] * ((i as f64 + 0.5) / 2.0 - 1.0);
+                local[v] = span * b[3 + v] * ((j as f64 + 0.5) / 2.0 - 1.0);
                 let start = std::array::from_fn(|k| {
                     b[k] + (local[0] * b[6 + k] + local[1] * b[9 + k] + local[2] * b[12 + k])
                         + ray[k] * 1e-7
@@ -140,35 +160,79 @@ impl Model {
         let mut faces = Vec::new();
         let mut bases = Vec::new();
         for (index, b) in self.boxes.iter().enumerate() {
+            let p = self.projected[index];
+            // Crossflow on the sides: the wind's component across the part's axis, sin α, presses
+            // on them with sin²α (Allen and Perkins' viscous crossflow); the drag along the wind is
+            // that normal force times sin α. The normal force's other part, a body lift, is not
+            // modelled.
+            let crossflow = b[CROSSFLOW];
+            if crossflow > 0.0 {
+                let across = (p[0] * p[0] + p[2] * p[2]).sqrt();
+                if across > 1e-6 {
+                    // A round part: its planform across the wind, whatever its roll.
+                    let (ux, uz) = (p[0] / across, p[2] / across);
+                    let width = 2.0 * ((b[5] * ux).powi(2) + (b[3] * uz).powi(2)).sqrt();
+                    let mut seen = 0.0;
+                    let mut total = 0.0;
+                    for axis in [0, 2] {
+                        let incident = p[axis];
+                        if incident.abs() < 1e-6 {
+                            continue;
+                        }
+                        let u = (axis + 1) % 3;
+                        let v = (axis + 2) % 3;
+                        let area = 4.0 * b[3 + u] * b[3 + v] * incident.abs();
+                        let open = self.exposed(index, axis, incident.signum(), wind, 1.0, 1.0);
+                        seen += area * open as f64 / 16.0;
+                        total += area;
+                    }
+                    if seen > 0.0 {
+                        let planform = width * 2.0 * b[4] * seen / total;
+                        faces.push([
+                            planform * across * across * across,
+                            across,
+                            crossflow,
+                            0.0,
+                            crossflow,
+                        ]);
+                    }
+                }
+            }
             for axis in 0..3 {
-                let incident = self.projected[index][axis];
-                if incident.abs() < 1e-6 {
+                let incident = p[axis];
+                if incident.abs() < 1e-6 || (axis != 1 && crossflow > 0.0) {
                     continue;
                 }
                 let u = (axis + 1) % 3;
                 let v = (axis + 2) % 3;
-                let weight =
-                    |count: usize| 4.0 * b[3 + u] * b[3 + v] * incident.abs() * count as f64 / 16.0;
-                let exposed = self.exposed(index, axis, incident.signum(), wind, 1.0);
-                if exposed != 0 {
-                    // The ends of the part's axis carry the coefficients of its shape; a side is a bluff face.
-                    let (coefficient, kind) = if axis != 1 {
-                        (0.4, 0.0)
-                    } else if incident > 0.0 {
-                        (b[15], b[17])
-                    } else {
-                        (b[16], b[18])
-                    };
-                    faces.push([weight(exposed), incident.abs(), coefficient, kind]);
+                let face = 4.0 * b[3 + u] * b[3 + v] * incident.abs();
+                if axis != 1 {
+                    // A box's side: the same crossflow law on the face, the incidence cubed.
+                    let exposed = self.exposed(index, axis, incident.signum(), wind, 1.0, 1.0);
+                    if exposed != 0 {
+                        let weight = face * incident * incident * exposed as f64 / 16.0;
+                        faces.push([weight, incident.abs(), SIDE_FACE, 0.0, SIDE_FACE]);
+                    }
+                    continue;
                 }
-                // The end of the part's axis facing aft, if its shape has base drag: rays downstream.
-                if axis == 1 {
-                    let end = usize::from(incident > 0.0);
-                    if b[BASE + end] > 0.0 {
-                        let open = self.exposed(index, axis, -incident.signum(), leeward, -1.0);
-                        if open != 0 {
-                            bases.push((weight(open), index, end));
-                        }
+                // The ends of the part's axis carry the coefficients of its shape, on the end's area.
+                let exposed = self.exposed(index, axis, incident.signum(), wind, 1.0, 1.0);
+                if exposed != 0 {
+                    let (coefficient, kind, wave) = if incident > 0.0 {
+                        (b[15], b[17], b[WAVE])
+                    } else {
+                        (b[16], b[18], b[WAVE + 1])
+                    };
+                    let weight = face * b[END_AREA] * exposed as f64 / 16.0;
+                    faces.push([weight, incident.abs(), coefficient, kind, wave]);
+                }
+                // The end facing aft, if its shape has base drag: rays downstream from its own disc.
+                let end = usize::from(incident > 0.0);
+                if b[BASE + end] > 0.0 {
+                    let span = b[BASE_SPAN + end];
+                    let open = self.exposed(index, axis, -incident.signum(), leeward, -1.0, span);
+                    if open != 0 {
+                        bases.push((face * open as f64 / 16.0, index, end));
                     }
                 }
             }

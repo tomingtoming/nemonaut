@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ReturnPilot, returnReadiness} from '../dist/runway-return-pilot.js';
+import {CAPTURE_LATENCY, ReturnPilot, returnReadiness} from '../dist/runway-return-pilot.js';
+import {Flight} from '../dist/core.js';
+import {preset} from '../dist/catalog.js';
+import {bodyAltitude} from '../dist/celestial.js';
+import {TakeoffPrototype} from '../dist/takeoff-prototype.js';
+import {landingReadiness} from '../dist/landing-session.js';
 import {landingFixture} from '../tools/landing-profile.mjs';
 import {runReturnFlight} from '../tools/return-flight-profile.mjs';
 import {RUNWAY} from '../dist/runway-navigation.js';
@@ -86,3 +91,41 @@ for (const kind of ['plane', 'plane-large', 'transport-cargo'])
       assert.ok(r.landingTouch.impact > -3 && r.final.speed < 0.5);
       assert.ok(Math.abs(r.final.heading - 90) < 5);
     });
+// A landing plan is requested at capture and arrives later: half a second at real time, longer under time
+// warp or a loaded machine. The full-fuel Albatross returning to 27 captured while it still swung across the
+// centreline after its turn onto final, and a plan that took more than about 6 s of flight went stale.
+test('plane-large full fuel stays ready for a landing for the capture latency after capture (27)', () => {
+  const f = new Flight(preset('plane-large'), 'runway', 161700),
+    takeoff = new TakeoffPrototype(f, {
+      speed: 90,
+      altitude: 600,
+      rotation: 12,
+      integral: true,
+      handoff: 'attitude'
+    });
+  f.stageNext();
+  try {
+    let pilot = null,
+      captured = null;
+    for (let i = 0; i < 1100 * 120 && !f.crashed; i++) {
+      if (
+        !pilot &&
+        takeoff.cruise &&
+        bodyAltitude(f.pos, f.universalTime) > 580 &&
+        Math.abs(takeoff.cruise.telemetry.vertical) < 1
+      )
+        pilot = new ReturnPilot(f, {end: '27'});
+      f.step(1 / 120, pilot ? pilot.update(f, 1 / 120) : takeoff.update(f, 1 / 120));
+      if (pilot && !pilot.running) break;
+      if (pilot?.phase === 'capture') captured ??= f.time;
+      if (captured === null) continue;
+      if (i % 12 === 0)
+        assert.equal(landingReadiness(f, '27'), null, `${(f.time - captured).toFixed(1)} s after capture`);
+      if (f.time - captured > CAPTURE_LATENCY) break;
+    }
+    assert.ok(captured !== null, 'captured');
+    assert.ok(f.time - captured > CAPTURE_LATENCY);
+  } finally {
+    f.dispose();
+  }
+});
