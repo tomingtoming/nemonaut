@@ -1,4 +1,4 @@
-import {wingLoads} from './wing-loads.js';
+import {wingLoads, type WingSectionState} from './wing-loads.js';
 import {panelAspect, wingAspects, wingThickness, type AspectPart} from './wing-aspect.js';
 import * as T from 'three';
 import {PARTS, type PartVector} from './catalog.js';
@@ -123,9 +123,20 @@ export function neutralPoint(parts: readonly AspectPart[], com: T.Vector3): Neut
   center.divideScalar(weight).setZ(com.z - behind);
   return {center, staticMargin: behind / (chord || 1)};
 }
+/**
+ * How far (degrees) a flap of `type` stands at `position`: its setting at a whole stage, and between two
+ * stages as it travels from one to the next (Flight.flapPosition).
+ */
+export function flapSetting(type: string, position: number): number {
+  const angles = PARTS[type].flapAngles;
+  if (!angles || !(position > 0)) return 0;
+  const stage = Math.min(Math.floor(position), angles.length),
+    from = stage ? angles[stage - 1] : 0;
+  return stage >= angles.length ? from : from + (angles[stage] - from) * (position - stage);
+}
 /** Positive local X rotation moves the trailing edge toward local -Z. Keep mirrored panels down together. */
 export function flapDeflection(p: AeroPart, stage: number): number {
-  const degrees = PARTS[p.type].flapAngles?.[stage - 1] ?? 0;
+  const degrees = flapSetting(p.type, stage);
   if (!degrees) return 0;
   const normal = new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p));
   return T.MathUtils.degToRad(normal.y < 0 ? -degrees : degrees);
@@ -139,7 +150,9 @@ export function surfaceForce(
   soundSpeed: number,
   deflection = 0,
   /** Aspect ratio of the surface the part belongs to; on its own, the part as a half wing. */
-  aspect?: number
+  aspect?: number,
+  /** High-lift and spoiler state of the section (wing-section.ts); clean when absent. */
+  section?: WingSectionState
 ): SurfaceForce {
   const area = PARTS[p.type].wing;
   const [result] = wingLoads([
@@ -151,7 +164,8 @@ export function surfaceForce(
       area: area ?? NaN,
       aspect: aspect ?? (area === undefined ? NaN : panelAspect(p.type)),
       soundSpeed,
-      thickness: area === undefined ? NaN : wingThickness(p.type)
+      thickness: area === undefined ? NaN : wingThickness(p.type),
+      section
     }
   ]);
   if (area === undefined && Number.isNaN(result.force.x)) throw Error('翼面積のない部品です');

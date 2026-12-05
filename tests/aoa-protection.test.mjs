@@ -38,6 +38,12 @@ test('pitch commands are untouched below the soft angle and eased to nothing at 
   // The same on the negative side for nose-down commands.
   assert.ok(Math.abs(protectPitch(1, -AOA_LIMIT, 0)) < 1e-9);
   assert.equal(protectPitch(-1, -AOA_LIMIT, 0), -1);
+  // With the flaps out the wing stalls earlier: a lower limit takes the nose-up authority away sooner,
+  // over the same 2° band.
+  const flapped = AOA_LIMIT - (2 * Math.PI) / 180;
+  assert.ok(Math.abs(protectPitch(-1, flapped, 0, flapped)) < 1e-9);
+  assert.equal(protectPitch(-1, flapped - (2.01 * Math.PI) / 180, 0, flapped), -1);
+  assert.equal(protectPitch(1, -AOA_LIMIT, 0, flapped), protectPitch(1, -AOA_LIMIT, 0));
 });
 
 test('the main wing is the wing, not the tailplane or the ailerons', () => {

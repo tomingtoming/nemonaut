@@ -54,14 +54,14 @@ export function wingAngleOfAttack(wings: readonly AeroPart[], velocity: T.Vector
 }
 /**
  * The pitch command (negative pulls the nose up) limited for the wing's angle of attack `aoa` and the
- * nose-up pitch rate `rate` (rad/s). Below AOA_SOFT nothing changes; from there the nose-up authority
+ * nose-up pitch rate `rate` (rad/s); `limit` is the nose-up limit, lower than AOA_LIMIT with flaps out. Below AOA_SOFT nothing changes; from there the nose-up authority
  * eases linearly to none at AOA_LIMIT and past it the command pushes the nose down. The same holds for a
  * negative angle of attack and nose-down commands.
  */
-export function protectPitch(command: number, aoa: number, rate: number): number {
+export function protectPitch(command: number, aoa: number, rate: number, limit = AOA_LIMIT): number {
   const predicted = aoa + rate * LEAD,
     band = AOA_LIMIT - AOA_SOFT,
-    up = T.MathUtils.clamp((AOA_LIMIT - predicted) / band, -1, 1),
+    up = T.MathUtils.clamp((limit - predicted) / band, -1, 1),
     down = T.MathUtils.clamp((AOA_LIMIT + predicted) / band, -1, 1);
   return T.MathUtils.clamp(command, -up, down);
 }

@@ -13,8 +13,8 @@ import {$, blurActive, notify} from './ui-common.js';
 import {stage} from './flight-lifecycle.js';
 import {updateNavigation, updateTransferGuide} from './flight-hud.js';
 import {setGear} from './landing-gear.js';
-import {flapControl, armChutes} from './flight-keyboard.js';
-import {showBrakeState, updateFlightControls} from './flight-controls.js';
+import {flapControl, spoilerControl, armChutes} from './flight-keyboard.js';
+import {showBrakeState, updateFlightControls, nextSpoilerMode} from './flight-controls.js';
 import {metrics} from './metrics.js';
 export function wireFlightControls() {
   for (const key of ['reactionEnabled', 'steeringEnabled', 'driveEnabled', 'rcsEnabled'] as const)
@@ -105,6 +105,14 @@ export function wireFlightControls() {
     const f = state.flight;
     if (!f || !canControl(f)) return;
     f.flapStage = (f.flapStage + 1) % 4;
+    updateFlightControls(document, f);
+    blurActive();
+  };
+  // Spoilers step retracted → armed (ground spoilers) → extended (speedbrakes); N presses this button.
+  $('#' + spoilerControl.button, 'button').onclick = () => {
+    const f = state.flight;
+    if (!f || !canControl(f)) return;
+    f.spoilerMode = nextSpoilerMode(f.spoilerMode);
     updateFlightControls(document, f);
     blurActive();
   };

@@ -71,6 +71,23 @@ export type PartDefinition = {
   chord?: number;
   model?: string;
   flapAngles?: readonly [number, number, number];
+  /**
+   * A slotted or Fowler flap (wing-section.ts): at each of `flapAngles` the lift coefficient it adds below
+   * the stall, the shift of the stall angle (degrees, negative: earlier) and the profile drag it adds, to
+   * its own panel and over its span to the wing panel it hangs on. Its panel is not turned into the flow.
+   */
+  fowler?: {
+    camber: readonly [number, number, number];
+    stall: readonly [number, number, number];
+    drag: readonly [number, number, number];
+  };
+  /** A wing panel with spoilers on its upper surface (wing-section.ts): lift dump on the ground, speedbrakes in flight. */
+  spoilers?: boolean;
+  /**
+   * A trimmable horizontal stabilizer (stabilizer-trim.ts): laid level, its incidence is the craft's pitch
+   * trim, and the elevators hinged on it turn with it.
+   */
+  trimmable?: boolean;
   controlAxis?: PartControlAxis;
   maxDeflection?: number;
   /** Local control-surface pivot; defaults to the upper Y face. */
@@ -2450,8 +2467,15 @@ export function preset(kind: string): Part[] {
         const pylon = add('pylonFaired', [sign * x, pylonY, 1], r, x < joint ? wing : outer);
         add('transportJet', [sign * x, jetY, 1], r, pylon);
       }
+      // The inner aileron is a flaperon (as on the 787), drooping with a slotted flap inboard of it.
       for (const x of [10.6, 20.6, 26.6])
-        add('aileronLarge', [sign * x, 7.5, -4.4], sr, x < joint ? wing : outer);
+        add(
+          x < joint ? 'flaperonLarge' : 'aileronLarge',
+          [sign * x, 7.5, -4.4],
+          sr,
+          x < joint ? wing : outer
+        );
+      add('flapLarge', [sign * 4.4, 7.5, -4.4], sr, wing);
       const tail = add('transportStabilizer', [sign * 4.5, 6, -12.5], sr, rear);
       add('transportElevator', [sign * 4.5, 6, -15.125], sr, tail);
       const fin = add('transportStabilizer', [sign * 8, 10, -12.5], vertical, tail);
@@ -2570,7 +2594,9 @@ export function preset(kind: string): Part[] {
       wing: 'wingLarge',
       stabilizer: 'stabilizerLarge',
       elevator: 'elevatorLarge',
-      aileron: 'aileronLarge',
+      // Its ailerons span most of the wing's trailing edge and leave no room for a flap: they droop
+      // with the flap setting as flaperons.
+      aileron: 'flaperonLarge',
       rudder: 'rudderLarge',
       nosegear: 'nosegearLarge',
       maingear: 'maingearLarge'
@@ -2601,9 +2627,23 @@ export function preset(kind: string): Part[] {
       // stands 1.06 m out there).
       const root = 0.9,
         level = {turn: Math.PI, shoulder: true};
+      // The stabilizers are rigged 6° leading edge up about their rear spar, the elevators with them: the
+      // wing stands ahead of the centre of mass and the tail carries load upward, more of it as the flaps
+      // add lift, and the trimmable stabilizer's travel (+2° to -12°, stabilizer-trim.ts) runs from there.
+      const rig = (tail: number, elevator: number, angle: number) => {
+        const pivot = new T.Vector3(0, -PARTS.stabilizerLarge.size[1] / 2, 0)
+            .applyEuler(new T.Euler(...a[tail].r))
+            .add(new T.Vector3(...a[tail].p)),
+          turn = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -angle);
+        for (const i of [tail, elevator]) {
+          const at = new T.Vector3(...a[i].p).sub(pivot).applyQuaternion(turn).add(pivot);
+          a[i].p = [at.x, at.y, at.z];
+          incidence(i, angle);
+        }
+      };
       for (const side of [1, -1]) {
         const tail = mount('stabilizerLarge', cone, [side * root, 0, 0], [side, 0, 0], 0, cone, level);
-        mount('elevatorLarge', tail, [0, -0.975, 0], [0, -1, 0]);
+        rig(tail, mount('elevatorLarge', tail, [0, -0.975, 0], [0, -1, 0]), (6 * Math.PI) / 180);
       }
       const fin = mount('stabilizerLarge', cone, [0, 0, root], [0, 0, 1], 0, cone, level);
       mount('rudderLarge', fin, [1.05, -0.975, 0], [0, -1, 0]);

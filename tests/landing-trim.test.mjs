@@ -7,6 +7,7 @@ import {bodyUp, bodyGravity, bodyAltitude} from '../dist/celestial.js';
 import {surfaceVelocity, surfaceAngularVelocity} from '../dist/surface-frame.js';
 import {compassFrame} from '../dist/navigation.js';
 import {controlDeflection} from '../dist/aero.js';
+import {stabilizerDeflection, STABILIZER_NOSE_UP} from '../dist/stabilizer-trim.js';
 import {atmosphere} from '../dist/planet.js';
 const rad = Math.PI / 180;
 for (const kind of ['plane', 'plane-large', 'transport-cargo'])
@@ -40,8 +41,15 @@ for (const kind of ['plane', 'plane-large', 'transport-cargo'])
       f.sas = false;
       f.reactionEnabled = false;
       f.rcsEnabled = false;
+      // An airliner trims with its stabilizer (stabilizer-trim.ts), the elevators at neutral.
+      f.stabilizer = f.stabilizerTarget = trim.stabilizer ?? 0;
+      const byId = new Map(f.parts.map(p => [p.id, p]));
       for (const p of f.parts)
-        f.deflections.set(p.id, controlDeflection(p, f.stats.com, {pitch: trim.pitchCommand}));
+        f.deflections.set(
+          p.id,
+          controlDeflection(p, f.stats.com, {pitch: trim.pitchCommand}) +
+            stabilizerDeflection(p, byId, f.stabilizer)
+        );
       const weight = f.stats.mass * gravity;
       f.step(1 / 120, {pitch: trim.pitchCommand});
       assert.ok(
@@ -60,11 +68,15 @@ for (const kind of ['plane', 'plane-large', 'transport-cargo'])
       f.dispose();
     }
   });
-test('light cargo lift-only speed lacks trim reserve; adequate speed restores it', () => {
+test('light cargo trims at its lift-only speed only with the stabilizer at its stop; without elevators not at all', () => {
   const f = landingFixture({kind: 'transport-cargo', fuelLoad: 0.25});
   try {
-    assert.equal(landingTrim(f, {speed: 60}), null);
-    assert.ok(landingTrim(f, {speed: 70}));
+    // The trimmable stabilizer trims with the elevators at neutral; at its nose-up stop they take the rest.
+    const slow = landingTrim(f, {speed: 60}),
+      trimmed = landingTrim(f, {speed: 70});
+    assert.equal(slow.stabilizer, STABILIZER_NOSE_UP);
+    assert.ok(slow.pitchCommand < 0 && slow.pitchCommand > -0.8, JSON.stringify(slow));
+    assert.ok(trimmed.stabilizer > STABILIZER_NOSE_UP && trimmed.pitchCommand === 0, JSON.stringify(trimmed));
     for (const p of f.parts) p.controlEnabled = false;
     assert.equal(landingTrim(f, {speed: 70}), null);
   } finally {
@@ -86,7 +98,7 @@ test('planning preserves live state and refuses an aircraft without pitch contro
   try {
     const before = snapshot(),
       plan = planLandingTrim(f);
-    assert.ok(plan && plan.speed > 60 && plan.speed < 90);
+    assert.ok(plan && plan.speed > 50 && plan.speed < 90);
     assert.equal(snapshot(), before);
     assert.ok(Math.abs(plan.pitchCommand) < 0.8);
     assert.ok(plan.throttle > 0 && plan.throttle < 1);

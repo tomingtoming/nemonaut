@@ -1,5 +1,7 @@
 import {
   flapControl,
+  spoilerControl,
+  stabilizerTrimLabel,
   stageKey,
   sasKey,
   cameraFrameKey,
@@ -42,6 +44,11 @@ const FLIGHT_KEYS: Rows = [
     '動力付きの車輪で前後・操舵（Spaceは要らない。ブレーキは自動で解除）'
   ],
   [flapControl.code.slice(3), 'フラップを1段展開（3段の次は格納）'],
+  [
+    spoilerControl.code.slice(3),
+    'スポイラー：格納 → 待機（接地・推力0で自動展開）→ 展開（スピードブレーキ）'
+  ],
+  [stabilizerTrimLabel, '水平安定板トリム：機首上げ / 機首下げ（旅客機。SAS・自動操縦の間は自動）'],
   [wheelBrake.code.slice(3), wheelBrake.action],
   [landingGear.code.slice(3), 'ランディングギアの出し入れ（接地中は格納できない）'],
   [stageKey, 'エンジン始動 / 次段'],

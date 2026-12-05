@@ -256,6 +256,8 @@ export function mountKspLayout(): void {
     element(document, '#brake', 'button'),
     element(document, '#gear', 'button'),
     element(document, '#flaps', 'button'),
+    element(document, '#spoilers', 'button'),
+    element(document, '#stabilizerTrim', 'output'),
     element(document, '#precisionControl', 'button'),
     closest(element(document, '#rcsEnabled', 'input'), 'label', 'label')
   );

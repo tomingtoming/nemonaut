@@ -1,3 +1,5 @@
+import type {SpoilerMode} from './wing-section.js';
+import {STABILIZER_NOSE_UP, STABILIZER_NOSE_DOWN} from './stabilizer-trim.js';
 import {saveKind, isSaveKind} from './app-id.js';
 import {SAVED_PART_FRAME, convertSavedPartFrame} from './part-save-frame.js';
 import {validateFailureEvents, type FailureEvent} from './failure-events.js';
@@ -87,6 +89,14 @@ export interface SavedFlight {
   /** Landing gear down; saves written before it load with the gear down. */
   gearDeployed?: boolean;
   flapStage?: number;
+  /** Where the flaps stand on their way to the stage (core.ts flapPosition); absent in older saves: at it. */
+  flapPosition?: number;
+  /** Spoiler mode and how far the spoilers stand (wing-section.ts); absent in older saves: retracted. */
+  spoilerMode?: SpoilerMode;
+  spoilers?: number;
+  /** The trimmable stabilizer's incidence and setting (stabilizer-trim.ts, degrees); absent in older saves: 0. */
+  stabilizer?: number;
+  stabilizerTarget?: number;
   rcsEnabled?: boolean;
   fuel: [string, number][];
   charge?: [string, number][];
@@ -202,6 +212,11 @@ export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
     state,
     gearDeployed: f.gearDeployed,
     flapStage: f.flapStage,
+    flapPosition: f.flapPosition,
+    spoilerMode: f.spoilerMode,
+    spoilers: f.spoilers,
+    stabilizer: f.stabilizer,
+    stabilizerTarget: f.stabilizerTarget,
     rcsEnabled: f.rcsEnabled,
     fuel: [...f.fuel],
     charge: [...f.charge],
@@ -266,6 +281,22 @@ export function loadFlight(
     value.flapStage === undefined ||
       (Number.isInteger(value.flapStage) && value.flapStage >= 0 && value.flapStage <= 3)
   );
+  check(
+    value.flapPosition === undefined ||
+      (Number.isFinite(value.flapPosition) && value.flapPosition >= 0 && value.flapPosition <= 3)
+  );
+  check(value.spoilerMode === undefined || ['retracted', 'armed', 'extended'].includes(value.spoilerMode));
+  check(
+    value.spoilers === undefined ||
+      (typeof value.spoilers === 'number' && value.spoilers >= 0 && value.spoilers <= 1)
+  );
+  for (const key of ['stabilizer', 'stabilizerTarget'] as const)
+    check(
+      value[key] === undefined ||
+        (Number.isFinite(value[key]) &&
+          value[key] >= STABILIZER_NOSE_UP &&
+          value[key] <= STABILIZER_NOSE_DOWN)
+    );
   check(value.state && typeof value.state === 'object');
   for (const k of flags) check(typeof value.state[k] === 'boolean');
   for (const k of numberKeys) {
@@ -465,6 +496,11 @@ export function loadFlight(
   f.brake = s.brake;
   f.gearDeployed = value.gearDeployed ?? true;
   f.flapStage = value.flapStage ?? 0;
+  f.flapPosition = value.flapPosition ?? f.flapStage;
+  f.spoilerMode = value.spoilerMode ?? 'retracted';
+  f.spoilers = value.spoilers ?? 0;
+  f.stabilizer = value.stabilizer ?? 0;
+  f.stabilizerTarget = value.stabilizerTarget ?? f.stabilizer;
   f.reactionEnabled = s.reactionEnabled;
   f.steeringEnabled = s.steeringEnabled;
   f.driveEnabled = s.driveEnabled;

@@ -30,7 +30,17 @@ test('batched wing loads preserve mixed media, part order and previous reads on 
     aspect: 3 + (i % 4),
     medium,
     soundSpeed,
-    thickness: 0.04 + 0.02 * (i % 5)
+    thickness: 0.04 + 0.02 * (i % 5),
+    // Every other row with flaps or spoilers out, across the shifted stall and past it.
+    section:
+      i % 2
+        ? {
+            camber: (i % 4 === 3 ? -1 : 1) * (0.3 + 0.2 * (i % 3)),
+            stallShift: (-1 - i) * (Math.PI / 180),
+            extraDrag: 0.02 * i,
+            liftShare: i % 3 ? 1 : 0.4
+          }
+        : undefined
   }));
   const loads = wingLoads(rows);
   assert.deepEqual(wingLoads([]), []);
@@ -45,7 +55,8 @@ test('batched wing loads preserve mixed media, part order and previous reads on 
       row.soundSpeed,
       row.angle,
       row.aspect,
-      row.thickness
+      row.thickness,
+      row.section
     );
     assert.equal(loads[i].stalled, reference.stalled);
     assert.ok(Math.abs(loads[i].alpha - reference.alpha) < 1e-12);
@@ -69,6 +80,8 @@ function flightLoads(kind, localFlow, fuel) {
       .add(new Vector3(...localFlow).applyQuaternion(flight.q));
     flight.omega.copy(surfaceAngularVelocity()).add(new Vector3(0.04, -0.06, 0.1).applyQuaternion(flight.q));
     flight.sas = false;
+    // The runway sets an airliner's trimmable stabilizer before the taxi; these loads are recorded untrimmed.
+    flight.stabilizer = flight.stabilizerTarget = 0;
     // Observe forces at the physics boundary; only drag acts at the COM of these unpowered airborne craft.
     const loads = [],
       original = flight.body.addForceAtPoint.bind(flight.body),

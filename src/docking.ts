@@ -112,6 +112,11 @@ function rebuilt(source: Flight, parts: FlightPart[], sources: readonly Flight[]
   out.brake = source.brake;
   out.gearDeployed = source.gearDeployed;
   out.flapStage = source.flapStage;
+  out.flapPosition = source.flapPosition;
+  out.spoilerMode = source.spoilerMode;
+  out.spoilers = source.spoilers;
+  out.stabilizer = source.stabilizer;
+  out.stabilizerTarget = source.stabilizerTarget;
   out.reactionEnabled = source.reactionEnabled;
   out.steeringEnabled = source.steeringEnabled;
   out.driveEnabled = source.driveEnabled;

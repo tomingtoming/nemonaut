@@ -59,7 +59,8 @@ import {PARTS, type Part} from './catalog.js';
 import {shroudedEngines} from './engine-shrouds.js';
 import RAPIER from './physics.js';
 import {wingLoads} from './wing-loads.js';
-import {mainWings, protectPitch, wingAngleOfAttack} from './aoa-protection.js';
+import {AOA_LIMIT, mainWings, protectPitch, wingAngleOfAttack} from './aoa-protection.js';
+import {wingSections, sectionCamberLift, spoilerTarget, type SpoilerMode} from './wing-section.js';
 import {wingAspects, panelAspect, wingThickness} from './wing-aspect.js';
 import {
   partRotation,
@@ -68,6 +69,7 @@ import {
   aeroPoint,
   aeroAnalysis,
   flapDeflection,
+  flapSetting,
   surfaceForceScale,
   controlDeflection,
   type AeroPart,
@@ -100,6 +102,16 @@ import {
   type ResourcePart
 } from './resources.js';
 import {centerOfMass} from './center-of-mass.js';
+import {takeoffStabilizer} from './landing-trim.js';
+import {
+  hasStabilizerTrim,
+  autoStabilizerTarget,
+  stabilizerEquivalent,
+  stabilizerDeflection,
+  clampStabilizer,
+  protectTail,
+  STABILIZER_RATE
+} from './stabilizer-trim.js';
 import {scrapes, scrapeStep, type ScrapeContact} from './belly-scrape.js';
 import {validateActionGroups} from './action-groups.js';
 import {isPaintId} from './paint.js';
@@ -154,6 +166,8 @@ export interface FlightInput {
   portForward?: number;
   portRight?: number;
   portUp?: number;
+  /** The THS trim switch (stabilizer-trim.ts): +1 trims nose up, -1 nose down, at the stabilizer's rate. */
+  stabilizerTrim?: number;
 }
 /** Wheel animation and suspension state per wheel part (plain data: structured-cloned, never a Vector3). */
 export interface WheelMotion {
@@ -169,6 +183,8 @@ export interface WheelMotion {
 // does: a damped spring (per kilogram carried: 1/s² and 1/s) ties it to the point where it stopped and holds
 // any force below the grip limit, which a force proportional to speed alone cannot do without creeping.
 // The damping keeps the explicit force stable at 60 Hz steps for a craft that rocks on its gear.
+/** How fast the flaps travel (stages a second): five seconds a stage, fifteen out to the landing setting. */
+export const FLAP_TRAVEL = 0.2;
 const TYRE_GRIP_STIFFNESS = 160,
   TYRE_GRIP_DAMPING = 16,
   TYRE_GRIP_SPEED = 0.01;
@@ -444,6 +460,23 @@ export class Flight {
   declare fuel: FuelMap;
   /** Landing gear down: one switch for the vessel's retractable gear, deployed at launch. */
   flapStage = 0;
+  /**
+   * Where the flaps stand, in stages: they travel to the selected stage at FLAP_TRAVEL stages a second, as
+   * an airliner's flaps take some fifteen seconds to run out to the landing setting.
+   */
+  flapPosition = 0;
+  /**
+   * Spoilers (wing-section.ts): retracted; armed, to deploy as ground spoilers when the wheels touch with
+   * the throttle at idle; or extended as speedbrakes. `spoilers` is how far they stand out (0 to 1).
+   */
+  spoilerMode: SpoilerMode = 'retracted';
+  spoilers = 0;
+  /**
+   * The trimmable horizontal stabilizer (stabilizer-trim.ts): its incidence (degrees, leading edge up
+   * positive) and the setting it moves to at its rate.
+   */
+  stabilizer = 0;
+  stabilizerTarget = 0;
   declare gearDeployed: boolean;
   declare gimbals: Map<string, T.Vector3>;
   declare ground: import('./physics.js').Collider | undefined;
@@ -591,6 +624,11 @@ export class Flight {
     );
     this.colliders = new Map();
     this.buildColliders();
+    // On the runway the crew sets the trimmable stabilizer before the taxi: balanced at the rotation speed
+    // in the ground attitude, so the stick rotates the craft and it does not lift its nose wheel by itself
+    // (the take-off pilot sets its own, for the rotation attitude: takeoff-prototype.ts).
+    if (environment === 'runway' && hasStabilizerTrim(this.parts))
+      this.stabilizer = this.stabilizerTarget = takeoffStabilizer(this, {alpha: 0});
     if (environment === 'entry') {
       this.vel.set(0, -80, 2200);
       this.q.setFromUnitVectors(up, this.vel.clone().normalize().negate());
@@ -805,6 +843,11 @@ export class Flight {
         child.brake = this.brake;
         child.gearDeployed = this.gearDeployed;
         child.flapStage = this.flapStage;
+        child.flapPosition = this.flapPosition;
+        child.spoilerMode = this.spoilerMode;
+        child.spoilers = this.spoilers;
+        child.stabilizer = this.stabilizer;
+        child.stabilizerTarget = this.stabilizerTarget;
         child.sas = branch.some(p => PARTS[p.type].control) && this.sas;
         child.holdQ = this.q.clone();
         for (const key of ['reactionEnabled', 'driveEnabled', 'steeringEnabled', 'rcsEnabled'] as const)
@@ -1103,6 +1146,26 @@ export class Flight {
         commands[name] = T.MathUtils.clamp(commands[name] + correction[axis], -1, 1);
     } else this.trim = handOverSasTrim(this, this.trim);
     commands.pitch = T.MathUtils.clamp(commands.pitch + this.trim, -1, 1);
+    // Spoilers move to their setting in about a second. The wing sections follow the flaps as they stand
+    // (a flaperon droops at once with its setting, its roll deflection apart) and the spoilers.
+    this.flapPosition += T.MathUtils.clamp(
+      this.flapStage - this.flapPosition,
+      -FLAP_TRAVEL * dt,
+      FLAP_TRAVEL * dt
+    );
+    this.spoilers += T.MathUtils.clamp(
+      spoilerTarget(this.spoilerMode, this.telemetry.contacts > 0, this.throttle) - this.spoilers,
+      -dt,
+      dt
+    );
+    const sections = wingSections(
+      this.parts,
+      p =>
+        PARTS[p.type].controlAxis
+          ? flapSetting(p.type, this.flapPosition)
+          : T.MathUtils.radToDeg(Math.abs(this.deflections.get(p.id) ?? 0)),
+      this.spoilers
+    );
     // Angle-of-attack protection while SAS or an autopilot flies a winged craft through the air: the pitch
     // command eases off before the main wing stalls (aoa-protection.ts). With SAS off the stick is raw.
     if (
@@ -1117,8 +1180,51 @@ export class Flight {
         commands.pitch = protectPitch(
           commands.pitch,
           wingAngleOfAttack(wings, relativeVelocity.clone().applyQuaternion(inverse)),
+          -relativeOmega.clone().applyQuaternion(inverse).x,
+          // Flaps stall the wing earlier: the limit keeps its margin under the flapped stall.
+          AOA_LIMIT + Math.min(0, ...wings.map(p => sections.get(p.id)?.stallShift ?? 0))
+        );
+      // A trimmed tail keeps its elevators under their stall (stabilizer-trim.ts).
+      if (hasStabilizerTrim(this.parts))
+        commands.pitch = protectTail(
+          this.parts,
+          st.com,
+          relativeVelocity.clone().applyQuaternion(inverse),
+          this.stabilizer,
+          commands,
           -relativeOmega.clone().applyQuaternion(inverse).x
         );
+    }
+    // The trimmable stabilizer: the trim switch moves it at its rate; with SAS holding the attitude it trims
+    // itself to carry the elevators' steady load (not while the pilot holds the stick, which would wind it
+    // to the stop; the aircraft autopilots trim it themselves, stabilizer-trim.ts autopilotTrim); with SAS
+    // off it takes over the pitch trim, so the
+    // elevators come back to neutral as it moves. Either way it then moves to its setting at its rate.
+    if (hasStabilizerTrim(this.parts)) {
+      const flying =
+        !this.rocketAxes && !this.telemetry.groundContact && (density * relativeVelocity.lengthSq()) / 2 > 50;
+      if (input.stabilizerTrim)
+        this.stabilizerTarget = clampStabilizer(
+          this.stabilizer - T.MathUtils.clamp(input.stabilizerTrim, -1, 1) * STABILIZER_RATE * dt
+        );
+      else if (flying && this.sas && !guided && !(Math.abs(input.pitch ?? 0) > 0.01))
+        this.stabilizerTarget = autoStabilizerTarget(this.parts, st.com, this.stabilizer, commands.pitch, dt);
+      else if (!this.sas && this.trim) {
+        const carried = stabilizerEquivalent(this.parts, st.com, this.trim),
+          moved = clampStabilizer(
+            this.stabilizer + T.MathUtils.clamp(carried, -STABILIZER_RATE * dt, STABILIZER_RATE * dt)
+          );
+        if (carried) {
+          this.trim *= 1 - (moved - this.stabilizer) / carried;
+          if (Math.abs(this.trim) < 1e-4) this.trim = 0;
+          this.stabilizerTarget = moved;
+        }
+      }
+      this.stabilizer += T.MathUtils.clamp(
+        this.stabilizerTarget - this.stabilizer,
+        -STABILIZER_RATE * dt,
+        STABILIZER_RATE * dt
+      );
     }
     this.engineThrust = engineBurn(
       this.networks,
@@ -1154,13 +1260,24 @@ export class Flight {
     // Retracted gear neither touches the ground nor shares the load.
     const onWheels = (p: FlightPart) => !!PARTS[p.type].wheel && !gearRetracted(p, this.gearDeployed),
       wheelCount = this.parts.filter(onWheels).length,
+      partsById = new Map(this.parts.map(p => [p.id, p])),
       surfaces = this.parts
         .filter(p => PARTS[p.type].wing)
         .map(p => {
           const d = PARTS[p.type];
-          const target = d.flapAngles
-            ? flapDeflection(p, this.flapStage)
-            : controlDeflection(p, st.com, commands);
+          // A flaperon rolls about its drooped setting; its droop cambers the section instead of
+          // turning its panel (wing-section.ts), as does a slotted flap's.
+          const droop = d.fowler ? flapDeflection(p, this.flapPosition) : 0;
+          // The trimmable stabilizer and the elevators on it stand at its incidence.
+          const target =
+            (d.controlAxis
+              ? d.fowler
+                ? controlDeflection(p, st.com, commands) + droop
+                : controlDeflection(p, st.com, commands)
+              : d.flapAngles
+                ? flapDeflection(p, this.flapPosition)
+                : controlDeflection(p, st.com, commands)) +
+            stabilizerDeflection(p, partsById, this.stabilizer);
           const previous = this.deflections.get(p.id) || 0;
           const angle = previous + T.MathUtils.clamp(target - previous, -dt * 1.6, dt * 1.6);
           this.deflections.set(p.id, angle);
@@ -1176,10 +1293,11 @@ export class Flight {
             medium: mediumDensity(density, sub),
             // A surface in water feels no compressibility.
             soundSpeed: sub > 0 ? Infinity : air.soundSpeed,
-            angle,
+            angle: d.fowler ? (d.controlAxis ? angle - droop : 0) : angle,
             area: d.wing ?? 0,
             aspect: this.wingAspect.get(p.id) ?? panelAspect(p.type),
-            thickness: wingThickness(p.type)
+            thickness: wingThickness(p.type),
+            section: sections.get(p.id)
           };
         }),
       loads = wingLoads(surfaces),
@@ -1296,20 +1414,29 @@ export class Flight {
         apply(parachuteDrag(pv, density, d.parachute, state.fraction, mass, dt), wp);
       }
       if (d.wing) {
-        const {point, velocity, medium} = surfaces[surfaceIndex];
+        const {point, velocity, medium, section} = surfaces[surfaceIndex];
         const aero = loads[surfaceIndex++];
-        if (aero.force.lengthSq() > 0)
-          aero.force.multiplyScalar(
-            surfaceForceScale(
-              medium,
-              velocity.length(),
-              d.wing,
-              inverseEffectiveMass(point, new T.Vector3(0, 0, 1).applyQuaternion(orientation)),
-              dt,
-              surfaceShare
-            )
-          );
+        const scale =
+          aero.force.lengthSq() > 0
+            ? surfaceForceScale(
+                medium,
+                velocity.length(),
+                d.wing,
+                inverseEffectiveMass(point, new T.Vector3(0, 0, 1).applyQuaternion(orientation)),
+                dt,
+                surfaceShare
+              )
+            : 1;
+        if (aero.force.lengthSq() > 0) aero.force.multiplyScalar(scale);
         apply(aero.force, point);
+        // A cambered section's added lift acts a quarter chord behind the panel's aerodynamic centre.
+        if (section?.camber && aero.force.lengthSq() > 0) {
+          const lift = sectionCamberLift(section, medium, d.wing, orientation, velocity).multiplyScalar(
+            scale
+          );
+          apply(lift, new T.Vector3(0, -0.25 * (d.chord || 1), 0).applyQuaternion(orientation).add(point));
+          apply(lift.negate(), point);
+        }
         if (!this.failureDynamics && p.parent && aero.force.length() > d.wing * (d.breakPressure ?? 60000)) {
           failedParts.add(p.id);
           recordFailure(this, p, 'structural', {speed: velocity.length(), position: point});

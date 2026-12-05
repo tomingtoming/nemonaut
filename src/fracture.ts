@@ -1,3 +1,4 @@
+import type {SpoilerMode} from './wing-section.js';
 import * as T from 'three';
 import {PARTS, type Part} from './catalog.js';
 import {normalizeSymmetry} from './symmetry.js';
@@ -53,6 +54,11 @@ export interface FractureFlight {
   brake: boolean;
   gearDeployed: boolean;
   flapStage: number;
+  flapPosition: number;
+  spoilerMode: SpoilerMode;
+  spoilers: number;
+  stabilizer: number;
+  stabilizerTarget: number;
   navigationFrame: string;
   navigationAuto: boolean;
   reactionEnabled: boolean;
@@ -171,6 +177,11 @@ export function fractureVessel(
     v.brake = before.brake;
     v.gearDeployed = before.gearDeployed;
     v.flapStage = before.flapStage;
+    v.flapPosition = before.flapPosition;
+    v.spoilerMode = before.spoilerMode;
+    v.spoilers = before.spoilers;
+    v.stabilizer = before.stabilizer;
+    v.stabilizerTarget = before.stabilizerTarget;
     v.navigationFrame = before.navigationFrame;
     v.navigationAuto = before.navigationAuto;
     v.reactionEnabled = before.reactionEnabled;

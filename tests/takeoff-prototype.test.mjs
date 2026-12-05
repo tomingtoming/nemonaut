@@ -34,8 +34,14 @@ test('experimental attitude loop retains guidance between samples without changi
   }
 });
 
-test('loaded cargo aborts a normal departure and stops before runway end', () => {
-  const f = new Flight(preset('transport-cargo'), 'runway', 161700);
+test('loaded cargo short of thrust aborts a normal departure and stops before runway end', () => {
+  // Trimmed for take-off by its stabilizer the full cargo transport lifts off in about 680 m; on its two
+  // inner engines alone it would need about 2180 m, past the runway's end.
+  const f = new Flight(
+    preset('transport-cargo').filter(p => !(p.type === 'transportJet' && Math.abs(p.p[0]) > 10)),
+    'runway',
+    161700
+  );
   f.stageNext();
   try {
     const p = new TakeoffPrototype(f, {

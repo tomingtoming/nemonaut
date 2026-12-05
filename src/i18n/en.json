@@ -2449,5 +2449,17 @@
  "別のタブでゲームが保存されました。古い状態で上書きしないよう、このタブの自動保存を停止しています。": "The game was saved in another tab. Autosave is stopped in this tab so it does not overwrite that save with older progress.",
  "再読み込みして最新の保存を開く": "Reload to open the latest save",
  "別のタブでゲームが保存されています": "The game has been saved in another tab",
- "このブラウザでは保存できません。サイトデータの保存がブロックされているため、タブを閉じると進行は失われます。": "This browser cannot save the game. Site data is blocked, so progress is lost when the tab is closed."
+ "このブラウザでは保存できません。サイトデータの保存がブロックされているため、タブを閉じると進行は失われます。": "This browser cannot save the game. Site data is blocked, so progress is lost when the tab is closed.",
+ "スポイラー": "Spoilers",
+ "スポイラー：格納 → 待機（接地・推力0で自動展開）→ 展開（スピードブレーキ）": "Spoilers: stowed → armed (deploy on touchdown at idle thrust) → extended (speedbrakes)",
+ "大型フラップ": "Large flap",
+ "主翼後縁の隙間付きフラップ。Fで離陸・進入・着陸の3段。取り付けた主翼の揚力も増やす。": "A slotted flap for a wing trailing edge. F sets take-off, approach and landing in three steps. It also raises the lift of the wing it is mounted on.",
+ "大型フラッペロン": "Large flaperon",
+ "エルロンとフラップを兼ねる後縁舵面。左右差でロール、Fで3段に下がり主翼の揚力を増やす。": "A trailing-edge surface that is both aileron and flap: it rolls the craft by moving differentially, and F lowers it in three steps to raise the wing's lift.",
+ "「SPOILER」ボタン": "SPOILER button",
+ "N · スポイラー：格納 → 待機（接地・推力0で自動展開）→ 展開（スピードブレーキ）": "N · Spoilers: stowed → armed (deploy on touchdown at idle thrust) → extended (speedbrakes)",
+ "水平安定板トリム（THS）": "Trimmable stabilizer (THS)",
+ "水平安定板トリム：機首上げ / 機首下げ（旅客機。SAS・自動操縦の間は自動）": "Stabilizer trim: nose up / nose down (airliners; automatic under SAS or the autopilot)",
+ "SAS・自動操縦で自動": "Automatic under SAS or the autopilot",
+ "End / Home · 水平安定板トリム（THS）：機首上げ / 機首下げ。SAS・自動操縦の間は自動でトリム": "End / Home · Trimmable stabilizer (THS): nose up / nose down. Trims itself under SAS or the autopilot"
 }

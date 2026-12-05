@@ -4,6 +4,7 @@
 // capture listener is registered between them by initDockingUi).
 import {
   flapControl,
+  spoilerControl,
   stageKey,
   sasKey,
   cameraFrameKey,
@@ -79,6 +80,7 @@ export function wireKeyboard() {
       if (e.code === stageKey) stage();
       if (e.code === wheelBrake.code) $('#' + wheelBrake.button, 'button').click();
       if (e.code === flapControl.code) $('#' + flapControl.button, 'button').click();
+      if (e.code === spoilerControl.code) $('#' + spoilerControl.button, 'button').click();
       if (e.code === landingGear.code) $('#' + landingGear.button, 'button').click();
       if (e.code === sasKey) $('#sas', 'button').click();
       const group = actionGroupKey(e.code);

@@ -93,8 +93,16 @@ test('acceleration guidance at roll gain 4 now captures the cargo final it used 
   assert.ok(r.touch.impact > -3);
   assert.ok(Math.abs(r.final.heading - 90) < 5);
 });
+// The light cargo transport once ran out of elevator at its lift-only speed; its trimmable stabilizer now
+// trims it there and it lands. The plane, with elevators alone, still runs out at a lift-only angle of 16°.
 test('sustained sink before the final corridor triggers recovery without contact', () => {
-  const r = runLandingProfile({kind: 'transport-cargo', fuelLoad: 0.25, speedFloor: 0, useTrimPlan: false});
+  const r = runLandingProfile({
+    kind: 'plane',
+    fuelLoad: 0.25,
+    speedFloor: 0,
+    approachAlpha: 16,
+    useTrimPlan: false
+  });
   assert.equal(r.result, 'go-around');
   assert.deepEqual(r.abort.reasons, ['sink-rate']);
   assert.ok(r.abort.remaining > 2000);

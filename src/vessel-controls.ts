@@ -1,5 +1,8 @@
 import {
   flapControl,
+  spoilerControl,
+  stabilizerTrimControl,
+  stabilizerTrimLabel,
   stageKey,
   sasKey,
   throttleKeys,
@@ -97,6 +100,16 @@ export function vesselControls(
     rows.push({action: wheelBrake.action, how: touch ? '「BRAKE」ボタン' : wheelBrake.code.slice(3)});
   if (has(d => d[flapControl.capability]))
     rows.push({action: flapControl.action, how: touch ? '「FLAP」ボタン' : flapControl.code.slice(3)});
+  if (has(d => d[spoilerControl.capability]))
+    rows.push({
+      action: spoilerControl.action,
+      how: touch ? '「SPOILER」ボタン' : spoilerControl.code.slice(3)
+    });
+  if (has(d => d[stabilizerTrimControl.capability]))
+    rows.push({
+      action: stabilizerTrimControl.action,
+      how: touch ? 'SAS・自動操縦で自動' : stabilizerTrimLabel
+    });
   if (hasRetractableGear(parts))
     rows.push({
       action: landingGear.action,

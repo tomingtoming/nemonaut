@@ -6,6 +6,23 @@ export const flapControl = {
   capability: 'flapAngles'
 } as const;
 export const landingGear = {code: 'KeyG', button: 'gear', action: 'ギアの出し入れ'} as const;
+export const spoilerControl = {
+  code: 'KeyN',
+  button: 'spoilers',
+  action: 'スポイラー',
+  capability: 'spoilers'
+} as const;
+/**
+ * The trimmable stabilizer's trim switch (stabilizer-trim.ts), held: End trims nose up, Home nose down, as
+ * FlightGear binds its elevator trim.
+ */
+export const stabilizerTrimKeys = ['End', 'Home'] as const;
+export const stabilizerTrimLabel = stabilizerTrimKeys.join(' / ');
+export const stabilizerTrimControl = {
+  readout: 'stabilizerTrim',
+  action: '水平安定板トリム（THS）',
+  capability: 'trimmable'
+} as const;
 export const armChutes = {
   code: 'KeyH',
   button: 'armChutes',
@@ -75,6 +92,8 @@ const flightKeys = new Set([
   wheelBrake.code,
   sasKey,
   flapControl.code,
+  spoilerControl.code,
+  ...stabilizerTrimKeys,
   landingGear.code,
   cameraFrameKey,
   'CapsLock',
@@ -86,6 +105,10 @@ export function acceptsFlightKey(target: EventTarget | null, code: string): bool
   if (!target) throw Error('キー入力の対象がありません');
   if ('isContentEditable' in target && target.isContentEditable) return false;
   const tag = 'tagName' in target ? target.tagName : undefined;
-  if (tag === 'INPUT') return 'type' in target && target.type === 'range' && flightKeys.has(code);
+  // A focused slider keeps its own range keys, Home and End among them (the stabilizer trim).
+  if (tag === 'INPUT')
+    return (
+      'type' in target && target.type === 'range' && flightKeys.has(code) && code !== 'Home' && code !== 'End'
+    );
   return tag !== 'SELECT' && tag !== 'TEXTAREA';
 }

@@ -98,6 +98,8 @@ function landAndRoll({kind, offset = 0, touchdownAlong = null, rolloutControl = 
     return {
       fixture,
       result: pilot.phase,
+      flapStage: f.flapStage,
+      spoilerMode: f.spoilerMode,
       crashed: f.crashed,
       initialParts,
       remainingParts: f.parts.length,
@@ -109,10 +111,13 @@ function landAndRoll({kind, offset = 0, touchdownAlong = null, rolloutControl = 
     f.dispose();
   }
 }
-test('landing guidance keeps a normal touchdown gentle and, touching down 1000 m along, brakes at once and stops on the runway', () => {
+test('landing guidance keeps a normal touchdown gentle and, touching down 1200 m along, brakes at once and stops on the runway', () => {
   for (const kind of ['plane', 'plane-large', 'transport-cargo']) {
     const normal = landAndRoll({kind, offset: 200});
     assert.equal(normal.result, 'stopped', kind);
+    // At rest the landing leaves the flaps up and the spoilers stowed for the next take-off.
+    assert.equal(normal.flapStage, 0, kind);
+    assert.equal(normal.spoilerMode, 'retracted', kind);
     assert.equal(normal.crashed, false);
     assert.equal(normal.initialParts, normal.remainingParts);
     assert.ok(normal.worst.impact > -3, kind + ' ' + JSON.stringify(normal.worst));
@@ -122,11 +127,14 @@ test('landing guidance keeps a normal touchdown gentle and, touching down 1000 m
         normal.track.maxCross < RUNWAY.width / 2
     );
     // The same late touchdown with the rollout control switched off: brakes held from contact
-    // and no pitch damping.
-    const baseline = landAndRoll({kind, touchdownAlong: 1000, rolloutControl: false});
-    const late = landAndRoll({kind, touchdownAlong: 1000});
+    // and no pitch damping. 1200 m along leaves 400 m: less than the control's stopping estimate at
+    // every craft's touchdown speed, also the slowest, the Albatross's 60 m/s on full flaps (437 m). (At
+    // 1050 m the cargo transport's 64 m/s and the Albatross's, trimmed slower by their stabilizers, left
+    // room to wait for the nose wheel.)
+    const baseline = landAndRoll({kind, touchdownAlong: 1200, rolloutControl: false});
+    const late = landAndRoll({kind, touchdownAlong: 1200});
     assert.deepEqual(late.fixture, baseline.fixture);
-    assert.ok(Math.abs(late.fixture.along - 1000) < 0.01);
+    assert.ok(Math.abs(late.fixture.along - 1200) < 0.01);
     assert.equal(baseline.result, 'stopped', kind);
     assert.equal(late.result, 'stopped', kind);
     assert.equal(late.touchdown.brake, true, 'no braking delay when the runway is short');
@@ -135,7 +143,7 @@ test('landing guidance keeps a normal touchdown gentle and, touching down 1000 m
     assert.ok(late.track.maxAlong < baseline.track.maxAlong);
     assert.ok(
       late.track.maxAlong < RUNWAY.length &&
-        late.track.minAlong > 990 &&
+        late.track.minAlong > 1190 &&
         late.track.maxCross < RUNWAY.width / 2
     );
     // Immediate braking prioritizes stopping distance; do not claim all impacts > -3.

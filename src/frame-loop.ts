@@ -1,5 +1,13 @@
 import {showBrakeState} from './flight-controls.js';
-import {rollCommand, throttleUp, throttleDown, keyAxis, pitchKeys, yawKeys} from './flight-keyboard.js';
+import {
+  rollCommand,
+  throttleUp,
+  throttleDown,
+  keyAxis,
+  pitchKeys,
+  yawKeys,
+  stabilizerTrimKeys
+} from './flight-keyboard.js';
 import {overWater, surfaceOrientation} from './surface-frame.js';
 import {applyShadowFit, fitShadow, partsRadius} from './flight-shadows.js';
 import {SUN_DIRECTION} from './power.js';
@@ -238,6 +246,7 @@ export function startFrameLoop(
                 drive: pitch,
                 pitch,
                 yaw: keyAxis(keys, yawKeys),
+                stabilizerTrim: keyAxis(keys, stabilizerTrimKeys),
                 roll: rollCommand(keys),
                 assemblyAttitude: autopilotCommands,
                 ...dockingCommands

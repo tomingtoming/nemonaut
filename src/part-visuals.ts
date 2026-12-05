@@ -59,7 +59,7 @@ export function makePartVisual(p: FlightPart) {
   o.userData.partId = p.id;
   const visual = cloneModel(p.type);
   paintModel(visual, p.paint);
-  if (PARTS[p.type].controlAxis || PARTS[p.type].flapAngles) {
+  if (PARTS[p.type].controlAxis || PARTS[p.type].flapAngles || PARTS[p.type].trimmable) {
     const hinge = makeSurfaceHinge(visual, PARTS[p.type]);
     o.add(hinge);
     o.userData.hinge = hinge;

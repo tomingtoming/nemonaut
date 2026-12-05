@@ -13,7 +13,29 @@ interface LargeVariant {
   thrustMachCurve?: readonly (readonly [number, number])[];
   name: string;
   code: string;
+  /** A slotted flap (catalog.ts fowler) at these settings (degrees down). */
+  flap?: {
+    angles: readonly [number, number, number];
+    fowler: NonNullable<ScalablePart['fowler']>;
+  };
+  spoilers?: boolean;
+  /** A trimmable horizontal stabilizer (stabilizer-trim.ts), pivoting about its rear spar. */
+  trimmable?: boolean;
+  /** Drop the base part's control axis: a flap cut from an aileron does not roll the craft. */
+  fixed?: boolean;
+  /** Another part's model, where the variant has none of its own. */
+  model?: string;
+  desc?: string;
 }
+/**
+ * A single-slotted flap of an airliner (Boeing 737 and A320 class, from memory): the section lift it adds at
+ * take-off, approach and landing settings, about 1.3 at 40° (with the wing's flapped span this is a wing
+ * CLmax 0.8-1.2 higher), the stall 1-3° earlier, and its profile drag, about 0.09 at the landing setting.
+ */
+const SLOTTED_FLAP = {
+  angles: [10, 25, 40],
+  fowler: {camber: [0.4, 0.9, 1.3], stall: [-1, -2, -3], drag: [0.01, 0.04, 0.09]}
+} as const;
 /**
  * Thrust lapse of a high-bypass turbofan at a fixed air density (CFM56, GE90 class): the ram drag of the
  * large air flow grows with the flight speed faster than the gross thrust, so thrust falls steeply
@@ -52,9 +74,23 @@ export const LARGE_VARIANTS = {
   // cone that closed it before. Those were 3.25 m long; the new cone's middle, where the tail stands, is
   // where the old cone's was, so the tail arm is the same and the craft 1.25 m longer.
   tailConeLarge: {base: 'tailCone', scale: 3, massScale: 6, name: '大型テールコーン', code: 'TL-4.5'},
-  transportWingRoot: {base: 'wing', scale: 7, massScale: 'area', name: '大型内翼区画', code: 'WI-14'},
+  transportWingRoot: {
+    base: 'wing',
+    scale: 7,
+    massScale: 'area',
+    name: '大型内翼区画',
+    code: 'WI-14',
+    spoilers: true
+  },
   enginePylon: {base: 'truss', scale: 1.5, massScale: 4, name: 'エンジンパイロン', code: 'PY-15'},
-  transportWing: {base: 'wing', scale: 7, massScale: 'area', name: '大型外翼区画', code: 'TW-14'},
+  transportWing: {
+    base: 'wing',
+    scale: 7,
+    massScale: 'area',
+    name: '大型外翼区画',
+    code: 'TW-14',
+    spoilers: true
+  },
   // A 180 kN high-bypass nacelle, 2.5 m across and 4.8 m long, as the RB211-535 or PW2037 class (about
   // 190 and 170 kN, fans 1.9-2.0 m, nacelles about 2.5 m across and 5 m long; from memory). Scaled 3 times
   // all round it stood 3.75 m across, and its nacelle cost 6 kN of drag at cruise.
@@ -73,7 +109,8 @@ export const LARGE_VARIANTS = {
     scale: 5,
     massScale: 'area',
     name: '大型安定板 9 m',
-    code: 'TS-9'
+    code: 'TS-9',
+    trimmable: true
   },
   transportElevator: {
     base: 'elevator',
@@ -110,10 +147,41 @@ export const LARGE_VARIANTS = {
     name: '大型ターボファン',
     code: 'TF-90'
   },
-  wingLarge: {base: 'wing', scale: 3, massScale: 'area', name: '大型主翼', code: 'SW-6'},
-  stabilizerLarge: {base: 'stabilizer', scale: 3, massScale: 'area', name: '大型安定板', code: 'ST-5.4'},
+  wingLarge: {base: 'wing', scale: 3, massScale: 'area', name: '大型主翼', code: 'SW-6', spoilers: true},
+  stabilizerLarge: {
+    base: 'stabilizer',
+    scale: 3,
+    massScale: 'area',
+    name: '大型安定板',
+    code: 'ST-5.4',
+    trimmable: true
+  },
   elevatorLarge: {base: 'elevator', scale: 3, massScale: 'area', name: '大型エレベーター', code: 'EL-5.4'},
   aileronLarge: {base: 'aileron', scale: 3, massScale: 'area', name: '大型エルロン', code: 'AL-4.2'},
+  // A trailing-edge flap the size of the large aileron, for the inner wing beside it.
+  flapLarge: {
+    base: 'aileron',
+    scale: 3,
+    massScale: 'area',
+    name: '大型フラップ',
+    code: 'FP-4.2',
+    flap: SLOTTED_FLAP,
+    fixed: true,
+    model: 'aileronLarge',
+    desc: '主翼後縁の隙間付きフラップ。Fで離陸・進入・着陸の3段。取り付けた主翼の揚力も増やす。'
+  },
+  // The large aileron drooping with the flaps as well (a flaperon, as on the 787's inner wing): on a wing
+  // whose aileron leaves no room for a flap.
+  flaperonLarge: {
+    base: 'aileron',
+    scale: 3,
+    massScale: 'area',
+    name: '大型フラッペロン',
+    code: 'FR-4.2',
+    flap: SLOTTED_FLAP,
+    model: 'aileronLarge',
+    desc: 'エルロンとフラップを兼ねる後縁舵面。左右差でロール、Fで3段に下がり主翼の揚力を増やす。'
+  },
   rudderLarge: {base: 'rudder', scale: 3, massScale: 'area', name: '大型ラダー', code: 'RD-2.4'},
   nosegearLarge: {base: 'nosegear', scale: 3, massScale: 'area', name: '大型操向前脚', code: 'NG-2.1'},
   maingearLarge: {base: 'maingear', scale: 3, massScale: 'area', name: '大型主脚', code: 'MG-2.1'},
@@ -166,6 +234,16 @@ export interface ScalablePart {
   dragBox?: {size: number[]; center?: number[]};
   hingePivot?: number[];
   wing?: number;
+  flapAngles?: readonly [number, number, number];
+  fowler?: {
+    camber: readonly [number, number, number];
+    stall: readonly [number, number, number];
+    drag: readonly [number, number, number];
+  };
+  spoilers?: boolean;
+  trimmable?: boolean;
+  controlAxis?: string;
+  maxDeflection?: number;
   wheel?: boolean;
   gimbal?: number;
   gimbalPivot?: number[];
@@ -240,6 +318,21 @@ export function installLargeParts(parts: Record<string, ScalablePart>): void {
               : d.wheel
                 ? '大型航空機用。接地・自由転動・制動。前脚のみA/D操向。飛行中は格納可能。'
                 : '大型機の独立した組立部品。接続・保存・質量計算に対応。';
+    if (spec.flap) {
+      d.flapAngles = spec.flap.angles;
+      d.fowler = spec.flap.fowler;
+    }
+    if (spec.spoilers) d.spoilers = true;
+    if (spec.trimmable) {
+      d.trimmable = true;
+      d.hingePivot = [0, -d.size[1] / 2, 0];
+    }
+    if (spec.fixed) {
+      delete d.controlAxis;
+      delete d.maxDeflection;
+    }
+    if (spec.model) d.model = spec.model;
+    if (spec.desc) d.desc = spec.desc;
     if (id === 'propellerLarge') {
       d.gimbal = 25;
       d.gimbalPivot = [0, 0, 0];

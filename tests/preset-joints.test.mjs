@@ -225,7 +225,8 @@ const OPEN = {
   // Aircraft are being re-tuned for the new drag model: ailerons hang level behind pitched wings, tail
   // roots are let level into the nacelle or cone, gear hangs from drawn struts, the large jet's engines
   // have no pylons (they stand against the fuselage on its axis, their nozzles 0.6 m past its end), the
-  // transport's shoulder roots, pylons and tailplane are let in.
+  // transport's shoulder roots, pylons and tailplane are let in. Flaps and flaperons hang level behind the
+  // wing as the ailerons do.
   plane: {
     'aileron on wing': 2,
     'stabilizer on jet': 3,
@@ -234,7 +235,7 @@ const OPEN = {
   },
   'plane-large': {
     'jetLarge on fuselageLarge overhangs 0.60 m': 2,
-    'aileronLarge on wingLarge': 2,
+    'flaperonLarge on wingLarge': 2,
     'nosegearLarge on cockpitLarge': 1,
     'maingearLarge on fuselageLarge': 2,
     'stabilizerLarge on tailConeLarge': 3
@@ -243,7 +244,8 @@ const OPEN = {
     'transportWingRoot on transportFuselage': 2,
     'pylonFaired on transportWingRoot': 2,
     'pylonFaired on transportWing': 4,
-    'aileronLarge on transportWingRoot': 2,
+    'flaperonLarge on transportWingRoot': 2,
+    'flapLarge on transportWingRoot': 2,
     'aileronLarge on transportWing': 4,
     'transportStabilizer on transportFuselage': 2,
     'transportStabilizer on transportStabilizer': 2,
@@ -255,7 +257,8 @@ const OPEN = {
     'transportWingRoot on cargoBay': 2,
     'pylonFaired on transportWingRoot': 2,
     'pylonFaired on transportWing': 4,
-    'aileronLarge on transportWingRoot': 2,
+    'flaperonLarge on transportWingRoot': 2,
+    'flapLarge on transportWingRoot': 2,
     'aileronLarge on transportWing': 4,
     'transportStabilizer on transportFuselage': 2,
     'transportStabilizer on transportStabilizer': 2,

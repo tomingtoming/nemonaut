@@ -11,8 +11,31 @@ import {seedSasTrim} from './sas-trim.js';
 import {runwayApproach, RUNWAY} from './runway-navigation.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
+import {PARTS} from './catalog.js';
+import {flapSetting} from './aero.js';
+import {wingSections} from './wing-section.js';
+import {takeoffStabilizer} from './landing-trim.js';
+import {autopilotTrim, hasStabilizerTrim, protectTail} from './stabilizer-trim.js';
 const rad = Math.PI / 180,
   clamp = T.MathUtils.clamp;
+/** The take-off flap setting of a craft with slotted flaps: the first stage, as airliners take off. */
+export const TAKEOFF_FLAP_STAGE = 1;
+/**
+ * The lift coefficient the flaps add to the craft's level wing area as they stand (0 with them up): the
+ * section camber over the panels it acts on, weighted by their area.
+ */
+function flapLift(f: Flight): number {
+  const sections = wingSections(f.parts, p => flapSetting(p.type, f.flapPosition));
+  let area = 0,
+    lift = 0;
+  for (const p of f.parts) {
+    const wing = PARTS[p.type].wing;
+    if (!wing) continue;
+    area += wing;
+    lift += wing * Math.abs(sections.get(p.id)?.camber ?? 0);
+  }
+  return area ? lift / area : 0;
+}
 export interface AutopilotCommands {
   pitch?: number;
   roll?: number;
@@ -71,6 +94,8 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
   declare handoffMode: string;
   declare integral: boolean;
   declare pitchBias: number;
+  /** The pitch servo's last command before the tail's protection limited it: what the guidance asks for. */
+  declare pitchDemand: number | undefined;
   declare rotation: number;
   declare owner: string;
   declare target: TakeoffTarget;
@@ -87,6 +112,8 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
   declare guidanceSample: PitchGuidance['telemetry'] | null;
   declare attitudeTarget: T.Quaternion | undefined;
   declare lateralBias: T.Vector3 | undefined;
+  /** The trimmable stabilizer's take-off setting (landing-trim.ts takeoffStabilizer), set before the roll. */
+  declare takeoffTrim: number | undefined;
   constructor(
     f: Flight,
     {
@@ -136,10 +163,27 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
       speed = v.length(),
       vertical = v.dot(up),
       density = atmosphere(height).density;
-    const minimum = Math.sqrt(
-      (2 * f.stats.mass * bodyGravity(center, f.universalTime).length()) /
-        (density * f.stats.aero.weight * 4.5 * 12 * rad)
-    );
+    // Before the roll the take-off flaps and the stabilizer's take-off setting are set (at once while the
+    // craft stands, as during the taxi); the flaps come up in the climb once it flies fast enough clean.
+    const flapped = f.parts.some(p => PARTS[p.type].fowler);
+    if (this.phase === 'roll' && f.telemetry.contacts) {
+      if (flapped) {
+        f.flapStage = TAKEOFF_FLAP_STAGE;
+        if (speed < 5) f.flapPosition = TAKEOFF_FLAP_STAGE;
+      }
+      this.takeoffTrim ??= takeoffStabilizer(f, {
+        density,
+        gravity: bodyGravity(center, f.universalTime).length(),
+        flapStage: f.flapStage,
+        alpha: this.rotation
+      });
+      f.stabilizerTarget = this.takeoffTrim;
+      if (speed < 5) f.stabilizer = this.takeoffTrim;
+    }
+    // The speed the wing lifts the weight at 12°: with the flaps as they stand (the rotation), and clean.
+    const weight = 2 * f.stats.mass * bodyGravity(center, f.universalTime).length(),
+      clean = Math.sqrt(weight / (density * f.stats.aero.weight * 4.5 * 12 * rad)),
+      minimum = Math.sqrt(weight / (density * f.stats.aero.weight * (4.5 * 12 * rad + flapLift(f))));
     const pitch = Math.asin(clamp(new T.Vector3(0, 0, 1).applyQuaternion(f.q).dot(up), -1, 1)) / rad;
     const omega = f.omega.clone().sub(surfaceAngularVelocity()).applyQuaternion(f.q.clone().invert()),
       pitchRate = -omega.x / rad;
@@ -175,7 +219,12 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
     if (this.phase === 'roll' && speed > minimum * 0.95) this.phase = 'rotate';
     if (this.phase === 'rotate' && height > 30 && !f.telemetry.contacts) this.phase = 'climb';
     if (this.phase === 'climb' && height > this.target.altitude - 100) this.phase = 'capture';
+    // The flaps come up at 1.15 times the clean speed; until then the climb holds the nose lower, so the
+    // craft gathers speed instead of zooming slow on the flaps' lift.
+    const retract = clean * 1.15;
+    if (['climb', 'capture'].includes(this.phase) && f.flapStage > 0 && speed > retract) f.flapStage = 0;
     let targetPitch = this.phase === 'roll' ? 0 : this.phase === 'rotate' ? this.rotation : 12;
+    if (this.phase === 'climb' && f.flapStage > 0) targetPitch = clamp(12 - (retract - speed) * 0.5, 5, 12);
     if (this.phase === 'capture') {
       const lift =
         (f.stats.mass * bodyGravity(center, f.universalTime).length()) /
@@ -232,7 +281,7 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
     f.brake = false;
     // Full power until the craft flies; in the climb the throttle holds the target speed (never below
     // a margin over the minimum), so a clean aircraft does not arrive far above it.
-    const climbSpeed = Math.max(this.target.speed, minimum * 1.2);
+    const climbSpeed = Math.max(this.target.speed, clean * 1.2);
     // Levelling off starts from half throttle, or from the climb's own throttle where the climb needed
     // more: a craft with little thrust to spare would sink back on half.
     if (this.phase === 'climb') this.climbThrottle = clamp(1 + (climbSpeed - speed) * 0.05, 0.1, 1);
@@ -270,6 +319,7 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
       pitchCommand: this.commands.pitch,
       contacts: f.telemetry.contacts
     };
+    autopilotTrim(f, this.commands.pitch ?? 0, dt);
     return this.commands;
   }
   cruiseCommands(f: Flight, dt: number): AutopilotCommands {
@@ -324,6 +374,25 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
     if (this.integral && (Math.abs(raw) < 1 || error * raw < 0))
       this.pitchBias = clamp(this.pitchBias + error * 0.08 * dt, -0.6, 0.6);
     f.sas = false;
-    return {pitch: clamp(error * 0.2 + rate * 0.12 + this.pitchBias, -1, 1)};
+    let command = clamp(error * 0.2 + rate * 0.12 + this.pitchBias, -1, 1);
+    this.pitchDemand = command;
+    // A trimmed tail keeps its elevators under their stall (stabilizer-trim.ts protectTail): on a tail that
+    // lifts, pushing the nose down past it would stall the tail and pitch the nose up instead.
+    if (hasStabilizerTrim(f.parts)) {
+      const air = surfaceRelativeVelocity(center, f.vel, f.universalTime);
+      if (air.length() > 10)
+        command = protectTail(
+          f.parts,
+          f.stats.com,
+          air.applyQuaternion(f.q.clone().invert()),
+          f.stabilizer,
+          {
+            pitch: command
+          },
+          rate * rad
+        );
+    }
+    autopilotTrim(f, command, dt);
+    return {pitch: command};
   }
 }

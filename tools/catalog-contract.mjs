@@ -90,7 +90,8 @@ export function catalogContractErrors(parts) {
       // surface-hinge.ts defaults the pivot to [0, size[1] / 2, 0].
     }
     if ('hingeY' in part) fail('hingePivot replaces hingeY');
-    if (part.hingePivot !== undefined && !part.controlAxis && !part.flapAngles)
+    // A trimmable stabilizer turns about its rear spar (stabilizer-trim.ts).
+    if (part.hingePivot !== undefined && !part.controlAxis && !part.flapAngles && !part.trimmable)
       fail('hingePivot requires controlAxis');
     if (part.wheel && !(Number.isFinite(part.suspensionTravel) && part.suspensionTravel > 0))
       fail('wheel requires positive suspensionTravel');

@@ -1,9 +1,10 @@
-import {flapControl, armChutes, toggleRcs} from './flight-keyboard.js';
+import {flapControl, spoilerControl, stabilizerTrimControl, armChutes, toggleRcs} from './flight-keyboard.js';
 import {equipmentSwitches} from './part-settings.js';
 import {PARTS} from './catalog.js';
 import {canControl, type ControllableVessel} from './fleet.js';
 import {element, setText} from './dom.js';
 import {hasRetractableGear} from './landing-gear.js';
+import type {SpoilerMode} from './wing-section.js';
 
 const commands = [
   ['stage', 'button'],
@@ -32,8 +33,19 @@ export interface FlightControlsVessel extends ControllableVessel {
   steeringEnabled: boolean;
   driveEnabled: boolean;
   flapStage: number;
+  spoilerMode: SpoilerMode;
+  stabilizer: number;
   gearDeployed: boolean;
   sas: boolean;
+}
+const SPOILER_LABELS: Record<SpoilerMode, string> = {
+  retracted: 'SPOILER OFF',
+  armed: 'SPOILER ARM',
+  extended: 'SPOILER EXT'
+};
+/** The spoiler mode after `mode` as the spoiler button steps them: retracted, armed, extended. */
+export function nextSpoilerMode(mode: SpoilerMode): SpoilerMode {
+  return mode === 'retracted' ? 'armed' : mode === 'armed' ? 'extended' : 'retracted';
 }
 export function showBrakeState(button: HTMLButtonElement, engaged: boolean): void {
   setText(button, engaged ? 'BRAKE ON' : 'BRAKE OFF');
@@ -73,6 +85,15 @@ export function updateFlightControls(
   flaps.hidden = !parts.some(p => PARTS[p.type][flapControl.capability]);
   flaps.disabled = !controllable || flaps.hidden;
   flaps.textContent = 'FLAP ' + flight.flapStage;
+  const spoilers = element(root, '#' + spoilerControl.button, 'button');
+  spoilers.hidden = !parts.some(p => PARTS[p.type][spoilerControl.capability]);
+  spoilers.disabled = !controllable || spoilers.hidden;
+  spoilers.textContent = SPOILER_LABELS[flight.spoilerMode];
+  spoilers.className = flight.spoilerMode === 'retracted' ? '' : 'active';
+  // The trimmable stabilizer's incidence, leading edge up positive (nose-down trim).
+  const trim = element(root, '#' + stabilizerTrimControl.readout, 'output');
+  trim.hidden = !parts.some(p => PARTS[p.type][stabilizerTrimControl.capability]);
+  setText(trim, 'THS ' + (flight.stabilizer < 0 ? '−' : '+') + Math.abs(flight.stabilizer).toFixed(1) + '°');
   // The gear switch shows only on a vessel with retractable gear, lit while the gear is down.
   const gear = element(root, '#gear', 'button');
   gear.hidden = !hasRetractableGear(parts);

@@ -8,6 +8,7 @@ import type {LandingPlan} from './landing-trim.js';
 import type {WorkerFactory} from './takeoff-preview-client.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
+import {STABILIZER_NOSE_UP, STABILIZER_NOSE_DOWN} from './stabilizer-trim.js';
 /** The vessel state a landing plan was computed for. */
 export interface LandingPlanContext {
   vesselId: string;
@@ -111,7 +112,12 @@ export function validLandingPlan(p: LandingPlan | null | undefined): p is Landin
     p.gravity > 0 &&
     p.mass > 0 &&
     p.minimumSample >= 20 &&
-    p.minimumSample <= 160
+    p.minimumSample <= 160 &&
+    (p.flapStage === undefined || (Number.isInteger(p.flapStage) && p.flapStage >= 0 && p.flapStage <= 3)) &&
+    (p.stabilizer === undefined ||
+      (Number.isFinite(p.stabilizer) &&
+        p.stabilizer >= STABILIZER_NOSE_UP &&
+        p.stabilizer <= STABILIZER_NOSE_DOWN))
   );
 }
 export function landingPlanMatches(

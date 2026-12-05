@@ -17,6 +17,13 @@ import {planLandingTrim, type LandingPlan} from './landing-trim.js';
 import {landingPlanMatches, landingPlanCurrent, type LandingPlanContext} from './landing-plan-client.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
+import {hasStabilizerTrim, stabilizerCommand} from './stabilizer-trim.js';
+
+/** The section lift the craft's flaps add at `stage` (0 when up). */
+function flapCamber(parts: Flight['parts'], stage: number): number {
+  const flap = parts.find(p => PARTS[p.type].fowler);
+  return (flap && PARTS[flap.type].fowler?.camber[stage - 1]) || 0;
+}
 const rad = Math.PI / 180,
   clamp = T.MathUtils.clamp;
 export interface LandingOptions {
@@ -90,6 +97,9 @@ export class LandingPrototype {
   declare telemetry: LandingTelemetry | undefined;
   declare sinkDuration: number | undefined;
   declare abort: LandingAbort | undefined;
+  /** Seconds since the flaps last moved a stage, and for which the elevators have flown near neutral. */
+  declare flapTime: number | undefined;
+  declare flapTrimmed: number | undefined;
   constructor(
     f: Flight,
     {
@@ -177,7 +187,34 @@ export class LandingPrototype {
         .map(p => Math.abs(partCenter(p).x - f.stats.com.x) + PARTS[p.type].size[0] / 2)
     );
     this.track = extendWheelTrack(this.track, f.telemetry.wheelContacts || []);
+    // The approach flies the flap setting its trim was planned with, the spoilers armed to dump the lift on
+    // touchdown once the throttle is at idle; a go-around stows the spoilers and raises the flaps by speed. The flaps
+    // run out a stage at a time, the next once the trim has taken the last one's moment: on a trimmable
+    // stabilizer, once it has held the elevators near neutral for three seconds.
+    if (this.trimPlan) {
+      const planned = this.trimPlan.flapStage ?? 0;
+      this.flapTime = (this.flapTime ?? 0) + dt;
+      this.flapTrimmed =
+        !hasStabilizerTrim(f.parts) || Math.abs(f.telemetry.commands?.pitch ?? 0) < 0.1
+          ? (this.flapTrimmed ?? 0) + dt
+          : 0;
+      const trimmed = this.flapTrimmed > 3;
+      if (this.phase === 'go-around') {
+        // Climbing away the flaps come up a stage at a time as the speed builds past the approach's, as
+        // they do after a take-off: out at climb speed they lift more than the tail can trim against.
+        if (f.flapStage > 0 && speed > this.trimPlan.speed * 1.3 && this.flapTime > 4) {
+          f.flapStage--;
+          this.flapTime = 0;
+        }
+      } else if (f.flapStage > planned) f.flapStage = planned;
+      else if (f.flapStage < planned && this.flapTime > 4 && (trimmed || this.phase === 'rollout')) {
+        f.flapStage++;
+        this.flapTime = 0;
+        this.flapTrimmed = 0;
+      }
+    }
     if (f.telemetry.contacts && agl < 5 && this.phase !== 'go-around') this.phase = 'rollout';
+    f.spoilerMode = this.phase === 'go-around' ? 'retracted' : 'armed';
     if (this.phase === 'rollout') {
       f.throttle = 0;
       f.brake = true;
@@ -191,6 +228,10 @@ export class LandingPrototype {
           this.track.maxCross <= RUNWAY.width / 2;
         this.phase = inside ? 'stopped' : 'failed';
         if (!inside) this.reason = 'off-runway touchdown';
+        // At rest the flaps come up and the spoilers stow, so the next take-off starts clean.
+        f.flapStage = 0;
+        f.spoilerMode = 'retracted';
+        f.stabilizerTarget = 0;
       }
       this.telemetry = {h, agl, speed, vs, remaining: r.remaining, cross: r.crossTrack, heading};
       const angular = f.omega.clone().sub(surfaceAngularVelocity()).applyQuaternion(f.q.clone().invert());
@@ -205,8 +246,15 @@ export class LandingPrototype {
       );
       if (control && this.phase === 'rollout') f.brake = control.brake;
       const yawRate = angular.y;
+      // On the runway the stabilizer runs back towards neutral, and the elevators take its load meanwhile:
+      // trimmed nose up for the flare it would hold the nose wheels off and the brakes would wait for them.
+      f.stabilizerTarget = 0;
       return {
-        pitch: control?.pitch ?? 0,
+        pitch: T.MathUtils.clamp(
+          (control?.pitch ?? 0) - stabilizerCommand(f.parts, f.stats.com, f.stabilizer),
+          -1,
+          1
+        ),
         roll: 0,
         yaw: clamp(-headingError * 0.05 + r.crossTrack * 0.03 - yawRate * 1.5, -1, 1)
       };
@@ -215,7 +263,10 @@ export class LandingPrototype {
     const guidance = this.inner.cruise;
     if (!guidance) throw TypeError('The approach guidance was removed');
     const pitchShortfall = (guidance.telemetry.pitch ?? actualPitch) - actualPitch;
-    const lostVerticalControl = vs < -8 && (f.telemetry.commands?.pitch ?? 0) < -0.95 && pitchShortfall > 3;
+    // Out of pitch authority: the servo asks for the full nose-up command (which a trimmed tail's protection
+    // may then hold short of the stop) and the nose still lags.
+    const lostVerticalControl =
+      vs < -8 && (this.inner.pitchDemand ?? f.telemetry.commands?.pitch ?? 0) < -0.95 && pitchShortfall > 3;
     this.sinkDuration = lostVerticalControl ? (this.sinkDuration ?? 0) + dt : 0;
     if (this.phase === 'approach') {
       const reasons: string[] = [];
@@ -273,9 +324,19 @@ export class LandingPrototype {
       const targetVs = this.phase === 'go-around' ? 5 : sink,
         error = targetVs - vs;
       this.verticalBias = clamp(this.verticalBias + error * 0.04 * elapsed, -6, 6);
-      const lift = (f.stats.mass * g) / (0.5 * density * speed * speed * area * 4.5);
+      // The wing's angle of attack for the weight: 4.5 per radian of a clean wing. With flaps out the
+      // wing lifts the camber's share more at every angle; that share is read from the trim plan.
+      // While the flaps are still running out, the share is that of their camber as they stand.
+      const lift = (f.stats.mass * g) / (0.5 * density * speed * speed * area * 4.5),
+        camberShare =
+          this.trimPlan?.flapStage && this.trimPlan.speed > 0
+            ? (((f.stats.mass * g) / (0.5 * density * this.trimPlan.speed ** 2 * area * 4.5) -
+                this.trimPlan.alpha * rad) *
+                flapCamber(f.parts, f.flapStage)) /
+              flapCamber(f.parts, this.trimPlan.flapStage)
+            : 0;
       const pitch = clamp(
-        lift / rad +
+        (lift - camberShare) / rad +
           Math.asin(clamp(targetVs / Math.max(speed, 1), -0.5, 0.5)) / rad +
           this.verticalBias +
           error * 0.4,
