@@ -12,6 +12,8 @@ reset_scene()
 with open(os.path.join(ROOT, 'assets-source', 'transport-parts-spec.json')) as f:
     spec = json.load(f)
 for ident, item in spec.items():
+    if 'generator' in item:
+        continue  # Modelled by its own generator (generate_turbofans.py).
     if ident == 'transportWingRoot':
         # Full-chord inner wing: the same section at both ends, so that sections mate without a step.
         wing_like(ident, item['size'], [(-7, 5.6, 11.2, .84), (-3.5, 5.6, 11.2, .84), (0, 5.6, 11.2, .84), (3.5, 5.6, 11.2, .84),

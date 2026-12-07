@@ -2,6 +2,9 @@
 // cargo) and the rebuild of the craft's objects under craftRoot. No import-time side effects.
 import * as T from 'three';
 import {makeSurfaceHinge} from './surface-hinge.js';
+import {fitSpoilers, trackFlap, updateWingVisual} from './wing-spoilers.js';
+import {flapSetting} from './aero.js';
+import {fitPylonFairings, fitTurbofan} from './turbofan-visuals.js';
 import {PARTS} from './catalog.js';
 import type {FlightPart, Flight} from './core.js';
 import {RCS_DIRECTIONS, rcsOutlet} from './rcs.js';
@@ -57,12 +60,17 @@ export function cloneModel(type: string) {
 export function makePartVisual(p: FlightPart) {
   const o = new T.Group();
   o.userData.partId = p.id;
-  const visual = cloneModel(p.type);
+  const visual = cloneModel(p.type),
+    // The part's local +Z stands up in the craft: the face that carries spoilers, the way a flap drops.
+    upward = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y >= 0;
+  fitSpoilers(o, visual, p.type, upward);
+  fitTurbofan(o, visual);
   paintModel(visual, p.paint);
   if (PARTS[p.type].controlAxis || PARTS[p.type].flapAngles || PARTS[p.type].trimmable) {
     const hinge = makeSurfaceHinge(visual, PARTS[p.type]);
     o.add(hinge);
     o.userData.hinge = hinge;
+    trackFlap(o, hinge, p.type, upward);
   } else if (PARTS[p.type].gimbal) {
     o.add(visual);
     const nozzle = visual.getObjectByName('GimbalNozzle');
@@ -117,6 +125,10 @@ export function makePartVisual(p: FlightPart) {
   o.position.fromArray(p.p);
   o.rotation.set(...p.r);
   return o;
+}
+/** Spoiler panels and the flaps' Fowler travel as the flight `f` stands (wing-spoilers.ts). */
+export function updateWingSurfaces(o: T.Object3D | undefined, f: Pick<Flight, 'spoilers' | 'flapPosition'>) {
+  if (o) updateWingVisual(o, f, flapSetting);
 }
 /**
  * Turns a screw's rotor at the rate of the thrust it gives in flight (throttle × submersion × active), on the
@@ -228,6 +240,7 @@ export function rebuildCraft() {
     craftRoot.add(o);
     objects.set(p.id, o);
   }
+  fitPylonFairings(state.parts, id => objects.get(id));
   for (const p of state.parts) {
     if (!PARTS[p.type].wheel) continue;
     const parent = state.parts.find(a => a.id === p.parent);

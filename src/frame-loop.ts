@@ -41,7 +41,14 @@ import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
 import {sceneCore, selectionOverlays, objects, flightFocus, setCameraUp} from './scene.js';
 import {assets} from './asset-loader.js';
-import {updateGearVisual, updateRCSVisual, updateScrewVisual, updateStrutVisual} from './part-visuals.js';
+import {
+  updateGearVisual,
+  updateRCSVisual,
+  updateScrewVisual,
+  updateStrutVisual,
+  updateWingSurfaces
+} from './part-visuals.js';
+import {updateFan} from './turbofan-visuals.js';
 import {updateWorldGeometry, warmFlightWorld, planetMaterial, patchMaterial} from './flight-world.js';
 import {updateFlightChallenges} from './exploration-ui.js';
 import {updatePlacementCopies} from './workshop-place.js';
@@ -306,6 +313,8 @@ export function startFrameLoop(
         updateGearVisual(o, state.flight);
         if (o) syncCargoVisual(o, p, PARTS[p.type]);
         if (o?.userData.hinge) o.userData.hinge.rotation.x = state.flight.deflections.get(p.id) || 0;
+        updateWingSurfaces(o, state.flight);
+        updateFan(o, state.flight, p.id);
         if (o?.userData.gimbal) {
           const g = drawnGimbal(o, state.flight.gimbals.get(p.id));
           o.userData.gimbal.rotation.set(g?.x || 0, 0, g?.z || 0);

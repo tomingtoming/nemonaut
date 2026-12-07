@@ -310,8 +310,30 @@ function partMaterial(source: T.Material, clearcoat: boolean, variant: PartVaria
 export function tunePartModel(model: T.Object3D, clearcoat: boolean, variant: PartVariant | null = null) {
   model.updateMatrixWorld(true);
   const toModel = model.matrixWorld.clone().invert(),
-    // Panel runs of about 0.62 m that divide each extent of the model evenly, counted from its corner.
-    box = new T.Box3().setFromObject(model).applyMatrix4(model.matrixWorld.clone().invert()),
+    grid = panelGrid(model),
+    matrix = new T.Matrix4(),
+    baked = new Map<T.BufferGeometry, string>();
+  model.traverse(node => {
+    if (!(node instanceof T.Mesh)) return;
+    const sources: T.Material[] = Array.isArray(node.material) ? node.material : [node.material];
+    const tuned = sources.map(source => partMaterial(source, clearcoat, variant));
+    for (const [i, source] of sources.entries()) if (tuned[i] !== source) source.dispose();
+    node.material = Array.isArray(node.material) ? tuned : tuned[0];
+    matrix.multiplyMatrices(toModel, node.matrixWorld);
+    const key = matrix.elements.map(e => e.toFixed(5)).join(),
+      geometry: T.BufferGeometry = node.geometry;
+    // A geometry drawn by several nodes (duplicated bolts) needs its own copy per placement.
+    let target = geometry;
+    if (baked.has(geometry) && baked.get(geometry) !== key) node.geometry = target = geometry.clone();
+    if (baked.get(target) === key) return;
+    baked.set(target, key);
+    bakeDetail(target, matrix, grid);
+  });
+}
+/** The model-space box of a part model and its panel runs of about 0.62 m, dividing each extent evenly. */
+function panelGrid(model: T.Object3D) {
+  model.updateMatrixWorld(true);
+  const box = new T.Box3().setFromObject(model).applyMatrix4(model.matrixWorld.clone().invert()),
     extent = box.getSize(new T.Vector3()),
     cell = extent
       .clone()
@@ -322,49 +344,43 @@ export function tunePartModel(model: T.Object3D, clearcoat: boolean, variant: Pa
           .round()
           .max(new T.Vector3(1, 1, 1))
       )
-      .max(new T.Vector3(0.01, 0.01, 0.01)),
-    matrix = new T.Matrix4(),
-    normalMatrix = new T.Matrix3(),
-    baked = new Map<T.BufferGeometry, string>();
-  model.traverse(node => {
-    if (!(node instanceof T.Mesh)) return;
-    const sources: T.Material[] = Array.isArray(node.material) ? node.material : [node.material];
-    const tuned = sources.map(source => partMaterial(source, clearcoat, variant));
-    for (const [i, source] of sources.entries()) if (tuned[i] !== source) source.dispose();
-    node.material = Array.isArray(node.material) ? tuned : tuned[0];
-    matrix.multiplyMatrices(toModel, node.matrixWorld);
-    normalMatrix.getNormalMatrix(matrix);
-    const key = matrix.elements.map(e => e.toFixed(5)).join(),
-      geometry: T.BufferGeometry = node.geometry;
-    // A geometry drawn by several nodes (duplicated bolts) needs its own copy per placement.
-    let target = geometry;
-    if (baked.has(geometry) && baked.get(geometry) !== key) node.geometry = target = geometry.clone();
-    if (baked.get(target) === key) return;
-    baked.set(target, key);
-    const position = target.getAttribute('position'),
-      normal = target.getAttribute('normal'),
-      partPos = new Float32Array(position.count * 3),
-      partNrm = new Float32Array(position.count * 3),
-      partGrid = new Float32Array(position.count * 3),
-      partCell = new Float32Array(position.count * 3),
-      v = new T.Vector3();
-    for (let i = 0; i < position.count; i++) {
-      v.fromBufferAttribute(position, i)
-        .applyMatrix4(matrix)
-        .toArray(partPos, i * 3);
-      v.sub(box.min)
-        .divide(cell)
-        .toArray(partGrid, i * 3);
-      cell.toArray(partCell, i * 3);
-      if (normal) v.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
-      else v.set(0, 1, 0);
-      v.toArray(partNrm, i * 3);
-    }
-    target.setAttribute('partPos', new T.BufferAttribute(partPos, 3));
-    target.setAttribute('partNrm', new T.BufferAttribute(partNrm, 3));
-    target.setAttribute('partGrid', new T.BufferAttribute(partGrid, 3));
-    target.setAttribute('partCell', new T.BufferAttribute(partCell, 3));
-  });
+      .max(new T.Vector3(0.01, 0.01, 0.01));
+  return {min: box.min, cell};
+}
+/** Bakes the detail shader's attributes into `target`, whose vertices `matrix` takes into model space. */
+function bakeDetail(target: T.BufferGeometry, matrix: T.Matrix4, grid: {min: T.Vector3; cell: T.Vector3}) {
+  const normalMatrix = new T.Matrix3().getNormalMatrix(matrix),
+    position = target.getAttribute('position'),
+    normal = target.getAttribute('normal'),
+    partPos = new Float32Array(position.count * 3),
+    partNrm = new Float32Array(position.count * 3),
+    partGrid = new Float32Array(position.count * 3),
+    partCell = new Float32Array(position.count * 3),
+    v = new T.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    v.fromBufferAttribute(position, i)
+      .applyMatrix4(matrix)
+      .toArray(partPos, i * 3);
+    v.sub(grid.min)
+      .divide(grid.cell)
+      .toArray(partGrid, i * 3);
+    grid.cell.toArray(partCell, i * 3);
+    if (normal) v.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
+    else v.set(0, 1, 0);
+    v.toArray(partNrm, i * 3);
+  }
+  target.setAttribute('partPos', new T.BufferAttribute(partPos, 3));
+  target.setAttribute('partNrm', new T.BufferAttribute(partNrm, 3));
+  target.setAttribute('partGrid', new T.BufferAttribute(partGrid, 3));
+  target.setAttribute('partCell', new T.BufferAttribute(partCell, 3));
+}
+/**
+ * Bakes the detail shader's attributes into a geometry added to a tuned part model at run time (a moving
+ * panel built in code): `matrix` takes its vertices into the model's space, where its panel grid continues
+ * the model's own.
+ */
+export function bakeAddedDetail(target: T.BufferGeometry, matrix: T.Matrix4, model: T.Object3D) {
+  bakeDetail(target, matrix, panelGrid(model));
 }
 const painted = new Map<PartMaterial, Map<string, PartMaterial>>();
 /** The variant of a shared part material in a paint scheme: one instance per (material, scheme), made on first use. */

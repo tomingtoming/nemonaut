@@ -1,0 +1,4 @@
+{
+  "jetLarge": {"size": [1.875, 3.6, 1.875], "blades": 24, "fanExit": 0.6, "class": "CFM56-3: 90 kN, fan 1.52 m"},
+  "transportJet": {"size": [2.5, 4.8, 2.5], "blades": 22, "fanExit": 0.62, "class": "RB211-535 / PW2037: 180 kN, fan 1.9-2.0 m"}
+}

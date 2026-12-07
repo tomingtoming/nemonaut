@@ -17,8 +17,10 @@ import {
   updateGearVisual,
   updateStrutVisual,
   updateRCSVisual,
-  updateScrewVisual
+  updateScrewVisual,
+  updateWingSurfaces
 } from './part-visuals.js';
+import {fitPylonFairings, updateFan} from './turbofan-visuals.js';
 export const parachuteVisuals = new Map();
 export const debrisVisuals = new Map<Flight, T.Group>();
 export const exhaust: {id: string; mesh: ReturnType<typeof createEnginePlume>}[] = [];
@@ -41,6 +43,8 @@ export function updateDebrisVisuals(root: Flight, now: number) {
         }
         group.add(o);
       }
+      const built = group;
+      fitPylonFairings(f.parts, id => built.children.find(o => o.userData.partId === id));
       testWorld.add(group);
       debrisVisuals.set(f, group);
       group.userData.canopies = new Map();
@@ -85,6 +89,8 @@ export function updateDebrisVisuals(root: Flight, now: number) {
         updateEnginePlume(o.userData.debrisFlame, f.engineThrust.get(id) || 0, f.crashed);
       }
       if (o.userData.hinge) o.userData.hinge.rotation.x = f.deflections.get(id) || 0;
+      updateWingSurfaces(o, f);
+      updateFan(o, f, id);
       if (o.userData.gimbal) {
         const g = drawnGimbal(o, f.gimbals.get(id));
         o.userData.gimbal.rotation.set(g?.x || 0, 0, g?.z || 0);

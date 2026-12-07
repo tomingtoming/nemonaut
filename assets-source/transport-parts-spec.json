@@ -89,7 +89,8 @@
       4.8,
       2.5
     ],
-    "axialScale": 4
+    "axialScale": 4,
+    "generator": "generate_turbofans.py"
   },
   "transportStabilizer": {
     "base": "stabilizer",
