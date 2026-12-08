@@ -69,7 +69,7 @@ export function refreshPanels() {
   updateTransferGuide();
   const clock = formatUniversalTime(state.flight?.universalTime ?? state.universalTime);
   $('#workshopTime', 'p').textContent = clock + (state.flight ? ' · 共通時刻' : ' · 停止中');
-  $('#universalTime', 'div').textContent = clock + ' · 宇宙の共通時刻';
+  $('#universalTimeValue', 'span').textContent = clock;
   updateThermalInfo();
 }
 /** Design statistics of the workshop craft or of the flight in progress, the checks and the staging panel. */

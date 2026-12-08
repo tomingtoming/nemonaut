@@ -16,6 +16,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(root, 'src'),
   OUT = path.join(root, 'dist');
 export const WORKERS = ['takeoff-forecast-worker.js', 'landing-plan-worker.js'];
+// Page modules imported only on request (the `?perf` readout): left out of the preload list, so a page
+// without the flag does not fetch them.
+export const ON_REQUEST = ['perf-overlay.js', 'perf-stats.js'];
 export const BUILD_ID_FILE = 'build-id.js';
 /** Short commit of HEAD, or `dev` when git or the repository is not available. */
 export function buildId() {
@@ -93,6 +96,7 @@ export async function buildSite({quiet = false} = {}) {
     if (
       rel.endsWith('.js') &&
       !WORKERS.includes(rel) &&
+      !ON_REQUEST.includes(rel) &&
       (!rel.includes('/') || /^vendor\/three\/|^vendor\/addons\//.test(rel))
     )
       modules.push(rel);

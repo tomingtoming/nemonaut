@@ -292,7 +292,6 @@
  "TWR 地": "TWR SL",
  "UT 0.0 s · 停止中": "UT 0.0 s · Paused",
  "UT 0.0 s · 共通時刻は停止中": "UT 0.0 s · Common time is paused",
- "UT 0.0 s · 宇宙の共通時刻": "UT 0.0 s · Universal common time",
  "VAB · ロケット組立棟": "VAB · Vehicle Assembly Building",
  "VAB/SPHで機体を作り、設計を保存して地表から出発しましょう。": "Build a craft in the VAB/SPH, save the design and depart from the surface.",
  "W/S 車輪駆動": "W/S wheel drive",
@@ -2461,5 +2460,8 @@
  "水平安定板トリム（THS）": "Trimmable stabilizer (THS)",
  "水平安定板トリム：機首上げ / 機首下げ（旅客機。SAS・自動操縦の間は自動）": "Stabilizer trim: nose up / nose down (airliners; automatic under SAS or the autopilot)",
  "SAS・自動操縦で自動": "Automatic under SAS or the autopilot",
- "End / Home · 水平安定板トリム（THS）：機首上げ / 機首下げ。SAS・自動操縦の間は自動でトリム": "End / Home · Trimmable stabilizer (THS): nose up / nose down. Trims itself under SAS or the autopilot"
+ "End / Home · 水平安定板トリム（THS）：機首上げ / 機首下げ。SAS・自動操縦の間は自動でトリム": "End / Home · Trimmable stabilizer (THS): nose up / nose down. Trims itself under SAS or the autopilot",
+ "記録をコピー": "Copy snapshot",
+ "コピーしました": "Copied",
+ "選択して手でコピー": "Select and copy by hand"
 }

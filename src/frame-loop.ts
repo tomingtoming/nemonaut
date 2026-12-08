@@ -89,7 +89,7 @@ export function startFrameLoop(
     vspeed: $('#vspeed', 'strong'),
     throttleVal: $('#throttleVal', 'b'),
     activeVessel: $('#activeVessel', 'span'),
-    universalTime: $('#universalTime', 'div'),
+    universalTime: $('#universalTimeValue', 'span'),
     flightStatus: $('#flightStatus', 'span'),
     stage: $('#stage', 'button')
   });
@@ -415,7 +415,7 @@ export function startFrameLoop(
           state.flight.parts.length +
           '部品'
       );
-      setText(hud.universalTime, formatUniversalTime(state.flight.universalTime) + ' · 宇宙の共通時刻');
+      setText(hud.universalTime, formatUniversalTime(state.flight.universalTime));
       setText(
         hud.flightStatus,
         state.flight.crashed

@@ -440,7 +440,9 @@ body.touch.flying .navpanel.touchSasOpen #sasDirections{display:grid;position:ab
      the vessel's panel as a sheet above the vessel. */
   body.touch.flying .hudreadings.altimeter{top:52px;width:200px;padding:3px 8px;gap:6px}
   body.touch.flying .altimeter strong{font-size:18px}
-  body.touch.flying .universalClock{top:104px!important;left:8px;right:auto;font-size:9px}
+  /* Only "UT x s" between the altimeter and the quick-nav panel: the label would run under both. */
+  body.touch.flying .universalClock{top:104px!important;left:8px;right:auto;font-size:9px;padding:3px 6px}
+  body.touch.flying .universalClock .clockLabel{display:none}
   body.touch #flightMenu{top:4px;left:8px;width:64px}
   body.touch #flightQuickNav{top:124px;left:8px;width:calc(100vw - 134px);max-width:300px;max-height:104px;grid-template-columns:auto 1fr auto;gap:3px 5px;padding:4px;box-sizing:border-box}
   body.touch #flightQuickNav>b,body.touch #flightQuickNav>small{order:1;line-height:1.35}

@@ -66,6 +66,7 @@ import {wireKeyboard, wireCameraKeys} from './keyboard-input.js';
 import {startFrameLoop} from './frame-loop.js';
 import {buildTestWorld} from './flight-world.js';
 import {metrics} from './metrics.js';
+import {perfRequested} from './perf-flag.js';
 wireHooks({
   updateInfo,
   syncFlightControls,
@@ -271,6 +272,12 @@ async function boot() {
   }
 }
 boot();
+// `?perf`: the on-screen performance readout, fetched only then.
+if (perfRequested(location.search))
+  import('./perf-overlay.js').then(
+    m => m.mountPerfOverlay(),
+    e => console.warn(e)
+  );
 
 wireDockingPorts();
 

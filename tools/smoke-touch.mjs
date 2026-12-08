@@ -3,7 +3,14 @@
 // error, a missing result, horizontal overflow, or when body.touch is not set.
 // Usage: node tools/smoke-touch.mjs <url> [screenshot dir]
 // Needs the playwright library (PLAYWRIGHT_MODULE = path or file URL of playwright/index.mjs when it
-// is not installed in this repository) and Chrome (PLAYWRIGHT_CHANNEL, default 'chrome').
+// is not installed in this repository) and Chrome (PLAYWRIGHT_CHANNEL, default 'chrome'; 'chromium' for
+// playwright's own build). PLAYWRIGHT_ARGS adds browser flags (space separated).
+// Headless Chrome on Linux draws WebGL in software (SwiftShader) unless given a GPU, e.g.
+// PLAYWRIGHT_ARGS='--enable-gpu --use-angle=vulkan --enable-features=Vulkan'. In software the game runs at
+// a few frames per second: every page call waits ~0.3 s for the busy main thread, a run takes about 15
+// minutes, and the checks that depend on time (the climb, the double tap) are slower to pass. The renderer is
+// printed at the start; progress goes to stderr; SMOKE_TIMEOUT_S (default 1500) ends a stuck run with the
+// step it was on.
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -19,14 +26,31 @@ const expect = (label, ok, value) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${value}`);
   if (!ok) failed = 1;
 };
-const browser = await chromium.launch({channel: process.env.PLAYWRIGHT_CHANNEL ?? 'chrome'});
+const started = Date.now();
+let step = 'launch';
+const progress = name => {
+  step = name;
+  console.error(`-- ${((Date.now() - started) / 1000).toFixed(0)} s ${name}`);
+};
+const deadline = Number(process.env.SMOKE_TIMEOUT_S ?? 1500);
+setTimeout(() => {
+  console.log(`FAIL no result within ${deadline} s, stuck at: ${step}`);
+  process.exit(2);
+}, deadline * 1000).unref();
+const browser = await chromium.launch({
+  channel: process.env.PLAYWRIGHT_CHANNEL ?? 'chrome',
+  args: (process.env.PLAYWRIGHT_ARGS ?? '').split(/\s+/).filter(Boolean)
+});
 for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   const context = await browser.newContext({...devices[name]});
   const page = await context.newPage();
   const errors = [];
   page.on('console', m => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', e => errors.push(e.message));
-  const shot = file => page.screenshot({path: path.join(outDir, `${name.replace(/\s+/g, '-')}-${file}.png`)});
+  const shot = file => (
+    progress(`${name}: ${file}`),
+    page.screenshot({path: path.join(outDir, `${name.replace(/\s+/g, '-')}-${file}.png`)})
+  );
   const tag = name.includes('landscape') ? 'landscape' : 'portrait';
   const cdp = await context.newCDPSession(page);
   const touch = (type, x, y) =>
@@ -131,8 +155,17 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     );
   };
   const selectedPart = () => page.evaluate(() => !!document.querySelector('#selection .parttitle'));
+  progress(`${name}: load`);
   await page.goto(url);
   await page.waitForTimeout(7000);
+  const renderer = await page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl2'),
+      info = gl?.getExtension('WEBGL_debug_renderer_info');
+    return gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : 'no WebGL2';
+  });
+  console.log(`info WebGL renderer: ${renderer}`);
+  if (/SwiftShader|llvmpipe|Software/i.test(renderer))
+    console.error('-- software WebGL: expect a slow run (see PLAYWRIGHT_ARGS in the header)');
   const layout = () =>
     page.evaluate(() => ({
       touch: document.body.classList.contains('touch'),
@@ -555,10 +588,16 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     }));
   const before = await readout();
   await page.tap('#touchFlight button[data-code=KeyZ]');
+  // At least 4 s; in software rendering the simulation runs slower than the clock, so wait for the climb
+  // (up to 30 s) rather than for a fixed time.
   await page.waitForTimeout(4000);
-  const climbing = await readout();
-  expect(`${tag} full throttle by tap`, climbing.throttle === '100%', climbing.throttle);
   const meters = r => r.alt * (r.unit.trim() === 'km' ? 1000 : 1);
+  let climbing = await readout();
+  for (let waited = 4; waited < 30 && meters(climbing) <= meters(before) + 5; waited++) {
+    await page.waitForTimeout(1000);
+    climbing = await readout();
+  }
+  expect(`${tag} full throttle by tap`, climbing.throttle === '100%', climbing.throttle);
   expect(
     `${tag} altitude increases`,
     meters(climbing) > meters(before) + 5,
@@ -649,12 +688,9 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     await shot('orbitmap-pinch');
     // Zoomed in, the current body fills the middle of the map: double tap there re-centres on it.
     await page.waitForTimeout(400);
-    for (let i = 0; i < 2; i++) {
-      await touch('touchStart', px, py);
-      await page.waitForTimeout(50);
-      await touch('touchEnd', px, py);
-      await page.waitForTimeout(120);
-    }
+    // The four touches are sent without waiting for each to be handled: on a busy main thread (software
+    // rendering) the acknowledgements alone took longer than the 300 ms a double tap may span.
+    await Promise.all(['touchStart', 'touchEnd', 'touchStart', 'touchEnd'].map(type => touch(type, px, py)));
     await page.waitForTimeout(500);
     const centred = await mapState();
     expect(
