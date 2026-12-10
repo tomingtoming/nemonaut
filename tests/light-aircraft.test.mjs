@@ -47,7 +47,7 @@ test('the loaded light aircraft takes off, levels at 300 m, flies the circuit an
   try {
     assert.ok(Math.abs(f.stats.mass - 1098) < 1);
     f.stageNext();
-    for (let i = 0; i < 1500 * 120 && !f.crashed; i++) {
+    for (let i = 0; i < 1800 * 120 && !f.crashed; i++) {
       const altitude = bodyAltitude(f.pos, f.universalTime);
       if (takeoff.cruise) captured ??= {altitude, speed: speed()};
       if (

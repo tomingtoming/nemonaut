@@ -117,5 +117,31 @@
       2,
       0.4
     ]
+  },
+  "transportTailplane": {
+    "base": "stabilizer",
+    "scale": 8.5,
+    "factor": 72.25,
+    "name": "大型水平安定板 15.3 m",
+    "code": "TS-15.3",
+    "source": "stabilizer",
+    "size": [
+      15.3,
+      5.525,
+      0.765
+    ]
+  },
+  "transportTailElevator": {
+    "base": "elevator",
+    "scale": 8.5,
+    "factor": 72.25,
+    "name": "大型エレベーター 15.3 m",
+    "code": "TE-15.3",
+    "source": "elevator",
+    "size": [
+      15.3,
+      3.4000000000000004,
+      0.68
+    ]
   }
 }

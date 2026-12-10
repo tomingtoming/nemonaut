@@ -2,10 +2,10 @@
 // 3° descent, searched over speed. An estimate, not an admission or safety guarantee.
 import * as T from 'three';
 import {PARTS} from './catalog.js';
-import {partRotation, partCenter, aeroPoint, surfaceForce, controlDeflection} from './aero.js';
+import {partRotation, partCenter, aeroPoint, craftSurfaceForces, controlDeflection} from './aero.js';
 import {engineMaxThrust, fuelNetworks, thrustLapse, thrustMachFactor} from './resources.js';
 import {bodyDrag, type BodyAerodynamics} from './body-drag.js';
-import {wingAspects} from './wing-aspect.js';
+import {wingAspects, type WingSurface} from './wing-aspect.js';
 import {AOA_LIMIT, mainWings, wingAngleOfAttack} from './aoa-protection.js';
 import {wingSections, sectionCamberLift} from './wing-section.js';
 import {
@@ -14,7 +14,8 @@ import {
   tailAngleOfAttack,
   APPROACH_TAIL_ALPHA,
   STABILIZER_NOSE_UP,
-  STABILIZER_NOSE_DOWN
+  STABILIZER_NOSE_DOWN,
+  trimmedBy
 } from './stabilizer-trim.js';
 import type {WingSectionState} from './wing-loads.js';
 import type {ControlPart} from './aero.js';
@@ -27,6 +28,8 @@ export interface LandingTrimFlight {
   active: EngineSet;
   /** Aspect ratio of each wing part's lifting surface, where the caller keeps it (wing-aspect.ts). */
   wingAspect?: ReadonlyMap<string, number>;
+  /** Lifting surface of each wing part for the downwash between them, where the caller keeps it. */
+  wingSurface?: ReadonlyMap<string, WingSurface>;
 }
 export interface TrimAir {
   density?: number;
@@ -94,12 +97,16 @@ function planAtStage(
   // Start just under the craft's own stall (lift of its level surfaces at CL 1.18), on the 2 m/s grid:
   // the lowest speed with a trim is the craft's, not a fixed floor.
   // Flapped sections lift up to 4.5 × their earlier stall angle plus their camber.
-  const sections = stageSections(f.parts, flapStage);
+  // A trimmed tail (the trimmable stabilizer and its elevators) holds the pitch and lifts nothing to speak
+  // of: counted in, the Colossus' full-size tail put the first speed 10 % under the stall and the search
+  // through untrimmable speeds took 5 s, longer than the return planning's snapshot stays current.
+  const sections = stageSections(f.parts, flapStage),
+    byId = new Map(f.parts.map(p => [p.id, p]));
   let area = 0,
     lift = 0;
   for (const p of f.parts) {
     const wing = PARTS[p.type].wing;
-    if (!wing) continue;
+    if (!wing || trimmedBy(p, byId)) continue;
     const w = wing * new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2,
       s = sections.get(p.id);
     area += w;
@@ -127,7 +134,8 @@ function planAtStage(
           f.stats.com,
           selected.alpha,
           selected.stabilizer ?? 0,
-          selected.pitchCommand
+          selected.pitchCommand,
+          {aspects: f.wingAspect, surfaces: f.wingSurface, sections}
         ) <= APPROACH_TAIL_ALPHA)
     )
       return {...selected, flapStage, minimumSample: speed, density, gravity, mass: f.stats.mass};
@@ -185,9 +193,10 @@ export function trimForces(
   // Approach speeds stay far below Mach 0.6, where drag does not depend on the Mach number: Mach 0
   // (an infinite speed of sound) is exact there. Firing engines have no base drag behind them: take
   // the drag with them firing, and idle if the approach then needs no thrust.
-  const drag = (firing: boolean): T.Vector3 => {
+  // The body's normal forces also turn it: keep their moment about the centre of mass.
+  const drag = (firing: boolean): {force: T.Vector3; moment: T.Vector3} => {
     f.bodyAerodynamics.burning(new Map(firing ? engines.map(e => [e.id, 1]) : []));
-    return bodyDrag(f.bodyAerodynamics, new T.Quaternion(), velocity, density, Infinity).force;
+    return bodyDrag(f.bodyAerodynamics, new T.Quaternion(), velocity, density, Infinity, f.stats.com);
   };
   const balance = (force: T.Vector3): number =>
     available > 0 ? (f.stats.mass * gravity * Math.sin(slope * rad) - force.dot(flow)) / available : Infinity;
@@ -198,21 +207,24 @@ export function trimForces(
   const sections = stageSections(f.parts, flapStage);
   const wings = new T.Vector3(),
     byId = new Map(f.parts.map(p => [p.id, p]));
+  // The surfaces' forces with the downwash between them, as the flight has them.
+  const forces = craftSurfaceForces(f.parts, {
+    velocity,
+    density,
+    soundSpeed: Infinity,
+    deflection: p =>
+      controlDeflection(p, f.stats.com, {pitch: pitchCommand}) + stabilizerDeflection(p, byId, stabilizer),
+    aspects,
+    surfaces: f.wingSurface,
+    sections
+  });
   for (const p of f.parts) {
-    const d = PARTS[p.type];
-    if (!d.wing) continue;
+    const d = PARTS[p.type],
+      a = forces.get(p.id);
+    // craftSurfaceForces gives every wing part its force.
+    if (!d.wing || !a) continue;
     const rotation = partRotation(p),
       section = sections.get(p.id);
-    const a = surfaceForce(
-      p,
-      rotation,
-      velocity,
-      density,
-      Infinity,
-      controlDeflection(p, f.stats.com, {pitch: pitchCommand}) + stabilizerDeflection(p, byId, stabilizer),
-      aspects.get(p.id),
-      section
-    );
     wings.add(a.force);
     torque.add(aeroPoint(p).sub(f.stats.com).cross(a.force));
     // A cambered section's added lift acts a quarter chord behind the panel's aerodynamic centre.
@@ -224,12 +236,15 @@ export function trimForces(
       );
     stalled ||= a.stalled;
   }
-  let force = drag(true).add(wings),
+  let body = drag(true),
+    force = body.force.add(wings),
     throttle = balance(force);
   if (!(throttle > 0)) {
-    force = drag(false).add(wings);
+    body = drag(false);
+    force = body.force.add(wings);
     throttle = balance(force);
   }
+  torque.add(body.moment);
   force.addScaledVector(thrust, throttle);
   torque.addScaledVector(thrustTorque, throttle);
   return {
@@ -260,15 +275,27 @@ function stabilizerTrim(
   const right = torque(hi);
   if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
   if (left * right > 0) return {stabilizer: Math.abs(left) < Math.abs(right) ? lo : hi, trimmed: false};
-  for (let i = 0; i < 22; i++) {
-    const mid = (lo + hi) / 2,
+  // The moment is nearly linear in the incidence: false position (Illinois) brackets the trim in a few
+  // steps where halving the travel took 26 for the full-size tail's moment slope.
+  let high = right,
+    side = 0;
+  for (let i = 0; i < 40 && hi - lo > 1e-7; i++) {
+    const mid = (lo * high - hi * left) / (high - left),
       value = torque(mid);
+    if (Math.abs(value) < 0.01) return {stabilizer: mid, trimmed: true};
     if (value * left > 0) {
       lo = mid;
       left = value;
-    } else hi = mid;
+      if (side === -1) high /= 2;
+      side = -1;
+    } else {
+      hi = mid;
+      high = value;
+      if (side === 1) left /= 2;
+      side = 1;
+    }
   }
-  return {stabilizer: (lo + hi) / 2, trimmed: true};
+  return {stabilizer: (lo * high - hi * left) / (high - left), trimmed: true};
 }
 /**
  * The take-off setting of the trimmable stabilizer (degrees; 0 without one): the incidence that holds the

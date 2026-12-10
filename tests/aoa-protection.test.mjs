@@ -49,7 +49,7 @@ test('pitch commands are untouched below the soft angle and eased to nothing at 
 test('the main wing is the wing, not the tailplane or the ailerons', () => {
   assert.deepEqual(
     mainWings(preset('plane')).map(p => p.type),
-    ['wing', 'wing']
+    ['wing', 'wing', 'wing', 'wing']
   );
   assert.deepEqual([...new Set(mainWings(preset('transport')).map(p => p.type))].sort(), [
     'transportWing',

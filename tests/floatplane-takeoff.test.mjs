@@ -10,9 +10,10 @@ const design = fuelLoad => {
   const parts = preset('plane').filter(p => !['nosegear', 'maingear'].includes(p.type));
   parts.find(p => p.type === 'jet').p[1] = 0.8;
   parts.find(p => p.type === 'tank').fuelLoad = fuelLoad;
-  // 6° of wing incidence for the water run. The Swift's wing now stands ahead of the centre of mass at
-  // a real static margin: the 10° this craft had with the old aft wing pitched it up past the stall.
-  for (const p of parts) if (p.type === 'wing') p.r[0] = Math.PI / 2 - Math.PI / 30;
+  // 7° of wing incidence for the water run, the middle of the band that works with the Swift's two-panel
+  // wing (2026-12-09): from 5° it climbs away (27 s to lift off at 5°, 12 s at 10°), at 4° it never lifts off,
+  // and from 11° the full-fuel craft takes off too.
+  for (const p of parts) if (p.type === 'wing') p.r[0] = Math.PI / 2 - (7 * Math.PI) / 180;
   for (const x of [-1.4, 1.4])
     for (const z of [-1.2, 2]) {
       const float = part('pontoon', [x, -0.3, z], [Math.PI / 2, 0, 0]);
@@ -31,7 +32,7 @@ for (const epoch of [0, 5000])
       original.throttle = 1;
       for (let i = 0; i < 7200; i++) original.step(1 / 120, {pitch: departurePitch(original, i / 120)});
       assert.equal(original.failureEvents.length, 0);
-      assert.equal(original.parts.length, 17);
+      assert.equal(original.parts.length, 19);
       assert.ok(original.orbit.altitude > 500, 'must climb clear of the sea, not merely bounce');
       assert.ok(original.orbit.vertical > 5);
       assert.equal(original.telemetry.groundContact, false);
@@ -40,7 +41,7 @@ for (const epoch of [0, 5000])
       assert.deepEqual([...restored.fuel], [...original.fuel]);
       for (let i = 0; i < 600; i++) restored.step(1 / 120, {pitch: departurePitch(restored, 60 + i / 120)});
       assert.equal(restored.failureEvents.length, 0);
-      assert.equal(restored.parts.length, 17);
+      assert.equal(restored.parts.length, 19);
       assert.ok(restored.orbit.altitude > original.orbit.altitude);
       assert.ok(restored.fuelRatio < original.fuelRatio);
     } finally {

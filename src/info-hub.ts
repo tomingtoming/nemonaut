@@ -12,6 +12,8 @@ import {powerTotals} from './power.js';
 import {PARTS} from './catalog.js';
 import {statistics} from './core.js';
 import {neutralPoint} from './aero.js';
+import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
+import * as T from 'three';
 import {usesTankPropellant, fuelNetworks, stagePerformance} from './resources.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -127,7 +129,18 @@ export function designStatistics() {
       : '');
   $('#count', 'b').textContent = String((state.flight ? state.flight.parts : state.parts).length);
   comMarker.position.copy(st.com);
-  const stability = st.aero.weight ? neutralPoint(viewParts, st.com) : null;
+  // The body's lift and moment count with the surfaces' (gear up, as in cruise).
+  let stability: ReturnType<typeof neutralPoint> = null;
+  if (st.aero.weight) {
+    const body = createBodyAerodynamics(viewParts, false);
+    try {
+      stability = neutralPoint(viewParts, st.com, (flow, density, soundSpeed) =>
+        bodyDrag(body, new T.Quaternion(), flow, density, soundSpeed, st.com)
+      );
+    } finally {
+      body.dispose();
+    }
+  }
   if (stability) aeroMarker.position.copy(stability.center);
   else aeroMarker.position.set(0, 0, 0);
   if (state.flight) {

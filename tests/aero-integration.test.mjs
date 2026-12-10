@@ -80,16 +80,25 @@ function flightLoads(kind, localFlow, fuel) {
       .add(new Vector3(...localFlow).applyQuaternion(flight.q));
     flight.omega.copy(surfaceAngularVelocity()).add(new Vector3(0.04, -0.06, 0.1).applyQuaternion(flight.q));
     flight.sas = false;
+    // No reaction wheels: the only pure torque left is the body's aerodynamic moment.
+    flight.reactionEnabled = false;
     // The runway sets an airliner's trimmable stabilizer before the taxi; these loads are recorded untrimmed.
     flight.stabilizer = flight.stabilizerTarget = 0;
-    // Observe forces at the physics boundary; only drag acts at the COM of these unpowered airborne craft.
+    // Observe forces at the physics boundary; only the body's drag and lift act at the COM of these
+    // unpowered airborne craft, with the body's moment about it.
     const loads = [],
+      torques = [],
       original = flight.body.addForceAtPoint.bind(flight.body),
+      originalTorque = flight.body.addTorque.bind(flight.body),
       inverse = flight.q.clone().invert();
     flight.body.addForceAtPoint = (force, point, wake) => {
       if (force.lengthSq() > 0)
         loads.push({force: force.clone().applyQuaternion(inverse), point: point.clone()});
       return original(force, point, wake);
+    };
+    flight.body.addTorque = (torque, wake) => {
+      torques.push(new Vector3(torque.x, torque.y, torque.z).applyQuaternion(inverse));
+      return originalTorque(torque, wake);
     };
     flight.step(1 / 120, {pitch: 0.45, roll: -0.55, yaw: 0.3});
     assert.equal(flight.telemetry.contacts, 0);
@@ -106,8 +115,13 @@ function flightLoads(kind, localFlow, fuel) {
       force.add(wing.force);
       moment.add(wing.point.clone().sub(body.point).applyQuaternion(inverse).cross(wing.force));
     }
+    assert.ok(torques.length <= 1);
+    const torque = torques[0] ?? new Vector3();
     return {
       body: body.force.toArray(),
+      torque: torque.toArray(),
+      // The applied moment: the wings' about the centre of mass and the pure torques.
+      total: moment.clone().add(torque).toArray(),
       wings: force.toArray(),
       moment: moment.toArray(),
       appliedMoment: flight.telemetry.torque.clone().applyQuaternion(inverse).toArray(),
@@ -142,7 +156,7 @@ for (const [name, run] of Object.entries(scenarios)) {
     const actual = run(),
       expected = golden[name];
     assert.equal(actual.stalled, expected.stalled);
-    for (const field of ['body', 'wings', 'moment']) {
+    for (const field of ['body', 'torque', 'wings', 'moment']) {
       for (const [axis, value] of actual[field].entries()) {
         const ref = expected[field][axis];
         assert.ok(
@@ -151,7 +165,7 @@ for (const [name, run] of Object.entries(scenarios)) {
         );
       }
     }
-    assert.ok(new Vector3(...actual.moment).distanceTo(new Vector3(...actual.appliedMoment)) < 1e-5);
+    assert.ok(new Vector3(...actual.total).distanceTo(new Vector3(...actual.appliedMoment)) < 1e-5);
   });
 }
 test('atmospheric finite-burn prediction retains its cutoff and periapsis', () => {

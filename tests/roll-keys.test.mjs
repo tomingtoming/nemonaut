@@ -17,7 +17,9 @@ test('Q rolls an airborne aircraft left wing down and E right wing down', () => 
     try {
       f.stageNext();
       f.throttle = 1;
-      for (let i = 0; i < 120 * 40; i++) f.step(1 / 120, {pitch: i > 120 * 25 ? -0.4 : 0});
+      // A short pull to a 20° climb. Held from 25 s on, the pull took the Swift with its larger wing of
+      // 2026-12-09 to a 73° climb, where a banked wing barely moves in the vertical (0.036 in 0.5 s).
+      for (let i = 0; i < 120 * 40; i++) f.step(1 / 120, {pitch: i > 120 * 25 && i < 120 * 29 ? -0.4 : 0});
       assert.equal(f.telemetry.contacts, 0, 'the Swift is airborne before the roll');
       f.sas = false;
       const up = bodyUp(f.pos, f.universalTime),

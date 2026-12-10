@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {Flight} from '../dist/core.js';
-import {preset} from '../dist/catalog.js';
+import {preset, PARTS} from '../dist/catalog.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {landingFixture} from '../tools/landing-profile.mjs';
 import {LandingPrototype} from '../dist/landing-prototype.js';
@@ -100,8 +100,11 @@ test('the approach plans the flaps with the stabilizer trimming and the elevator
     try {
       const plan = new LandingPrototype(f).trimPlan;
       assert.ok(plan.flapStage > 0, `${kind} ${JSON.stringify(plan)}`);
-      assert.ok(plan.stabilizer < 0 && plan.stabilizer >= STABILIZER_NOSE_UP, kind);
+      // Within its travel, off both stops: with the full-size tail (2026-12-09) the full cargo trims flaps 3
+      // at +2.2° (63 m/s), the light transport at +1.0°.
+      assert.ok(plan.stabilizer > STABILIZER_NOSE_UP && plan.stabilizer < STABILIZER_NOSE_DOWN, kind);
       assert.ok(Math.abs(plan.pitchCommand) < 0.3, kind);
+      assert.equal(plan.flapStage, 3, kind);
       assert.ok(plan.speed < 75, `${kind} ${plan.speed}`);
     } finally {
       f.dispose();
@@ -126,7 +129,13 @@ test('the take-off runs out its flaps and raises them once the speed has built p
     }
     assert.equal(f.crashed, false);
     assert.equal(liftoff, TAKEOFF_FLAP_STAGE);
-    assert.ok(retracted > 80, String(retracted));
+    // Past the clean stall of the wing alone (lift coefficient 1.18, flaps up; the pilot's own estimate also
+    // counts the tail's area, which the full-size tail of 2026-12-09 made 2.9 times larger).
+    const wing = f.parts
+        .filter(p => /^transportWing/.test(p.type))
+        .reduce((sum, p) => sum + PARTS[p.type].wing, 0),
+      stall = Math.sqrt((2 * f.stats.mass * 9.81) / (1.225 * wing * 1.18));
+    assert.ok(retracted > 1.15 * stall, `${retracted} against a clean stall of ${stall}`);
   } finally {
     f.dispose();
   }
@@ -139,10 +148,13 @@ test('the tail protection holds a lifting tail’s elevators short of their stal
       flow = alpha => new T.Vector3(0, -Math.sin((alpha * Math.PI) / 180), Math.cos((alpha * Math.PI) / 180));
     // At the trim a full push would stall the Albatross's lifting tail: the push stops short.
     const push = protectTail(f.parts, f.stats.com, flow(plan.alpha), plan.stabilizer, {pitch: 1});
-    assert.ok(push > 0 && push < 0.5, String(push));
-    // Pitching up fast towards the tail's stall the nose-up command is taken away.
+    // (0.56 of a full push with the Albatross's larger wing and tail rig of 2026-12-09; under 0.5 before.)
+    assert.ok(push > 0 && push < 0.7, String(push));
+    // Pitching up fast towards the tail's stall the nose-up command is taken away. Since the larger wing
+    // of 2026-12-09 the tail flies near no lift at this trim (stabilizer −5.1°), so the pitch-up that
+    // brings it to its protection is 6° (it was 3°, when the tail flew at 11°).
     assert.ok(
-      protectTail(f.parts, f.stats.com, flow(plan.alpha + 3), plan.stabilizer, {pitch: -1}, 0.2) >= 0
+      protectTail(f.parts, f.stats.com, flow(plan.alpha + 6), plan.stabilizer, {pitch: -1}, 0.2) >= 0
     );
     // Without a trimmable stabilizer nothing is limited.
     const plane = landingFixture({kind: 'plane'});
@@ -157,8 +169,10 @@ test('the tail protection holds a lifting tail’s elevators short of their stal
 });
 
 test('the rollout runs the stabilizer back to neutral and the landing ends with it there', () => {
-  // Trimmed nose up for the flare it would hold the nose wheels off, and the brakes wait for them.
-  const f = landingFixture({kind: 'transport-cargo', fuelLoad: 1, offset: 0}),
+  // Trimmed nose up for the flare it would hold the nose wheels off, and the brakes wait for them. The light
+  // Albatross touches down near -3.6° with its 6 m tail; the Colossus pair, with the full-size tail of 2026-12-09, trim their
+  // approaches near 0° to +2.6° and have little to run back.
+  const f = landingFixture({kind: 'plane-large', fuelLoad: 0.25, offset: 0}),
     pilot = new LandingPrototype(f);
   try {
     let touchdown = null;
@@ -168,8 +182,8 @@ test('the rollout runs the stabilizer back to neutral and the landing ends with 
     }
     assert.equal(pilot.phase, 'stopped');
     assert.equal(f.crashed, false);
-    assert.ok(touchdown < -5, String(touchdown));
-    assert.ok(Math.abs(f.stabilizer) < Math.abs(touchdown) - 3, String(f.stabilizer));
+    assert.ok(touchdown < -3, String(touchdown));
+    assert.ok(Math.abs(f.stabilizer) < Math.abs(touchdown) - 2.5, String(f.stabilizer));
     assert.equal(f.stabilizerTarget, 0);
   } finally {
     f.dispose();

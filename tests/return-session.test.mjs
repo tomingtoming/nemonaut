@@ -206,10 +206,12 @@ test('a return asked to fly fast is capped to a speed its approach can slow down
   try {
     const limit = approachSpeedLimit(f),
       pilot = new ReturnPilot(f, {speed: 160});
-    // The Albatross plans its approach near 97 m/s at this load; 160 m/s on the return went around.
-    assert.ok(limit > 97 && limit < 130, `limit ${limit}`);
+    // 160 m/s on the return went around. With the larger wing of 2026-12-09 the Albatross plans its
+    // approach at 69 m/s (flaps 3) at this load and is capped at 88 m/s (105 before; the slower request
+    // was 95 m/s, now above the cap).
+    assert.ok(limit > 80 && limit < 130, `limit ${limit}`);
     assert.equal(pilot.driver.cruise.target.speed, limit);
-    assert.equal(new ReturnPilot(f, {speed: 95}).driver.cruise.target.speed, 95, 'slower requests are kept');
+    assert.equal(new ReturnPilot(f, {speed: 75}).driver.cruise.target.speed, 75, 'slower requests are kept');
   } finally {
     f.dispose();
   }

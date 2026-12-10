@@ -225,8 +225,9 @@ const OPEN = {
   // Aircraft are being re-tuned for the new drag model: ailerons hang level behind pitched wings, tail
   // roots are let level into the nacelle or cone, gear hangs from drawn struts, the large jet's engines
   // have no pylons (they stand against the fuselage on its axis, their nozzles 0.6 m past its end), the
-  // transport's shoulder roots, pylons and tailplane are let in. Flaps and flaperons hang level behind the
-  // wing as the ailerons do.
+  // transport's shoulder roots, pylons and tailplane are let in, as are the large jet's low wing roots
+  // (level, 1.5 m below the fuselage's axis, clear of its engines). Flaps and flaperons hang level behind
+  // the wing as the ailerons do.
   plane: {
     'aileron on wing': 2,
     'stabilizer on jet': 3,
@@ -235,10 +236,12 @@ const OPEN = {
   },
   'plane-large': {
     'jetLarge on fuselageLarge overhangs 0.60 m': 2,
+    'wingLarge on fuselageLarge': 2,
     'flaperonLarge on wingLarge': 2,
     'nosegearLarge on cockpitLarge': 1,
     'maingearLarge on fuselageLarge': 2,
-    'stabilizerLarge on tailConeLarge': 3
+    'tailplaneLarge on tailConeLarge': 2,
+    'stabilizerLarge on tailConeLarge': 1
   },
   transport: {
     'transportWingRoot on transportFuselage': 2,
@@ -247,8 +250,8 @@ const OPEN = {
     'flaperonLarge on transportWingRoot': 2,
     'flapLarge on transportWingRoot': 2,
     'aileronLarge on transportWing': 4,
-    'transportStabilizer on transportFuselage': 2,
-    'transportStabilizer on transportStabilizer': 2,
+    'transportTailplane on transportFuselage': 2,
+    'transportStabilizer on transportTailplane': 2,
     'rudderLarge on transportStabilizer': 2,
     'maingearLarge on transportFuselage': 16,
     'nosegearLarge on transportFuselage': 4
@@ -260,8 +263,8 @@ const OPEN = {
     'flaperonLarge on transportWingRoot': 2,
     'flapLarge on transportWingRoot': 2,
     'aileronLarge on transportWing': 4,
-    'transportStabilizer on transportFuselage': 2,
-    'transportStabilizer on transportStabilizer': 2,
+    'transportTailplane on transportFuselage': 2,
+    'transportStabilizer on transportTailplane': 2,
     'rudderLarge on transportStabilizer': 2,
     'maingearLarge on cargoBay': 16,
     'nosegearLarge on transportFuselage': 4,

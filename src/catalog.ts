@@ -693,7 +693,10 @@ const BASE_PARTS = {
   lightCabin: {
     // PROPOSAL: light-aircraft family, real areal masses.
     // The six face nodes, then the light family's own: the wing roots on the roof shoulders, the nose gear
-    // under the front and the main gear under the rear seats, where the replica puts them.
+    // under the front and the main gear under the rear seats, where the replica puts them. The wing root
+    // sits 0.85 m behind the cabin's front face, so that the loaded replica's centre of mass falls ahead of
+    // its neutral point (about 11 % of the chord with no load); the main gear behind it keeps the tip-back
+    // angle near 16° at the most aft centre of mass.
     attachmentNodes: [
       [0, 1.2, 0, 0, 1, 0],
       [0, -1.2, 0, 0, -1, 0],
@@ -701,11 +704,11 @@ const BASE_PARTS = {
       [-0.625, 0, 0, -1, 0, 0],
       [0, 0, 0.625, 0, 0, 1],
       [0, 0, -0.625, 0, 0, -1],
-      [-0.575, 0.2, 0.63, -1, 0, 0],
-      [0.575, 0.2, 0.63, 1, 0, 0],
+      [-0.575, -0.45, 0.63, -1, 0, 0],
+      [0.575, -0.45, 0.63, 1, 0, 0],
       [0, 1.15, -0.85, 0, 0, -1],
-      [-0.9, -0.55, -0.85, 0, 0, -1],
-      [0.9, -0.55, -0.85, 0, 0, -1]
+      [-0.9, -0.8, -0.85, 0, 0, -1],
+      [0.9, -0.8, -0.85, 0, 0, -1]
     ],
     surfaceRound: true,
     name: '軽飛行機キャビン',
@@ -2399,16 +2402,29 @@ export function preset(kind: string): Part[] {
     add('cockpit', [0, 1.3, 2.2], r);
     add('tank', [0, 1.3, 0.2], r);
     add('jet', [0, 1.3, -1.4], r, 1);
-    // Wing roots on the cockpit's skin 0.55 m behind its middle, with 0.045 rad of incidence, ailerons on
-    // their trailing edges. On the tank, 1.2 m further aft, the neutral point lay 0.73 chords behind the
-    // centre of mass: the craft was so stable in pitch that it took the elevators a long run to lift the nose.
-    // Here the static margin is about 13 % of the chord (and about 15 % for the Albatross scaled from it);
-    // with SAS on, the angle-of-attack protection (aoa-protection.ts) keeps full stick short of the stall.
+    // Two panels a side, the inner one's root on the tank's skin 0.3 m ahead of its middle, with 0.045 rad
+    // of incidence and an aileron on its trailing edge. The wing's quarter chord stands near the centre of
+    // mass and the tail behind it carries little load: the static margin is about 12 % of the chord with
+    // the wing's downwash on the tail and the body's lift counted (neutralPoint as the workshop reads it),
+    // the tail volume about 0.77, the wing loading about 345 kg/m² and the clean stall about 68 m/s.
+    // One panel a side on the cockpit 1.2 m further forward was stable only while the model left out the
+    // downwash (40 % of the chord unstable once it was in); moved aft on its own it trimmed with no tail
+    // lift and loaded 610 kg/m² on the wing, a clean stall about 91 m/s.
+    // With SAS on, the angle-of-attack protection (aoa-protection.ts) keeps full stick short of the stall.
     for (const side of [1, -1]) {
-      // The aileron is hung on the level wing, which is then pitched: the aileron itself stays level.
-      const wing = mount('wing', 0, [(side * PARTS.cockpit.size[0]) / 2, -0.55, 0], [side, 0, 0]);
-      mount('aileron', wing, [0.115, -0.8, 0], [0, -1, 0]);
+      // The aileron is hung on the outer panel, as on a real wing, with the most arm to roll the craft (on
+      // the inner panel it rolled the two-panel wing at under half the rate). It is hung on the level
+      // panel, which is then pitched: the aileron itself stays level.
+      const wing = mount('wing', 1, [(side * PARTS.tank.size[0]) / 2, 0.3, 0], [side, 0, 0]),
+        outer = add(
+          'wing',
+          [a[wing].p[0] + side * PARTS.wing.size[0], a[wing].p[1], a[wing].p[2]],
+          [...a[wing].r],
+          wing
+        );
+      mount('aileron', outer, [0.115, -0.8, 0], [0, -1, 0]);
       incidence(wing, 0.045);
+      incidence(outer, 0.045);
     }
     // The tail stands square on the nacelle where the surfaces have always been along the craft, its
     // roots let into the tapering skin (a swept root flush with the taper costs the elevators the
@@ -2426,7 +2442,7 @@ export function preset(kind: string): Part[] {
     add('maingear', [1.05, 0.4, -0.25], [0, 0, 0], 1);
     add('maingear', [-1.05, 0.4, -0.25], [0, 0, 0], 1);
   }
-  // Colossus main gear rows (m along the craft). The rearmost stands 3.1 m behind the centre of mass (32°
+  // Colossus main gear rows (m along the craft). The rearmost stands 2.9 m behind the centre of mass (30°
   // tip-back at its 5 m height): with seven rows reaching 7 m behind it the elevators could not lift the nose
   // about them until 125 m/s and the run took 2.4 km of the 1.6 km runway, and with the rearmost 3.6 m behind
   // it the full-fuel run, once the turbofans lost thrust with speed, ran 1580 m, past the runway's reserve.
@@ -2443,12 +2459,18 @@ export function preset(kind: string): Part[] {
       rear = add('transportFuselage', [0, 5, -9.6], r, mid);
     add('transportTail', [0, 5, -16.8], [-Math.PI / 2, 0, 0], rear);
     const skin = (SKIN_RATIO * PARTS.transportFuselage.size[0]) / 2;
+    // The horizontal tail is full size (transportTailplane, a tail volume of about 0.84; the 9 m stabilizer
+    // gave 0.22 and trimmed the full-fuel approach only on flaps 2 at 82 m/s, its stabilizer at the
+    // nose-up stop for the take-off). With it the wing, its engines, flaps and ailerons, stands 2.8 m further
+    // forward than with the small tail: the static margin is about 13 % of the chord at full fuel with the
+    // wing's downwash on the tail and the body's lift counted (15 % for the cargo craft).
+    const wingZ = 2.6;
     for (const sign of [-1, 1]) {
       const sr = sign > 0 ? r : left;
       // A level high wing: its root meets the fuselage skin 2.5 m above the axis (a shoulder mount).
       const high = 2.5,
         reach = Math.sqrt(skin ** 2 - high ** 2),
-        wing = mount('transportWingRoot', mid, [sign * reach, 1, -high], [sign, 0, 0], 0, mid, {
+        wing = mount('transportWingRoot', mid, [sign * reach, wingZ, -high], [sign, 0, 0], 0, mid, {
           shoulder: true
         });
       // 0.05 rad of incidence: 0.005 rad more than the small craft's took 70 m off the full-fuel run. More
@@ -2457,27 +2479,27 @@ export function preset(kind: string): Part[] {
       // touchdown 1000 m along.
       incidence(wing, 0.05);
       const span = PARTS.transportWingRoot.size[0],
-        outer = add('transportWing', [a[wing].p[0] + sign * span, 7.5, 1], a[wing].r, wing),
+        outer = add('transportWing', [a[wing].p[0] + sign * span, 7.5, wingZ], a[wing].r, wing),
         joint = Math.abs(a[wing].p[0]) + span / 2;
       // Each nacelle hangs on a streamlined pylon from the wing's underside (0.42 m below its 7.5 m centre).
       const pylonTop = 7.5 - PARTS.transportWing.size[2] / 2,
         pylonY = pylonTop - PARTS.pylonFaired.size[2] / 2,
         jetY = pylonTop - PARTS.pylonFaired.size[2] - PARTS.transportJet.size[0] / 2;
       for (const x of [8, 16, 24]) {
-        const pylon = add('pylonFaired', [sign * x, pylonY, 1], r, x < joint ? wing : outer);
-        add('transportJet', [sign * x, jetY, 1], r, pylon);
+        const pylon = add('pylonFaired', [sign * x, pylonY, wingZ], r, x < joint ? wing : outer);
+        add('transportJet', [sign * x, jetY, wingZ], r, pylon);
       }
       // The inner aileron is a flaperon (as on the 787), drooping with a slotted flap inboard of it.
       for (const x of [10.6, 20.6, 26.6])
         add(
           x < joint ? 'flaperonLarge' : 'aileronLarge',
-          [sign * x, 7.5, -4.4],
+          [sign * x, 7.5, wingZ - 5.4],
           sr,
           x < joint ? wing : outer
         );
-      add('flapLarge', [sign * 4.4, 7.5, -4.4], sr, wing);
-      const tail = add('transportStabilizer', [sign * 4.5, 6, -12.5], sr, rear);
-      add('transportElevator', [sign * 4.5, 6, -15.125], sr, tail);
+      add('flapLarge', [sign * 4.4, 7.5, wingZ - 5.4], sr, wing);
+      const tail = add('transportTailplane', [sign * 7.65, 6, -13.6375], sr, rear);
+      add('transportTailElevator', [sign * 7.65, 6, -18.1], sr, tail);
       const fin = add('transportStabilizer', [sign * 8, 10, -12.5], vertical, tail);
       add('rudderLarge', [sign * 8, 10, -14.7], vertical, fin);
       for (const z of MAIN_ROWS)
@@ -2606,6 +2628,30 @@ export function preset(kind: string): Part[] {
       p.type = mapping[p.type];
       p.p = [p.p[0] * s, p.p[1] * s, p.p[2] * s];
     }
+    // A low wing of two panels a side, its roots on the fuselage's skin 1.5 m below the axis: at the axis it
+    // would pass through the engines beside the fuselage. Low, it clears their nacelles and stands over the
+    // main gear, its quarter chord near the centre of mass. The static margin is about 12 % of the chord
+    // with the downwash and the body's lift, the tail volume about 0.92, the wing loading about 350 kg/m²
+    // and the clean stall about 69 m/s.
+    a = a.filter(p => p.type !== 'wingLarge' && p.type !== 'flaperonLarge');
+    {
+      const body = a.findIndex(p => p.type === 'fuselageLarge'),
+        drop = 1.5,
+        reach = Math.sqrt(((SKIN_RATIO * PARTS.fuselageLarge.size[0]) / 2) ** 2 - drop ** 2);
+      for (const side of [1, -1]) {
+        const wing = mount('wingLarge', body, [side * reach, 0.8, drop], [side, 0, 0], 0, body, {
+          shoulder: true
+        });
+        mount('flaperonLarge', wing, [0.345, -2.4, 0], [0, -1, 0]);
+        incidence(wing, 0.045);
+        add(
+          'wingLarge',
+          [a[wing].p[0] + side * PARTS.wingLarge.size[0], a[wing].p[1], a[wing].p[2]],
+          [...a[wing].r],
+          wing
+        );
+      }
+    }
     {
       const engine = presetPart(a, p => p.type === 'jetLarge');
       // The engines stand against the fuselage on its axis, the thrust line through the centre of mass: 1.2 m
@@ -2627,11 +2673,14 @@ export function preset(kind: string): Part[] {
       // stands 1.06 m out there).
       const root = 0.9,
         level = {turn: Math.PI, shoulder: true};
-      // The stabilizers are rigged 6° leading edge up about their rear spar, the elevators with them: the
-      // wing stands ahead of the centre of mass and the tail carries load upward, more of it as the flaps
-      // add lift, and the trimmable stabilizer's travel (+2° to -12°, stabilizer-trim.ts) runs from there.
+      // The stabilizers are rigged 3° leading edge up about their rear spar, the elevators with them, so
+      // the trimmable stabilizer's travel (+4° to -12°, stabilizer-trim.ts) brackets every trim the craft
+      // flies with room to spare, full fuel to a quarter: about -2° to -3.5° on the flapped approach and -3.5°
+      // at full fuel for take-off (landing-trim.ts, with the wing's downwash). The 6 m tail raises the nose
+      // at about 81 m/s, 1.2 times the clean stall; the 5.4 m one it replaced stalled short of it below
+      // 90 m/s.
       const rig = (tail: number, elevator: number, angle: number) => {
-        const pivot = new T.Vector3(0, -PARTS.stabilizerLarge.size[1] / 2, 0)
+        const pivot = new T.Vector3(0, -PARTS.tailplaneLarge.size[1] / 2, 0)
             .applyEuler(new T.Euler(...a[tail].r))
             .add(new T.Vector3(...a[tail].p)),
           turn = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -angle);
@@ -2642,8 +2691,9 @@ export function preset(kind: string): Part[] {
         }
       };
       for (const side of [1, -1]) {
-        const tail = mount('stabilizerLarge', cone, [side * root, 0, 0], [side, 0, 0], 0, cone, level);
-        rig(tail, mount('elevatorLarge', tail, [0, -0.975, 0], [0, -1, 0]), (6 * Math.PI) / 180);
+        const tail = mount('tailplaneLarge', cone, [side * root, 0, 0], [side, 0, 0], 0, cone, level),
+          hinge = -PARTS.tailplaneLarge.size[1] / 2;
+        rig(tail, mount('tailElevatorLarge', tail, [0, hinge, 0], [0, -1, 0]), (3 * Math.PI) / 180);
       }
       const fin = mount('stabilizerLarge', cone, [0, 0, root], [0, 0, 1], 0, cone, level);
       mount('rudderLarge', fin, [1.05, -0.975, 0], [0, -1, 0]);

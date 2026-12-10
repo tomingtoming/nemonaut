@@ -13,7 +13,9 @@ test('aircraft hold rejects sustained aerodynamic bias after manual rotation', (
     let largest = 0;
     for (let i = 0; i < 65 * 120; i++) {
       const t = i / 120;
-      f.step(1 / 120, {pitch: t > 10 && t < 28 ? -1 : 0});
+      // Pulled to a 25° climb it can hold. Pulled until 28 s, the Swift with its larger wing of 2026-12-09
+      // climbs at 39°, slows to 64 m/s by 60 s and its nose drops away from the held attitude.
+      f.step(1 / 120, {pitch: t > 10 && t < 24 ? -1 : 0});
       if (t > 50) largest = Math.max(largest, f.q.angleTo(f.holdQ));
     }
     assert.equal(f.crashed, false);

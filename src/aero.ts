@@ -1,5 +1,12 @@
 import {wingLoads, type WingSectionState} from './wing-loads.js';
-import {panelAspect, wingAspects, wingThickness, type AspectPart} from './wing-aspect.js';
+import {
+  panelAspect,
+  wingAspects,
+  wingSurfaces,
+  wingThickness,
+  type AspectPart,
+  type WingSurface
+} from './wing-aspect.js';
 import * as T from 'three';
 import {PARTS, type PartVector} from './catalog.js';
 import {fuelMass, type FuelMap} from './resources.js';
@@ -81,21 +88,37 @@ const ANALYSIS_SPEED = 80;
 /**
  * Longitudinal stability of a craft for the workshop readout. `center` is the neutral point: the point
  * along the craft about which the surfaces' pitching moment does not change with the angle of attack. It
- * is found as the flight does it, from the surfaces' forces (with the aspect ratios of their groups) at two
+ * is found as the flight does it, from the surfaces' forces (with the aspect ratios of their groups and the
+ * downwash they put on each other) at two
  * angles of attack a little apart in sea-level air, so the tail's smaller lift slope and every surface's
- * own aerodynamic centre count. `staticMargin` is its distance behind the centre of mass in chords of the
+ * own aerodynamic centre count. `body`, when given, adds the body's force and moment about the centre of
+ * mass at a flow (body-drag.ts bodyDrag) for the same air: its lift and destabilising moment. `staticMargin` is its distance behind the centre of mass in chords of the
  * main wing (the widest level surface's chord): positive when the craft is stable, null without level
  * surfaces. About as costly as a few physics steps' wing loads, so it is not part of statistics(), which
  * every step reads.
  */
-export function neutralPoint(parts: readonly AspectPart[], com: T.Vector3): NeutralPoint | null {
+export function neutralPoint(
+  parts: readonly AspectPart[],
+  com: T.Vector3,
+  body?: (flow: T.Vector3, density: number, soundSpeed: number) => {force: T.Vector3; moment: T.Vector3}
+): NeutralPoint | null {
   const aspects = wingAspects(parts),
+    surfaces = wingSurfaces(parts),
     // Flow along the craft at 1 and 3 degrees of attack.
     flows = [1, 3].map(degrees => {
       const alpha = T.MathUtils.degToRad(degrees);
       return new T.Vector3(0, -Math.sin(alpha), Math.cos(alpha)).multiplyScalar(ANALYSIS_SPEED);
     }),
-    center = new T.Vector3();
+    // Lift is across each flow, as the flight's is across its path.
+    [upLow, upHigh] = flows.map(flow => new T.Vector3(0, flow.z, -flow.y).normalize()),
+    center = new T.Vector3(),
+    // The surfaces' forces at both flows, with the downwash between them.
+    [lows, highs] = flows.map(flow =>
+      craftSurfaceForces(parts, {velocity: flow, density: 1.225, soundSpeed: 340, aspects, surfaces})
+    ),
+    [bodyLow, bodyHigh] = flows.map(flow =>
+      body ? body(flow, 1.225, 340) : {force: new T.Vector3(), moment: new T.Vector3()}
+    );
   let weight = 0,
     chord = 0,
     lift = 0,
@@ -108,15 +131,16 @@ export function neutralPoint(parts: readonly AspectPart[], com: T.Vector3): Neut
       w = d.wing * normal.y ** 2,
       point = aeroPoint(p),
       arm = point.clone().sub(com),
-      [low, high] = flows.map(
-        flow => surfaceForce(p, rotation, flow, 1.225, 340, 0, aspects.get(p.id) ?? panelAspect(p.type)).force
-      );
+      low = lows.get(p.id)?.force ?? new T.Vector3(),
+      high = highs.get(p.id)?.force ?? new T.Vector3();
     center.addScaledVector(point, w);
     weight += w;
     if (normal.y ** 2 > 0.5) chord = Math.max(chord, d.chord || 1);
-    lift += high.y - low.y;
+    lift += high.dot(upHigh) - low.dot(upLow);
     moment += arm.clone().cross(high).x - arm.clone().cross(low).x;
   }
+  lift += bodyHigh.force.dot(upHigh) - bodyLow.force.dot(upLow);
+  moment += bodyHigh.moment.x - bodyLow.moment.x;
   if (!weight || lift <= 0) return null;
   // A pitch-down moment (+x) growing with lift puts the neutral point behind the centre of mass.
   const behind = moment / lift;
@@ -140,6 +164,51 @@ export function flapDeflection(p: AeroPart, stage: number): number {
   if (!degrees) return 0;
   const normal = new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p));
   return T.MathUtils.degToRad(normal.y < 0 ? -degrees : degrees);
+}
+/**
+ * The forces on every wing part of a craft flying at `velocity` (the craft's frame, every part alike),
+ * with the downwash the surfaces put on each other (engine/src/wing.rs wing_batch), by part id.
+ * `deflection` turns a panel about its hinge; `sections` give flaps and spoilers.
+ */
+export function craftSurfaceForces<P extends AspectPart>(
+  parts: readonly P[],
+  {
+    velocity,
+    density,
+    soundSpeed,
+    deflection = () => 0,
+    aspects = wingAspects(parts),
+    surfaces = wingSurfaces(parts),
+    sections
+  }: {
+    velocity: T.Vector3;
+    density: number;
+    soundSpeed: number;
+    deflection?: (p: P) => number;
+    aspects?: ReadonlyMap<string, number>;
+    surfaces?: ReadonlyMap<string, WingSurface>;
+    sections?: ReadonlyMap<string, WingSectionState>;
+  }
+): Map<string, SurfaceForce> {
+  const wings = parts.filter(p => PARTS[p.type].wing),
+    loads = wingLoads(
+      wings.map(p => {
+        const wake = surfaces.get(p.id);
+        return {
+          orientation: partRotation(p),
+          velocity,
+          medium: density,
+          angle: deflection(p),
+          area: PARTS[p.type].wing ?? 0,
+          aspect: aspects.get(p.id) ?? panelAspect(p.type),
+          soundSpeed,
+          thickness: wingThickness(p.type),
+          section: sections?.get(p.id),
+          surface: wake && {...wake, point: aeroPoint(p)}
+        };
+      })
+    );
+  return new Map(wings.map((p, i) => [p.id, loads[i]]));
 }
 /** `soundSpeed` (m/s) is that of the fluid (planet.ts atmosphere(); Infinity in water). */
 export function surfaceForce(

@@ -67,7 +67,8 @@ test('water relaunch preserves wreck hazards; the same epoch in a clear world is
           assert.equal(contacts.length, 0);
           assert.equal(f.failureEvents.length, 0);
           assert.ok(f.time > 59.9);
-          assert.equal(f.parts.length, 17);
+          // The Swift's 18 parts less its 3 gear, with 4 floats (two wing panels a side since 2026-12-09).
+          assert.equal(f.parts.length, 19);
         }
       } finally {
         f.dispose();

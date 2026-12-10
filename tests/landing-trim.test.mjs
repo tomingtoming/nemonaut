@@ -68,15 +68,17 @@ for (const kind of ['plane', 'plane-large', 'transport-cargo'])
       f.dispose();
     }
   });
-test('light cargo trims at its lift-only speed only with the stabilizer at its stop; without elevators not at all', () => {
+test('light cargo trims at its lift-only speed on the stabilizer alone; without elevators not at all', () => {
   const f = landingFixture({kind: 'transport-cargo', fuelLoad: 0.25});
   try {
-    // The trimmable stabilizer trims with the elevators at neutral; at its nose-up stop they take the rest.
-    const slow = landingTrim(f, {speed: 60}),
+    // The trimmable stabilizer trims with the elevators at neutral. With the 9 m stabilizer (tail volume
+    // 0.22) it reached its nose-up stop below 57 m/s and the elevators took the rest; the full-size tail
+    // (transportTailplane, tail volume 0.84) trims 54 m/s at about -2°, far from the stop, and 70 m/s
+    // near 0°.
+    const slow = landingTrim(f, {speed: 54}),
       trimmed = landingTrim(f, {speed: 70});
-    assert.equal(slow.stabilizer, STABILIZER_NOSE_UP);
-    assert.ok(slow.pitchCommand < 0 && slow.pitchCommand > -0.8, JSON.stringify(slow));
-    assert.ok(trimmed.stabilizer > STABILIZER_NOSE_UP && trimmed.pitchCommand === 0, JSON.stringify(trimmed));
+    assert.ok(slow.stabilizer > STABILIZER_NOSE_UP + 6 && slow.pitchCommand === 0, JSON.stringify(slow));
+    assert.ok(trimmed.stabilizer > slow.stabilizer && trimmed.pitchCommand === 0, JSON.stringify(trimmed));
     for (const p of f.parts) p.controlEnabled = false;
     assert.equal(landingTrim(f, {speed: 70}), null);
   } finally {
@@ -98,7 +100,8 @@ test('planning preserves live state and refuses an aircraft without pitch contro
   try {
     const before = snapshot(),
       plan = planLandingTrim(f);
-    assert.ok(plan && plan.speed > 50 && plan.speed < 90);
+    // 48.3 m/s on flaps 3 at 90 t with the full-size tail (it trims the flaps without the stabilizer stop).
+    assert.ok(plan && plan.speed > 45 && plan.speed < 90, String(plan?.speed));
     assert.equal(snapshot(), before);
     assert.ok(Math.abs(plan.pitchCommand) < 0.8);
     assert.ok(plan.throttle > 0 && plan.throttle < 1);

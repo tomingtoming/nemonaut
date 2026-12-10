@@ -24,7 +24,18 @@ test('Reaction-wheel switch suppresses pilot and SAS torque without disabling th
       if (!enabled) {
         f.holdQ.setFromAxisAngle({x: 1, y: 0, z: 0}, 0.3);
         run(f, 20, {drive: 0});
-        assert.ok(f.omega.clone().sub(surfaceAngularVelocity()).length() < 1e-5);
+        // The falling rover's body lift turns it a little: compare with the same fall untouched, so only
+        // the pilot's and SAS's torque would show.
+        const twin = new Flight(preset('rover'), 'land');
+        try {
+          twin.pos.y = 100;
+          twin.reactionEnabled = false;
+          twin.stageNext();
+          run(twin, 50, {drive: 0});
+          assert.ok(f.omega.distanceTo(twin.omega) < 1e-5);
+        } finally {
+          twin.dispose();
+        }
       }
     } finally {
       f.dispose();

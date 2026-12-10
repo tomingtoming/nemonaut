@@ -13,10 +13,10 @@ export function lightAircraft() {
   const nose = add('lightNose', [0, 1.3, 1.4], left, 0);
   add('airscrewSmall', [0, 1.3, 2.3], left, nose);
   const tail = add('lightTail', [0, 1.3, -3.2], left, 0);
-  const wingRight = add('lightWing', [3.325, 1.93, 0.2], right, 0),
-    wingLeft = add('lightWing', [-3.325, 1.93, 0.2], left, 0);
-  add('aileron', [4.9, 1.93, -0.7], right, wingRight);
-  add('aileron', [-4.9, 1.93, -0.7], left, wingLeft);
+  const wingRight = add('lightWing', [3.325, 1.93, -0.45], right, 0),
+    wingLeft = add('lightWing', [-3.325, 1.93, -0.45], left, 0);
+  add('aileron', [4.9, 1.93, -1.35], right, wingRight);
+  add('aileron', [-4.9, 1.93, -1.35], left, wingLeft);
   const tailRight = add('lightTailplane', [0.9, 1.6, -4.6], right, tail),
     tailLeft = add('lightTailplane', [-0.9, 1.6, -4.6], left, tail);
   add('lightElevator', [0.9, 1.6, -5.15], right, tailRight);
@@ -24,7 +24,7 @@ export function lightAircraft() {
   const fin = add('lightFin', [0, 2.45, -4.5], vertical, tail);
   add('lightRudder', [0, 2.5, -5.175], vertical, fin);
   add('lightNosegear', [0, 0.225, 1.15], [0, 0, 0], 0);
-  add('lightMaingear', [0.9, 0.225, -0.55], [0, 0, 0], 0);
-  add('lightMaingear', [-0.9, 0.225, -0.55], [0, 0, 0], 0);
+  add('lightMaingear', [0.9, 0.225, -0.8], [0, 0, 0], 0);
+  add('lightMaingear', [-0.9, 0.225, -0.8], [0, 0, 0], 0);
   return a;
 }

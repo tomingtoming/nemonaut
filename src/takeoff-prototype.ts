@@ -12,10 +12,10 @@ import {runwayApproach, RUNWAY} from './runway-navigation.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
 import {PARTS} from './catalog.js';
-import {flapSetting} from './aero.js';
+import {flapSetting, partRotation} from './aero.js';
 import {wingSections} from './wing-section.js';
 import {takeoffStabilizer} from './landing-trim.js';
-import {autopilotTrim, hasStabilizerTrim, protectTail} from './stabilizer-trim.js';
+import {autopilotTrim, hasStabilizerTrim, protectTail, trimmedBy} from './stabilizer-trim.js';
 const rad = Math.PI / 180,
   clamp = T.MathUtils.clamp;
 /** The take-off flap setting of a craft with slotted flaps: the first stage, as airliners take off. */
@@ -181,9 +181,12 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
       if (speed < 5) f.stabilizer = this.takeoffTrim;
     }
     // The speed the wing lifts the weight at 12°: with the flaps as they stand (the rotation), and clean.
+    // A trimmed tail (the stabilizer and its elevators) holds the pitch and lifts nothing to speak of: its
+    // area left in, the Colossus' full-size tail put the rotation 10 % too slow and it struck its tail.
     const weight = 2 * f.stats.mass * bodyGravity(center, f.universalTime).length(),
-      clean = Math.sqrt(weight / (density * f.stats.aero.weight * 4.5 * 12 * rad)),
-      minimum = Math.sqrt(weight / (density * f.stats.aero.weight * (4.5 * 12 * rad + flapLift(f))));
+      area = liftingArea(f),
+      clean = Math.sqrt(weight / (density * area * 4.5 * 12 * rad)),
+      minimum = Math.sqrt(weight / (density * area * (4.5 * 12 * rad + flapLift(f))));
     const pitch = Math.asin(clamp(new T.Vector3(0, 0, 1).applyQuaternion(f.q).dot(up), -1, 1)) / rad;
     const omega = f.omega.clone().sub(surfaceAngularVelocity()).applyQuaternion(f.q.clone().invert()),
       pitchRate = -omega.x / rad;
@@ -228,7 +231,7 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
     if (this.phase === 'capture') {
       const lift =
         (f.stats.mass * bodyGravity(center, f.universalTime).length()) /
-        (0.5 * density * speed * speed * f.stats.aero.weight * 4.5) /
+        (0.5 * density * speed * speed * area * 4.5) /
         rad;
       targetPitch = clamp(
         lift + (clamp((this.target.altitude - height) * 0.05, -3, 5) - vertical) * 0.4,
@@ -389,10 +392,26 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
           {
             pitch: command
           },
-          rate * rad
+          rate * rad,
+          {
+            aspects: f.wingAspect,
+            surfaces: f.wingSurface,
+            sections: wingSections(f.parts, p => flapSetting(p.type, f.flapPosition))
+          }
         );
     }
     autopilotTrim(f, command, dt);
     return {pitch: command};
   }
+}
+/** The level area that lifts the weight (aero.ts aeroAnalysis), less a trimmed tail's. */
+function liftingArea(f: Flight): number {
+  const byId = new Map(f.parts.map(p => [p.id, p]));
+  let tail = 0;
+  for (const p of f.parts) {
+    const wing = PARTS[p.type].wing;
+    if (wing && trimmedBy(p, byId))
+      tail += wing * new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2;
+  }
+  return Math.max(f.stats.aero.weight - tail, 1e-6);
 }

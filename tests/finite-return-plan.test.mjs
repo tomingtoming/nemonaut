@@ -60,9 +60,10 @@ test('unsupported low-thrust return is rejected without changing the craft', () 
     f.stageNext();
     f.stageNext();
     const fuel = [...f.fuel];
-    // At 1% the search finds no crossing within 5 m of a 20 km periapsis. (The default 25 km became
-    // just reachable at 1% when drag became Mach-dependent: a 764 s burn ending at 25000.8 m.)
-    assert.throws(() => finiteReturnPlan(f, {throttle: 0.01, periapsis: 20000}), /対応範囲/);
+    // At 1% the search finds no crossing within 5 m of a 10 km periapsis. (The default 25 km became
+    // just reachable at 1% when drag became Mach-dependent: a 764 s burn ending at 25000.8 m; 20 km
+    // became reachable with the body lift, 2026-12-08.)
+    assert.throws(() => finiteReturnPlan(f, {throttle: 0.01, periapsis: 10000}), /対応範囲/);
     assert.deepEqual([...f.fuel], fuel);
     assert.equal(f.maneuver, null);
     assert.throws(() => finiteReturnPlan(f, {throttle: 0}));

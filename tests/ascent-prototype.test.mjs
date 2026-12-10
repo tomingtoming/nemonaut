@@ -91,12 +91,26 @@ test('guidance follows the surviving thrust axis and cuts throttle when active e
 });
 test('an overpowered booster is held to the acceleration limit through the gravity turn and still reaches orbit', () => {
   // Three tanks on the 1.25 m sea-level engine: 3.5 g at lift-off and past 10 g as they empty, with the
-  // throttle open.
+  // throttle open. A nose cone on the probe and four fins on the lowest tank, as a real booster flies
+  // (owner ruling, 2026-12-08): bare, with the body's lift in the model it burned out at 18 km, its
+  // periapsis far under the ground; dressed, it reaches orbit in 217 s.
   const core = part('probe', [0, 0, 0]),
+    nose = part('nose', [0, 0.7, 0], [0, 0, 0], core.id),
     tanks = [part('tank', [0, -1.2, 0], [0, 0, 0], core.id)];
   for (const y of [-3.2, -5.2]) tanks.push(part('tank', [0, y, 0], [0, 0, 0], tanks.at(-1).id));
-  const engine = part('engineSeaMedium', [0, -6.9, 0], [0, 0, 0], tanks.at(-1).id);
-  const f = new Flight([core, ...tanks, engine], 'land'),
+  const engine = part('engineSeaMedium', [0, -6.9, 0], [0, 0, 0], tanks.at(-1).id),
+    // Where surface placement stands a fin on the 1.25 m tank: its root buried by its embed depth.
+    arm = 0.955 * 0.625 + PARTS.fin.size[0] / 2 - PARTS.fin.surfaceEmbed,
+    fins = [0, 1, 2, 3].map(i => {
+      const angle = (i * Math.PI) / 2;
+      return part(
+        'fin',
+        [arm * Math.cos(angle), -5.4, -arm * Math.sin(angle)],
+        [0, angle, 0],
+        tanks.at(-1).id
+      );
+    });
+  const f = new Flight([core, nose, ...tanks, engine, ...fins], 'land'),
     pilot = new AscentPrototype({altitude: 90000});
   try {
     let turn = 0,

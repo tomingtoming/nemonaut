@@ -56,7 +56,7 @@ test('Swift can flare without losing airspeed and brake after a normal departure
         assert.equal(f.crashed, false);
         assert.equal(f.landed, true);
         assert.ok(surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length() < 0.8);
-        assert.equal(f.parts.length, 16);
+        assert.equal(f.parts.length, 18);
         assert.ok(f.fuelRatio < 1 && f.fuelRatio > 0.8);
       } finally {
         f.dispose();

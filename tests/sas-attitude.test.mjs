@@ -73,8 +73,10 @@ test('Swift recovers attitude and climb after a bank and opposite rollout', () =
         minClimb = Infinity;
       for (let i = 0; i < 100 * 120; i++) {
         const t = i / 120;
+        // Pulled to a 25° climb. Pulled until 26 s, the Swift with its larger wing of 2026-12-09 climbs at
+        // 32°, slows to 75 m/s and from 85 s can no longer hold the attitude: its nose drops 7° by 98 s.
         f.step(1 / 120, {
-          pitch: t >= 10 && t < 26 ? -1 : 0,
+          pitch: t >= 10 && t < 24 ? -1 : 0,
           roll: t >= 51 && t < 51.5 ? roll : t >= 57 && t < 57.5 ? -roll : 0
         });
         if (t >= 80) {

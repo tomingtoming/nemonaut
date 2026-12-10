@@ -62,19 +62,20 @@ test('releasing the brake lets go of the ground and the aircraft rolls under low
     f.brake = false;
     const [one, ten] = travel(f, [1, 10]);
     assert.equal(gripped(f), 0);
-    // The roll of an aircraft whose tyres never gripped: 0.2936 m after 1 s, 28.302 m after 10 s
-    // (28.299 m and 5.5434 m/s before bodies had skin friction and base drag, 28.295 m and 5.5416 m/s
+    // The roll of an aircraft whose tyres never gripped: 0.2834 m after 1 s, 27.317 m after 10 s
+    // (0.2936 m, 28.302 m and 5.5442 m/s before the Swift's second wing panels added 110 kg; 28.299 m and 5.5434 m/s before bodies had skin friction and base drag, 28.295 m and 5.5416 m/s
     // before the cockpit and jet inlets dropped to 0.02 and the round ends to their circle).
-    assert.ok(Math.abs(one.x - 0.2936) < 1e-3, `after 1 s: ${one.x}`);
-    assert.ok(Math.abs(ten.x - 28.302) < 0.01, `after 10 s: ${ten.x}`);
-    assert.ok(Math.abs(ten.v - 5.5442) < 1e-3, `speed ${ten.v}`);
+    assert.ok(Math.abs(one.x - 0.2834) < 1e-3, `after 1 s: ${one.x}`);
+    assert.ok(Math.abs(ten.x - 27.317) < 0.01, `after 10 s: ${ten.x}`);
+    assert.ok(Math.abs(ten.v - 5.3512) < 1e-3, `speed ${ten.v}`);
   } finally {
     f.dispose();
   }
 });
 
 test('braked tyres hold full thrust below the grip limit and slide above it', () => {
-  // Thrust over weight is 0.60 with full tanks, 0.85 at half and 1.14 at a fifth; the tyres grip to 0.8.
+  // Thrust over weight is 0.58 with full tanks, 0.88 at 40 % and 1.07 at a fifth; the tyres grip to 0.8.
+  // (0.60, 0.85 at half and 1.14 before the second wing panels: half is now 0.81, too near the limit.)
   const held = standing('plane', 1);
   try {
     held.throttle = 1;
@@ -89,7 +90,7 @@ test('braked tyres hold full thrust below the grip limit and slide above it', ()
     held.dispose();
   }
   for (const [fuel, far, fast] of [
-    [0.5, 5, 1.2],
+    [0.4, 5, 1.2],
     [0.2, 60, 15]
   ]) {
     const f = standing('plane', fuel);
@@ -112,11 +113,13 @@ test('braked tyres hold full thrust below the grip limit and slide above it', ()
 
 test('braking from a roll stops in the same distance and stays there', () => {
   // Distances of the speed-proportional brake alone, which the grip takes over from below 1 cm/s
-  // (1.6412 and 14.1363 m before the body drag correction of 2026-12-05: less drag, longer stops).
+  // (1.6412 and 14.1363 m before the body drag correction of 2026-12-05: less drag, longer stops;
+  // 14.1591 m before the wing downwash and body lift of 2026-12-08, 14.1443 m before the second wing
+  // panels and their 110 kg).
   for (const [from, distance] of [
     [1, 0.1333],
     [5, 1.6509],
-    [15, 14.1591]
+    [15, 14.2205]
   ]) {
     const f = new Flight(preset('plane'), 'runway');
     try {

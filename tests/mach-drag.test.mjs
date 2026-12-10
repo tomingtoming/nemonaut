@@ -189,13 +189,16 @@ test('each face sees the Mach number along its normal, and faired faces never ex
     circle = (Math.PI / 4) * 1.25 ** 2;
   // Broadside, the side sees the full Mach number; at 60° from the axis the front end sees its
   // cosine, the crossflow on the sides (sin³ of the angle along the wind) the Mach number across the
-  // axis, and the base behind its aft end (half of it facing aft) the free-stream Mach number.
+  // axis, and the base behind its aft end (half of it facing aft) the free-stream Mach number. The
+  // potential body lift on the windward end, sin 2α·cos(α/2), has its sin α share along the wind at any
+  // Mach number; the blunt aft end gives none of it back.
   near(tank.dragArea(side, 2) - friction, (tank.dragArea(side, 0) - friction) * curve(BLUFF, 2), 1e-12);
   const across = Math.sin(Math.PI / 3),
     slant = new T.Vector3(across, Math.cos(Math.PI / 3), 0),
     expected =
       0.4 * circle * 0.5 * curve(BLUFF, 2 * 0.5) +
-      CROSSFLOW_DRAG * 1.25 * 2 * across ** 3 * curve(BLUFF, 2 * across);
+      CROSSFLOW_DRAG * 1.25 * 2 * across ** 3 * curve(BLUFF, 2 * across) +
+      circle * 2 * across * 0.5 * Math.cos(Math.PI / 6) * across;
   near(tank.dragArea(slant, 2), expected + 0.12 * circle * 0.5 * curve(BASE, 2) + friction, 1e-12);
   // A capsule (0.28, faired) would pass a flat face near its peak without the cap.
   const capsule = createBodyAerodynamics([part('capsule')]),
@@ -211,7 +214,7 @@ test('each face sees the Mach number along its normal, and faired faces never ex
 });
 
 test('the kernel and the JavaScript reference agree on whole craft at every Mach number', () => {
-  for (const kind of ['atlas', 'launcher', 'plane', 'returner', 'tug-launcher']) {
+  for (const kind of ['atlas', 'launcher', 'plane', 'plane-large', 'transport', 'returner', 'tug-launcher']) {
     const parts = preset(kind),
       a = createBodyAerodynamics(parts),
       b = referenceBody(parts);
@@ -224,6 +227,17 @@ test('the kernel and the JavaScript reference agree on whole craft at every Mach
       for (const m of [0, 0.7, 0.95, 1.1, 1.6, 3, 7]) {
         const expected = b.dragArea(direction, m);
         near(a.dragArea(direction, m), expected, 1e-9 + 1e-12 * expected, `${kind} M ${m}`);
+        // The whole force with the body's lift, and its moment.
+        const mine = a.forceArea(direction, m),
+          theirs = b.forceArea(direction, m);
+        for (const key of ['force', 'moment', 'normal'])
+          for (const axis of ['x', 'y', 'z'])
+            near(
+              mine[key][axis],
+              theirs[key][axis],
+              1e-9 + 1e-12 * Math.abs(theirs[key][axis]),
+              `${kind} M ${m} ${key}`
+            );
       }
     a.dispose();
   }

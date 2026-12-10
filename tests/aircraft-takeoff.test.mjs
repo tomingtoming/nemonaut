@@ -20,7 +20,7 @@ test('Swift lifts off a rotating runway using its elevator and preserves an airb
       restored = loadFlight(saveFlight(f));
       assert.ok(restored.pos.distanceTo(f.pos) < 0.001);
       assert.ok(restored.vel.distanceTo(f.vel) < 0.001);
-      assert.equal(restored.parts.length, 16);
+      assert.equal(restored.parts.length, 18);
       assert.equal(restored.crashed, false);
     } finally {
       f.dispose();

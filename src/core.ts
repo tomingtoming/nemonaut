@@ -61,7 +61,7 @@ import RAPIER from './physics.js';
 import {wingLoads} from './wing-loads.js';
 import {AOA_LIMIT, mainWings, protectPitch, wingAngleOfAttack} from './aoa-protection.js';
 import {wingSections, sectionCamberLift, spoilerTarget, type SpoilerMode} from './wing-section.js';
-import {wingAspects, panelAspect, wingThickness} from './wing-aspect.js';
+import {wingAspects, wingSurfaces, panelAspect, wingThickness, type WingSurface} from './wing-aspect.js';
 import {
   partRotation,
   partMass,
@@ -199,6 +199,7 @@ export interface WheelContact {
 export interface FlightTelemetry {
   thermal: ThermalStepResult;
   force: T.Vector3;
+  /** About the centre of mass: the applied forces' moments and the body's aerodynamic moment (not the reaction wheels). */
   torque: T.Vector3;
   engineForce: T.Vector3;
   power: PowerReading;
@@ -440,6 +441,8 @@ export class Flight {
   declare bodyAerodynamics: BodyAerodynamics;
   /** Aspect ratio of each wing part's lifting surface, rebuilt with the colliders. */
   declare wingAspect: Map<string, number>;
+  /** Lifting surface of each wing part, for the downwash between them, rebuilt with the colliders. */
+  declare wingSurface: Map<string, WingSurface>;
   declare brake: boolean;
   declare charge: ChargeMap;
   declare chutes: Map<string, ParachuteState>;
@@ -705,6 +708,7 @@ export class Flight {
     this.solvedRest = undefined;
     // Retracted gear is inside the body: no drag of its own.
     this.wingAspect = wingAspects(this.parts);
+    this.wingSurface = wingSurfaces(this.parts);
     const nextDrag = createBodyAerodynamics(this.parts, this.gearDeployed);
     this.bodyAerodynamics?.dispose();
     this.bodyAerodynamics = nextDrag;
@@ -1192,7 +1196,8 @@ export class Flight {
           relativeVelocity.clone().applyQuaternion(inverse),
           this.stabilizer,
           commands,
-          -relativeOmega.clone().applyQuaternion(inverse).x
+          -relativeOmega.clone().applyQuaternion(inverse).x,
+          {aspects: this.wingAspect, surfaces: this.wingSurface, sections}
         );
     }
     // The trimmable stabilizer: the trim switch moves it at its rate; with SAS holding the attitude it trims
@@ -1285,6 +1290,8 @@ export class Flight {
           const point = aeroPoint(p).applyQuaternion(this.q).add(this.pos);
           const velocity = relativeVelocity.clone().add(relativeOmega.clone().cross(point.clone().sub(com)));
           const sub = surfaceSubmersion(p, point);
+          const wake = this.wingSurface.get(p.id),
+            toWorld = (v: T.Vector3) => v.clone().applyQuaternion(this.q).add(this.pos);
           return {
             orientation,
             point,
@@ -1297,7 +1304,14 @@ export class Flight {
             area: d.wing ?? 0,
             aspect: this.wingAspect.get(p.id) ?? panelAspect(p.type),
             thickness: wingThickness(p.type),
-            section: sections.get(p.id)
+            section: sections.get(p.id),
+            surface: wake && {
+              index: wake.index,
+              point,
+              root: toWorld(wake.root),
+              tip: toWorld(wake.tip),
+              core: wake.core
+            }
           };
         }),
       loads = wingLoads(surfaces),
@@ -1601,10 +1615,24 @@ export class Flight {
         jet.position.clone().applyQuaternion(this.q).add(this.pos)
       );
     }
-    // Body drag at COM; wing drag and lift above act at individual aerodynamic centers.
+    // Body drag and lift at COM with their moment about it (the normal forces act at their parts);
+    // wing drag and lift above act at individual aerodynamic centers.
     this.bodyAerodynamics.burning(this.engineThrust);
-    const bodyAero = bodyDrag(this.bodyAerodynamics, this.q, relativeVelocity, density, air.soundSpeed);
+    const bodyAero = bodyDrag(
+      this.bodyAerodynamics,
+      this.q,
+      relativeVelocity,
+      density,
+      air.soundSpeed,
+      st.com
+    );
     apply(bodyAero.force, com);
+    const bodyMoment = bodyAero.moment;
+    // A zero torque leaves the solver's accumulator as it is.
+    if (bodyMoment.x !== 0 || bodyMoment.y !== 0 || bodyMoment.z !== 0) {
+      torque.add(bodyMoment);
+      this.body.addTorque(bodyMoment, true);
+    }
     const reaction = this.parts.reduce(
       (s, p) => s + (p.reactionEnabled === false ? 0 : PARTS[p.type].reactionTorque || 0),
       0

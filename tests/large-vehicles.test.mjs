@@ -51,8 +51,8 @@ test('large twin jet departs normally with both engines and restores airborne st
       f = restored;
       assert.ok(f.pos.distanceTo(old.pos) < 1e-5);
       old.dispose();
-      // One tail cone closes the fuselage where an adapter and a 2.5 m cone did.
-      assert.equal(f.parts.length, 18);
+      // One tail cone closes the fuselage where an adapter and a 2.5 m cone did; two wing panels a side.
+      assert.equal(f.parts.length, 20);
       assert.equal(f.rocketAxes, false);
     } finally {
       f.dispose();

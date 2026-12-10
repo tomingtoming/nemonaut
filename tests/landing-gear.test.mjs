@@ -293,7 +293,7 @@ test('a gear-up landing slides on the belly to a stop; a hard one breaks the coc
   }
 });
 
-test('Swift flies faster with the gear up at the same throttle', t => {
+test('Swift keeps more energy with the gear up at the same throttle', t => {
   const f = new Flight(preset('plane'), 'runway');
   let down, up;
   try {
@@ -309,11 +309,17 @@ test('Swift flies faster with the gear up at the same throttle', t => {
       down.step(1 / 120, {});
       up.step(1 / 120, {});
     }
-    const speed = v => v.telemetry.surfaceSpeed;
+    // SAS holds the climb attitude, so the gear's drag shows in the energy the climb keeps, speed and
+    // height together (J/kg). With its two-panel wing (2026-12-08) the Swift is still climbing steeply
+    // after 20 s and both craft slow to 45-46 m/s; the clean one is then 50 m higher.
+    const speed = v => v.telemetry.surfaceSpeed,
+      energy = v => speed(v) ** 2 / 2 + 9.81 * v.orbit.altitude;
     assert.equal(up.crashed, false);
     assert.equal(down.crashed, false);
-    assert.ok(speed(up) > speed(down) + 1, `gear up ${speed(up)} m/s vs down ${speed(down)} m/s`);
-    t.diagnostic(`after 20 s: gear up ${speed(up).toFixed(2)} m/s, down ${speed(down).toFixed(2)} m/s`);
+    assert.ok(energy(up) > energy(down) + 100, `gear up ${energy(up)} J/kg vs down ${energy(down)} J/kg`);
+    t.diagnostic(
+      `after 20 s: gear up ${speed(up).toFixed(2)} m/s ${up.orbit.altitude.toFixed(0)} m, down ${speed(down).toFixed(2)} m/s ${down.orbit.altitude.toFixed(0)} m`
+    );
   } finally {
     f.dispose();
     down?.dispose();

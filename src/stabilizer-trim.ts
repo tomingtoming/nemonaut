@@ -5,11 +5,23 @@
 // half a degree a second; from memory).
 import * as T from 'three';
 import {PARTS, type PartVector} from './catalog.js';
-import {partRotation, controlDeflection, SURFACE_STALL_ANGLE, type ControlPart} from './aero.js';
+import {
+  partRotation,
+  controlDeflection,
+  craftSurfaceForces,
+  SURFACE_STALL_ANGLE,
+  type ControlPart
+} from './aero.js';
 import {wingAngleOfAttack} from './aoa-protection.js';
+import type {WingSurface} from './wing-aspect.js';
+import type {WingSectionState} from './wing-loads.js';
 
-/** The THS travel (degrees of incidence, leading edge up positive) and its rate (degrees a second). */
-export const STABILIZER_NOSE_DOWN = 2;
+/**
+ * The THS travel (degrees of incidence, leading edge up positive) and its rate (degrees a second). 4° nose
+ * down, as the A320's (+4/-13.5, from memory): with the Colossus' full-size tail (tail volume about 0.8) the
+ * full-fuel approach on flaps 3 trims near +2.
+ */
+export const STABILIZER_NOSE_DOWN = 4;
 export const STABILIZER_NOSE_UP = -12;
 export const STABILIZER_RATE = 0.5;
 /**
@@ -105,18 +117,56 @@ export function autoStabilizerTarget(
  */
 export const APPROACH_TAIL_ALPHA = SURFACE_STALL_ANGLE - 4 * DEGREE;
 /**
+ * The surfaces of the craft as its flight keeps them, for the wake at the tail: their aspect ratios, their
+ * lifting surfaces and the flap sections of the wing (absent: the parts' own, flaps up).
+ */
+export interface TailWake {
+  aspects?: ReadonlyMap<string, number>;
+  surfaces?: ReadonlyMap<string, WingSurface>;
+  sections?: ReadonlyMap<string, WingSectionState>;
+}
+/**
+ * The downwash (rad) the craft's other surfaces put on each panel a trimmable stabilizer turns, in the
+ * body-frame airflow `flow`: how much less angle of attack, lifting upward, the panel meets than in the
+ * free stream (aero.ts craftSurfaceForces, the wake model the flight flies with). Behind a lifting wing it
+ * takes about half the rise of the craft's angle of attack off the tail's.
+ */
+export function tailDownwash(
+  parts: readonly (TailPart & ControlPart)[],
+  flow: T.Vector3,
+  {aspects, surfaces, sections}: TailWake = {}
+): Map<string, number> {
+  const byId = new Map(parts.map(p => [p.id, p])),
+    wash = new Map<string, number>(),
+    tail = parts.filter(p => trimmedBy(p, byId));
+  if (!tail.length || !(flow.lengthSq() > 0)) return wash;
+  const air = {velocity: flow, density: 1.225, soundSpeed: Infinity, aspects, sections},
+    wake = craftSurfaceForces(parts, {...air, ...(surfaces ? {surfaces} : {})}),
+    free = craftSurfaceForces(parts, {...air, surfaces: new Map()});
+  for (const p of tail) {
+    const inWake = wake.get(p.id)?.alpha,
+      inFree = free.get(p.id)?.alpha;
+    if (inWake === undefined || inFree === undefined) continue;
+    wash.set(p.id, (normalUp(p) < 0 ? -1 : 1) * (inFree - inWake));
+  }
+  return wash;
+}
+/**
  * The largest angle of attack (rad, either sign) among the panels a trimmable stabilizer turns, at the body
- * angle of attack `alpha` (degrees), the stabilizer at `stabilizer` and the elevators at `pitchCommand`.
+ * angle of attack `alpha` (degrees), the stabilizer at `stabilizer` and the elevators at `pitchCommand`,
+ * in the downwash of the wing (`wake`: the craft's surfaces as its flight keeps them).
  */
 export function tailAngleOfAttack(
   parts: readonly (TailPart & ControlPart)[],
   com: T.Vector3,
   alpha: number,
   stabilizer: number,
-  pitchCommand: number
+  pitchCommand: number,
+  wake: TailWake = {}
 ): number {
   const byId = new Map(parts.map(p => [p.id, p])),
-    flow = new T.Vector3(0, -Math.sin(alpha * DEGREE), Math.cos(alpha * DEGREE));
+    flow = new T.Vector3(0, -Math.sin(alpha * DEGREE), Math.cos(alpha * DEGREE)),
+    wash = tailDownwash(parts, flow.clone().multiplyScalar(60), wake);
   let highest = 0;
   for (const p of parts) {
     if (!trimmedBy(p, byId)) continue;
@@ -124,7 +174,9 @@ export function tailAngleOfAttack(
       controlDeflection(p, com, {pitch: pitchCommand}) + stabilizerDeflection(p, byId, stabilizer);
     highest = Math.max(
       highest,
-      Math.abs(wingAngleOfAttack([p], flow) + (normalUp(p) < 0 ? -deflection : deflection))
+      Math.abs(
+        wingAngleOfAttack([p], flow) - (wash.get(p.id) ?? 0) + (normalUp(p) < 0 ? -deflection : deflection)
+      )
     );
   }
   return highest;
@@ -135,9 +187,10 @@ const TAIL_LIMIT = SURFACE_STALL_ANGLE - 3 * DEGREE,
   TAIL_LEAD = 0.8;
 /**
  * The pitch command limited for a trimmed tail, in the body-frame airflow `flow` and at the nose-up pitch
- * rate `rate` (rad/s). On a tail that lifts (its wing ahead of the centre of mass), a rising angle of attack
- * nears the tail's stall, past which its restoring moment is gone and the nose keeps rising (no downwash
- * softens it here): as the stabilizer's predicted angle of attack nears the stall the nose-up authority
+ * rate `rate` (rad/s), the tail's angles of attack taken in the wing's downwash (`wake`, as tailDownwash).
+ * On a tail that lifts, a rising angle of attack nears the tail's stall (the downwash takes about half of
+ * the rise off), past which its restoring moment is gone and the nose keeps rising: as the stabilizer's
+ * predicted angle of attack nears the stall the nose-up authority
  * eases to none and then pushes, as the wing's protection does. And no elevator on it is driven past its own
  * stall (1° under), where pushing harder would lift less: on a lifting tail a nose-down elevator stalls it
  * first. A tail the airflow has already stalled is left to the stabilizer's protection. `commands` holds the other axes, which some elevators mix in.
@@ -148,11 +201,13 @@ export function protectTail(
   flow: T.Vector3,
   stabilizer: number,
   commands: {pitch?: number; yaw?: number; roll?: number},
-  rate = 0
+  rate = 0,
+  wake: TailWake = {}
 ): number {
   const command = commands.pitch ?? 0,
     byId = new Map(parts.map(p => [p.id, p])),
-    elevatorLimit = SURFACE_STALL_ANGLE - DEGREE;
+    elevatorLimit = SURFACE_STALL_ANGLE - DEGREE,
+    wash = tailDownwash(parts, flow, wake);
   let low = -1,
     high = 1,
     up = 1,
@@ -160,7 +215,10 @@ export function protectTail(
   for (const p of parts) {
     if (!trimmedBy(p, byId)) continue;
     const sign = normalUp(p) < 0 ? -1 : 1,
-      attack = wingAngleOfAttack([p], flow) + sign * stabilizerDeflection(p, byId, stabilizer);
+      attack =
+        wingAngleOfAttack([p], flow) -
+        (wash.get(p.id) ?? 0) +
+        sign * stabilizerDeflection(p, byId, stabilizer);
     if (trimmableStabilizer(p)) {
       // The angles of attack here lift upward for either face up: a nose-up rate raises them all.
       const predicted = attack + rate * TAIL_LEAD;

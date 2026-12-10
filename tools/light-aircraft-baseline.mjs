@@ -16,10 +16,10 @@ add('lightCabin', [0, 1.3, 0], up);
 const nose = add('lightNose', [0, 1.3, 1.4], up, 0);
 add('airscrewSmall', [0, 1.3, 2.3], up, nose);
 const tail = add('lightTail', [0, 1.3, -3.2], up, 0);
-add('lightWing', [3.325, 1.93, 0.2], right, 0);
-add('lightWing', [-3.325, 1.93, 0.2], left, 0);
-add('aileron', [4.9, 1.93, -0.7], right, 4);
-add('aileron', [-4.9, 1.93, -0.7], left, 5);
+add('lightWing', [3.325, 1.93, -0.45], right, 0);
+add('lightWing', [-3.325, 1.93, -0.45], left, 0);
+add('aileron', [4.9, 1.93, -1.35], right, 4);
+add('aileron', [-4.9, 1.93, -1.35], left, 5);
 const tr = add('lightTailplane', [0.9, 1.6, -4.6], right, tail),
   tl = add('lightTailplane', [-0.9, 1.6, -4.6], left, tail);
 add('lightElevator', [0.9, 1.6, -5.15], right, tr);
@@ -27,8 +27,8 @@ add('lightElevator', [-0.9, 1.6, -5.15], left, tl);
 const fin = add('lightFin', [0, 2.45, -4.5], vertical, tail);
 add('lightRudder', [0, 2.5, -5.175], vertical, fin);
 add('lightNosegear', [0, 0.225, 1.15], [0, 0, 0], 0);
-add('lightMaingear', [0.9, 0.225, -0.55], [0, 0, 0], 0);
-add('lightMaingear', [-0.9, 0.225, -0.55], [0, 0, 0], 0);
+add('lightMaingear', [0.9, 0.225, -0.8], [0, 0, 0], 0);
+add('lightMaingear', [-0.9, 0.225, -0.8], [0, 0, 0], 0);
 writeFileSync(process.argv[2] ?? '/dev/null', JSON.stringify({version: 1, parts: a}));
 const dry = a.reduce((s, p) => s + PARTS[p.type].mass, 0),
   fuel = a.reduce((s, p) => s + (PARTS[p.type].fuel ?? 0), 0);

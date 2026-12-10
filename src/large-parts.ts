@@ -119,6 +119,23 @@ export const LARGE_VARIANTS = {
     name: '大型エレベーター 9 m',
     code: 'TE-9'
   },
+  // The Colossus' horizontal tail (15.3 m a side, 8.9 m chord with the elevator): a tail volume of about
+  // 0.8, as on the 777, A350 and C-17 (0.8-1.0, from memory). The 9 m stabilizer stays for the fins.
+  transportTailplane: {
+    base: 'stabilizer',
+    scale: 8.5,
+    massScale: 'area',
+    name: '大型水平安定板 15.3 m',
+    code: 'TS-15.3',
+    trimmable: true
+  },
+  transportTailElevator: {
+    base: 'elevator',
+    scale: 8.5,
+    massScale: 'area',
+    name: '大型エレベーター 15.3 m',
+    code: 'TE-15.3'
+  },
   cockpitLarge: {
     base: 'cockpit',
     scale: 3,
@@ -155,6 +172,22 @@ export const LARGE_VARIANTS = {
     name: '大型安定板',
     code: 'ST-5.4',
     trimmable: true
+  },
+  // The Albatross's horizontal tail (a tail volume of about 0.9); the 5.4 m stabilizer stays for its fin.
+  tailplaneLarge: {
+    base: 'stabilizer',
+    scale: 10 / 3,
+    massScale: 'area',
+    name: '大型水平安定板 6 m',
+    code: 'ST-6',
+    trimmable: true
+  },
+  tailElevatorLarge: {
+    base: 'elevator',
+    scale: 10 / 3,
+    massScale: 'area',
+    name: '大型エレベーター 6 m',
+    code: 'EL-6'
   },
   elevatorLarge: {base: 'elevator', scale: 3, massScale: 'area', name: '大型エレベーター', code: 'EL-5.4'},
   aileronLarge: {base: 'aileron', scale: 3, massScale: 'area', name: '大型エルロン', code: 'AL-4.2'},

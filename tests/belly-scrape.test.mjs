@@ -90,9 +90,11 @@ test('a gear-up landing at approach speed grinds to a stop on its belly, intact'
 });
 
 test('sliding on the belly at take-off speed wears the touching parts through', () => {
-  // 30 s: at this speed the wing, now ahead of the centre of mass at a real static margin, still carries
-  // much of the weight, so the jet wears through over a longer slide rather than within 12 s.
-  const {f} = bellySlide(135, 30);
+  // 30 s: the wing still carries much of the weight, so the jet wears through over a longer slide rather
+  // than within 12 s. 110 m/s is just past the Swift's lift-off speed with its two-panel wing (2026-12-08):
+  // at 135 m/s that wing lifts it as much as 18 m off the runway and the jet wears only part way
+  // (4600 J/kg of its 6000); from 100 m/s it wears through.
+  const {f} = bellySlide(110, 30);
   const scraped = f.failureEvents.filter(e => e.cause === 'scrape');
   assert.ok(scraped.length >= 1, 'scraped: ' + f.failureEvents.map(e => e.type + ':' + e.cause));
   assert.ok(scraped[0].speed > SCRAPE.speed);

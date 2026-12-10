@@ -1,7 +1,8 @@
 import {cargoShellBoxes, hasCargoBay, type CargoBox} from './cargo-geometry.js';
 import * as T from 'three';
 import {PARTS, type PartDefinition} from './catalog.js';
-import {partRotation, type AeroPart} from './aero.js';
+import type {AeroPart} from './aero.js';
+import {partRotation} from './part-frame.js';
 import {gearRetracted} from './landing-gear.js';
 import physics, {sharedPhysics} from './physics.js';
 await physics.init();
@@ -15,10 +16,14 @@ await physics.init();
 //
 // - Ends of a part's axis: its axial drag coefficients on the end's true
 //   cross-section (π/4 of the box face on a round part).
-// - Sides: a round part's sides take crossflow drag (CROSSFLOW_DRAG on the planform,
-//   sin³α along the wind: Allen and Perkins); a box's sides take BLUFF_FACE_DRAG on each
-//   face the same way. The crossflow's normal force also gives a body lift, which
-//   is not modelled.
+// - Sides: a round part's sides take crossflow drag (CROSSFLOW_DRAG·sin²α on the planform,
+//   across its axis against the wind's component across it: Allen and Perkins, sin³α
+//   along the wind); a box's sides take BLUFF_FACE_DRAG on each face the same way, along
+//   the face's normal.
+// - Body lift: besides that viscous crossflow, a slender body of revolution gains the
+//   potential normal force sin 2α·cos(α/2) on the cross-section it gains along the wind,
+//   at its nose, and gives it back at a faired tail (engine/src/body_drag.rs). The normal
+//   forces act at their parts' centres, so a fuselage feels its destabilising moment.
 //
 // Two terms carry what the faces facing the wind miss on a streamlined body:
 // - Base drag: a blunt end of a part's axis facing aft into open air (rays downstream
@@ -51,12 +56,23 @@ export interface BodyAerodynamics {
   wettedArea: number;
   /** Upper bound of the drag area below MACH_DRAG_ONSET; MACH_DRAG_MAX times it bounds any Mach. */
   maxCdArea: number;
-  /** Drag area (Cd·A, m²) for wind along `direction` (vessel axes) at free-stream Mach `mach`. */
+  /** Drag area (Cd·A, m²) along the wind for wind along `direction` (vessel axes) at free-stream Mach `mach`. */
   dragArea(direction: T.Vector3, mach: number): number;
+  /**
+   * The whole body force for wind along `direction` (the vessel's motion through the air, vessel axes) at
+   * free-stream Mach `mach`, in Cd·A (m²) along the force: the drag and the body lift (engine/src/body_drag.rs),
+   * `normal` is the part of it that acts at the parts (the body's normal forces) and `moment` (m³) their
+   * moment about the vessel origin; the rest (the ends, the bases, the skin friction) acts along the wind
+   * through the centre of mass. Times the dynamic pressure they are newtons and N·m.
+   */
+  forceArea(direction: T.Vector3, mach: number): {force: T.Vector3; moment: T.Vector3; normal: T.Vector3};
 }
 export interface BodyDragResult {
   force: T.Vector3;
+  /** Drag area along the wind (m²). */
   cdArea: number;
+  /** Moment (N·m, world axes) of the body force about the centre of mass given to bodyDrag. */
+  moment: T.Vector3;
 }
 /** Drag coefficient of a bluff box face, on the face area. */
 export const BLUFF_FACE_DRAG = 0.4;
@@ -110,6 +126,13 @@ export function waveDragBases(
 ): [number, number] {
   if (d.bodyDragShape !== 'disc-y' && d.axialWaveDrag) return [d.axialWaveDrag[0], d.axialWaveDrag[1]];
   return axialDragCoefficients(d);
+}
+/**
+ * Whether a part is a slender body of revolution with potential lift (body_drag.rs): round, and not a
+ * disc (a heat shield is no slender body).
+ */
+export function slenderBody(d: PartDefinition): boolean {
+  return round(d) && d.bodyDragShape !== 'disc-y';
 }
 /** Whether a part is a body of revolution about its axis (its box overstates its surface by 4/π). */
 export function round(d: PartDefinition): boolean {
@@ -230,7 +253,8 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
 
   const wetted = wettedArea(boxes),
     friction = SKIN_FRICTION * wetted;
-  // Faces at their bluff or disc coefficient, both ends at the peak base drag, and the friction.
+  // Faces at their bluff or disc coefficient, both ends at the peak base drag, a slender body's
+  // potential lift on both ends (sin 2α·cos(α/2) stays below 1), and the friction.
   const maxCdArea =
     boxes.reduce(
       (sum, b) =>
@@ -238,14 +262,14 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
         4 *
           (b.half.x * b.half.y + b.half.y * b.half.z + b.half.z * b.half.x) *
           (PARTS[b.type].bodyDragShape === 'disc-y' ? 1.1 : Math.max(BLUFF_FACE_DRAG, CROSSFLOW_DRAG)) +
-        8 * b.half.x * b.half.z * BASE_DRAG * BASE_DRAG_MAX,
+        8 * b.half.x * b.half.z * (BASE_DRAG * BASE_DRAG_MAX + (slenderBody(PARTS[b.type]) ? 1 : 0)),
       0
     ) + friction;
   const wasm = sharedPhysics();
   if (!wasm) throw Error('胴体抵抗の物理エンジンが未初期化です');
   const id = wasm.drag_create(boxes.length);
   try {
-    const stride = 28;
+    const stride = 29;
     const rows = new Float64Array(wasm.memory.buffer, wasm.drag_rows(id), boxes.length * stride);
     boxes.forEach((box, i) => {
       const j = i * stride,
@@ -263,6 +287,7 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
       [rows[j + 23], rows[j + 24]] = baseSpans(d);
       rows[j + 25] = round(d) ? Math.PI / 4 : 1;
       [rows[j + 26], rows[j + 27]] = waveDragBases(d);
+      rows[j + 28] = slenderBody(d) ? 1 : 0;
     });
     // Rows of the parts that can fire out of their -Y end.
     const engines = boxes.flatMap((box, i) =>
@@ -280,6 +305,17 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
       dragArea(direction, mach) {
         return wasm.drag_area(id, direction.x, direction.y, direction.z, mach) + friction;
       },
+      forceArea(direction, mach) {
+        wasm.drag_area(id, direction.x, direction.y, direction.z, mach);
+        const out = new Float64Array(wasm.memory.buffer, wasm.drag_result(id), 9),
+          force = new T.Vector3().fromArray(out, 0),
+          moment = new T.Vector3().fromArray(out, 3),
+          normal = new T.Vector3().fromArray(out, 6);
+        // Skin friction along the wind, through the centre of mass.
+        const length = direction.length();
+        if (length > 1e-6) force.addScaledVector(direction, -friction / length);
+        return {force, moment, normal};
+      },
       dispose() {
         if (abandoned.unregister(model)) wasm.drag_release(id);
       }
@@ -293,17 +329,19 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
 }
 /**
  * `soundSpeed` (m/s) is that of the air the vessel flies through (planet.ts atmosphere()). Call the
- * model's `burning` first when engines fire.
+ * model's `burning` first when engines fire. The moment is about `com` (vessel axes; the vessel origin
+ * when absent), in world axes.
  */
 export function bodyDrag(
   model: BodyAerodynamics,
   orientation: T.Quaternion,
   velocity: T.Vector3,
   density: number,
-  soundSpeed: number
+  soundSpeed: number,
+  com: T.Vector3 = new T.Vector3()
 ): BodyDragResult {
   const speed = velocity.length();
-  if (speed < 1e-8 || density <= 0) return {force: new T.Vector3(), cdArea: 0};
+  if (speed < 1e-8 || density <= 0) return {force: new T.Vector3(), cdArea: 0, moment: new T.Vector3()};
   const mach = speed / soundSpeed;
   // Near rest the wind direction is numerical noise, invalidating the directional
   // cache every step. Skip quadrature only when even fully exposed drag is tiny.
@@ -311,8 +349,17 @@ export function bodyDrag(
     0.5 * density * speed * speed * model.maxCdArea * (mach > MACH_DRAG_ONSET ? MACH_DRAG_MAX : 1) <
     MIN_BODY_DRAG_FORCE
   )
-    return {force: new T.Vector3(), cdArea: 0};
+    return {force: new T.Vector3(), cdArea: 0, moment: new T.Vector3()};
   const local = velocity.clone().applyQuaternion(orientation.clone().invert()),
-    cdArea = model.dragArea(local, mach);
-  return {force: velocity.clone().multiplyScalar(-0.5 * density * speed * cdArea), cdArea};
+    q = 0.5 * density * speed * speed,
+    {force, moment, normal} = model.forceArea(local, mach),
+    // About the centre of mass: the normal forces' moment about the origin less theirs through the
+    // centre; the drag along the wind acts through the centre and turns nothing.
+    about = moment.sub(com.clone().cross(normal)),
+    cdArea = -force.dot(local) / speed;
+  return {
+    force: force.multiplyScalar(q).applyQuaternion(orientation),
+    cdArea,
+    moment: about.multiplyScalar(q).applyQuaternion(orientation)
+  };
 }

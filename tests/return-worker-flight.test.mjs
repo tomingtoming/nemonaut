@@ -9,6 +9,7 @@ import {ReturnSession} from '../dist/return-session.js';
 import {LandingPlanClient} from '../dist/landing-plan-client.js';
 import {extendWheelTrack} from '../dist/runway-wheel-track.js';
 import {RUNWAY, runwayApproach} from '../dist/runway-navigation.js';
+import {cruiseReadiness} from '../dist/cruise-pilot.js';
 const conditions = [
   ...['plane', 'plane-large'].map(kind => ({kind, fuelLoad: 1, end: '27'})),
   {kind: 'plane', fuelLoad: 1, end: '27', epoch: 674.2, early: true},
@@ -54,7 +55,9 @@ for (const {kind, fuelLoad, epoch = 161700, early = false, end = '09'} of condit
         if (
           !started &&
           (early
-            ? bodyAltitude(f.pos, f.universalTime) > 360
+            ? // The return takes over only below 15 m/s of climb: the full Albatross climbs at 15.3 m/s until
+              // it begins to level off.
+              bodyAltitude(f.pos, f.universalTime) > 360 && !cruiseReadiness(f)
             : takeoff.cruise &&
               bodyAltitude(f.pos, f.universalTime) > 580 &&
               Math.abs(takeoff.cruise.telemetry.vertical) < 1)

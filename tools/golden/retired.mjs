@@ -44,7 +44,26 @@ export const retired=[
  // differently, so SAS draws other power: the charge differs by 0.0015 and 0.0030 at the second and
  // third checkpoints (tolerance 0.001). tests/golden/js-v3.json pins the corrected run.
  ...[1,2].map(sample=>({version:2,case:'capsule-tank-impulse-ranking',path:`result.samples[${sample}].vessels[0].resources[0].charge`,
-  reason:'SAS power under the corrected body drag (crossflow, round ends on their circle), owner ruling 2026-12-05'}))
+  reason:'SAS power under the corrected body drag (crossflow, round ends on their circle), owner ruling 2026-12-05'})),
+ // Body lift (Allen and Perkins: viscous crossflow across the axis, the slender-body potential term at
+ // a windward end) gives the probe-and-tank craft of the two tank impacts a normal force and a moment
+ // once they bounce and drift sideways: SAS spends other power against the moment (the charge
+ // differs by up to 0.016, tolerance 0.001; without the moment 0.0026 remains on the empty tank and
+ // the full one passes). In wing-overload the probe's lift bends its path through the stall, and its
+ // temperature at the last checkpoint differs by 0.1019 K (tolerance 0.1). tests/golden/js-v3.json
+ // pins the corrected runs.
+ ...[1,2,3].map(sample=>({version:1,case:'empty-tank-impact',path:`result.samples[${sample}].vessels[0].resources[0].charge`,
+  reason:'SAS power against the body lift moment, owner ruling 2026-12-08'})),
+ {version:1,case:'fuel-tank-impact',path:'result.samples[1].vessels[0].resources[0].charge',
+  reason:'SAS power against the body lift moment, owner ruling 2026-12-08'},
+ {version:1,case:'wing-overload',path:'result.samples[3].vessels[0].resources[0].temperature',
+  reason:'body lift bends the path through the stall, owner ruling 2026-12-08'},
+ // The probe of this case falls at 22 m/s until its battery breaks off. With the body's normal
+ // forces turning it about its centre of mass (d7752c3) its SAS spends other power before the break,
+ // so the battery wreck leaves with a charge 0.0019 lower (tolerance 0.001), the same at the three
+ // checkpoints after it. With the misplaced drag moment of 9284348 it happened to pass.
+ ...[1,2,3].map(sample=>({version:2,case:'probe-battery-impulse-ranking',path:`result.samples[${sample}].vessels[1].resources[0].charge`,
+  reason:'SAS power against the body moment before the battery breaks off, owner ruling 2026-12-09'}))
 ];
 /**
  * The retired paths of each case of one baseline, as a Map from case name to paths. Throws when an

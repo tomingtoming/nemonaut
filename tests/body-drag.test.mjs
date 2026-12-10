@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {PARTS, part} from '../dist/catalog.js';
+import {PARTS, part, preset} from '../dist/catalog.js';
 import {
   createBodyAerodynamics,
   bodyDrag,
@@ -24,11 +24,12 @@ test('near-rest shortcut bounds omitted force while resolving meaningful low-spe
     q = new T.Quaternion();
   for (const direction of [y, new T.Vector3(1, 0, 0), new T.Vector3(1, 2, 3).normalize()])
     assert.ok(model.dragArea(direction, 0) <= model.maxCdArea);
-  const exact = model.dragArea.bind(model);
+  const exact = model.dragArea.bind(model),
+    forces = model.forceArea.bind(model);
   let calls = 0;
-  model.dragArea = (v, mach) => {
+  model.forceArea = (v, mach) => {
     calls++;
-    return exact(v, mach);
+    return forces(v, mach);
   };
   const speed = Math.sqrt(MIN_BODY_DRAG_FORCE / (2 * model.maxCdArea)),
     v = y.clone().multiplyScalar(speed);
@@ -105,7 +106,8 @@ test('disc drag follows shape capability independently of name and thermal prote
     PARTS.heatShield = {...savedShield, bodyDragShape: undefined};
     const box = createBodyAerodynamics([part('heatShield')]);
     near(pressure(box, y), 4 * (Math.PI / 4) * (0.4 + BASE_DRAG));
-    assert.ok(box.maxCdArea < alias.maxCdArea);
+    for (const direction of [y, y.clone().negate(), new T.Vector3(1, 2, 3).normalize()])
+      assert.ok(box.dragArea(direction, 0) <= box.maxCdArea);
   } finally {
     PARTS.tank = savedTank;
     PARTS.heatShield = savedShield;
@@ -145,4 +147,69 @@ test('skin friction on the wetted area and base drag behind blunt ends, but not 
   near(tankBase(1), 2.5 * BASE_DRAG * (Math.PI / 4));
   for (const m of [1.5, 2, 3, 5]) near(tankBase(m), BASE_DRAG * (Math.PI / 4) * base(m));
   for (const m of [3, 5, 10]) near(tankBase(m), Math.PI / 4 / (0.7 * m * m));
+});
+test('a slender body at an angle of attack lifts: a rocket keeps 2α on its base, a closed fuselage a couple', () => {
+  const alpha = (2 * Math.PI) / 180,
+    // Moving up the axis with the wind's crossflow along +x: the body's lift pushes along -x.
+    direction = new T.Vector3(Math.sin(alpha), Math.cos(alpha), 0),
+    lift = new T.Vector3(-Math.cos(alpha), Math.sin(alpha), 0),
+    circle = (Math.PI / 4) * 1.25 ** 2;
+  const rocket = createBodyAerodynamics([part('nose', [0, 1.5, 0]), part('tank')]);
+  const blunt = rocket.forceArea(direction, 0).force.dot(lift) / circle;
+  // sin 2α·cos(α/2) on the base area (Allen and Perkins), and a little viscous crossflow.
+  assert.ok(blunt > 2 * alpha * 0.99 && blunt < 2 * alpha * 1.1, `rocket CN ${blunt / alpha}α`);
+  // Closed by a tail cone, the body gives the lift back aft: little net lift but a couple turning the
+  // nose further from the wind (+z here), the destabilising moment of a fuselage.
+  const closed = createBodyAerodynamics([
+      part('nose', [0, 1.5, 0]),
+      part('tank'),
+      part('tailCone', [0, -1.75, 0], [Math.PI, 0, 0])
+    ]),
+    {force, moment} = closed.forceArea(direction, 0);
+  assert.ok(
+    Math.abs(force.dot(lift) / circle) < 0.2 * blunt,
+    `closed CN ${force.dot(lift) / circle / alpha}α`
+  );
+  assert.ok(moment.z > 2 * alpha * circle * 2, `couple ${moment.z}`);
+  // The wind along the axis gives no lift and no moment.
+  const straight = closed.forceArea(y, 0);
+  near(straight.force.x, 0);
+  near(straight.moment.length(), 0);
+  rocket.dispose();
+  closed.dispose();
+});
+test('the body force depends on the wind alone, not on the winds before it', () => {
+  // A restored flight starts with a fresh model: it must find the same force as the live one, whose
+  // model has seen other winds within a hair of this one.
+  const parts = [part('nose', [0, 1.5, 0]), part('tank'), part('tailCone', [0, -1.75, 0], [Math.PI, 0, 0])],
+    live = createBodyAerodynamics(parts),
+    fresh = createBodyAerodynamics(parts),
+    turn = a => new T.Vector3(Math.sin(a), Math.cos(a), 0.01);
+  for (const a of [0.0005, 0.0003, 0.0001]) live.forceArea(turn(a), 0.3);
+  const a = live.forceArea(turn(0), 0.3),
+    b = fresh.forceArea(turn(0), 0.3);
+  for (const key of ['force', 'moment', 'normal']) assert.deepEqual(a[key].toArray(), b[key].toArray(), key);
+  // The lift follows the exact angle, even within one rounding of the wind.
+  assert.ok(Math.abs(live.forceArea(turn(0.0004), 0.3).normal.x) > Math.abs(a.normal.x));
+  live.dispose();
+  fresh.dispose();
+});
+test('drag along the axis turns nothing about the centre of mass, wherever the vessel origin is', () => {
+  // A stack far from its root's origin: its drag along the wind still acts through the centre of mass.
+  const model = createBodyAerodynamics([part('nose', [0, 11.5, 0]), part('tank', [0, 10, 0])]),
+    com = new T.Vector3(0, 10.4, 0),
+    {force, moment} = bodyDrag(model, new T.Quaternion(), new T.Vector3(0, 100, 0), 1.2, SOUND, com);
+  assert.ok(force.length() > 100);
+  assert.ok(moment.length() < 1e-9, `moment ${moment.toArray()}`);
+  model.dispose();
+});
+test('a capsule behind its flat heat shield gives back no potential lift it never gained', () => {
+  // The shield (a disc) gains nothing; the capsule's faired top behind it has nothing to give back.
+  const parts = preset('returner').filter(p => ['capsule', 'heatShieldSmall', 'parachute'].includes(p.type)),
+    model = createBodyAerodynamics(parts),
+    alpha = (10 * Math.PI) / 180,
+    {normal} = model.forceArea(new T.Vector3(Math.sin(alpha), -Math.cos(alpha), 0), 0.5);
+  // Only the viscous crossflow is left, against the crossflow (-x), and small.
+  assert.ok(normal.x < 0 && normal.x > -0.1, `normal ${normal.toArray()}`);
+  model.dispose();
 });

@@ -90,7 +90,12 @@ function landAndRoll({kind, offset = 0, touchdownAlong = null, rolloutControl = 
       if (['stopped', 'failed', 'go-around'].includes(pilot.phase)) break;
       f.step(1 / 120, commands);
       if (f.telemetry.contacts) {
-        const sample = {time: f.time, impact: f.telemetry.wheelImpactSpeed, brake: f.brake};
+        const sample = {
+          time: f.time,
+          impact: f.telemetry.wheelImpactSpeed,
+          brake: f.brake,
+          speed: f.telemetry.surfaceSpeed
+        };
         touchdown ??= sample;
         if (!worst || sample.impact < worst.impact) worst = sample;
       }
@@ -127,20 +132,25 @@ test('landing guidance keeps a normal touchdown gentle and, touching down 1200 m
         normal.track.maxCross < RUNWAY.width / 2
     );
     // The same late touchdown with the rollout control switched off: brakes held from contact
-    // and no pitch damping. 1200 m along leaves 400 m: less than the control's stopping estimate at
-    // every craft's touchdown speed, also the slowest, the Albatross's 60 m/s on full flaps (437 m). (At
-    // 1050 m the cargo transport's 64 m/s and the Albatross's, trimmed slower by their stabilizers, left
-    // room to wait for the nose wheel.)
+    // and no pitch damping. 1200 m along leaves 400 m: less than the control's stopping estimate
+    // (rollout-control.ts) above 57.6 m/s, the Swift's and the Albatross's touchdown speeds (the Albatross
+    // 60 m/s on full flaps, 437 m). The cargo transport with the full-size tail of 2026-12-09 touches down
+    // slower, where 400 m leaves it room to wait for the nose wheel. (At 1050 m the cargo transport's
+    // 64 m/s and the Albatross's, trimmed slower by their stabilizers, left room to wait as well.)
     const baseline = landAndRoll({kind, touchdownAlong: 1200, rolloutControl: false});
     const late = landAndRoll({kind, touchdownAlong: 1200});
     assert.deepEqual(late.fixture, baseline.fixture);
     assert.ok(Math.abs(late.fixture.along - 1200) < 0.01);
     assert.equal(baseline.result, 'stopped', kind);
     assert.equal(late.result, 'stopped', kind);
-    assert.equal(late.touchdown.brake, true, 'no braking delay when the runway is short');
+    const v = late.touchdown.speed,
+      required = (v * v) / 12 + v + 75;
     assert.equal(late.crashed, false);
     assert.equal(late.initialParts, late.remainingParts);
-    assert.ok(late.track.maxAlong < baseline.track.maxAlong);
+    if (RUNWAY.length - 1200 <= required) {
+      assert.equal(late.touchdown.brake, true, `no braking delay when the runway is short (${kind} ${v})`);
+      assert.ok(late.track.maxAlong < baseline.track.maxAlong);
+    } else assert.equal(kind, 'transport-cargo', `${kind} touches down at ${v} m/s`);
     assert.ok(
       late.track.maxAlong < RUNWAY.length &&
         late.track.minAlong > 1190 &&

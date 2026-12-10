@@ -15,6 +15,12 @@ interface WingSample {
   thickness: number;
   /** The section's high-lift and spoiler state (wing-section.ts); a clean section when absent. */
   section?: WingSectionState;
+  /**
+   * The lifting surface the part belongs to, in the frame of `velocity`, with the part's aerodynamic
+   * centre `point`: the surfaces of a batch feel each other's downwash (engine/src/wing.rs wing_batch).
+   * Absent, the part neither sheds nor feels a wake.
+   */
+  surface?: {index: number; point: Vector3; root: Vector3; tip: Vector3; core: number};
 }
 /**
  * Deployed flaps add `camber` to the lift coefficient below the stall and move the stall angle on the
@@ -33,7 +39,7 @@ export function wingLoads(samples: readonly WingSample[]) {
   if (!samples.length) return [];
   const wasm = sharedPhysics();
   if (!wasm) throw Error('翼の物理エンジンが未初期化です');
-  const stride = 21;
+  const stride = 32;
   const ptr = wasm.wing_prepare(samples.length);
   const rows = new Float64Array(wasm.memory.buffer, ptr, samples.length * stride);
   const span = new Vector3(),
@@ -65,12 +71,22 @@ export function wingLoads(samples: readonly WingSample[]) {
     rows[j + 18] = sample.section?.stallShift ?? 0;
     rows[j + 19] = sample.section?.extraDrag ?? 0;
     rows[j + 20] = sample.section?.liftShare ?? 1;
+    const surface = sample.surface;
+    if (surface) {
+      surface.point.toArray(rows, j + 21);
+      rows[j + 24] = surface.index;
+      surface.root.toArray(rows, j + 25);
+      surface.tip.toArray(rows, j + 28);
+      rows[j + 31] = surface.core;
+    } else rows.fill(0, j + 21, j + 32).fill(-1, j + 24, j + 25);
   }
   wasm.wing_batch();
   return samples.map((_, i) => ({
     force: new Vector3().fromArray(rows, i * stride),
     alpha: rows[i * stride + 3],
     cl: rows[i * stride + 4],
-    stalled: rows[i * stride + 5] !== 0
+    stalled: rows[i * stride + 5] !== 0,
+    /** Angle (rad) the other surfaces' wakes turned the part's flow by. */
+    downwash: rows[i * stride + 6]
   }));
 }

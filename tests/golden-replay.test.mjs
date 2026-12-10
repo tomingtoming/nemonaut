@@ -103,7 +103,15 @@ test('a retired golden field is the only value not compared, and must still be a
       [1, 'rover-drive-turn-brake-save', 'result.samples[2].vessels[0].quaternion'],
       [1, 'rover-drive-turn-brake-save', 'result.samples[3].vessels[0].position[0]'],
       [2, 'capsule-tank-impulse-ranking', 'result.samples[1].vessels[0].resources[0].charge'],
-      [2, 'capsule-tank-impulse-ranking', 'result.samples[2].vessels[0].resources[0].charge']
+      [2, 'capsule-tank-impulse-ranking', 'result.samples[2].vessels[0].resources[0].charge'],
+      [1, 'empty-tank-impact', 'result.samples[1].vessels[0].resources[0].charge'],
+      [1, 'empty-tank-impact', 'result.samples[2].vessels[0].resources[0].charge'],
+      [1, 'empty-tank-impact', 'result.samples[3].vessels[0].resources[0].charge'],
+      [1, 'fuel-tank-impact', 'result.samples[1].vessels[0].resources[0].charge'],
+      [1, 'wing-overload', 'result.samples[3].vessels[0].resources[0].temperature'],
+      [2, 'probe-battery-impulse-ranking', 'result.samples[1].vessels[1].resources[0].charge'],
+      [2, 'probe-battery-impulse-ranking', 'result.samples[2].vessels[1].resources[0].charge'],
+      [2, 'probe-battery-impulse-ranking', 'result.samples[3].vessels[1].resources[0].charge']
     ]
   );
   for (const entry of retired) assert.ok(entry.reason.length > 20, 'a retired field states its reason');
@@ -119,12 +127,13 @@ test('a retired golden field is the only value not compared, and must still be a
   assert.equal(opts.retired.length, 3);
   assert.equal(compareGolden(expected, actual, opts).pass, true);
   // Without the entries the recorded values are compared, and only retired ones differ by more than
-  // the tolerance. (samples[3] now falls back within it under the corrected body drag: its SAS power
-  // stops differing by chance, 2026-12-05; it stays retired because its recorded value is not trusted.)
+  // the tolerance. (samples[3] fell back within it by chance under the corrected body drag,
+  // 2026-12-05, and left it again with the body lift, 2026-12-08; it stays retired either way.)
   const strict = compareGolden(expected, actual, {...opts, retired: []});
   assert.deepEqual(strict.failures.map(f => f.path).sort(), [
     'result.samples[1].vessels[0].resources[0].charge',
-    'result.samples[2].vessels[0].resources[0].charge'
+    'result.samples[2].vessels[0].resources[0].charge',
+    'result.samples[3].vessels[0].resources[0].charge'
   ]);
   // Any value passes there, but it has to be a finite number.
   assert.equal(changed(r => (field(r).charge += 5)).pass, true);
