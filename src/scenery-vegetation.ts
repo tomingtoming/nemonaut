@@ -4,7 +4,12 @@
 // the callers keep aprons, roads, the runway and its approaches clear. No DOM (node tests build these).
 import * as T from 'three';
 import {patchScenery, type SceneryContext} from './scenery-materials.js';
-import {foliageAtlas, grassAtlas} from './foliage-texture.js';
+import {FOLIAGE_KINDS, FOLIAGE_SPAN, FOLIAGE_VIEWS, foliageAtlas} from './foliage-texture.js';
+import {contentTier} from './render-quality.js';
+import {noiseTextures} from './sky-noise.js';
+import {siteGroundGLSL, sitePavedAt} from './site-ground.js';
+import {meadowGLSL} from './surface-shaders.js';
+import {terrainView} from './terrain-view.js';
 
 export const LAND_LEVEL = 0.9,
   EXTENT = 14000;
@@ -72,17 +77,23 @@ export function modelHillHeight(x: number, z: number): number {
   return 0.96 + height * edge * edge;
 }
 
-/** Plant kinds, one card geometry each: round broadleaf, tall narrow crown, conifer, shrub, dead snag. */
+/**
+ * Plant kinds, one impostor each (foliage-texture.ts): 0 round broadleaf, 1 tall narrow crown, 2 spruce,
+ * 3 shrub, 4 dead snag, 5 birch, 6 pine, 7 undergrowth.
+ */
 export type Plant = {
   x: number;
   z: number;
-  kind: 0 | 1 | 2 | 3 | 4;
+  kind: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
   height: number;
   /** Crown width as a fraction of the height, on both ground axes. */
   spread: [number, number];
   turn: number;
   color: T.ColorRepresentation;
 };
+/** Typical height in metres and crown radius as a fraction of the height, by kind. */
+const PLANT_HEIGHT = [9.5, 13, 13, 2.6, 8, 11.5, 14, 0.9],
+  PLANT_CROWN = [0.42, 0.17, 0.3, 0.5, 0.08, 0.3, 0.27, 0.5];
 export function seededRandom(seed: number): () => number {
   return () => {
     seed = (1664525 * seed + 1013904223) >>> 0;
@@ -92,15 +103,21 @@ export function seededRandom(seed: number): () => number {
 /** One plant with the jitter every stand shares; `wooded` favours conifers (hills, deep woodland). */
 export function plant(random: () => number, x: number, z: number, wooded: number): Plant {
   const pick = random(),
+    conifers = 0.15 + 0.6 * wooded,
+    broadleaves = 0.88 - 0.1 * wooded,
     kind =
       pick < 0.025
         ? 4
         : pick < 0.15
           ? 3
-          : pick < 0.15 + 0.6 * wooded
-            ? 2
-            : pick < 0.88 - 0.1 * wooded
-              ? 0
+          : pick < conifers
+            ? (pick - 0.15) / (conifers - 0.15) < 0.68
+              ? 2
+              : 6
+            : pick < broadleaves
+              ? (pick - conifers) / (broadleaves - conifers) < 0.6
+                ? 0
+                : 5
               : 1,
     shade = 0.8 + 0.4 * random(),
     // Autumn-tinged and dry crowns here and there keep a stand from reading as one green.
@@ -109,12 +126,47 @@ export function plant(random: () => number, x: number, z: number, wooded: number
     x,
     z,
     kind,
-    height: [9.5, 13, 13, 2.6, 8][kind] * (0.55 + 0.9 * random() ** 1.5),
+    height: PLANT_HEIGHT[kind] * (0.55 + 0.9 * random() ** 1.5),
     spread: [0.85 + 0.45 * random(), 0.85 + 0.45 * random()],
     turn: random() * Math.PI * 2,
     // A tint over the painted foliage (the texture carries the greens and the bark).
     color: new T.Color((1 + 0.5 * warm) * shade, (1 - 0.12 * warm) * shade, (1 - 0.3 * warm) * shade)
   };
+}
+/**
+ * The edge and the floor of a wood, for the stands seen from the ground: around each tree of `trees`
+ * that `rim` (0 deep inside a grove, 1 at its edge or alone) says stands near open ground, smaller
+ * trees and bushes; under and between all of them, clumps of undergrowth. Returns the extra plants.
+ */
+export function understory(
+  random: () => number,
+  trees: readonly Plant[],
+  rim: (x: number, z: number) => number
+): Plant[] {
+  const extra: Plant[] = [];
+  for (const tree of trees) {
+    if (tree.kind === 3 || tree.kind === 7) continue;
+    const edge = rim(tree.x, tree.z),
+      reach = 3 + tree.height * 0.6;
+    for (let i = 0, n = Math.floor(edge * 2.4 + random()); i < n; i++) {
+      const a = random() * Math.PI * 2,
+        d = reach * (0.5 + random()),
+        p = plant(random, tree.x + d * Math.cos(a), tree.z + d * Math.sin(a), 0.2);
+      // Bushes mostly; here and there a sapling half the height of its neighbours.
+      extra.push(
+        random() < 0.7
+          ? {...p, kind: 3, height: 1.3 + 2.6 * random()}
+          : {...p, height: Math.min(p.height, tree.height) * (0.35 + 0.3 * random())}
+      );
+    }
+    for (let i = 0, n = Math.floor(1.3 + random()); i < n; i++) {
+      const a = random() * Math.PI * 2,
+        d = reach * 1.3 * Math.sqrt(random()),
+        p = plant(random, tree.x + d * Math.cos(a), tree.z + d * Math.sin(a), 0);
+      extra.push({...p, kind: 7, height: 0.5 + 0.9 * random()});
+    }
+  }
+  return extra;
 }
 let woodland: Plant[] | undefined;
 /**
@@ -136,7 +188,7 @@ export function campusWoodland(): readonly Plant[] {
     if (x > -262 && z > -128 && z < 182) continue;
     // Groves with clearings between them: a sharp threshold on two scales of noise, and the odd loner.
     const hill = modelHillHeight(x, z),
-      grove = valueNoise(x / 230 + 3, z / 230) * 0.65 + valueNoise(x / 70, z / 70 + 5) * 0.35;
+      grove = campusGrove(x, z);
     if (
       random() >
       Math.max(0.02, hill > 2.5 ? 0.85 * smoothstep(grove, 0.3, 0.45) : smoothstep(grove, 0.52, 0.56))
@@ -146,120 +198,156 @@ export function campusWoodland(): readonly Plant[] {
   }
   return woodland;
 }
+/** The noise the campus woodland's groves are cut from (above about 0.54 on the plain there is wood). */
+export const campusGrove = (x: number, z: number): number =>
+  valueNoise(x / 230 + 3, z / 230) * 0.65 + valueNoise(x / 70, z / 70 + 5) * 0.35;
 
-// Atlas tile (column, row) of each kind's side view and of its crown seen from above (null: none).
-const TILES: readonly [side: [number, number], above: [number, number] | null][] = [
-  [
-    [0, 0],
-    [1, 1]
-  ],
-  [
-    [0, 0],
-    [1, 1]
-  ],
-  [
-    [1, 0],
-    [2, 1]
-  ],
-  [
-    [2, 0],
-    [1, 1]
-  ],
-  [[0, 1], null]
-];
 /**
- * A plant of unit height: three upright cards fanned around the trunk and one level card through the
- * crown, so it holds up from the side and from the overview's height. Normals point out from the
- * crown's middle, so the cards shade as one rounded volume.
+ * The shade of the flight world's trees on the ground, in the pad's frame: one byte a texel, 1 under a
+ * crown. Trees cast no shadow-map shadow (thousands of alpha-tested quads in the shadow pass for a few
+ * pixels each); the terrain shader reads this map instead, once under itself (the dim under a crown) and
+ * again a crown's height toward the sun (its shadow), and the grass and the trees can do the same.
  */
+export const CANOPY = {x: -1900, z: -1620, span: 4608};
+let canopy: T.DataTexture | undefined,
+  canopyBytes = new Uint8Array(0);
+export function canopyTexture(): T.DataTexture {
+  if (canopy) return canopy;
+  const size = contentTier() === 'high' ? 2048 : 1024;
+  canopyBytes = new Uint8Array(size * size);
+  canopy = new T.DataTexture(canopyBytes, size, size, T.RedFormat);
+  canopy.magFilter = T.LinearFilter;
+  canopy.minFilter = T.LinearMipmapLinearFilter;
+  canopy.generateMipmaps = true;
+  canopy.needsUpdate = true;
+  return canopy;
+}
+/** Paints the crowns (pad-frame x and z, crown radius in metres) into the canopy map, replacing what was there. */
+function bakeCanopy(crowns: readonly {x: number; z: number; radius: number}[]) {
+  const map = canopyTexture(),
+    data = canopyBytes,
+    size = Math.round(Math.sqrt(data.length)),
+    texel = CANOPY.span / size;
+  data.fill(0);
+  for (const {x, z, radius} of crowns) {
+    const r = Math.max(radius * 1.1, texel * 0.75) / texel,
+      u = (x - CANOPY.x) / texel,
+      v = (z - CANOPY.z) / texel,
+      // A crown narrower than a texel keeps its area, as a fainter spot.
+      full = Math.min(1, (radius * 1.1) / (texel * 0.75)) ** 2 * 235;
+    for (let j = Math.max(0, Math.floor(v - r)); j <= Math.min(size - 1, Math.ceil(v + r)); j++)
+      for (let i = Math.max(0, Math.floor(u - r)); i <= Math.min(size - 1, Math.ceil(u + r)); i++) {
+        const d2 = ((i + 0.5 - u) ** 2 + (j + 0.5 - v) ** 2) / (r * r);
+        if (d2 >= 1) continue;
+        const k = j * size + i,
+          add = full * (1 - d2 * d2);
+        data[k] = Math.round(255 - ((255 - data[k]) * (255 - add)) / 255);
+      }
+  }
+  map.needsUpdate = true;
+}
+/**
+ * GLSL: `canopyShade(q, sun, pixel)` for a point q of the pad's frame (x and z, metres), the unit vector
+ * to the sun in the pad's axes and the size of a pixel there in metres. x is the sunlight the crowns in
+ * its path leave and y the skylight left under them (both 1 off the map and where a pixel outgrows a
+ * wood); z is how much of the ground there is under crowns, at any distance.
+ */
+export const canopyGLSL = `
+uniform sampler2D canopyMap;
+vec3 canopyShade(vec2 q,vec3 sun,float pixel){
+  vec2 uv=(q-vec2(${CANOPY.x}.,${CANOPY.z}.))/${CANOPY.span}.;
+  if(uv.x<0.||uv.y<0.||uv.x>1.||uv.y>1.)return vec3(1.,1.,0.);
+  float lod=log2(max(pixel,.01)*float(textureSize(canopyMap,0).x)/${CANOPY.span}.);
+  float under=textureLod(canopyMap,uv,lod).r;
+  if(pixel>24.)return vec3(1.,1.,under);
+  vec2 reach=sun.xz/(max(sun.y,.2)*${CANOPY.span}.);
+  // The crown stands five to six metres up: its shadow lies that far along the ground toward the sun.
+  float thrown=max(textureLod(canopyMap,uv+reach*5.5,lod+.6).r,.85*textureLod(canopyMap,uv+reach*2.5,lod).r);
+  float near=1.-smoothstep(12.,24.,pixel);
+  return vec3(1.-.8*thrown*near*smoothstep(-.02,.06,sun.y),1.-.45*under*near,under);
+}
+`;
+
+/** A plant of unit height: one quad the vertex shader turns to the eye; as it lies, an upright card. */
 function plantGeometries(): T.BufferGeometry[] {
-  return TILES.map(([side, above], kind) => {
-    const positions: number[] = [],
-      uvs: number[] = [],
-      index: number[] = [],
-      half = kind === 1 ? 0.3 : 0.5,
-      quad = (corners: T.Vector3Tuple[], [column, row]: [number, number]) => {
-        const first = positions.length / 3;
-        for (const [i, corner] of corners.entries()) {
-          positions.push(...corner);
-          uvs.push((column + (i === 1 || i === 2 ? 1 : 0)) / 3, (row + (i > 1 ? 1 : 0)) / 2);
-        }
-        index.push(first, first + 1, first + 2, first, first + 2, first + 3);
-      };
-    for (let card = 0; card < 3; card++) {
-      const a = (card / 3) * Math.PI + 0.3,
-        x = Math.cos(a) * half,
-        z = Math.sin(a) * half;
-      quad(
-        [
-          [-x, 0, -z],
-          [x, 0, z],
-          [x, 1, z],
-          [-x, 1, -z]
-        ],
-        side
-      );
-    }
-    const level = kind === 2 ? 0.34 : kind === 3 ? 0.45 : 0.68,
-      reach = kind === 1 ? 0.24 : kind === 2 ? 0.36 : 0.42;
-    if (above)
-      quad(
-        [
-          [-reach, level, reach],
-          [reach, level, reach],
-          [reach, level, -reach],
-          [-reach, level, -reach]
-        ],
-        above
-      );
+  const half = FOLIAGE_SPAN / 2;
+  return Array.from({length: FOLIAGE_KINDS}, (_, kind) => {
     const geometry = new T.BufferGeometry(),
-      normals: number[] = [];
-    for (let i = 0; i < positions.length; i += 3) {
-      const n = new T.Vector3(
-        positions[i],
-        (positions[i + 1] - 0.45) * 1.2 + 0.5,
-        positions[i + 2]
-      ).normalize();
-      normals.push(n.x, n.y, n.z);
-    }
-    geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
-    geometry.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
-    geometry.setIndex(index);
+      corners = [
+        [-half, 0.5 - half],
+        [half, 0.5 - half],
+        [half, 0.5 + half],
+        [-half, 0.5 + half]
+      ];
+    geometry.setAttribute(
+      'position',
+      new T.Float32BufferAttribute(
+        corners.flatMap(([x, y]) => [x, y, 0]),
+        3
+      )
+    );
+    geometry.setAttribute(
+      'normal',
+      new T.Float32BufferAttribute(
+        corners.flatMap(() => [0, 0.5, 0.87]),
+        3
+      )
+    );
+    // The level view's tile: what the shadow pass (which knows nothing of the impostor) draws.
+    geometry.setAttribute(
+      'uv',
+      new T.Float32BufferAttribute(
+        corners.flatMap((_, i) => [
+          (kind + (i === 1 || i === 2 ? 1 : 0)) / FOLIAGE_KINDS,
+          (i > 1 ? 1 : 0) / FOLIAGE_VIEWS
+        ]),
+        2
+      )
+    );
+    geometry.setAttribute('plantKind', new T.Float32BufferAttribute([kind, kind, kind, kind], 1));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
     return geometry;
   });
 }
 /**
- * Thins an instanced stand at its first draw for the tier actually rendering (instances are in random
- * order, so a prefix is an even thinning): told by the pipeline's target, none on `low`, 2x or 4x MSAA.
+ * Thins an instanced stand to `few` plants at its first draw on `low`, told by the pipeline's target
+ * (none on `low`): three trees in ten and no undergrowth, about what that tier drew as cards. The other
+ * tiers draw every plant: the ground under them carries their shade (the canopy map), which must match
+ * what stands there.
  */
-function thinByTier(mesh: T.InstancedMesh) {
-  const full = mesh.count;
+function thinByTier(mesh: T.InstancedMesh, few: number) {
   mesh.onBeforeRender = renderer => {
-    const samples = renderer.getRenderTarget()?.samples ?? -1;
-    mesh.count = Math.ceil(full * (samples < 0 ? 0.35 : samples >= 4 ? 1 : 0.6));
+    if ((renderer.getRenderTarget()?.samples ?? -1) < 0) mesh.count = few;
     mesh.onBeforeRender = () => {};
   };
 }
 let geometries: T.BufferGeometry[] | undefined;
-const materials = new WeakMap<SceneryContext, T.MeshStandardMaterial>();
+const materials = new WeakMap<SceneryContext, Map<string, T.MeshStandardMaterial>>();
 /**
- * Instanced meshes (one per kind, and per 700 m cell when `far` is set) for plants whose ground height `ground` returns; plants it
- * returns null for are left out. `far` adds a vertex-stage cull beyond that distance from the eye.
+ * Instanced meshes (one per kind, and per 700 m cell when `far` is set) for plants whose ground height
+ * `ground` returns; plants it returns null for are left out. `far` adds a vertex-stage cull beyond that
+ * distance from the eye, and lights the stand by the terrain's own light. `pad` (with `far`) is the pad's
+ * place in the plants' coordinates: given it, the stand's shade is baked into the canopy map.
  */
 export function plantInstances(
   context: SceneryContext,
   plants: readonly Plant[],
   ground: (plant: Plant) => number | null,
-  far = 0
+  far = 0,
+  pad?: {x: number; z: number}
 ): T.Group {
   geometries ??= plantGeometries();
-  let material = materials.get(context);
+  const shaded = far > 0 && !!pad,
+    key = `${far}:${shaded ? `${pad.x}:${pad.z}` : ''}`;
+  let byKey = materials.get(context);
+  if (!byKey) materials.set(context, (byKey = new Map()));
+  let material = byKey.get(key);
   if (!material) {
+    const atlas = foliageAtlas();
     material = patchScenery(
       new T.MeshStandardMaterial({
-        map: foliageAtlas(),
-        alphaTest: 0.38,
+        map: atlas.color,
+        alphaTest: 0.4,
         alphaToCoverage: true,
         side: T.DoubleSide,
         roughness: 1,
@@ -268,31 +356,133 @@ export function plantInstances(
       }),
       context,
       {
-        name: 'plant' + far,
-        // The painted foliage, a little mottled; brighter where the light comes through from behind.
+        name: 'plant' + key,
+        // The painted foliage, a little mottled.
         recipe: `
-          scC *= .8 + .4 * scN(vScPos.xz * .11 + vScPos.y * .05).g;
+          scC *= .85 + .3 * scN(vScPos.xz * .11 + vScPos.y * .05).g;
           scRough = 1.4;`,
-        // Crowns sway; trunks stand. Far stands are dropped in the vertex stage.
-        vertex:
-          `transformed.xz += position.y * position.y * .018 *
-            sin(scTime * vec2(1.3, 1.1) + (instanceMatrix[3].x + instanceMatrix[3].z) * .37);` +
-          (far > 0
-            ? `if (length((modelViewMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).xyz) > ${far.toFixed(1)}) transformed *= 0.;`
-            : ''),
-        vertexPars: 'uniform float scTime;'
+        vertexPars: `uniform float scTime;
+          attribute float plantKind;
+          varying vec3 vPlantRight, vPlantUp, vPlantTo, vPlantSky;
+          varying vec2 vPlantFlip;
+          ${shaded ? `uniform sampler2D canopyMap;` : ''}`,
+        pars: `varying vec3 vPlantRight, vPlantUp, vPlantTo, vPlantSky;
+          varying vec2 vPlantFlip;
+          uniform sampler2D plantNormalMap;
+          uniform vec3 tvSun, tvAmbient, tvMoon, tvSunDir;\n`,
+        uniforms: {
+          plantNormalMap: {value: atlas.normal},
+          tvSun: terrainView.sun,
+          tvAmbient: terrainView.ambient,
+          tvMoon: terrainView.moon,
+          tvSunDir: terrainView.sunDir,
+          ...(shaded ? {canopyMap: {value: canopyTexture()}} : {})
+        }
       }
     );
-    // Both faces of a card take the same rounded normal: no flip on the back face.
     const patch = material.onBeforeCompile;
     material.onBeforeCompile = (shader, renderer) => {
       patch(shader, renderer);
+      // The quad stands at the plant's foot and turns to the eye; the picture on it is the plant seen
+      // from the eye's height (the atlas row), so a wood holds up from a tower and from the air.
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `vec4 plantFoot = modelViewMatrix * instanceMatrix * vec4(0., 0., 0., 1.);
+        vec3 plantAxis = mat3(modelViewMatrix) * instanceMatrix[1].xyz;
+        float plantTall = length(plantAxis);
+        plantAxis /= plantTall;
+        float plantWide = length(instanceMatrix[0].xyz) / length(instanceMatrix[1].xyz);
+        vec2 plantSeed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * vec2(43758.5453, 22578.1459));
+        ${
+          far > 0
+            ? `// Far stands sink away over their last half kilometre instead of being cut off at a line.
+        plantTall *= 1. - smoothstep(${(far * 0.8).toFixed(1)}, ${far.toFixed(1)}, length(plantFoot.xyz));`
+            : ''
+        }
+        vec3 plantMid = plantFoot.xyz + plantAxis * (.5 * plantTall);
+        vec3 plantTo = isOrthographic ? vec3(0., 0., 1.) : normalize(-plantMid);
+        float plantRise = clamp(dot(plantTo, plantAxis), 0., 1.);
+        // The row nearest the eye's height, by a little of the plant's own dice so a wood does not
+        // change pictures all at once.
+        float plantRow = clamp(floor(asin(plantRise) / .5236 + .5 + (plantSeed.x - .5) * .4), 0., ${FOLIAGE_VIEWS - 1}.);
+        vec3 plantAcross = cross(plantAxis, plantTo);
+        // Seen from straight above there is no upright to keep: the picture turns with the plant instead.
+        vec3 plantOwn = mat3(modelViewMatrix) * instanceMatrix[0].xyz;
+        plantAcross = normalize(mix(plantAcross, normalize(plantOwn - plantTo * dot(plantOwn, plantTo)), smoothstep(.9, .99, plantRise)));
+        vec3 plantUp = cross(plantTo, plantAcross);
+        float plantFlip = plantSeed.y < .5 ? -1. : 1.;
+        // Crowns sway and lean a little, each its own way; feet stand.
+        float plantLean = (plantSeed.x - .5) * .16 + position.y * .02 *
+          sin(scTime * 1.2 + (instanceMatrix[3].x + instanceMatrix[3].z) * .37);
+        vec4 mvPosition = vec4(plantMid + (plantAcross * (position.x * plantWide + position.y * plantLean * (1. - plantRise)) +
+          plantUp * (position.y - .5)) * plantTall, 1.);
+        gl_Position = projectionMatrix * mvPosition;
+        vec2 plantCorner = (position.xy - vec2(${(-FOLIAGE_SPAN / 2).toFixed(3)}, ${(0.5 - FOLIAGE_SPAN / 2).toFixed(3)})) / ${FOLIAGE_SPAN.toFixed(3)};
+        if (plantFlip < 0.) plantCorner.x = 1. - plantCorner.x;
+        vMapUv = (vec2(plantKind, plantRow) + plantCorner) / vec2(${FOLIAGE_KINDS}., ${FOLIAGE_VIEWS}.);
+        vPlantRight = plantAcross * plantFlip;
+        vPlantUp = plantUp;
+        vPlantTo = plantTo;
+        vPlantSky = plantAxis;
+        vPlantFlip = vec2(plantFlip, 0.);
+        ${
+          shaded
+            ? `// How deep in a wood the plant stands: the canopy map blurred to a dozen metres about its foot.
+        vPlantFlip.y = smoothstep(.3, .75, textureLod(canopyMap, (instanceMatrix[3].xz - vec2(${(pad.x + CANOPY.x).toFixed(1)}, ${(pad.z + CANOPY.z).toFixed(1)})) / ${CANOPY.span}., log2(float(textureSize(canopyMap, 0).x) * ${(14 / CANOPY.span).toFixed(6)})).r);`
+            : ''
+        }`
+      );
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <normal_fragment_begin>',
-        '#include <normal_fragment_begin>\nnormal = normalize(vNormal);'
+        `#include <normal_fragment_begin>
+        vec4 plantShape = texture2D(plantNormalMap, vMapUv);
+        vec3 plantN = plantShape.xyz * 2. - 1.;
+        normal = normalize(vPlantRight * plantN.x + vPlantUp * plantN.y + vPlantTo * plantN.z);
+        float plantHigh = plantShape.a;
+        ${far > 0 ? '' : '// The sky reaches round a crown: no side of it is left to the sun alone.\nnormal = normalize(normal + vPlantSky * .6);'}`
       );
+      // In flight the stand takes the light the ground under it takes (terrain-view.ts), not three.js's:
+      // the sun wrapped around the crown and through its leaves, the sky from above, feet in the
+      // stand's own shade. A low sun reaches only the tops (the neighbours stand in its way), and so
+      // does any sun deep in a wood, so a wood at dusk goes dark with the meadow instead of glowing.
+      // The overview keeps three.js's lights and shadows; on top of them the sun wraps round the crown
+      // and comes through its leaves, so a wood seen against the light is not a field of black blobs.
+      if (far <= 0)
+        shader.fragmentShader = shader.fragmentShader.replace(
+          'vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;',
+          `vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;
+          #if NUM_DIR_LIGHTS > 0
+            float plantNdl = dot(normal, directionalLights[0].direction);
+            outgoingLight += diffuseColor.rgb * directionalLights[0].color * (RECIPROCAL_PI * .8 *
+              (clamp((plantNdl + .6) / 1.6, 0., 1.) - max(plantNdl, 0.) + .25 * max(-plantNdl, 0.)) * mix(.6, 1., plantHigh));
+          #endif`
+        );
+      if (far > 0)
+        shader.fragmentShader = shader.fragmentShader.replace(
+          'vec3 outgoingLight = totalDiffuse + totalSpecular + totalEmissiveRadiance;',
+          `float plantNdl = 0.;
+          vec3 tvSunView = vec3(0., 1., 0.);
+          #if NUM_DIR_LIGHTS > 0
+            tvSunView = directionalLights[0].direction;
+            plantNdl = dot(normal, tvSunView);
+          #endif
+          float plantLow = 1. - smoothstep(.04, .4, tvSunDir.y);
+          float plantTop = smoothstep(.15, .95, plantHigh);
+          float plantHid = max(plantLow, .7 * vPlantFlip.y);
+          // Leaves let the sun through: a crown seen against the light glows at its rim instead of
+          // standing black.
+          float plantBack = max(dot(-normalize(vViewPosition), tvSunView), 0.);
+          float plantSun = (clamp((plantNdl + .4) / 1.4, 0., 1.) + .2 * max(-plantNdl, 0.) +
+            .5 * plantBack * plantBack * (1. - abs(plantNdl))) *
+            mix(1., .25 + .65 * plantTop, plantHid) * mix(.66, 1., plantTop);
+          float plantSky = mix(.55, 1.05, plantTop) * (.7 + .3 * dot(normal, vPlantSky)) * (1. - .25 * vPlantFlip.y * (1. - plantTop));
+          vec3 outgoingLight = diffuseColor.rgb * (tvSun * plantSun + (tvAmbient + tvMoon) * plantSky) +
+            totalEmissiveRadiance;`
+        );
     };
-    materials.set(context, material);
+    const cacheKey = material.customProgramCacheKey;
+    material.customProgramCacheKey = () => cacheKey.call(material) + ':impostor';
+    byKey.set(key, material);
   }
   const group = new T.Group(),
     matrix = new T.Matrix4(),
@@ -303,20 +493,48 @@ export function plantInstances(
     const y = ground(p);
     return y === null ? [] : [{p, y}];
   });
+  if (shaded)
+    bakeCanopy(
+      placed.map(({p}) => ({
+        x: p.x - pad.x,
+        z: p.z - pad.z,
+        radius: PLANT_CROWN[p.kind] * p.height * 0.5 * (p.spread[0] + p.spread[1])
+      }))
+    );
   // Flight stands are cut into 700 m cells so the frustum test drops most of them; the overview sees all.
   const cells = new Map<string, typeof placed>();
   for (const item of placed) {
-    const key = item.p.kind + (far > 0 ? `:${Math.floor(item.p.x / 700)}:${Math.floor(item.p.z / 700)}` : ''),
+    // (the overview's shadow pass draws the quads as plain cards and needs each kind's own picture on them)
+    const key = far > 0 ? `${Math.floor(item.p.x / 700)}:${Math.floor(item.p.z / 700)}` : String(item.p.kind),
       cell = cells.get(key);
     if (cell) cell.push(item);
     else cells.set(key, [item]);
   }
   for (const own of cells.values()) {
-    const mesh = new T.InstancedMesh(geometries[own[0].p.kind], material, own.length);
+    let geometry = geometries[own[0].p.kind],
+      trees = own.length;
+    if (far > 0) {
+      // One draw for all the kinds of a cell: the kind is an attribute of the instance. Undergrowth last,
+      // so that a prefix of the cell (the `low` tier) is an even thinning of its trees.
+      own.sort((a, b) => Number(a.p.kind === 7) - Number(b.p.kind === 7));
+      trees = own.filter(({p}) => p.kind !== 7).length;
+      geometry = new T.BufferGeometry();
+      for (const name of ['position', 'normal', 'uv'])
+        geometry.setAttribute(name, geometries[0].getAttribute(name));
+      geometry.setIndex(geometries[0].getIndex());
+      geometry.setAttribute(
+        'plantKind',
+        new T.InstancedBufferAttribute(
+          Float32Array.from(own, ({p}) => p.kind),
+          1
+        )
+      );
+    }
+    const mesh = new T.InstancedMesh(geometry, material, own.length);
     for (const [i, {p, y}] of own.entries()) {
       rotation.setFromAxisAngle(upward, p.turn);
       matrix.compose(
-        new T.Vector3(p.x, y - 0.25, p.z),
+        new T.Vector3(p.x, y - 0.05, p.z),
         rotation,
         new T.Vector3(p.height * p.spread[0], p.height, p.height * p.spread[1])
       );
@@ -326,121 +544,230 @@ export function plantInstances(
     mesh.computeBoundingSphere();
     mesh.userData.sharedAsset = true;
     mesh.name = 'Woodland';
-    if (far > 0) thinByTier(mesh);
+    if (far > 0) thinByTier(mesh, Math.ceil(trees * 0.3));
     group.add(mesh);
   }
   return group;
 }
 
 export type GrassOptions = {
-  /** Cards in the field around the eye and the field's half-width in metres. */
-  count: number;
-  radius: number;
   /** Ground height at a point of the parent's frame (GLSL expression in `p`, a vec2 of x and z). */
   heightGlsl: string;
-  /** 1 where grass may grow (GLSL expression in `p`), 0 on paving, roads and water. */
+  /** 1 where grass may grow besides the launch site's paving (GLSL expression in `p`): 0 on water. */
   maskGlsl: string;
   /** Uniforms and their declarations for the two expressions. */
   uniforms?: Record<string, T.IUniform<unknown>>;
   pars?: string;
+  /** Radius of the lamp-lit pool of ground about the parent's origin that the blades share at night. */
+  poolRadius?: number;
 };
 /**
- * Turf in a round field that follows the eye: each instance is a pair of crossed cards painted with
- * dozens of blades, at a fixed place in a tile that repeats every 2 * radius, so the grass stays put on
- * the ground while the field wraps around the camera. One draw. Height and colour follow patches of the
- * shared noise; one card in sixteen is a taller seeding clump with flowers. Cards sway, sink into the
- * ground toward the field's edge and where the mask says no. `eye` is the camera position in the
- * parent's frame, set by the caller every frame.
+ * The two rings of turf around the eye. Blades are real, opaque triangles (three to a blade): no alpha
+ * test, so the multisampling smooths them and nothing is shaded only to be discarded.
+ *  - tufts and blades per tuft on `high`, the tile's half-width, and the distance up to which every tuft is
+ *    drawn (beyond it they thin as 1/distance and widen to hold their cover);
+ *  - blade height range, half-width and how far the feet of a tuft spread, in metres.
+ */
+const GRASS_LAYERS = [
+  {tufts: 15000, blades: 5, radius: 13, full: 4.5, height: [0.14, 0.42], width: 0.008, spread: 0.12},
+  {tufts: 11000, blades: 3, radius: 56, full: 13, height: [0.22, 0.6], width: 0.018, spread: 0.3}
+] as const;
+/**
+ * Turf in two round fields that follow the eye: each instance is a tuft of blades at a fixed place in a
+ * tile that repeats every 2 * radius, so the grass stays put on the ground while the field wraps around
+ * the camera. A fine field for the first metres and a coarse one of taller tufts beyond it, each
+ * thinning with distance instead of ending at an edge; two draws. A blade is lit in the vertex stage by
+ * the terrain's own light (terrain-view.ts) and takes the colour the terrain shader gives the meadow
+ * under it, so the turf neither glows nor goes black against its ground; the fragment stage only adds
+ * the craft's and the buildings' shadow. Blades keep off the launch site's paving, shorten where the
+ * ground is mown and leave the worn patches bare. `eye` is the camera position in the parent's frame,
+ * set by the caller every frame; `thin` sets the fraction of tufts drawn (the tier).
  */
 export function grassField(context: SceneryContext, options: GrassOptions) {
-  const {count, radius} = options,
-    random = seededRandom(5417);
-  const positions: number[] = [],
-    uvs: number[] = [];
-  for (let card = 0; card < 2; card++) {
-    const a = card * 1.7 + 0.4,
-      x = Math.cos(a) * 0.5,
-      z = Math.sin(a) * 0.5;
-    positions.push(-x, 0, -z, x, 0, z, x, 1, z, -x, 0, -z, x, 1, z, -x, 1, -z);
-    uvs.push(0, 0, 0.5, 0, 0.5, 1, 0, 0, 0.5, 1, 0, 1);
-  }
-  const geometry = new T.InstancedBufferGeometry();
-  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute(
-    'normal',
-    new T.Float32BufferAttribute(
-      positions.map((_, i) => (i % 3 === 1 ? 1 : 0)),
-      3
-    )
-  );
-  geometry.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2));
-  const seeds = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++)
-    seeds.set([(random() * 2 - 1) * radius, (random() * 2 - 1) * radius, random(), random()], i * 4);
-  geometry.setAttribute('tuft', new T.InstancedBufferAttribute(seeds, 4));
-  geometry.instanceCount = count;
-  const eye = {value: new T.Vector3()};
-  const material = new T.MeshStandardMaterial({
-    map: grassAtlas(),
-    alphaTest: 0.4,
-    alphaToCoverage: true,
-    roughness: 1,
-    metalness: 0,
-    side: T.DoubleSide
-  });
-  material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, options.uniforms, {
-      grassEye: eye,
-      scTime: context.time,
-      scNoise: context.noise
-    });
-    shader.vertexShader =
-      `attribute vec4 tuft; uniform vec3 grassEye; uniform float scTime; uniform sampler2D scNoise;
-      varying vec3 vGrass;
-      ${options.pars ?? ''}
-      float grassHeight(vec2 p) { return ${options.heightGlsl}; }
-      float grassMask(vec2 p) { return ${options.maskGlsl}; }\n` +
-      shader.vertexShader
-        .replace(
-          '#include <uv_vertex>',
-          // One card in sixteen shows the tall clump (the atlas's right half).
-          '#include <uv_vertex>\nfloat tall = step(.9375, tuft.w);\nvMapUv.x += .5 * tall;'
-        )
-        .replace(
+  const eye = {value: new T.Vector3()},
+    group = new T.Group(),
+    geometries: {geometry: T.InstancedBufferGeometry; tufts: number}[] = [];
+  group.name = 'Grass';
+  for (const [index, layer] of GRASS_LAYERS.entries()) {
+    const random = seededRandom(5417 + index),
+      positions: number[] = [],
+      blades: number[] = [],
+      indices: number[] = [];
+    for (let b = 0; b < layer.blades; b++) {
+      const first = positions.length / 3,
+        a = random() * Math.PI * 2,
+        r = Math.sqrt(random()),
+        yaw = random() * Math.PI * 2,
+        tall = 0.55 + 0.45 * random(),
+        hue = random();
+      // Two feet, two shoulders at 45% of the height, one tip.
+      for (const [side, t] of [
+        [-1, 0],
+        [1, 0],
+        [-0.8, 0.45],
+        [0.8, 0.45],
+        [0, 1]
+      ]) {
+        positions.push(Math.cos(a) * r, t, Math.sin(a) * r);
+        blades.push(side, yaw, tall, hue);
+      }
+      indices.push(
+        first,
+        first + 1,
+        first + 2,
+        first + 1,
+        first + 3,
+        first + 2,
+        first + 2,
+        first + 3,
+        first + 4
+      );
+    }
+    const geometry = new T.InstancedBufferGeometry();
+    geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute(
+      'normal',
+      new T.Float32BufferAttribute(
+        positions.map((_, i) => (i % 3 === 1 ? 1 : 0)),
+        3
+      )
+    );
+    geometry.setAttribute('blade', new T.Float32BufferAttribute(blades, 4));
+    geometry.setIndex(indices);
+    const seeds = new Float32Array(layer.tufts * 4);
+    for (let i = 0; i < layer.tufts; i++)
+      seeds.set(
+        [(random() * 2 - 1) * layer.radius, (random() * 2 - 1) * layer.radius, random(), random()],
+        i * 4
+      );
+    geometry.setAttribute('tuft', new T.InstancedBufferAttribute(seeds, 4));
+    geometry.instanceCount = layer.tufts;
+    const material = new T.MeshLambertMaterial({side: T.DoubleSide});
+    const R = layer.radius.toFixed(1);
+    material.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms, options.uniforms, {
+        grassEye: eye,
+        scTime: context.time,
+        scNight: context.night,
+        noiseA: {value: noiseTextures().gradient},
+        tvSun: terrainView.sun,
+        tvAmbient: terrainView.ambient,
+        tvMoon: terrainView.moon,
+        tvSunDir: terrainView.sunDir,
+        tvCamDetail: terrainView.camDetail,
+        tvToNoise: terrainView.toNoise,
+        tvLand: terrainView.land,
+        tvSavanna: terrainView.savanna,
+        tvMacro: terrainView.macro
+      });
+      shader.vertexShader =
+        `attribute vec4 tuft, blade;
+        uniform vec3 grassEye, tvSun, tvAmbient, tvMoon, tvSunDir, tvCamDetail, tvLand, tvSavanna, tvMacro;
+        uniform mat3 tvToNoise;
+        uniform float scTime, scNight;
+        uniform highp sampler3D noiseA;
+        varying vec3 vGrassSun, vGrassSky;
+        ${options.pars ?? ''}
+        ${siteGroundGLSL}
+        ${meadowGLSL}
+        float grassHeight(vec2 p) { return ${options.heightGlsl}; }
+        float grassMask(vec2 p) { return ${options.maskGlsl}; }\n` +
+        shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-        // The card's place: its tile offset wrapped into the field centred on the eye.
-        vec2 root = grassEye.xz + mod(tuft.xy - grassEye.xz + ${radius.toFixed(1)}, ${(radius * 2).toFixed(1)}) - ${radius.toFixed(1)};
-        float away = length(root - grassEye.xz) / ${radius.toFixed(1)};
-        vec4 patchy = texture2D(scNoise, root * .013);
-        float grow = (1. - smoothstep(.6, 1., away)) * grassMask(root) * step(.22, patchy.g + tuft.z * .4);
-        float tallness = mix(.12 + .16 * patchy.r + .14 * tuft.z * tuft.z, .5 + .35 * tuft.z, tall) * grow;
-        float turn = tuft.w * 100.;
-        float wide = mix(1.25, .8, tall) * (.8 + .5 * tuft.z);
-        vec3 card = vec3(position.x * cos(turn) - position.z * sin(turn), position.y, position.x * sin(turn) + position.z * cos(turn));
-        transformed = card * vec3(wide, tallness, wide);
-        float gust = sin(scTime * 1.7 + root.x * .21 + root.y * .17) + .5 * sin(scTime * 3.1 + root.x * .5);
-        transformed.xz += position.y * tallness * (.16 * gust + .08) * vec2(.8, .6);
-        // Sunk a hand's breadth so the blades' feet never show a straight edge.
-        transformed += vec3(root.x, grassHeight(root) - .25 * tallness - .3 * (1. - grow), root.y);
-        vGrass = vec3(position.y, patchy.r, patchy.a);`
+          // The tuft's place: its tile offset wrapped into the field centred on the eye.
+          vec2 root = grassEye.xz + mod(tuft.xy - grassEye.xz + ${R}, ${(layer.radius * 2).toFixed(1)}) - ${R};
+          vec2 off = root - grassEye.xz;
+          float away = length(off), ground = grassHeight(root);
+          // Every tuft up close, then as many as hold the same number per pixel, none at the rim; the
+          // ones left grow wider with distance so the cover stays.
+          float keep = min(1., ${layer.full.toFixed(1)} / max(away, .01)) * (1. - smoothstep(${(layer.radius * 0.72).toFixed(1)}, ${R}, away));
+          float wide = sqrt(max(away / ${layer.full.toFixed(1)}, 1.));
+          // The field-scale noise of the terrain shader at the root (its n5, n6 and n7).
+          vec3 det = tvCamDetail + tvToNoise * vec3(off.x, ground - grassEye.y, off.y);
+          float n5 = textureLod(noiseA, (det * .01 + vec3(.5, .25, .75)) * .125, 0.).x;
+          float n6 = textureLod(noiseA, (det * .08 + vec3(.1, .6, .3)) * .125, 0.).x;
+          float n7 = textureLod(noiseA, (det * .64 + vec3(.7, .2, .9)) * .125, 0.).x;
+          float pave = sitePaved(root);
+          float mown = 1. - smoothstep(16., 48., pave + (n6 - .5) * 16.);
+          float grow = step(tuft.z, keep) * grassMask(root) * tvMacro.x * smoothstep(.6, 2.6 + 2. * n7, pave) *
+            (1. - smoothstep(.6, .66, meadowWear(n5, n6, n7, mown) - .1 * tuft.w));
+          float lush = clamp(n6 * 1.3 - .15 + .5 * (tuft.w - .5), 0., 1.);
+          float tall = mix(${layer.height[0].toFixed(2)}, ${layer.height[1].toFixed(2)}, lush) * blade.z * mix(1., .45, mown) * grow * mix(1., 1.35, wide - 1.);
+          float turn = tuft.w * 6.2832, yaw = blade.y + turn, t = position.y;
+          vec2 lean = vec2(cos(yaw), sin(yaw)), across = vec2(-lean.y, lean.x);
+          // Blades turn half-way to face the eye: none is seen edge-on, so fewer fill the view.
+          vec2 facing = normalize(vec2(-off.y, off.x) + 1e-5);
+          across = normalize(mix(across, facing * sign(dot(across, facing) + 1e-5), .55));
+          vec2 foot = root + mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * position.xz * ${layer.spread.toFixed(2)} * wide;
+          float gust = sin(scTime * 1.7 + root.x * .21 + root.y * .17) + .5 * sin(scTime * 3.1 + root.x * .5);
+          vec2 sway = lean * (.28 + .3 * blade.w) + vec2(.8, .6) * (.1 * gust + .05);
+          transformed = vec3(foot.x, ground - .02 * (1. - grow), foot.y) +
+            vec3(across.x, 0., across.y) * (blade.x * ${layer.width.toFixed(4)} * wide * step(.001, grow)) +
+            vec3(sway.x * t * t, t * (1. - .12 * t), sway.y * t * t) * tall;
+          // The meadow's colour under the tuft; feet in the tuft's shade, tips in the light, a blade in
+          // seven dried to straw (more where the growth is thin).
+          vec3 albedo = meadowColour(tvLand, tvSavanna, tvMacro.x, tvMacro.y, tvMacro.z, n5, n6, mown) * (.8 + .4 * n6);
+          float hue = fract(blade.w + tuft.w * 7.31), dry = step(.9 - .2 * (1. - lush), hue);
+          albedo *= mix(vec3(.66 + .3 * hue, 1.1, .55 + .45 * fract(hue * 7.3)), vec3(1.5, 1.25, .75), dry) *
+            mix(.5, 1.5, pow(t, .8));
+          float mus = tvSunDir.y;
+          // Level-ground light as the terrain takes it, plus the sun through the blades when it is ahead.
+          vec3 toBlade = normalize(vec3(off.x, -grassEye.y + ground, off.y));
+          float through = pow(max(dot(toBlade, tvSunDir), 0.), 3.) * t;
+          vGrassSun = albedo * tvSun * (max((mus + .22) / 1.22, 0.) * (.8 + .35 * t) + .55 * through);
+          vGrassSky = albedo * (tvAmbient * (1.1 * (.75 + .25 * n6) * mix(.55, 1., t)) + tvMoon)${
+            options.poolRadius
+              ? ` + vec3(.085, .07, .04) * scNight * (.35 + .7 * t) * pow(1. - smoothstep(.25, 1., length(root) / ${options.poolRadius.toFixed(1)}), 2.)`
+              : ''
+          };`
         );
-    shader.fragmentShader =
-      'varying vec3 vGrass;\n' +
-      shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        // Lush to straw by patch; feet darker, as between real blades.
-        diffuseColor.rgb *= mix(vec3(1.05, 1.2, .72), vec3(1.5, 1.3, .8), smoothstep(.35, .75, vGrass.y)) *
-          (.85 + .35 * vGrass.x) * (.85 + .3 * vGrass.z);`
-      );
+      shader.fragmentShader =
+        'varying vec3 vGrassSun, vGrassSky;\n' +
+        shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `float grassShadow = 1.;
+          #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+            DirectionalLightShadow grassLight = directionalLightShadows[0];
+            grassShadow = getShadow(directionalShadowMap[0], grassLight.shadowMapSize, grassLight.shadowIntensity, grassLight.shadowBias, grassLight.shadowRadius, vDirectionalShadowCoord[0]);
+          #endif
+          outgoingLight = vGrassSun * grassShadow + vGrassSky;
+          #include <opaque_fragment>`
+        );
+    };
+    material.customProgramCacheKey = () =>
+      `turf:${context.key}:${index}:${options.heightGlsl.length}:${options.maskGlsl.length}:${options.poolRadius ?? 0}`;
+    const mesh = new T.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    mesh.userData.sharedAsset = true;
+    mesh.name = 'Grass';
+    group.add(mesh);
+    geometries.push({geometry, tufts: layer.tufts});
+  }
+  let drawn = 1;
+  return {
+    mesh: group,
+    /**
+     * Centres the fields on the eye (the parent's frame) and sets how many tufts each draws. A field
+     * loses tufts as it comes to lie on paving or far below the eye, down to none (on the pad the fine
+     * one never draws): by its instance count, not its visibility, so that its program is compiled with
+     * the rest of the scene and the grass thins without a step as the eye moves.
+     */
+    place(at: T.Vector3) {
+      eye.value.copy(at);
+      const paved = sitePavedAt(at.x, at.z);
+      for (const [i, layer] of GRASS_LAYERS.entries()) {
+        const seen =
+          T.MathUtils.clamp(1 + paved / Math.min(0.7 * layer.radius, 25), 0, 1) *
+          (1 - T.MathUtils.smoothstep(at.y, layer.radius * 1.5, layer.radius * 2.5));
+        geometries[i].geometry.instanceCount = Math.ceil(layer.tufts * drawn * seen);
+      }
+    },
+    /** Draws that fraction of the tufts (they are in random order: a prefix is an even thinning). */
+    thin(fraction: number) {
+      drawn = fraction;
+      group.visible = fraction > 0;
+    }
   };
-  material.customProgramCacheKey = () =>
-    `turf:${context.key}:${radius}:${options.heightGlsl.length}:${options.maskGlsl.length}`;
-  const mesh = new T.Mesh(geometry, material);
-  mesh.frustumCulled = false;
-  mesh.receiveShadow = true;
-  mesh.userData.sharedAsset = true;
-  mesh.name = 'Grass';
-  return {mesh, eye: eye.value, geometry};
 }

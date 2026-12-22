@@ -7,7 +7,7 @@ import type {FlightPart, Flight} from './core.js';
 import type {PartType, PartAttachment} from './catalog.js';
 import type {PartBranch} from './assembly-branch.js';
 import type {SavedWorld} from './world-save.js';
-import type {PracticeSession} from './practice-session.js';
+import type {PracticeSession, PracticeDesign} from './practice-session.js';
 import type {SpaceCenter} from './space-center.js';
 import type {WorldRuntime} from './world-runtime.js';
 import type {LaunchPilot} from './launch-pilot.js';
@@ -50,6 +50,8 @@ export type AppState = {
   flightScenery: FlightScenery | undefined;
   cameraKeyTime: number | null;
   launchPartOrigins: Map<string | undefined, string | undefined>;
+  /** The last departure of this session: the world just before it, the craft that left and its part ids. */
+  lastLaunch: {world: SavedWorld; design: PracticeDesign & {bay?: string}; partIds: Set<string>} | null;
   last: number;
   infoTime: number;
   dockingArmed: {flight: Flight | null; own: string; target: string} | null;
@@ -90,6 +92,7 @@ export const state: AppState = {
   flightScenery: undefined,
   cameraKeyTime: null,
   launchPartOrigins: new Map(),
+  lastLaunch: null,
   last: 0,
   infoTime: 0,
   dockingArmed: null,

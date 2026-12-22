@@ -1,4 +1,4 @@
-import {Vector3, Quaternion} from 'three';
+import {Vector3, Quaternion, MOUSE} from 'three';
 const worldUp = new Vector3(0, 1, 0);
 type OrbitControls = import('three/addons/controls/OrbitControls.js').OrbitControls;
 // three r180 OrbitControls keeps these private frame caches; @types/three does not declare them.
@@ -16,6 +16,57 @@ export function flightFrameOffset(distance: number, up: Vector3, water = false):
     .normalize()
     .multiplyScalar(distance)
     .applyQuaternion(new Quaternion().setFromUnitVectors(worldUp, up));
+}
+
+/**
+ * The view a flight starts with (and F returns to) away from water: a low three-quarter view, 24 degrees
+ * off the local z axis (south) on the side the light comes from, so the lit flank is seen. A small craft
+ * is looked at from 9 degrees above its middle (over the pad's blast walls); a tall rocket from below its
+ * middle, near the ground, so it stands against the sky. On the launch pad that is the south side between
+ * the blast walls, looking past the craft at the service tower; on the runway it is ahead of the nose.
+ *
+ * `onPad`: a craft under PAD_SMALL metres standing on the launch pad is seen from due NORTH instead. It
+ * cannot share a frame with the 40 m service tower 24 m to its north-west, the water tower to the
+ * north-east or the lightning masts on the four corners: from the south one of them always stands cut off
+ * at the frame's edge. From the north they are all behind the eye; the craft stands between the blast
+ * walls against the open sky, the access road leading away behind it, the light across it from one side.
+ * Orbit input stays unrestricted.
+ */
+const VIEW_AZIMUTH = (24 * Math.PI) / 180;
+export const PAD_SMALL = 7;
+export function flightViewOffset(
+  distance: number,
+  up: Vector3,
+  light?: Vector3,
+  height = 0,
+  onPad = false
+): Vector3 {
+  const frame = new Quaternion().setFromUnitVectors(worldUp, up),
+    side = light && new Vector3(1, 0, 0).applyQuaternion(frame).dot(light) < 0 ? -1 : 1,
+    tall = Math.min(1, Math.max(0, (height - 8) / 32)),
+    elevation = ((9 - 17 * tall * tall * (3 - 2 * tall)) * Math.PI) / 180,
+    north = onPad && height < PAD_SMALL;
+  return new Vector3(
+    north ? 0 : side * Math.sin(VIEW_AZIMUTH) * Math.cos(elevation),
+    Math.sin(elevation),
+    (north ? -1 : Math.cos(VIEW_AZIMUTH)) * Math.cos(elevation)
+  )
+    .multiplyScalar(distance)
+    .applyQuaternion(frame);
+}
+/**
+ * Distance at which a craft `height` tall and `width` across (its widest horizontal extent) fills about
+ * half of the frame: 50 % of its height (42 % for a craft under 8 m on a wide screen, where it would
+ * otherwise stand large in a lot of empty width), or 70 % of its width where that is the tighter fit (a wide aircraft,
+ * any craft on an upright phone). `fov` is the vertical field of view in degrees.
+ */
+export function flightViewDistance(height: number, width: number, fov: number, aspect: number): number {
+  const vertical = Math.tan((fov * Math.PI) / 360),
+    horizontal = vertical * Math.max(0.01, aspect);
+  // The wide-screen margin is for small craft: a tall rocket is already a thin line in a wide frame.
+  const wide = Math.min(1, Math.max(0, (aspect - 1.2) / 0.4)) * Math.min(1, Math.max(0, (16 - height) / 8)),
+    fill = 0.5 - 0.08 * wide * wide * (3 - 2 * wide);
+  return Math.max(5, height / (2 * vertical * fill), width / (2 * horizontal * 0.7));
 }
 
 // Three r180 caches this frame at construction. Keep it synchronized with the
@@ -76,4 +127,95 @@ export function orbitByArrows(
   if (axis.lengthSq() > 1e-12 && next !== polar) offset.applyAxisAngle(axis.normalize(), next - polar);
   controls.object.position.copy(controls.target).add(offset);
   return true;
+}
+
+/**
+ * Mouse buttons of the 3D view. In flight the left button is free (a click on the scene does nothing
+ * there), so left drag turns the view like right drag. The workshop keeps the left button for picking
+ * and placing parts and for the move/rotate handles.
+ *
+ * `modifier`: Shift, Ctrl or Cmd is held as the button goes down. OrbitControls swaps turn and pan under
+ * a modifier; in flight Shift is the throttle, so the assignment is swapped back there and a drag turns
+ * the view whatever is held (the middle button always pans). The workshop keeps Shift + right drag = pan.
+ */
+export function sceneMouseButtons(
+  flying: boolean,
+  modifier = false
+): {LEFT: MOUSE | null; MIDDLE: MOUSE; RIGHT: MOUSE} {
+  const turn = flying && modifier ? MOUSE.PAN : MOUSE.ROTATE,
+    pan = flying && modifier ? MOUSE.ROTATE : MOUSE.PAN;
+  return {LEFT: flying ? turn : null, MIDDLE: pan, RIGHT: turn};
+}
+/**
+ * Zoom on keys: PageUp and `+` move in, PageDown and `-` move out. By physical key (`Equal` is the key
+ * right of `-`: `=`/`+` on a US keyboard, `^` on a Japanese one), so no Shift is needed: Shift is the
+ * throttle in flight.
+ */
+export const zoomKeys: Readonly<Record<string, number>> = {
+  PageUp: 1,
+  Equal: 1,
+  NumpadAdd: 1,
+  PageDown: -1,
+  Minus: -1,
+  NumpadSubtract: -1
+};
+/** Keys that move a camera: the arrows and the zoom keys. */
+export const isCameraKey = (code: string): boolean => code.startsWith('Arrow') || code in zoomKeys;
+type Held = {has(code: string): boolean};
+/** Held camera keys as signed commands: turn +1 = Left, tilt +1 = Up, zoom +1 = in. Opposite keys cancel. */
+export function cameraKeyMotion(held: Held): {turn: number; tilt: number; zoom: number} {
+  let zoom = 0;
+  for (const [code, sign] of Object.entries(zoomKeys)) if (held.has(code)) zoom += sign;
+  return {
+    turn: (held.has('ArrowLeft') ? 1 : 0) - (held.has('ArrowRight') ? 1 : 0),
+    tilt: (held.has('ArrowUp') ? 1 : 0) - (held.has('ArrowDown') ? 1 : 0),
+    zoom: Math.sign(zoom)
+  };
+}
+/** Key zoom rate: the distance (the map's extent) halves or doubles in ln 2 / KEY_ZOOM_RATE ≈ 0.46 s. */
+export const KEY_ZOOM_RATE = 1.5;
+/** Key zoom of the 3D view: keeps the direction, stays inside the controls' distance range. */
+export function zoomByKeys(controls: OrbitControls, held: Held, dt: number): boolean {
+  const {zoom} = cameraKeyMotion(held);
+  if (!zoom || !(dt > 0)) return false;
+  const offset = controls.object.position.clone().sub(controls.target),
+    distance = offset.length();
+  if (!(distance > 0)) return false;
+  const next = Math.min(
+    controls.maxDistance,
+    Math.max(controls.minDistance, distance * Math.exp(-zoom * KEY_ZOOM_RATE * dt))
+  );
+  if (Math.abs(next - distance) <= distance * 1e-12) return false;
+  controls.object.position.copy(controls.target).add(offset.setLength(next));
+  return true;
+}
+/**
+ * The orbit map's view after `dt` seconds of held camera keys. The arrows turn it the way the same drag
+ * does: Left like dragging left, Up like dragging down (seen more from above), as in the 3D view.
+ */
+export const MAP_KEYS = {yawRate: Math.PI / 2, pitchRate: Math.PI / 3, pitchLimit: 1.5};
+export type MapView = {yaw: number; pitch: number; extent: number | null};
+export function mapViewByKeys(
+  view: MapView,
+  held: Held,
+  dt: number,
+  clampExtent: (extent: number) => number = x => x
+): MapView | null {
+  const {turn, tilt, zoom} = cameraKeyMotion(held);
+  if ((!turn && !tilt && !zoom) || !(dt > 0)) return null;
+  return {
+    yaw: view.yaw - turn * MAP_KEYS.yawRate * dt,
+    pitch: Math.min(
+      MAP_KEYS.pitchLimit,
+      Math.max(-MAP_KEYS.pitchLimit, view.pitch + tilt * MAP_KEYS.pitchRate * dt)
+    ),
+    extent:
+      view.extent === null || !zoom
+        ? view.extent
+        : clampExtent(view.extent * Math.exp(-zoom * KEY_ZOOM_RATE * dt))
+  };
+}
+/** Which view the held camera keys drive: none in the space centre, the map while it is open, else the 3D view. */
+export function cameraKeyView(at: {center: boolean; mapOpen: boolean}): 'none' | 'map' | 'scene' {
+  return at.center ? 'none' : at.mapOpen ? 'map' : 'scene';
 }

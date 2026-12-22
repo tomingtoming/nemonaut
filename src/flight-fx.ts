@@ -31,14 +31,18 @@ import {
   type PlumeMesh
 } from './engine-plume.js';
 import {FxParticles, particleSpawn} from './fx-particles.js';
+import {warmPuffsInBackground} from './fx-noise.js';
 import {ReentrySheath, clearPartGlow, incandescence, setPartGlow} from './reentry-fx.js';
 import {THERMAL} from './thermal.js';
 
 /** Particles alive at once and emitted per second (trail, ground cloud, re-entry sparks) by tier. */
 const BUDGET: Record<RenderTier, {capacity: number; trail: number; ground: number; sparks: number}> = {
-  low: {capacity: 512, trail: 30, ground: 26, sparks: 30},
-  medium: {capacity: 1536, trail: 60, ground: 64, sparks: 70},
-  high: {capacity: 3072, trail: 120, ground: 110, sparks: 160}
+  // Few, large puffs: the fill a cloud costs is its screen area times its layers, and a puff shaded as
+  // billows covers what a dozen small balls did. Rate × longest life (a solid motor's trail at speed:
+  // ×1.5 puffs, ×4 life) stays below the capacity, or the ring buffer would eat the old end of the trail.
+  low: {capacity: 512, trail: 18, ground: 12, sparks: 30},
+  medium: {capacity: 1536, trail: 44, ground: 36, sparks: 70},
+  high: {capacity: 3072, trail: 64, ground: 56, sparks: 160}
 };
 /** Heat flux (W/m²) at which the sheath starts to show and at which it is at full strength. */
 const SHEATH_FLUX = [25e3, 320e3] as const;
@@ -59,10 +63,13 @@ interface Effects {
   /** The explosion's light as computed; not in the scene (every point light costs each lit pixel). */
   flash: T.PointLight;
 }
+// The smoke puffs take tens of milliseconds to bake: a little at a time between frames after boot, instead
+// of all in the first frame of the first flight.
+warmPuffsInBackground();
 let effects: Effects | null = null,
   lastTime: number | null = null,
   clock = 0;
-const emission = new WeakMap<T.Object3D, {trail: number; ground: number}>();
+const emission = new WeakMap<T.Object3D, {trail: number; ground: number; lit: number; seen: number}>();
 const seenBursts = new Set<string>();
 let sparkDebt = 0,
   smoulderDebt = 0,
@@ -105,8 +112,7 @@ const SMOKE: Record<string, {color: readonly [number, number, number]; opacity: 
   kerosene: {color: [0.8, 0.78, 0.76], opacity: 0.55},
   hydrogen: {color: [0.95, 0.96, 0.98], opacity: 0.32},
   // Aluminium oxide: a thick, bright white trail.
-  solid: {color: [0.95, 0.94, 0.92], opacity: 0.9},
-  jet: {color: [0.6, 0.6, 0.62], opacity: 0.06}
+  solid: {color: [0.9, 0.89, 0.87], opacity: 0.9}
 };
 const smokeOf = (mesh: T.Object3D) => {
   const kind: unknown = mesh.userData.plume;
@@ -166,50 +172,70 @@ function emitSmoke(
     light = plumeLight(mesh),
     // A solid motor is the smokiest thing on a rocket: more puffs, born at the nozzle, that last.
     solid = mesh.userData.plume === 'solid',
-    dense = solid ? 1.7 : 1,
+    dense = solid ? 1.5 : 1,
     lasting = solid ? 2.3 : 1,
-    long = fx.tier === 'low' ? 0.6 : fx.tier === 'medium' ? 0.8 : 1,
+    long = fx.tier === 'low' ? 0.7 : fx.tier === 'medium' ? 0.8 : 1,
     // Clouds grow with the engine, by the root of its size: a big engine fills the pad, not the sky.
     scale = Math.sqrt(radius / 0.36);
   let debt = emission.get(mesh);
-  if (!debt) emission.set(mesh, (debt = {trail: 0, ground: 0}));
+  if (!debt) emission.set(mesh, (debt = {trail: 0, ground: 0, lit: 0, seen: -1}));
+  // Seconds this engine has burnt without a pause: ignition throws up most of the cloud at once.
+  debt.lit = clock - debt.seen < 0.5 ? debt.lit + dt : 0;
+  debt.seen = clock;
+  const ignition = 1 + 4 * Math.max(0, 1 - debt.lit / 0.5);
   const haze = Math.min(1, thick ** 0.45);
   // Trail: left behind in the air, so it carries little of the vessel's speed and some of the jet's.
   const down = -axis.dot(up),
-    landing = down > 0.2 && height / down < length * 1.2;
+    // A liquid engine's flame reaches the ground clean; a solid motor smokes from the nozzle down.
+    landing = !solid && down > 0.2 && height / down < length * 0.7,
+    // Thin air thins the smoke (its opacity) more than it spaces the puffs out.
+    rate = budget.trail * dense * share * (0.45 + 0.55 * haze) * (0.35 + 0.65 * power),
+    // A vessel at speed strings its puffs out, far from the camera: they can last, and the trail stands
+    // behind it for a kilometre. Near the pad they would pile up in front of the viewer instead.
+    persist = 1 + Math.min(0.75, speed / 240);
   if (landing) debt.trail = 0;
   // Uneven emission: a steady rate would lay the puffs out like beads.
-  else debt.trail += budget.trail * dense * share * haze * (0.35 + 0.65 * power) * dt * random(0.3, 1.7);
+  else debt.trail += rate * dt * random(0.3, 1.7);
   for (; debt.trail >= 1; debt.trail--) {
     const back = Math.random() * dt;
+    // Born narrow inside the flame's end, so the column starts where the flame stops; at speed the gap
+    // to the next puff is closed by its streak, which reaches back along the trail only.
+    const gap = speed / Math.max(4, rate);
+    spawn.size = radius * random(1.7, 2.6);
+    spawn.age = back;
     spawn.position
       .copy(nozzle)
-      .addScaledVector(axis, length * (solid ? random(0.1, 0.6) : random(0.45, 0.8)))
+      .addScaledVector(axis, length * (solid ? random(0.15, 0.5) : random(0.2, 0.55)))
       .addScaledVector(relative, -back);
     spawn.position.x += random(-1, 1) * radius;
     spawn.position.y += random(-1, 1) * radius;
     spawn.position.z += random(-1, 1) * radius;
-    spawn.velocity.copy(relative).multiplyScalar(0.12).addScaledVector(axis, random(25, 70));
-    spawn.velocity.x += random(-4, 4);
-    spawn.velocity.y += random(-4, 4);
-    spawn.velocity.z += random(-4, 4);
+    spawn.velocity.copy(relative).multiplyScalar(0.1).addScaledVector(axis, random(8, 26));
+    spawn.velocity.x += random(-5, 5);
+    spawn.velocity.y += random(-5, 5);
+    spawn.velocity.z += random(-5, 5);
     spawn.drag = 2.2;
-    // Puffs at least as large as the gap the vessel's speed leaves between them: a continuous column.
-    spawn.size = Math.max(radius * random(1.6, 2.4), (1.1 * speed) / (budget.trail * dense * share + 1));
-    // A fast vessel spaces its puffs out: they grow to close the gaps.
-    spawn.endSize = spawn.size + radius * random(2.5, 4.5) * (solid ? 1.5 : 1) + Math.min(14, speed * 0.012);
-    spawn.life = random(2.6, 4.4) * long * lasting;
+    // The column widens behind the vessel as it mixes with the air, a solid motor's most of all.
+    spawn.endSize =
+      spawn.size * 1.3 +
+      (radius * random(3.5, 7.5) * (solid ? 1.4 : 1) + Math.min(20, speed * 0.025)) * (0.5 + 0.5 * haze);
+    // In thin air smoke disperses sooner: a short dense trail, not a long ghost of faint balloons.
+    spawn.life = random(3.2, 5.4) * long * lasting * persist * (0.4 + 0.6 * haze);
     spawn.color = look.color;
-    spawn.opacity = look.opacity * 0.8 * (0.25 + 0.75 * haze);
+    spawn.opacity = Math.min(1, look.opacity * 1.2) * (0.7 + 0.3 * haze);
+    spawn.erosion = 0.3 * (1 - haze);
     // A jet's thin haze barely catches the flame.
     const warm = look.opacity / 0.55;
     spawn.glow = [light[0] * 0.5 * warm, light[1] * 0.34 * warm, light[2] * 0.2 * warm];
     // Cools within a few metres of the flame: further down the column is lit by the sky alone.
-    spawn.cooling = 22;
-    // Seen from a vessel that leaves them behind, young puffs smear into a continuous column.
-    spawn.stretch = 5;
+    // (Within a few metres whatever the speed: at a kilometre a second, a twentieth of a second is fifty.)
+    spawn.cooling = 22 + 0.5 * speed;
+    // Seen from a vessel that leaves them behind, young puffs smear into a continuous column: each
+    // streak reaches over the next puff and a little further.
+    spawn.stretch = Math.min(14, Math.max(0.5, (0.9 * gap) / spawn.size));
     spawn.buoyancy = random(0.5, 2);
     fx.particles.spawn(spawn);
+    spawn.age = 0;
   }
   // Ground cloud: where the exhaust lands it turns outward along the ground and billows up.
   const reach = 22 + 70 * radius;
@@ -220,29 +246,47 @@ function emitSmoke(
   const distance = Math.max(0, height) / down,
     strength = 1 - distance / reach;
   debt.ground +=
-    budget.ground * share * Math.sqrt(strength) * (0.3 + 0.7 * power) * haze * dt * random(0.3, 1.7);
+    budget.ground *
+    dense *
+    share *
+    Math.sqrt(strength) *
+    (0.3 + 0.7 * power) *
+    haze *
+    ignition *
+    dt *
+    random(0.3, 1.7);
   for (; debt.ground >= 1; debt.ground--) {
     const angle = Math.random() * Math.PI * 2,
-      outward = random(4, 13) * (0.45 + strength) * Math.sqrt(0.3 + power) * scale;
+      // The jet turns along the ground and runs out fast, low and thin; it slows within a few metres,
+      // where the smoke piles up, rolls over and rises. Some of it goes further than the rest.
+      gust = Math.random(),
+      outward = (9 + 27 * gust * gust) * (0.45 + strength) * Math.sqrt(0.3 + power) * scale;
     side.copy(tangentA).multiplyScalar(Math.cos(angle)).addScaledVector(tangentB, Math.sin(angle));
     spawn.position
       .copy(nozzle)
       .addScaledVector(axis, distance)
-      .addScaledVector(side, scale * random(0.8, 2.6))
-      .addScaledVector(up, 0.4);
-    spawn.velocity.copy(side).multiplyScalar(outward).addScaledVector(up, random(0.2, 1.6));
-    spawn.drag = random(1, 1.5);
-    // Many small puffs, not a few large ones: their overlap hides the sprite, at less fill.
-    spawn.size = radius * random(1.4, 2.2);
-    spawn.endSize = 1.5 * scale * random(0.75, 1.3);
-    spawn.life = random(3, 5) * long;
+      .addScaledVector(side, scale * random(0.9, 3))
+      .addScaledVector(up, 0.3);
+    spawn.velocity.copy(side).multiplyScalar(outward).addScaledVector(up, random(0.2, 2.2));
+    spawn.drag = random(2, 3.1);
+    // Born small in the jet, grown large where it comes to rest (the shader makes one in ten several
+    // times the others, and thinner).
+    spawn.size = radius * random(2.8, 4.4);
+    // The plain tier pays most per covered pixel: its cloud keeps the area it had (count x life x size^2).
+    spawn.endSize =
+      scale * random(1.9, 3.2) * (0.7 + 0.5 * strength) * (solid ? 1.5 : 1) * (fx.tier === 'low' ? 0.8 : 1);
+    spawn.life = random(3, 5.4) * long;
     spawn.color = look.color;
-    spawn.opacity = look.opacity * 0.45;
-    spawn.glow = [light[0] * 0.5 * strength, light[1] * 0.3 * strength, light[2] * 0.2 * strength];
-    spawn.cooling = 5;
+    spawn.opacity = Math.min(1, look.opacity * 1.35);
+    // What stays near the flame glows with it: the warm wash at the foot of a lift-off.
+    const hot = strength * (1.6 - gust);
+    spawn.glow = [light[0] * 0.5 * hot, light[1] * 0.3 * hot, light[2] * 0.2 * hot];
+    spawn.cooling = 3.5;
     spawn.stretch = 0;
-    // Kept low: the cloud hugs the pad and rolls outward instead of rising into the view.
-    spawn.buoyancy = random(0.05, 0.6);
+    spawn.erosion = 0;
+    spawn.erosion = 0;
+    // What went furthest stays low; what stopped near the flame is hot and climbs.
+    spawn.buoyancy = random(0.05, 0.35) + 1.1 * (1 - gust) * Math.random() ** 2;
     fx.particles.spawn(spawn);
   }
 }
@@ -279,6 +323,7 @@ function emitBurst(fx: Effects, at: T.Vector3, velocity: T.Vector3, radius: numb
     spawn.glow = [9, random(4, 6), random(1, 2)];
     spawn.cooling = 1.2;
     spawn.stretch = 14;
+    spawn.erosion = 0;
     spawn.buoyancy = -random(1, 5);
     fx.particles.spawn(spawn);
   }
@@ -354,7 +399,8 @@ export function updateFlightEffects(flight: Flight): void {
     lampColor.r += light[0] * weight;
     lampColor.g += light[1] * weight;
     lampColor.b += light[2] * weight;
-    if (steady && thick > 0.004)
+    // (A jet leaves no smoke to see: its near-clear haze was paid for in every frame and showed in none.)
+    if (steady && thick > 0.004 && !jet)
       emitSmoke(fx, mesh, dt, weight, thick, nozzle.dot(up) - centre.dot(up) - body.radius, speed);
   }
   // A spent solid motor smoulders: thin smoke drifts from the casing for a few seconds.
@@ -381,6 +427,7 @@ export function updateFlightEffects(flight: Flight): void {
         spawn.glow = [0, 0, 0];
         spawn.cooling = 0;
         spawn.stretch = 5;
+        spawn.erosion = 0;
         spawn.buoyancy = random(0.3, 1.2);
         fx.particles.spawn(spawn);
       }
@@ -474,15 +521,17 @@ export function updateFlightEffects(flight: Flight): void {
         spawn.velocity.addScaledVector(tangentA, Math.cos(angle) * random(0, 25));
         spawn.velocity.addScaledVector(tangentB, Math.sin(angle) * random(0, 25));
         spawn.drag = random(1.5, 4);
-        // Thin, short, uneven: glowing flecks torn off the hull, not rods across the frame.
-        spawn.size = random(0.012, 0.032) * (1 + radius * 0.2);
+        // Hair-thin, short, uneven, orange: glowing flecks torn off the hull. Wider or whiter, the one or
+        // two in view read as a stray lens-shaped blob beside the vessel instead of as sparks.
+        spawn.size = random(0.005, 0.013) * (1 + radius * 0.2);
         spawn.endSize = spawn.size * 0.3;
         spawn.life = random(0.1, 0.28);
         spawn.color = [0, 0, 0];
         spawn.opacity = 0;
-        spawn.glow = [random(4, 9) * heat, random(1.6, 4) * heat, random(0.3, 1) * heat];
+        spawn.glow = [random(3, 6) * heat, random(1, 2.2) * heat, random(0.15, 0.5) * heat];
         spawn.cooling = 3;
-        spawn.stretch = random(10, 28);
+        spawn.stretch = random(24, 60);
+        spawn.erosion = 0;
         spawn.buoyancy = 0;
         fx.particles.spawn(spawn);
       }
@@ -518,9 +567,17 @@ export function updateFlightEffects(flight: Flight): void {
     .lerp(greyColor.setRGB(grey, grey, grey * 1.1), 1 - daylight)
     .multiplyScalar(0.18 + 0.82 * daylight);
   // Moonlit floor: without it night smoke is lit by the flame alone and reads orange however far it is.
-  ambientColor.r += 0.01 * (1 - daylight);
-  ambientColor.g += 0.013 * (1 - daylight);
-  ambientColor.b += 0.021 * (1 - daylight);
+  ambientColor.r += 0.028 * (1 - daylight);
+  ambientColor.g += 0.034 * (1 - daylight);
+  ambientColor.b += 0.05 * (1 - daylight);
+  // (The shader gives the sky's light more weight than it had, for daylight: the night keeps its level.)
+  ambientColor.multiplyScalar(0.45 + 0.55 * daylight);
+  // Without the HDR path the puffs are tone-mapped one by one and blended in display space, where sunlit
+  // white smoke clips and loses its form: it is lit a little lower there.
+  if (!pipeline.hdr) {
+    sunColor.multiplyScalar(0.5);
+    ambientColor.multiplyScalar(0.72);
+  }
   lampColor.multiplyScalar(lamp.intensity * 0.1);
   if (flash.intensity > 0) {
     // One lamp for the scene and the particle shader: whichever light is stronger.
@@ -543,7 +600,8 @@ export function updateFlightEffects(flight: Flight): void {
     ambientColor,
     lampAt,
     lampColor,
-    pipeline.sceneDepthReadableInScene ? pipeline.sceneDepth : null
+    pipeline.sceneDepthReadableInScene ? pipeline.sceneDepth : null,
+    gain * gain
   );
 }
 

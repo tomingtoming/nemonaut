@@ -103,7 +103,10 @@ const terrain = `
   float scWood = smoothstep(.42, .6, scN(scXz * .0023 + 4.1).a + .25 * scN(scXz * .019).r - .12);
   scWood = max(scWood * smoothstep(900., 2200., length(scXz)), smoothstep(6., 45., scHigh));
   scWood *= 1. - smoothstep(190., 300., scHigh + 90. * scPatch);
-  vec3 scCanopy = vec3(.03, .08, .032) * (.4 + 1.3 * scN(mat2(.8, .6, -.6, .8) * scXz * .047).g * scN(mat2(.6, -.8, .8, .6) * scXz * .0173).r * 2.);
+  // Crowns from two turned lookups of the tile. Their repeat (20 and 60 m) shows as a lattice on a far
+  // hillside, so past a few metres per pixel the canopy goes to its mean, drifting only at field scale.
+  float scCrowns = .4 + 1.3 * scN(mat2(.8, .6, -.6, .8) * scXz * .047).g * scN(mat2(.6, -.8, .8, .6) * scXz * .0173).r * 2.;
+  vec3 scCanopy = vec3(.03, .08, .032) * mix(scCrowns, 1.05 * (.8 + .4 * scBig), smoothstep(.6, 3., scAa));
   scC = mix(scC, scCanopy, scWood * .92);
   vec3 scRock = mix(vec3(.3, .27, .23), vec3(.17, .16, .15), scN(vec2(scXz.x * .004 + scHigh * .03, scXz.y * .02)).g) * (.6 + .8 * scN(scXz * .09).r);
   scC = mix(scC, scRock, max(smoothstep(.16, .36, scSteep + .08 * (scClump - .5)), smoothstep(230., 330., scHigh + 110. * scPatch) * .85));
@@ -310,7 +313,7 @@ export class CenterScenery {
           float lace = smoothstep(.35, .75, b.r * .6 + a.g * .4 + .25 * sin(seaward * .9 + scTime * .7 + c.r * 9.));
           float swash = exp(-depth * 2.6) * (.35 + .65 * lace);
           float wave = sin(seaward * .19 + scTime * .7 + a.a * 6. + c.g * 4.);
-          float crest = smoothstep(.75, 1., wave) * (1. - smoothstep(10., 80., seaward)) * smoothstep(1., 8., seaward) * lace * exp(-depth * .5);
+          float crest = smoothstep(.6, 1., wave) * (1. - smoothstep(25., 120., seaward)) * smoothstep(1., 8., seaward) * (.3 + .7 * lace) * exp(-depth * .3);
           float foam = clamp(swash + crest * .7, 0., 1.);
           // Glitter: wavelets that happen to face the sun flash, in a broad path around its reflection.
           float facing = max(dot(r, scSun), 0.);
@@ -358,7 +361,8 @@ export class CenterScenery {
       Math.max(modelHillHeight(p.x, p.z), farHeight(p.x, p.z), LAND_LEVEL)
     );
     for (const mesh of trees.children) {
-      mesh.castShadow = mesh.receiveShadow = true;
+      // An impostor is one quad turned to the eye: it casts (as an upright card) but cannot receive.
+      mesh.castShadow = true;
       // Instances spread over kilometres around the eye: never worth a culling test.
       mesh.frustumCulled = false;
     }
@@ -436,7 +440,7 @@ export class CenterScenery {
 const beacons: Lamp[] = [
   ...campusBeacons,
   {position: [107, 34.3, 47], color: [16, 0.6, 0.25], size: 1.6, minPixels: 3, flash: 2.4, day: 1},
-  {position: [85, 36.4, -78], color: [16, 0.6, 0.25], size: 1.6, minPixels: 3, flash: 3.927, day: 1}
+  {position: [83, 37.95, -80], color: [16, 0.6, 0.25], size: 1.6, minPixels: 3, flash: 3.927, day: 1}
 ];
 
 /**

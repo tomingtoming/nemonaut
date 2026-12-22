@@ -77,6 +77,13 @@ export const translationKeyLabel = [forwardKeys, leftKeys, upKeys]
   .map(pair => axisLabel(pair, '/'))
   .join(' · ');
 export const throttleAdjustLabel = throttleUp.label + ' / ' + throttleDown.label;
+/** Time warp on the keys KSP uses: `.` faster, `,` slower, `/` back to 1×. The value is the step in the list. */
+export const warpKeys: Readonly<Record<string, number>> = {Period: 1, Comma: -1, Slash: 0};
+/** The entry of the warp list a warp key leads to, from the one selected now (`/` goes to the first, 1×). */
+export function warpKeyIndex(code: string, index: number, length: number): number {
+  const by = warpKeys[code] ?? 0;
+  return by === 0 ? 0 : Math.min(length - 1, Math.max(0, index + by));
+}
 const flightKeys = new Set([
   ...pitchKeys,
   ...yawKeys,
@@ -87,6 +94,7 @@ const flightKeys = new Set([
   ...throttleKeys,
   'KeyP',
   'KeyM',
+  ...Object.keys(warpKeys),
   toggleRcs.code,
   armChutes.code,
   wheelBrake.code,

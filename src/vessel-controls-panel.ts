@@ -1,8 +1,8 @@
 // 「この機体で使える操作」: a small collapsible box in the flight HUD under the quick navigation,
 // listing the controls derived from the piloted vessel's parts (vessel-controls.ts) — key names with a
-// keyboard, on-screen names on touch. At launch it opens on a desktop and starts collapsed on touch, where
-// the screen is small; once the viewer opens or collapses it, that choice is remembered per
-// browser. A periodic check re-renders it when the vessel changes (staging, switching, docking) and keeps it
+// keyboard, on-screen names on touch. At launch it opens on a desktop for the first three flights and
+// starts collapsed after that and on touch, where the screen is small; once the viewer opens or
+// collapses it, that choice is remembered per browser. A periodic check re-renders it when the vessel changes (staging, switching, docking) and keeps it
 // between the quick navigation and the controls below it. Above it, always visible, are the action
 // groups of the piloted vessel that have something assigned: one button per group (number and what it
 // operates) that fires the group; nothing is shown for a vessel without assignments.
@@ -29,6 +29,19 @@ const writeCollapsed = (collapsed: boolean): void => {
     globalThis.localStorage?.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
   } catch {}
 };
+// Flights started with the box left to its default. A first-timer sees the keys on the first flights;
+// after that the box starts as its one-line title, one click away.
+const FLIGHTS_KEY = storageKey('vesselControlsFlights'),
+  OPEN_FOR_FLIGHTS = 3;
+const countFlight = (): number => {
+  try {
+    const seen = (Number(globalThis.localStorage?.getItem(FLIGHTS_KEY)) || 0) + 1;
+    globalThis.localStorage?.setItem(FLIGHTS_KEY, String(Math.min(seen, 99)));
+    return seen;
+  } catch {
+    return 1;
+  }
+};
 // Controls the box must stay above (when they are on the same side of the screen).
 const BELOW = ['#touchFlight .touchRcs', '#touchStick', '#stageDock', '.navpanel', '.flightbottom'];
 
@@ -47,8 +60,12 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
   box.append(summary, list);
   box.hidden = true;
   hud.append(box);
+  // Only the viewer's own click on the title is a choice to remember; the default set at launch is not.
+  let byViewer = false;
+  summary.addEventListener('click', () => (byViewer = true));
   box.addEventListener('toggle', () => {
-    if (!box.hidden) writeCollapsed(!box.open);
+    if (byViewer && !box.hidden) writeCollapsed(!box.open);
+    byViewer = false;
   });
   let shown = '',
     flying = false;
@@ -77,7 +94,20 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
     box.style.top = boxTop + 'px';
     box.style.left = left + 'px';
     box.style.width = width + 'px';
-    box.style.maxHeight = Math.max(44, limit - boxTop) + 'px';
+    // Whole rows only: where the stage stack leaves no room for the full list, it ends after a row
+    // (the rest is reached by scrolling) instead of cutting one in half.
+    const room = Math.max(44, limit - boxTop),
+      keys = list.querySelectorAll('dd'),
+      first = keys[0],
+      second = keys[1];
+    let fit = room;
+    if (box.open && first && second && second.offsetTop > first.offsetTop) {
+      const pitch = second.offsetTop - first.offsetTop,
+        rows = Math.floor((room - first.offsetTop - first.offsetHeight - 8) / pitch) + 1;
+      if (rows >= 1 && rows < keys.length)
+        fit = first.offsetTop + (rows - 1) * pitch + first.offsetHeight + 7;
+    }
+    box.style.maxHeight = fit + 'px';
   };
   // Rebuilt only when the assignments change: a button replaced between press and release gets no click.
   const showGroups = (f: NonNullable<typeof state.flight>, touch: boolean) => {
@@ -121,7 +151,7 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
       // A new flight: the viewer's last choice, else open on a desktop and collapsed on touch.
       flying = true;
       box.hidden = false;
-      box.open = !(readCollapsed() ?? touch);
+      box.open = !(readCollapsed() ?? (touch || countFlight() > OPEN_FOR_FLIGHTS));
     }
     showGroups(f, touch);
     if (key !== shown) {

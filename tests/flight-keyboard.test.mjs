@@ -44,3 +44,14 @@ test('a focused button passes every key on: floating windows keep only the keys 
     assert.equal(acceptsFlightKey({tagName: 'BUTTON'}, code), true);
   assert.equal(acceptsFlightKey({tagName: 'INPUT', type: 'checkbox'}, 'KeyW'), false);
 });
+test('time warp keys step through the list as in KSP and stop at its ends', async () => {
+  const {warpKeyIndex, warpKeys} = await import('../dist/flight-keyboard.js');
+  assert.deepEqual(Object.keys(warpKeys), ['Period', 'Comma', 'Slash']);
+  assert.equal(warpKeyIndex('Period', 2, 7), 3);
+  assert.equal(warpKeyIndex('Period', 6, 7), 6);
+  assert.equal(warpKeyIndex('Comma', 2, 7), 1);
+  assert.equal(warpKeyIndex('Comma', 0, 7), 0);
+  assert.equal(warpKeyIndex('Slash', 5, 7), 0);
+  assert.equal(acceptsFlightKey({tagName: 'INPUT', type: 'range'}, 'Period'), true);
+  assert.equal(acceptsFlightKey({tagName: 'SELECT'}, 'Period'), false);
+});

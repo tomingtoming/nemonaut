@@ -23,6 +23,8 @@ import {LandingSession, landingReadiness} from './landing-session.js';
 import {LandingPlanClient} from './landing-plan-client.js';
 import {ReturnSession} from './return-session.js';
 import {returnReadiness} from './runway-return-pilot.js';
+import {returnChecklist} from './return-checklist.js';
+import {runwayApproach} from './runway-navigation.js';
 import {compassHeading} from './navigation.js';
 import {bodyAltitude} from './celestial.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
@@ -30,7 +32,7 @@ import {acceptsFlightKey} from './flight-keyboard.js';
 import {preserveManualControlEdit, isControlTarget} from './manual-control-edit.js';
 import {PARTS} from './catalog.js';
 import * as T from 'three';
-import {element} from './dom.js';
+import {element, setText} from './dom.js';
 import {metrics} from './metrics.js';
 import type {Flight} from './core.js';
 import type {PilotRelease} from './pilot-release.js';
@@ -52,6 +54,8 @@ export interface CruisePanel {
   stop(reason?: string): void;
   close(): void;
   readonly active: boolean;
+  /** While an autopilot flies: what it is doing and, on a return, how far the runway is; else null. */
+  progress(): string | null;
   /** While flying: the settings its stop restores, for a flight record that does not resume it. */
   release(): PilotRelease | null;
 }
@@ -123,6 +127,14 @@ export function mountCruisePanel(
     takeoff?.cruise && Math.abs(takeoff.cruise.target.speed - takeoff.target.speed) > 1
       ? '捕捉中'
       : (takeoff?.cruise?.status ?? (takeoff ? TAKEOFF_STATUS[takeoff.phase] : undefined) ?? '待機');
+  /** How far the runway is, for the status of a return or a landing in the air. */
+  const runwayDistance = (f: CruisePanelFlight) => {
+    if (!returning.owner && !landing.pilot) return '';
+    const approach = runwayApproach(f.pos, f.universalTime, runwaySelection.end);
+    return approach && !f.telemetry.contacts
+      ? ' · 滑走路まで ' + (approach.distance / 1000).toFixed(1) + ' km'
+      : '';
+  };
   const button = root.createElement('button');
   button.id = 'openCruise';
   button.textContent = '自動操縦';
@@ -427,6 +439,11 @@ export function mountCruisePanel(
     out.style.cssText = 'display:block;margin-top:8px';
     const direction = runwaySelector(root);
     direction.id = 'autopilotRunwayEnd';
+    // What 帰投・着陸 needs, each with its value now (return-checklist.ts).
+    const checklist = root.createElement('ul');
+    checklist.id = 'returnChecklist';
+    checklist.className = 'flightChecklist';
+    checklist.setAttribute('aria-label', '帰投・着陸の条件');
     win.content.append(
       mode,
       direction,
@@ -438,7 +455,8 @@ export function mountCruisePanel(
       land,
       goAround,
       halt,
-      out
+      out,
+      checklist
     );
     shown = f;
   }
@@ -455,7 +473,8 @@ export function mountCruisePanel(
       close();
       return;
     }
-    const status = returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status);
+    const doing = returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status),
+      status = doing ? doing + runwayDistance(f) : doing;
     button.textContent = status ? '自動操縦 · ' + status : '自動操縦';
     if (!panel) return;
     if (shown !== f) render(f);
@@ -517,6 +536,20 @@ export function mountCruisePanel(
       departure.state === 'predicting';
     element(panel.content, '#aircraftReturn', 'button').title =
       returnReadiness(f, defaults(f).speed, runwaySelection.end) || '';
+    // The conditions of the return with their live values, while it can still be asked for.
+    const list = element(panel.content, '#returnChecklist', 'ul'),
+      rows =
+        ground || returning.owner || landing.pilot
+          ? []
+          : returnChecklist(f, defaults(f).speed, runwaySelection.end);
+    list.hidden = !rows.length;
+    if (list.childElementCount !== rows.length)
+      list.replaceChildren(...rows.map(() => root.createElement('li')));
+    for (const [i, item] of [...list.children].entries()) {
+      const row = rows[i];
+      item.className = row.ok ? 'ok' : 'warn';
+      setText(item, (row.ok ? '✓ ' : '! ') + row.label + ' · ' + row.value);
+    }
   }
   function step(f: CruisePanelFlight, dt: number): AutopilotCommands | undefined {
     if (!pilot && !takeoff && !landing.pilot && !returning.owner) thrustAtStart = null;
@@ -678,6 +711,10 @@ export function mountCruisePanel(
     close,
     get active() {
       return !!pilot || !!takeoff || !!landing.pilot || !!returning.owner;
+    },
+    progress() {
+      const status = returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status);
+      return owner && status ? '自動操縦：' + status + runwayDistance(owner) : null;
     },
     release() {
       const returnPrevious = returning.owner

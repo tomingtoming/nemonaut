@@ -17,6 +17,7 @@ import {workshopLayout, workshopFrame, type WorkshopLayout} from './workshop-lay
 import {state} from './app-state.js';
 import {sceneCore, editorMarkers, mainRenderQuality, setWorkshopFog} from './scene.js';
 import {surfaceNoise} from './surface-noise.js';
+import {sunPenumbra} from './flight-shadows.js';
 import {buildProps, PROP_KINDS, type PropKind} from './hangar-props.js';
 
 /** Interior of the hall in bay space: x within ±halfW, z within ±halfD, floor to `height`. */
@@ -953,9 +954,13 @@ function lightWorkshop(bounds: T.Box3) {
   // Thin double-sided fins at a grazing angle to the key need both generously.
   shadow.bias = -Math.max(0.02, 5 * texel) / (shadow.camera.far - shadow.camera.near);
   shadow.normalBias = Math.max(0.012, texel * 3);
+  // The key is a softbox, wider than the sun: shadows open up with distance from what casts them.
+  sunPenumbra(sun, KEY_TANGENT);
   if (scene.background instanceof T.Color) scene.background.set(HALL_BACKGROUND);
 }
 const HALL_BACKGROUND = '#0b1217';
+/** Tangent of the key softbox's half-angle (its shadows' penumbra; flight-shadows.ts). */
+const KEY_TANGENT = 0.045;
 /**
  * The workshop-only lights of scene.ts and their intensity in the workshop. In flight they leave the light
  * list: dark, they still cost every lit pixel (0.17 ms on the pad, Radeon 780M). The flight adds its own

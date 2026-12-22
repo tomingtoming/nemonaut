@@ -2,6 +2,7 @@
 // and the start-up loading with the catalogue thumbnails. No import-time side effects: boot() in app.ts calls
 // loadAssets() at the place where the models were loaded before.
 import {openThumbnailCache, usableThumbnail} from './thumbnail-cache.js';
+import {idleTurn} from './idle-work.js';
 import {BUILD_ID} from './build-id.js';
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -99,37 +100,55 @@ export async function loadAssets(onProgress: (done: number, total: number) => vo
   assets.set('launchpad', pad.scene);
   count();
 }
-let lastInput = 0,
-  paused: () => boolean = () => false;
 /**
- * Resolves when the browser reports idle time and the player has left the pointer, wheel and keys alone
- * for a moment: background work never competes with a drag or a camera move.
+ * The pixels of the renderer's canvas (top row first) without waiting for the GPU: they are copied into
+ * a buffer on the GPU's side and fetched when it reports the copy done. Reading them directly (readPixels
+ * into memory, drawImage or toBlob of the canvas) stops the page until the GPU has worked off everything
+ * queued before it, the 3D view's frames included: a quarter of a second each on a busy GPU.
  */
-const quiet = () =>
-  new Promise<void>(resolve => {
-    const attempt = () => {
-      if (paused()) setTimeout(attempt, 1000);
-      else if (performance.now() - lastInput < 400) setTimeout(attempt, 200);
-      else if (typeof requestIdleCallback === 'function')
-        requestIdleCallback(() => resolve(), {timeout: 300});
-      else setTimeout(resolve, 30);
-    };
-    attempt();
-  });
+async function readCanvas(renderer: T.WebGLRenderer, width: number, height: number): Promise<ImageData> {
+  const gl = renderer.getContext();
+  if (!(gl instanceof WebGL2RenderingContext)) throw Error('WebGL2');
+  const buffer = gl.createBuffer(),
+    bytes = new Uint8Array(width * height * 4);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+  gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes.length, gl.STREAM_READ);
+  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  // Asked once per timer tick; after two seconds without an answer the wait is taken instead of a hang.
+  for (let tries = 0; sync && tries < 250; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 8));
+    const status = gl.clientWaitSync(sync, 0, 0);
+    if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED || status === gl.WAIT_FAILED)
+      break;
+  }
+  gl.deleteSync(sync);
+  if (gl.isContextLost()) throw Error('thumbnail context lost');
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+  gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, bytes);
+  gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  gl.deleteBuffer(buffer);
+  // WebGL's rows run bottom to top.
+  const image = new ImageData(width, height),
+    row = width * 4;
+  for (let y = 0; y < height; y++)
+    image.data.set(bytes.subarray((height - 1 - y) * row, (height - y) * row), y * row);
+  return image;
+}
 /**
  * Fills the catalogue thumbnails after start-up: from the cache of this build where there is one, the
- * rest rendered one per idle slice while the player's hands are off the controls, their PNG encoded off
- * the main thread and stored for the next visit. `onThumbnail` is called for each one so that a catalogue
- * already on screen can swap its placeholder.
+ * rest rendered one per free turn of the background work (idle-work.ts: never while the player's hands
+ * are on the controls), read back and encoded as PNG without stopping the page, and stored for the next
+ * visit. `onThumbnail` is called for each one so that a catalogue already on screen can swap its
+ * placeholder.
  */
 export async function renderThumbnails(
   onThumbnail: (type: string, url: string) => void = () => {},
-  /** True while the work should wait (in flight: the catalogue is not on screen and frames matter). */
-  wait: () => boolean = () => false
+  /** Which of the part types still without a picture to render next (the ones on screen first). */
+  next: (missing: string[]) => string = missing => missing[0]
 ) {
-  paused = wait;
-  for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown'])
-    addEventListener(type, () => (lastInput = performance.now()), {passive: true, capture: true});
   const cache = await openThumbnailCache(BUILD_ID + (mainRenderQuality().tier === 'high' ? ':h' : ':m'));
   // Entries are checked (decoded at the size rendered below) before use; a bad one is rendered again.
   const entries = [...cache.entries].filter(([type]) => Object.hasOwn(PARTS, type)),
@@ -141,7 +160,9 @@ export async function renderThumbnails(
     onThumbnail(type, url);
   }
   if (Object.keys(PARTS).every(type => thumbnails.has(type))) return;
-  await quiet();
+  // Each step that costs more than a few milliseconds (the context, the environment map, the first
+  // programs) gets a turn of its own.
+  await idleTurn();
   // Rendered at twice the card's size, so the images stay crisp on dense screens.
   const thumbRenderer = new T.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
   thumbRenderer.setSize(360, 240);
@@ -151,6 +172,7 @@ export async function renderThumbnails(
   // Product-shot lighting: the hall's environment (its softboxes draw the highlights), a strong warm key
   // from the camera's right so white paint comes out white, a cool rim from behind that separates dark
   // engines from the card, over a backdrop that glows behind the part and fades into the card's colour.
+  await idleTurn();
   const ts = new T.Scene(),
     environment = hangarEnvironment(thumbRenderer),
     backdrop = thumbnailBackdrop();
@@ -199,66 +221,85 @@ export async function renderThumbnails(
     const cat = PARTS[type].cat;
     widest.set(cat, Math.max(widest.get(cat) ?? 0, fit(b, b.getCenter(new T.Vector3()))));
   }
-  const sheet = document.createElement('canvas');
-  sheet.width = 360;
-  sheet.height = 240;
-  const card = sheet.getContext('2d');
-  if (!card) throw Error('部品画像を描けません');
-  card.font = '600 18px sans-serif';
-  card.textBaseline = 'middle';
-  for (const type of Object.keys(PARTS)) {
-    const model = assets.get(type);
-    if (!model || thumbnails.has(type)) continue;
-    const clone = model.clone(true);
-    // Display only: long or thin parts are drawn shortened and thickened (thumbnail-view.ts).
-    clone.scale.set(...thumbnailScale(PARTS[type].size));
-    ts.add(clone);
-    const b = new T.Box3().setFromObject(clone),
-      center = b.getCenter(new T.Vector3());
-    aim(type);
-    const own = fit(b, center),
-      distance = Math.min(Math.max(own, widest.get(PARTS[type].cat) ?? own), own * 1.3);
-    tc.position.copy(center).addScaledVector(toEye, distance);
-    tc.lookAt(center);
-    thumbRenderer.render(ts, tc);
-    // Size is what tells siblings apart: a one-metre bar at the part's own scale and its diameter (or
-    // its longest side) are drawn into the image.
-    card.drawImage(thumbRenderer.domElement, 0, 0);
-    const metre = 240 / (2 * distance * tan),
-      d = PARTS[type],
-      diameters = (d.stackDiameters ?? []).filter((v): v is number => typeof v === 'number'),
-      label = diameters.length
-        ? '⌀' + [...new Set(diameters)].join('–') + ' m'
-        : Math.max(...d.size).toFixed(Math.max(...d.size) < 10 ? 1 : 0) + ' m';
-    card.fillStyle = '#0e171ccc';
-    card.fillRect(8, 204, card.measureText(label).width + 16, 28);
-    card.fillStyle = '#e8f1f2';
-    card.fillText(label, 16, 219);
-    const bar = Math.min(metre, 150),
-      shown = bar < metre ? bar / metre : 1;
-    card.fillStyle = '#ffb45c';
-    card.fillRect(344 - bar, 222, bar, 4);
-    card.fillRect(344 - bar, 216, 2, 10);
-    card.fillRect(342, 216, 2, 10);
-    card.font = '600 16px sans-serif';
-    card.textAlign = 'right';
-    card.fillText(shown === 1 ? '1 m' : shown.toFixed(1) + ' m', 344, 205);
-    card.textAlign = 'left';
+  const claimed = new Set<string>(),
+    missing = () =>
+      Object.keys(PARTS).filter(type => assets.has(type) && !thumbnails.has(type) && !claimed.has(type));
+  /**
+   * One line of work: takes the next part without a picture until none is left. Each has a sheet of its
+   * own, kept in memory, not on the GPU: its PNG is then encoded without asking the GPU for the pixels.
+   */
+  const lane = async () => {
+    const sheet = document.createElement('canvas');
+    sheet.width = 360;
+    sheet.height = 240;
+    const card = sheet.getContext('2d', {willReadFrequently: true});
+    if (!card) throw Error('部品画像を描けません');
     card.font = '600 18px sans-serif';
-    ts.remove(clone);
-    // The PNG is encoded off the main thread; the sheet is not touched again until it is done.
-    const image = await new Promise<Blob | null>(resolve => sheet.toBlob(resolve));
-    if (image) {
-      const url = URL.createObjectURL(image);
+    card.textBaseline = 'middle';
+    for (;;) {
+      await idleTurn();
+      const left = missing();
+      if (!left.length) return;
+      const picked = next(left),
+        type = left.includes(picked) ? picked : left[0],
+        clone = assetModel(type).clone(true);
+      claimed.add(type);
+      // Display only: long or thin parts are drawn shortened and thickened (thumbnail-view.ts).
+      clone.scale.set(...thumbnailScale(PARTS[type].size));
+      clone.updateMatrixWorld(true);
+      const b = new T.Box3().setFromObject(clone),
+        center = b.getCenter(new T.Vector3());
+      aim(type);
+      const own = fit(b, center),
+        distance = Math.min(Math.max(own, widest.get(PARTS[type].cat) ?? own), own * 1.3),
+        eye = center.clone().addScaledVector(toEye, distance);
+      // A part seen for the first time needs its programs compiled for this renderer (tens of
+      // milliseconds): done on the GPU's side while the page goes on, where the browser can.
+      await thumbRenderer.compileAsync(clone, tc, ts);
+      await idleTurn();
+      ts.add(clone);
+      tc.position.copy(eye);
+      tc.lookAt(center);
+      thumbRenderer.render(ts, tc);
+      ts.remove(clone);
+      card.putImageData(await readCanvas(thumbRenderer, 360, 240), 0, 0);
+      // Size is what tells siblings apart: a one-metre bar at the part's own scale and its diameter (or
+      // its longest side) are drawn into the image.
+      const metre = 240 / (2 * distance * tan),
+        d = PARTS[type],
+        diameters = (d.stackDiameters ?? []).filter((v): v is number => typeof v === 'number'),
+        label = diameters.length
+          ? '⌀' + [...new Set(diameters)].join('–') + ' m'
+          : Math.max(...d.size).toFixed(Math.max(...d.size) < 10 ? 1 : 0) + ' m';
+      card.fillStyle = '#0e171ccc';
+      card.fillRect(8, 204, card.measureText(label).width + 16, 28);
+      card.fillStyle = '#e8f1f2';
+      card.fillText(label, 16, 219);
+      const bar = Math.min(metre, 150),
+        shown = bar < metre ? bar / metre : 1;
+      card.fillStyle = '#ffb45c';
+      card.fillRect(344 - bar, 222, bar, 4);
+      card.fillRect(344 - bar, 216, 2, 10);
+      card.fillRect(342, 216, 2, 10);
+      card.font = '600 16px sans-serif';
+      card.textAlign = 'right';
+      card.fillText(shown === 1 ? '1 m' : shown.toFixed(1) + ' m', 344, 205);
+      card.textAlign = 'left';
+      card.font = '600 18px sans-serif';
+      // The PNG is encoded in the browser's own idle time; the sheet is not touched again until it is done.
+      const image = await new Promise<Blob | null>(resolve => sheet.toBlob(resolve));
+      // (Without an image the type would be picked again for ever: it keeps its placeholder instead.)
+      const url = image ? URL.createObjectURL(image) : THUMBNAIL_PLACEHOLDER;
       thumbnails.set(type, url);
-      onThumbnail(type, url);
-      cache.put(type, image);
+      claimed.delete(type);
+      if (image) {
+        onThumbnail(type, url);
+        cache.put(type, image);
+      }
     }
-    // A part seen for the first time costs tens of milliseconds (its programs are compiled for this
-    // renderer): spaced out, so an idle scene drops a frame now and then instead of stuttering.
-    await new Promise(resolve => setTimeout(resolve, 150));
-    await quiet();
-  }
+  };
+  // A few at a time: each spends most of its time waiting (for the GPU, for the encoder), not working.
+  await Promise.all([lane(), lane(), lane()]);
   backdrop.dispose();
   environment.dispose();
   thumbRenderer.dispose();

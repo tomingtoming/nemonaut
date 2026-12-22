@@ -24,19 +24,23 @@ def car(x,y,color=white,truck=False):
   for dy in [-1.4,1.4]:
    o=cyl('Vehicle wheel',.5,.28,(x+dx,y+dy,1.6),black,12);o.rotation_euler[1]=math.pi/2
 def tree(x,y,h=7,ground=1):
+ return # the game plants its own woodland (scenery-vegetation.ts); kept for reference
  cyl('Shelterbelt trunk',.35,h*.6,(x,y,ground+h*.3),bark,8)
  for dx,dy,z,r in [(0,0,h*.7,h*.37),(-1,0,h*.5,h*.25),(1,.6,h*.6,h*.28)]:
   bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1,radius=r,location=(x+dx,y+dy,ground+z));attach(bpy.context.object,'Wind shaped coastal tree',foliage)
 def roadlink(a,b,width=8):
  x,y=a;xx,yy=b;length=math.hypot(xx-x,yy-y);o=box('Campus connecting road',(width,length,.1),((x+xx)/2,(y+yy)/2,1.07),road);o.rotation_euler[2]=-math.atan2(xx-x,yy-y)
+ for side in [-1,1]:
+  o=box('Road edge line',(.14,length-1,.015),((x+xx)/2,(y+yy)/2,1.13),paint);o.rotation_euler[2]=-math.atan2(xx-x,yy-y);o.location.x+=side*(width/2-.45)*(yy-y)/length;o.location.y-=side*(width/2-.45)*(xx-x)/length
  for i in range(1,int(length/12)):
   t=i*12/length;o=box('Road dash',(.18,4,.015),(x+(xx-x)*t,y+(yy-y)*t,1.13),paint);o.rotation_euler[2]=-math.atan2(xx-x,yy-y)
 parent=bpy.data.objects['vab']
 label('VAB',(-62,-6.85,57),5,white,True)
 for x in range(-77,-45,4):box('Assembly wall panel rib',(.14,32,.25),(x,10,65.65),steel)
+# East face (the one the launch pad sees), in front of the concrete side rib.
 for y in range(-3,25,4):
- box('High bay side ribs',(.3,.22,58),(-43.7,y,33),steel)
- box('High bay clerestory',(.35,2.6,3),(-43.6,y,61),glass)
+ box('High bay side ribs',(.3,.22,44),(-42.85,y,42),steel)
+ box('High bay clerestory',(.35,2.6,3),(-42.9,y,61),glass)
 for z in [12,25,38,51]:
  box('Side maintenance walkway',(2,31,.22),(-81,10,z),steel)
  for y in range(-4,26,3):beam('Walkway guard post',(-81.8,y,z),(-81.8,y,z+1),.06,white)
@@ -137,3 +141,82 @@ beam('Windsock mast',(100,-116,1),(100,-116,7),.09,steel)
 for i in range(5):
  a=(100+i*.5,-116,7-i*.1);b=(100+(i+1)*.5,-116,7-(i+1)*.1)
  beam('Windsock striped sleeve',a,b,.38-i*.045,orange if i%2==0 else white)
+
+# --- r7: the buildings stop being boxes, and the campus gets the clutter of a working site. ---
+def lattice(name,x,y,z0,z1,r0,r1,material,alt=None,bays=8):
+ # Square lattice mast between two heights; `alt` paints every other bay (obstruction marking).
+ pts=lambda z,r:[Vector((x+dx*r,y+dy*r,z)) for dx,dy in [(-1,-1),(1,-1),(1,1),(-1,1)]]
+ low=pts(z0,r0)
+ for i in range(1,bays+1):
+  t=i/bays;high=pts(z0+(z1-z0)*t,r0+(r1-r0)*t);m=alt if alt and i%2==0 else material
+  for j in range(4):
+   beam(name+' leg',low[j],high[j],.09,m);beam(name+' lacing',low[j],high[(j+1)%4],.045,m);beam(name+' girt',high[j],high[(j+1)%4],.045,m)
+  low=high
+def container(x,y,z,material,turn=0):
+ o=box('Shipping container',(2.44,6.06,2.59),(x,y,z+1.3),material,.04);o.rotation_euler[2]=turn
+ return o
+parent=bpy.data.objects['vab']
+# Door surround, guide rails and a personnel door: the tall door reads as a door, not a painted rectangle.
+box('VAB door header',(29,1.2,2.2),(-62,-6.5,53.6),concrete,.15)
+for x in [-75.8,-48.2]:box('VAB door jamb',(1.6,1.2,53),(x,-6.5,27.5),concrete,.15)
+for x in range(-72,-51,4):box('VAB door guide rail',(.3,.35,51),(x,-6.75,27),steel)
+box('VAB door hazard sill',(26,.3,1.1),(-62,-6.85,2.1),yellow)
+box('VAB personnel door',(1.4,.2,2.4),(-46,-6.15,3.1),steel);box('VAB door canopy',(2.6,1.4,.15),(-46,-6.7,4.5),orange)
+# Girts at four heights and corner pilasters break the 64 m wall into storeys.
+for z in [14,27,40,53]:
+ box('VAB girt band',(35.5,.35,.7),(-62,26.1,z),concrete);box('VAB girt band',(.35,34.4,.7),(-81.05,10,z+1.5),concrete)
+for z in [27,40,53]:box('VAB girt band',(.35,34.4,.7),(-42.85,10,z),concrete)
+# Stair and lift core on the north-east corner, glazed up its east side.
+box('VAB stair core',(6,6,60),(-40,24,31.5),white,.3);box('VAB stair core roof',(6.8,6.8,.5),(-40,24,61.8),steel)
+box('VAB stair core glazing',(.25,2.2,54),(-36.95,24,31),glass)
+for z in range(8,60,8):box('VAB stair core landing',(.3,2.6,.35),(-36.9,24,z),concrete)
+# Roof: parapet, plant, exhaust stacks, a mast with a dish.
+for x,y,w,d in [(-62,-5.8,35,.4),(-62,25.8,35,.4),(-79.3,10,.4,32),(-44.7,10,.4,32)]:box('VAB roof parapet',(w,d,1.3),(x,y,66.1),white)
+for x,y in [(-74,2),(-74,18),(-50,2),(-50,20),(-66,22)]:box('VAB roof plant',(3.2,2.4,1.8),(x,y,66.5),concrete,.1)
+for x in [-72,-70,-68]:cyl('VAB exhaust stack',.45,4,(x,-1,67.5),steel,10)
+lattice('VAB roof mast',-47,-2,65.6,77,.9,.25,white,orange,6)
+cyl('VAB roof dish',1.6,.3,(-47,-2,74),white,16).rotation_euler[0]=math.radians(70)
+# Service pipes and a cable rack up the west wall, downpipes on the east.
+for i,x in enumerate([-70,-69,-68]):cyl('VAB wall riser',.22,60,(x,26.5,31.5),steel if i else orange,8)
+for y in [-2,22]:cyl('VAB downpipe',.16,17,(-27.85,y,10),steel,8)
+for x,y in [(-90,-20),(-90,-13.5),(-87.3,-20),(-93,-27),(-90,-27)]:container(x,y,1.2,orange if x<-91 else steel)
+container(-90,-17,3.8,white)
+parent=bpy.data.objects['sph']
+for x in [31.9,92.1]:
+ for z in [5,9,13]:box('Hangar wall louvre',(.25,5,1.2),(x,-48,z),steel)
+for x in [44,80]:cyl('Hangar roof ventilator',1.1,1.4,(x,-55,31.2 if abs(x-62)<8 else 29.3),steel,10)
+for x,y in [(30,-98),(30,-91.5)]:container(x,y,1.5,white)
+cyl('Hangar fuel bowser tank',1.2,5,(96,-97,3),white,12).rotation_euler[0]=math.pi/2
+box('Hangar fuel bowser chassis',(2.3,7,.5),(96,-97.5,1.9),steel)
+parent=bpy.data.objects['tracking']
+lattice('Telemetry mast',-137,9,1,43,2.2,.4,white,orange,10)
+box('Telemetry mast footing',(6,6,.6),(-137,9,1.2),concrete)
+cyl('Telemetry mast dish',1.4,.3,(-137,7.6,30),white,16).rotation_euler[0]=math.pi/2
+box('Mission operations entrance canopy',(8,3,.3),(-175,-25.5,5),orange,.08)
+for x in [-178.5,-171.5]:cyl('Canopy column',.15,3.4,(x,-26.6,3.2),steel,8)
+for x,y in [(-188,-2),(-183,-2)]:box('Operations roof chiller',(4,5,2.2),(x,y,14.9),concrete,.1)
+parent=None
+# Substation with two pylons beside the fuel depot.
+box('Substation yard',(26,18,.12),(25,140,1.1),paving)
+for x in [17,25,33]:
+ box('Transformer',(3.4,2.6,3),(x,140,2.7),steel,.15);box('Transformer radiator',(3.8,.4,2.2),(x,138.4,2.5),concrete)
+ for dx in [-1,0,1]:cyl('Transformer bushing',.12,1.2,(x+dx,140,4.8),white,6)
+for x in [13,37]:lattice('Substation pylon',x,147,1,15,1.2,.5,steel,None,5);box('Pylon crossarm',(7,.25,.25),(x,147,13.5),steel)
+for dy in [-3,0,3]:beam('Substation conductor',(13,147+dy*.9,13.6),(37,147+dy*.9,13.6),.03,steel)
+for x in range(12,39,4):
+ for y in [131,149]:beam('Substation fence post',(x,y,1),(x,y,3.2),.06,steel)
+# A second car park by the VAB annex, a bus, and a guard house with a barrier on the avenue.
+box('VAB staff parking',(28,16,.12),(-22,-17,1.12),road)
+for x in range(-35,-8,3):box('Parking bay stripe',(.14,5.5,.02),(x,-21,1.2),paint)
+for i,x in enumerate([-33.5,-30.5,-24.5,-21.5,-18.5,-12.5]):car(x,-21,[white,steel,white,orange,white,steel][i])
+box('Staff bus',(2.6,10,2.6),(-10.5,-12.5,2.6),white,.2);box('Staff bus windows',(2.65,8.4,.8),(-10.5,-12.5,3.3),glass)
+box('Guard house',(4,5,3),(-222,-45,2.6),white,.15);box('Guard house roof',(5.4,6.4,.3),(-222,-45,4.25),steel);box('Guard house window',(4.1,3,1),(-222,-45,3.1),glass)
+beam('Gate barrier',(-220,-47.5,2.1),(-220,-58.5,2.1),.09,orange);cyl('Gate barrier post',.25,1.4,(-220,-47.5,1.7),steel,8)
+# Helipad, flagpoles at the administration building, more street lighting on the crawlerway.
+cyl('Helipad',9,.12,(-140,-112,1.1),paving,32);label('H',(-140,-114,1.2),7,paint)
+for a in range(0,360,30):
+ t=math.radians(a);box('Helipad edge mark',(1.6,.3,.02),(-140+8.2*math.cos(t),-112+8.2*math.sin(t),1.18),yellow).rotation_euler[2]=t+math.pi/2
+for x in [-124,-118,-112]:beam('Administration flag pole',(x,-72.5,1.4),(x,-72.5,11),.09,white);box('Administration flag',(2.6,.06,1.5),(x+1.4,-72.5,10),[orange,white,steel][(x+124)//6])
+for y in range(-24,61,21):
+ for x in [-9.5,9.5]:cyl('Crawlerway light pole',.14,9,(x,y,5.5),steel,6);box('Crawlerway luminaire',(1.6,.6,.2),(x-.6*(1 if x>0 else -1),y,9.9),light)
+for x,y in [(110,-100),(118,-100),(126,-100)]:container(x,y,1.2,[orange,steel,white][int(x-110)//8],math.pi/2)

@@ -34,6 +34,10 @@ export class PartOutline extends T.BoxHelper {
     this.add(this.hulls);
     this.ready = true;
   }
+  /** A mesh with the outline's material, never drawn: for compiling its program before the first outline. */
+  sample(geometry: T.BufferGeometry): T.Mesh {
+    return new T.Mesh(geometry, this.hullMaterial);
+  }
   setFromObject(object: T.Object3D) {
     this.target = object;
     return super.setFromObject(object);

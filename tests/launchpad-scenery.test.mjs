@@ -37,7 +37,7 @@ test('launch complex has bounded geometry, an unobstructed flush deck and co-rot
   const parent = new T.Group(),
     pad = addLaunchpad(parent, scene);
   assert.equal(parent.children.length, 1);
-  assert.equal(pad.children.filter(o => o.isPointLight).length, 3);
+  assert.equal(pad.children.filter(o => o.isSpotLight).length, 3);
   pad.traverse(o => {
     if (o.isMesh) assert.equal(o.userData.sharedAsset, true);
   });

@@ -5,6 +5,11 @@ export const showInspector = (): void => {
   if (!set) throw Error('機体パネルが見つかりません');
   set(true);
 };
+export const hideInspector = (): void => {
+  const set = panels.get('inspector');
+  if (!set) throw Error('機体パネルが見つかりません');
+  set(false);
+};
 // Panels float over the world; opening one never resizes the camera viewport.
 const dock = document.createElement('div');
 dock.id = 'panelDock';

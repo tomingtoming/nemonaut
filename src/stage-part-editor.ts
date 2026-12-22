@@ -1,0 +1,43 @@
+// What the stage box adds for a first-timer (ksp-layout.ts calls these): a word under each stage icon,
+// and, for the part selected in the workshop, two buttons that move it (with its symmetric copies) one
+// stage earlier or later. Plain structure from existing classes; the look belongs to style.css.
+import {PARTS, type PartType} from './catalog.js';
+const captions = {engine: '点火', separate: '分離', chute: '傘'};
+/** The word under a stage icon. */
+export function stageActionCaption(kind: keyof typeof captions): HTMLElement {
+  const caption = document.createElement('small');
+  caption.textContent = captions[kind];
+  return caption;
+}
+/** The row that moves the selected part to the stage before or after `stage`. */
+export function stagePartEditor(
+  parts: readonly {id: string; type: PartType; symmetryGroup?: string | null}[],
+  id: string,
+  stage: number,
+  onStagePart: (id: string, stage: number) => void
+): HTMLElement {
+  const part = parts.find(p => p.id === id);
+  if (!part) throw Error('段の部品が見つかりません: ' + id);
+  const copies = part.symmetryGroup ? parts.filter(p => p.symmetryGroup === part.symmetryGroup).length : 1,
+    editor = document.createElement('div'),
+    name = document.createElement('small');
+  editor.className = 'stagePartEdit';
+  editor.setAttribute('role', 'group');
+  editor.setAttribute('aria-label', '選んだ部品の段を変える');
+  name.textContent = PARTS[part.type].name + (copies > 1 ? ' ×' + copies : '');
+  editor.append(name);
+  for (const [direction, label, title] of [
+    [1, '↑ あとで', '選んだ部品を、ひとつあとの段へ移す'],
+    [-1, '↓ さきに', '選んだ部品を、ひとつさきの段へ移す']
+  ] as const) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.dataset.stageStep = String(direction);
+    b.disabled = stage + direction < 0 || stage + direction > 9;
+    b.onclick = () => onStagePart(id, stage + direction);
+    editor.append(b);
+  }
+  return editor;
+}

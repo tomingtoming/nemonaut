@@ -84,7 +84,7 @@ export function mountDeliveryPanel(
       window.front();
       return;
     }
-    window = floatingWindow(root.body, {title: '探査計画', x: innerWidth - 340, y: 100, onClose: close});
+    window = floatingWindow(root.body, {title: '探査計画', x: innerWidth - 340, y: 140, onClose: close});
     window.element.classList.add('deliveryWindow');
     qualityMarkup = null;
     window.content.innerHTML =

@@ -14,6 +14,7 @@ import {ignitionHint} from './first-steps.js';
 import {launchHint, stagePressRuns} from './vessel-controls.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
+import {hideInspector} from './overlay-panels.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight} from './current-flight.js';
 import {sceneCore, editorMarkers, selectionOverlays, objects, partObject, frame} from './scene.js';
@@ -105,6 +106,11 @@ export function startFlight(restored: Flight | null = null) {
   scene.background = new T.Color('#8eb5c8');
   scene.fog = new T.Fog('#9fbdc5', 300, 2000);
   document.body.classList.add('flying');
+  // Every way into a flight (departure, resume, quick load) starts with the menus shut and without the
+  // workshop's craft panel over the view.
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>('#flightMenu, #flightSystems'))
+    menu.open = false;
+  hideInspector();
   $('#flightHud', 'div').hidden = false;
   $('#launch', 'button').disabled = true;
   $('#throttle', 'input').value = '0';

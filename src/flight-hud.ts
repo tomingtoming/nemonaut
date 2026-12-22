@@ -4,6 +4,7 @@
 // mountWarpGuard and wireFlightHud at their original places (each handler of wireFlightHud is the only one of
 // its element and event). Calls up into app.ts through app-hooks. No import-time side effects.
 import * as T from 'three';
+import {transit} from './transition-veil.js';
 import {instrumentForward} from './command-frame.js';
 import {updateSasDirections} from './ksp-layout.js';
 import {frameTrackedVessel} from './camera-up.js';
@@ -69,6 +70,7 @@ export function mountWarpGuard() {
         if (
           !control ||
           control.id === 'warp' ||
+          control.closest('.autoWarp') ||
           control.classList.contains('groupSelect') ||
           !state.flight ||
           !control.closest(flightControls)
@@ -125,7 +127,7 @@ export function updateDebrisList() {
         flightFocus.copy(center);
         updateDebrisList();
       };
-      take.onclick = () => hooks.switchVessel(f);
+      take.onclick = () => void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(f), take);
       target.onclick = () => {
         const live = currentFlight();
         setTarget(live, live, f);
@@ -178,16 +180,25 @@ export function wireFlightHud() {
     showCoastBlocker(null);
     $('#warpStatus', 'small').textContent = Number($('#warp', 'select').value) === 1 ? '通常速度 · 1倍' : '';
   });
+  // A choice made in a flight select gives the keyboard back to the craft (X, Z, Space went to the list).
+  $('#flightHud', 'div').addEventListener('change', e => {
+    if (e.target instanceof HTMLSelectElement) e.target.blur();
+  });
 }
 export function updateNavigation() {
   resolveTargets(currentFlight());
   updateDocking();
   const fl = currentFlight(),
     relative = relativeState(fl, fl.navigationTarget);
-  $('#targetInfo', 'b').textContent = relative
-    ? '目標まで ' + relative.distance.toFixed(1) + ' m · 相対速度 ' + relative.speed.toFixed(2) + ' m/s'
-    : '目標未指定';
-  $('#targetDetail', 'small').textContent = relative
+  // Refreshed four times a second: each text is written only when it changed (setText), so an unchanged
+  // HUD costs no layout and, in English, no translation pass.
+  setText(
+    $('#targetInfo', 'b'),
+    relative
+      ? '目標まで ' + relative.distance.toFixed(1) + ' m · 相対速度 ' + relative.speed.toFixed(2) + ' m/s'
+      : '目標未指定'
+  );
+  const detail = relative
     ? (relative.closing >= 0 ? '接近 ' : '離脱 ') +
       Math.abs(relative.closing).toFixed(2) +
       ' m/s · ' +
@@ -209,12 +220,17 @@ export function updateNavigation() {
           '° · 整列後 I でRCS噴射'
         : '速度差 0.01 m/s以下 · 噴射を停止')
     : '';
-  if (relative && fl.portTranslationEnabled)
-    $('#targetDetail', 'small').textContent = 'ポート基準の並進中 · 右のポート誘導で接近';
-  $('#translationHelp', 'span').textContent = fl.portTranslationEnabled
-    ? 'RCS並進: I/K 接近・離脱 · J/L 左右 · U/O 上下（目標ポート基準）'
-    : 'RCS並進: I/K 前後 · J/L 左右 · U/O 上下（機体軸）';
-  $('#clearTarget', 'button').hidden = !relative;
+  setText(
+    $('#targetDetail', 'small'),
+    relative && fl.portTranslationEnabled ? 'ポート基準の並進中 · 右のポート誘導で接近' : detail
+  );
+  setText(
+    $('#translationHelp', 'span'),
+    fl.portTranslationEnabled
+      ? 'RCS並進: I/K 接近・離脱 · J/L 左右 · U/O 上下（目標ポート基準）'
+      : 'RCS並進: I/K 前後 · J/L 左右 · U/O 上下（機体軸）'
+  );
+  if ($('#clearTarget', 'button').hidden !== !relative) $('#clearTarget', 'button').hidden = !relative;
   const nav = drawNavball(
     $('#navball', 'canvas'),
     fl.q.clone().multiply(fl.instrumentRotation),
@@ -224,13 +240,15 @@ export function updateNavigation() {
     fl.universalTime,
     fl.navigationFrame
   );
-  $('#navPitch', 'small').textContent =
+  setText(
+    $('#navPitch', 'small'),
     'HDG ' +
-    (nav.heading === null ? '—' : String(Math.round(nav.heading) % 360).padStart(3, '0') + '°') +
-    ' · PITCH ' +
-    nav.pitch.toFixed(0) +
-    '°';
-  $('#sasMode', 'select').value = fl.sasMode;
+      (nav.heading === null ? '—' : String(Math.round(nav.heading) % 360).padStart(3, '0') + '°') +
+      ' · PITCH ' +
+      nav.pitch.toFixed(0) +
+      '°'
+  );
+  if ($('#sasMode', 'select').value !== fl.sasMode) $('#sasMode', 'select').value = fl.sasMode;
   updateSasDirections(fl);
 }
 export function updateTransferGuide() {

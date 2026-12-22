@@ -9,6 +9,7 @@ import {stagePlan, type StagePart} from './staging.js';
 import {PARTS} from './catalog.js';
 import {chuteNames, type ParachuteState} from './recovery.js';
 import {element, closest, setText, setTitle, signatureChanged} from './dom.js';
+import {stageActionCaption, stagePartEditor} from './stage-part-editor.js';
 export type StackPart = ResourcePart & StagePart;
 export interface StackFlight {
   fuel: ReadonlyMap<string, number>;
@@ -22,6 +23,9 @@ export interface StageStackOptions {
   onMove: (stage: number, direction: number) => void;
   onPreview?: ((stage: number) => void) | null;
   previewStage?: number | null;
+  /** Workshop: the selected part; its row offers to move it (with its symmetric copies) one stage. */
+  selected?: string | null;
+  onStagePart?: ((id: string, stage: number) => void) | null;
 }
 export interface SasDirectionFlight {
   maneuver?: unknown;
@@ -29,7 +33,12 @@ export interface SasDirectionFlight {
   navigationTarget?: unknown;
   sas: boolean;
   sasMode: string;
+  /** false: flown as an aircraft. */
+  rocketAxes?: boolean;
+  orbit?: {altitude: number; body: {atmosphereTop?: number}} | null;
 }
+/** The SAS directions that mean something to an aircraft in the air; the orbital ones are put away for it. */
+const AIRCRAFT_MODES: readonly string[] = ['hold', 'prograde', 'retrograde'];
 const lastStages = new WeakMap<Element, number>();
 interface StageGauge {
   row: HTMLElement;
@@ -101,7 +110,15 @@ function showSeparationFuel(
 export function renderStageStack(
   host: Element,
   parts: readonly StackPart[],
-  {flight, onSelect, onMove, onPreview, previewStage = null}: StageStackOptions
+  {
+    flight,
+    onSelect,
+    onMove,
+    onPreview,
+    previewStage = null,
+    selected = null,
+    onStagePart = null
+  }: StageStackOptions
 ): void {
   const fuelLevels = stageFuelLevels(parts, flight?.fuel),
     separationLevels = separationFuelLevels(parts, flight?.fuel);
@@ -169,6 +186,9 @@ export function renderStageStack(
         separate: '<svg viewBox="0 0 24 24"><path d="M4 7h16v3H4zm0 7h16v3H4z"/></svg>',
         chute: '<svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 0 1 18 0zM3 10l9 11 9-11M12 10v11"/></svg>'
       }[action.kind];
+      // The icon says what it does: 点火 / 分離 / 傘 (stage-part-editor.ts).
+      button.append(stageActionCaption(action.kind));
+      if (!flight && p.id === selected) button.setAttribute('aria-pressed', 'true');
       button.onclick = () => onSelect(p.id);
       icons.append(button);
     }
@@ -217,13 +237,18 @@ export function renderStageStack(
       }
       row.append(readout);
     }
+    const picked = !flight && onStagePart ? slot.actions.find(a => a.id === selected) : undefined;
+    if (picked && onStagePart) row.append(stagePartEditor(parts, picked.id, slot.stage, onStagePart));
     if (!flight) {
       const moves = document.createElement('div');
       moves.className = 'stackMoves';
       for (const direction of [-1, 1]) {
         const b = document.createElement('button');
         b.textContent = direction < 0 ? '−' : '＋';
-        b.title = '段 ' + slot.stage + ' を' + (direction < 0 ? '前' : '後') + 'へ';
+        b.title =
+          '段 ' +
+          slot.stage +
+          (direction < 0 ? '：この段をまるごと前の段と入れ替える' : '：この段をまるごと後の段と入れ替える');
         b.setAttribute('aria-label', b.title);
         b.disabled = !slot.actions.length || slot.stage + direction < 0 || slot.stage + direction > 9;
         b.onclick = () => onMove(slot.stage, direction);
@@ -328,8 +353,13 @@ export function mountKspLayout(): void {
 }
 
 export function updateSasDirections(f: SasDirectionFlight): void {
+  const aircraft =
+    f.rocketAxes === false && (f.orbit?.altitude ?? 0) < (f.orbit?.body.atmosphereTop ?? 70000);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#sasDirections button')) {
     const m = b.dataset.mode;
+    // An aircraft keeps the three that work in the air (and whichever is on); the rest come back above the atmosphere.
+    const put = aircraft && !AIRCRAFT_MODES.includes(m ?? '') && f.sasMode !== m;
+    if (b.hidden !== put) b.hidden = put;
     b.disabled =
       m === 'maneuver'
         ? !f.maneuver

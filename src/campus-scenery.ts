@@ -3,7 +3,17 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PLANET} from './planet.js';
 import {groundScenery, padGround, padOnLand} from './launchpad-scenery.js';
 import {dressScenery, groundSkirt, lampGlows, type Lamp, type SceneryContext} from './scenery-materials.js';
-import {campusWoodland, plant, plantInstances, seededRandom, valueNoise} from './scenery-vegetation.js';
+import {
+  campusGrove,
+  campusWoodland,
+  plant,
+  plantInstances,
+  seededRandom,
+  understory,
+  valueNoise,
+  type Plant
+} from './scenery-vegetation.js';
+import {idleWork} from './idle-work.js';
 
 let campus: Promise<T.Group> | undefined;
 export function loadCampus(): Promise<T.Group> {
@@ -81,7 +91,90 @@ export function hangarGables(context: SceneryContext): T.Mesh | null {
   return mesh;
 }
 /** Tree counts of the flight world's campus woodland by how far the list is thinned. */
-const FLIGHT_TREES = 4500;
+const FLIGHT_TREES = 7000;
+type Woods = {plants: Plant[]; heights: Map<Plant, number | null>};
+/**
+ * The flight world's woods around the campus: every plant and the ground height it stands on. The same
+ * for every flight, so worked out once, and a generator, so that it can be done a little at a time
+ * between frames (warmFlightWoods); the yields change nothing in the result.
+ */
+function* growFlightWoods(): Generator<void, Woods, void> {
+  // The overview's woodland, thinned, plus open groves toward the runway where the overview has sea
+  // (the flight world's coast lies west of the pad). Nothing within 95 m of the pad, on the campus
+  // lawns and roads, within 130 m of the runway's line and its approaches, or by the hangar.
+  const random = seededRandom(3371),
+    plants = [...campusWoodland().slice(0, FLIGHT_TREES)],
+    openGrove = (x: number, z: number) =>
+      valueNoise(x / 210 + 9, z / 210) * 0.7 + valueNoise(x / 70, z / 70 + 2) * 0.3;
+  yield;
+  for (let tries = 0; tries < 90000 && plants.length < FLIGHT_TREES + 6500; tries++) {
+    if (tries % 1024 === 0) yield;
+    const x = 240 + 2500 * random(),
+      z = -1500 + 3400 * random(),
+      grove = openGrove(x, z);
+    if (random() < Math.max(0.012, T.MathUtils.smoothstep(grove, 0.55, 0.59))) {
+      // Taller toward the middle of a grove, lower at its edge.
+      const p = plant(random, x, z, 0.3);
+      plants.push({...p, height: p.height * (0.8 + 0.5 * T.MathUtils.smoothstep(grove, 0.57, 0.7))});
+    }
+  }
+  yield;
+  // The woods' edge and floor: bushes and saplings where a grove meets the open, undergrowth throughout.
+  plants.push(
+    ...understory(random, plants, (x, z) =>
+      x > 240
+        ? 1 - T.MathUtils.smoothstep(openGrove(x, z), 0.57, 0.66)
+        : 1 - T.MathUtils.smoothstep(campusGrove(x, z), 0.54, 0.62)
+    )
+  );
+  const pad = campusPadOrigin,
+    ground = ({x, z}: {x: number; z: number}) => {
+      const px = x - pad.x,
+        pz = z - pad.z,
+        d2 = px * px + pz * pz;
+      if (d2 < 95 * 95) return null;
+      if (Math.abs(px - 2000) < 130 && pz > -1300 && pz < 2600) return null;
+      if (px > 1990 && px < 2150 && Math.abs(pz) < 80) return null;
+      // Off the water and its beach, wherever the coast runs.
+      if (![0, 50, -50].every(d => padOnLand(px + d, pz) && padOnLand(px, pz + d))) return null;
+      return pad.y + padGround(d2);
+    };
+  // Where each plant stands (null: nowhere). Six sea tests a plant: most of the time the woods take.
+  const heights = new Map<Plant, number | null>();
+  for (const [i, p] of plants.entries()) {
+    if (i % 24 === 0) yield;
+    heights.set(p, ground(p));
+  }
+  return {plants, heights};
+}
+let woodsGrown: Woods | undefined,
+  woodsGrowing: Generator<void, Woods, void> | undefined,
+  woodsWarming = false;
+/** Grows the woods on to the next yield; true once they are complete. */
+function growOn(): boolean {
+  if (woodsGrown) return true;
+  woodsGrowing ??= growFlightWoods();
+  const step = woodsGrowing.next();
+  if (step.done) {
+    woodsGrown = step.value;
+    woodsGrowing = undefined;
+  }
+  return !!woodsGrown;
+}
+function flightWoods(): Woods {
+  while (!growOn());
+  if (!woodsGrown) throw Error('woods');
+  return woodsGrown;
+}
+/** Works the flight world's woods out in the background (idle-work.ts), so that the first flight does not. */
+export function warmFlightWoods(): void {
+  if (woodsGrown || woodsWarming) return;
+  woodsWarming = idleWork(left => {
+    do if (growOn()) return true;
+    while (left() > 0);
+    return false;
+  });
+}
 export function addPadBuildings(parent: T.Group, source: T.Group) {
   const buildings = new T.Group();
   buildings.position.set(0, PLANET.radius, 0).sub(campusPadOrigin);
@@ -105,31 +198,11 @@ export function addPadBuildings(parent: T.Group, source: T.Group) {
       woods.visible = skirts.worldToLocal(eye.copy(camera.position)).y < 5000;
     })
   );
-  // The overview's woodland, thinned, plus open groves toward the runway where the overview has sea
-  // (the flight world's coast lies west of the pad). Nothing within 95 m of the pad, on the campus
-  // lawns and roads, within 130 m of the runway's line and its approaches, or by the hangar.
-  const random = seededRandom(3371),
-    plants = [...campusWoodland().slice(0, FLIGHT_TREES)];
-  for (let tries = 0; tries < 60000 && plants.length < 9000; tries++) {
-    const x = 240 + 2500 * random(),
-      z = -1500 + 3400 * random(),
-      grove = valueNoise(x / 210 + 9, z / 210) * 0.7 + valueNoise(x / 70, z / 70 + 2) * 0.3;
-    if (random() < Math.max(0.012, T.MathUtils.smoothstep(grove, 0.55, 0.59)))
-      plants.push(plant(random, x, z, 0.3));
-  }
   const pad = campusPadOrigin,
-    ground = ({x, z}: {x: number; z: number}) => {
-      const px = x - pad.x,
-        pz = z - pad.z,
-        d2 = px * px + pz * pz;
-      if (d2 < 95 * 95) return null;
-      if (Math.abs(px - 2000) < 130 && pz > -1300 && pz < 2600) return null;
-      if (px > 1990 && px < 2150 && Math.abs(pz) < 80) return null;
-      // Off the water and its beach, wherever the coast runs.
-      if (![0, 50, -50].every(d => padOnLand(px + d, pz) && padOnLand(px, pz + d))) return null;
-      return pad.y + padGround(d2);
-    };
-  woods.add(plantInstances(groundScenery, plants, ground, 2600));
+    {plants, heights} = flightWoods();
+  woods.add(
+    plantInstances(groundScenery, plants, plant => heights.get(plant) ?? null, 2600, {x: pad.x, z: pad.z})
+  );
   skirts.add(woods);
   parent.add(skirts);
 }

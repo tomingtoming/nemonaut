@@ -1,0 +1,216 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {guidePrompt, flightGoal, reachedSpace} from '../dist/flight-guide.js';
+import {flightOutcome} from '../dist/flight-result.js';
+import {warpRefusal} from '../dist/warp-refusal.js';
+import {ownDesignName} from '../dist/design-name.js';
+import {craftSummary} from '../dist/craft-summary.js';
+import {beginnerRocket, isStarterCraft, BEGINNER_NAME} from '../dist/beginner-craft.js';
+import {stagingHazards} from '../dist/stage-defaults.js';
+import {Flight} from '../dist/core.js';
+import {preset} from '../dist/catalog.js';
+
+const flying = {
+  rocket: true,
+  aircraft: false,
+  fromHome: true,
+  backHome: false,
+  started: true,
+  onGround: false,
+  crashed: false,
+  controllable: true,
+  piloted: false,
+  altitude: 2000,
+  vertical: 120,
+  speed: 120,
+  thrusting: true,
+  tilt: 2,
+  apoapsis: 5000,
+  periapsis: -600000,
+  nextStage: [],
+  chute: 'stowed',
+  maxAltitude: 2000,
+  touch: false
+};
+test('the prompt chain goes on after lift-off: up, turn, space, and the way home', () => {
+  assert.match(guidePrompt(flying).text, /まっすぐ上へ/);
+  assert.equal(guidePrompt({...flying, tilt: 50}).level, 'warn', 'far from vertical low in the air');
+  assert.match(guidePrompt({...flying, altitude: 20000}).text, /70 km/);
+  assert.match(guidePrompt({...flying, altitude: 40000}).text, /東/);
+  assert.equal(guidePrompt({...flying, altitude: 71000, thrusting: false}).key, 'M');
+  assert.match(guidePrompt({...flying, altitude: 50000, thrusting: false, apoapsis: 90000}).text, /90 km/);
+  const down = {...flying, vertical: -80, thrusting: false, altitude: 60000};
+  assert.deepEqual(
+    [guidePrompt({...down, nextStage: ['separate']}).key, guidePrompt({...down, nextStage: ['chute']}).key],
+    ['Space', 'Space']
+  );
+  assert.equal(guidePrompt({...down, nextStage: []}).key, 'H', 'a chute outside the staging is armed with H');
+  assert.equal(guidePrompt({...down, nextStage: [], touch: true}).key, 'パラシュート');
+  assert.match(guidePrompt({...down, chute: 'armed'}).text, /5 km/);
+  assert.match(guidePrompt({...down, chute: 'open'}).text, /降下中/);
+  assert.equal(guidePrompt({...down, chute: 'none', altitude: 9000}).level, 'warn');
+  assert.equal(guidePrompt({...flying, fromHome: false}), null, 'practice starts keep their own guides');
+  assert.equal(guidePrompt({...flying, piloted: true}), null, 'an autopilot is flying');
+});
+test('an aircraft on its take-off run is told which control lifts the nose', () => {
+  const run = {...flying, rocket: false, aircraft: true, onGround: true, speed: 40, vertical: 0};
+  assert.equal(guidePrompt(run).key, 'S');
+  assert.equal(guidePrompt({...run, touch: true}).key, 'スティック');
+  assert.equal(guidePrompt({...run, speed: 5}), null);
+});
+test('the goal line names space, then orbit or the way home, and offers the helpers', () => {
+  assert.equal(flightGoal({...flying, started: false, onGround: true}).action, 'ascent');
+  assert.match(flightGoal(flying).text, /あと 68 km/);
+  assert.match(flightGoal({...flying, altitude: 80000, maxAltitude: 80000}).text, /帰る/);
+  assert.match(flightGoal({...flying, altitude: 80000, maxAltitude: 80000, chute: 'none'}).text, /軌道/);
+  assert.equal(flightGoal({...flying, maxAltitude: 90000, periapsis: 75000}).done, true);
+  assert.equal(flightGoal({...flying, maxAltitude: 90000, backHome: true}).done, true);
+  assert.equal(flightGoal({...flying, rocket: false, aircraft: true}).action, 'landing');
+  assert.equal(flightGoal({...flying, rocket: false}), null, 'a rover or a boat has no flying goal');
+  assert.equal(
+    guidePrompt({...flying, rocket: false, onGround: true, speed: 40}),
+    null,
+    'S is reverse on a rover: no nose-up hint'
+  );
+  assert.equal(flightGoal({...flying, fromHome: false}), null);
+  assert.equal(reachedSpace(69000, 70500), true);
+  assert.equal(reachedSpace(71000, 72000), false, 'said once');
+  assert.equal(reachedSpace(null, 80000), false, 'a flight that begins in space is not told');
+});
+test('the result card says what broke in plain words, or that the craft came home', () => {
+  const base = {
+    crashed: false,
+    failure: null,
+    settled: null,
+    flew: true,
+    maxAltitude: 1200,
+    time: 75,
+    chute: true,
+    chuteUsed: true
+  };
+  assert.equal(flightOutcome(base), null, 'still flying');
+  assert.equal(flightOutcome({...base, settled: 'land', flew: false}), null, 'never left the pad');
+  const landed = flightOutcome({...base, settled: 'land', maxAltitude: 97000});
+  assert.equal(landed.kind, 'landed');
+  assert.match(landed.lines.join(' '), /宇宙/);
+  assert.match(landed.lines.join(' '), /97 km · 飛行時間 1分15秒/);
+  assert.equal(flightOutcome({...base, settled: 'water'}).kind, 'splashed');
+  const crash = flightOutcome({
+    ...base,
+    crashed: true,
+    chuteUsed: false,
+    failure: {type: 'capsule', cause: 'impact', speed: 82.4}
+  });
+  assert.equal(crash.kind, 'crashed');
+  assert.doesNotMatch(crash.lines[0], /CP-1/, 'the part by its name, not its code');
+  assert.match(crash.lines[0], /秒速 82 m/);
+  assert.match(crash.lines.at(-1), /パラシュートを用意/);
+  assert.match(
+    flightOutcome({...base, crashed: true, chute: false, failure: null}).lines.at(-1),
+    /パラシュートを付ける/
+  );
+  assert.match(flightOutcome({...base, crashed: true, flew: false}).lines.at(-1), /段/);
+  const remnant = flightOutcome({
+    ...base,
+    settled: 'land',
+    failure: {type: 'engine', cause: 'impact', speed: 19}
+  });
+  assert.equal(
+    remnant.kind,
+    'crashed',
+    'a capsule lying in the grass after the rocket broke is not a landing'
+  );
+  assert.match(flightOutcome({...base, crashed: true, maxAltitude: 64}).lines.at(-1), /まっすぐ上へ/);
+});
+test('a refused warp gives the one reason that applies', () => {
+  const free = {
+    docking: false,
+    burnDue: false,
+    autoBurn: false,
+    ascent: false,
+    autopilot: false,
+    captureSoon: false,
+    transferSoon: false,
+    altitude: 90000,
+    floor: 30000,
+    throttle: 0,
+    keys: false,
+    crashed: false,
+    touch: false
+  };
+  assert.equal(warpRefusal(free), '');
+  assert.match(warpRefusal({...free, throttle: 1}), /スロットルが 100% です/);
+  assert.match(warpRefusal({...free, throttle: 1}), /X/);
+  assert.match(warpRefusal({...free, throttle: 1, touch: true}), /推力0/);
+  assert.match(warpRefusal({...free, altitude: 12000}), /高度 30 km より下.*12\.0 km/);
+  assert.match(warpRefusal({...free, keys: true}), /操縦キー/);
+  assert.doesNotMatch(warpRefusal({...free, throttle: 0.5, altitude: 100}), /高度/, 'one reason, not a list');
+});
+test('a changed sample is saved under its own name', () => {
+  assert.equal(ownDesignName('Pioneer / 01', preset('rocket'), 'land'), 'Pioneer / 01');
+  const changed = preset('rocket').slice(0, -1);
+  assert.equal(ownDesignName('Pioneer / 01', changed, 'land'), 'Pioneer / 01 Mk2');
+  assert.equal(ownDesignName('わたしのロケット', changed, 'land'), 'わたしのロケット');
+  assert.equal(ownDesignName(BEGINNER_NAME, beginnerRocket(), 'land'), BEGINNER_NAME);
+  assert.equal(ownDesignName(BEGINNER_NAME, beginnerRocket().slice(0, -1), 'land'), BEGINNER_NAME + ' Mk2');
+});
+test('the craft panel sums its checks up in one line', () => {
+  assert.deepEqual(
+    craftSummary([
+      [true, 'a'],
+      [true, 'b']
+    ]),
+    {ok: true, text: 'この機体は出発できます'}
+  );
+  assert.equal(
+    craftSummary([
+      [true, 'a'],
+      [false, '推力が不足']
+    ]).text,
+    'なおすところ：推力が不足'
+  );
+  assert.match(
+    craftSummary([
+      [false, 'x'],
+      [false, 'y']
+    ]).text,
+    /2 つ/
+  );
+});
+test('the beginner rocket reaches space and brings its capsule home under the parachute', () => {
+  const parts = beginnerRocket();
+  assert.equal(isStarterCraft(parts), true);
+  assert.equal(isStarterCraft(preset('rocket')), true, 'the untouched default counts as the starter too');
+  assert.equal(isStarterCraft(preset('plane')), false);
+  assert.deepEqual(stagingHazards(parts), []);
+  const f = new Flight(parts, 'land');
+  try {
+    f.throttle = 1;
+    f.stageNext();
+    let max = 0,
+      separated = false,
+      chute = false;
+    for (let i = 0; i < 120 * 1500 && !f.crashed; i++) {
+      f.step(1 / 120);
+      max = Math.max(max, f.orbit.altitude);
+      // As the prompts tell it: on the way down Space releases the capsule, Space again readies the chute.
+      if (f.orbit.vertical < -5 && i > 120 * 20) {
+        if (!separated) {
+          f.stageNext();
+          separated = true;
+        } else if (!chute) {
+          f.stageNext();
+          chute = true;
+        }
+      }
+      if (chute && f.landed) break;
+    }
+    assert.ok(max > 70000, 'reaches space: ' + Math.round(max));
+    assert.equal(f.crashed, false);
+    assert.equal(f.landed, true);
+    assert.deepEqual(f.failureEvents, []);
+    assert.ok(f.parts.some(p => p.type === 'capsule') && !f.parts.some(p => p.type === 'engine'));
+  } finally {
+    f.dispose();
+  }
+});

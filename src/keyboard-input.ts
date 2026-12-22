@@ -14,7 +14,9 @@ import {
   landingGear,
   wheelBrake,
   acceptsFlightKey,
-  actionGroupKey
+  actionGroupKey,
+  warpKeys,
+  warpKeyIndex
 } from './flight-keyboard.js';
 import {fireGroup} from './action-groups-ui.js';
 import {canControl} from './fleet.js';
@@ -25,17 +27,18 @@ import {undo, redo} from './workshop-undo.js';
 import {cancelPlacement} from './workshop-place.js';
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
-import {toggleOrbitMap} from './orbit-map-ui.js';
+import {toggleOrbitMap, orbitMapSelectionKey} from './orbit-map-ui.js';
 import {keys} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
 import {syncFlightControls, stage} from './flight-lifecycle.js';
-import {quickSave, quickLoad} from './quick-save.js';
+import {quickSave, requestQuickLoad} from './quick-save.js';
+import {isCameraKey} from './camera-up.js';
 export function wireKeyboard() {
   window.addEventListener('keydown', e => {
     if (state.atCenter) return;
     if (state.flight && ['F5', 'F9'].includes(e.code)) {
       e.preventDefault();
-      if (!e.repeat) (e.code === 'F5' ? quickSave : quickLoad)();
+      if (!e.repeat) (e.code === 'F5' ? quickSave : requestQuickLoad)();
       return;
     }
     if (
@@ -60,6 +63,12 @@ export function wireKeyboard() {
       if (!e.repeat) toggleOrbitMap();
       return;
     }
+    // On the map, [ and ] (by the printed key: they sit elsewhere on a Japanese keyboard) select another
+    // vessel and Escape first puts that selection away.
+    if (state.flight && !e.ctrlKey && !e.metaKey && !e.altKey && orbitMapSelectionKey(e.key)) {
+      e.preventDefault();
+      return;
+    }
     if (e.code === 'Escape' && !$('#orbitOverlay', 'section').hidden) {
       $('#orbitOverlay', 'section').hidden = true;
       return;
@@ -70,8 +79,24 @@ export function wireKeyboard() {
       return;
     }
     if (state.flight && flightPanels().flightPause.paused) return;
+    // Time warp as in KSP: `.` one step faster, `,` one step slower, `/` back to 1×. The list's own change
+    // handler decides whether the step is allowed, as for the on-screen stepper.
+    if (state.flight && e.code in warpKeys && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const warp = $('#warp', 'select'),
+        next = warpKeyIndex(e.code, warp.selectedIndex, warp.options.length);
+      // Reported also when the list is already there (`/` at 1×): the player has spoken for this warp,
+      // and automatic time warp leaves it alone for the rest of the wait (auto-warp.ts).
+      if (!warp.disabled && (next !== warp.selectedIndex || !e.repeat)) {
+        warp.selectedIndex = next;
+        warp.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+      return;
+    }
     if (state.flight && (!canControl(state.flight) || e.ctrlKey || e.metaKey || e.altKey)) return;
-    keys.add(e.code);
+    // The camera keys (arrows, zoom) are not piloting: held, they neither stop time warp nor take the
+    // craft from an autopilot. wireCameraKeys holds them.
+    if (!isCameraKey(e.code)) keys.add(e.code);
     if ([stageKey, 'Delete', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     if (state.flight) {
@@ -119,14 +144,15 @@ export function wireKeyboard() {
   window.addEventListener('keyup', e => keys.delete(e.code));
   window.addEventListener('blur', () => keys.clear());
 }
-// Arrow keys orbit the camera in the workshop and in flight, also for wrecks and while paused.
+// Arrow keys orbit the camera in the workshop and in flight, also for wrecks and while paused; PageUp/PageDown
+// and +/- zoom it. While the orbit map is open the same keys move the map's view (frame-loop.ts routes them).
 // The space center keeps arrows for facility selection; form fields and sliders keep theirs.
-export const cameraKeys = new Set();
+export const cameraKeys = new Set<string>();
 export function wireCameraKeys() {
   window.addEventListener('keydown', e => {
     if (
       state.atCenter ||
-      !e.code.startsWith('Arrow') ||
+      !isCameraKey(e.code) ||
       e.ctrlKey ||
       e.metaKey ||
       e.altKey ||

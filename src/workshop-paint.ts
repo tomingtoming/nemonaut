@@ -122,7 +122,9 @@ export function wirePaint() {
   whole.type = 'button';
   whole.textContent = '機体全体に塗る';
   whole.onclick = () => applyPaint(null, tool.scheme, 'craft');
-  hint.textContent = '配色を選び、機体の部品をクリックして塗ります';
+  hint.textContent = document.body.classList.contains('touch')
+    ? '配色を選び、機体の部品をタップして塗ります'
+    : '配色を選び、機体の部品をクリックして塗ります';
   panel.append(name, palette.element, scopeLabel, whole, hint);
   function show() {
     name.textContent = paintScheme(tool.scheme).name;

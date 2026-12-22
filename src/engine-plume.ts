@@ -24,14 +24,19 @@ interface PlumeLook {
   core: readonly [number, number, number];
   mantle: readonly [number, number, number];
   outer: readonly [number, number, number];
-  /** Shock diamonds along the plume at sea level. */
+  /** Shock diamonds along the plume at sea level, and how strongly they show (0–1). */
   diamonds: number;
+  shock: number;
   /** Least expansion (0 sea level … 1 vacuum): cold-gas jets spread even in air. */
   spread: number;
   /** Length in nozzle diameters at full thrust. */
   length: number;
   /** Colour of the light the plume casts. */
   light: readonly [number, number, number];
+  /** Strength of the glow around the nozzle exit (a jet's flame sits inside its pipe: little). */
+  glow: number;
+  /** How much brighter the mantle and the mixing layer burn in air (0: as in vacuum): a flame as wide as its nozzle. */
+  fill?: number;
 }
 const LOOKS: Record<PlumeKind, PlumeLook> = {
   kerosene: {
@@ -39,47 +44,60 @@ const LOOKS: Record<PlumeKind, PlumeLook> = {
     mantle: [2.6, 0.8, 0.11],
     outer: [0.8, 0.2, 0.04],
     diamonds: 5,
+    shock: 1,
     spread: 0,
     length: 7,
-    light: [1, 0.62, 0.3]
+    light: [1, 0.62, 0.3],
+    glow: 1,
+    fill: 1
   },
   hydrogen: {
     core: [2.6, 3.1, 4.4],
     mantle: [0.7, 1.05, 2.4],
     outer: [0.35, 0.2, 0.34],
     diamonds: 6,
+    shock: 1,
     spread: 0,
     length: 6,
-    light: [0.7, 0.8, 1]
+    light: [0.7, 0.8, 1],
+    glow: 1
   },
   // A solid motor: burning aluminium, a brilliant orange-white flame so dense with glowing particles that
   // it reads opaque; wider and shorter than a liquid engine's, with no shock diamonds to see.
   solid: {
-    core: [5.6, 4.5, 2.9],
-    mantle: [4.6, 2.3, 0.6],
+    // (Three boosters' flames overlap on the screen and add up: each stays well short of white.)
+    core: [4.2, 3.0, 1.5],
+    mantle: [3.8, 1.75, 0.4],
     outer: [2.2, 0.85, 0.2],
     diamonds: 0,
+    shock: 0,
     spread: 0.2,
     length: 5.5,
-    light: [1, 0.74, 0.42]
+    light: [1, 0.74, 0.42],
+    glow: 1.15
   },
   jet: {
     core: [1.8, 2.8, 5],
     mantle: [2.4, 1.05, 0.33],
     outer: [0.5, 0.16, 0.06],
-    diamonds: 7,
+    // Seen from behind (the usual view of an aircraft), shock cells read as a row of rings: none.
+    diamonds: 0,
+    shock: 0,
     spread: 0,
     length: 4,
-    light: [1, 0.6, 0.4]
+    light: [1, 0.6, 0.4],
+    glow: 0.4
   },
   rcs: {
     core: [1.5, 1.7, 2],
     mantle: [0.5, 0.6, 0.75],
     outer: [0.16, 0.2, 0.25],
     diamonds: 0,
-    spread: 0.55,
+    shock: 0,
+    spread: 0.72,
     length: 6,
-    light: [0.8, 0.9, 1]
+    light: [0.8, 0.9, 1],
+    glow: 0.7
   }
 };
 /** Seconds a solid motor's flame takes to die at burn-out. */
@@ -145,6 +163,8 @@ uniform float uTime;
 uniform float uVacuum;
 uniform float uSpread;
 uniform float uSeed;
+uniform float uDiamonds;
+uniform float uShock;
 uniform vec4 uGround;  // ground plane in view space: unit normal, distance
 varying float vAlong;
 varying float vShell;
@@ -155,7 +175,10 @@ varying vec2 vUv;
 #include <logdepthbuf_pars_vertex>
 float radius(float t, float s, float vacuum) {
   float exit = mix(.5, 1., s * .5);
-  float air = exit * mix(1., mix(.25, 1.25, s * .5), t) * (1. + .18 * s * sin(min(t * 9., 3.1416)));
+  // In air: a column as wide as the nozzle. The core narrows to a point, the mantle keeps its width and
+  // swells and necks with the shock cells, the mixing layer around it widens all the way down.
+  float cells = uDiamonds > 0. ? cos(6.2832 * (t * uDiamonds - .18)) * exp(-2.4 * t) : 0.;
+  float air = mix(.62, 1., s * .5) * mix(1., mix(.3, 1.6, s * .5), t) * (1. + .11 * uShock * min(s, 1.) * cells);
   float bell = exit * (1. + (2.2 + 2.6 * s) * (1. - exp(-2.6 * t)));
   return mix(air, bell, vacuum);
 }
@@ -182,7 +205,7 @@ void main() {
       vec3 out3 = mv.xyz - centre;
       out3 -= uGround.xyz * dot(out3, uGround.xyz);
       float spread = length(out3);
-      mv.xyz += uGround.xyz * (depth + .04 + .25 * spread) + (spread > 1e-4 ? out3 / spread : vec3(0.)) * depth * 1.15;
+      mv.xyz += uGround.xyz * (depth + .04 + .22 * spread) + (spread > 1e-4 ? out3 / spread : vec3(0.)) * depth * 1.1;
       vSplash = min(1., depth * 3.);
       vFacing = mix(vFacing, .8, vSplash);
     }
@@ -205,6 +228,9 @@ uniform float uSeed;
 uniform float uPower;
 uniform float uGain;
 uniform float uDiamonds;
+uniform float uShock;
+uniform float uGlow;
+uniform float uFill;
 uniform vec3 uCore;
 uniform vec3 uMantle;
 uniform vec3 uOuter;
@@ -223,7 +249,7 @@ void main() {
   vec3 color;
   if (vShell > 2.5) {
     float r = length(vUv);
-    color = mix(uMantle, uCore, .35) * pow(max(0., 1. - r), 3.) * .55 * mix(1., .45, vacuum);
+    color = mix(uMantle, uCore, .35) * pow(max(0., 1. - r), 3.) * .55 * mix(1., .45, vacuum) * uGlow;
   } else {
     float t = clamp(vAlong, 0., 1.);
     // Streaks running down the plume, faster in the core.
@@ -231,30 +257,42 @@ void main() {
     float streak = .55 + .9 * n.r * (.6 + .8 * n.g);
     // Flame lying on the ground: torn into tongues, no shock pattern.
     float splash = clamp(vSplash, 0., 1.);
-    streak = mix(streak, 3.2 * n.r * n.g * (.4 + n.r), splash);
-    float tail = 1. - smoothstep(mix(.72, .3, vacuum), 1., t);
+    if (splash > 0.) {
+      // Along the ground the gas runs outward in rays, not in rings: fine across the flow, long along it.
+      vec2 m = texture2D(uNoise, vec2(vUv.x * 7. + uSeed, t * .5 - uTime * 1.9)).rg;
+      streak = mix(streak, 2.6 * uGain * m.r * m.g * (.35 + m.r), splash);
+    }
+    // What lands still burns: the flame does not fade out on its way down as it does in free air.
+    float tail = mix(1. - smoothstep(mix(.72, .3, vacuum), 1., t), 1., .4 * splash);
     float thin = mix(1., .22, vacuum);
+    // A shell seen edge-on is its outline. In air that rim is the flame's edge; in vacuum, where the shells
+    // are wide apart, it would draw each of them as a hard band, so there they fade toward their rims.
+    float soft = 1. + .75 * vacuum;
+    float cell = t * uDiamonds - .18;
     if (vShell < .5) {
       float along = mix(pow(1. - t, 1.6), exp(-7. * t), vacuum);
-      float cell = t * uDiamonds - .18;
-      float diamond = pow(.5 + .5 * cos(6.2832 * cell), 5.) * exp(-2.2 * t) * (1. - vacuum) * (1. - vacuum) * (1. - splash);
-      color = uCore * (along * mix(.4 + .35 * streak, streak, splash) + diamond * 2.8) * pow(facing, 1.4);
+      // Shock diamonds: bright cells in a dimmer core, so they show instead of drowning in it.
+      float diamond = pow(.5 + .5 * cos(6.2832 * cell), 4.) * exp(-2.0 * t) * (1. - vacuum) * (1. - vacuum) * (1. - splash) * uShock;
+      float lull = mix(1., .34, (1. - vacuum) * (1. - splash) * uShock);
+      color = uCore * (along * lull * mix(.4 + .35 * streak, streak, splash) + diamond * 3.) * pow(facing, 1.4 * soft);
       color *= mix(1., .55, vacuum);
     } else if (vShell < 1.5) {
       float along = mix(pow(1. - t, 1.1), exp(-3.2 * t), vacuum);
-      float cell = t * uDiamonds - .18;
-      float diamond = pow(.5 + .5 * cos(6.2832 * cell), 3.) * exp(-2.6 * t) * (1. - vacuum) * (1. - splash);
-      color = uMantle * (along * streak + diamond * .5) * pow(facing, 1.1) * thin;
+      float diamond = pow(.5 + .5 * cos(6.2832 * cell), 3.) * exp(-2.6 * t) * (1. - vacuum) * (1. - splash) * uShock;
+      color = uMantle * (along * streak + diamond * .6) * pow(facing, 1.1 * soft) * thin * (1. + .15 * uFill * (1. - vacuum));
     } else {
       float along = smoothstep(0., .12, t) * mix(1. - t, exp(-2.2 * t), vacuum);
-      // Thin exhaust in vacuum glows pale, not sooty.
-      color = mix(uOuter, vec3(dot(uOuter, vec3(.6))) * vec3(.8, .9, 1.2), vacuum * .7) * along * streak * streak * pow(facing, .9) * thin;
+      // The mixing layer in air: ragged, torn further the further down, and brighter than a thin vacuum
+      // shell. Thin exhaust in vacuum glows pale, not sooty.
+      float torn = mix(streak * streak, 1.8 * streak * streak * smoothstep(.15, .8, n.g + .3 * (1. - t)), (1. - vacuum) * (1. - splash));
+      color = mix(uOuter * (1. + .6 * (1. - vacuum)), vec3(dot(uOuter, vec3(.6))) * vec3(.8, .9, 1.2), vacuum * .7) * along * torn * pow(facing, .9 * soft) * thin * (1. + .6 * uFill * (1. - vacuum));
     }
-    color *= tail;
+    // The softer rims take light out of the wide vacuum bell: given back, so its shape stays as bright.
+    color *= tail * (1. + .55 * vacuum);
   }
   // Where the jet lands it is hottest: a white disc under the nozzle, cooling outward along the ground.
   float landed = clamp(vSplash, 0., 1.);
-  color *= 1. + 3.5 * smoothstep(0., .12, landed) * (1. - landed) * (1. - landed) + .6 * landed;
+  color *= 1. + (2.2 * smoothstep(0., .12, landed) * (1. - landed) * (1. - landed) + .3 * landed) * uGain * uGain;
   // Dither: the shells' smooth gradients band in the float target without it.
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
   color *= .94 + .12 * grain;
@@ -335,6 +373,9 @@ function plumeMaterial(kind: PlumeKind): T.ShaderMaterial {
       uGround: ambient.uGround,
       uGain: ambient.uGain,
       uDiamonds: {value: 0},
+      uShock: {value: 0},
+      uGlow: {value: 1},
+      uFill: {value: 0},
       uCore: {value: new T.Vector3()},
       uMantle: {value: new T.Vector3()},
       uOuter: {value: new T.Vector3()}
@@ -351,6 +392,9 @@ function plumeMaterial(kind: PlumeKind): T.ShaderMaterial {
   u.uSeed.value = Math.random();
   u.uSpread.value = look.spread;
   u.uDiamonds.value = look.diamonds;
+  u.uShock.value = look.shock;
+  u.uGlow.value = look.glow;
+  u.uFill.value = look.fill ?? 0;
   u.uCore.value.fromArray(look.core);
   u.uMantle.value.fromArray(look.mantle);
   u.uOuter.value.fromArray(look.outer);

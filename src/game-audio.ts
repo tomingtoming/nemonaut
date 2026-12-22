@@ -5,6 +5,7 @@ import {floatingWindow} from './floating-window.js';
 import {element} from './dom.js';
 
 const KEY = storageKey('audio-v1');
+export const AUDIO_KEY = KEY;
 export interface AudioSettingsInput {
   music?: unknown;
   effects?: unknown;

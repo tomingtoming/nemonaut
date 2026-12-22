@@ -5,6 +5,7 @@ import {loadCraft, saveCraft} from './craft-save.js';
 import {SAVED_PART_FRAME} from './part-save-frame.js';
 import {FLIGHT_ENVIRONMENTS} from './flight-environments.js';
 export const DESIGN_LIBRARY_KEY = storageKey('design-library-v1');
+export const MAX_DESIGN_LIBRARY_LENGTH = 12000000;
 export interface DesignRecord {
   id: string;
   name: string;

@@ -101,8 +101,11 @@ const FRAGMENT_DETAIL = /* glsl */ `
     float around = atan(pp.z, pp.x) * 0.15915;
     float streak = texture2D(partNoise, vec2(around, pp.y * 5.3)).g * (tw.x + tw.z)
       + texture2D(partNoise, vec2(around, length(pp.xz) * 5.3)).g * tw.y;
-    roughnessFactor += (streak - 0.5) * 0.42 * partDetail.y;
-    diffuseColor.rgb *= 1.0 + (streak - 0.5) * 0.16 * partDetail.y;
+    // Only where the surface runs round the axis or faces along it: on a twisted blade the two patterns
+    // would cross into a wood grain.
+    float turned = partDetail.y * smoothstep(0.55, 0.9, max(tw.y, tw.x + tw.z));
+    roughnessFactor += (streak - 0.5) * 0.42 * turned;
+    diffuseColor.rgb *= 1.0 + (streak - 0.5) * 0.16 * turned;
   }
   if (partDetail.z > 0.5 && partDetail.z < 1.5) {
     // Solar cells: dark gaps, two silver busbars per cell, cell-to-cell tint and a violet sheen at grazing

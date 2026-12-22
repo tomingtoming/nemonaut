@@ -9,6 +9,7 @@ import {attachmentFit} from './attachment-profile.js';
 import {PARTS, nodes, nodePoint, nodeAxis, type PartType, type PartAttachment} from './catalog.js';
 import {occupiedNodes, nodeAvailable} from './attachment-nodes.js';
 import {symmetryCopies, symmetricParts, type SymmetryAxisMode} from './symmetry-placement.js';
+import {placementStages} from './stage-defaults.js';
 import {
   surfaceHitPose,
   nodePlacementRotation,
@@ -17,6 +18,8 @@ import {
 } from './placement-poses.js';
 import {placeBranch, moveBranch, type PartBranch} from './assembly-branch.js';
 import {state} from './app-state.js';
+import {idleWork} from './idle-work.js';
+import {PartOutline} from './part-outline.js';
 import {hooks} from './app-hooks.js';
 import {$, $$, disposeMaterial, notify, errorMessage} from './ui-common.js';
 import {sceneCore, selectionOverlays, editorMarkers, objects, partObject} from './scene.js';
@@ -33,14 +36,70 @@ function placementLabel() {
   return label;
 }
 const touchUi = () => document.body.classList.contains('touch');
+/** Turns a part's visual into its ghost: half transparent copies of its materials, no shadow. */
+function ghostOf(visual: T.Object3D): T.Object3D {
+  visual.traverse(o => {
+    if (o instanceof T.Mesh) {
+      const tint = (m: T.Material) => {
+        m = m.clone();
+        m.transparent = true;
+        m.opacity = 0.5;
+        m.depthWrite = false;
+        return m;
+      };
+      o.material = Array.isArray(o.material) ? o.material.map(tint) : tint(o.material);
+      o.castShadow = false;
+    }
+  });
+  return visual;
+}
+// Ghosts and a node marker that are never drawn or disposed: their materials keep the programs of every
+// kind of ghost material and of the markers alive, so that a ghost or a marker made later (new materials
+// each time, disposed after the placement) finds them compiled.
+const warmKept: T.Object3D[] = [];
+let warmingPlacement = false;
+/**
+ * Compiles in the background (idle-work.ts) the programs each part needs when it is first carried and
+ * first placed in the workshop, one part a turn. Without it the first frame that shows a new kind of
+ * material waits for its programs to link: a stop of 0.1 to 0.4 s in the middle of a drag.
+ */
+export function warmPlacement(): void {
+  if (warmingPlacement) return;
+  const types = Object.keys(PARTS);
+  warmingPlacement = idleWork(() => {
+    // Compiled for the workshop's lights: only while that is what the view shows.
+    if (state.flight || state.atCenter) return false;
+    const {scene, camera, pipeline} = sceneCore(),
+      batch = new T.Group();
+    if (!warmKept.length) {
+      // The overlays of a placement, hidden until the first part is picked: node markers, the outlines of
+      // the selected and the hovered part, the symmetry copies.
+      const ball = new T.SphereGeometry(0.085, 12, 8),
+        marker = new T.Mesh(ball, nodeMarkerMaterial()),
+        {highlight, partHover} = selectionOverlays();
+      warmKept.push(marker);
+      batch.add(marker);
+      for (const outline of [highlight, partHover])
+        if (outline instanceof PartOutline) batch.add(outline.sample(ball));
+    } else {
+      const type = types.shift();
+      if (!type) return true;
+      const ghost = ghostOf(cloneModel(type));
+      warmKept.push(ghost);
+      batch.add(cloneModel(type), ghost);
+    }
+    void pipeline.compileAsync(batch, camera, scene);
+    return types.length === 0;
+  });
+}
 /** The toolbar's symmetry-axis choice: around the vessel's axis or around the part attached to. */
 const symmetryAxis = (): SymmetryAxisMode =>
   $('#symmetryAxis', 'button').dataset.axis === 'parent' ? 'parent' : 'vessel';
-/** The placement hint: click on the desktop, tap on touch (no key names there). */
+/** The placement hint: click on the desktop, tap on touch. The Esc keycap is part of the hint box (index.html). */
 function placementHint(subject: string) {
   placementLabel().textContent = touchUi()
     ? subject + ' · 取付位置をタップ'
-    : subject + ' · 取付位置をクリック · Escで取消 ';
+    : subject + ' · 取付位置をクリック ';
 }
 function placementSubject() {
   if (state.branchDraft) return '枝 ' + state.branchDraft.parts.length + ' 部品';
@@ -51,6 +110,8 @@ function clearTouchPreview() {
   touchTaps.reset();
   delete $('#placement', 'div').dataset.touchPreview;
 }
+const nodeMarkerMaterial = () =>
+  new T.MeshBasicMaterial({color: '#8ff2ea', transparent: true, opacity: 0.9, depthTest: false});
 function disposeMarkers() {
   const {markers} = sceneCore();
   for (const c of markers.children) {
@@ -72,10 +133,7 @@ export function showNodes() {
     o.updateWorldMatrix(true, false);
     for (const [index, n] of nodes(p.type).entries()) {
       if (!nodeAvailable(used, p.id, index)) continue;
-      const m = new T.Mesh(
-        new T.SphereGeometry(0.065, 8, 6),
-        new T.MeshBasicMaterial({color: '#a4e4df', transparent: true, opacity: 0.65, depthTest: false})
-      );
+      const m = new T.Mesh(new T.SphereGeometry(0.085, 12, 8), nodeMarkerMaterial());
       m.position.copy(o.localToWorld(new T.Vector3(...nodePoint(n))));
       markers.add(m);
     }
@@ -185,20 +243,7 @@ export function beginPlacement(type: PartType, branch: PartBranch | null = null,
   $('#symmetry', 'select').disabled = !!branch;
   gizmo.detach();
   state.placing = type;
-  state.ghost = branch ? branchGhost(branch) : cloneModel(type);
-  state.ghost.traverse(o => {
-    if (o instanceof T.Mesh) {
-      const tint = (m: T.Material) => {
-        m = m.clone();
-        m.transparent = true;
-        m.opacity = 0.5;
-        m.depthWrite = false;
-        return m;
-      };
-      o.material = Array.isArray(o.material) ? o.material.map(tint) : tint(o.material);
-      o.castShadow = false;
-    }
-  });
+  state.ghost = ghostOf(branch ? branchGhost(branch) : cloneModel(type));
   scene.add(state.ghost);
   state.ghost.visible = false;
   $('#placement', 'div').hidden = false;
@@ -263,7 +308,7 @@ function rejectNodePlacement(message: string) {
   state.pendingPose = null;
   if (!state.ghost) throw Error('配置中の部品がありません');
   state.ghost.visible = false;
-  placementLabel().textContent = touchUi() ? message : message + ' · Escで取消 ';
+  placementLabel().textContent = touchUi() ? message : message + ' ';
 }
 function posePlacement(e: PointerEvent) {
   if (!state.placing) return;
@@ -473,6 +518,10 @@ function place() {
   const paint = newPartPaint();
   if (paint) for (const p of created) p.paint = paint;
   checkpoint();
+  // Engines, separators and parachutes get a stage that flies (stage-defaults.ts), not stage 0 for all.
+  const stages = placementStages(state.parts, created);
+  for (const [i, p] of stages.parts.entries()) state.parts[i].stage = p.stage;
+  created = stages.created;
   state.parts.push(...created);
   state.selected = created[0].id;
   hooks.rebuild();

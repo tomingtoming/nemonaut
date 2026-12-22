@@ -42,7 +42,7 @@ export function mountDockingWindow(
   const view = floatingWindow(document.body, {
     title: 'ドッキング',
     x: innerWidth - 300,
-    y: 80,
+    y: 108,
     onClose: close
   });
   view.element.classList.add('dockingWindow');

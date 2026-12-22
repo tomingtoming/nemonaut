@@ -1,0 +1,88 @@
+// Selecting another vessel on the orbit map: which marker a click or tap means, when a press is a click
+// and not a drag, what the card of the selected vessel says and which of its actions are available.
+// Pure: flight-map.ts feeds it the markers it drew and shows the answers.
+import {CONTROL_REFUSAL} from './fleet.js';
+
+/** A vessel marker as drawn on the map (canvas px). */
+export interface VesselMarker {
+  id: string;
+  x: number;
+  y: number;
+}
+/** Markers closer than this (px) to the nearest one under the pointer are offered as a list. */
+export const TIE_DISTANCE = 10;
+/**
+ * The vessels a press at (x, y) can mean: the markers within `radius`, nearest first, cut to those within
+ * `tie` px of the nearest one's distance. One entry is the selection; several are overlapping markers
+ * (vessels flying together) the player chooses from.
+ */
+export function pickVessels(
+  markers: readonly VesselMarker[],
+  x: number,
+  y: number,
+  radius: number,
+  tie = TIE_DISTANCE
+): string[] {
+  const hits = markers
+      .map(m => ({id: m.id, d: Math.hypot(m.x - x, m.y - y)}))
+      .filter(m => m.d < radius)
+      .sort((a, b) => a.d - b.d),
+    nearest = hits[0];
+  if (!nearest) return [];
+  return hits.filter(h => h.d - nearest.d <= tie).map(h => h.id);
+}
+/** Movement (px, |dx| + |dy| from the press) that still counts as a click: a finger wobbles more. */
+export function clickSlop(pointerType: string): number {
+  return pointerType === 'touch' ? 10 : 2;
+}
+/** True once a press has moved far enough to be a drag (it then turns the map and selects nothing). */
+export function isDrag(dx: number, dy: number, pointerType: string): boolean {
+  return Math.abs(dx) + Math.abs(dy) > clickSlop(pointerType);
+}
+/** The next (step 1) or previous (step -1) vessel of the list; from no selection the first or the last. */
+export function cycleSelection(ids: readonly string[], selected: string | null, step: 1 | -1): string | null {
+  if (!ids.length) return null;
+  const at = selected === null ? -1 : ids.indexOf(selected);
+  if (at < 0) return ids[step === 1 ? 0 : ids.length - 1] ?? null;
+  return ids[(at + step + ids.length) % ids.length] ?? null;
+}
+/** What the card reads of a vessel (a MapVesselEntry satisfies it). */
+export interface SelectableVessel {
+  name: string;
+  controllable: boolean;
+  landed: boolean;
+  crashed: boolean;
+  target: boolean;
+  orbit: {
+    body: {name: string};
+    altitude: number;
+    speed: number;
+    stable: boolean;
+  };
+}
+/** One line: body, status as the tracking station words it (tracking.ts), altitude and orbital speed. */
+export function vesselSituation(v: SelectableVessel): string {
+  const o = v.orbit;
+  return (
+    o.body.name +
+    ' · ' +
+    (v.crashed ? '損傷' : v.landed ? '着地' : o.stable ? '周回軌道' : '飛行中') +
+    ' · 高度 ' +
+    (o.altitude / 1000).toFixed(1) +
+    ' km · 軌道 ' +
+    o.speed.toFixed(0) +
+    ' m/s'
+  );
+}
+export interface VesselActions {
+  /** Taking control: refused with the reason the flight gives for the same vessel. */
+  switchTo: {enabled: boolean; reason: string};
+  /** The target button sets this vessel as the target or, when it is the target, clears it. */
+  target: 'set' | 'clear';
+}
+export function vesselActions(v: Pick<SelectableVessel, 'controllable' | 'target'>): VesselActions {
+  return {
+    switchTo: v.controllable ? {enabled: true, reason: ''} : {enabled: false, reason: CONTROL_REFUSAL},
+    target: v.target ? 'clear' : 'set'
+  };
+}

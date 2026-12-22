@@ -1,4 +1,4 @@
-import {fleet} from './fleet.js';
+import {fleet, canControl} from './fleet.js';
 import {relativeState, type NavigationVessel} from './relative-navigation.js';
 import {centerOfMass} from './center-of-mass.js';
 import {bodyOrbitState, type OrbitState} from './celestial.js';
@@ -17,6 +17,10 @@ export interface MapVesselEntry {
   position: import('three').Vector3;
   orbit: OrbitState;
   stopped: boolean | undefined;
+  landed: boolean;
+  crashed: boolean;
+  /** It has a working control unit: the player can take control of it. */
+  controllable: boolean;
   target: boolean;
   distance: number;
   speed: number;
@@ -34,6 +38,9 @@ export function mapVessels(root: MapVessel): MapVesselEntry[] {
         position,
         orbit: bodyOrbitState(position, v.vel, v.universalTime),
         stopped: v.landed || v.crashed,
+        landed: !!v.landed,
+        crashed: !!v.crashed,
+        controllable: canControl(v),
         target: root.navigationTarget === v,
         distance: relative.distance,
         speed: relative.speed

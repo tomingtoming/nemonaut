@@ -8,6 +8,8 @@ import {element, missing} from './dom.js';
 import {metrics} from './metrics.js';
 import type {Flight} from './core.js';
 import type {PilotRelease} from './pilot-release.js';
+import {ascentPhase, type AutoWarpPhase} from './auto-warp.js';
+import {autoWarpToggle} from './auto-warp-ui.js';
 
 export type OrbitalAscentFlight = Flight;
 export interface OrbitalAscentState {
@@ -25,6 +27,8 @@ export interface OrbitalAscentPanel {
   stop(): void;
   close(): void;
   readonly active: boolean;
+  /** The coast automatic time warp may skip (auto-warp.ts); null in every other phase. */
+  autoWarp(): AutoWarpPhase | null;
   /** While flying: the settings its stop restores, for a flight record that does not resume it. */
   release(): PilotRelease | null;
 }
@@ -35,6 +39,7 @@ export function mountOrbitalAscent(
 ): OrbitalAscentPanel {
   const session = new AscentSession(),
     button = root.createElement('button');
+  button.id = 'openOrbitalAscent';
   button.textContent = '自動投入';
   const systems = root.querySelector('#flightSystems');
   if (!systems) throw Error('画面要素が見つかりません: #flightSystems');
@@ -123,7 +128,7 @@ export function mountOrbitalAscent(
       stop();
       update();
     };
-    content.append(start, halt, status);
+    content.append(start, halt, autoWarpToggle(root), status);
   }
   function update() {
     const {flight: f, atCenter} = getState();
@@ -208,6 +213,7 @@ export function mountOrbitalAscent(
     get active() {
       return !!session.owner;
     },
+    autoWarp: () => (session.owner ? ascentPhase(session.pilot) : null),
     release: () =>
       session.owner && session.previous
         ? {name: '自動投入', owner: session.owner, settings: {...session.previous, throttle: 0}}

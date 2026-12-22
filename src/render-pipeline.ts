@@ -6,8 +6,9 @@
 //
 // CONVENTION FOR EVERYTHING DRAWN THROUGH A PIPELINE
 //  - Shade in linear, scene-referred values. With today's lights (sun 2.4 + hemisphere + room environment)
-//    sunlit white surfaces reach 1.5–2, so the bloom threshold is 2.5 with a soft knee of 1 (bloom fades in
-//    from 1.5 and is full above 3.5). Whatever should glow (plumes, re-entry plasma, lamps, emissive
+//    sunlit white surfaces reach 1.5–2 (up to 3.5 for a white wall facing a low sun, whose light is raised
+//    against the sky), so the bloom threshold is 2.5 with a soft knee of 1 (bloom fades in from 1.5 and is
+//    full above 3.5). Whatever should glow (plumes, re-entry plasma, lamps, emissive
 //    windows) must output values above that: MeshStandardMaterial.emissiveIntensity, an unlit colour
 //    multiplied up, or a shader writing 4–16. Far above ~30 defeats the MSAA resolve at silhouettes
 //    (stair-steps), so keep sources moderate and let bloom carry the glow.
@@ -19,7 +20,15 @@
 //    composite on the HDR tiers, so they come out slightly darker there than on `low`).
 //  - There is ONE tone mapper and ONE exposure per renderer: renderer.toneMapping and
 //    renderer.toneMappingExposure. Change them through pipeline.setToneMapping() / setExposure() so both
-//    paths agree; never tone-map in a material yourself.
+//    paths agree; never tone-map in a material yourself. On `medium`/`high` the curve is the game's
+//    `filmic` look (below: AgX with a fitted contrast grade; `?tone=aces` shows the old one). `low` keeps
+//    ACES: there the curve runs in every material for every stacked layer, and filmic cost 0.3-0.4 ms on
+//    the pad; blacks and mids agree between the two, only highlights differ (`?tone=filmic` forces it).
+//    In flight the exposure is NOT yours
+//    to set: flight-lighting.ts sets it every frame from the sun's elevation, the air and the Moon
+//    (0.74 toward a low sun and on the Moon, up to 1.15 in twilight), and scales the sun, the sky fill and
+//    scene.environmentIntensity to match. A shader that lights itself reads `flightLight` from that module
+//    (this frame's sun and sky colours as the standard materials get them) instead of sun.color/intensity.
 //  - A Color scene.background and scene.fog are part of the HDR picture on `medium`/`high`: the clear
 //    colour is drawn into the target and three.js mixes fog in before the composite, so both are
 //    tone-mapped like everything else. On `low` three.js writes the clear colour unmapped and adds fog after
@@ -33,16 +42,30 @@
 //  - Additive/transparent effects need nothing special. Do not read the canvas back or call
 //    renderer.render() for the main scene yourself: go through pipeline.render(). Passes that
 //    need the scene's depth: see "Reading scene depth" below.
+//  - Depth. The main view has two depth paths (scene-depth.ts): a reversed 32-bit float buffer on
+//    `medium`/`high` where the browser has EXT_clip_control, three.js's logarithmic buffer otherwise (`low`,
+//    other browsers, `?depth=log`). On the reversed path the GPU rejects hidden fragments BEFORE shading
+//    them; on the logarithmic path every layer is shaded in full (the pad stacked nine: 9 ms on `low`). So:
+//      · never write gl_FragDepth in a main-view material (it switches the early rejection off for that
+//        material); keep the logdepthbuf_* chunks, which are empty on the reversed path;
+//      · the cleared ("nothing opaque here") depth is 0 on the reversed path and 1 otherwise: use
+//        depthEmpty(d) and viewDepth(d) from VIEW_DEPTH_GLSL, never compare a sample with 1 yourself; to put
+//        a vertex on the far plane use gl_Position.z = 0 under #ifdef USE_REVERSED_DEPTH_BUFFER;
+//      · polygonOffset has no effect in the main view on either path (it never had); shadow.bias keeps its
+//        usual negative sign on both;
+//      · opaque objects are sorted front to back per OBJECT only. A merged mesh with layers inside it, a
+//        DoubleSide opaque material, or ground drawn before what stands on it still pays for every layer:
+//        give big ground-like surfaces a renderOrder above the scenery on them (the terrain patch uses 5).
 //  - Ambient occlusion (`high` only) is computed from the opaque scene's depth at half resolution and
 //    multiplied onto the lit picture in the composite, fading out for pixels brighter than aoBright and
 //    beyond aoDistance. Whatever writes no depth (sky, plumes, particles, glows) neither casts nor blocks
 //    it; such an effect drawn over an occluded surface is darkened with it unless it is bright (HDR), so
 //    keep faint smoke off contact creases or accept the tint. A new opaque material must write depth the
-//    standard way (the logdepthbuf chunks in the main view) or it gets wrong occlusion.
+//    standard way (the stock vertex transform and the logdepthbuf chunks) or it gets wrong occlusion.
 //  - Reading scene depth: when quality.ao is on, pipeline.sceneDepth is the resolved depth of the scene
 //    target (nearest filtering, `.x`), valid for passes that run AFTER the scene pass. Turn it into metres
-//    along the view axis with VIEW_DEPTH_GLSL / depthRange() from scene-depth.ts (the main view writes
-//    logarithmic depth, the space centre standard depth; a value of 1 means nothing opaque). DURING the
+//    along the view axis with VIEW_DEPTH_GLSL / depthRange(near, far, true) from scene-depth.ts (`true`
+//    means "the main view's encoding, whichever it is"; the space centre writes standard depth). DURING the
 //    scene pass the texture still holds the previous frame, and sampling it is only legal while the target
 //    is multisampled (pipeline.sceneDepthReadableInScene): good enough for soft particles, which must also
 //    work without it. It is null on `low`, `medium` and after a depth fallback.
@@ -52,17 +75,80 @@ import {RenderGovernor, renderLadder, type RenderLevel} from './render-governor.
 import type {RenderQuality, RenderTier} from './render-quality.js';
 import {VIEW_DEPTH_GLSL, depthRange} from './scene-depth.js';
 
-export type ToneMapping = 'aces' | 'agx' | 'neutral';
+export type ToneMapping = 'filmic' | 'aces' | 'agx' | 'neutral';
 const TONE_MAPPINGS: Record<ToneMapping, T.ToneMapping> = {
+  filmic: T.CustomToneMapping,
   aces: T.ACESFilmicToneMapping,
   agx: T.AgXToneMapping,
   neutral: T.NeutralToneMapping
 };
+/**
+ * The game's look on the HDR tiers, as three.js's CustomToneMapping (so `?tone=filmic` can also put it
+ * on the forward path of `low`, which otherwise keeps ACES for speed): the AgX curve, whose long shoulder and channel mixing keep colour in a
+ * bright sky, a plume or a white hull where ACES clips them to white, graded in the curve's own log space
+ * with FILMIC_CONTRAST and FILMIC_SATURATION (plain AgX is flat). Gain and contrast were fitted so that
+ * blacks, mid-grey and everything up to a scene value of 0.3 land where the ACES curve used before had
+ * them (lights and exposures kept their meaning; the workshop looks as it did), while a sunlit white
+ * (1.2-3) comes out 5-8 display steps lower and keeps its shading. Call once before any material is
+ * compiled (gameToneMapping does).
+ */
+export const FILMIC_GAIN = 3.8,
+  FILMIC_CONTRAST = 2.2,
+  FILMIC_SATURATION = 1.0;
+let filmicInstalled = false;
+export function installFilmicToneMapping(): void {
+  if (filmicInstalled) return;
+  filmicInstalled = true;
+  const stock = 'vec3 CustomToneMapping( vec3 color ) { return color; }',
+    chunk = T.ShaderChunk.tonemapping_pars_fragment;
+  // A three.js without this line keeps its identity mapping: createRenderer then stays on ACES.
+  if (!chunk.includes(stock) || !chunk.includes('agxDefaultContrastApprox')) {
+    filmicInstalled = false;
+    return;
+  }
+  T.ShaderChunk.tonemapping_pars_fragment = chunk.replace(
+    stock,
+    `vec3 CustomToneMapping( vec3 color ) {
+	const mat3 inset = mat3(
+		vec3( 0.856627153315983, 0.137318972929847, 0.11189821299995 ),
+		vec3( 0.0951212405381588, 0.761241990602591, 0.0767994186031903 ),
+		vec3( 0.0482516061458583, 0.101439036467562, 0.811302368396859 ) );
+	const mat3 outset = mat3(
+		vec3( 1.1271005818144368, - 0.1413297634984383, - 0.14132976349843826 ),
+		vec3( - 0.11060664309660323, 1.157823702216272, - 0.11060664309660294 ),
+		vec3( - 0.016493938717834573, - 0.016493938717834257, 1.2519364065950405 ) );
+	color *= toneMappingExposure * ${FILMIC_GAIN.toFixed(3)};
+	color = inset * ( LINEAR_SRGB_TO_LINEAR_REC2020 * color );
+	color = clamp( ( log2( max( color, 1e-10 ) ) + 12.47393 ) / 16.5, 0.0, 1.0 );
+	color = agxDefaultContrastApprox( color );
+	color = pow( color, vec3( ${FILMIC_CONTRAST.toFixed(3)} ) );
+	float luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
+	color = luma + ${FILMIC_SATURATION.toFixed(3)} * ( color - luma );
+	color = outset * max( color, 0.0 );
+	color = pow( max( vec3( 0.0 ), color ), vec3( 2.2 ) );
+	return clamp( LINEAR_REC2020_TO_LINEAR_SRGB * color, 0.0, 1.0 );
+}`
+  );
+}
+/**
+ * The tone mapping a game renderer starts with (the main view and the space centre): `filmic` on the HDR
+ * tiers, ACES on `low` (the forward path pays for the curve in every layer of every material, and filmic
+ * measured 0.3-0.4 ms slower on the pad), or what `?tone=filmic|aces|agx|neutral` in the URL asks for (to
+ * compare looks). Installs the filmic curve.
+ */
+export function gameToneMapping(search = '', tier: RenderTier = 'high'): T.ToneMapping {
+  installFilmicToneMapping();
+  const asked = new URLSearchParams(search).get('tone') ?? '';
+  if (asked === 'aces' || asked === 'agx' || asked === 'neutral') return TONE_MAPPINGS[asked];
+  if (!filmicInstalled || (tier === 'low' && asked !== 'filmic')) return T.ACESFilmicToneMapping;
+  return T.CustomToneMapping;
+}
 /** Default bloom threshold and soft knee (on the brightest channel); see the convention above. */
 export const BLOOM_THRESHOLD = 2.5;
 export const BLOOM_KNEE = 1;
 
 let support: 'msaa' | 'plain' | 'none' | null = null,
+  clipControl = false,
   reported = false;
 /**
  * What this browser's WebGL can do for the HDR path, probed once on a throwaway 1×1 context (before the
@@ -77,6 +163,7 @@ export function hdrSupport(): 'msaa' | 'plain' | 'none' {
     canvas.width = canvas.height = 1;
     const gl = canvas.getContext('webgl2', {antialias: false, depth: false, alpha: false});
     if (!gl) return support;
+    clipControl = !!gl.getExtension('EXT_clip_control');
     if (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')) {
       const complete = () => gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
       const texture = gl.createTexture(),
@@ -106,6 +193,18 @@ export function hdrSupport(): 'msaa' | 'plain' | 'none' {
   }
   return support;
 }
+/**
+ * True when the main renderer of `tier` should use the reversed float depth buffer (see scene-depth.ts):
+ * an HDR tier on a browser with EXT_clip_control. `?depth=log` in the URL keeps the logarithmic buffer.
+ */
+export function reversedDepthFor(tier: RenderTier, search = ''): boolean {
+  return (
+    tier !== 'low' &&
+    hdrSupport() !== 'none' &&
+    clipControl &&
+    new URLSearchParams(search).get('depth') !== 'log'
+  );
+}
 /** The tier that can actually run here: `low` when the HDR path is unavailable (one console.info). */
 export function supportedTier(tier: RenderTier): RenderTier {
   if (tier === 'low' || hdrSupport() !== 'none') return tier;
@@ -127,8 +226,8 @@ const TAPS13 =
 // then the soft threshold keeps only what is brighter than threshold-knee.
 const PREFILTER =
   TAP +
-  `uniform float threshold,knee;
-vec4 box(vec3 p,vec3 q,vec3 r,vec3 s,float w){vec3 v=min((p+q+r+s)*.25,vec3(64.));if(any(isnan(v))||any(isinf(v)))v=vec3(0.);w/=1.+max(v.r,max(v.g,v.b));return vec4(v*w,w);}
+  `uniform float threshold,knee,limit;
+vec4 box(vec3 p,vec3 q,vec3 r,vec3 s,float w){vec3 v=min((p+q+r+s)*.25,vec3(limit));if(any(isnan(v))||any(isinf(v)))v=vec3(0.);w/=1.+max(v.r,max(v.g,v.b));return vec4(v*w,w);}
 void main(){${TAPS13}
 vec4 t=box(j,k,l,m,.5)+box(a,b,d,e,.125)+box(b,c,e,f,.125)+box(d,e,g,h,.125)+box(e,f,h,i,.125);
 vec3 v=max(t.rgb/max(t.a,1e-5),0.);float br=max(v.r,max(v.g,v.b));
@@ -163,7 +262,7 @@ c=clamp(c+(c-(n+s+w+x)*.25)*sharpen,min(c,min(min(n,s),min(w,x))),max(c,max(max(
 #endif
 #ifdef AO
 float dz=texture2D(tDepth,vUv).x;
-if(dz<1.){float zc=viewDepth(dz);vec2 hp=vUv*aoSize-.5,f=fract(hp),b=(floor(hp)+.5)/aoSize,st=1./aoSize;
+if(!depthEmpty(dz)){float zc=viewDepth(dz);vec2 hp=vUv*aoSize-.5,f=fract(hp),b=(floor(hp)+.5)/aoSize,st=1./aoSize;
 vec2 a0=texture2D(tAo,b).xy,a1=texture2D(tAo,b+vec2(st.x,0.)).xy,a2=texture2D(tAo,b+vec2(0.,st.y)).xy,a3=texture2D(tAo,b+st).xy;
 vec4 w=vec4((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y)/(1e-3+abs(vec4(a0.y,a1.y,a2.y,a3.y)-zc)/(.01*zc+.005))+1e-5;
 float ao=dot(w,vec4(a0.x,a1.x,a2.x,a3.x))/(w.x+w.y+w.z+w.w);
@@ -189,30 +288,55 @@ gl_FragColor=vec4(gl_FragColor.rgb+(hash(p)+hash(p+71.3)-1.)*grain/255.,1.);}`;
 
 // Ambient occlusion at half resolution (scalable obscurance: a spiral of depth taps in a disc whose radius
 // is given in metres, normals from depth). Output: x = visibility, y = view depth for the bilateral passes.
-const AO = `uniform sampler2D tDepth;uniform vec2 texel,proj,fade;uniform float radius,radiusRef,intensity;varying vec2 vUv;
+//  - Every position is rebuilt at the centre of the depth texel that was actually read: on a floor seen at
+//    a grazing angle half a texel is centimetres of depth, which used to read as occlusion everywhere (a
+//    grey, grainy veil over flat walls).
+//  - A tap counts only when it stands more than aoAngle (the sine, ~8 degrees) above the surface's own
+//    plane: flat and gently curved faces stay clean, creases and contacts keep their occlusion.
+//  - The spiral is turned by a pattern that repeats every 4x4 pixels, and the blur below averages exactly
+//    one such period: the pattern cancels instead of being smeared into blotches.
+//  - Contact shadow: from every pixel that faces the key light a short ray (contactReach metres, eight
+//    steps) is walked toward that light through the depth buffer; where it passes behind something
+//    nearby the pixel is darkened like an occluded one. It closes the gap the shadow map's bias leaves
+//    where a wheel, a nozzle or a wall meets the ground. light.w is its strength (0: no ray is walked).
+const AO = `uniform sampler2D tDepth;uniform vec2 texel,proj,fade;uniform float radius,radiusRef,intensity,angle,reach;uniform vec4 light;varying vec2 vUv;
 ${VIEW_DEPTH_GLSL}
+const int AO_ORDER[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
+vec2 snap(vec2 uv){return (floor(uv/texel)+.5)*texel;}
 vec3 pos(vec2 uv,float z){return vec3((uv*2.-1.)/proj*z,-z);}
 float zAt(vec2 uv){return viewDepth(texture2D(tDepth,uv).x);}
-void main(){float d=texture2D(tDepth,vUv).x,z=viewDepth(d);gl_FragColor=vec4(1.,z,0.,1.);
-float keep=1.-smoothstep(fade.x,fade.y,z);if(d>=1.||keep<=0.)return;
-vec3 P=pos(vUv,z);vec2 ex=vec2(texel.x,0.),ey=vec2(0.,texel.y);
-float zl=zAt(vUv-ex),zr=zAt(vUv+ex),zd=zAt(vUv-ey),zu=zAt(vUv+ey);
-vec3 dx=abs(zr-z)<abs(z-zl)?pos(vUv+ex,zr)-P:P-pos(vUv-ex,zl),dy=abs(zu-z)<abs(z-zd)?pos(vUv+ey,zu)-P:P-pos(vUv-ey,zd);
+void main(){vec2 uv0=snap(vUv);float d=texture2D(tDepth,uv0).x,z=viewDepth(d);gl_FragColor=vec4(1.,z,0.,1.);
+float keep=1.-smoothstep(fade.x,fade.y,z);if(depthEmpty(d)||keep<=0.)return;
+vec3 P=pos(uv0,z);vec2 ex=vec2(texel.x,0.),ey=vec2(0.,texel.y);
+float zl=zAt(uv0-ex),zr=zAt(uv0+ex),zd=zAt(uv0-ey),zu=zAt(uv0+ey);
+vec3 dx=abs(zr-z)<abs(z-zl)?pos(uv0+ex,zr)-P:P-pos(uv0-ex,zl),dy=abs(zu-z)<abs(z-zd)?pos(uv0+ey,zu)-P:P-pos(uv0-ey,zd);
 vec3 n=normalize(cross(dx,dy));
-float R=radius*max(1.,z/radiusRef);R*=min(1.,.12*z/(R*.5*proj.y));
-vec2 span=R*.5*proj/z;float R2=R*R,sum=0.,bias=.04*R+2.*z*texel.y/proj.y;
-float phi=6.2831853*fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+float R=radius*max(1.,z/radiusRef);R*=min(1.,.1*z/(R*.5*proj.y));
+vec2 span=R*.5*proj/z;float R2=R*R,sum=0.,bias=.012*R+z*texel.y/proj.y;
+ivec2 cell=ivec2(gl_FragCoord.xy)&3;
+float phi=6.2831853*(float(AO_ORDER[cell.x+cell.y*4])+.5)/16.;
 for(int i=0;i<AO_SAMPLES;i++){float a=(float(i)+.5)/float(AO_SAMPLES),t=a*43.98+phi;
-vec2 uv=vUv+a*span*vec2(cos(t),sin(t));vec3 v=pos(uv,zAt(uv))-P;float vv=dot(v,v),f=max(R2-vv,0.);
-sum+=f*f*f*max((dot(v,n)-bias)/(vv+1e-4*R2),0.);}
-float ao=max(.4,1.-intensity*5.*sum/(R2*R2*R2*float(AO_SAMPLES)));
-gl_FragColor.x=mix(1.,ao,keep*smoothstep(1.,2.5,span.y/texel.y*.5));}`;
-// Separable depth-aware blur of the AO buffer: removes the per-pixel rotation noise without crossing edges.
+vec2 uv=snap(vUv+a*span*vec2(cos(t),sin(t)));vec3 v=pos(uv,zAt(uv))-P;float vv=dot(v,v),f=max(R2-vv,0.);
+sum+=f*f*f*max((dot(v,n)-bias-angle*sqrt(vv))/(vv+1e-3*R2),0.);}
+float ao=max(.3,1.-intensity*5.*sum/(R2*R2*R2*float(AO_SAMPLES)));
+gl_FragColor.x=mix(1.,ao,keep*smoothstep(1.,2.5,span.y/texel.y*.5));
+float facing=dot(n,light.xyz);
+if(light.w>0.&&facing>.05){float len=reach*max(1.,z/radiusRef),pixel=2.*z*texel.y/proj.y,hit=0.;
+vec3 O=P+n*pixel;float first=(float(AO_ORDER[cell.y+cell.x*4])+.5)/16.;
+for(int i=0;i<8;i++){float t=(float(i)+first)/8.;vec3 Q=O+light.xyz*(pixel+t*len);
+vec2 uv=snap(Q.xy/-Q.z*proj*.5+.5);float behind=-Q.z-zAt(uv);
+if(behind>.5*pixel&&behind<.5*len+pixel)hit=max(hit,1.-t*t);}
+gl_FragColor.x*=1.-light.w*hit*keep*smoothstep(.05,.3,facing)*smoothstep(4.,12.,len/pixel);}}`;
+// Separable blur of the AO buffer over one 4-pixel period of the rotation pattern (weights 1/2,1,1,1,1/2).
+// A neighbour counts by how far its depth is from the PLANE through the centre pixel (slope from the
+// nearer-matching side), so a wall seen at an angle is smoothed along itself while edges stay sharp.
 const AO_BLUR = `uniform sampler2D tSource;uniform vec2 step;varying vec2 vUv;
-void main(){vec2 c=texture2D(tSource,vUv).xy;float sum=c.x*.3,w=.3,k=1./(.02*c.y+.01);
-for(int i=-3;i<=3;i++){if(i==0)continue;vec2 s=texture2D(tSource,vUv+step*float(i)).xy;
-float g=(i==1||i==-1?.22:i==2||i==-2?.1:.03)*max(0.,1.-abs(s.y-c.y)*k);sum+=s.x*g;w+=g;}
-gl_FragColor=vec4(sum/w,c.y,0.,1.);}`;
+void main(){vec2 c=texture2D(tSource,vUv).xy,l=texture2D(tSource,vUv-step).xy,r=texture2D(tSource,vUv+step).xy;
+float gl=c.y-l.y,gr=r.y-c.y,g=abs(gl)<abs(gr)?gl:gr,k=1./(.004*c.y+.002+.5*abs(g));
+float wl=max(0.,1.-abs(l.y-c.y+g)*k),wr=max(0.,1.-abs(r.y-c.y-g)*k);
+vec2 l2=texture2D(tSource,vUv-2.*step).xy,r2=texture2D(tSource,vUv+2.*step).xy;
+float wl2=.5*max(0.,1.-abs(l2.y-c.y+2.*g)*k),wr2=.5*max(0.,1.-abs(r2.y-c.y-2.*g)*k);
+gl_FragColor=vec4((c.x+l.x*wl+r.x*wr+l2.x*wl2+r2.x*wr2)/(1.+wl+wr+wl2+wr2),c.y,0.,1.);}`;
 
 const pass = (fragmentShader: string, uniforms: Record<string, T.IUniform>, additive = false) =>
   new T.ShaderMaterial({
@@ -235,12 +359,28 @@ export class RenderPipeline {
   /** Brightest-channel value above which a pixel blooms fully; bloom fades in from threshold − knee. */
   bloomThreshold = BLOOM_THRESHOLD;
   bloomKnee = BLOOM_KNEE;
+  /**
+   * Brightest scene value that feeds the bloom. The glow of a source grows with its energy, so a mirror
+   * highlight of a few hundred on a thin metal edge blooms into a thick white outline; limited to a little
+   * above what lamps and plumes write (4-16), such an edge glows no more than a lamp does.
+   */
+  bloomLimit = 64;
   /** Reach of the bloom blur, in texels of each mip. */
   bloomRadius = 1;
   /** Strength of the ambient occlusion (0 skips its passes). Only where quality.ao is on. */
-  aoIntensity = 2.6;
+  aoIntensity = 5.5;
   /** Reach of the occlusion in metres, near the camera; it grows in proportion to distance beyond aoRadiusRef. */
   aoRadius = 1.2;
+  /**
+   * Contact shadow of the key light, where quality.ao is on: how dark (0 none, to 1), the unit vector
+   * toward that light in world space, and how far the ray is walked, metres (it grows with distance like
+   * aoRadius). In flight flight-lighting.ts sets them every frame.
+   */
+  contactShadow = 0;
+  readonly contactLight = new T.Vector3(0, 1, 0);
+  contactReach = 0.5;
+  /** Sine of the angle above a surface's own plane below which a depth tap does not occlude it. */
+  aoAngle = 0.14;
   /** View distance, metres, up to which aoRadius is used as given. */
   aoRadiusRef = 14;
   /** View distance, metres, where the occlusion has faded out (it starts to fade at half of it). */
@@ -268,9 +408,14 @@ export class RenderPipeline {
   private readonly aoTargets: T.WebGLRenderTarget[] = [];
   /** False once a scene target with a depth texture turned out incomplete: AO is then off for good. */
   private depthUsable = true;
+  /** True while the scene target's depth is resolved into its texture each frame (AO in effect). */
+  private depthResolved = false;
+  /** The renderer writes reversed float depth (scene-depth.ts): the target then needs a float depth. */
+  private readonly reversed: boolean;
   private checked = false;
   private frameCount = 0;
   private readonly size = new T.Vector2();
+  private readonly direction = new T.Vector3();
   private readonly lastBuffer = new T.Vector2();
   private readonly camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly triangle: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
@@ -279,6 +424,7 @@ export class RenderPipeline {
     texel: TexelUniform;
     threshold: NumberUniform;
     knee: NumberUniform;
+    limit: NumberUniform;
   };
   private readonly down: {tSource: TextureUniform; texel: TexelUniform};
   private readonly up: {tSource: TextureUniform; texel: TexelUniform; radius: NumberUniform};
@@ -306,6 +452,9 @@ export class RenderPipeline {
     radius: NumberUniform;
     radiusRef: NumberUniform;
     intensity: NumberUniform;
+    angle: NumberUniform;
+    reach: NumberUniform;
+    light: {value: T.Vector4};
     depthRange: {value: T.Vector3};
   };
   private readonly aoBlur: {tSource: TextureUniform; step: TexelUniform};
@@ -320,6 +469,7 @@ export class RenderPipeline {
   constructor(renderer: T.WebGLRenderer, quality: RenderQuality) {
     this.renderer = renderer;
     this.quality = quality;
+    this.reversed = renderer.capabilities.reversedDepthBuffer;
     this.samples = hdrSupport() === 'msaa' ? quality.msaaSamples : 0;
     if (quality.hdr && this.samples !== quality.msaaSamples)
       this.quality = {...quality, msaaSamples: this.samples};
@@ -334,7 +484,8 @@ export class RenderPipeline {
       tSource: {value: null},
       texel: texel(),
       threshold: {value: BLOOM_THRESHOLD},
-      knee: {value: BLOOM_KNEE}
+      knee: {value: BLOOM_KNEE},
+      limit: {value: 64}
     };
     this.down = {tSource: {value: null}, texel: texel()};
     this.up = {tSource: {value: null}, texel: texel(), radius: {value: 1}};
@@ -362,6 +513,9 @@ export class RenderPipeline {
       radius: {value: 1},
       radiusRef: {value: 1},
       intensity: {value: 1},
+      angle: {value: 0.14},
+      reach: {value: 0.5},
+      light: {value: new T.Vector4()},
       depthRange: this.composite.depthRange
     };
     this.aoBlur = {tSource: {value: null}, step: texel()};
@@ -392,7 +546,7 @@ export class RenderPipeline {
   }
   /** Resolved depth of the scene target, or null without AO (see the convention at the top). */
   get sceneDepth(): T.DepthTexture | null {
-    return this.active ? (this.scene?.depthTexture ?? null) : null;
+    return this.active && this.depthResolved ? (this.scene?.depthTexture ?? null) : null;
   }
   /** True when sceneDepth may be sampled while the scene itself is drawn (it is then last frame's). */
   get sceneDepthReadableInScene(): boolean {
@@ -422,15 +576,17 @@ export class RenderPipeline {
    * the browser can (KHR_parallel_shader_compile): resolve, then render. Without it a scene seen for the
    * first time blocks its first frames for as long as its shaders take to link. Not used by the frame loop
    * yet: the extension is missing on the machine this was developed on, so the gain could not be measured.
+   * With `within`, `scene` is any object outside the scene graph, compiled for the lights, fog and
+   * environment of the scene `within` (objects that will be added to it later).
    */
-  compileAsync(scene: T.Scene, camera: T.Camera): Promise<void> {
+  compileAsync(scene: T.Object3D, camera: T.Camera, within?: T.Scene): Promise<void> {
     const {renderer} = this;
     let target: T.WebGLRenderTarget | null = null;
     try {
       // Programs depend on where they draw (tone mapping and colour space are the composite's here).
       target = this.active ? this.prepare(performance.now()) : null;
       renderer.setRenderTarget(target);
-      const compiled = renderer.compileAsync(scene, camera);
+      const compiled = renderer.compileAsync(scene, camera, within);
       renderer.setRenderTarget(null);
       return compiled.then(
         () => undefined,
@@ -508,8 +664,15 @@ export class RenderPipeline {
       this.governor.settle(now);
     }
     for (;;) {
-      const depth = this.quality.ao && this.depthUsable;
-      if (!this.scene || this.scene.samples !== this.samples || !!this.scene.depthTexture !== depth) {
+      const depth = this.quality.ao && this.depthUsable,
+        // Reversed depth needs 32-bit float storage, which three.js picks from the depth texture's type.
+        texture = depth || this.reversed;
+      if (
+        !this.scene ||
+        this.scene.samples !== this.samples ||
+        !!this.scene.depthTexture !== texture ||
+        this.depthResolved !== depth
+      ) {
         this.scene?.depthTexture?.dispose();
         this.scene?.dispose();
         // With AO the depth is resolved into a texture the post passes read; without, it is not resolved.
@@ -520,8 +683,11 @@ export class RenderPipeline {
           stencilBuffer: false,
           generateMipmaps: false,
           resolveDepthBuffer: depth,
-          depthTexture: depth ? new T.DepthTexture(width, height) : null
+          depthTexture: texture
+            ? new T.DepthTexture(width, height, this.reversed ? T.FloatType : T.UnsignedIntType)
+            : null
         });
+        this.depthResolved = depth;
         this.checked = false;
       }
       if (this.scene.width !== width || this.scene.height !== height) {
@@ -580,6 +746,7 @@ export class RenderPipeline {
     if (levels > 0) {
       this.prefilter.threshold.value = this.bloomThreshold;
       this.prefilter.knee.value = this.bloomKnee;
+      this.prefilter.limit.value = this.bloomLimit;
       this.prefilter.tSource.value = scene.texture;
       this.prefilter.texel.value.set(1 / scene.width, 1 / scene.height);
       draw(materials.prefilter, mips[0]);
@@ -630,7 +797,7 @@ export class RenderPipeline {
     draw: (material: T.ShaderMaterial, target: T.WebGLRenderTarget | null) => void
   ): T.WebGLRenderTarget | null {
     const {aoTargets, materials} = this,
-      depth = scene.depthTexture;
+      depth = this.depthResolved ? scene.depthTexture : null;
     if (
       !depth ||
       !this.ladder[this.governor.level].ao ||
@@ -659,7 +826,11 @@ export class RenderPipeline {
       e = camera.projectionMatrix.elements;
     u.tDepth.value = depth;
     u.depthRange.value.set(
-      ...depthRange(camera.near, camera.far, this.renderer.capabilities.logarithmicDepthBuffer)
+      ...depthRange(
+        camera.near,
+        camera.far,
+        this.reversed ? 'reversed' : this.renderer.capabilities.logarithmicDepthBuffer ? 'log' : 'standard'
+      )
     );
     u.texel.value.set(1 / scene.width, 1 / scene.height);
     u.proj.value.set(e[0], e[5]);
@@ -667,6 +838,10 @@ export class RenderPipeline {
     u.radius.value = this.aoRadius;
     u.radiusRef.value = this.aoRadiusRef;
     u.intensity.value = this.aoIntensity;
+    u.angle.value = this.aoAngle;
+    u.reach.value = this.contactReach;
+    const towardLight = this.direction.copy(this.contactLight).transformDirection(camera.matrixWorldInverse);
+    u.light.value.set(towardLight.x, towardLight.y, towardLight.z, this.contactShadow);
     draw(materials.ao, aoTargets[0]);
     this.aoBlur.tSource.value = aoTargets[0].texture;
     this.aoBlur.step.value.set(1 / w, 0);

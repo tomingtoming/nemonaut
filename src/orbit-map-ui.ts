@@ -3,6 +3,7 @@
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
 import * as T from 'three';
+import {transit} from './transition-veil.js';
 import {instrumentForward} from './command-frame.js';
 import {mountFiniteBurn} from './finite-burn-panel.js';
 import {deorbitPlan} from './deorbit-plan.js';
@@ -43,14 +44,20 @@ export function updateOrbit() {
   $('#orbitInfo', 'b').textContent =
     o.body.name +
     ' · ' +
-    (o.stable ? '周回軌道' : o.energy >= 0 ? '脱出軌道' : o.periapsis < 0 ? '地表と交差' : '大気と交差') +
-    ' · 遠点 ' +
+    (o.stable
+      ? '周回軌道'
+      : o.energy >= 0
+        ? '脱出軌道'
+        : o.periapsis < 0
+          ? 'このままだと地表へもどる道すじ'
+          : 'このままだと大気へもどる道すじ') +
+    ' · 最高点 ' +
     km(o.apoapsis) +
     (ap && typeof ap.time === 'number' && Number.isFinite(ap.time)
       ? '（あと ' + maneuverCountdown(ap.time) + '）'
       : '') +
-    ' · 近点 ' +
-    km(o.periapsis);
+    // The lowest point of a path that ends in the ground is under it: a negative height says nothing.
+    (o.periapsis < 0 && o.energy < 0 ? '' : ' · 最低点 ' + km(o.periapsis));
   $('#orbitInfo', 'b').title = '現在の速度から求めた二体軌道の予測。今後の噴射・空気抵抗は含みません。';
   $('#maneuverHud', 'small').textContent = fl.maneuver
     ? fl.maneuver.complete
@@ -108,7 +115,12 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
       hooks.updateDebrisList();
       updateOrbit();
     },
-    () => state.flight
+    () => state.flight,
+    // The same switch as 「操縦」 in the list of other vessels, under the same veil. The map stays open.
+    (id, control) => {
+      const target = state.flight && fleet(state.flight).find(v => v.vesselId === id);
+      if (target) void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(target), control);
+    }
   );
   mounted = {finiteBurnPanel, mapThrottle, mapStopAssist, flightMap};
 }
@@ -124,10 +136,33 @@ export function planLocation() {
   const select = $('#planLocation', 'select');
   return select.value === 'custom' ? {universalTime: Number(select.dataset.epoch)} : select.value;
 }
+/** The orbit map covers the flight view. */
+export function orbitMapOpen(): boolean {
+  return !!state.flight && !$('#orbitOverlay', 'section').hidden;
+}
+/** Held camera keys (arrows, zoom keys) move the map's view while it is open. */
+export function moveOrbitMapByKeys(held: {has(code: string): boolean}, dt: number): void {
+  mapPanels().flightMap.moveByKeys(held, dt);
+}
+/** A key of the map's vessel selection ([ ] Escape) while the map is open; true when it was used. */
+export function orbitMapSelectionKey(key: string): boolean {
+  return orbitMapOpen() && mapPanels().flightMap.selectionKey(key);
+}
+/** The map has been on screen in this session: its first opening lays it out and compiles its drawing. */
+let mapOpened = false;
 export function toggleOrbitMap() {
   if (!state.flight) return;
-  $('#orbitOverlay', 'section').hidden = !$('#orbitOverlay', 'section').hidden;
-  if (!$('#orbitOverlay', 'section').hidden) updateOrbit();
+  const overlay = $('#orbitOverlay', 'section'),
+    flip = () => {
+      if (!state.flight) return;
+      overlay.hidden = !overlay.hidden;
+      if (!overlay.hidden) updateOrbit();
+    };
+  if (!overlay.hidden || mapOpened) flip();
+  else {
+    mapOpened = true;
+    void transit('軌道図を開いています…', flip, $('#openOrbitMap', 'button'));
+  }
 }
 export function wireOrbitMapControls() {
   const {finiteBurnPanel, flightMap} = mapPanels();
@@ -143,6 +178,16 @@ export function wireOrbitMapControls() {
     control.addEventListener('input', () => {
       if (state.flight) updateOrbit();
     });
+  // A map checkbox or list that was just set gives the keyboard back to the map (arrows and zoom keys,
+  // M, Esc), as a choice in a flight select does (flight-hud.ts).
+  $('#orbitOverlay', 'section').addEventListener('change', e => {
+    const control = e.target;
+    if (
+      control instanceof HTMLSelectElement ||
+      (control instanceof HTMLInputElement && control.type === 'checkbox')
+    )
+      control.blur();
+  });
   $('#planDeorbit', 'button').onclick = () => {
     if (!state.flight) return;
     try {
@@ -338,7 +383,7 @@ function updateOrbitPlan(o: import('./celestial.js').OrbitState) {
     '現在 ' + o.speed.toFixed(1) + ' m/s · スロットル ' + Math.round(fl.throttle * 100) + '%';
   $('#orbitKind', 'span').textContent = {
     circular: 'ほぼ円軌道',
-    ellipse: '楕円軌道',
+    ellipse: o.periapsis < 0 ? '地表へもどる道すじ（弾道飛行）' : '楕円軌道',
     escape: '脱出軌道',
     radial: '半径方向の飛行'
   }[plan.kind];

@@ -1,7 +1,9 @@
 import {PARTS} from './catalog.js';
 import {canControl} from './fleet.js';
 import {ManeuverSession} from './maneuver-session.js';
-import {maneuverWarpBudget} from './maneuver-warp.js';
+import {maneuverWarpBudget, WARP_LEAD} from './maneuver-warp.js';
+import {burnPhase, type AutoWarpPhase} from './auto-warp.js';
+import {autoWarpToggle} from './auto-warp-ui.js';
 import {floatingWindow, type FloatingWindow} from './floating-window.js';
 import {acceptsFlightKey} from './flight-keyboard.js';
 import {preserveManualControlEdit, isControlTarget} from './manual-control-edit.js';
@@ -35,6 +37,8 @@ export interface ManeuverPanel {
   close(): void;
   readonly active: boolean;
   warpBudget(f: ManeuverPanelFlight): number;
+  /** What automatic time warp may skip before the burn (auto-warp.ts); null while it burns or is idle. */
+  autoWarp(f: ManeuverPanelFlight): AutoWarpPhase | null;
   /** While burning: the settings its stop restores, for a flight record that does not resume it. */
   release(): PilotRelease | null;
 }
@@ -174,7 +178,7 @@ export function mountManeuverPanel(
       message = '待機';
       update();
     };
-    panel.content.append(power, timing, start, halt, readout, status);
+    panel.content.append(power, timing, start, halt, autoWarpToggle(root), readout, status);
     ui = {panel, power, timing, start, status, readout};
     configure(ui);
     update();
@@ -227,6 +231,7 @@ export function mountManeuverPanel(
       return !!session.owner;
     },
     warpBudget: f => maneuverWarpBudget(session, f),
+    autoWarp: f => burnPhase(session, f, WARP_LEAD),
     release: () =>
       session.owner && session.previous
         ? {name: '自動噴射', owner: session.owner, settings: {...session.previous, throttle: 0}}

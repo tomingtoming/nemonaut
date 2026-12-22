@@ -23,11 +23,13 @@ import {relativeOrbitPlane} from './relative-orbit-plane.js';
 import {maneuverHandles, draggedComponent, type ManeuverHandle} from './maneuver-gizmo.js';
 import {mapPointEpoch, maneuverPreview, type ManeuverPreview, type ManeuverComponents} from './maneuver.js';
 import * as T from 'three';
-import {element, byId, closest} from './dom.js';
+import {element, byId, closest, setText} from './dom.js';
 import {PRIMARY, MOON, bodyState, type CelestialBody, type OrbitState} from './celestial.js';
 import {center} from './planet.js';
 import {projectTrackingPoint} from './tracking-orbits.js';
+import {mapViewByKeys, MAP_KEYS} from './camera-up.js';
 import {clampExtent, hitRadius, DoubleTap, Pinch} from './touch-map.js';
+import {pickVessels, isDrag, cycleSelection, vesselSituation, vesselActions} from './map-select.js';
 /** The flight fields the map reads (a Flight satisfies it). */
 export type FlightMapVessel = TimedTransferVessel & MapVessel & {environment?: string};
 /** Orbit fields mapConic draws from. */
@@ -71,6 +73,10 @@ export interface MapDrag {
   button: number;
   x: number;
   y: number;
+  /** Where the press began, and with what: a press that stays within the click slop selects. */
+  x0: number;
+  y0: number;
+  pointerType: string;
   moved: boolean;
   handle: MapScreenHandle | null | undefined;
   start: number;
@@ -101,10 +107,14 @@ export function mapConic(
   }
   return points;
 }
+/** The selected vessel's marker and orbit. */
+const SELECTED_COLOR = '#ffe27a';
 export function mountFlightMap(
   canvas: HTMLCanvasElement,
   onTarget: (id: string | null) => void = () => {},
-  getFlight: () => FlightMapVessel | null = () => null
+  getFlight: () => FlightMapVessel | null = () => null,
+  /** Take control of the vessel with this id; `control` is the pressed button. */
+  onSwitch: (id: string, control: HTMLElement) => void = () => {}
 ) {
   const timedBinding = new RendezvousPlanBinding();
   const rememberTimed = (result: RememberedPlan) => {
@@ -162,7 +172,12 @@ export function mountFlightMap(
     vessels: MapVesselEntry[] = [],
     encounter: ClosestApproach | null = null,
     encounterTarget: string | null = null,
-    plannedEncounter: ClosestApproach | null = null;
+    plannedEncounter: ClosestApproach | null = null,
+    // The vessel selected on the map (its card is shown), the overlapping vessels offered as a list
+    // instead, and the one under the mouse (its name is drawn).
+    selected: string | null = null,
+    choices: string[] = [],
+    hover: string | null = null;
   const overlay = element(document, '#orbitOverlay', 'section'),
     header = element(overlay, '.mapHeader', 'div');
   const toolbar = document.createElement('div');
@@ -481,7 +496,99 @@ export function mountFlightMap(
   status.id = 'mapScale';
   toolbar.append(status);
   canvas.title =
-    '右ドラッグで回転（左ドラッグも可） · ホイールで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックで計画 · 色付きハンドルでΔv調整（Shiftで微調整）';
+    'ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックで計画 · 色付きハンドルでΔv調整（Shiftで微調整） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示';
+  // The card of the selected vessel, next to its marker: who it is, where, and what can be done with it.
+  // Its buttons are made once and only relabelled, so a press is never lost to a rebuild.
+  const card = document.createElement('div'),
+    cardName = document.createElement('strong'),
+    cardSituation = document.createElement('small'),
+    cardSwitch = document.createElement('button'),
+    cardReason = document.createElement('small'),
+    cardTarget = document.createElement('button'),
+    cardFocus = document.createElement('button'),
+    cardChoices = document.createElement('div');
+  card.className = 'mapVesselCard';
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-label', '選択した機体');
+  card.hidden = true;
+  cardSwitch.className = 'primary';
+  cardSwitch.textContent = 'この機体へ切り替える';
+  cardReason.className = 'mapVesselRefusal';
+  cardFocus.textContent = 'ここを中心に表示';
+  cardChoices.className = 'mapVesselChoices';
+  card.append(cardName, cardSituation, cardSwitch, cardReason, cardTarget, cardFocus, cardChoices);
+  overlay.append(card);
+  // Its size can change after it was placed (the English text is put in afterwards): place it again.
+  new ResizeObserver(() => {
+    if (!card.hidden) draw();
+  }).observe(card);
+  const select = (id: string | null, among: string[] = []) => {
+    selected = id;
+    choices = id ? [] : among;
+    draw();
+  };
+  cardSwitch.onclick = () => {
+    if (selected) onSwitch(selected, cardSwitch);
+  };
+  cardTarget.onclick = () => {
+    const v = vessels.find(x => x.id === selected);
+    if (v) onTarget(v.target ? null : v.id);
+  };
+  cardFocus.onclick = () => {
+    if (!selected) return;
+    focus = 'vessel:' + selected;
+    extent = null;
+    draw();
+  };
+  const showCard = (points: ReadonlyMap<string, {x: number; y: number}>) => {
+    const v = vessels.find(x => x.id === selected),
+      listed = choices.flatMap(id => vessels.filter(x => x.id === id)),
+      anchor = points.get(v?.id ?? listed[0]?.id ?? '');
+    card.hidden = !anchor;
+    if (!anchor) return;
+    for (const e of [cardSituation, cardSwitch, cardReason, cardTarget, cardFocus]) e.hidden = !v;
+    cardChoices.hidden = !!v;
+    if (v) {
+      const actions = vesselActions(v);
+      setText(cardName, vessels.indexOf(v) + 1 + '. ' + v.name);
+      setText(cardSituation, vesselSituation(v));
+      cardSwitch.disabled = !actions.switchTo.enabled;
+      cardReason.hidden = actions.switchTo.enabled;
+      setText(cardReason, actions.switchTo.reason);
+      setText(cardTarget, actions.target === 'clear' ? '目標解除' : '目標にする');
+    } else {
+      setText(cardName, '重なっている機体');
+      const signature = listed.map(x => x.id + ':' + x.name).join('|');
+      if (cardChoices.dataset.signature !== signature) {
+        cardChoices.dataset.signature = signature;
+        cardChoices.replaceChildren(
+          ...listed.map(x => {
+            const b = document.createElement('button');
+            b.textContent = vessels.indexOf(x) + 1 + '. ' + x.name;
+            b.onclick = () => select(x.id);
+            return b;
+          })
+        );
+      }
+    }
+    // Beside the marker, flipped to the other side or pushed back where the map ends.
+    const rect = canvas.getBoundingClientRect(),
+      host = overlay.getBoundingClientRect(),
+      cw = card.offsetWidth,
+      ch = card.offsetHeight,
+      x = rect.left - host.left + anchor.x,
+      y = rect.top - host.top + anchor.y,
+      beside = x + 18 + cw <= host.width - 8 ? x + 18 : x - 18 - cw >= 8 ? x - 18 - cw : null,
+      // On a narrow screen neither side has room: under the marker, or over it near the lower edge.
+      left = beside ?? x - cw / 2,
+      top = beside !== null ? y - ch / 2 : y + 26 + ch <= host.height - 8 ? y + 26 : y - 26 - ch;
+    card.style.left = Math.max(8, Math.min(host.width - cw - 8, left)) + 'px';
+    card.style.top = Math.max(70, Math.min(host.height - ch - 8, top)) + 'px';
+    // Where the marker is on the page, for tools that drive the map.
+    card.dataset.marker = Math.round(rect.left + anchor.x) + ',' + Math.round(rect.top + anchor.y);
+    card.style.left = Math.max(8, Math.min(host.width - cw - 8, left)) + 'px';
+    card.style.top = Math.max(70, Math.min(host.height - ch - 8, top)) + 'px';
+  };
   // Touch: two fingers pinch-zoom like the wheel, a double tap re-centres like dblclick.
   const pinch = new Pinch(),
     doubleTap = new DoubleTap();
@@ -517,6 +624,9 @@ export function mountFlightMap(
       button: e.button,
       x: e.clientX,
       y: e.clientY,
+      x0: e.clientX,
+      y0: e.clientY,
+      pointerType: e.pointerType,
       moved: false,
       handle: e.button === 0 ? handle : null,
       start: handle ? Number(byId(handle.id, 'input').value) : 0
@@ -533,10 +643,28 @@ export function mountFlightMap(
         return;
       }
     }
-    if (!drag) return;
+    if (!drag) {
+      // The mouse over another vessel's marker shows its name.
+      if (e.pointerType === 'mouse') {
+        const rect = canvas.getBoundingClientRect(),
+          over =
+            pickVessels(
+              vesselMarkers(),
+              e.clientX - rect.left,
+              e.clientY - rect.top,
+              hitRadius(22, 'mouse')
+            )[0] ?? null;
+        if (over !== hover) {
+          hover = over;
+          canvas.style.cursor = over ? 'pointer' : '';
+          draw();
+        }
+      }
+      return;
+    }
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
-    drag.moved ||= Math.abs(dx) + Math.abs(dy) > 2;
+    drag.moved ||= isDrag(e.clientX - drag.x0, e.clientY - drag.y0, drag.pointerType);
     if (drag.handle) {
       const handleId = drag.handle.id,
         input = byId(handleId, 'input'),
@@ -549,8 +677,10 @@ export function mountFlightMap(
       input.dispatchEvent(new Event('input', {bubbles: true}));
       return;
     }
+    // A press that has not left the click slop turns nothing: it is still a click on what is under it.
+    if (!drag.moved) return;
     yaw += dx * 0.006;
-    pitch = T.MathUtils.clamp(pitch + dy * 0.006, -1.5, 1.5);
+    pitch = T.MathUtils.clamp(pitch + dy * 0.006, -MAP_KEYS.pitchLimit, MAP_KEYS.pitchLimit);
     drag.x = e.clientX;
     drag.y = e.clientY;
     draw();
@@ -572,6 +702,32 @@ export function mountFlightMap(
           .map(m => ({...m, d: Math.hypot(m.x - (e.clientX - rect.left), m.y - (e.clientY - rect.top))}))
           .filter(m => m.d < hitRadius(22, e.pointerType))
           .sort((a, b) => a.d - b.d)[0];
+      // Another vessel: select it (its card offers the switch, the target and the focus). Overlapping
+      // markers are offered as a list. A click anywhere else puts the selection away first.
+      if (hit?.key?.startsWith('vessel:')) {
+        const ids = pickVessels(
+          vesselMarkers(),
+          e.clientX - rect.left,
+          e.clientY - rect.top,
+          hitRadius(22, e.pointerType)
+        );
+        // Listed in the order of their numbers, whichever is a pixel nearer.
+        if (ids.length > 1)
+          select(
+            null,
+            vessels.map(v => v.id).filter(id => ids.includes(id))
+          );
+        else select(hit.key.slice(7));
+        drag = null;
+        return;
+      }
+      if (selected || choices.length) {
+        select(null);
+        if (!hit) {
+          drag = null;
+          return;
+        }
+      }
       if (hit?.key?.startsWith('epoch:')) {
         const select = element(document, '#planLocation', 'select');
         select.value = 'custom';
@@ -579,11 +735,6 @@ export function mountFlightMap(
         element(document, '#planEnabled', 'input').checked = true;
         element(document, '#mapPlanPanel', 'details').open = true;
         select.dispatchEvent(new Event('input', {bubbles: true}));
-        drag = null;
-        return;
-      }
-      if (hit?.key?.startsWith('vessel:')) {
-        onTarget(hit.key.slice(7));
         drag = null;
         return;
       }
@@ -625,7 +776,15 @@ export function mountFlightMap(
     touchUp(e);
     drag = null;
   });
+  canvas.addEventListener('pointerleave', () => {
+    if (hover === null) return;
+    hover = null;
+    canvas.style.cursor = '';
+    draw();
+  });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
+  const vesselMarkers = () =>
+    markers.filter(m => m.key.startsWith('vessel:')).map(m => ({id: m.key.slice(7), x: m.x, y: m.y}));
   const recenter = (x: number, y: number, minRadius: number) => {
     const hit = focusHits
       .filter(p => Math.hypot(p.x - x, p.y - y) <= Math.max(p.radius, minRadius))
@@ -683,7 +842,11 @@ export function mountFlightMap(
             ? o.r.clone().add(o.center)
             : focus === 'target'
               ? (vessels.find(v => v.target)?.position ?? o.center)
-              : o.center;
+              : focus.startsWith('vessel:')
+                ? (vessels.find(v => 'vessel:' + v.id === focus)?.position ?? o.center)
+                : o.center;
+    // A map centred on another vessel is sized to that vessel's orbit, as the default view is to ours.
+    const sized = (focus.startsWith('vessel:') && vessels.find(v => 'vessel:' + v.id === focus)?.orbit) || o;
     if (extent === null)
       extent =
         focus === 'system'
@@ -695,10 +858,10 @@ export function mountFlightMap(
               : focus === 'planet'
                 ? PRIMARY.radius * 2
                 : Math.max(
-                    body.radius * 1.5,
+                    sized.body.radius * 1.5,
                     Math.min(
-                      body.sphereOfInfluence ?? 2e7,
-                      Number.isFinite(o.apoapsis) ? body.radius + o.apoapsis : o.radius * 2
+                      sized.body.sphereOfInfluence ?? 2e7,
+                      Number.isFinite(sized.apoapsis) ? sized.body.radius + sized.apoapsis : sized.radius * 2
                     )
                   ) * 1.15;
     const scale = (Math.min(w, h) * 0.42) / extent,
@@ -802,7 +965,11 @@ export function mountFlightMap(
     }
     for (const vessel of vessels)
       if (!vessel.stopped)
-        path(mapConic(vessel.orbit, 6e7, conicPoint), vessel.target ? '#ee95e8' : '#526e78', true);
+        path(
+          mapConic(vessel.orbit, 6e7, conicPoint),
+          vessel.id === selected ? SELECTED_COLOR : vessel.target ? '#ee95e8' : '#526e78',
+          vessel.id !== selected
+        );
     orbitHits = [];
     path(moonOrbit, '#49515c');
     path(mapConic(o, 6e7, conicPoint), '#e5a45b', false, true);
@@ -828,13 +995,28 @@ export function mountFlightMap(
       if (key) markers.push({x, y, key});
     };
     markers = [];
-    for (const [i, v] of vessels.entries())
+    // Where every other vessel is on screen: its card and a double click find it there.
+    const vesselPoints = new Map<string, {x: number; y: number}>();
+    for (const [i, v] of vessels.entries()) {
+      const named = v.id === selected || v.id === hover,
+        [x, y] = project(v.position);
+      vesselPoints.set(v.id, {x, y});
+      focusHits.push({x, y, radius: 12, focus: 'vessel:' + v.id});
+      if (v.id === selected) {
+        ctx.strokeStyle = SELECTED_COLOR;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, 9, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       marker(
         v.position,
-        v.target ? '◎ ' + v.name : String(i + 1),
-        v.target ? '#ee95e8' : '#8fa7b0',
+        v.target ? '◎ ' + v.name : named ? i + 1 + '. ' + v.name : String(i + 1),
+        v.id === selected ? SELECTED_COLOR : v.target ? '#ee95e8' : '#8fa7b0',
         'vessel:' + v.id
       );
+    }
+    showCard(vesselPoints);
     if (o.eccentricity > 1e-4 && o.normal.lengthSq() > 0.5) {
       const axis = o.evec.clone().normalize();
       for (const [key, label, r, sign] of [
@@ -928,12 +1110,47 @@ export function mountFlightMap(
     }
   }
   return {
+    /**
+     * Keys of the selection: `]` and `[` select the next and the previous other vessel, Escape puts the
+     * selection away. True when the key was used.
+     */
+    selectionKey(key: string): boolean {
+      if (key === 'Escape') {
+        if (!selected && !choices.length) return false;
+        select(null);
+        return true;
+      }
+      if (key !== '[' && key !== ']') return false;
+      const next = cycleSelection(
+        vessels.map(v => v.id),
+        selected,
+        key === ']' ? 1 : -1
+      );
+      if (next) select(next);
+      return true;
+    },
+    /** Held arrow / zoom keys turn, tilt and zoom the map; a handle being dragged keeps the view still. */
+    moveByKeys(held: {has(code: string): boolean}, dt: number) {
+      const next = drag?.handle ? null : mapViewByKeys({yaw, pitch, extent}, held, dt, clampExtent);
+      if (!next) return;
+      ({yaw, pitch, extent} = next);
+      draw();
+    },
     plannedOptions(p: RendezvousPreview) {
       return timedBinding.options(getFlight(), p);
     },
     update(o: OrbitState, p: FlightMapPreview | null | undefined, others: MapVesselEntry[] = []) {
       timedBinding.observe(getFlight());
       vessels = others;
+      // A vessel that is no longer another vessel (the player took control of it, it docked, it is gone)
+      // is not selected any more; a map centred on it follows the piloted craft.
+      if (selected && !others.some(v => v.id === selected)) selected = null;
+      choices = choices.filter(id => others.some(v => v.id === id));
+      if (hover && !others.some(v => v.id === hover)) hover = null;
+      if (focus.startsWith('vessel:') && !others.some(v => 'vessel:' + v.id === focus)) {
+        focus = 'craft';
+        extent = null;
+      }
       const signature = JSON.stringify(others.map(v => [v.id, v.name]));
       if (signature !== targetSignature) {
         targetSelect.replaceChildren();
@@ -1056,5 +1273,9 @@ export function mountMapPanels() {
   const headingText = element(document, '.mapHeader h2', 'h2').firstChild;
   if (!headingText) throw Error('軌道マップ見出しの文字が見つかりません');
   headingText.textContent = '';
-  element(document, '#closeOrbitMap', 'button').textContent = '飛行へ M';
+  const closeMap = element(document, '#closeOrbitMap', 'button'),
+    closeKey = document.createElement('kbd');
+  closeMap.textContent = '飛行へ';
+  closeKey.textContent = 'M';
+  closeMap.append(' ', closeKey);
 }

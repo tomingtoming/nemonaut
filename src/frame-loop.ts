@@ -1,3 +1,4 @@
+import {warpRefusal} from './warp-refusal.js';
 import {showBrakeState} from './flight-controls.js';
 import {
   rollCommand,
@@ -10,6 +11,7 @@ import {
 } from './flight-keyboard.js';
 import {overWater, surfaceOrientation} from './surface-frame.js';
 import {applyShadowFit, fitShadow, partsRadius} from './flight-shadows.js';
+import {lightFlight, lightWorkshop} from './flight-lighting.js';
 import {SUN_DIRECTION} from './power.js';
 import {manualTranslation} from './flight-input.js';
 // The per-frame loop: audio, failure captions, the space center
@@ -25,7 +27,7 @@ import {syncCargoVisual} from './cargo-geometry.js';
 import {engineShrouds, syncEngineShrouds, drawnGimbal, type EngineShroudSpec} from './engine-shrouds.js';
 import {updateFlightEffects} from './flight-fx.js';
 import {chuteNames} from './recovery.js';
-import {constrainSurfaceCamera, orbitByArrows} from './camera-up.js';
+import {constrainSurfaceCamera, orbitByArrows, zoomByKeys, cameraKeyView} from './camera-up.js';
 import {physicalWarpStop} from './physics-clock.js';
 import {formatUniversalTime} from './universal-time.js';
 import {canControl} from './fleet.js';
@@ -53,7 +55,7 @@ import {updateWorldGeometry, warmFlightWorld, planetMaterial, patchMaterial} fro
 import {updateFlightChallenges} from './exploration-ui.js';
 import {updatePlacementCopies} from './workshop-place.js';
 import {dockingPilot} from './docking-ui.js';
-import {updateOrbit} from './orbit-map-ui.js';
+import {updateOrbit, orbitMapOpen, moveOrbitMapByKeys} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio as flightAudio} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
 import {updateInfo} from './info-hub.js';
@@ -61,6 +63,10 @@ import {parachuteVisuals, allDebris, updateDebrisVisuals, controlName} from './f
 import {showCoastBlocker, updateDebrisList, updateNavigation} from './flight-hud.js';
 import {cameraKeys} from './keyboard-input.js';
 import {metrics} from './metrics.js';
+import {descentPhase} from './auto-warp.js';
+import {autoWarpEnabled, stepAutoWarp} from './auto-warp-ui.js';
+import {coastEligibility} from './coast-flight.js';
+import {ReturnPilot} from './return-pilot.js';
 /** Starts the loop: requests the first frame. The failure visuals and log are created by app.ts at their original places. */
 export function startFrameLoop(
   failureVisuals: FailureVisuals,
@@ -126,7 +132,8 @@ export function startFrameLoop(
           announcedFailures.add(e.id);
           if (announcedFailures.size > 128) announcedFailures.delete(announcedFailures.values().next().value);
           if (state.flight.universalTime - e.time < 0.5) {
-            notify(failureCaption(e));
+            // A piece that was cut loose breaking up far below is not the craft being flown.
+            notify((v === state.flight ? '' : '切り離した部分：') + failureCaption(e));
             metrics.failure(e.cause);
           }
         }
@@ -164,29 +171,48 @@ export function startFrameLoop(
           !state.flight.maneuver.complete &&
           state.flight.maneuver.universalTime - state.flight.universalTime < 60;
         const maneuverWarp = maneuverPanel.warpBudget(state.flight),
-          warpAllowed =
-            !dockingPilot.active &&
-            maneuverWarp > 0 &&
-            !orbitalPanel.active &&
-            !cruisePanel.active &&
-            !captureWindow &&
-            !transferWindow &&
-            (state.flight.orbit?.altitude || 0) >
-              Math.max(1000, state.flight.orbit?.body.atmosphereTop ?? 70000) &&
-            state.flight.throttle === 0 &&
-            !keys.size &&
-            !state.flight.crashed;
-        const physicalSelected = [2, 4].includes(Number(hud.warp.value)),
-          physicalStop = physicalWarpStop(state.flight, keys.size > 0);
-        if (physicalSelected ? !!physicalStop : !warpAllowed) {
+          // The one reason fast time is refused now, '' when it is allowed (warp-refusal.ts).
+          refusal = warpRefusal({
+            docking: dockingPilot.active,
+            burnDue: maneuverWarp <= 0,
+            autoBurn: maneuverPanel.active,
+            ascent: orbitalPanel.active,
+            autopilot: cruisePanel.active,
+            captureSoon: !!captureWindow,
+            transferSoon: !!transferWindow,
+            altitude: state.flight.orbit?.altitude || 0,
+            floor: Math.max(1000, state.flight.orbit?.body.atmosphereTop ?? 70000),
+            throttle: state.flight.throttle,
+            keys: keys.size > 0,
+            crashed: state.flight.crashed,
+            touch: document.body.classList.contains('touch')
+          });
+        const physicalStop = physicalWarpStop(state.flight, keys.size > 0);
+        // Automatic time warp (auto-warp.ts): while an autopilot only waits, the game selects the warp,
+        // from what the player could select at this moment. This is the one place it is applied.
+        const waiting =
+            maneuverPanel.autoWarp(state.flight) ??
+            orbitalPanel.autoWarp() ??
+            descentPhase(state.launchPilot, state.launchPilot instanceof ReturnPilot),
+          autoWarp = stepAutoWarp({
+            phase: waiting,
+            selected: Number(hud.warp.value),
+            physicalStop,
+            refusal,
+            railsBlocker:
+              waiting && !refusal && autoWarpEnabled()
+                ? (coastEligibility(state.flight, {input: keys.size > 0 || !!state.launchPilot}) ?? '')
+                : ''
+          });
+        if (autoWarp.warp !== null) {
+          hud.warp.value = String(autoWarp.warp);
+          physicsClock.reset();
+        }
+        const autoSelected = hud.warp.value;
+        const physicalSelected = [2, 4].includes(Number(hud.warp.value));
+        if (physicalSelected ? !!physicalStop : !!refusal) {
           if (physicalSelected) setText(hud.warpStatus, '通常速度へ：' + physicalStop);
-          else if (Number(hud.warp.value) > 1)
-            setText(
-              hud.warpStatus,
-              maneuverPanel.active && maneuverWarp <= 0
-                ? '通常速度へ：自動噴射の姿勢合わせ（開始の90秒前から）'
-                : '通常速度へ：操作・推力・高度・噴射時刻を確認'
-            );
+          else if (Number(hud.warp.value) > 1) setText(hud.warpStatus, '通常速度へ：' + refusal);
           hud.warp.value = '1';
         }
         const selectedWarp = Number(hud.warp.value);
@@ -292,6 +318,10 @@ export function startFrameLoop(
             notify('物理計算を続けられないため一時停止しました：' + errorMessage(error));
           }
         }
+        // The status line says that the autopilot does the warping and what it waits for; a stop this
+        // frame keeps its own reason.
+        if (autoWarp.status !== null && hud.warp.value === autoSelected && !flightPause.paused)
+          setText(hud.warpStatus, autoWarp.status);
       }
       if (shroudParts !== state.flight.parts) {
         shroudParts = state.flight.parts;
@@ -422,7 +452,7 @@ export function startFrameLoop(
           ? [...state.flight.thermal.values()].some(s => s.failed)
             ? '熱損傷 — 耐熱限界を超えました'
             : '機体損傷 — 組立棟で設計を見直してください'
-          : `T+ ${state.flight.time.toFixed(1)}s · 燃料 ${Math.round(state.flight.fuelRatio * 100)}% · ${state.launchPilot ? state.launchPilot.message : state.flight.landed ? '着地' : state.flight.started ? '試験中' : ['orbit', 'moon-orbit', 'moon-surface', 'transfer'].includes(state.flight.environment) ? '初期円軌道・惰性飛行' : state.flight.environment === 'entry' ? '再突入試験 · SAS逆行で遮熱' : state.flight.environment === 'drop' ? 'カプセル降下試験' : '点火待機'}`
+          : `T+ ${state.flight.time.toFixed(1)}s · 燃料 ${Math.round(state.flight.fuelRatio * 100)}% · ${state.launchPilot ? state.launchPilot.message : state.flight.landed ? '着地' : state.flight.started ? '飛行中' : ['orbit', 'moon-orbit', 'moon-surface', 'transfer'].includes(state.flight.environment) ? '初期円軌道・惰性飛行' : state.flight.environment === 'entry' ? '再突入試験 · SAS逆行で遮熱' : state.flight.environment === 'drop' ? 'カプセル降下試験' : '点火待機'}`
       );
       if (now - state.infoTime > 250) {
         failureLog.update(state.flight);
@@ -450,7 +480,12 @@ export function startFrameLoop(
     {
       const cameraDt = state.cameraKeyTime === null ? 0 : Math.min(0.1, (now - state.cameraKeyTime) / 1000);
       state.cameraKeyTime = now;
-      if (!state.atCenter) orbitByArrows(controls, cameraKeys, cameraDt);
+      const view = cameraKeyView({center: state.atCenter, mapOpen: orbitMapOpen()});
+      if (view === 'map') moveOrbitMapByKeys(cameraKeys, cameraDt);
+      else if (view === 'scene') {
+        orbitByArrows(controls, cameraKeys, cameraDt);
+        zoomByKeys(controls, cameraKeys, cameraDt);
+      }
     }
     controls.update();
     if (!state.flight && !state.atCenter)
@@ -473,6 +508,10 @@ export function startFrameLoop(
           [planetMaterial, patchMaterial],
           {renderer, scene}
         ) || null;
+    // Exposure and the balance of sun, sky fill and reflections for where the camera is (flight-lighting.ts).
+    if (state.flight && state.flightScenery)
+      lightFlight(pipeline, scene, sun, ambient, camera, state.flight.universalTime);
+    else lightWorkshop(pipeline, scene);
     if (highlight.visible) highlight.update();
     if (partHover.visible) {
       craftRoot.updateWorldMatrix(true, true);

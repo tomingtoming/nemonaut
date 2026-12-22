@@ -24,7 +24,7 @@ def hull_end(ident, bow):
         rings.append(hull_ring(y, W * w, KEEL * keel, CHINE * chine, DECK * deck))
     if not bow:
         rings.reverse()
-    p.loft(rings, white, mats=lambda j, i: white)
+    p.loft(fair(rings, .4), white, mats=lambda j, i: white)
     sign = 1 if bow else -1
     p.box((0, -sign * .6, DECK + .07), (2.6, 4.2, .14), dark, .03)
     p.box((0, -sign * .6, DECK + .15), (2.2, 3.6, .02), silver, .008)

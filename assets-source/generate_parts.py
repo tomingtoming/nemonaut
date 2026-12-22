@@ -390,8 +390,8 @@ def airscrew_small():
     # Flat-sided cowling: from a rounded square just inside the firewall ring to a smaller mouth, the way a
     # light aircraft's cowl tapers; two cooling inlets flank the spinner, exhaust stacks underneath.
     def cowl(y, w, h, c):
-        return [(x, y, z) for x, z in rounded_rect(w, h, c, 4)]
-    p.loft([cowl(y0, 1.16, 1.16, .34), cowl(-.2, 1.1, 1.06, .32), cowl(.2, .96, .86, .28), cowl(.45, .8, .66, .24), cowl(.5, .7, .56, .2)],
+        return [(x, y, z) for x, z in rounded_rect(w, h, c, 6)]
+    p.loft(fair([cowl(y0, 1.16, 1.16, .34), cowl(-.2, 1.1, 1.06, .32), cowl(.2, .96, .86, .28), cowl(.45, .8, .66, .24), cowl(.5, .7, .56, .2)], .1),
            white, (False, True))
     for sx in (-1, 1):
         p.box((sx * .2, .5, .06), (.2, .012, .13), black, .004)
@@ -422,8 +422,8 @@ def airscrew_pod():
     p = Part('airscrewPod', (2, 2.2, .7))
 
     def ring(y, w, h):
-        return [(x, y, z) for x, z in rounded_rect(w, h, min(w, h) * .42, 4)]
-    p.loft([ring(.8, .52, .5), ring(.6, .66, .68), ring(.1, .7, .7), ring(-.4, .6, .62), ring(-.85, .34, .36), ring(-1.1, .08, .08)],
+        return [(x, y, z) for x, z in rounded_rect(w, h, min(w, h) * .42, 6)]
+    p.loft(fair([ring(.8, .52, .5), ring(.6, .66, .68), ring(.1, .7, .7), ring(-.4, .6, .62), ring(-.85, .34, .36), ring(-1.1, .08, .08)], .1),
            white, (True, True))
     for sx in (-1, 1):
         p.box((sx * .17, .8, .04), (.14, .012, .11), black, .004)

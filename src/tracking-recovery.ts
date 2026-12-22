@@ -1,6 +1,7 @@
 // Tracking station and vessel recovery: the tracking dialog with the
 // map of the parked world's vessels, observation and control, recovery/termination with its undo.
 // Calls up into app.ts through app-hooks. No import-time side effects.
+import {transit} from './transition-veil.js';
 import {mountTrackingMap, TRACKING_COLORS} from './tracking-map.js';
 import {selectWorldVessel, worldTrackingList, retireWorldVessel} from './world-operations.js';
 import {formatDuration} from './orbit-plan.js';
@@ -43,14 +44,15 @@ export function openTracking(focusId: string | null = null) {
       const name = document.createElement('strong'),
         description = document.createElement('p');
       name.textContent = index + 1 + '. ' + item.name;
-      const select = document.createElement('button');
-      select.textContent = '軌道図で選択';
-      select.onclick = () => {
+      // The card itself selects the vessel on the map (its buttons act on it).
+      const select = () => {
         map.select(item.id);
         for (const other of list.querySelectorAll('article'))
           other.classList.toggle('selectedVessel', other === row);
       };
-      row.append(select);
+      row.addEventListener('click', e => {
+        if (!(e.target instanceof Element && e.target.closest('button'))) select();
+      });
       description.textContent =
         item.parts +
         '部品 · 高度 ' +
@@ -76,6 +78,9 @@ export function openTracking(focusId: string | null = null) {
             : '噴射まで ' + formatDuration(burn.time - item.universalTime));
         row.append(note);
       }
+      const actions = document.createElement('div');
+      actions.className = 'facilityActions';
+      row.append(actions);
       for (const [observe, label] of [
         [false, '操縦を再開'],
         [true, '観察を再開']
@@ -83,6 +88,8 @@ export function openTracking(focusId: string | null = null) {
         const button = document.createElement('button');
         button.textContent = label;
         button.disabled = !observe && !item.controllable;
+        // One primary action per vessel: fly it when it can be flown, watch it otherwise.
+        if (observe !== item.controllable) button.className = 'primary';
         button.onclick = () => {
           try {
             const world = state.parkedWorld,
@@ -90,21 +97,31 @@ export function openTracking(focusId: string | null = null) {
             if (!world) throw Error('保存された世界がありません');
             if (id === undefined) throw Error('機体の識別子がありません');
             const selection = selectWorldVessel(world, id, {observe});
-            $('#modal', 'dialog').close();
-            hooks.resumeFromCenter(selection);
+            void transit(
+              observe ? '機体の観察を再開しています…' : '飛行を再開しています…',
+              () => {
+                try {
+                  $('#modal', 'dialog').close();
+                  hooks.resumeFromCenter(selection);
+                } catch (e) {
+                  $('#centerNotice', 'p').textContent = errorMessage(e);
+                }
+              },
+              button
+            );
           } catch (e) {
             $('#centerNotice', 'p').textContent = errorMessage(e);
           }
         };
-        row.append(button);
+        actions.append(button);
       }
       const retire = document.createElement('button');
       retire.textContent = item.recovery.action;
       retire.onclick = () => confirmRecovery(item);
-      row.append(retire);
+      actions.append(retire);
       list.append(row);
       if (item.id === focusId || item.anchorPartId === focusId) {
-        select.click();
+        select();
         row.scrollIntoView({block: 'center'});
       }
     }

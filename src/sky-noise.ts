@@ -2,6 +2,7 @@
 // typed arrays (no canvas, no WebGL: the tests construct the scenery in Node). RGBA8 so that the GPU may
 // generate the mip chain everywhere; the mips are what band-limit every octave by pixel footprint.
 import * as T from 'three';
+import {idleWork} from './idle-work.js';
 
 /** Voxels per side: the gradient volume (16 per coarsest cell, 4 per finest), then the cell volume. */
 const GRADIENT_SIZE = 128,
@@ -40,8 +41,9 @@ const byte = (v: number): number => Math.max(0, Math.min(255, Math.round(v * 255
  * gradient in GBA: one lookup yields a smooth height and its slope, so relief normals need no finite
  * differences. Gradient noise, not value noise: thresholded value noise shows its square cells.
  */
-/** Fills the gradient volume slab by slab: `step(layers)` returns true once every layer is written. */
-function gradientNoise(): {data: Uint8Array; step: (layers: number) => boolean} {
+/** A volume filled row by row: `step(rows)` writes that many more and returns true once all are written. */
+type Builder = {data: Uint8Array; step: (rows: number) => boolean};
+function gradientNoise(): Builder {
   const n = GRADIENT_SIZE,
     data = new Uint8Array(n * n * n * 4),
     octaves = [
@@ -66,9 +68,10 @@ function gradientNoise(): {data: Uint8Array; step: (layers: number) => boolean} 
   // Stretch of the summed value about 0.5: its standard deviation comes out near 0.2.
   const contrast = 1.6;
   let i = 0,
+    y = 0,
     z = 0;
-  const layer = () => {
-    for (let y = 0; y < n; y++)
+  const row = () => {
+    {
       for (let x = 0; x < n; x++) {
         let value = 0,
           gx = 0,
@@ -118,12 +121,16 @@ function gradientNoise(): {data: Uint8Array; step: (layers: number) => boolean} 
         data[i++] = byte(0.5 + (gy * contrast) / (2 * NOISE_GRADIENT_RANGE));
         data[i++] = byte(0.5 + (gz * contrast) / (2 * NOISE_GRADIENT_RANGE));
       }
-    z++;
+    }
+    if (++y === n) {
+      y = 0;
+      z++;
+    }
   };
   return {
     data,
-    step: layers => {
-      for (let k = 0; k < layers && z < n; k++) layer();
+    step: rows => {
+      for (let k = 0; k < rows && z < n; k++) row();
       return z >= n;
     }
   };
@@ -135,7 +142,7 @@ function gradientNoise(): {data: Uint8Array; step: (layers: number) => boolean} 
  * vector, so its normals interpolate exactly. Where two cells meet the filtered vector passes through
  * zero, so "near a feature point" must be read from A, and features must end within a quarter cell.
  */
-function cellNoise(): T.Data3DTexture {
+function cellNoise(): Builder {
   const n = CELL_SIZE,
     cells = NOISE_CELLS,
     data = new Uint8Array(n * n * n * 4),
@@ -145,9 +152,11 @@ function cellNoise(): T.Data3DTexture {
     points = Float32Array.from({length: cells ** 3 * 4}, (_, k) =>
       k % 4 === 3 ? random() : 0.25 + 0.5 * random()
     );
-  let i = 0;
-  for (let z = 0; z < n; z++)
-    for (let y = 0; y < n; y++)
+  let i = 0,
+    y = 0,
+    z = 0;
+  const row = () => {
+    {
       for (let x = 0; x < n; x++) {
         const px = ((x + 0.5) * cells) / n,
           py = ((y + 0.5) * cells) / n,
@@ -184,31 +193,50 @@ function cellNoise(): T.Data3DTexture {
         data[i++] = byte(0.5 + bz * 0.5);
         data[i++] = byte(Math.sqrt(best));
       }
-  return volume(data, n);
+    }
+    if (++y === n) {
+      y = 0;
+      z++;
+    }
+  };
+  return {
+    data,
+    step: rows => {
+      for (let k = 0; k < rows && z < n; k++) row();
+      return z >= n;
+    }
+  };
 }
 
 let textures: {gradient: T.Data3DTexture; cell: T.Data3DTexture} | null = null,
-  pending: ReturnType<typeof gradientNoise> | null = null;
+  pending: {gradient: Builder; cell: Builder} | null = null;
 /** The two shared volumes, never disposed (every flight reuses them). Finishes whatever warmNoise left. */
 export function noiseTextures(): {gradient: T.Data3DTexture; cell: T.Data3DTexture} {
   if (textures) return textures;
-  pending ??= gradientNoise();
-  pending.step(GRADIENT_SIZE);
-  textures = {gradient: volume(pending.data, GRADIENT_SIZE), cell: cellNoise()};
+  pending ??= {gradient: gradientNoise(), cell: cellNoise()};
+  pending.gradient.step(Infinity);
+  pending.cell.step(Infinity);
+  textures = {
+    gradient: volume(pending.gradient.data, GRADIENT_SIZE),
+    cell: volume(pending.cell.data, CELL_SIZE)
+  };
   pending = null;
   return textures;
 }
 /**
- * Builds the gradient volume (most of a second of work in one go) a few layers at a time while the
- * browser is idle, so the first flight does not stall on it. Does nothing where there is no idle callback.
+ * Builds the volumes (most of a second of work in one go) a few rows at a time in the background
+ * (idle-work.ts), so the first flight does not stall on them. A flight that starts earlier finishes the
+ * rest itself. Does nothing where there is no background to work in.
  */
 export function warmNoise(): void {
-  if (textures || pending || typeof requestIdleCallback !== 'function') return;
-  const builder = gradientNoise();
-  pending = builder;
-  const slice = (): void => {
-    if (pending !== builder) return;
-    if (!builder.step(3)) requestIdleCallback(slice, {timeout: 400});
-  };
-  requestIdleCallback(slice, {timeout: 400});
+  if (textures || pending) return;
+  let builders: {gradient: Builder; cell: Builder} | undefined;
+  const queued = idleWork(left => {
+    // Taken over by noiseTextures(): nothing left to do here.
+    if (!builders || pending !== builders) return true;
+    do if (builders.gradient.step(8) && builders.cell.step(8)) return true;
+    while (left() > 0);
+    return false;
+  });
+  if (queued) pending = builders = {gradient: gradientNoise(), cell: cellNoise()};
 }

@@ -69,6 +69,8 @@ export class AscentPrototype {
   declare burnRemaining: number;
   /** When the circularisation burn is due to start at full thrust (universal time, s). */
   declare ignition: number;
+  /** Seconds until the coast to the apsis ends (the turn for the circularisation starts); 0 outside the coast. Read by auto-warp.ts only. */
+  declare coastRemaining: number;
   constructor({altitude = 90000, tolerance = 2000, inclination = 0}: AscentTarget = {}) {
     if (!Number.isFinite(altitude) || altitude < 80000 || altitude > 500000)
       throw Error('Target altitude outside 80–500 km');
@@ -90,6 +92,7 @@ export class AscentPrototype {
     this.burnAxis = null;
     this.burnRemaining = Infinity;
     this.ignition = 0;
+    this.coastRemaining = 0;
   }
   update(f: Flight): void {
     f.navigationAuto = false;
@@ -99,6 +102,7 @@ export class AscentPrototype {
       return;
     }
     const previousStage = f.stage;
+    this.coastRemaining = 0;
     if (!f.started) f.stageNext();
     const active = [...f.active].filter(id => f.parts.some(p => p.id === id));
     if (
@@ -263,7 +267,10 @@ export class AscentPrototype {
         const turn =
             Math.acos(T.MathUtils.clamp(axis.dot(tangent), -1, 1)) / ((INSERTION_TURN_RATE * Math.PI) / 180),
           ignition = wait - dv / (a * cap) / 2;
-        if (ignition > turn) return coast();
+        if (ignition > turn) {
+          this.coastRemaining = ignition - turn;
+          return coast();
+        }
         this.ignition = f.universalTime + ignition;
         this.insertion = 'circularise';
       }

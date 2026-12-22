@@ -8,10 +8,27 @@ const references = new WeakMap<Element, string | null>();
 export function renderStagingPanel(
   host: Element,
   parts: readonly StackPart[],
-  {flight = null, onSelect, onMove, onPreview, previewStage = null}: StageStackOptions
+  {
+    flight = null,
+    onSelect,
+    onMove,
+    onPreview,
+    previewStage = null,
+    selected = null,
+    onStagePart = null
+  }: StageStackOptions
 ): void {
   const stack = document.querySelector('#stageStack');
-  if (stack) renderStageStack(stack, parts, {flight, onSelect, onMove, onPreview, previewStage});
+  if (stack)
+    renderStageStack(stack, parts, {
+      flight,
+      onSelect,
+      onMove,
+      onPreview,
+      previewStage,
+      selected,
+      onStagePart
+    });
   // Flight refreshes this on a timer and rebuilds only when the staging changes; the workshop always rebuilds.
   if (!signatureChanged(host, flight ? stagingSignature(parts, flight) : '') && flight) return;
   host.replaceChildren();
@@ -50,7 +67,15 @@ export function renderStagingPanel(
     } else if (diagnostic.referenceId !== null) select.value = diagnostic.referenceId;
     select.onchange = () => {
       references.set(host, select.value);
-      renderStagingPanel(host, parts, {flight, onSelect, onMove, onPreview, previewStage});
+      renderStagingPanel(host, parts, {
+        flight,
+        onSelect,
+        onMove,
+        onPreview,
+        previewStage,
+        selected,
+        onStagePart
+      });
     };
     label.append(select);
     host.append(label);

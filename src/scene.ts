@@ -1,4 +1,5 @@
-import {overWater} from './surface-frame.js';
+import {fixedToInertial, overWater} from './surface-frame.js';
+import {PLANET} from './planet.js';
 // 3D scene core: renderer, scene, camera, orbit controls, lights, the
 // top-level groups, the editor markers and overlays, the registry of part objects and the camera framing.
 // No import-time scene creation: app.ts calls the create* functions at the places where these objects were
@@ -6,7 +7,14 @@ import {overWater} from './surface-frame.js';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
-import {flightFrameOffset, setOrbitUp} from './camera-up.js';
+import {
+  flightFrameOffset,
+  flightViewDistance,
+  flightViewOffset,
+  setOrbitUp,
+  sceneMouseButtons
+} from './camera-up.js';
+import {SUN_DIRECTION} from './power.js';
 import {bodyAltitude, bodyUp} from './celestial.js';
 import {workshopFrame} from './workshop-layout.js';
 import {state} from './app-state.js';
@@ -18,7 +26,8 @@ import {
   setContentTier,
   type RenderQuality
 } from './render-quality.js';
-import {RenderPipeline, supportedTier} from './render-pipeline.js';
+import {RenderPipeline, supportedTier, reversedDepthFor, gameToneMapping} from './render-pipeline.js';
+import {setMainDepthEncoding} from './scene-depth.js';
 import {installViewSpaceShadows, viewSpaceShadow} from './flight-shadows.js';
 import {isTouchDevice} from './touch-device.js';
 import {hangarEnvironment, renewHangarEnvironment} from './hangar-environment.js';
@@ -64,11 +73,28 @@ export function createRenderer(canvas: HTMLCanvasElement) {
     tier = supportedTier(tierOverride(location.search) ?? defaultTier(touch)),
     quality = renderQuality(touch, devicePixelRatio, 'main', tier);
   setContentTier(tier);
-  const renderer = new T.WebGLRenderer({canvas, antialias: quality.antialias, logarithmicDepthBuffer: true});
+  // Depth: reversed float on the HDR tiers where the browser can (hidden fragments are then rejected before
+  // they are shaded: on the pad a pixel is covered nine times over), logarithmic otherwise. See scene-depth.ts.
+  const reversed = reversedDepthFor(tier, location.search);
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    antialias: quality.antialias,
+    logarithmicDepthBuffer: !reversed,
+    reversedDepthBuffer: reversed
+  });
+  setMainDepthEncoding(renderer.capabilities.reversedDepthBuffer ? 'reversed' : 'log');
+  if (renderer.capabilities.reversedDepthBuffer) {
+    // Polygon offsets never worked in this view: the logarithmic buffer's gl_FragDepth overwrites the
+    // offset depth. They stay switched off here, so both depth paths draw the same picture (the skirts
+    // around the paving would otherwise climb over the taxiway).
+    const gl = renderer.getContext(),
+      offset = gl.polygonOffset.bind(gl);
+    gl.polygonOffset = () => offset(0, 0);
+  }
   renderer.setPixelRatio(quality.pixelRatio);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = shadowMapType(quality);
-  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMapping = gameToneMapping(location.search, tier);
   renderer.toneMappingExposure = 1.0;
   const scene = new T.Scene();
   scene.background = new T.Color('#293c49');
@@ -97,7 +123,16 @@ export function createView(viewport: HTMLElement): SceneCore {
   controls.enableDamping = true;
   controls.minDistance = 2;
   controls.maxDistance = 80;
-  controls.mouseButtons = {LEFT: null, MIDDLE: T.MOUSE.PAN, RIGHT: T.MOUSE.ROTATE};
+  controls.mouseButtons = sceneMouseButtons(false);
+  // Chosen as each button goes down, before OrbitControls (a listener on the canvas itself) reads it.
+  window.addEventListener(
+    'pointerdown',
+    e => {
+      if (e.target === canvas)
+        controls.mouseButtons = sceneMouseButtons(!!state.flight, e.shiftKey || e.ctrlKey || e.metaKey);
+    },
+    true
+  );
   let hangar = hangarEnvironment(renderer);
   scene.environment = hangar;
   // The hall's map is lost with the WebGL context; rebuilt when the context comes back.
@@ -108,7 +143,8 @@ export function createView(viewport: HTMLElement): SceneCore {
   });
   const ambient = new T.HemisphereLight('#c7e8ff', '#414346', 0.9);
   scene.add(ambient);
-  installViewSpaceShadows();
+  // The penumbra filter is the `high` tier's: the other tiers keep the stock lookup.
+  installViewSpaceShadows(quality.tier === 'high');
   const sun = new T.DirectionalLight('#fff0d8', 2.4);
   sun.position.set(12, 24, 12);
   sun.castShadow = true;
@@ -241,6 +277,11 @@ export function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
+/** An exhaust plume (engine-plume.ts) or anything under one: not part of the craft's outline. */
+function isPlume(object: T.Object3D): boolean {
+  for (let o: T.Object3D | null = object; o; o = o.parent) if ('nominalThrust' in o.userData) return true;
+  return false;
+}
 export function frame() {
   const {camera, controls, craftRoot} = sceneCore();
   setCameraUp(state.flight ? bodyUp(flightCenter(), state.flight.universalTime) : new T.Vector3(0, 1, 0));
@@ -266,18 +307,47 @@ export function frame() {
     return;
   }
   flightFocus.copy(flightCenter());
-  const water =
-    overWater(flightFocus, state.flight.universalTime) &&
-    bodyAltitude(flightFocus, state.flight.universalTime) <= fit.distance;
-  controls.target.copy(fit.target);
-  camera.position
-    .copy(fit.target)
-    .add(
-      flightFrameOffset(
-        fit.distance * (water ? 1 : 1.5),
-        bodyUp(flightCenter(), state.flight.universalTime),
-        water
-      )
-    );
+  const up = bodyUp(flightCenter(), state.flight.universalTime),
+    water =
+      overWater(flightFocus, state.flight.universalTime) &&
+      bodyAltitude(flightFocus, state.flight.universalTime) <= fit.distance;
+  if (water) {
+    controls.target.copy(fit.target);
+    camera.position.copy(fit.target).add(flightFrameOffset(fit.distance, up, true));
+    controls.update();
+    return;
+  }
+  // The craft alone (no exhaust plume), measured along the local vertical and across it.
+  const upright = new T.Quaternion().setFromUnitVectors(up, new T.Vector3(0, 1, 0)),
+    craft = new T.Box3(),
+    part = new T.Box3(),
+    corner = new T.Vector3();
+  for (const p of state.flight.parts)
+    objects.get(p.id)?.traverseVisible(o => {
+      if (!(o instanceof T.Mesh) || isPlume(o)) return;
+      o.geometry.boundingBox ?? o.geometry.computeBoundingBox();
+      if (!o.geometry.boundingBox) return;
+      part.copy(o.geometry.boundingBox);
+      for (let i = 0; i < 8; i++)
+        craft.expandByPoint(
+          corner
+            .set(
+              i & 1 ? part.max.x : part.min.x,
+              i & 2 ? part.max.y : part.min.y,
+              i & 4 ? part.max.z : part.min.z
+            )
+            .applyMatrix4(o.matrixWorld)
+            .applyQuaternion(upright)
+        );
+    });
+  if (craft.isEmpty()) return;
+  const size = craft.getSize(new T.Vector3()),
+    distance = flightViewDistance(size.y, Math.hypot(size.x, size.z), camera.fov, camera.aspect);
+  controls.target.copy(craft.getCenter(corner).applyQuaternion(upright.invert()));
+  // On the launch pad (within 40 m of the deck's middle) a small craft gets the pad's own view.
+  const onPad =
+    fixedToInertial(new T.Vector3(0, PLANET.radius, 0), state.flight.universalTime).distanceTo(flightFocus) <
+    40;
+  camera.position.copy(controls.target).add(flightViewOffset(distance, up, SUN_DIRECTION, size.y, onPad));
   controls.update();
 }

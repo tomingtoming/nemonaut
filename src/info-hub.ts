@@ -7,6 +7,9 @@ import {updateDepartureButton} from './departure-mode.js';
 import {updateFlightControls} from './flight-controls.js';
 import {formatUniversalTime} from './universal-time.js';
 import {moveStage} from './staging.js';
+import {editSymmetrySetting} from './symmetry.js';
+import {craftSummary, showCraftSummary} from './craft-summary.js';
+import {stagingHazards} from './stage-defaults.js';
 import {renderStagingPanel} from './staging-panel.js';
 import {powerTotals} from './power.js';
 import {PARTS} from './catalog.js';
@@ -44,7 +47,7 @@ export function refreshPanels() {
       descentPanel
     } = flightPanels(),
     {partWindows, designPartWindows} = partWindowPanels();
-  if (state.flight) $('#throttleVal', 'b').textContent = Math.round(state.flight.throttle * 100) + '%';
+  if (state.flight) setText($('#throttleVal', 'b'), Math.round(state.flight.throttle * 100) + '%');
   maneuverPanel.update();
   orbitalPanel.update();
   cruisePanel.update();
@@ -57,9 +60,10 @@ export function refreshPanels() {
   designPartWindows.update();
   updateExploration();
   $('#practiceNotice', 'span').hidden = !state.practiceSession;
-  $('#back', 'button').textContent = state.practiceSession ? '練習終了 · 組立棟へ' : '← 組立棟に戻る';
-  $('#quickSave', 'button').textContent = state.practiceSession ? '練習内保存 F5' : '飛行保存 F5';
-  $('#quickLoad', 'button').textContent = state.practiceSession ? '練習内復帰 F9' : '飛行復帰 F9';
+  setText($('#back', 'button'), state.practiceSession ? '練習終了 · 組立棟へ' : '← 組立棟に戻る');
+  // The key is its own piece: ui-chrome.ts draws it as a keycap, which a touch screen does not show.
+  setText($('#quickSave', 'button'), (state.practiceSession ? '練習内保存' : '飛行保存') + ' F5');
+  setText($('#quickLoad', 'button'), (state.practiceSession ? '練習内復帰' : '飛行復帰') + ' F9');
   updateDepartureButton(document, $('#environment', 'select').value);
   updateFlightControls(document, state.flight);
   designDiagnostics.update();
@@ -70,8 +74,8 @@ export function refreshPanels() {
   descentPanel.update();
   updateTransferGuide();
   const clock = formatUniversalTime(state.flight?.universalTime ?? state.universalTime);
-  $('#workshopTime', 'p').textContent = clock + (state.flight ? ' · 共通時刻' : ' · 停止中');
-  $('#universalTimeValue', 'span').textContent = clock;
+  setText($('#workshopTime', 'p'), clock + (state.flight ? ' · 共通時刻' : ' · 停止中'));
+  setText($('#universalTimeValue', 'span'), clock);
   updateThermalInfo();
 }
 /** Design statistics of the workshop craft or of the flight in progress, the checks and the staging panel. */
@@ -83,14 +87,17 @@ export function designStatistics() {
   const rcsParts = viewParts.filter(p => PARTS[p.type].monoprop),
     rcsCapacity = rcsParts.reduce((s, p) => s + (PARTS[p.type].monoprop ?? 0), 0),
     shown = state.flight;
-  $('#rcsInfo', 'p').textContent = rcsCapacity
-    ? 'RCS推進剤 ' +
-      (shown ? rcsParts.reduce((s, p) => s + (shown.fuel.get(p.id) || 0), 0).toFixed(2) : rcsCapacity) +
-      ' / ' +
-      rcsCapacity +
-      ' kg · 各ブロック内蔵'
-    : '';
-  $('#mass', 'b').textContent = (st.mass / 1000).toFixed(2);
+  setText(
+    $('#rcsInfo', 'p'),
+    rcsCapacity
+      ? 'RCS推進剤 ' +
+          (shown ? rcsParts.reduce((s, p) => s + (shown.fuel.get(p.id) || 0), 0).toFixed(2) : rcsCapacity) +
+          ' / ' +
+          rcsCapacity +
+          ' kg · 各ブロック内蔵'
+      : ''
+  );
+  setText($('#mass', 'b'), (st.mass / 1000).toFixed(2));
   const plan = stagePerformance(
     state.flight ? state.flight.parts : state.parts,
     state.flight?.fuel,
@@ -99,7 +106,34 @@ export function designStatistics() {
   // The workshop shows what lifts the craft off the launch site: sea-level thrust (vacuum thrust reads
   // up to a third too high for sea-level engines). In flight the figure stays the vacuum one.
   const liftoff = (state.flight ? plan[0]?.twr : plan[0]?.seaTwr) || 0;
-  $('#twr', 'b').textContent = liftoff.toFixed(2);
+  setText($('#twr', 'b'), liftoff.toFixed(2));
+  // Say what the two figures describe: the first burn (with everything that is still attached then) and
+  // the sum over every stage.
+  // The qualifier is its own element, so a narrow phone strip can show the name alone (style.css).
+  const label = (id: string, text: string, note: string, title: string) => {
+    const name = $(id, 'b').parentElement?.querySelector('span');
+    if (!name) throw Error('表示名がありません: ' + id);
+    setText(name, text);
+    let qualifier = name.querySelector('em');
+    if (!qualifier) {
+      qualifier = document.createElement('em');
+      name.append(qualifier);
+    }
+    setText(qualifier, note);
+    if (name.title !== title) name.title = title;
+  };
+  label(
+    '#twr',
+    '推力重量比',
+    state.flight ? '（いまの段）' : '（発射時）',
+    '最初に点火する段の推力 ÷ そのときの機体全体の重さ。1より大きいと浮き上がります。その段で切り離す部品は数えません。'
+  );
+  label(
+    '#dv',
+    'Δv',
+    state.flight ? '（残り全段）' : '（全段の合計）',
+    '全部の段を順番に使い切ったときの速度変化の合計（真空・損失なしの参考値）。段ごとの値は右下の段の表にあります。'
+  );
   // Δv belongs to the rocket stages; a craft with air-breathing engines only has none to show.
   const rockets = stagePerformance(
     state.flight ? state.flight.parts : state.parts,
@@ -107,27 +141,30 @@ export function designStatistics() {
     state.flight?.thermal,
     {rocketOnly: true}
   );
-  $('#dv', 'b').textContent = rockets.length
-    ? Math.round(rockets.reduce((s, p) => s + p.dv, 0)).toLocaleString()
-    : '—';
+  setText(
+    $('#dv', 'b'),
+    rockets.length ? Math.round(rockets.reduce((s, p) => s + p.dv, 0)).toLocaleString() : '—'
+  );
   const power = state.flight
       ? powerTotals(state.flight.parts, state.flight.charge)
       : {capacity: viewParts.reduce((n, p) => n + (PARTS[p.type].battery || 0), 0), stored: null},
     pt = state.flight?.telemetry.power;
-  $('#powerInfo', 'p').textContent =
+  setText(
+    $('#powerInfo', 'p'),
     '電力 ' +
-    (power.stored === null ? '容量 ' + power.capacity : power.stored.toFixed(1) + ' / ' + power.capacity) +
-    ' EC' +
-    (pt
-      ? ' · 発電 ' +
-        pt.generation.toFixed(2) +
-        ' / 消費 ' +
-        pt.consumption.toFixed(2) +
-        ' EC/s' +
-        (pt.eclipse ? ' · 天体の影' : '') +
-        (pt.ratio < 0.99 ? ' · ホイール出力低下' : '')
-      : '');
-  $('#count', 'b').textContent = String((state.flight ? state.flight.parts : state.parts).length);
+      (power.stored === null ? '容量 ' + power.capacity : power.stored.toFixed(1) + ' / ' + power.capacity) +
+      ' EC' +
+      (pt
+        ? ' · 発電 ' +
+          pt.generation.toFixed(2) +
+          ' / 消費 ' +
+          pt.consumption.toFixed(2) +
+          ' EC/s' +
+          (pt.eclipse ? ' · 天体の影' : '') +
+          (pt.ratio < 0.99 ? ' · ホイール出力低下' : '')
+        : '')
+  );
+  setText($('#count', 'b'), String((state.flight ? state.flight.parts : state.parts).length));
   comMarker.position.copy(st.com);
   // The body's lift and moment count with the surfaces' (gear up, as in cruise).
   let stability: ReturnType<typeof neutralPoint> = null;
@@ -147,16 +184,19 @@ export function designStatistics() {
     comMarker.position.applyQuaternion(state.flight.q).add(state.flight.pos);
     aeroMarker.position.applyQuaternion(state.flight.q).add(state.flight.pos);
   }
-  $('#aeroInfo', 'p').textContent = st.aero.weight
-    ? `翼面積 ${st.aero.area.toFixed(2)} m² · 静安定余裕 ${((stability?.staticMargin ?? 0) * 100).toFixed(0)}% MAC`
-    : st.aero.area
-      ? `翼面積 ${st.aero.area.toFixed(2)} m² · 縦向きの翼：水平飛行用の静安定余裕は対象外`
-      : '空力部品なし';
-  const warnings = [];
+  setText(
+    $('#aeroInfo', 'p'),
+    st.aero.weight
+      ? `翼面積 ${st.aero.area.toFixed(2)} m² · 静安定余裕 ${((stability?.staticMargin ?? 0) * 100).toFixed(0)}% MAC`
+      : st.aero.area
+        ? `翼面積 ${st.aero.area.toFixed(2)} m² · 縦向きの翼：水平飛行用の静安定余裕は対象外`
+        : '空力部品なし'
+  );
+  const warnings: [boolean, string][] = [];
   const hasControl = viewParts.some(p => PARTS[p.type].control),
     engines = viewParts.filter(p => PARTS[p.type].thrust),
     roots = viewParts.filter(p => !p.parent);
-  warnings.push([hasControl, '制御ユニット' + (hasControl ? '接続済み' : 'がありません')]);
+  warnings.push([hasControl, hasControl ? '制御ユニット接続済み' : '制御ユニットがありません']);
   warnings.push([
     roots.length === 1,
     roots.length === 1 ? '接続ツリー正常' : `独立した機体が ${roots.length} 個あります`
@@ -183,12 +223,22 @@ export function designStatistics() {
       (plan[0]?.seaTwr || 0) > 1,
       (plan[0]?.seaTwr || 0) > 1 ? '垂直離陸に必要な推力あり' : '垂直離陸には推力が不足'
     ]);
+  // A separator firing on the press that lights the engines it carries (stage-defaults.ts).
+  const hazard = state.flight ? undefined : stagingHazards(state.parts)[0];
+  if (hazard)
+    warnings.push([
+      false,
+      '段 ' +
+        String(hazard.stage).padStart(2, '0') +
+        '：点火と同時に切り離される部分があります · 右下の段で「分離」をあとの段へ'
+    ]);
   // Flight refreshes the checks on a timer and rebuilds them only when they change; the workshop
   // renders on edits and always rebuilds (its list of unfed engines has buttons).
   if (signatureChanged($('#checks', 'div'), state.flight ? JSON.stringify(warnings) : '') || !state.flight)
     $('#checks', 'div').innerHTML = warnings
       .map(([ok, s]) => `<div class="check ${ok ? '' : 'warn'}"><i>${ok ? '✓' : '!'}</i>${s}</div>`)
       .join('');
+  showCraftSummary($('#inspector', 'aside'), state.flight ? null : craftSummary(warnings));
   if (!state.flight && unfed.length) {
     const list = document.createElement('details'),
       summary = document.createElement('summary');
@@ -255,9 +305,27 @@ export function designStatistics() {
       designDiagnostics.preview(stage);
       updateInfo();
     },
+    selected: state.flight ? null : state.selected,
     onSelect: id => {
       hooks.cancelPlacement();
       hooks.select(id);
+      // The stage box then offers to move this part to another stage.
+      if (!state.flight) updateInfo();
+    },
+    onStagePart: (id, stage) => {
+      if (state.flight) return;
+      try {
+        const next = editSymmetrySetting(state.parts, id, 'stage', stage, state.linkSymmetry),
+          part = next.find(p => p.id === id);
+        if (!part) throw Error('段の部品が見つかりません: ' + id);
+        hooks.cancelPlacement();
+        hooks.checkpoint();
+        state.parts = next;
+        hooks.rebuild();
+        notify(PARTS[part.type].name + ' を段 ' + String(stage).padStart(2, '0') + ' へ移しました');
+      } catch (e) {
+        notify(errorMessage(e));
+      }
     },
     onMove: (stage, direction) => {
       if (state.flight) return;
@@ -267,7 +335,7 @@ export function designStatistics() {
         hooks.checkpoint();
         state.parts = next;
         hooks.rebuild();
-        notify('段 ' + stage + ' を ' + (stage + direction) + ' と交換しました');
+        notify('段 ' + stage + ' と段 ' + (stage + direction) + ' をまるごと入れ替えました');
       } catch (e) {
         notify(errorMessage(e));
       }

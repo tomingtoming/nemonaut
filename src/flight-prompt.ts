@@ -1,0 +1,56 @@
+// What the flight HUD says beyond its instruments (shown by ui-chrome.ts): the next key of a launch or
+// take-off while it matters, and the warnings a pilot must not miss. Pure: no DOM, no state.
+export interface PromptInput {
+  /** The first stage has fired. */
+  started: boolean;
+  landed: boolean;
+  crashed: boolean;
+  controllable: boolean;
+  throttle: number;
+  /** The vessel has an engine. */
+  thrust: boolean;
+  /** The wheel brake is on and the vessel has wheels. */
+  braked: boolean;
+  touch: boolean;
+}
+export interface Prompt {
+  /** The key (or, on touch, the on-screen button) to press. */
+  key: string;
+  text: string;
+}
+/** The next step of a launch or take-off while the vessel still stands on the ground; null otherwise. */
+export function flightPrompt(i: PromptInput): Prompt | null {
+  if (i.crashed || !i.controllable || !i.landed || !i.thrust) return null;
+  if (!i.started)
+    return i.throttle === 0
+      ? {key: i.touch ? '全推力' : 'Z', text: 'スロットル全開'}
+      : {key: i.touch ? '次段' : 'Space', text: 'エンジン点火'};
+  if (i.braked && i.throttle > 0) return {key: i.touch ? 'BRAKE' : 'B', text: 'ブレーキ解除'};
+  return null;
+}
+export interface AlertInput {
+  started: boolean;
+  landed: boolean;
+  crashed: boolean;
+  thrust: boolean;
+  fuelRatio: number;
+  heat: 'ok' | 'warning' | 'over';
+  /** Wings beyond their stall angle, on a vessel flown as an aircraft and off the ground. */
+  stalled: boolean;
+}
+export interface Alert {
+  level: 'warn' | 'danger';
+  text: string;
+}
+/** Warnings a pilot must not miss; most severe first. */
+export function flightAlerts(i: AlertInput): Alert[] {
+  const alerts: Alert[] = [];
+  if (i.crashed) return alerts;
+  if (i.heat === 'over') alerts.push({level: 'danger', text: '機内温度 限界'});
+  if (i.stalled) alerts.push({level: 'danger', text: '失速'});
+  if (i.thrust && i.started && i.fuelRatio <= 0) alerts.push({level: 'danger', text: '燃料切れ'});
+  else if (i.thrust && i.started && i.fuelRatio < 0.1)
+    alerts.push({level: 'warn', text: '燃料 残り ' + Math.max(1, Math.round(i.fuelRatio * 100)) + '%'});
+  if (i.heat === 'warning') alerts.push({level: 'warn', text: '機内温度 上昇'});
+  return alerts;
+}

@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {viewDepth, bufferDepth, depthRange, VIEW_DEPTH_GLSL} from '../dist/scene-depth.js';
+import {
+  viewDepth,
+  bufferDepth,
+  depthRange,
+  VIEW_DEPTH_GLSL,
+  mainDepthEncoding,
+  setMainDepthEncoding
+} from '../dist/scene-depth.js';
 
 // The main view's camera and the space centre's.
 const CAMERAS = [
@@ -45,4 +52,31 @@ test('the uniform carries log2(far + 1) only for a logarithmic buffer, and the G
     assert.ok(Math.abs((2 ** (d * log) - 1) / viewDepth(d, near, far, true) - 1) < 1e-9);
   assert.match(VIEW_DEPTH_GLSL, /uniform vec3 depthRange;/);
   assert.match(VIEW_DEPTH_GLSL, /float viewDepth\(float d\)/);
+});
+
+test('the reversed float buffer puts near at 1 and far at 0 and decodes to the distance it was written for', () => {
+  const near = 0.05,
+    far = 50000000;
+  assert.ok(Math.abs(bufferDepth(near, near, far, 'reversed') - 1) < 1e-12);
+  assert.equal(bufferDepth(far, near, far, 'reversed'), 0);
+  assert.equal(viewDepth(0, near, far, 'reversed'), far);
+  for (const distance of [0.08, 2, 13.7, 600, 40000, 9000000]) {
+    const depth = bufferDepth(distance, near, far, 'reversed');
+    assert.ok(depth > 0 && depth < 1);
+    assert.ok(Math.abs(viewDepth(depth, near, far, 'reversed') / distance - 1) < 1e-9);
+    // One step of a 32-bit float at that depth moves the decoded distance by well under a part in a million.
+    const step = Math.fround(depth) * 2 ** -23;
+    assert.ok(Math.abs(viewDepth(depth + step, near, far, 'reversed') / distance - 1) < 1e-6);
+  }
+  assert.deepEqual(depthRange(near, far, 'reversed'), [near, far, -1]);
+  assert.match(VIEW_DEPTH_GLSL, /bool depthEmpty\(float d\)/);
+});
+
+test('the main view names its encoding once, and `true` then means that encoding', () => {
+  assert.equal(mainDepthEncoding(), 'log');
+  setMainDepthEncoding('reversed');
+  assert.deepEqual(depthRange(0.05, 1000, true), [0.05, 1000, -1]);
+  assert.deepEqual(depthRange(1, 2500, false), [1, 2500, 0]);
+  setMainDepthEncoding('log');
+  assert.equal(depthRange(0.05, 1000, true)[2], Math.log2(1001));
 });

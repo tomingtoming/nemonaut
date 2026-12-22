@@ -10,7 +10,7 @@ from nemonaut_kit import *
 from nemonaut_family import *
 
 reset_scene()
-K = 5  # segments per corner of the section
+K = 6  # segments per corner of the section
 
 
 def section(y, s=1.0, dz=0.0):
@@ -57,7 +57,7 @@ def tail():
     def scale(t):
         return 1 - .7 * t ** 1.15
     rings = [section(2 - 4 * t, scale(t), (1 - scale(t)) * .625 * .62) for t in (0, .08, .22, .4, .6, .8, .93, 1)]
-    p.loft(rings, white)
+    p.loft(fair(rings, .3), white)
     pts = [(0, 2 - 4 * t, .625 * scale(t) + (1 - scale(t)) * .625 * .62 - .01) for t in (.45, .7, .98)]
     p.strip(pts, .05, .05, white, [(0, 0, 1)] * 3)
     p.strip([(0, 1.6, -.57), (0, .2, -.42)], .05, .03, dark, [(0, 0, -1)] * 2)
@@ -73,7 +73,7 @@ def firewall():
     square = section(-.2)
     import math as m_
     angs = [m_.atan2(z, x) for x, _, z in square]
-    p.loft([square, [(rs * m_.cos(a), .1, rs * m_.sin(a)) for a in angs], [(rs * m_.cos(a), .1475, rs * m_.sin(a)) for a in angs]], white,
+    p.loft(fair([square, [(rs * m_.cos(a), .1, rs * m_.sin(a)) for a in angs], [(rs * m_.cos(a), .1475, rs * m_.sin(a)) for a in angs]], .05), white,
            (True, False))
     for sx in (-1, 1):
         p.box((sx * .3, -.05, -.6), (.2, .2, .03), dark, .006)

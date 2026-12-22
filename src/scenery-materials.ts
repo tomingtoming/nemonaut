@@ -118,38 +118,47 @@ export function sceneryContext(
 // roofs), scUv (metres across the face: xz on floors, along-the-wall and height on walls), scAa (its
 // footprint per pixel), scLo/scMid/scFine (noise at 80 m, 11 m and 1.4 m), scHash(cell). They change scC
 // (albedo), scRough/scMetal (factors), scEmit (factor on the source emissive) and scGlow (added radiance).
+// Every repeating mark fades to nothing before it gets finer than the pixels (scAa is metres per pixel):
+// a far wall of tie holes or ribs that is only dimmed still beats against the pixel grid.
 const concrete = `
   scC *= .5 + .3 * scMid + .22 * scLo + .2 * (scFine - .5);
   float scWallF = 1. - scFlat;
+  // One more noise sample: rain streaks down walls, damp and oil on floors.
+  vec4 scWear = scN(scFlat > .5 ? scUv * .031 + .37 : vec2(scUv.x * .33, scUv.y * .017) + .2);
   // Walls: formwork lifts every 1.2 m with rows of tie holes, pour joints every 6 m, rain streaks.
-  float scLift = scLine(abs(fract(scUv.y / 1.2) - .5) * 1.2, .012, scAa) / (1. + scAa * scAa * 30.);
+  float scNear = 1. - smoothstep(.02, .09, scAa);
+  float scLift = scLine(abs(fract(scUv.y / 1.2) - .5) * 1.2, .012, scAa) * scNear;
   vec2 scTie = (fract(scUv / vec2(1.2, .6)) - .5) * vec2(1.2, .6);
-  float scHole = (1. - smoothstep(.022, .04 + scAa, length(scTie))) / (1. + scAa * scAa * 60.);
-  float scPour = scLine(abs(fract(scUv.x / 6.) - .5) * 6., .015, scAa) / (1. + scAa * scAa * 30.);
+  float scHole = (1. - smoothstep(.022, .04 + scAa, length(scTie))) * (1. - smoothstep(.012, .045, scAa));
+  float scPour = scLine(abs(fract(scUv.x / 6.) - .5) * 6., .015, scAa) * (1. - smoothstep(.08, .4, scAa));
   scC *= 1. - scWallF * (.3 * scLift + .55 * scHole + .35 * scPour);
-  scC *= 1. + scWallF * .1 * scLine(abs(abs(fract(scUv.y / 1.2) - .5) * 1.2 - .035), .012, scAa) / (1. + scAa * scAa * 30.);
-  scC *= .9 + .2 * scHash(floor(vec2(scUv.x / 6., scUv.y / 1.2))) * scWallF;
-  float scStreak = smoothstep(.42, .8, scN(vec2(scUv.x * .45, scUv.y * .03) + .2).a);
-  scC *= 1. - scWallF * .38 * scStreak;
+  scC *= 1. + scWallF * .1 * scLine(abs(abs(fract(scUv.y / 1.2) - .5) * 1.2 - .035), .012, scAa) * scNear;
+  scC *= 1. + scWallF * (.2 * scHash(floor(vec2(scUv.x / 6., scUv.y / 1.2))) - .1) * (1. - smoothstep(.15, .5, scAa));
+  float scStreak = smoothstep(.5, .85, scWear.a) * scWallF;
+  scC *= 1. - .26 * scStreak;
   scC *= mix(1., mix(.5, 1., smoothstep(0., 1.6, scP.y)), scWallF);
-  // Floors: slab joints with a light arris, slab-to-slab tone, damp blotches and glossy oil stains.
+  // Floors: slab joints with a light arris and dirt gathered along them, slab-to-slab tone, damp
+  // blotches and glossy oil stains.
   vec2 scG = abs(fract(scUv / 6.) - .5) * 6.;
-  float scJ = min(scG.x, scG.y), scJf = scFlat / (1. + scAa * scAa * 9.);
+  float scJ = min(scG.x, scG.y), scJf = scFlat * (1. - smoothstep(.25, 1.2, scAa));
   scC *= 1. - .6 * scLine(scJ, .035, scAa) * scJf;
   scC *= 1. + .14 * scLine(abs(scJ - .1), .03, scAa) * scJf;
-  scC *= mix(1., .86 + .28 * scHash(floor(scUv / 6. + .5)), scFlat);
-  vec4 scDamp = scN(scUv * .031 + .37);
-  float scBlot = smoothstep(.5, .85, scDamp.a) * scFlat;
-  float scOil = smoothstep(.7, .78, scDamp.r * .7 + scMid * .3) * scFlat;
+  scC *= 1. - .2 * (1. - smoothstep(0., .55, scJ)) * smoothstep(.35, .75, scMid) * scFlat;
+  scC *= mix(1., .86 + .28 * scHash(floor(scUv / 6. + .5)), scFlat * (1. - smoothstep(1., 3., scAa)));
+  float scBlot = smoothstep(.5, .85, scWear.a) * scFlat;
+  float scOil = smoothstep(.7, .78, scWear.r * .7 + scMid * .3) * scFlat;
   scC *= 1. - .14 * scBlot;
   scC = mix(scC, scC * vec3(.62, .6, .57), scOil * .7);
   scRough = mix(.95 + .25 * scMid, .38, max(scOil, scBlot * .45));
   #ifdef SC_PAD
     float scR = length(scP.xz);
-    // Blast scorch: a dark heart, radial tongues, and soot thrown along the two flame channels.
+    // Blast scorch: a dark heart, radial tongues, and soot thrown along the two flame channels and out
+    // of the deflectors at their north ends.
     float scTongue = scN(vec2(atan(scP.z, scP.x) * .55, scR * .011)).r;
     float scBurn = (1. - smoothstep(7., 30., scR)) * (.3 + 1.1 * scTongue);
-    scBurn = max(scBurn, (1. - smoothstep(2.5, 9., abs(abs(scP.x) - 14.))) * (1. - smoothstep(11., 37., abs(scP.z))) * (.4 + .8 * scLo));
+    float scChannel = 1. - smoothstep(2.5, 9., abs(abs(scP.x) - 14.));
+    scBurn = max(scBurn, scChannel * (1. - smoothstep(11., 37., abs(scP.z))) * (.4 + .8 * scLo));
+    scBurn = max(scBurn, scChannel * (1. - smoothstep(4., 20., abs(scP.z + 22.))) * (.25 + 1.1 * scTongue) * scFlat);
     scBurn = max(scBurn, (1. - smoothstep(9., 15., scR)) * .75);
     scC = mix(scC, scC * vec3(.2, .17, .15), clamp(scBurn, 0., .88));
     scRough = mix(scRough, 1.2, clamp(scBurn, 0., 1.));
@@ -157,11 +166,20 @@ const concrete = `
     float scBlast = step(abs(abs(abs(scP.x) - 14.) - 2.8), .45) * step(abs(scP.z), 12.3);
     scC *= 1. - scBlast * scWallF * .55 * (1. - smoothstep(.1, 1.3, scP.y - .5 * scStreak));
     float scBand = scBlast * scWallF * smoothstep(1.42, 1.44, scP.y) * (1. - smoothstep(1.7, 1.72, scP.y));
-    vec3 scHazard = mix(vec3(.75, .5, .04), vec3(.03), step(.5, fract((scUv.x + scP.y) * 1.1)));
+    float scStripe = fract((scUv.x + scP.y) * 1.1);
+    vec3 scHazard = mix(vec3(.75, .5, .04), vec3(.03), smoothstep(.5 - scAa, .5 + scAa, scStripe) * (1. - smoothstep(1. - scAa * 2., 1., scStripe)));
+    scHazard = mix(scHazard, vec3(.2, .14, .03), smoothstep(.15, .45, scAa));
     scC = mix(scC, scHazard * (.6 + .5 * scMid) * (1. - .5 * scStreak), scBand * (.55 + .45 * step(.3, scFine)));
+    // Deflector faces: baked brown-black where the flame hits, streaked upward.
+    float scDeflect = step(abs(abs(scP.x) - 14.), 2.56) * step(abs(scP.z + 14.3), 2.15) * step(.06, scP.y);
+    scC = mix(scC, vec3(.035, .028, .024) * (.6 + .9 * scMid), scDeflect * (.55 + .4 * scTongue));
     // Tyre tracks of the transporter between the gate and the deck.
     float scTyre = (1. - smoothstep(.1, .34, abs(abs(scP.x + .5 * sin(scP.z * .11)) - 2.3))) * smoothstep(9., 13., scP.z) * scFlat;
-    scC *= 1. - .4 * scTyre * smoothstep(.25, .6, scDamp.g);
+    scC *= 1. - .4 * scTyre * smoothstep(.25, .6, scWear.g);
+    // Rust and lime running down from the fixings of the pipe supports and mast footings is left to
+    // the steel; here only the damp fan each deluge nozzle leaves toward the deck.
+    vec2 scNoz = abs(scP.xz) - 9.6;
+    scC *= 1. - .22 * scFlat * (1. - smoothstep(.3, 3.2, length(scNoz))) * smoothstep(.3, .7, scWear.g);
   #endif
 `;
 // Tar-sealed cracks: iso-lines of the blotchy noise, kept to patches so they do not read as contours.
@@ -176,13 +194,27 @@ const scorched = `
   scC *= .6 + .8 * scMid;
   scC += vec3(.012, .007, .004) * smoothstep(.4, .9, scLo) + .006 * scFine;
   scRough = .8 + .4 * scMid;
+  #ifdef SC_PAD
+    // The deck under the engines: an ablated pale heart, soot spokes thrown outward, a ring of
+    // heat-browned refractory, and the joints of its segments.
+    float scR = length(scP.xz), scA = atan(scP.z, scP.x);
+    // Noise along the direction from the centre (a circle in the texture: no seam where the angle wraps).
+    float scSpoke = scN(normalize(scP.xz + 1e-4) * 1.1 + scR * .03).r;
+    scC = mix(scC, vec3(.075, .068, .06) * (.6 + .8 * scFine), (1. - smoothstep(.6, 3.2, scR + 1.5 * (scSpoke - .5))) * .7);
+    scC = mix(scC, vec3(.06, .038, .026) * (.5 + scMid), smoothstep(2.5, 4.5, scR) * (1. - smoothstep(5., 7.8, scR)) * smoothstep(.45, .75, scSpoke) * .55);
+    scC *= .78 + .4 * smoothstep(.25, .75, scSpoke);
+    float scSeg = min(abs(fract(scA / .5236) - .5) * .5236 * max(scR, .5), abs(scR - 4.));
+    scC *= 1. - .35 * scLine(scSeg, .025, scAa) * step(scR, 8.1) * (1. - smoothstep(.1, .5, scAa));
+    scRough = mix(scRough, 1.3, .5);
+  #endif
 `;
 const steel = `
   scC *= .82 + .36 * scMid;
   #ifdef SC_PAD
     vec2 scT = abs(scP.xz - vec2(-22., -12.));
-    if (max(scT.x, scT.y) < 4.4 && scP.y > 1.) {
-      // Obstruction marking on the service tower: seven bands, red at both ends.
+    if (max(scT.x, scT.y) < 4.4 && scP.y > 1. && distance(scC, vec3(.12, .21, .23) * (.82 + .36 * scMid)) < .05) {
+      // Obstruction marking on the service tower's structural steel (the vertices the model paints
+      // steel blue; rails, stairs, screens and pipes keep their own paint): seven bands, red at both ends.
       scC = mix(vec3(.5, .07, .04), vec3(.7, .7, .66), step(.5, fract(scP.y / 9.714))) * (.8 + .4 * scMid);
       scMetal = .35;
     }
@@ -195,16 +227,21 @@ const steel = `
 const cladding = `
   scC *= .88 + .16 * scMid + .1 * scLo;
   float scWall = 1. - scFlat;
-  // Profiled sheet: fine vertical ribs, then panels with a shadowed seam and a lit lip beside it.
-  scC *= 1. + scWall * .07 * sin(scUv.x * 15.7) / (1. + scAa * scAa * 200.);
+  // Profiled sheet: fine vertical ribs (gone before they get finer than two pixels), then panels with a
+  // shadowed seam and a lit lip beside it.
+  scC *= 1. + scWall * .07 * sin(scUv.x * 15.7) * (1. - smoothstep(.03, .1, scAa));
   vec2 scPn = scUv / vec2(3.2, 2.4);
   vec2 scPg = abs(fract(scPn) - .5) * vec2(3.2, 2.4);
-  float scPd = min(scPg.x, scPg.y), scPf = scWall / (1. + scAa * scAa * 16.);
+  float scPd = min(scPg.x, scPg.y), scPf = scWall * (1. - smoothstep(.2, .8, scAa));
   scC *= 1. - .45 * scLine(scPd, .03, scAa) * scPf;
   scC *= 1. + .1 * scLine(abs(scPd - .09), .03, scAa) * scPf;
-  scC *= mix(1., .9 + .16 * scHash(floor(scPn + .5)), scWall);
-  scC *= 1. - .16 * scWall * smoothstep(.55, .85, scN(vec2(scUv.x * .9, scUv.y * .03)).a);
-  scC *= mix(1., mix(.55, 1., smoothstep(0., 3., scP.y)), scWall);
+  scC *= mix(1., .9 + .16 * scHash(floor(scPn + .5)), scWall * (1. - smoothstep(.5, 1.5, scAa)));
+  // Weather: streaks of dirt washed down the sheet, darker under the eaves line of every panel row,
+  // rust blooming at a few seams, grime splashed up from the ground.
+  float scRun = scN(vec2(scUv.x * .33, scUv.y * .017)).a;
+  scC *= 1. - .18 * scWall * smoothstep(.5, .85, scRun);
+  scC = mix(scC, vec3(.3, .16, .07) * (.7 + .6 * scFine), scWall * .3 * smoothstep(.72, .9, scRun * .6 + scMid * .4) * (1. - smoothstep(.0, .5, scPg.y)));
+  scC *= mix(1., mix(.5, 1., smoothstep(0., 3., scP.y)), scWall);
   scRough = .8 + .35 * scMid;
   // Night: ground floods wash the walls, in pools along the base.
   scGlow += scC * vec3(1., .8, .55) * scNight * scWall * exp(-max(scP.y, 0.) / 11.) *
@@ -271,28 +308,20 @@ const RECIPES: Record<string, string> = {
 };
 /** Materials of the launch complex: their origin is the deck centre and they get the pad's own lights. */
 const PAD_MATERIALS = new Set([
-  'Aggregate',
-  'Coastal scrub',
-  'Concrete variation',
   'Oxidised blue steel',
-  'Oxidised fasteners',
   'Safety ochre',
   'Scorched graphite',
   'Service road',
   'Warm floodlight',
   'Warm white paint',
-  'Warning beacon',
   'Weathered warm concrete'
 ]);
 /** Pad layers that lie flat on the ground or far from the deck: they never need to cast a shadow. */
 export const FLAT_PAD_MATERIALS = new Set([
-  'Aggregate',
-  'Coastal scrub',
-  'Concrete variation',
-  'Oxidised fasteners',
+  'Safety ochre',
+  'Scorched graphite',
   'Service road',
-  'Warm floodlight',
-  'Warning beacon'
+  'Warm floodlight'
 ]);
 // The fourth floodlight mast and the tower's work lights are not real lights (the pad's budget is three):
 // their diffuse light on the pad's own surfaces is added here, unshadowed. 350 = 1100 cd / pi, the radiance
@@ -301,7 +330,9 @@ const padLights = `
   #ifdef SC_PAD
     vec3 scMast = vec3(-30., 10.7, -26.) - scP;
     // Only on the deck and what stands on it: the ground beyond has no such light.
-    float scLit = max(dot(scNn, normalize(scMast)), 0.) * 350. / (dot(scMast, scMast) + 6.) *
+    // The same cone as the three real floodlights (launchpad-scenery.ts): aimed at the deck's middle.
+    float scCone = smoothstep(.7648, 1., dot(-normalize(scMast), vec3(.7504, -.1176, .6503)));
+    float scLit = max(dot(scNn, normalize(scMast)), 0.) * 730. / (dot(scMast, scMast) + 6.) * scCone *
       (1. - smoothstep(36., 40., max(abs(scP.x), abs(scP.z))));
     vec2 scTw = abs(scP.xz - vec2(-22., -12.));
     float scWork = step(max(scTw.x, scTw.y), 7.5) * step(1., scP.y) * (.25 + .75 * exp(-3. * fract((scP.y - 2.) / 4.)));
@@ -442,6 +473,11 @@ export function sceneryMaterial(material: T.Material, context: SceneryContext): 
     // The models' emissive strength was tuned for the old direct rendering: the recipes set the level.
     dressed.emissiveIntensity = 1;
     dressed.envMapIntensity = 0.6;
+    // The models export double-sided; every layer behind the nearest is shaded in full on `low` (and
+    // inside one merged mesh on every tier), so only the faces turned to the eye are drawn. Shadows keep
+    // both sides: a single-sided sheet must still shade the ground.
+    dressed.side = T.FrontSide;
+    dressed.shadowSide = T.DoubleSide;
     patchScenery(dressed, context, {
       name: source.name,
       recipe: RECIPES[source.name] ?? plain,
@@ -615,12 +651,19 @@ export function lampGlows(
         vColor = min(vColor, vec3(2.2 + 14. * clamp(pixels / lampShape.y - 1., 0., 1.)));
         #include <logdepthbuf_vertex>
       }`,
+    // A lamp seen through a lens: a small hot core (HDR, so the bloom carries its glow), a tight halo, and
+    // a faint horizontal streak. The halo stays under the bloom threshold: a rack of six does not add up
+    // to a disc many times the fixture's size.
     fragmentShader: `varying vec3 vColor;
       #include <logdepthbuf_pars_fragment>
       void main() {
         #include <logdepthbuf_fragment>
-        float r = length(gl_PointCoord - .5) * 2.;
-        gl_FragColor = vec4(vColor * (exp(-r * r * 14.) + .16 * pow(max(1. - r, 0.), 3.)), 1.);
+        vec2 p = (gl_PointCoord - .5) * 2.;
+        float r = length(p);
+        float core = exp(-r * r * 22.),
+          halo = .07 * pow(max(1. - r, 0.), 3.),
+          streak = .1 * exp(-abs(p.y) * 26.) * pow(max(1. - abs(p.x), 0.), 2.);
+        gl_FragColor = vec4(vColor * core + min(vColor, vec3(6.)) * (halo + streak), 1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
@@ -759,7 +802,7 @@ export function lightPool(
         void main() {
           #include <logdepthbuf_fragment>
           float fall = 1. - smoothstep(.25, 1., length(vPool) / scRadius);
-          gl_FragColor = vec4(vec3(.085, .07, .04) * fall * fall * scNight, 1.);
+          gl_FragColor = vec4(vec3(.026, .022, .013) * fall * fall * scNight, 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`

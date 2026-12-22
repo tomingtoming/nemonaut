@@ -169,6 +169,40 @@ def aerofoil(count=8, te=.02, thickness=1.0):
     return upper + lower
 
 
+def fair(rings, step):
+    """Resamples the rings of a loft along its length, every `step` metres or closer, on a monotone cubic
+    through each point's stations: a hull drawn from a few sections becomes a fair surface instead of flat
+    panels creased at each station. The given rings stay where they are, and no coordinate leaves the range
+    of its two neighbouring stations, so the outline and the end faces are the designer's."""
+    count = len(rings)
+    if count < 3:
+        return rings
+    s = [0.0]
+    for a, b in zip(rings, rings[1:]):
+        s.append(s[-1] + max(1e-6, max(math.dist(p, q) for p, q in zip(a, b))))
+    h = [s[j + 1] - s[j] for j in range(count - 1)]
+
+    def tangents(v):
+        d = [(v[j + 1] - v[j]) / h[j] for j in range(count - 1)]
+        m = [d[0]] + [0.0 if d[j - 1] * d[j] <= 0 else
+                      3 * (h[j - 1] + h[j]) / ((2 * h[j] + h[j - 1]) / d[j - 1] + (h[j] + 2 * h[j - 1]) / d[j])
+                      for j in range(1, count - 1)] + [d[-1]]
+        return m
+    curves = []
+    for i in range(len(rings[0])):
+        curves.append([(v, tangents(v)) for v in ([ring[i][c] for ring in rings] for c in range(3))])
+    out = []
+    for j in range(count - 1):
+        steps = max(1, math.ceil(h[j] / step))
+        for k in range(steps):
+            t = k / steps
+            a, b, c, e = 2 * t ** 3 - 3 * t ** 2 + 1, t ** 3 - 2 * t ** 2 + t, -2 * t ** 3 + 3 * t ** 2, t ** 3 - t ** 2
+            out.append([tuple(a * v[j] + b * h[j] * m[j] + c * v[j + 1] + e * h[j] * m[j + 1] for v, m in point)
+                        for point in curves])
+    out.append([tuple(p) for p in rings[-1]])
+    return out
+
+
 def rounded_rect(w, h, corner, k=3):
     """Counter-clockwise outline of a w x h rectangle with rounded corners, k segments each."""
     corner = max(1e-5, min(corner, .499 * w, .499 * h))

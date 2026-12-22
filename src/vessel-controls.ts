@@ -30,7 +30,7 @@ export interface ControlRow {
   action: string;
   how: string;
 }
-type VesselParts = readonly Pick<Part, 'type' | 'stage' | 'driveEnabled' | 'steeringEnabled'>[];
+export type VesselParts = readonly Pick<Part, 'type' | 'stage' | 'driveEnabled' | 'steeringEnabled'>[];
 
 /** A wheel with a motor capability and its own drive switch not off. */
 export function hasPoweredWheel(parts: VesselParts): boolean {

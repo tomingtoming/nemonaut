@@ -7,6 +7,7 @@ import {PARTS, nodes, nodePoint, nodeAxis, preset} from '../dist/catalog.js';
 import {occupiedNodes, nodeAvailable} from '../dist/attachment-nodes.js';
 import {symmetryCopies, symmetricParts} from '../dist/symmetry-placement.js';
 import {TouchPlacementTaps} from '../dist/touch-placement.js';
+import {placementStages} from '../dist/stage-defaults.js';
 // A built module as a script: drop its imports and exports (dist is esbuild output from src/*.ts).
 const script = url =>
   readFileSync(url, 'utf8')
@@ -41,6 +42,7 @@ function placement(state) {
     nodeAvailable,
     symmetryCopies,
     symmetricParts,
+    placementStages,
     TouchPlacementTaps,
     state,
     objects,

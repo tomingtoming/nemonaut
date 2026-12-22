@@ -7,7 +7,9 @@ import {mountWorkshopSymmetry, type WorkshopSymmetry} from './workshop-symmetry.
 import {updateDepartureButton} from './departure-mode.js';
 import {PARTS, CATEGORIES, preset, type PartType} from './catalog.js';
 import {loadCraft, saveCraft, type SavedCraftInput} from './craft-save.js';
-import {metrics} from './metrics.js';
+import {metrics, exampleId} from './metrics.js';
+import {isStarterCraft} from './beginner-craft.js';
+import {askChoice} from './choice-dialog.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, $$, dataValue, notify, errorMessage, showModal} from './ui-common.js';
@@ -55,6 +57,111 @@ export function applySnap() {
   gizmo.setTranslationSnap($('#snap', 'input').checked ? 0.25 : null);
   gizmo.setRotationSnap($('#snap', 'input').checked ? Math.PI / 12 : null);
 }
+/** The example craft that are built lying down: they open the horizontal bay. */
+const HORIZONTAL_EXAMPLES: readonly string[] = [
+  'plane',
+  'transport',
+  'transport-cargo',
+  'boat',
+  'sub',
+  'plane-large',
+  'boat-large',
+  'sub-large',
+  'rover',
+  'courier'
+];
+function loadExample(k: string) {
+  checkpoint();
+  // End any placement first: setBay redraws the attach markers from the parts' scene objects,
+  // which the new craft does not have until the rebuild below.
+  cancelPlacement();
+  state.selected = null;
+  state.parts = preset(k);
+  metrics.example(k);
+  $('#craftName', 'input').value = exampleTable[k][0];
+  setBay(HORIZONTAL_EXAMPLES.includes(k) ? 'sph' : 'vab');
+  $('#environment', 'select').value = exampleTable[k][3];
+  $('#targetPractice', 'select').value = exampleTable[k][4] === 'rendezvous' ? 'rendezvous' : '';
+  updateDepartureButton(document, $('#environment', 'select').value);
+  hooks.rebuild();
+  frame();
+}
+/** Work that a sample would replace: a craft that is neither a starter nor an untouched sample. */
+function hasOwnWork(): boolean {
+  return (
+    state.parts.length > 0 &&
+    !isStarterCraft(state.parts) &&
+    exampleId(state.parts, $('#environment', 'select').value) === 'custom'
+  );
+}
+/** The sample dialog on one group's tab (default: the group of the current bay), with an optional first line. */
+export function openExamples(first?: string, intro = '') {
+  if (state.flight) return;
+  let group = first ?? (state.bayMode === 'sph' ? 'vehicle' : 'rocket');
+  function render() {
+    const selectedGroup = exampleGroups.find(g => g.id === group);
+    if (!selectedGroup) throw Error('見本機の種類が見つかりません: ' + group);
+    showModal(
+      '<h2>見本機</h2><p class="exampleIntro"></p><nav class="exampleGroups" aria-label="見本機の種類">' +
+        exampleGroups
+          .map(
+            g => `<button data-example-group="${g.id}" aria-pressed="${g.id === group}">${g.label}</button>`
+          )
+          .join('') +
+        '</nav><div class="examplegrid">' +
+        selectedGroup.keys
+          .map(k => {
+            const v = exampleTable[k];
+            return `<button data-example="${k}"><b>${v[1]}</b><span>${v[0]}<br>${v[2]}</span></button>`;
+          })
+          .join('') +
+        '</div>'
+    );
+    $('.exampleIntro', 'p').textContent = intro;
+    $('.exampleIntro', 'p').hidden = !intro;
+    $$('[data-example-group]', 'button').forEach(
+      b =>
+        (b.onclick = () => {
+          group = dataValue(b, 'exampleGroup');
+          render();
+        })
+    );
+    $$('[data-example]', 'button').forEach(
+      b =>
+        (b.onclick = () => {
+          const k = dataValue(b, 'example');
+          $('#modal', 'dialog').close();
+          // A sample replaces the craft being built: ask first when that craft is the player's own work.
+          if (!hasOwnWork()) loadExample(k);
+          else
+            askChoice(
+              '作りかけの機体を見本機と入れかえますか？',
+              [
+                'いまの機体「' +
+                  $('#craftName', 'input').value +
+                  '」は見本機「' +
+                  exampleTable[k][0] +
+                  '」に置きかわります。',
+                '残したいときは、先に「保存」を押してください（入れかえた直後なら Ctrl+Z でもどせます）。'
+              ],
+              [{label: '入れかえる', primary: true, run: () => loadExample(k)}, {label: 'やめる'}]
+            );
+        })
+    );
+  }
+  render();
+}
+/**
+ * The horizontal bay opened with the untouched starter rocket standing in it: offer the aircraft samples,
+ * since a rocket is not what this bay is for.
+ */
+export function offerAircraftSamples() {
+  if (state.flight || state.atCenter || !isStarterCraft(state.parts)) return;
+  openExamples(
+    'vehicle',
+    '横組立棟（SPH）は、飛行機やローバーを作る場所です。まずは見本機を開いて飛ばしてみましょう。'
+  );
+}
 export function wireWorkshopToolbar() {
   const {aeroMarker, comMarker} = editorMarkers();
   const newButton = document.createElement('button');
@@ -69,76 +176,13 @@ export function wireWorkshopToolbar() {
     cancelPlacement();
     $('#craftName', 'input').value = 'Untitled / 01';
     hooks.rebuild();
-    notify('部品を選び、床面をクリックして最初の部品を置けます');
+    notify(
+      document.body.classList.contains('touch')
+        ? '部品を選び、床面をタップして最初の部品を置けます'
+        : '部品を選び、床面をクリックして最初の部品を置けます'
+    );
   };
-  $('#examples', 'button').onclick = () => {
-    if (state.flight) return;
-    let group = state.bayMode === 'sph' ? 'vehicle' : 'rocket';
-    function render() {
-      const selectedGroup = exampleGroups.find(g => g.id === group);
-      if (!selectedGroup) throw Error('見本機の種類が見つかりません: ' + group);
-      showModal(
-        '<h2>見本機</h2><nav class="exampleGroups" aria-label="見本機の種類">' +
-          exampleGroups
-            .map(
-              g => `<button data-example-group="${g.id}" aria-pressed="${g.id === group}">${g.label}</button>`
-            )
-            .join('') +
-          '</nav><div class="examplegrid">' +
-          selectedGroup.keys
-            .map(k => {
-              const v = exampleTable[k];
-              return `<button data-example="${k}"><b>${v[1]}</b><span>${v[0]}<br>${v[2]}</span></button>`;
-            })
-            .join('') +
-          '</div>'
-      );
-      $$('[data-example-group]', 'button').forEach(
-        b =>
-          (b.onclick = () => {
-            group = dataValue(b, 'exampleGroup');
-            render();
-          })
-      );
-      $$('[data-example]', 'button').forEach(
-        b =>
-          (b.onclick = () => {
-            const k = dataValue(b, 'example');
-            checkpoint();
-            // End any placement first: setBay redraws the attach markers from the parts' scene objects,
-            // which the new craft does not have until the rebuild below.
-            cancelPlacement();
-            state.selected = null;
-            state.parts = preset(k);
-            metrics.example(k);
-            $('#craftName', 'input').value = exampleTable[k][0];
-            setBay(
-              [
-                'plane',
-                'transport',
-                'transport-cargo',
-                'boat',
-                'sub',
-                'plane-large',
-                'boat-large',
-                'sub-large',
-                'rover',
-                'courier'
-              ].includes(k)
-                ? 'sph'
-                : 'vab'
-            );
-            $('#environment', 'select').value = exampleTable[k][3];
-            $('#targetPractice', 'select').value = exampleTable[k][4] === 'rendezvous' ? 'rendezvous' : '';
-            updateDepartureButton(document, $('#environment', 'select').value);
-            hooks.rebuild();
-            frame();
-            $('#modal', 'dialog').close();
-          })
-      );
-    }
-    render();
-  };
+  $('#examples', 'button').onclick = () => openExamples();
   $('#aero', 'button').onclick = () => {
     aeroMarker.visible = !aeroMarker.visible;
     $('#aero', 'button').classList.toggle('active', aeroMarker.visible);
@@ -154,7 +198,10 @@ export function wireWorkshopToolbar() {
     $('#symmetryAxis', 'button')
   );
   $('#vab', 'button').onclick = () => setBay('vab');
-  $('#sph', 'button').onclick = () => setBay('sph');
+  $('#sph', 'button').onclick = () => {
+    setBay('sph');
+    offerAircraftSamples();
+  };
   $('#frame', 'button').onclick = frame;
   $('#com', 'button').onclick = () => {
     comMarker.visible = !comMarker.visible;

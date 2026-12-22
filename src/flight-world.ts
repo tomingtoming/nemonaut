@@ -4,10 +4,20 @@
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
 import {MOON, bodyState, bodyUp, bodyOrbitState} from './celestial.js';
-import {FlightScenery, moonMaterial, setSurfacePatch, surfaceMaterial} from './flight-scenery.js';
+import {
+  FlightScenery,
+  MOON_NOISE_FRAME,
+  moonMaterial,
+  setSurfacePatch,
+  surfaceMaterial
+} from './flight-scenery.js';
+import {moonRocks, type MoonRocks} from './moon-rocks.js';
+import {CAP_COARSE_GROWTH, CAP_FINE_FROM, CAP_GROWTH, CAP_RING_MAX, CAP_SPOKES} from './surface-shaders.js';
 import {warmNoise} from './sky-noise.js';
-import {loadCampus, addPadBuildings, addRunwayHangar} from './campus-scenery.js';
-import {addLaunchpad} from './launchpad-scenery.js';
+import {warmGroundTextures} from './ground-texture.js';
+import {warmFoliageAtlas} from './foliage-texture.js';
+import {loadCampus, addPadBuildings, addRunwayHangar, warmFlightWoods} from './campus-scenery.js';
+import {addLaunchpad, warmLandMask} from './launchpad-scenery.js';
 import {addSurveyMarkers} from './survey-markers.js';
 import {addRunwayMarkings} from './runway-scenery.js';
 import {RUNWAY} from './runway-navigation.js';
@@ -20,6 +30,9 @@ import {disposeVisuals} from './part-visuals.js';
 let surfacePatch: T.Mesh, moonPatch: T.Mesh;
 let planetGlobe: T.Mesh, moonGlobe: T.Mesh, groundFacilities: T.Group, runwaySite: T.Group;
 let moonGlobeMaterial: T.Material;
+let rocks: MoonRocks | null = null;
+const rockEye = new T.Vector3(),
+  rockCraft = new T.Vector3();
 /** Angular radius of the exact surface caps: beyond the horizon up to low orbit. */
 const PATCH_EXTENT = 0.62,
   // The globe is cut out a little inside the cap's rim so the two overlap.
@@ -30,11 +43,16 @@ const PATCH_EXTENT = 0.62,
  * there), and round to the horizon.
  */
 function surfaceCap(radius: number): T.BufferGeometry {
-  const spokes = 144,
+  const spokes = CAP_SPOKES,
     arcs: number[] = [];
-  // Rings no wider than 5 km: the far rings draw the horizon seen from altitude, and beyond 4 km from
-  // the craft they carry the distant relief (see reliefVertexGLSL).
-  for (let arc = 30; arc < PATCH_EXTENT * radius; arc += Math.min(arc * 0.09, 5000)) arcs.push(arc);
+  // The far rings draw the horizon seen from altitude, and beyond 4 km from the craft they carry the
+  // distant relief, read at the mesh's own spacing (see reliefParsGLSL, which these numbers are shared with).
+  for (
+    let arc = 30;
+    arc < PATCH_EXTENT * radius;
+    arc += Math.min(arc * (arc < CAP_FINE_FROM ? CAP_COARSE_GROWTH : CAP_GROWTH), CAP_RING_MAX)
+  )
+    arcs.push(arc);
   arcs.push(PATCH_EXTENT * radius);
   const positions = [0, 0.01, 0],
     normals = [0, 1, 0],
@@ -109,6 +127,27 @@ export function buildTestWorld(time: number) {
     addCampus();
     return;
   }
+  // Whatever buildTestWorldStep has not built yet, in one go.
+  building ??= worldStages(time);
+  while (!building.next().done);
+  building = undefined;
+  moonGlobe.position.copy(bodyState(MOON, time).position);
+}
+/** The stages of the build, between two of which the background build lets frames through. */
+let building: Generator<void, void, void> | undefined;
+/**
+ * Builds one more stage of the world ahead of the first flight (each a few to a few tens of
+ * milliseconds; in one go they are most of a second); true once it stands. For the background work
+ * (idle-work.ts), outside a flight; a flight that starts earlier builds the rest itself.
+ */
+export function buildTestWorldStep(time: number): boolean {
+  if (worldObjects) return true;
+  building ??= worldStages(time);
+  if (building.next().done) building = undefined;
+  return !!worldObjects;
+}
+function* worldStages(time: number): Generator<void, void, void> {
+  const {testWorld} = sceneCore();
   disposeVisuals(testWorld);
   testWorld.clear();
   groundFacilities = new T.Group();
@@ -119,29 +158,41 @@ export function buildTestWorld(time: number) {
   planetGlobe.layers.set(1);
   planetGlobe.position.copy(center);
   testWorld.add(planetGlobe);
+  yield;
   moonGlobeMaterial = moonMaterial({tier, globe: true});
   moonGlobe = new T.Mesh(new T.SphereGeometry(MOON.radius, 192, 96), moonGlobeMaterial);
   moonGlobe.layers.set(1);
   moonGlobe.position.copy(bodyState(MOON, time).position);
   testWorld.add(moonGlobe);
+  yield;
   patchMaterial = surfaceMaterial({tier, relief: true});
   surfacePatch = new T.Mesh(surfaceCap(PLANET.radius), patchMaterial);
+  yield;
   const scenery = new FlightScenery(testWorld, tier),
     moonPatchMaterial = moonMaterial({tier, relief: true});
   state.flightScenery = scenery;
   scenery.track(moonGlobeMaterial, moonPatchMaterial);
+  yield;
   moonPatch = new T.Mesh(surfaceCap(MOON.radius), moonPatchMaterial);
   surfacePatch.receiveShadow = moonPatch.receiveShadow = true;
   surfacePatch.frustumCulled = moonPatch.frustumCulled = false;
+  // The ground under the camera is drawn after the scenery that stands on it: three.js sorts opaque
+  // objects by the distance of their origin, and these would otherwise be shaded under the whole pad
+  // (1 ms on the pad with the reversed depth buffer; see scene-depth.ts).
+  surfacePatch.renderOrder = moonPatch.renderOrder = planetGlobe.renderOrder = moonGlobe.renderOrder = 5;
   testWorld.add(surfacePatch, moonPatch);
+  yield;
+  rocks = moonRocks(tier, MOON_NOISE_FRAME);
+  if (rocks) testWorld.add(rocks.mesh);
+  yield;
   addLaunchpad(groundFacilities, assets.get('launchpad'));
+  yield;
   addSurveyMarkers(groundFacilities, assets);
   runwaySite = new T.Group();
   runwaySite.quaternion.copy(launchSiteOrientation('runway'));
   runwaySite.position.set(0, PLANET.radius, 0).applyQuaternion(runwaySite.quaternion);
   groundFacilities.add(runwaySite);
   campus = 'missing';
-  addCampus();
   const runwayGeometry = new T.PlaneGeometry(RUNWAY.width, RUNWAY.length, 1, 80);
   runwayGeometry.rotateX(-Math.PI / 2);
   runwayGeometry.translate(0, 0, RUNWAY.center);
@@ -153,10 +204,19 @@ export function buildTestWorld(time: number) {
   runway.receiveShadow = true;
   runwaySite.add(runway);
   addRunwayMarkings(runwaySite);
+  yield;
+  // Last, and alone in its stage: the buildings and the woods arrive in a task of their own right after.
+  addCampus();
   worldObjects = new Set(testWorld.children);
 }
 /** Idle-time preparation for the first flight, safe to call every frame from the workshop. */
-export const warmFlightWorld = warmNoise;
+export const warmFlightWorld = (): void => {
+  warmNoise();
+  warmGroundTextures();
+  warmFoliageAtlas();
+  warmLandMask();
+  warmFlightWoods();
+};
 export function updateWorldGeometry() {
   const fl = currentFlight(),
     o = fl.orbit || bodyOrbitState(flightCenter(), fl.vel, fl.universalTime);
@@ -172,6 +232,10 @@ export function updateWorldGeometry() {
     [moonPatch, moonGlobe, moonGlobeMaterial, o.bodyId !== 'planet']
   ] as const) {
     patch.visible = own;
+    if (patch === moonPatch && rocks) {
+      rocks.mesh.visible = own;
+      if (own) rocks.view(rockEye.copy(eye).sub(o.center), rockCraft.copy(flightCenter()).sub(o.center));
+    }
     setSurfacePatch(material, own ? up : null, PATCH_CUT);
     globe.visible = true;
     if (!own) continue;

@@ -1,9 +1,17 @@
 // Design library dialogs: the stored designs in this browser, saving
 // the workshop design and the launch library of the pad, runway and workshop. Calls up into app.ts through
 // app-hooks. No import-time side effects.
+import {transit} from './transition-veil.js';
 import {storageKey} from './app-id.js';
-import {DESIGN_LIBRARY_KEY, readDesignLibrary, appendDesign, designForLaunch} from './design-library.js';
+import {
+  DESIGN_LIBRARY_KEY,
+  MAX_DESIGN_LIBRARY_LENGTH,
+  readDesignLibrary,
+  appendDesign,
+  designForLaunch
+} from './design-library.js';
 import {loadCraft} from './craft-save.js';
+import {ownDesignName} from './design-name.js';
 import {updateDepartureButton} from './departure-mode.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -11,7 +19,7 @@ import {$, errorMessage, notify, reportFailure, showModal} from './ui-common.js'
 export function loadDesigns(): import('./design-library.js').DesignLibrary {
   const raw = localStorage.getItem(DESIGN_LIBRARY_KEY);
   if (raw) {
-    if (raw.length > 12000000) throw Error('設計一覧が大きすぎます');
+    if (raw.length > MAX_DESIGN_LIBRARY_LENGTH) throw Error('設計一覧が大きすぎます');
     return readDesignLibrary(JSON.parse(raw));
   }
   const legacy = localStorage.getItem(storageKey('craft'));
@@ -31,15 +39,25 @@ export function loadDesigns(): import('./design-library.js').DesignLibrary {
 }
 export function saveDesign() {
   try {
+    // A changed sample is saved under a name of its own, so that the list does not hold two different
+    // craft both called like the sample.
+    const typed = $('#craftName', 'input').value,
+      name = ownDesignName(typed, state.parts, $('#environment', 'select').value);
+    if (name !== typed) $('#craftName', 'input').value = name;
     const library = appendDesign(loadDesigns(), {
-      name: $('#craftName', 'input').value,
+      name,
       parts: state.parts,
       bay: state.bayMode,
       environment: $('#environment', 'select').value
     });
     localStorage.setItem(DESIGN_LIBRARY_KEY, JSON.stringify(library));
     if (state.atCenter) hooks.refreshCenter();
-    notify('設計一覧に新しい版を保存しました · ' + library.designs.length + '件');
+    notify(
+      (name !== typed ? '見本機と区別するため「' + name + '」の名前にしました · ' : '') +
+        '設計一覧に新しい版を保存しました · ' +
+        library.designs.length +
+        '件'
+    );
     return true;
   } catch (e) {
     notify('保存できませんでした：' + errorMessage(e));
@@ -93,7 +111,12 @@ export function openLaunchLibrary(facility: string) {
           $('#environment', 'select').value = design.environment;
           updateDepartureButton(document, design.environment);
           hooks.persistWorkspace();
-        } else launchStoredDesign(library, design.id, facility);
+        } else
+          void transit(
+            facility === 'pad' ? '発射台へ移動中…' : '滑走路へ移動中…',
+            () => launchStoredDesign(library, design.id, facility),
+            button
+          );
       };
       row.append(name, info, button);
       list.append(row);

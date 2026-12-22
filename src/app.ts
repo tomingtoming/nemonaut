@@ -4,6 +4,8 @@ import {mountVesselControls} from './vessel-controls-panel.js';
 import {wireHelp} from './help-dialog.js';
 import {wireTouchPartWindows} from './touch-part-windows.js';
 import {mountFailureLog} from './failure-feedback.js';
+import {mountUiChrome} from './ui-chrome.js';
+import {mountFlightFlow} from './flight-flow-ui.js';
 import {FailureVisuals} from './failure-visuals.js';
 import './overlay-panels.js'; // import-time DOM setup (panel dock); keeps its original evaluation order
 import {mountThrustOverlay} from './thrust-overlay.js';
@@ -26,13 +28,22 @@ import {
 } from './scene.js';
 import {buildWorkshopBay, updateWorkshop} from './workshop-bay.js';
 import {loadAssets, renderThumbnails} from './asset-loader.js';
+import {holdIdleWork, idleWork} from './idle-work.js';
+import {transitPending} from './transition-veil.js';
 import {rebuildCraft} from './part-visuals.js';
 import {updateExploration} from './exploration-ui.js';
 import {openTracking} from './tracking-recovery.js';
 import {saveDesign, openLaunchLibrary} from './design-library-ui.js';
 import {checkpoint} from './workshop-undo.js';
 import {createWorkshopOverlays, renderInterferences} from './workshop-panels.js';
-import {cancelPlacement, pointer, hitPart, wirePlacement, refreshPlacement} from './workshop-place.js';
+import {
+  cancelPlacement,
+  pointer,
+  hitPart,
+  wirePlacement,
+  refreshPlacement,
+  warmPlacement
+} from './workshop-place.js';
 import {select, wireSelection} from './workshop-select.js';
 import {loadData, setBay, wireWorkshopToolbar, catalog, wireCatalog} from './workshop-toolbar.js';
 import {initDockingUi, wireDockingPorts, updateDocking} from './docking-ui.js';
@@ -51,6 +62,7 @@ import {
 } from './flight-lifecycle.js';
 import {wireFlightControls} from './flight-controls-ui.js';
 import {persistWorkspace, restoreWorkspace, wireWorkspacePersistence} from './workspace-ui.js';
+import {wireGameData, showImportNotice} from './game-file-ui.js';
 import {wireQuickSave} from './quick-save.js';
 import {launchAdditional, wireLaunchButtons} from './launch-ui.js';
 import {
@@ -64,7 +76,7 @@ import {
 } from './center-ui.js';
 import {wireKeyboard, wireCameraKeys} from './keyboard-input.js';
 import {startFrameLoop} from './frame-loop.js';
-import {buildTestWorld} from './flight-world.js';
+import {buildTestWorldStep, warmFlightWorld} from './flight-world.js';
 import {metrics} from './metrics.js';
 import {perfRequested} from './perf-flag.js';
 wireHooks({
@@ -221,25 +233,31 @@ wireCatalog();
  */
 async function afterBoot() {
   try {
+    // Background work (idle-work.ts) leaves the frames to a flight and to a change of screen.
+    holdIdleWork(() => !!state.flight || transitPending());
+    // The first flight's textures and woods start here, at the centre, not at the first workshop frame.
+    warmFlightWorld();
+    // Then the flight world itself (terrain caps, launch sites, vegetation), a stage a turn; a launch
+    // before that builds the rest itself, as it always did.
+    idleWork(() => buildTestWorldStep(state.universalTime));
     await renderThumbnails(
       (type, url) => {
         const image = document.querySelector(`#parts .partcard[data-type="${CSS.escape(type)}"] img`);
         if (image instanceof HTMLImageElement) image.src = url;
       },
-      () => !!state.flight
+      // The cards on screen first, then in the catalogue's order.
+      missing => {
+        const cards = [...document.querySelectorAll<HTMLElement>('#parts .partcard')].filter(card =>
+            missing.includes(card.dataset.type ?? '')
+          ),
+          seen = cards.find(card => {
+            const box = card.getBoundingClientRect();
+            return box.width > 0 && box.bottom > 0 && box.top < innerHeight;
+          });
+        return (seen ?? cards[0])?.dataset.type ?? missing[0];
+      }
     );
-    // Building the flight world is one task of most of a second: it waits until the player has not
-    // touched anything for ten seconds, so that it does not land on a click or a camera move. A launch
-    // before that builds it itself, as it always did.
-    let touched = performance.now();
-    for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown'])
-      addEventListener(type, () => (touched = performance.now()), {passive: true, capture: true});
-    const prepare = () => {
-      if (state.flight) return;
-      if (performance.now() - touched < 10000) setTimeout(prepare, 2000);
-      else buildTestWorld(state.universalTime);
-    };
-    setTimeout(prepare, 10000);
+    warmPlacement();
   } catch (e) {
     console.warn(e);
   }
@@ -252,6 +270,7 @@ async function boot() {
     bootStage('workshop');
     catalog();
     restoreWorkspace();
+    showImportNotice();
     rebuild();
     frame();
     $('#loading', 'div').hidden = true;
@@ -283,6 +302,7 @@ wireDockingPorts();
 
 wireCenterButtons();
 wireWorkspacePersistence();
+wireGameData();
 
 $('#save', 'button').onclick = saveDesign;
 wireCenterFacilities();
@@ -292,3 +312,6 @@ $('#load', 'button').onclick = () => {
 };
 
 const {maneuverPanel, orbitalPanel} = mountFlightPanels(thrustOverlay);
+// Chrome over the finished layout: glass tier, stats bar, status line, prompts (ui-chrome.ts).
+mountUiChrome();
+mountFlightFlow();

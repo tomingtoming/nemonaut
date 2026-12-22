@@ -25,7 +25,7 @@ const isTextNode = <N extends Node>(node: N): node is N & TextLike => node.nodeT
 const isElementNode = <N extends Node>(node: N): node is N & ElementLike => node.nodeType === 1;
 type CanvasTextMethod = (this: CanvasRenderingContext2D, text: string, ...rest: never[]) => unknown;
 const JA = /[぀-ヿ㐀-鿿！-｠]/;
-const LANG_KEY = storageKey('lang');
+export const LANG_KEY = storageKey('lang');
 const ATTRIBUTES = ['title', 'aria-label', 'placeholder', 'label'];
 // Labels on form fields translate; the value/content of a field the player types in does not. A name
 // the game then shows in a text node (or draws on a canvas) goes through the substring translator like

@@ -1,9 +1,25 @@
 // The first two minutes. A first visit (nothing flown, recorded, held or saved) gets a short path at
-// the space center: the VAB already holds the example rocket, so open it, depart, throttle up, ignite.
+// the space center: its button puts a rocket that can come home in the VAB (beginner-craft.ts), so open it,
+// depart, throttle up, ignite, and follow the prompts home.
 export const FIRST_STEPS = [
-  ['組立棟（VAB）を開く', '見本ロケット Pioneer が組み上がっています。部品は左の一覧から足せます。'],
+  [
+    '組立棟（VAB）を開く',
+    '帰ってこられる見本ロケット Pioneer Home が組み上がっています。部品は左の一覧から足せます。'
+  ],
   ['右上の「出発」', '発射台に機体が置かれ、飛行が始まります。'],
-  ['Zで全開、Spaceで点火', 'Xでスロットルを切り、WASDQEで姿勢を変えます。「? 操作」に全キーがあります。']
+  [
+    'Zで全開、Spaceで点火',
+    '落ちはじめたら Space でカプセルを切り離し、もう一度 Space でパラシュート。画面のヒントが次のキーを教えます。'
+  ]
+];
+// The same three steps for a touch screen: the third names the on-screen buttons, not keys.
+export const FIRST_STEPS_TOUCH = [
+  FIRST_STEPS[0],
+  FIRST_STEPS[1],
+  [
+    '「全推力」を押して「次段」で点火',
+    '落ちはじめたら「次段」でカプセルを切り離し、もう一度「次段」でパラシュート。画面のヒントが次の操作を教えます。'
+  ]
 ];
 export function isFirstVisit({historyCount = 0, vesselCount = 0, designCount = 0} = {}) {
   return !historyCount && !vesselCount && !designCount;
@@ -44,7 +60,8 @@ export function renderFirstSteps(
     start = document.createElement('button');
   title.textContent = 'はじめての方へ';
   list.className = 'centerGuide';
-  for (const [step, detail] of FIRST_STEPS) {
+  const touch = host.ownerDocument.body.classList.contains('touch');
+  for (const [step = '', detail = ''] of (touch ? FIRST_STEPS_TOUCH : FIRST_STEPS).map(s => s ?? [])) {
     const row = document.createElement('li'),
       b = document.createElement('b'),
       span = document.createElement('span');

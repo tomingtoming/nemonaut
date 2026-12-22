@@ -108,4 +108,9 @@ for group in [None]+[o for o in bpy.data.objects if o.get('facility')]:
   bpy.context.view_layer.objects.active=objects[0];bpy.ops.object.join();objects[0].name=(group.name if group else 'Campus')+' '+material.name
 os.makedirs(os.path.join(root,'src/assets/scenery'),exist_ok=True)
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'assets-source','space-center.blend'))
-bpy.ops.export_scene.gltf(filepath=os.path.join(root,'src/assets/scenery','space-center.glb'),export_format='GLB',export_yup=True,export_extras=True)
+# The game draws its own sea, lawn and woodland (center-scenery.ts hides these): they stay in the .blend only.
+hidden={'Coastal grass','Shoreline','Blue ocean','Coastal tree canopy','Tree trunks'}
+bpy.ops.object.select_all(action='DESELECT')
+for o in bpy.context.scene.objects:o.select_set(not(o.type=='MESH' and o.data.materials and o.data.materials[0].name in hidden))
+# No texture coordinates (the game shades by position); vertex colours carry the pad's paint.
+bpy.ops.export_scene.gltf(filepath=os.path.join(root,'src/assets/scenery','space-center.glb'),export_format='GLB',export_yup=True,export_extras=True,use_selection=True,export_texcoords=False,export_vertex_color='ACTIVE',export_active_vertex_color_when_no_material=True)

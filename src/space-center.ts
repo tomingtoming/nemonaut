@@ -3,7 +3,7 @@ import {loadCampus} from './campus-scenery.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {CENTER_FACILITIES} from './center-facilities.js';
 import {renderQuality, tierOverride, defaultTier, setContentTier} from './render-quality.js';
-import {RenderPipeline, supportedTier} from './render-pipeline.js';
+import {RenderPipeline, supportedTier, gameToneMapping} from './render-pipeline.js';
 import {isTouchDevice} from './touch-device.js';
 import {CenterScenery, FacilityGlow} from './center-scenery.js';
 export type CenterFacilityId = keyof typeof CENTER_FACILITIES;
@@ -19,6 +19,8 @@ export class SpaceCenter {
   declare highlighted: string | null;
   declare hovered: string | null;
   declare model: T.Group | null;
+  /** True once the player has turned or zoomed the view: the opening pose is no longer re-fitted. */
+  declare moved: boolean;
   declare onHighlight: (id: string | null) => void;
   declare onSelect: (id: string) => void;
   declare pipeline: RenderPipeline;
@@ -46,7 +48,7 @@ export class SpaceCenter {
     setContentTier(tier);
     this.renderer = new T.WebGLRenderer({canvas, antialias: quality.antialias});
     this.renderer.setPixelRatio(quality.pixelRatio);
-    this.renderer.toneMapping = T.ACESFilmicToneMapping;
+    this.renderer.toneMapping = gameToneMapping(location.search, tier);
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = quality.shadowType === 'pcf' ? T.PCFShadowMap : T.PCFSoftShadowMap;
@@ -57,10 +59,10 @@ export class SpaceCenter {
     // Sky dome, sun, terrain, sea and haze come from the scenery; far enough to hold its horizon.
     this.scenery = new CenterScenery(this.scene, this.renderer, quality);
     this.camera = new T.PerspectiveCamera(41, 1, 4, 60000);
-    this.camera.position.set(310, 135, 385);
-    this.camera.lookAt(-20, 8, 25);
     this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.target.set(-20, 8, 25);
+    this.moved = false;
+    this.controls.addEventListener('start', () => (this.moved = true));
+    this.pose();
     this.controls.enablePan = false;
     this.controls.minDistance = 180;
     this.controls.maxDistance = 800;
@@ -160,6 +162,27 @@ export class SpaceCenter {
       if (o.userData.facility) return o;
     return null;
   }
+  /**
+   * The opening view: from the south-east at 13 degrees, aimed at the middle of the built-up ground, as
+   * close as still shows the campus from the runway to the launch pad across the frame's width (180 m
+   * either side); an upright phone, too narrow for that, backs off as far as the zoom range allows.
+   */
+  pose() {
+    const half = Math.atan(Math.tan(T.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect),
+      distance = T.MathUtils.clamp(205 / Math.tan(half), 400, 760),
+      elevation = T.MathUtils.degToRad(13),
+      azimuth = T.MathUtils.degToRad(42.5);
+    this.controls.target.set(-6, 10, 14);
+    this.camera.position
+      .set(
+        Math.sin(azimuth) * Math.cos(elevation),
+        Math.sin(elevation),
+        Math.cos(azimuth) * Math.cos(elevation)
+      )
+      .multiplyScalar(distance)
+      .add(this.controls.target);
+    this.controls.update();
+  }
   resize() {
     const w = this.canvas.clientWidth,
       h = this.canvas.clientHeight;
@@ -167,6 +190,7 @@ export class SpaceCenter {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (!this.moved) this.pose();
   }
   render() {
     const seconds = performance.now() / 1000;

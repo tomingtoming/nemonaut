@@ -2,7 +2,7 @@ import {showBrakeState} from './flight-controls.js';
 // Quick save and restore of the current flight: the practice
 // session's temporary save, the browser save slot, and restoring a saved flight with its controls and
 // autopilot. No import-time side effects (the storage key is a constant string); app.ts calls wireQuickSave.
-import {storageKey} from './app-id.js';
+import {QUICK_SAVE_KEY as flightSaveKey, MAX_QUICK_SAVE_LENGTH} from './game-storage.js';
 import {worldFromFlight} from './world-save.js';
 import {loadFlight, type SavedFlight} from './flight-save.js';
 import {stoppedPilots} from './pilot-release.js';
@@ -15,8 +15,8 @@ import {currentFlight} from './current-flight.js';
 import {updateExploration} from './exploration-ui.js';
 import {flightPanels} from './flight-panels.js';
 import {startFlight, endFlight} from './flight-lifecycle.js';
-import {flightRecord} from './workspace-ui.js';
-const flightSaveKey = storageKey('flight-v1');
+import {flightRecord, persistWorkspace} from './workspace-ui.js';
+import {transit} from './transition-veil.js';
 export function quickSave() {
   if (!state.flight) return;
   try {
@@ -32,6 +32,10 @@ export function quickSave() {
     notify('飛行を保存できませんでした：' + errorMessage(e));
   }
 }
+/** quickLoad as the player asks for it (the button, F9): behind the veil. */
+export function requestQuickLoad() {
+  void transit('保存した飛行を読み込んでいます…', quickLoad, $('#quickLoad', 'button'));
+}
 export function quickLoad() {
   try {
     if (state.practiceSession) {
@@ -40,8 +44,11 @@ export function quickLoad() {
     }
     const raw = localStorage.getItem(flightSaveKey);
     if (!raw) throw Error('保存された飛行がありません');
-    if (raw.length > 2000000) throw Error('保存データが大きすぎます');
-    restoreFlight(JSON.parse(raw));
+    if (raw.length > MAX_QUICK_SAVE_LENGTH) throw Error('保存データが大きすぎます');
+    // The restored flight is usually earlier than the game save. It becomes the game save here, as at
+    // every other screen change: an autosave counts only as a continuation of the game save, never as a
+    // step back in time, so without this a page that ends after F9 would lose the flight since F9.
+    if (restoreFlight(JSON.parse(raw))) persistWorkspace();
   } catch (e) {
     notify(errorMessage(e));
   }
@@ -120,6 +127,6 @@ export function restoreFlight(data: SavedFlight) {
 }
 export function wireQuickSave() {
   $('#quickSave', 'button').onclick = quickSave;
-  $('#quickLoad', 'button').onclick = quickLoad;
-  $('#resumeFlight', 'button').onclick = quickLoad;
+  $('#quickLoad', 'button').onclick = requestQuickLoad;
+  $('#resumeFlight', 'button').onclick = requestQuickLoad;
 }

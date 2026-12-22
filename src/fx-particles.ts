@@ -9,7 +9,7 @@
 //  - The pipeline has no scene depth to read, so particles are faded against the ground analytically: a
 //    plane (local horizon at ground level) below which they do not sink and near which they turn transparent.
 import * as T from 'three';
-import {fxNoiseTexture} from './fx-noise.js';
+import {PUFF_GRID, fxNoiseTexture, fxPuffTextures} from './fx-noise.js';
 import {VIEW_DEPTH_GLSL, depthRange} from './scene-depth.js';
 
 /** Floats per particle in the interleaved instance buffer. */
@@ -38,6 +38,10 @@ export interface ParticleSpawn {
   stretch: number;
   /** Rise speed (m/s) along the local up. */
   buoyancy: number;
+  /** How eroded the puff is born (0 whole … 0.5 wisps): smoke in thin air is ragged, not faint. */
+  erosion: number;
+  /** Seconds it has already lived when spawned (an emitter spreads a frame's puffs over the frame). */
+  age: number;
 }
 export function particleSpawn(): ParticleSpawn {
   return {
@@ -52,7 +56,9 @@ export function particleSpawn(): ParticleSpawn {
     glow: [0, 0, 0],
     cooling: 0,
     stretch: 0,
-    buoyancy: 0
+    buoyancy: 0,
+    erosion: 0,
+    age: 0
   };
 }
 
@@ -62,21 +68,25 @@ attribute vec4 aMotion;  // xyz velocity relative to the air, w drag
 attribute vec4 aShape;   // start radius, end radius, life, random
 attribute vec4 aColor;   // albedo, opacity
 attribute vec4 aGlow;    // emitted colour, cooling rate
-attribute vec4 aExtra;   // stretch, buoyancy
+attribute vec4 aExtra;   // stretch, buoyancy, erosion at birth
 uniform float uTime;
 uniform vec4 uGround;    // local up, height of the origin above the ground
 uniform vec3 uViewerVelocity;
 uniform vec3 uLampPosition;
 uniform vec3 uLampColor;
-varying vec2 vDisc;
-varying vec2 vNormal;
+uniform float uGain;
+uniform vec3 uSunDirection;  // view space
+varying vec4 vPuff;     // xy in the disc (mirrored for half of the puffs; x runs on along a streak), atlas cell origin
+varying float vStreak;  // length of the straight middle of a smoke streak in radii; for a round puff, minus the radius its sprite is cut to
 varying vec3 vNoise;    // noise coordinates, age in seconds
 varying vec4 vColor;
 varying vec3 vGlow;
 varying vec3 vLamp;
-varying vec3 vLampDirection;
+varying vec3 vSunDisc;   // direction to the sun in the sprite's own frame (xy in the disc, z to the viewer)
+varying vec3 vLampDisc;  // direction to the flame, likewise
+varying vec3 vUpDisc;    // the local up, likewise: where the sky's light comes from
 varying vec2 vSoft;    // distance along the view axis, distance over which to fade into what is behind
-varying vec3 vGround;  // height above the ground, height over which to fade, age 0–1
+varying vec4 vGround;  // height above the ground, height over which to fade, age 0–1, erosion at birth
 #include <common>
 #include <logdepthbuf_pars_vertex>
 void main() {
@@ -87,102 +97,160 @@ void main() {
   }
   float k = max(aMotion.w, 1e-3), slowed = exp(-k * age);
   vec3 p = aStart.xyz + aMotion.xyz * ((1. - slowed) / k) + uGround.xyz * (aExtra.y * age);
-  // Every puff differs: its own size, and a slow wander that breaks rows of puffs into a ragged column.
-  float seed = aShape.w, vary = fract(seed * 7.713);
-  float size = mix(aShape.x, aShape.y, sqrt(t)) * (aExtra.x > 0. ? 1. : .72 + .56 * vary);
+  // Smoke differs puff by puff, heavy-tailed: most are small, a few are several times the median and
+  // thinner for it, which is what makes a cloud read as billows of many scales instead of a row of balls.
+  float seed = aShape.w, vary = fract(seed * 7.713), smoke = step(1e-4, aColor.a);
+  float big = vary * vary * vary;
+  // (A trail's puffs are near enough alike: a column, not a string of balloons.)
+  float size = mix(aShape.x, aShape.y, sqrt(t)) * mix(1., aExtra.x > 0. ? .7 + .7 * vary : .75 + .9 * big, smoke);
   if (aExtra.x <= 0.) {
+    // A slow wander breaks rows of puffs into a ragged column.
     vec3 wander = vec3(sin(seed * 41. + age * 1.3), sin(seed * 73. + age * 1.7), cos(seed * 23. + age * 1.1));
     p += wander * size * .3 * smoothstep(0., .5, t);
   }
   float height = dot(p, uGround.xyz) + uGround.w;
-  float lift = max(0., size * .4 - height) * step(-200., height);
+  float lift = max(0., size * .32 - height) * step(-200., height);
   p += uGround.xyz * lift;
   height += lift;
   vec4 mv = modelViewMatrix * vec4(p, 1.);
-  vec2 offset;
+  // The sprite's own axes on the screen, and how far it reaches along the first.
+  vec2 bx;
+  float reach = 1., trail = 0., width = 1.;
   if (aExtra.x > 0.) {
     // Motion blur: a streak along the velocity seen by the viewer, as long as one exposure covers.
     vec2 d = (modelViewMatrix * vec4(aMotion.xyz * slowed - uViewerVelocity, 0.)).xy;
     float speed = length(d);
-    d = speed > 1e-4 ? d / speed : vec2(1., 0.);
-    offset = d * position.x * size * (1. + min(aExtra.x, speed * .02 / size)) + vec2(-d.y, d.x) * position.y * size;
+    bx = speed > 1e-4 ? d / speed : vec2(1., 0.);
+    // (Smoke left behind at speed smears further: its streak has the gap to the next puff to close.)
+    reach = 1. + min(aExtra.x, speed * mix(.02, .05, smoke) / size);
+    // Smoke smears back along the trail only: forward it would reach over the vessel that left it.
+    trail = smoke * (reach - 1.);
+    // The streak's head is the younger end: narrower, so the column widens from the flame on.
+    width = mix(1., mix(.62, 1., clamp(position.x * .5 + .5, 0., 1.)), clamp(trail, 0., 1.) * (1. - smoothstep(0., .4, t)));
   } else {
-    float a = aShape.w * 6.2832 + age * (aShape.w - .5) * .7, c = cos(a), s = sin(a);
-    offset = mat2(c, s, -s, c) * position.xy * size;
+    // A slow turn, the same way for the puff's whole life.
+    float a = seed * 6.2832 + age * (seed - .5) * .35;
+    bx = vec2(cos(a), sin(a));
   }
+  vec2 by = vec2(-bx.y, bx.x);
+  // Late in its life a puff is eaten back to its core while its sprite keeps growing: the sprite is cut
+  // down to what is left to see (the texture keeps its scale), which is fill the frame does not pay.
+  float crop = trail > 0. ? 1. : 1. - .4 * smoke * smoothstep(.55, 1., t);
+  // (A streak of smoke is the disc cut in two and its halves drawn apart; a spark is the disc pulled long.)
+  float along = trail > 0. ? position.x + sign(position.x) * trail + trail : position.x * reach * crop;
+  vec2 offset = (bx * along + by * (position.y * width * crop)) * size;
   mv.xy += offset;
   // A puff the viewer is inside would cover the screen for nothing: fade it out and drop it.
-  float near = smoothstep(size * 1.5, size * 5., -mv.z);
+  float near = smoothstep(size * 1.5, size * 3.4, -mv.z);
   if (near <= 0.) {
     gl_Position = vec4(2., 2., 2., 1.);
     return;
   }
-  float fade = smoothstep(0., min(.1 * aShape.z, .1), age) * (1. - t) * near * (.65 + .7 * fract(seed * 3.371));
-  vDisc = position.xy;
-  vNormal = offset / size;
-  vNoise = vec3(position.xy * .23 + vec2(seed * 7.31, seed * 3.17), age);
+  // Born in an instant behind a fast vessel (a slow fade-in there is a gap after the flame), gently on the ground.
+  float fade = (aExtra.x > 0. ? 1. : smoothstep(0., min(.12 * aShape.z, .25), age)) * (1. - t * t * mix(1., t, smoke)) * near
+    * mix(1., (.75 + .5 * fract(seed * 3.371)) / (1. + (aExtra.x > 0. ? 0. : .5 * big)), smoke);
+  // One of the atlas's puffs, mirrored for every other particle.
+  float cell = floor(fract(seed * 13.37) * ${(PUFF_GRID * PUFF_GRID).toFixed(1)}), mirror = fract(seed * 29.17) < .5 || trail > 0. ? -1. : 1.;
+  // A smoke streak is a capsule: a half puff at either end and a straight run between them (the puff
+  // itself pulled out to the streak's length has its empty margin pulled out too, which is a gap, and
+  // its lumps become blades).
+  vStreak = trail > 0. ? 2. * trail : -crop;
+  vPuff = vec4(trail > 0. ? -along : position.x * mirror * crop, position.y * crop, mod(cell, ${PUFF_GRID.toFixed(1)}), floor(cell / ${PUFF_GRID.toFixed(1)})) ;
+  vec2 lx = bx * mirror;
+  vNoise = vec3(vec2(along, position.y * crop) * (.3 + .1 * fract(seed * 5.13)) * max(1., pow(size * .5, .55)) + vec2(seed * 7.31, seed * 3.17), age);
   vColor = vec4(aColor.rgb, aColor.a * fade);
-  vGlow = aGlow.rgb * exp(-aGlow.w * age) * fade;
+  vGlow = aGlow.rgb * exp(-aGlow.w * age) * fade * uGain;
   vec3 toLamp = uLampPosition - p;
-  // The flame lights the smoke next to it, not the whole column: faster than inverse square.
-  float reach = dot(toLamp, toLamp);
-  vLamp = uLampColor / (4. + reach + .2 * reach * reach);
-  vLampDirection = (viewMatrix * vec4(normalize(toLamp + 1e-4), 0.)).xyz;
-  vGround = vec3(height + dot(offset, (viewMatrix * vec4(uGround.xyz, 0.)).xy), size * .7, t);
-  vSoft = vec2(-mv.z, size * .6);
+  // The flame lights the smoke around it: bright beside it, a dim warm tint a few tens of metres away.
+  float far = dot(toLamp, toLamp);
+  // (Capped: smoke at the flame's root glows in the flame's colour, it does not clip to white.)
+  vLamp = uLampColor * min(1. / (6. + .8 * far + .006 * far * far), 3.5 * uGain / max(1e-3, max(uLampColor.r, max(uLampColor.g, uLampColor.b))));
+  vec3 lamp = (viewMatrix * vec4(normalize(toLamp + 1e-4), 0.)).xyz;
+  vLampDisc = vec3(dot(lamp.xy, lx), dot(lamp.xy, by), lamp.z);
+  vSunDisc = vec3(dot(uSunDirection.xy, lx), dot(uSunDirection.xy, by), uSunDirection.z);
+  vec3 upward = (viewMatrix * vec4(uGround.xyz, 0.)).xyz;
+  vUpDisc = vec3(dot(upward.xy, lx), dot(upward.xy, by), upward.z);
+  vGround = vec4(height + dot(offset, upward.xy), size * .8, t, aExtra.z);
+  vSoft = vec2(-mv.z, size * .8);
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
 }`;
 const fragmentShader = /* glsl */ `
 uniform sampler2D uNoise;
-uniform vec3 uSunDirection;  // view space
+uniform sampler2D uPuffSides;
+uniform sampler2D uPuffDepth;
 uniform vec3 uSun;
 uniform vec3 uAmbient;
-varying vec2 vDisc;
-varying vec2 vNormal;
+varying vec4 vPuff;
+varying float vStreak;
 varying vec3 vNoise;
 varying vec4 vColor;
 varying vec3 vGlow;
 varying vec3 vLamp;
-varying vec3 vLampDirection;
+varying vec3 vSunDisc;
+varying vec3 vLampDisc;
+varying vec3 vUpDisc;
 varying vec2 vSoft;
-varying vec3 vGround;
+varying vec4 vGround;
 uniform sampler2D uDepth;
 uniform float uDepthOn;
 ${VIEW_DEPTH_GLSL}#include <common>
 #include <logdepthbuf_pars_fragment>
+// Light on the puff from direction d (in the sprite's frame): the baked views from the six axes, weighted
+// by how much d points along each.
+float sixWay(vec4 sides, vec4 depth, vec3 d) {
+  vec3 w = d * d;
+  return (d.x > 0. ? sides.r : sides.g) * w.x + (d.y > 0. ? sides.b : sides.a) * w.y + (d.z > 0. ? depth.r : depth.g) * w.z;
+}
 void main() {
   #include <logdepthbuf_fragment>
-  float r2 = dot(vDisc, vDisc);
-  if (r2 >= 1.) discard;
-  // Churning detail: two layers of noise sliding against each other, the second warped by the first, so
-  // the puff's shape keeps changing as it ages instead of being a fixed stamp.
+  vec2 disc = vec2(vPuff.x + clamp(-vPuff.x, 0., max(vStreak, 0.)), vPuff.y);
+  float r2 = dot(disc, disc);
+  if (r2 >= 1. || vColor.a + vGlow.r + vGlow.g + vGlow.b < .004) discard;
+  // The puff is a small baked volume (fx-noise.ts): its thickness along the view axis and the light it
+  // shows from each side. A tiling noise drifting across it tears the edge finer than the bake resolves
+  // and keeps the shape churning.
   float age = vNoise.z;
-  vec2 base = texture2D(uNoise, vNoise.xy + vec2(0., age * .03)).rg;
-  vec2 detail = texture2D(uNoise, vNoise.xy * 2.3 + (base - .5) * .22 - vec2(age * .05, age * .02)).rg;
-  vec2 n = vec2(base.r * .62 + detail.g * .38, base.g * .5 + detail.r * .5);
-  float body = max(0., 1. - r2);
-  // The puff erodes from its thin parts inward as it ages: billows first, wisps at the end.
-  float erode = mix(.08, .5, vGround.z);
-  float billow = smoothstep(.3, .7, n.r);
-  float density = smoothstep(erode, erode + .45, body * sqrt(body) * (.08 + 2.2 * billow * (.4 + n.g)) + .55 * body * body);
+  vec2 uv = (clamp(disc * .5 + .5, .01, .99) + vPuff.zw) * ${(1 / PUFF_GRID).toFixed(4)};
+  vec4 sides = texture2D(uPuffSides, uv), depth = texture2D(uPuffDepth, uv);
+  vec4 tear = texture2D(uNoise, vNoise.xy + vec2(age * .013, age * .03));
+  // Along a streak the baked lumps would run on as stripes: there the body is a plain soft column, and
+  // the tearing noise alone gives it its ragged edge.
+  float streak = clamp(vStreak, 0., 1.);
+  float thick = mix(depth.b * (.45 + .8 * tear.a + .45 * tear.g), 1.6 * max(0., 1. - r2 - .9 * (1. - tear.a * tear.a) + .3 * (tear.g - .5)), streak);
+  // Erosion: the puff does not fade as a whole, it is eaten from where it is thin; the thick core goes last.
+  float erode = mix(.02 + vGround.w, .8, vGround.z * vGround.z);
+  float density = 1. - exp(-3. * max(0., thick - erode));
   density *= smoothstep(0., vGround.y, vGround.x);
+  // (Where the sprite was cut down, what is left of the puff runs out before the cut.)
+  if (vStreak < 0.) density *= smoothstep(vStreak * vStreak, .55 * vStreak * vStreak, r2);
   // Soft against whatever opaque is behind (last frame's depth), where the pipeline offers it.
   if (uDepthOn > .5) {
     float behind = viewDepth(texture2D(uDepth, gl_FragCoord.xy / vec2(textureSize(uDepth, 0))).x);
     density *= clamp((behind - vSoft.x) / vSoft.y, 0., 1.);
   }
   float alpha = clamp(vColor.a * density, 0., 1.);
-  // A lumpy sphere: the disc's normal bent by the noise, so light models the billows.
-  vec3 normal = normalize(vec3(vNormal + (n - .5) * 1.3, sqrt(body) * .8 + .3));
-  float facing = dot(normal, uSunDirection);
-  // Self-shadow: the side away from the sun falls to sky light, more so where the puff is thick.
-  float lit = smoothstep(-.7, .85, facing);
-  // Thin edges let the sun through when it is behind the puff.
-  float rim = (1. - density) * (1. - density) * max(0., -uSunDirection.z) * .9;
-  float lamp = dot(normal, vLampDirection) * .6 + .4;
-  vec3 light = uAmbient * (.85 + .15 * normal.y) + uSun * (.42 + .58 * lit + rim) + vLamp * max(lamp, .05);
-  gl_FragColor = vec4(vColor.rgb * light * alpha + max(vGlow, 0.) * density, alpha);
+  if (alpha < .003 && vGlow.r + vGlow.g + vGlow.b < .003) discard;
+  // Every puff is lit from the same directions in the world (sun, sky, flame) whichever way its sprite is
+  // turned, so a bank of them has one lit side and one shadowed side.
+  float lit = sixWay(sides, depth, normalize(vSunDisc));
+  float sky = sixWay(sides, depth, normalize(vUpDisc));
+  float lamp = sixWay(sides, depth, normalize(vLampDisc));
+  if (streak > 0.) {
+    // A column is round: lit across its width like a cylinder (the bake knows only its own puff).
+    vec3 n = vec3(disc, sqrt(1. - r2));
+    lit = mix(lit, .5 + .5 * dot(n, normalize(vSunDisc)), streak);
+    sky = mix(sky, .5 + .5 * dot(n, normalize(vUpDisc)), streak);
+    lamp = mix(lamp, .5 + .5 * dot(n, normalize(vLampDisc)), streak);
+  }
+  // A cloud lying on the ground is dark underneath.
+  float low = .6 + .4 * smoothstep(0., 4., vGround.x);
+  // The creases between billows are finer than the bake: the tearing noise shades them.
+  float crease = .76 + .48 * tear.a;
+  // Sunlit white smoke stays under the bloom's knee (a sunlit white wall is 1.5-2): its lit side is bright,
+  // its shadowed side is filled by the sky and by the smoke around it, not dark.
+  vec3 light = (uAmbient * (.8 + .9 * sky) + uSun * (.05 + .62 * lit * sqrt(lit))) * low * crease + vLamp * (.25 + 1.1 * lamp + .5 * (1. - density)) * crease;
+  gl_FragColor = vec4(vColor.rgb * light * alpha + max(vGlow, 0.) * density * (.35 + 1.3 * depth.b), alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -207,10 +275,13 @@ export class FxParticles {
     uViewerVelocity: {value: new T.Vector3()},
     uLampPosition: {value: new T.Vector3()},
     uLampColor: {value: new T.Color(0, 0, 0)},
+    uGain: {value: 1},
     uSunDirection: {value: new T.Vector3(0, 1, 0)},
     uSun: {value: new T.Color(1, 1, 1)},
     uAmbient: {value: new T.Color(0.3, 0.3, 0.3)},
     uNoise: {value: fxNoiseTexture()},
+    uPuffSides: {value: fxPuffTextures()[0]},
+    uPuffDepth: {value: fxPuffTextures()[1]},
     uDepth: this.depth,
     uDepthOn: {value: 0},
     depthRange: {value: new T.Vector3()}
@@ -223,11 +294,17 @@ export class FxParticles {
     this.buffer = new T.InstancedInterleavedBuffer(this.data, STRIDE);
     this.buffer.setUsage(T.DynamicDrawUsage);
     const geometry = new T.InstancedBufferGeometry();
-    geometry.setAttribute(
-      'position',
-      new T.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)
-    );
-    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    // An octagon around the unit disc: a sixth fewer fragments than a square, for the same puff.
+    const corners: number[] = [0, 0, 0],
+      index: number[] = [],
+      rim = 1 / Math.cos(Math.PI / 8);
+    for (let i = 0; i < 8; i++) {
+      const a = ((i + 0.5) / 8) * Math.PI * 2;
+      corners.push(Math.cos(a) * rim, Math.sin(a) * rim, 0);
+      index.push(0, 1 + i, 1 + ((i + 1) % 8));
+    }
+    geometry.setAttribute('position', new T.Float32BufferAttribute(corners, 3));
+    geometry.setIndex(index);
     for (const [index, name] of ['aStart', 'aMotion', 'aShape', 'aColor', 'aGlow', 'aExtra'].entries())
       geometry.setAttribute(name, new T.InterleavedBufferAttribute(this.buffer, 4, index * 4));
     geometry.instanceCount = capacity;
@@ -266,7 +343,7 @@ export class FxParticles {
     d[o] = s.position.x - this.origin.x;
     d[o + 1] = s.position.y - this.origin.y;
     d[o + 2] = s.position.z - this.origin.z;
-    d[o + 3] = this.time;
+    d[o + 3] = this.time - s.age;
     d[o + 4] = s.velocity.x;
     d[o + 5] = s.velocity.y;
     d[o + 6] = s.velocity.z;
@@ -285,7 +362,8 @@ export class FxParticles {
     d[o + 19] = s.cooling;
     d[o + 20] = s.stretch;
     d[o + 21] = s.buoyancy;
-    this.lastDeath = Math.max(this.lastDeath, this.time + s.life);
+    d[o + 22] = s.erosion;
+    this.lastDeath = Math.max(this.lastDeath, this.time - s.age + s.life);
     if (this.dirtyFrom < 0) this.dirtyFrom = i;
     this.dirtyCount++;
   }
@@ -327,6 +405,8 @@ export class FxParticles {
    * Uploads what changed and sets the frame's uniforms. `up` and `groundHeight` describe the ground plane
    * (local up, height of the origin above the ground in metres; a huge height when there is no ground);
    * `viewerVelocity` is the camera's velocity relative to the air, which sets the direction of streaks.
+   * `gain` dims what glows (fire, and the flame's light on the smoke) where no bloom carries it: drawn
+   * straight to the canvas, the layers sum in display space and clip to flat white.
    */
   commit(
     camera: T.Camera,
@@ -338,7 +418,8 @@ export class FxParticles {
     ambient: T.Color,
     lampPosition: T.Vector3,
     lamp: T.Color,
-    depth: T.Texture | null = null
+    depth: T.Texture | null = null,
+    gain = 1
   ): void {
     const u = this.uniforms;
     this.mesh.visible = this.active;
@@ -363,7 +444,8 @@ export class FxParticles {
     u.uSun.value.copy(sun);
     u.uAmbient.value.copy(ambient);
     u.uLampPosition.value.copy(lampPosition).sub(this.origin);
-    u.uLampColor.value.copy(lamp);
+    u.uLampColor.value.copy(lamp).multiplyScalar(gain);
+    u.uGain.value = gain;
     u.uDepth.value = depth;
     u.uDepthOn.value = depth ? 1 : 0;
     if (camera instanceof T.PerspectiveCamera)

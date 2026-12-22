@@ -1,0 +1,45 @@
+/* Flow (round 2): plain structure for the elements the flow owner added. Uses the tokens of style.css
+   only; the ui owner restyles (see handover-flow-2.md) and may fold this file into style.css. */
+.stageStackIcons button{height:auto;min-height:30px;gap:0;align-content:center}
+.stageStackIcons button small{font-size:var(--t-xs);line-height:1.15;color:var(--text-2)}
+.stageStackIcons button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.stagePartEdit{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:3px}
+.stagePartEdit small{grid-column:1/-1;font-size:var(--t-xs);color:var(--accent)}
+.stagePartEdit button{padding:2px 4px;font-size:var(--t-xs);min-height:26px}
+body.touch .stagePartEdit button{min-height:44px}
+.choiceActions{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s4)}
+.choiceActions button{padding:var(--s2) var(--s4);min-height:40px}
+.backupList article{display:grid;gap:var(--s1);padding:var(--s3) 0;border-bottom:1px solid var(--line)}
+.backupList article:last-child{border-bottom:0}
+.backupList strong{font-size:var(--t-sm);font-variant-numeric:tabular-nums}
+.backupList span{color:var(--text-2);font-size:var(--t-sm);line-height:1.6;overflow-wrap:anywhere}
+.backupList .choiceActions{margin-top:var(--s1)}
+body.touch .backupList .choiceActions button{min-height:44px}
+#flightGoal{position:absolute;top:calc(var(--edge-t) + 106px);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:var(--s2);max-width:min(76vw,860px);padding:3px var(--s3);font-size:var(--t-sm);color:var(--text);background:var(--surface-hud);border:1px solid var(--line);border-radius:var(--r-lg);pointer-events:auto}
+#flightGoal[hidden],#flightResult[hidden]{display:none}
+#flightGoal.done{border-color:var(--ok);color:var(--ok)}
+#flightGoal button{padding:2px var(--s3);font-size:var(--t-sm);white-space:nowrap}
+.flying #toast{top:calc(var(--edge-t) + 144px)}
+#flightResult{position:fixed;left:50%;top:24%;transform:translateX(-50%);z-index:24;width:min(460px,92vw);padding:var(--s5);background:var(--surface-panel);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--shadow-dialog);pointer-events:auto}
+#flightResult[data-kind="crashed"]{border-color:var(--danger)}
+#flightResult[data-kind="landed"],#flightResult[data-kind="splashed"]{border-color:var(--ok)}
+#flightResult h2{margin:0 var(--s6) var(--s2) 0;font-size:var(--t-xl)}
+#flightResult p{margin:var(--s1) 0;font-size:var(--t-md);line-height:1.7;color:var(--text-2)}
+#flightResult .resultClose{position:absolute;top:var(--s2);right:var(--s2);width:36px;height:36px;padding:0;border-color:transparent;background:transparent;font-size:20px}
+.flightChecklist{list-style:none;margin:var(--s2) 0 0;padding:0;display:grid;gap:3px;font-size:var(--t-sm);line-height:1.5}
+/* Each row starts with its mark (✓ / !): a second line hangs under the words, not under the mark. */
+.flightChecklist li{padding-left:1.3em;text-indent:-1.3em}
+.flightChecklist li.ok{color:var(--ok)}
+.flightChecklist li.warn{color:var(--warn)}
+#craftSummary{margin:var(--s2) 0;font-size:var(--t-md);line-height:1.6;color:var(--ok)}
+#craftSummary.warn{color:var(--warn)}
+/* くわしく見る opens more of the same panel: a quiet text row with a chevron, never heavier than 出発. */
+#craftMore{display:flex;align-items:center;gap:var(--s1);width:auto;margin:0 0 var(--s2) calc(var(--s2) * -1);padding:var(--s1) var(--s2);font-size:var(--t-sm);font-weight:500;color:var(--accent-hi);background:transparent;border-color:transparent;box-shadow:none}
+#craftMore::after{content:'';width:7px;height:7px;margin-left:2px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+#craftMore[aria-expanded="true"]::after{transform:translateY(2px) rotate(-135deg)}
+#craftMore:hover{background:var(--accent-soft);border-color:transparent}
+body.touch #craftMore{min-height:44px}
+#craftSummary[hidden],#craftMore[hidden]{display:none}
+body:not(.flying) #inspector.brief :is(#workshopTime,#rcsInfo,#powerInfo,#thermalPanel,#aeroInfo,#interferencePanel,#assemblyTree,#designDiagnostics,#fuelInfo,#debrisPanel){display:none}
+.examplegrid{min-height:min(420px,52vh);align-content:start}
+.exampleIntro{margin:var(--s2) 0 0;color:var(--text-2);font-size:var(--t-sm)}

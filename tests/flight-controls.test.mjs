@@ -48,6 +48,8 @@ test('flight controls follow real separation and vessel switching without changi
     assert.equal(ui.querySelector('#rcsEnabled').checked, true);
     assert.equal(ui.querySelector('#ballastControl').hidden, false);
     assert.equal(ui.querySelector('#armChutes').hidden, false);
+    assert.equal(ui.querySelector('#stage').disabled, false);
+    assert.equal(ui.querySelector('#brake').hidden, false);
     flight.stageNext();
     flight.stageNext();
     const child = flight.detached[0];
@@ -61,7 +63,9 @@ test('flight controls follow real separation and vessel switching without changi
     assert.equal(ui.querySelector('#armChutes').disabled, true);
     assert.equal(ui.querySelector('#ballastControl').hidden, true);
     assert.equal(ui.querySelector('#reactionEnabled').parentElement.hidden, false);
-    assert.equal(ui.querySelector('#stage').disabled, false);
+    // Both stages have run: nothing is left for the stage button to do, so it is off.
+    assert.equal(ui.querySelector('#stage').disabled, true);
+    assert.equal(ui.querySelector('#brake').hidden, true, 'no wheel left on this vessel');
     assert.equal(flight.rcsEnabled, true);
     assert.equal(flight.driveEnabled, false);
     flight = selectVessel(flight, child);

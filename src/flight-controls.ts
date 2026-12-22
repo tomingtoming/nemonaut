@@ -4,6 +4,7 @@ import {PARTS} from './catalog.js';
 import {canControl, type ControllableVessel} from './fleet.js';
 import {element, setText} from './dom.js';
 import {hasRetractableGear} from './landing-gear.js';
+import {stagePressRuns, type VesselParts} from './vessel-controls.js';
 import type {SpoilerMode} from './wing-section.js';
 
 const commands = [
@@ -37,6 +38,9 @@ export interface FlightControlsVessel extends ControllableVessel {
   stabilizer: number;
   gearDeployed: boolean;
   sas: boolean;
+  /** The stage that last ran (-1 before the first) and the parts it is read against. */
+  stage?: number;
+  parts: VesselParts;
 }
 const SPOILER_LABELS: Record<SpoilerMode, string> = {
   retracted: 'SPOILER OFF',
@@ -60,6 +64,13 @@ export function updateFlightControls(
   const controllable = canControl(flight),
     parts = flight.parts;
   for (const [id, tag] of commands) element(root, '#' + id, tag).disabled = !controllable;
+  // Nothing left to stage: the button says so by being off (Space then only reports it).
+  if (controllable && flight.stage !== undefined && !stagePressRuns(parts, flight.stage))
+    element(root, '#stage', 'button').disabled = true;
+  // The wheel brake shows on craft with wheels only ("BRAKE ON" on a rocket meant nothing).
+  const brake = element(root, '#brake', 'button');
+  if (brake.hidden !== !parts.some(p => PARTS[p.type].wheel))
+    brake.hidden = !parts.some(p => PARTS[p.type].wheel);
   // A wreck loses its SAS in the physics step (fracture), where no button is pressed.
   const sas = element(root, '#sas', 'button');
   setText(sas, 'SAS ' + (flight.sas ? 'ON' : 'OFF'));
@@ -84,11 +95,11 @@ export function updateFlightControls(
   const flaps = element(root, '#' + flapControl.button, 'button');
   flaps.hidden = !parts.some(p => PARTS[p.type][flapControl.capability]);
   flaps.disabled = !controllable || flaps.hidden;
-  flaps.textContent = 'FLAP ' + flight.flapStage;
+  setText(flaps, 'FLAP ' + flight.flapStage);
   const spoilers = element(root, '#' + spoilerControl.button, 'button');
   spoilers.hidden = !parts.some(p => PARTS[p.type][spoilerControl.capability]);
   spoilers.disabled = !controllable || spoilers.hidden;
-  spoilers.textContent = SPOILER_LABELS[flight.spoilerMode];
+  setText(spoilers, SPOILER_LABELS[flight.spoilerMode]);
   spoilers.className = flight.spoilerMode === 'retracted' ? '' : 'active';
   // The trimmable stabilizer's incidence, leading edge up positive (nose-down trim).
   const trim = element(root, '#' + stabilizerTrimControl.readout, 'output');
@@ -99,5 +110,5 @@ export function updateFlightControls(
   gear.hidden = !hasRetractableGear(parts);
   gear.disabled = !controllable || gear.hidden;
   gear.className = flight.gearDeployed ? 'active' : '';
-  gear.textContent = flight.gearDeployed ? 'GEAR DOWN' : 'GEAR UP';
+  setText(gear, flight.gearDeployed ? 'GEAR DOWN' : 'GEAR UP');
 }

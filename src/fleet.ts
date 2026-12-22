@@ -11,13 +11,15 @@ export interface ControllableVessel {
 export function fleet<V extends FleetNode<V>>(root: V): V[] {
   return [root, ...root.detached.flatMap(fleet)];
 }
+/** Why a vessel cannot be piloted (selectVessel's refusal, also shown where the switch is offered). */
+export const CONTROL_REFUSAL = '制御装置のない機体・損傷した機体は操縦できません';
 export function canControl(vessel: ControllableVessel): boolean {
   return !vessel.crashed && vessel.parts.some(p => PARTS[p.type].control);
 }
 export function selectVessel<V extends FleetNode<V> & ControllableVessel>(root: V, target: V): V {
   const vessels = fleet(root);
   if (!vessels.includes(target)) throw Error('現在の飛行に含まれない機体です');
-  if (!canControl(target)) throw Error('制御装置のない機体・損傷した機体は操縦できません');
+  if (!canControl(target)) throw Error(CONTROL_REFUSAL);
   if (root === target) return root;
   for (const vessel of vessels) vessel.detached = [];
   target.detached = vessels.filter(v => v !== target);

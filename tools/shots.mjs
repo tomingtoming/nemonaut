@@ -4,13 +4,10 @@
 // Usage: node tools/shots.mjs <label> [--scenes=a,b] [--query=quality=low] [--out=artifacts/shots] [--no-build]
 //   NODE_PATH must reach a `playwright` package (it is not a dependency of this repository).
 // The page's modules are imported from the page itself (dist is unbundled), so the game needs no test hook.
-import http from 'node:http';
-import {createRequire} from 'node:module';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {root, serve, launchBrowser, checkRenderer} from './shots-common.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2),
   label = args.find(a => !a.startsWith('--')) ?? 'run',
   option = name => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3),
@@ -21,7 +18,13 @@ const args = process.argv.slice(2),
   // --probe=<file>: instead of measuring, evaluates the file's text (an async function expression) in the
   // page once the scene stands, and prints what it returns.
   settle = Number(option('settle') ?? 0),
+  // --motion=<n>: after each still, n more frames (<scene>-m<i>.png): two with the camera at rest, the
+  // rest while it swings round its target, for judging what crawls, boils or trails in motion.
+  motion = Number(option('motion') ?? 0),
   probe = option('probe'),
+  // --setup=<file>: like --probe, but evaluated before the scene is measured and shot (to flip a switch
+  // of the running game for an A/B picture); what it returns is printed.
+  setup = option('setup'),
   width = Number(option('width') ?? 1600),
   height = Number(option('height') ?? 900);
 
@@ -602,58 +605,96 @@ const SCENES = [
     environment: 'moon-surface',
     camera: {distance: 30, elevation: 3, azimuth: 180, toward: 'planet'}
   },
-  {name: 'moon-low', environment: 'moon-surface', camera: {distance: 12, elevation: 1.5, azimuth: 20}}
+  {name: 'moon-low', environment: 'moon-surface', camera: {distance: 12, elevation: 1.5, azimuth: 20}},
+  // Exhaust on the pad at part throttle (too weak to lift off): the ground cloud in its steady state, which
+  // the lift-off scenes only pass through, so its cost can be measured and its look judged at leisure.
+  {
+    name: 'pad-burn',
+    environment: 'land',
+    keys: ['Space', {key: 'Shift', hold: 600}],
+    wait: 5,
+    camera: {distance: 19, elevation: 24, azimuth: 35}
+  },
+  {
+    name: 'pad-burn-night',
+    environment: 'land',
+    time: {sunElevation: -30, setting: true},
+    keys: ['Space', {key: 'Shift', hold: 600}],
+    wait: 5,
+    camera: {distance: 19, elevation: 22, azimuth: 60}
+  },
+  // Two seconds into a lift-off from further back: the cloud left on the pad and the young trail together.
+  // A lofted cowling close up: coarse smooth surfaces are where the part shader's detail shows its seams.
+  {
+    name: 'parts-cowl',
+    at: 'workshop',
+    parts: [
+      ['airscrewLarge', [0, 3, 0], [1.2, 0, 0]],
+      ['airscrewSmall', [4.5, 1.2, 0], [1.2, 0, 0]]
+    ],
+    camera: {fixed: true, look: [0.5, 2.2, 0], distance: 10, elevation: 8, azimuth: -70}
+  },
+  {
+    name: 'liftoff-wide',
+    environment: 'land',
+    keys: ['Space', 'z'],
+    wait: 2,
+    early: true,
+    camera: {distance: 34, elevation: 2, azimuth: 35}
+  },
+  // The camera the game itself chooses when a flight starts (no `camera`): the player's first frame.
+  {name: 'pad-default', environment: 'land'},
+  {name: 'atlas-default', example: ['rocket', 'atlas'], environment: 'land'},
+  {name: 'runway-default', example: ['vehicle', 'plane'], environment: 'runway'},
+  {
+    name: 'pad-default-dusk',
+    environment: 'land',
+    time: {sunElevation: 3, setting: true}
+  },
+  // Sky by itself: straight up (what the dome alone costs), a wide band of sky by day and toward a low sun.
+  // (`camera.ground` takes a third number, the height of the aim point: the eye stays above the ground.)
+  {
+    name: 'sky-up',
+    environment: 'land',
+    camera: {ground: [150, 0, 400], distance: 396, elevation: -88, azimuth: 90}
+  },
+  {
+    name: 'sky-day',
+    environment: 'land',
+    camera: {ground: [0, 0, 40], distance: 90, elevation: -24, azimuth: 115}
+  },
+  {
+    name: 'sky-dusk',
+    environment: 'land',
+    time: {sunElevation: 4, setting: true},
+    camera: {ground: [0, 0, 28], distance: 90, elevation: -16, azimuth: 160}
+  },
+  // The exhaust trail from the side and from far enough to see it whole: where it starts behind the flame,
+  // how it widens, how it is lit (a liquid engine's thin trail and a solid motor's thick one).
+  {
+    name: 'ascent-trail',
+    environment: 'land',
+    keys: ['Space', 'z'],
+    wait: 9,
+    camera: {distance: 90, elevation: 4, azimuth: 70}
+  },
+  {
+    name: 'srb-trail',
+    craft: 'srb-pair',
+    environment: 'land',
+    keys: ['Space', 'z'],
+    wait: 5,
+    camera: {distance: 110, elevation: 4, azimuth: 70}
+  }
 ];
-
-const mime = {
-  '.html': 'text/html',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.glb': 'model/gltf-binary',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.ktx2': 'image/ktx2',
-  '.wasm': 'application/wasm',
-  '.svg': 'image/svg+xml',
-  '.txt': 'text/plain'
-};
-function serve(dir) {
-  const server = http.createServer(async (req, res) => {
-    try {
-      let p = path.resolve(dir, '.' + decodeURIComponent(new URL(req.url, 'http://local').pathname));
-      if (p === dir) p = path.join(dir, 'index.html');
-      if (!p.startsWith(dir + path.sep)) throw Error();
-      const body = await readFile(p);
-      res.writeHead(200, {'Content-Type': mime[path.extname(p)] || 'application/octet-stream'});
-      res.end(body);
-    } catch {
-      res.writeHead(404);
-      res.end('Not found');
-    }
-  });
-  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
-}
 
 if (!args.includes('--no-build')) {
   const {buildSite} = await import('./build.mjs');
   await buildSite({quiet: true});
 }
-const {chromium} = createRequire(import.meta.url)('playwright');
 const server = await serve(path.join(root, 'dist'));
 const url = `http://127.0.0.1:${server.address().port}/?metrics=off${query ? '&' + query : ''}`;
-const browser = await chromium.launch({
-  args: [
-    '--enable-gpu',
-    '--use-angle=vulkan',
-    '--enable-features=Vulkan',
-    '--disable-gpu-vsync',
-    '--disable-frame-rate-limit',
-    '--autoplay-policy=no-user-gesture-required',
-    '--mute-audio'
-  ]
-});
+const browser = await launchBrowser({uncapped: true});
 const errors = [];
 let failed = false;
 try {
@@ -661,6 +702,8 @@ try {
   const page = await context.newPage();
   page.on('console', m => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', e => errors.push(String(e)));
+  // A change of screen runs behind the veil (transition-veil.ts): over when body has no data-transit.
+  const arrived = () => page.waitForFunction(() => !document.body.dataset.transit, null, {timeout: 60000});
   const open = async () => {
     // A fresh world for every scene: a craft left on the pad by the scene before blocks the next launch.
     // Cleared from a static file of the same origin, so no half-loaded game page is thrown away (its
@@ -675,14 +718,7 @@ try {
   };
   const boots = [];
   await open();
-  const gl = await page.evaluate(() => {
-    const c = document.createElement('canvas').getContext('webgl2'),
-      e = c?.getExtension('WEBGL_debug_renderer_info');
-    return c && e ? c.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'no-webgl';
-  });
-  console.log('gl: ' + gl);
-  if (/SwiftShader|llvmpipe|no-webgl/i.test(gl) && !args.includes('--allow-software'))
-    throw Error('software renderer: frame times would be meaningless (pass --allow-software to go on)');
+  const gl = await checkRenderer(page, args.includes('--allow-software'));
   await mkdir(outDir, {recursive: true});
   const metrics = {label, gl, width, height, query, scenes: {}};
   /** Hides or shows everything but the two 3D canvases and their ancestors. */
@@ -747,7 +783,10 @@ try {
         meanMs: +mean.toFixed(2),
         medianMs: +times[times.length >> 1].toFixed(2),
         p95Ms: +times[Math.floor(times.length * 0.95)].toFixed(2),
-        gpuMs: gpu.length ? +gpu[gpu.length >> 1].toFixed(2) : null
+        gpuMs: gpu.length ? +gpu[gpu.length >> 1].toFixed(2) : null,
+        // Spikes: GPU time of the slowest render calls (one query in four frames at most is sampled).
+        gpuP95Ms: gpu.length ? +gpu[Math.floor(gpu.length * 0.95)].toFixed(2) : null,
+        gpuMaxMs: gpu.length ? +gpu[gpu.length - 1].toFixed(2) : null
       };
     });
   const renderInfo = () =>
@@ -769,6 +808,7 @@ try {
       await open();
       if (scene.at !== 'center') {
         await page.evaluate(() => document.getElementById('enterVAB').click());
+        await arrived();
         await page.waitForTimeout(1500);
       }
       if (scene.example) {
@@ -866,6 +906,7 @@ try {
           },
           {environment: scene.environment, time: scene.time}
         );
+        await arrived();
         await page.waitForTimeout(3000);
         for (const key of scene.keys ?? [])
           if (typeof key === 'string') await page.keyboard.press(key);
@@ -898,10 +939,10 @@ try {
           if (camera.ground) {
             const {fixedToInertial} = await import('./surface-frame.js');
             const {state} = await import('./app-state.js');
-            const [south, east] = camera.ground;
+            const [south, east, height = 0] = camera.ground;
             controls.target.copy(
               fixedToInertial(
-                new T.Vector3(-south, 600000, east).normalize().multiplyScalar(600000),
+                new T.Vector3(-south, 600000, east).normalize().multiplyScalar(600000 + height),
                 state.flight.universalTime
               )
             );
@@ -931,6 +972,10 @@ try {
         await page.screenshot({path: path.join(outDir, scene.name + '.png')});
         await setUi(true);
       }
+      if (setup) {
+        const result = await page.evaluate(`(${await readFile(setup, 'utf8')})()`);
+        if (result !== undefined) console.log(`${scene.name} setup: ${JSON.stringify(result)}`);
+      }
       await page.waitForTimeout(700 + settle * 1000);
       if (probe) {
         const result = await page.evaluate(`(${await readFile(probe, 'utf8')})()`);
@@ -955,11 +1000,32 @@ try {
       await setUi(false);
       await page.waitForTimeout(150);
       if (!scene.early) await page.screenshot({path: path.join(outDir, scene.name + '.png')});
+      if (motion && scene.camera) {
+        const camera = {...scene.camera};
+        for (let i = 0; i < motion; i++) {
+          if (i > 1) {
+            camera.azimuth += 2.5;
+            camera.elevation += 0.4;
+            await page.evaluate(async c => {
+              // The same placement as place(), from the current target.
+              const {sceneCore} = await import('./scene.js');
+              const {camera: eye, controls} = sceneCore();
+              const offset = eye.position.clone().sub(controls.target),
+                up = eye.up.clone().normalize();
+              offset.applyAxisAngle(up, (2.5 * Math.PI) / 180);
+              eye.position.copy(controls.target).add(offset);
+              controls.update();
+              void c;
+            }, camera);
+          }
+          await page.screenshot({path: path.join(outDir, `${scene.name}-m${i}.png`)});
+        }
+      }
       await setUi(true);
       for (const key of scene.down ?? []) await page.keyboard.up(key);
       metrics.scenes[scene.name] = {...timing, ...info, sunElevation: sun ?? null};
       console.log(
-        `${scene.name}: ${timing.meanMs} ms mean, ${timing.gpuMs ?? '?'} ms GPU, ${timing.p95Ms} ms p95` +
+        `${scene.name}: ${timing.meanMs} ms mean, ${timing.gpuMs ?? '?'} ms GPU, ${timing.p95Ms} ms p95, GPU p95 ${timing.gpuP95Ms ?? '?'} max ${timing.gpuMaxMs ?? '?'}` +
           (info ? `, ${info.calls} calls, ${info.triangles} tris` : '') +
           ` (${((Date.now() - started) / 1000).toFixed(0)} s)`
       );

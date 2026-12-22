@@ -3,6 +3,7 @@
 // layout → descent window → ascent → departure, return depends on it). app.ts calls mountPartWindowPanels and
 // mountFlightPanels at their original places; other modules read the handles through the getters. Calls up
 // into app.ts through app-hooks. No import-time side effects.
+import {transit} from './transition-veil.js';
 import {mountManeuverPanel} from './maneuver-panel.js';
 import {mountOrbitalAscent} from './orbital-ascent-panel.js';
 import {mountCruisePanel} from './cruise-panel.js';
@@ -21,6 +22,7 @@ import {mountDeparturePanel} from './departure-panel.js';
 import {mountReturnPanel} from './return-panel.js';
 import {mountAscentPanel} from './ascent-panel.js';
 import {mountFlightLayout} from './flight-layout.js';
+import {mountAutoWarp} from './auto-warp-ui.js';
 import {mountDescentPanel} from './descent-panel.js';
 import {mountCapturePanel} from './capture-panel.js';
 import {selectWorldVessel} from './world-operations.js';
@@ -133,6 +135,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     () => hooks.syncFlightControls()
   );
   mountFlightLayout();
+  mountAutoWarp(document);
   descentPanel.mountWindow();
   const runwayPanel = mountRunwayPanel(document, () => ({flight: state.flight, atCenter: state.atCenter}));
   const maneuverPanel = mountManeuverPanel(
@@ -233,16 +236,21 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
           const world = state.parkedWorld,
             target = world?.vessels.find(v => v.parts.some(p => p.id === probeId));
           if (!world || !target) throw Error('観測機が見つかりません');
-          hooks.resumeFromCenter(
-            selectWorldVessel(world, target.vesselId, {
-              observe: !canControl({parts: target.parts, crashed: target.state.crashed})
-            })
-          );
+          const selection = selectWorldVessel(world, target.vesselId, {
+            observe: !canControl({parts: target.parts, crashed: target.state.crashed})
+          });
+          void transit('飛行を再開しています…', () => {
+            try {
+              hooks.resumeFromCenter(selection);
+            } catch (error) {
+              notify(errorMessage(error));
+            }
+          });
         } else {
           const target = fleet(state.flight).find(v => v.parts.some(p => p.id === probeId));
           if (!target) throw Error('観測機が見つかりません');
           if (canControl(target)) {
-            hooks.switchVessel(target);
+            void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(target));
           } else {
             state.trackedDebris = target;
             const focus = vesselCenter(target);

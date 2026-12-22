@@ -3,10 +3,13 @@
 // facility buttons. No import-time side effects; app.ts calls wireCenterButtons and wireCenterFacilities at
 // the original places and awaits initializeCenter in boot.
 import {renderFirstSteps, isFirstVisit} from './first-steps.js';
+import {beginnerRocket, isStarterCraft, BEGINNER_NAME} from './beginner-craft.js';
+import {hooks} from './app-hooks.js';
 import {frameTrackedVessel} from './camera-up.js';
 import {historyActionLabel} from './departure-mode.js';
 import {formatUniversalTime} from './universal-time.js';
 import {fleet} from './fleet.js';
+import {PARTS} from './catalog.js';
 import {CENTER_FACILITIES, centerGuidance} from './center-facilities.js';
 import {SpaceCenter} from './space-center.js';
 import {flightFromWorld, type SavedWorld} from './world-save.js';
@@ -18,13 +21,28 @@ import {sceneCore, flightFocus, resize, frame} from './scene.js';
 import {openTracking} from './tracking-recovery.js';
 import {loadDesigns, openLaunchLibrary} from './design-library-ui.js';
 import {cancelPlacement} from './workshop-place.js';
-import {setBay} from './workshop-toolbar.js';
+import {setBay, offerAircraftSamples} from './workshop-toolbar.js';
 import {keys} from './flight-shared.js';
 import {flightPanels, partWindowPanels} from './flight-panels.js';
 import {endFlight} from './flight-lifecycle.js';
 import {parkFlight, persistWorkspace} from './workspace-ui.js';
 import {restoreFlight} from './quick-save.js';
 import {finishPractice} from './launch-ui.js';
+import {transit} from './transition-veil.js';
+/**
+ * Into a workshop behind the veil (the hall's first frame compiles its shaders). `samples`: the aircraft
+ * samples are offered on arrival when the starter rocket stands in the horizontal bay.
+ */
+function walkToWorkshop(bay: string, control: Element, samples = false) {
+  if (!state.centerReady) return;
+  void transit(
+    bay === 'sph' ? '航空機格納庫へ移動中…' : 'ロケット組立棟へ移動中…',
+    () => enterWorkshop(bay),
+    control
+  ).then(arrived => {
+    if (arrived && samples) offerAircraftSamples();
+  });
+}
 function refreshHistory() {
   const list = $('#worldHistoryRows', 'ol');
   list.replaceChildren();
@@ -71,7 +89,17 @@ export function refreshCenter() {
     history = state.parkedWorld?.history ?? [];
   renderFirstSteps($('#centerFirstSteps', 'section'), {
     visible: !libraryError && isFirstVisit({historyCount: history.length, vesselCount, designCount}),
-    onStart: () => enterWorkshop('vab')
+    onStart: () => {
+      // The first rocket can come home (beginner-craft.ts); a design already worked on is left alone.
+      if (isStarterCraft(state.parts)) {
+        state.parts = beginnerRocket();
+        state.selected = null;
+        $('#craftName', 'input').value = BEGINNER_NAME;
+        $('#environment', 'select').value = 'land';
+        hooks.rebuild();
+      }
+      walkToWorkshop('vab', $('#enterVAB', 'button'));
+    }
   });
   const guide = $('#centerGuide', 'ol');
   guide.replaceChildren();
@@ -97,18 +125,26 @@ export function refreshCenter() {
   const centerWorld = state.parkedWorld,
     active =
       centerWorld?.vessels.find(v => v.vesselId === centerWorld.activeVesselId) || centerWorld?.vessels[0];
+  // Other craft: the ones with a control part. Spent stages and wreckage are not "craft" to a player.
+  const others = (centerWorld?.vessels ?? []).filter(
+    v => v !== active && v.parts.some(p => PARTS[p.type].control)
+  ).length;
   $('#centerResume', 'button').disabled = !state.centerReady || !active;
-  $('#centerFlightInfo', 'p').textContent =
+  const flightInfo =
     active && centerWorld
       ? (active.vesselName || centerWorld.flightMeta?.name || '機体') +
         ' · T+ ' +
         active.state.time.toFixed(1) +
         's · ' +
         active.parts.length +
-        '部品 · 保持 ' +
-        centerWorld.vessels.length +
-        '機 · 一時停止中'
+        '部品' +
+        (others ? ' · ほかに ' + others + '機' : '') +
+        ' · 一時停止中'
       : '進行中の飛行はありません。';
+  $('#centerFlightInfo', 'p').textContent = flightInfo;
+  // A flight in progress is the first thing a returning player wants: its card leads the column.
+  $('#centerResumeCard', 'section').hidden = !active;
+  $('#centerResumeInfo', 'p').textContent = flightInfo;
 }
 export function showCenter() {
   partWindowPanels().designPartWindows.clear();
@@ -193,22 +229,27 @@ export async function initializeCenter() {
   refreshCenter();
 }
 export function wireCenterButtons() {
-  $('#toCenter', 'button').onclick = showCenter;
-  $('#enterVAB', 'button').onclick = () => enterWorkshop('vab');
-  $('#enterSPH', 'button').onclick = () => enterWorkshop('sph');
-  $('#centerResume', 'button').onclick = () => resumeFromCenter();
+  $('#toCenter', 'button').onclick = () =>
+    void transit('宇宙センターへ移動中…', showCenter, $('#toCenter', 'button'));
+  $('#enterVAB', 'button').onclick = () => walkToWorkshop('vab', $('#enterVAB', 'button'));
+  $('#enterSPH', 'button').onclick = () => walkToWorkshop('sph', $('#enterSPH', 'button'), true);
+  $('#centerResume', 'button').onclick = () =>
+    void transit('飛行を再開しています…', () => resumeFromCenter(), $('#centerResume', 'button'));
 }
 function highlightCenterFacility(id: string | null) {
   const facility = Object.entries(CENTER_FACILITIES).find(([key]) => key === id)?.[1];
   $('#centerFacilityName', 'h2').textContent = facility?.name || '施設を選んで出発';
   $('#centerFacilityDescription', 'p').textContent =
-    facility?.description || '建物にポインターを合わせると役割を表示します。';
+    facility?.description ||
+    (document.body.classList.contains('touch')
+      ? '建物をタップすると、その施設が開きます。'
+      : '建物にポインターを合わせると役割を表示します。');
   for (const [key, item] of Object.entries(CENTER_FACILITIES))
     $('#' + item.button, 'button').classList.toggle('facilityHighlighted', key === id);
 }
 function openCenterFacility(id: string) {
   if (id === 'vab' || id === 'sph') {
-    enterWorkshop(id);
+    walkToWorkshop(id, $(id === 'vab' ? '#enterVAB' : '#enterSPH', 'button'));
     return;
   }
   if (id === 'tracking') openTracking();

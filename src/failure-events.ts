@@ -29,7 +29,8 @@ export interface FailureRecorder {
 export const FAILURE_EVENT_LIMIT = 64;
 export function failureCaption(e: Pick<FailureEvent, 'type' | 'cause' | 'effect'>): string {
   return (
-    (PARTS[e.type]?.code ?? e.type) +
+    // The part's name, not its catalogue code: "CP-1" says nothing to a new player.
+    (PARTS[e.type]?.name ?? e.type) +
     ' · ' +
     ({impact: '衝突で破損', thermal: '熱損傷', structural: '荷重で破断', scrape: '地面で擦り切れ'}[e.cause] ??
       '破損') +

@@ -12,11 +12,13 @@ ev(){ "$P" -s=$S eval "$1" 2>&1 | grep -A1 "### Result" | tail -1; }
 expect(){ local label=$1 value=$2 pattern=$3; if [[ $value =~ $pattern ]]; then echo "ok   $label: $value"; else echo "FAIL $label: $value (expected /$pattern/)"; fail=1; fi; }
 click(){ ev "()=>{const b=[...document.querySelectorAll('button')].find(b=>b.offsetParent&&!b.disabled&&b.textContent.trim().startsWith('$1'));b?.click();return b?b.textContent.trim().slice(0,24):'none'}"; }
 altitude(){ ev "()=>document.body.innerText.match(/(高度|Altitude)\\s*([\\d.]+)\\s*(k?m)/)?.slice(2).join('')??'none'"; }
+# A change of screen runs behind the veil (transition-veil.ts): it is over when body has no data-transit.
+arrived(){ ev "()=>new Promise(r=>{const t=()=>document.body.dataset.transit?setTimeout(t,50):r(1);t()})" >/dev/null; }
 "$P" -s=$S open "$URL" >/dev/null 2>&1; sleep 7
 ev "()=>{localStorage.clear();location.reload();return 1}" >/dev/null; sleep 7
 expect "first steps" "$(ev "()=>document.getElementById('centerFirstSteps')?.hidden===false")" '^"?true"?$'
 expect "tracking opens" "$(ev "()=>{document.getElementById('centerTracking').click();const o=document.getElementById('modal').open;document.getElementById('modal').close();return o}")" 'true'
-ev "()=>{document.getElementById('enterVAB').click();return 1}" >/dev/null; sleep 3
+ev "()=>{document.getElementById('enterVAB').click();return 1}" >/dev/null; arrived; sleep 3
 expect "part selected" "$(ev "()=>{const c=[...document.querySelectorAll('.partcard')][1];c.click();return document.querySelector('.partcard.active, .partcard[aria-pressed=\"true\"]')?'yes':c?'clicked':'none'}")" 'yes|clicked'
 "$P" -s=$S press Escape >/dev/null 2>&1
 count(){ ev "()=>document.getElementById('assemblyTreeCount').textContent"; }
@@ -34,19 +36,25 @@ expect "place part" "$(ev "()=>{const c=[...document.querySelectorAll('canvas')]
 expect "example dialog" "$(click 見本機)" '見本機'
 ev "()=>{document.querySelector('[data-example=\"rocket\"]')?.click();document.getElementById('modal').open&&document.getElementById('modal').close();return 1}" >/dev/null; sleep 2
 expect "save craft" "$(click 保存)" '保存'
-ev "()=>{document.getElementById('launch').click();return 1}" >/dev/null; sleep 6
+ev "()=>{document.getElementById('launch').click();return 1}" >/dev/null; arrived; sleep 6
 "$P" -s=$S press Space >/dev/null 2>&1; "$P" -s=$S press z >/dev/null 2>&1; sleep 6
 expect "climbing" "$(altitude)" '^"?[0-9.]+k?m"?$'
+# A camera key is not piloting: held, it leaves the time warp as it is (2x is allowed under thrust).
+"$P" -s=$S press Period >/dev/null 2>&1; "$P" -s=$S keydown ArrowLeft >/dev/null 2>&1; sleep 1
+expect "camera key keeps warp" "$(ev "()=>document.getElementById('warp').value")" '^"?2"?$'
+"$P" -s=$S keyup ArrowLeft >/dev/null 2>&1; "$P" -s=$S press Slash >/dev/null 2>&1
 "$P" -s=$S press F5 >/dev/null 2>&1; sleep 1
-"$P" -s=$S press m >/dev/null 2>&1; sleep 2
+"$P" -s=$S press m >/dev/null 2>&1; arrived; sleep 2
 expect "map open" "$(ev "()=>!!document.querySelector('#orbitOverlay:not([hidden])')||document.body.classList.contains('map-open')||!document.getElementById('orbitOverlay')?.hidden")" 'true'
 "$P" -s=$S press m >/dev/null 2>&1; sleep 1
-"$P" -s=$S press F9 >/dev/null 2>&1; sleep 2
+"$P" -s=$S press F9 >/dev/null 2>&1; arrived; sleep 2
 expect "quick load" "$(ev "()=>document.getElementById('toast')?.textContent")" '復元|restored'
-click 宇宙センター >/dev/null; sleep 2
+# The restored flight is the game save from here on, so that an autosave after it counts (it is earlier than before).
+expect "quick load saved" "$(ev "async()=>{const {state}=await import('./app-state.js');return JSON.parse(localStorage.getItem('nemonaut-game-v1')).world.universalTime===state.flight.universalTime}")" 'true'
+click 宇宙センター >/dev/null; arrived; sleep 2
 ev "()=>{document.getElementById('centerTracking').click();return 1}" >/dev/null; sleep 1
 expect "resume from tracking" "$(click 観察を再開)" '観察'
-sleep 3
+arrived; sleep 3
 expect "resumed flight" "$(altitude)" '^"?[0-9.]+k?m"?$'
 click 探査計画 >/dev/null; sleep 1
 ev "()=>{localStorage.setItem('nemonaut-lang','en');location.reload();return 1}" >/dev/null; sleep 7

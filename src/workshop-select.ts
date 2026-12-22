@@ -15,7 +15,6 @@ import {extractBranch} from './assembly-branch.js';
 import {assignActionGroup} from './action-groups.js';
 import {fuelNetworks} from './resources.js';
 import {syncCargoVisual} from './cargo-geometry.js';
-import {showInspector} from './overlay-panels.js';
 import {element, elements} from './dom.js';
 import {state, type EditMode} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -29,7 +28,6 @@ import {wirePaint} from './workshop-paint.js';
 export function select(id: string | null) {
   const {gizmo} = editorMarkers();
   const {highlight} = selectionOverlays();
-  if (id && !state.flight) showInspector();
   clearInterferenceHighlight();
   state.selected = id;
   const o = id === null ? undefined : objects.get(id);

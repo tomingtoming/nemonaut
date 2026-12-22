@@ -66,7 +66,24 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     );
   // The craft's screen point is not exposed: try canvas points nearest the canvas centre (only where the
   // canvas itself is on top) until a long press opens a window.
+  // The view slides aside while a sheet is open and back when it closes: canvas points are only
+  // meaningful once it is back (a loaded machine can take longer than any fixed wait).
+  // A change of screen runs behind the veil (transition-veil.ts): it is over when body has no
+  // data-transit (a loaded machine can take longer than any fixed wait).
+  const arrived = () =>
+    page.waitForFunction(() => !document.body.dataset.transit, null, {timeout: 60000}).catch(() => {});
+  const viewSettled = () =>
+    page
+      .waitForFunction(
+        () =>
+          document.body.classList.contains('sheet-open') ||
+          getComputedStyle(document.getElementById('scene')).transform === 'none',
+        null,
+        {timeout: 10000}
+      )
+      .catch(() => {});
   const longPressPart = async host => {
+    await viewSettled();
     const points = await page.evaluate(() => {
       const c = document.getElementById('scene').getBoundingClientRect(),
         cx = c.left + c.width / 2,
@@ -78,6 +95,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
       return out.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy));
     });
     for (const [i, [x, y]] of points.slice(0, 40).entries()) {
+      await viewSettled();
       await touch('touchStart', x, y);
       await page.waitForTimeout(700);
       const during = await partWindows(host);
@@ -87,11 +105,34 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     }
     return null;
   };
+  // A short tap. The release is sent 80 ms after the press without waiting for the page to answer the
+  // press first: on a loaded machine that answer can take longer than the long-press time, and the tap
+  // would then be a long press made by the tool, not by the game. What the canvas saw is kept in
+  // `tapLog` (ms between events) so a failing expectation can say which it was.
+  const quickTap = async (x, y) => {
+    const press = touch('touchStart', x, y);
+    await page.waitForTimeout(70);
+    await Promise.all([press, touch('touchEnd', x, y)]);
+  };
+  let tapLog = '';
   const shortTap = async (x, y) => {
-    await touch('touchStart', x, y);
-    await page.waitForTimeout(80);
-    await touch('touchEnd', x, y);
+    await viewSettled();
+    await page.evaluate(() => {
+      const scene = document.getElementById('scene'),
+        log = (window.__tapLog = []);
+      if (scene.dataset.tapLogged) return;
+      scene.dataset.tapLogged = '1';
+      for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'contextmenu'])
+        scene.addEventListener(type, e => window.__tapLog.push([e.type, Math.round(e.timeStamp)]), true);
+      void log;
+    });
+    await quickTap(x, y);
     await page.waitForTimeout(700);
+    tapLog = await page.evaluate(() => {
+      const log = window.__tapLog ?? [],
+        t0 = log[0]?.[1] ?? 0;
+      return log.map(([type, t]) => `${type}+${t - t0}`).join(' ');
+    });
   };
   // Layout: the key controls of a screen do not overlap each other and lie inside the viewport, and
   // the visible buttons in its key panels are at least 40 px in both directions (touch targets).
@@ -127,7 +168,11 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
         const small = panels.flatMap(p =>
           [...document.querySelectorAll(p + ' :is(button,summary)')]
             .filter(
-              e => shown(e) && (e.getBoundingClientRect().width < 40 || e.getBoundingClientRect().height < 40)
+              e =>
+                // A disabled button is a picture, not a target (the stage icons in flight).
+                shown(e) &&
+                !e.disabled &&
+                (e.getBoundingClientRect().width < 40 || e.getBoundingClientRect().height < 40)
             )
             .map(e => {
               const b = e.getBoundingClientRect();
@@ -189,6 +234,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   );
   await checkLayout('center', ['.centerSidebar', '.centerFacilityCard', '#audioButton'], []);
   await page.tap('#enterVAB');
+  await arrived();
   await page.waitForTimeout(3000);
   l = await layout();
   expect(`${tag} workshop no overflow`, !l.overflow, l.overflow);
@@ -226,7 +272,9 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     ],
     ['header', '#panelDock', '.viewactions', '#categories', '#toolbar', '#stageDock']
   );
-  // ≤600 px hides the file buttons on the desktop layout; on touch they stay reachable.
+  // On touch the file buttons live in the ≡ menu sheet: open it, check them, close it.
+  await page.tap('#menuButton');
+  await page.waitForTimeout(400);
   const files = await page.evaluate(() =>
     ['save', 'load', 'examples'].map(id => {
       const e = document.getElementById(id),
@@ -240,6 +288,8 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     files.every(f => f.endsWith('true')),
     files.join(' ')
   );
+  await page.tap('#appMenu .sheetClose');
+  await page.waitForTimeout(400);
   const selectedBefore = await selectedPart();
   const designHit = await longPressPart('designPartWindows');
   expect(`${tag} workshop long press opens a design part window`, !!designHit, JSON.stringify(designHit));
@@ -251,9 +301,11 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
       `${selectedBefore} -> ${await selectedPart()}`
     );
     await closePartWindows('designPartWindows');
+    // The view slides back from under the closed sheet before the next tap.
+    await page.waitForTimeout(400);
     await shortTap(designHit.x, designHit.y);
     const opened = await partWindows('designPartWindows');
-    expect(`${tag} workshop short tap opens no window`, opened === 0, opened);
+    expect(`${tag} workshop short tap opens no window`, opened === 0, `${opened} ${tapLog}`);
     expect(`${tag} workshop short tap still selects`, await selectedPart(), await selectedPart());
     await closePartWindows('designPartWindows');
   }
@@ -289,7 +341,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     return !top || !c.contains(top);
   });
   if (cardCovered) {
-    await page.tap('#panelDock button[aria-controls=inspector]');
+    await page.tap('#inspector .sheetClose');
     await page.waitForTimeout(300);
   }
   await page.tap('#parts .partcard');
@@ -305,9 +357,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     previewTries = 0;
   for (const [x, y] of (await canvasPoints(40)).slice(0, 30)) {
     previewTries++;
-    await touch('touchStart', x, y);
-    await page.waitForTimeout(60);
-    await touch('touchEnd', x, y);
+    await quickTap(x, y);
     await page.waitForTimeout(250);
     if ((await placement()).preview === 'node') {
       previewAt = [x, y];
@@ -329,9 +379,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     ['#placement']
   );
   if (previewAt) {
-    await touch('touchStart', previewAt[0], previewAt[1]);
-    await page.waitForTimeout(60);
-    await touch('touchEnd', previewAt[0], previewAt[1]);
+    await quickTap(previewAt[0], previewAt[1]);
     await page.waitForTimeout(800);
     const placed = await placement(),
       countPlaced = await partCount();
@@ -382,11 +430,18 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   const cameraMoved = (a, b) => a.camera.some((v, i) => Math.abs(v - b.camera[i]) > 1e-3);
   if (designHit) {
     await shortTap(designHit.x, designHit.y);
+    // On a loaded machine the tap can last long enough to count as a long press: a part sheet would
+    // hide the toolbar, so close any before going on.
+    await closePartWindows('designPartWindows');
     await page.tap('#toolbar button[data-mode=translate]');
     await page.waitForTimeout(500);
     const g0 = await view(),
       pos0 = await partPos();
-    expect(`${tag} gizmo attached and enlarged`, g0.attached && g0.size > 1.2, `${g0.attached} ${g0.size}`);
+    expect(
+      `${tag} gizmo attached and enlarged`,
+      g0.attached && g0.size > 1.2,
+      `${g0.attached} ${g0.size} selected=${await selectedPart()} windows=${await partWindows('designPartWindows')} ${tapLog}`
+    );
     if (g0.attached && g0.screen) {
       const [gx, gy] = g0.screen;
       await touch('touchStart', gx, gy);
@@ -427,6 +482,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     await page.waitForTimeout(300);
   }
   await page.tap('#launch');
+  await arrived();
   await page.waitForTimeout(6000);
   await shot('flight');
   // On the pad (before staging) the vessel stands still.
@@ -435,9 +491,13 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   if (flightHit) {
     await shot('flight-partwindow');
     await closePartWindows('partWindows');
+    // The view slides back from under the closed sheet before the next tap.
+    await page.waitForTimeout(400);
     await shortTap(flightHit.x, flightHit.y);
     const opened = await partWindows('partWindows');
     expect(`${tag} flight short tap opens no window`, opened === 0, opened);
+    // A window left open would be the one sheet on screen and hide the controls checked below.
+    if (opened) await closePartWindows('partWindows');
   }
   const flightKeys = [
     '#universalTime',
@@ -470,8 +530,23 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   // A part selected in the workshop opens the vessel panel, which stays open in flight: it must not cover
   // the flight controls either. Then close it for the rest of the run.
   const inspectorToggle = '#panelDock button[aria-controls=inspector]';
-  if ((await page.getAttribute(inspectorToggle, 'aria-expanded')) !== 'true') await page.tap(inspectorToggle);
-  await page.waitForTimeout(300);
+  // In flight the 機体 button is an entry of the ≡ menu; the panel is a sheet with its own close button.
+  if ((await page.getAttribute(inspectorToggle, 'aria-expanded')) !== 'true') {
+    await page.tap('#menuButton');
+    await page.waitForTimeout(400);
+    await page.tap(inspectorToggle);
+  }
+  await page.waitForTimeout(400);
+  const oneSheet = await page.evaluate(() => ({
+    open: document.body.classList.contains('sheet-open'),
+    menu: document.getElementById('appMenu').hidden,
+    hud: getComputedStyle(document.querySelector('.navpanel')).visibility
+  }));
+  expect(
+    `${tag} the vessel panel is the one open sheet and the HUD steps aside`,
+    oneSheet.open && oneSheet.menu && oneSheet.hud === 'hidden',
+    JSON.stringify(oneSheet)
+  );
   await checkLayout(
     'flight vessel panel',
     [
@@ -488,8 +563,8 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     []
   );
   await shot('flight-inspector');
-  await page.tap(inspectorToggle);
-  await page.waitForTimeout(300);
+  await page.tap('#inspector .sheetClose');
+  await page.waitForTimeout(400);
   await checkLayout('flight', flightKeys, flightPanels);
   // The controls panel lists this vessel's controls by on-screen names, no key letters; 「? 操作」 opens
   // the full list with touch gestures.
@@ -500,6 +575,8 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     return !!e && !e.hidden && !e.open;
   });
   expect(`${tag} controls panel starts collapsed on touch`, startsCollapsed, startsCollapsed);
+  await page.tap('#menuButton');
+  await page.waitForTimeout(400);
   await page.tap('#vesselControls summary');
   await page.waitForTimeout(300);
   const panel = await page.evaluate(() => {
@@ -525,6 +602,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   );
   expect(`${tag} controls panel names the throttle buttons`, !!panel && /「全推力」/.test(panel.text), '');
   await shot('flight-controls-panel');
+  // 「? 操作」 is in the same menu (still open).
   await page.tap('#help');
   await page.waitForTimeout(500);
   const help = await page.evaluate(() => ({
@@ -554,7 +632,10 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   // Flight controls: stage, full throttle and the stick feed the keyboard's held-key path.
   const controls = await page.evaluate(() => {
     const visible = e => !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0;
-    const stage = document.getElementById('stage'),
+    // On a phone the one stage button is 「次段」 by the thumb; the stage box keeps the list only.
+    const stage = [...document.querySelectorAll('#touchFlight button')].find(b =>
+        /次段|Stage/.test(b.textContent)
+      ),
       box = stage?.getBoundingClientRect(),
       top = box && document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     return {
@@ -564,7 +645,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     };
   });
   expect(`${tag} touch flight controls shown`, controls.pad && controls.stick, JSON.stringify(controls));
-  expect(`${tag} #stage still reachable`, controls.stageReachable, controls.stageReachable);
+  expect(`${tag} the stage button is reachable`, controls.stageReachable, controls.stageReachable);
   // The gear button exists only for craft with retractable gear: none on the rocket here.
   const gearShown = await page.evaluate(() =>
     ['#touchFlight button[data-code=KeyG]', '#gear'].map(s => {
@@ -627,6 +708,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   // Orbit map: open by tap, pinch out zooms in (the #mapScale readout shrinks), a double tap on the
   // body re-centres (focus switches, extent resets), close by tap.
   await page.tap('#openOrbitMap');
+  await arrived();
   await page.waitForTimeout(1500);
   const mapState = () =>
     page.evaluate(() => {

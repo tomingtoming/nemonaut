@@ -139,10 +139,12 @@ export function symmetryCounterparts(
   }
   return own;
 }
+/** Copies closer than this (m) to an earlier one stand on the same spot. */
+const SAME_SPOT = 1e-3;
 /**
  * Every copy of one symmetric placement, the picked pose first.
- * 'vessel': the copies turn about the bay's central axis (or mirror across its centre plane) and all name
- * the picked parent. 'parent': the copies turn about the parent's own axis (or mirror across the plane
+ * 'vessel': the copies turn about the bay's central axis (or mirror across its centre plane) and name the
+ * picked parent, or its symmetric counterpart standing where the copy lands. 'parent': the copies turn about the parent's own axis (or mirror across the plane
  * through it), and the set is repeated on each symmetric counterpart of the parent, so N copies on a parent
  * with M counterparts give N×M parts in one group. Without a parent, or with symmetry off, 'parent' places
  * as 'vessel' does.
@@ -157,14 +159,25 @@ export function symmetryCopies(
 ): SymmetryCopy[] {
   const count = mode === 'mirror' ? 2 : Number(mode),
     parent = axis === 'parent' && count > 1 ? parts.find(p => p.id === source.parent) : undefined;
-  if (!parent)
+  if (!parent) {
+    // A copy that lands exactly where the picked pose stands on a symmetric counterpart of the picked
+    // parent hangs on that counterpart: a pair of booster tanks on a pair of side separators leaves
+    // one tank with each, not both with the one that was clicked.
+    const picked = source.parent === null ? undefined : parts.find(p => p.id === source.parent),
+      counterparts =
+        count > 1 && picked?.symmetryFrame
+          ? symmetryCounterparts(parts, picked.id)
+              .slice(1)
+              .map(c => ({id: c.id, pos: framePose(c.mapping, {pos: source.pos, q: source.q}, type).pos}))
+          : [];
     return distinctCopies(
       symmetryPlacementPoses(source.pos, source.q, mode, bay, type).map((pose, i, all) => ({
         ...pose,
-        parent: source.parent,
+        parent: counterparts.find(c => i > 0 && c.pos.distanceTo(pose.pos) < SAME_SPOT)?.id ?? source.parent,
         frame: placementSymmetryFrame(mode, bay, i, all.length)
       }))
     );
+  }
   const frames = parentSymmetryFrames(parent, mode, bay),
     first = {pos: source.pos, q: source.q},
     copies: SymmetryCopy[] = [];
@@ -177,8 +190,6 @@ export function symmetryCopies(
       });
   return distinctCopies(copies);
 }
-/** Copies closer than this (m) to an earlier one stand on the same spot. */
-const SAME_SPOT = 1e-3;
 /**
  * The copies without those landing where an earlier one already stands: a part picked on the mirror plane
  * or on the axis of turn (a nose gear, a tail cone, an engine on the centreline in mirror mode) is one

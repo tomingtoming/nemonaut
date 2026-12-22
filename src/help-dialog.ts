@@ -36,9 +36,15 @@ const WORKSHOP_KEYS: Rows = [
   ['V', '対称の中心を切替：機体の中心軸 / 取り付ける親部品の軸'],
   ['F / Delete', '機体全体を表示 / 選んだ接続枝を削除'],
   ['Ctrl+Z / Ctrl+Y', '元に戻す / やり直す'],
-  ['矢印キー', '視点を回す']
+  ['矢印キー', '視点を回す'],
+  ['PageUp · PageDown', '視点を拡大縮小']
 ];
 const FLIGHT_KEYS: Rows = [
+  [stageKey, 'エンジン始動 / 次段'],
+  [axisLabel(throttleKeys), '全推力 / 推力0'],
+  [throttleAdjustLabel, '推力を上げる / 下げる'],
+  [attitudeKeyLabel, 'ピッチ · ヨー · ロール（姿勢制御・操舵面）'],
+  [sasKey.slice(3), 'SAS（姿勢保持）'],
   [
     `${axisLabel(pitchKeys)} · ${axisLabel(yawKeys)}`,
     '動力付きの車輪で前後・操舵（Spaceは要らない。ブレーキは自動で解除）'
@@ -51,20 +57,23 @@ const FLIGHT_KEYS: Rows = [
   [stabilizerTrimLabel, '水平安定板トリム：機首上げ / 機首下げ（旅客機。SAS・自動操縦の間は自動）'],
   [wheelBrake.code.slice(3), wheelBrake.action],
   [landingGear.code.slice(3), 'ランディングギアの出し入れ（接地中は格納できない）'],
-  [stageKey, 'エンジン始動 / 次段'],
-  [axisLabel(throttleKeys), '全推力 / 推力0'],
-  [throttleAdjustLabel, '推力を上げる / 下げる'],
-  [attitudeKeyLabel, 'ピッチ · ヨー · ロール（姿勢制御・操舵面）'],
-  [sasKey.slice(3), 'SAS（姿勢保持）'],
   [toggleRcs.code.slice(3), toggleRcs.action],
   [translationKeyLabel, 'RCSで平行移動'],
   [armChutes.code.slice(3), armChutes.action],
   ['1 〜 9 · 0', 'アクショングループを作動（割り当ては部品の設定窓・操作窓）'],
   ['CapsLock', '精密操縦（姿勢操作を25%に）'],
   ['P', '一時停止'],
+  [', / .', '時間倍率を下げる / 上げる'],
+  ['/', '時間倍率を1倍へ戻す'],
   ['M', '軌道マップ'],
   [cameraFrameKey.slice(3), 'カメラを機体に合わせる'],
-  ['矢印キー / 右ドラッグ', '視点を回す'],
+  ['矢印キー / ドラッグ（左・右）', '視点を回す'],
+  ['ホイール / PageUp · PageDown', '視点を拡大縮小'],
+  ['軌道マップで 矢印キー / ドラッグ', 'マップを回す・傾ける（PageUp · PageDown / ホイールで拡大縮小）'],
+  [
+    '軌道マップで 他の機体をクリック / [ · ]',
+    '機体を選ぶ：操縦の切り替え · 目標にする · ここを中心に表示（Escで選択解除）'
+  ],
   ['F5 / F9', '飛行保存 / 飛行復帰']
 ];
 const WORKSHOP_TOUCH: Rows = [
@@ -82,10 +91,10 @@ const WORKSHOP_TOUCH: Rows = [
   ['↶ / ↷', '元に戻す / やり直す']
 ];
 const FLIGHT_TOUCH: Rows = [
-  ['「走行」スティック', '動力付きの車輪で前後・操舵（「次段」は要らない。ブレーキは自動で解除）'],
-  ['「姿勢」スティック · ↺↻', 'ピッチ · ヨー · ロール'],
   ['「次段」', 'エンジン始動 / 次段'],
   ['「全推力」「推力0」', '全推力 / 推力0。細かくは推力のつまみ'],
+  ['「姿勢」スティック · ↺↻', 'ピッチ · ヨー · ロール'],
+  ['「走行」スティック', '動力付きの車輪で前後・操舵（「次段」は要らない。ブレーキは自動で解除）'],
   ['「BRAKE」「SAS」「RCS」', 'ブレーキ · 姿勢保持 · RCS の切替'],
   ['「FLAP」', 'フラップを1段展開（3段の次は格納）'],
   ['「ギア上げ」「ギア下げ」', 'ランディングギアの出し入れ（ギアのある機体だけ。接地中は格納できない）'],
@@ -96,18 +105,36 @@ const FLIGHT_TOUCH: Rows = [
   ['画面をドラッグ · 2本指', '視点を回す · 拡大'],
   ['「⊙」', 'カメラを機体に合わせる'],
   ['「軌道マップ」', 'ピンチで拡大、ダブルタップで中心へ'],
+  ['「軌道マップ」で他の機体をタップ', '機体を選ぶ：操縦の切り替え · 目標にする · ここを中心に表示'],
   ['「Ⅱ」', '一時停止']
 ];
 const grid = (rows: Rows) =>
   '<div class="helpgrid">' + rows.map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('') + '</div>';
 
-/** Opens the controls list: flight first while flying, touch names on a touch device. */
+/** The rows 「この機体で使える操作」 shows right now (read from the panel: the same words, no second list). */
+function currentCraftRows(root: ParentNode = document): string {
+  const escape = (text: string) =>
+    text.replace(/[&<>]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
+  const cells = [...root.querySelectorAll('#vesselControls dl > dt, #vesselControls dl > dd')];
+  let html = '';
+  for (let i = 0; i + 1 < cells.length; i += 2)
+    html += `<b>${escape(cells[i + 1]?.textContent ?? '')}</b><span>${escape(cells[i]?.textContent ?? '')}</span>`;
+  return html ? '<h3>この機体で使える操作</h3><div class="helpgrid">' + html + '</div>' : '';
+}
+/**
+ * Opens the controls list: while flying the current craft's own controls come first, then every flight
+ * control (the common ones first), then the workshop; touch names on a touch device.
+ */
 export function openHelp({touch, flying}: {touch: boolean; flying: boolean}): void {
   const workshop = '<h3>組立棟</h3>' + grid(touch ? WORKSHOP_TOUCH : WORKSHOP_KEYS),
     flight = '<h3>飛行</h3>' + grid(touch ? FLIGHT_TOUCH : FLIGHT_KEYS);
   showModal(
-    '<h2>操作</h2><p>飛行中は左の「この機体で使える操作」に、今の機体で使える操作だけが出ます。</p>' +
-      (flying ? flight + workshop : workshop + flight) +
+    '<h2>操作</h2>' +
+      (flying
+        ? currentCraftRows() + flight + workshop
+        : '<p>飛行中は「この機体で使える操作」に、今の機体で使える操作だけが出ます。</p>' +
+          workshop +
+          flight) +
       '<p><small>匿名の利用統計を集めています（入力した名前や機体の設計は送りません）。止めるには、アドレスの末尾に ?metrics=off を付けて一度開いてください。</small></p>'
   );
 }
