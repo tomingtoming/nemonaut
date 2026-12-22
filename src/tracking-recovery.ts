@@ -57,7 +57,7 @@ export function openTracking(focusId: string | null = null) {
         item.parts +
         '部品 · 高度 ' +
         (item.altitude / 1000).toFixed(2) +
-        ' km · 軌道 ' +
+        ' km · 軌道速度 ' +
         item.speed.toFixed(1) +
         ' m/s · 地表 ' +
         item.surfaceSpeed.toFixed(1) +

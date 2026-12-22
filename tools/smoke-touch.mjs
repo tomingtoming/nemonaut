@@ -504,6 +504,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     '.hudreadings.altimeter',
     '#flightQuickNav',
     '.navpanel',
+    '#flightReadouts',
     '#flightMenu',
     '#flightSystems',
     '#stageDock',
@@ -619,7 +620,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   await page.waitForTimeout(300);
   await checkLayout(
     'flight SAS directions',
-    ['#sasDirections', '.navpanel canvas', '#touchStick'],
+    ['#sasDirections', '#navball', '#touchStick'],
     ['#sasDirections']
   );
   await shot('flight-sas');
@@ -727,7 +728,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
       '#closeOrbitMap',
       '#mapPlanPanel',
       '#mapOrbitPanel',
-      '.trajectoryPanel',
+      '#mapMoonPanel',
       '.mapTargets',
       '#mapThrottle'
     ],

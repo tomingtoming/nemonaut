@@ -8,6 +8,8 @@
 // The controls themselves are moved, not copied, so their listeners, ids and labels stay; with a mouse
 // they are put back where the desktop layout expects them. Mounted once by ui-chrome.ts. The sheets are
 // counted by sheets.ts; nothing here runs per frame.
+import {showStepper, stepWarp} from './warp-gate.js';
+import {onInstrumentTick} from './instrument-tick.js';
 import {registerSheet, sheetsChanged, topSheet} from './sheets.js';
 
 interface Home {
@@ -99,31 +101,21 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
     const show = () => {
       const text = warp.selectedOptions[0]?.textContent ?? '';
       if (value.textContent !== text) value.textContent = text;
-      const first = warp.disabled || warp.selectedIndex <= 0,
-        last = warp.disabled || warp.selectedIndex >= warp.options.length - 1;
-      if (slower.disabled !== first) slower.disabled = first;
-      if (faster.disabled !== last) faster.disabled = last;
-    };
-    const step = (by: number) => {
-      const next = warp.selectedIndex + by;
-      if (warp.disabled || next < 0 || next >= warp.options.length) return;
-      warp.selectedIndex = next;
-      warp.dispatchEvent(new Event('change', {bubbles: true}));
-      show();
+      showStepper(warp, slower, faster);
     };
     slower.onclick = () => {
-      step(-1);
+      stepWarp(warp, 'Comma');
+      show();
       slower.blur();
     };
     faster.onclick = () => {
-      step(1);
+      stepWarp(warp, 'Period');
+      show();
       faster.blur();
     };
     warp.addEventListener('change', show);
     // The game also sets the select from code (a key press, an autopilot, a pause): follow it.
-    setInterval(() => {
-      if (body.classList.contains('flying')) show();
-    }, 250);
+    onInstrumentTick(show);
     show();
   }
 
@@ -255,6 +247,8 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
     const on = (target: Element) => (touch ? target : null);
     place(q('.hudreadings.altimeter'), on(bar));
     place(q('#flightPause'), on(bar));
+    // The orbit and plan rows leave the console for a block of their own at the left of the view.
+    place(q('#flightReadouts'), on(hud));
     place(q('#openOrbitMap'), on(bar));
     place(q('.universalClock'), on(flightStatus));
     place(warpLabel, on(flightStatus));

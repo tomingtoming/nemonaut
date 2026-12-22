@@ -1,3 +1,4 @@
+import {pointPhase, RailsRetry} from '../dist/auto-warp.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,18 +10,21 @@ import {
   decideAutoWarp,
   burnPhase,
   ascentPhase,
-  descentPhase
+  descentPhase,
+  approachPhase,
+  APPROACH_LEAD
 } from '../dist/auto-warp.js';
 import {WARP_LEAD} from '../dist/maneuver-warp.js';
 
 const free = {physicalStop: '', refusal: '', railsBlocker: ''};
 const wait = (seconds, more = {}) => ({
   key: 'burn',
-  event: '噴射まで',
+  event: '点火まで',
   eventIn: seconds + 90,
   coast: seconds,
   physical: seconds + 75,
   hold: '',
+  rails: '',
   ...more
 });
 const input = more => ({enabled: true, phase: null, selected: 1, manual: false, ...free, ...more});
@@ -36,11 +40,11 @@ test('the warp list of the page is the list this module chooses from', async () 
 });
 test('the fastest allowed level that the wait can still take, stepping down to 1× before the event', () => {
   const levels = [];
-  for (const left of [100000, 5000, 4999, 500, 499, 25, 24.9, 5, 4.9, 2, 1.9, 1, 0.9, 0])
+  for (const left of [100000, 5000, 4999, 500, 499, 50, 49, 25, 24.9, 5, 4.9, 2, 1.9, 1, 0.9, 0])
     levels.push(autoWarpLevel({...wait(0), coast: left, physical: left}, free));
-  assert.deepEqual(levels, [10000, 10000, 1000, 1000, 50, 50, 10, 10, 4, 4, 2, 2, 1, 1]);
+  assert.deepEqual(levels, [10000, 10000, 1000, 1000, 100, 100, 50, 50, 10, 10, 4, 4, 2, 2, 1, 1]);
   // One frame at a level never runs past the wait: 64 steps of 1/120 s is the most a frame advances
-  // below 1000×, and the coast above is cut to the budget by the frame loop.
+  // below 100×, and the coast above is cut to the budget by the frame loop.
   for (const level of WARP_LEVELS.filter(l => l > 1 && l <= 50))
     assert.ok(Math.min(64 / 120, 0.1 * level) <= level * LEVEL_SECONDS);
 });
@@ -69,7 +73,7 @@ test('switched off, it never touches the warp', () => {
 test('a waiting phase is warped and says so; the acting phase after it gets 1× back', () => {
   let d = decideAutoWarp(autoWarpIdle(), input({phase: wait(5000)}));
   assert.equal(d.warp, 10000);
-  assert.match(d.status, /^自動運転が加速中 · 噴射まで 1時間 24分 50秒$/);
+  assert.match(d.status, /^自動運転が加速中 · 点火まで 1時間 24分 50秒$/);
   d = decideAutoWarp(d.memory, input({phase: wait(600), selected: 10000}));
   assert.equal(d.warp, 1000);
   d = decideAutoWarp(d.memory, input({phase: wait(600), selected: 1000}));
@@ -94,9 +98,9 @@ test('a refusal leaves 1× and names the reason; the end of the wait names the e
     input({phase: wait(5000), physicalStop: '操縦入力', refusal: '操縦キーを押しています'})
   );
   assert.equal(d.warp, null);
-  assert.match(d.status, /^自動加速は待機中 · 操縦入力 · 噴射まで/);
+  assert.match(d.status, /^自動加速は待機中 · 操縦入力 · 点火まで/);
   d = decideAutoWarp(autoWarpIdle(), input({phase: {...wait(0), eventIn: 14, coast: 0, physical: 0}}));
-  assert.equal(d.status, '自動加速を終了 · 噴射まで 0分 14秒');
+  assert.equal(d.status, '自動加速を終了 · 点火まで 0分 14秒');
 });
 test('a change by hand holds for the rest of the waiting phase and the next phase is automatic again', () => {
   let d = decideAutoWarp(autoWarpIdle(), input({phase: wait(5000)}));
@@ -128,20 +132,32 @@ test('switching the setting off during a warp it raised returns to 1×', () => {
   d = decideAutoWarp(d.memory, input({enabled: false, phase: wait(5000), selected: 10000}));
   assert.equal(d.warp, 1);
 });
-test('an automatic burn waits from its alignment to the start; aligning, burning and "now" burns do not', () => {
+test('an automatic burn waits until its start, on rails only at rest; burning and "now" burns do not wait', () => {
   const f = {universalTime: 1000},
     session = {owner: f, state: 'waiting', lit: false, plan: {startTime: 2000}};
   assert.deepEqual(burnPhase(session, f, WARP_LEAD), {
     key: 'burn',
-    event: '噴射まで',
+    event: '点火まで',
     eventIn: 1000,
     coast: 1000 - WARP_LEAD,
     physical: 1000 - PHYSICAL_LEAD,
+    rails: '',
     hold: ''
   });
   const aligning = burnPhase({...session, state: 'aligning'}, f, WARP_LEAD);
-  assert.equal(aligning.coast, 0);
+  // Settling: stepped time (up to 50×) may pass with the session flying every step, rails may not.
+  assert.equal(aligning.coast, 1000 - WARP_LEAD);
   assert.equal(aligning.physical, 0);
+  assert.equal(autoWarpLevel(aligning, free), 50);
+  const pointed = {...session, angle: 0.001},
+    turning = rate => ({...f, omega: {length: () => rate}});
+  for (const [rate, level] of [
+    [0.02, 50],
+    [0.0001, 1000]
+  ]) {
+    const owner = turning(rate);
+    assert.equal(autoWarpLevel(burnPhase({...pointed, owner}, owner, WARP_LEAD), free), level);
+  }
   assert.equal(aligning.hold, '姿勢合わせ中');
   assert.equal(aligning.key, 'burn', 'the same phase as the wait after it');
   assert.equal(burnPhase({...session, state: 'burning'}, f, WARP_LEAD), null);
@@ -164,6 +180,10 @@ test('the orbital ascent waits only in its coast; the return demonstration only 
   const coast = ascentPhase({done: false, insertion: 'coast', coastRemaining: 120});
   assert.equal(coast.physical, 120);
   assert.equal(coast.eventIn, 120);
+  // Counted down to the ignition like every other readout, warped only until the turn for it begins.
+  const turning = ascentPhase({done: false, insertion: 'coast', coastRemaining: 120, ignitionIn: 131});
+  assert.equal(turning.eventIn, 131);
+  assert.equal(turning.coast, 120);
   assert.equal(descentPhase({done: false, released: false}, true), null);
   assert.equal(descentPhase({done: true, released: true}, true), null);
   assert.equal(
@@ -173,4 +193,72 @@ test('the orbital ascent waits only in its coast; the return demonstration only 
   );
   assert.equal(descentPhase(null, false), null);
   assert.equal(descentPhase({done: false, released: true}, true).physical, Infinity);
+});
+test('switched on with nothing to do, the status says why the warp stays at 1×', () => {
+  const busy = decideAutoWarp(autoWarpIdle(), input({busy: '動力飛行中'}));
+  assert.equal(busy.warp, null);
+  assert.equal(busy.status, '自動加速は待機中 · 動力飛行中は1倍');
+  assert.equal(decideAutoWarp(autoWarpIdle(), input({busy: '動力飛行中', selected: 4})).status, null);
+  assert.equal(decideAutoWarp(autoWarpIdle(), input({})).status, null, 'no autopilot: nothing to say');
+  assert.equal(decideAutoWarp(autoWarpIdle(), input({enabled: false, busy: '動力飛行中'})).status, null);
+});
+test('the way to a burn flown by hand steps up and down again and ends a minute before the ignition', () => {
+  let left = 1500,
+    d = {memory: autoWarpIdle(), warp: null},
+    warp = 1;
+  const seen = [];
+  for (let i = 0; i < 100000; i++) {
+    const phase = approachPhase(left);
+    d = decideAutoWarp(d.memory, input({phase, selected: warp}));
+    warp = d.warp ?? warp;
+    if (seen.at(-1) !== warp) seen.push(warp);
+    if (!phase) break;
+    left -= warp / 60;
+  }
+  assert.deepEqual(seen, [1000, 100, 50, 10, 4, 2, 1]);
+  assert.ok(left > APPROACH_LEAD && left < APPROACH_LEAD + 1.01, String(left));
+});
+test('「ここまで加速」 ends half a minute before its point, or at the moment it names itself', () => {
+  const ap = {event: '遠点 Ap まで', universalTime: 1000};
+  assert.equal(pointPhase(ap, 100).coast, 870);
+  assert.equal(pointPhase(ap, 100).eventIn, 900);
+  assert.equal(pointPhase(ap, 969.5), null);
+  assert.equal(pointPhase({...ap, lead: 0}, 969.5).coast, 30.5);
+});
+test('the line names an autopilot only where one flies: else the button the player pressed', () => {
+  const said = phase => decideAutoWarp(autoWarpIdle(), input({phase, selected: 1})).status;
+  assert.match(said(wait(5000)), /^自動運転が加速中 · 点火まで/);
+  assert.match(said(approachPhase(5000)), /^噴射前まで加速中 · 点火まで/);
+  assert.match(
+    said(pointPhase({event: '遠点 Ap まで', universalTime: 1000}, 100)),
+    /^ここまで加速中 · 遠点 Ap まで/
+  );
+});
+
+test('a refusal of the rails holds for a while, longer when repeated, and never for an earlier clock or another vessel', () => {
+  const rails = new RailsRetry();
+  assert.equal(rails.waits('a', 0), false);
+  // Stopped at the edge of the Moon's sphere, then a new flight or a loaded one with an earlier clock.
+  rails.refused('a', 26000, 5);
+  assert.equal(rails.waits('a', 26010), true);
+  assert.equal(rails.waits('b', 26010), false);
+  assert.equal(rails.waits('a', 2703), false, 'the clock went back');
+  assert.equal(rails.waits('a', 26020), false);
+  rails.refused('a', 26021, 0);
+  assert.equal(rails.waits('a', 26060), true, 'refused again at once: 40 s');
+  assert.equal(rails.waits('a', 26061), false);
+  rails.refused('a', 2703, 0);
+  assert.equal(rails.waits('a', 2724), false, 'a new series starts with the short wait');
+});
+
+test('a wait long enough for the rails says why it stays at 50×', () => {
+  const near = decideAutoWarp(
+    autoWarpIdle(),
+    input({phase: wait(20000, {key: 'point', event: '遠点 Ap まで'}), railsBlocker: '他機体への接近'})
+  );
+  assert.equal(near.warp, 50);
+  assert.match(near.status, / · 50倍まで：他機体への接近$/);
+  const free = decideAutoWarp(autoWarpIdle(), input({phase: wait(20000)}));
+  assert.equal(free.warp, 10000);
+  assert.doesNotMatch(free.status, /50倍/);
 });

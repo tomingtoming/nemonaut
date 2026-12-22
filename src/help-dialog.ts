@@ -20,12 +20,14 @@ import {
 // 「? 操作」: the full list of keys for the workshop and for flight in the #modal dialog, with
 // the touch gestures and on-screen buttons instead on a touch device. The part-dependent subset is in
 // 「この機体で使える操作」 (vessel-controls-panel.ts). Static text only; no import-time side effects.
-import {showModal} from './ui-common.js';
+import {$, showModal} from './ui-common.js';
+import {HELP_TOPICS} from './help-topics.js';
 
 type Rows = readonly (readonly [string, string])[];
 const WORKSHOP_KEYS: Rows = [
   ['クリック', '部品を選ぶ / 部品カードの次に取付位置をクリックして置く'],
-  ['右ドラッグ / ホイール', '視点を回す / 拡大縮小'],
+  ['何もない所を左ドラッグ · 右ドラッグ', '視点を回す'],
+  ['ホイール', '視点を拡大縮小'],
   ['中ドラッグ', '視点を平行移動'],
   ['部品を右クリック', '部品の設定窓（飛行中は操作窓）'],
   ['分離リングの「燃料通過」', '入にすると分離リングを越えて燃料が流れ、外側のタンクから先に消費'],
@@ -70,6 +72,7 @@ const FLIGHT_KEYS: Rows = [
   ['矢印キー / ドラッグ（左・右）', '視点を回す'],
   ['ホイール / PageUp · PageDown', '視点を拡大縮小'],
   ['軌道マップで 矢印キー / ドラッグ', 'マップを回す・傾ける（PageUp · PageDown / ホイールで拡大縮小）'],
+  ['[ · ]', '前の / 次の機体へ操縦を切り替える（操縦できる機体を近い順に）'],
   [
     '軌道マップで 他の機体をクリック / [ · ]',
     '機体を選ぶ：操縦の切り替え · 目標にする · ここを中心に表示（Escで選択解除）'
@@ -119,17 +122,46 @@ function currentCraftRows(root: ParentNode = document): string {
   let html = '';
   for (let i = 0; i + 1 < cells.length; i += 2)
     html += `<b>${escape(cells[i + 1]?.textContent ?? '')}</b><span>${escape(cells[i]?.textContent ?? '')}</span>`;
-  return html ? '<h3>この機体で使える操作</h3><div class="helpgrid">' + html + '</div>' : '';
+  return html ? '<h3 id="help-craft">この機体で使える操作</h3><div class="helpgrid">' + html + '</div>' : '';
 }
+/** The sections' names as buttons at the top: the list is several screens long. */
+function jumps(sections: readonly (readonly [string, string])[]): string {
+  return (
+    '<nav class="helpJumps" aria-label="操作の項目">' +
+    sections.map(([id, label]) => `<button type="button" data-help="${id}">${label}</button>`).join('') +
+    '</nav>'
+  );
+}
+/** The flight stands still while the help covers it (flight-pause.ts hold); absent outside a flight. */
+type Hold = (on: boolean) => void;
 /**
  * Opens the controls list: while flying the current craft's own controls come first, then every flight
- * control (the common ones first), then the workshop; touch names on a touch device.
+ * control (the common ones first), the autopilots, SAS, the navball, time warp and the map, then the
+ * workshop; touch names on a touch device.
  */
-export function openHelp({touch, flying}: {touch: boolean; flying: boolean}): void {
-  const workshop = '<h3>組立棟</h3>' + grid(touch ? WORKSHOP_TOUCH : WORKSHOP_KEYS),
-    flight = '<h3>飛行</h3>' + grid(touch ? FLIGHT_TOUCH : FLIGHT_KEYS);
+export function openHelp({touch, flying, hold}: {touch: boolean; flying: boolean; hold?: Hold}): void {
+  const workshop = '<h3 id="help-workshop">組立棟</h3>' + grid(touch ? WORKSHOP_TOUCH : WORKSHOP_KEYS),
+    topics = HELP_TOPICS.map(t => `<h3 id="help-${t.id}">${t.title}</h3>` + grid(t.rows(touch))).join(''),
+    flight = '<h3 id="help-flight">飛行</h3>' + grid(touch ? FLIGHT_TOUCH : FLIGHT_KEYS) + topics;
+  const sections: (readonly [string, string])[] = [
+    ['flight', '飛行'],
+    ['ascent', '自動投入'],
+    ['burn', '自動噴射'],
+    ['sas', 'SAS'],
+    ['marks', 'ナビボール'],
+    ['target', '目標'],
+    ['moon', '月'],
+    ['warp', '時間倍率'],
+    ['map', '軌道マップ']
+  ];
+  sections.splice(flying ? sections.length : 0, 0, ['workshop', '組立棟']);
   showModal(
-    '<h2>操作</h2>' +
+    '<div class="helpTop"><h2>操作</h2>' +
+      jumps(sections) +
+      '</div>' +
+      (flying
+        ? '<p class="helpHeld">この画面を開いている間、飛行は止まっています。閉じると続きます。</p>'
+        : '') +
       (flying
         ? currentCraftRows() + flight + workshop
         : '<p>飛行中は「この機体で使える操作」に、今の機体で使える操作だけが出ます。</p>' +
@@ -137,8 +169,18 @@ export function openHelp({touch, flying}: {touch: boolean; flying: boolean}): vo
           flight) +
       '<p><small>匿名の利用統計を集めています（入力した名前や機体の設計は送りません）。止めるには、アドレスの末尾に ?metrics=off を付けて一度開いてください。</small></p>'
   );
+  const modal = $('#modal', 'dialog');
+  // A heading jumped to stops below the title and the chapters, which stay where they are (style.css).
+  const row = modal.querySelector<HTMLElement>('.helpTop');
+  if (row) modal.style.setProperty('--help-jumps', row.offsetHeight + 8 + 'px');
+  for (const button of modal.querySelectorAll<HTMLButtonElement>('.helpJumps button'))
+    button.onclick = () =>
+      modal.querySelector('#help-' + button.dataset.help)?.scrollIntoView({block: 'start'});
+  if (!flying || !hold) return;
+  hold(true);
+  modal.addEventListener('close', () => hold(false), {once: true});
 }
-export function wireHelp(button: HTMLElement, body: HTMLElement = document.body): void {
+export function wireHelp(button: HTMLElement, hold: Hold, body: HTMLElement = document.body): void {
   button.onclick = () =>
-    openHelp({touch: body.classList.contains('touch'), flying: body.classList.contains('flying')});
+    openHelp({touch: body.classList.contains('touch'), flying: body.classList.contains('flying'), hold});
 }

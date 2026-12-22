@@ -151,7 +151,8 @@ export class LandingSession {
     const pilot = new LandingPrototype(f, {end: p.end, preparedPlan: p.plan, preparedContext: p.context});
     // The approach ends on the wheels: gear the pilot retracted after take-off comes down with the approach.
     setGear(f, true);
-    this.previous = {sas: f.sas, sasMode: f.sasMode, trim: f.trim};
+    // Given back, the craft holds its attitude: a direction followed before does not come back.
+    this.previous = {sas: f.sas, sasMode: 'hold', trim: f.trim};
     this.owner = f;
     this.pilot = pilot;
     this.recovery = null;

@@ -2,13 +2,14 @@
 // craft, VAB/SPH bay, markers, edit modes, snap, symmetry, craft JSON save/load/export/import and the catalog
 // with categories and search. app.ts calls wireWorkshopToolbar and wireCatalog at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
-import {examples, exampleGroups} from './examples.js';
+import {examples, exampleGroups, beginnerExample, BEGINNER_EXAMPLE} from './examples.js';
 import {mountWorkshopSymmetry, type WorkshopSymmetry} from './workshop-symmetry.js';
 import {updateDepartureButton} from './departure-mode.js';
 import {PARTS, CATEGORIES, preset, type PartType} from './catalog.js';
 import {loadCraft, saveCraft, type SavedCraftInput} from './craft-save.js';
 import {metrics, exampleId} from './metrics.js';
-import {isStarterCraft} from './beginner-craft.js';
+import {isStarterCraft, beginnerRocket} from './beginner-craft.js';
+import {orbitCapability} from './orbit-capability.js';
 import {askChoice} from './choice-dialog.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -18,7 +19,18 @@ import {assetThumbnail} from './asset-loader.js';
 import {checkpoint, undo, redo} from './workshop-undo.js';
 import {showNodes, cancelPlacement, beginPlacement} from './workshop-place.js';
 import {isEditMode, setMode} from './workshop-select.js';
-const exampleTable: Record<string, string[]> = examples;
+const exampleTable: Record<string, string[]> = {...examples, [BEGINNER_EXAMPLE]: beginnerExample};
+const exampleParts = (k: string) => (k === BEGINNER_EXAMPLE ? beginnerRocket() : preset(k));
+/** One line on an example that takes off from the pad: does it reach orbit, and its Δv; '' for the others. */
+function orbitLine(k: string): string {
+  const orbit = orbitCapability(exampleParts(k), exampleTable[k][3]);
+  if (!orbit) return '';
+  const reaches = orbit.verdict === 'enough';
+  return (
+    `<em class="exampleOrbit" data-reaches="${reaches}">${reaches ? '軌道投入 ✓' : '軌道には届かない ✗'}` +
+    `${orbit.verdict === 'drag' ? ' · 空気抵抗が大きい' : ''} · Δv ${Math.round(orbit.have).toLocaleString()} m/s</em>`
+  );
+}
 let symmetry: WorkshopSymmetry | null = null;
 export function workshopSymmetry(): WorkshopSymmetry {
   if (!symmetry) throw Error('対称配置の操作がまだ作られていません');
@@ -76,7 +88,7 @@ function loadExample(k: string) {
   // which the new craft does not have until the rebuild below.
   cancelPlacement();
   state.selected = null;
-  state.parts = preset(k);
+  state.parts = exampleParts(k);
   metrics.example(k);
   $('#craftName', 'input').value = exampleTable[k][0];
   setBay(HORIZONTAL_EXAMPLES.includes(k) ? 'sph' : 'vab');
@@ -112,7 +124,7 @@ export function openExamples(first?: string, intro = '') {
         selectedGroup.keys
           .map(k => {
             const v = exampleTable[k];
-            return `<button data-example="${k}"><b>${v[1]}</b><span>${v[0]}<br>${v[2]}</span></button>`;
+            return `<button data-example="${k}"><b>${v[1]}</b><span>${v[0]}<br>${v[2]}</span>${orbitLine(k)}</button>`;
           })
           .join('') +
         '</div>'

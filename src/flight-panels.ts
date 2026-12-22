@@ -23,6 +23,7 @@ import {mountReturnPanel} from './return-panel.js';
 import {mountAscentPanel} from './ascent-panel.js';
 import {mountFlightLayout} from './flight-layout.js';
 import {mountAutoWarp} from './auto-warp-ui.js';
+import {announceWarp} from './warp-gate.js';
 import {mountDescentPanel} from './descent-panel.js';
 import {mountCapturePanel} from './capture-panel.js';
 import {selectWorldVessel} from './world-operations.js';
@@ -37,8 +38,11 @@ import {sceneCore, editorMarkers, selectionOverlays, objects, flightFocus} from 
 import {applySetting, applyActionGroup, select} from './workshop-select.js';
 import {applyPaint} from './workshop-paint.js';
 import {cancelPlacement} from './workshop-place.js';
-import {mountOrbitTrajectory} from './orbit-map-ui.js';
+import {fixGuidedPlan} from './orbit-map-ui.js';
 import {keys, physicsClock} from './flight-shared.js';
+import {stopDemoPilot} from './demo-pilot.js';
+/** The reason an autopilot stops with when another one takes the vessel. */
+const OTHER_PILOT = '別の自動操縦を開始';
 export type PartWindowPanels = {
   partWindows: ReturnType<typeof mountPartWindows>;
   designPartWindows: ReturnType<typeof mountDesignPartWindows>;
@@ -59,7 +63,6 @@ export type FlightPanels = {
   buoyancyPanel: ReturnType<typeof mountBuoyancyPanel>;
   designDiagnostics: ReturnType<typeof mountDesignDiagnostics>;
   returnPanel: ReturnType<typeof mountReturnPanel>;
-  trajectoryPanel: ReturnType<typeof mountOrbitTrajectory>;
 };
 let windows: PartWindowPanels | null = null,
   mounted: FlightPanels | null = null;
@@ -71,19 +74,24 @@ export function flightPanels(): FlightPanels {
   if (!mounted) throw Error('飛行パネルがまだ作られていません');
   return mounted;
 }
+/** An operation needs normal speed; said only when the warp was faster. */
+function toNormalSpeed(why: string): void {
+  const warp = $('#warp', 'select');
+  if (Number(warp.value) > 1) announceWarp(why);
+  warp.value = '1';
+  physicsClock.reset();
+}
 /**
  * A part is about to be operated by the player (part window, action group): the automatic burn and the
  * orbital ascent stop, held keys and the launch pilot are dropped, and time returns to normal speed.
  */
 export function beforePartOperation(): void {
   const {maneuverPanel, orbitalPanel} = flightPanels();
-  maneuverPanel.stop();
-  orbitalPanel.stop();
+  maneuverPanel.stop('部品操作');
+  orbitalPanel.stop('部品操作');
   keys.clear();
-  state.launchPilot = null;
-  $('#warp', 'select').value = '1';
-  physicsClock.reset();
-  $('#warpStatus', 'small').textContent = '通常速度へ：部品操作';
+  stopDemoPilot('部品操作');
+  toNormalSpeed('通常速度へ：部品操作');
 }
 export function mountPartWindowPanels(): PartWindowPanels {
   const {partHover} = selectionOverlays();
@@ -127,7 +135,8 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     message => {
       hooks.syncFlightControls();
       notify(message);
-    }
+    },
+    fixGuidedPlan
   );
   const descentPanel = mountDescentPanel(
     $('#capturePanel', 'section'),
@@ -146,15 +155,11 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
         if (state.flight) hooks.syncFlightControls();
       },
       claim: () => {
-        orbitalPanel.stop();
-        cruisePanel.stop();
-        state.launchPilot = null;
+        orbitalPanel.stop(OTHER_PILOT);
+        cruisePanel.stop(OTHER_PILOT);
+        stopDemoPilot(OTHER_PILOT);
         keys.clear();
-        $('#warp', 'select').value = '1';
-        physicsClock.reset();
-        $('#warpStatus', 'small').textContent = flightPause.paused
-          ? '一時停止 · Pで再開'
-          : '通常速度へ：自動噴射を開始';
+        toNormalSpeed('通常速度へ：自動噴射を開始');
       }
     }
   );
@@ -170,15 +175,11 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
         if (object) object.visible = false;
       },
       claim: () => {
-        maneuverPanel.stop();
-        cruisePanel.stop();
-        state.launchPilot = null;
+        maneuverPanel.stop(OTHER_PILOT);
+        cruisePanel.stop(OTHER_PILOT);
+        stopDemoPilot(OTHER_PILOT);
         keys.clear();
-        $('#warp', 'select').value = '1';
-        physicsClock.reset();
-        $('#warpStatus', 'small').textContent = flightPause.paused
-          ? '一時停止 · Pで再開'
-          : '通常速度へ：自動投入を開始';
+        toNormalSpeed('通常速度へ：自動投入を開始');
       }
     }
   );
@@ -186,15 +187,10 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     sync: () => hooks.syncFlightControls(),
     notice: text => notify(text),
     claim: () => {
-      maneuverPanel.stop();
-      orbitalPanel.stop();
-      state.launchPilot = null;
-      $('#autoLaunch', 'button').textContent = '自動軌道投入（見本用）';
-      $('#warp', 'select').value = '1';
-      physicsClock.reset();
-      $('#warpStatus', 'small').textContent = flightPause.paused
-        ? '一時停止 · Pで再開'
-        : '通常速度へ：自動操縦を開始';
+      maneuverPanel.stop(OTHER_PILOT);
+      orbitalPanel.stop(OTHER_PILOT);
+      stopDemoPilot(OTHER_PILOT);
+      toNormalSpeed('通常速度へ：自動操縦を開始');
     }
   });
   const flightPause = mountFlightPause(document, {
@@ -216,7 +212,8 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     message => {
       hooks.syncFlightControls();
       if (message) notify(message);
-    }
+    },
+    fixGuidedPlan
   );
   const stageVisibility = mountStageVisibility(() => objects);
   const deliveryPanel = mountDeliveryPanel(
@@ -288,9 +285,8 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
       hooks.syncFlightControls();
       if (message) notify(message);
     },
-    {isPractice: () => !!state.practiceSession}
+    {isPractice: () => !!state.practiceSession, fix: fixGuidedPlan}
   );
-  const trajectoryPanel = mountOrbitTrajectory();
   mounted = {
     capturePanel,
     descentPanel,
@@ -306,8 +302,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     deliveryPanel,
     buoyancyPanel,
     designDiagnostics,
-    returnPanel,
-    trajectoryPanel
+    returnPanel
   };
   return mounted;
 }

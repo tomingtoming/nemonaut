@@ -12,7 +12,8 @@ import {storageKey} from './app-id.js';
 import {vesselControls} from './vessel-controls.js';
 import {groupRows} from './action-groups.js';
 import {fireGroup} from './action-groups-ui.js';
-import {signatureChanged} from './dom.js';
+import {setText, signatureChanged} from './dom.js';
+import {autopilotStatus} from './autopilot-status.js';
 
 const COLLAPSED_KEY = storageKey('vesselControlsCollapsed');
 /** The viewer's last choice: true collapsed, false open, null none yet. */
@@ -57,7 +58,11 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
   hud.append(groups);
   box.id = 'vesselControls';
   summary.textContent = 'この機体で使える操作';
-  box.append(summary, list);
+  // The throttle is the player's again at the first touch of its keys: C does not take a little off, it ends the autopilot.
+  const note = document.createElement('p');
+  note.className = 'controlsNote';
+  note.hidden = true;
+  box.append(summary, note, list);
   box.hidden = true;
   hud.append(box);
   // Only the viewer's own click on the title is a choice to remember; the default set at launch is not.
@@ -139,8 +144,10 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
       return;
     }
     const touch = body.classList.contains('touch'),
+      flown = !!autopilotStatus(),
       key = [
         touch,
+        flown,
         f.vesselId,
         f.stage,
         f.driveEnabled,
@@ -156,6 +163,13 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
     showGroups(f, touch);
     if (key !== shown) {
       shown = key;
+      note.hidden = !flown;
+      setText(
+        note,
+        touch
+          ? '自動操縦中：推力の操作は自動を止めます'
+          : '自動操縦中：推力キー（Shift / C / Z / X）は自動を止めます'
+      );
       list.replaceChildren(
         ...vesselControls(f.parts, {
           touch,

@@ -69,7 +69,7 @@ export function vesselSituation(v: SelectableVessel): string {
     (v.crashed ? '損傷' : v.landed ? '着地' : o.stable ? '周回軌道' : '飛行中') +
     ' · 高度 ' +
     (o.altitude / 1000).toFixed(1) +
-    ' km · 軌道 ' +
+    ' km · 軌道速度 ' +
     o.speed.toFixed(0) +
     ' m/s'
   );

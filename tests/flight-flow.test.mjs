@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {guidePrompt, flightGoal, reachedSpace} from '../dist/flight-guide.js';
+import {guidePrompt, turnTilt, flightGoal, reachedSpace} from '../dist/flight-guide.js';
 import {flightOutcome} from '../dist/flight-result.js';
 import {warpRefusal} from '../dist/warp-refusal.js';
 import {ownDesignName} from '../dist/design-name.js';
@@ -29,15 +29,29 @@ const flying = {
   periapsis: -600000,
   nextStage: [],
   chute: 'stowed',
+  chuteStays: true,
+  planned: false,
   maxAltitude: 2000,
   touch: false
 };
 test('the prompt chain goes on after lift-off: up, turn, space, and the way home', () => {
-  assert.match(guidePrompt(flying).text, /まっすぐ上へ/);
+  assert.match(guidePrompt({...flying, altitude: 1500}).text, /まっすぐ上へ/);
+  // From 2 km the hint follows the turn the automatic ascent flies: 60° from vertical at 35 km.
+  assert.deepEqual(
+    [500, 2000, 10000, 20000, 35000, 60000].map(a => Math.round(turnTilt(a))),
+    [0, 2, 16, 34, 60, 60]
+  );
+  assert.match(guidePrompt({...flying, altitude: 10000}).text, /東.*目標 16° · いま 2°/);
+  assert.match(guidePrompt({...flying, altitude: 10000, tilt: 14}).text, /よい傾き · 目標 16° · いま 14°/);
+  assert.match(guidePrompt({...flying, altitude: 12000, tilt: 45}).text, /寝かせすぎ · 目標 20° · いま 45°/);
   assert.equal(guidePrompt({...flying, tilt: 50}).level, 'warn', 'far from vertical low in the air');
-  assert.match(guidePrompt({...flying, altitude: 20000}).text, /70 km/);
+  assert.match(guidePrompt({...flying, altitude: 20000, reachesOrbit: false}).text, /70 km/);
   assert.match(guidePrompt({...flying, altitude: 40000}).text, /東/);
   assert.equal(guidePrompt({...flying, altitude: 71000, thrusting: false}).key, 'M');
+  const space = {...flying, altitude: 71000, thrusting: false};
+  assert.equal(guidePrompt({...space, thrusting: true}), null, 'no map hint over a burn');
+  assert.equal(guidePrompt({...space, planned: true}), null, 'nor with a plan fixed');
+  assert.equal(guidePrompt({...space, periapsis: 75000}), null, 'nor in orbit');
   assert.match(guidePrompt({...flying, altitude: 50000, thrusting: false, apoapsis: 90000}).text, /90 km/);
   const down = {...flying, vertical: -80, thrusting: false, altitude: 60000};
   assert.deepEqual(
@@ -60,10 +74,20 @@ test('an aircraft on its take-off run is told which control lifts the nose', () 
 });
 test('the goal line names space, then orbit or the way home, and offers the helpers', () => {
   assert.equal(flightGoal({...flying, started: false, onGround: true}).action, 'ascent');
+  assert.equal(
+    flightGoal({...flying, started: false, onGround: true, reachesOrbit: false}).action,
+    null,
+    'a rocket that cannot reach orbit is not offered the automatic ascent'
+  );
   assert.match(flightGoal(flying).text, /あと 68 km/);
   assert.match(flightGoal({...flying, altitude: 80000, maxAltitude: 80000}).text, /帰る/);
   assert.match(flightGoal({...flying, altitude: 80000, maxAltitude: 80000, chute: 'none'}).text, /軌道/);
   assert.equal(flightGoal({...flying, maxAltitude: 90000, periapsis: 75000}).done, true);
+  // In orbit the line names one next step, until the map has been seen.
+  const inOrbit = {...flying, maxAltitude: 90000, periapsis: 75000};
+  assert.match(flightGoal(inOrbit).text, /つぎは軌道マップ（M）/);
+  assert.doesNotMatch(flightGoal({...inOrbit, touch: true}).text, /（M）/);
+  assert.doesNotMatch(flightGoal({...inOrbit, mapSeen: true}).text, /つぎは/);
   assert.equal(flightGoal({...flying, maxAltitude: 90000, backHome: true}).done, true);
   assert.equal(flightGoal({...flying, rocket: false, aircraft: true}).action, 'landing');
   assert.equal(flightGoal({...flying, rocket: false}), null, 'a rover or a boat has no flying goal');
@@ -127,7 +151,7 @@ test('a refused warp gives the one reason that applies', () => {
     docking: false,
     burnDue: false,
     autoBurn: false,
-    ascent: false,
+    ascent: '',
     autopilot: false,
     captureSoon: false,
     transferSoon: false,
@@ -213,4 +237,33 @@ test('the beginner rocket reaches space and brings its capsule home under the pa
   } finally {
     f.dispose();
   }
+});
+
+test('with the throttle closed on a stage that still has fuel the hint is the throttle, not the next stage', () => {
+  const stopped = {
+    ...flying,
+    altitude: 8000,
+    thrusting: false,
+    throttled: true,
+    engineReady: true,
+    nextStage: ['engine', 'separate'],
+    apoapsis: 12000
+  };
+  assert.equal(guidePrompt(stopped).key, 'Z');
+  assert.match(guidePrompt(stopped).text, /推力0%/);
+  assert.equal(guidePrompt({...stopped, touch: true}).key, '全推力');
+  assert.match(guidePrompt({...stopped, apoapsis: 95000}).text, /最高点 95 km/);
+  assert.equal(
+    guidePrompt({...stopped, engineReady: false}).key,
+    'Space',
+    'a dry stage: the next one is due'
+  );
+  const falling = {...stopped, vertical: -40, maxAltitude: 12000, chute: 'stowed'};
+  assert.equal(guidePrompt({...falling, aborted: true}).key, 'Z', 'an autopilot stopped in the climb');
+  assert.equal(guidePrompt(falling).key, 'Space', 'a first flight on its way home still drops the stage');
+  assert.equal(
+    guidePrompt({...falling, reachesOrbit: true}).key,
+    'Z',
+    'a rocket for orbit that falls out of its climb keeps its engine'
+  );
 });

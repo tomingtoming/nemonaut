@@ -22,7 +22,15 @@ import {idleWork} from './idle-work.js';
 import {PartOutline} from './part-outline.js';
 import {hooks} from './app-hooks.js';
 import {$, $$, disposeMaterial, notify, errorMessage} from './ui-common.js';
-import {sceneCore, selectionOverlays, editorMarkers, objects, partObject} from './scene.js';
+import {
+  sceneCore,
+  selectionOverlays,
+  editorMarkers,
+  objects,
+  partObject,
+  setEmptyPressTest
+} from './scene.js';
+import {workshopEmptyPress, workshopClick} from './camera-up.js';
 import {cloneModel} from './part-visuals.js';
 import {snapshot, checkpoint} from './workshop-undo.js';
 import {partById, clearInterferenceHighlight} from './workshop-panels.js';
@@ -575,6 +583,17 @@ export function wirePlacement() {
   canvas.addEventListener('pointerdown', e => {
     state.pointerDown = {x: e.clientX, y: e.clientY, button: e.button, wasGizmo: !!gizmo.axis};
   });
+  // A left drag that starts on empty space turns the view (scene.ts asks as the button goes down).
+  setEmptyPressTest(e => {
+    if (e.pointerType === 'touch' || state.atCenter) return false;
+    pointer(e);
+    return workshopEmptyPress({
+      button: e.button,
+      placing: !!state.placing,
+      onGizmo: !!gizmo.axis || gizmo.dragging,
+      onPart: !!hitPart()
+    });
+  });
   wireTouchGizmoSize(gizmo);
   // A finger drag rotates the camera; on touch the ghost moves by taps only (touchPlace).
   canvas.addEventListener('pointermove', e => {
@@ -584,7 +603,7 @@ export function wirePlacement() {
     if (
       !state.pointerDown ||
       state.pointerDown.button !== 0 ||
-      Math.hypot(e.clientX - state.pointerDown.x, e.clientY - state.pointerDown.y) > 5 ||
+      !workshopClick(e.clientX - state.pointerDown.x, e.clientY - state.pointerDown.y) ||
       state.pointerDown.wasGizmo ||
       gizmo.dragging ||
       state.flight

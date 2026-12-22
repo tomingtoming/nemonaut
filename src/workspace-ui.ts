@@ -69,7 +69,7 @@ export function parkFlight() {
     state.universalTime = state.flight.universalTime;
     state.parkedWorld = worldFromFlight(flightRecord());
   }
-  flightPanels().cruisePanel.stop();
+  flightPanels().cruisePanel.stop('');
   dockingPilot.stop('cancelled');
   keys.clear();
   physicsClock.reset();

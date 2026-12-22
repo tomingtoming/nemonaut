@@ -30,6 +30,8 @@ import {bodyAltitude} from './celestial.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import {acceptsFlightKey} from './flight-keyboard.js';
 import {preserveManualControlEdit, isControlTarget} from './manual-control-edit.js';
+import {noteAutopilotStart, noteAutopilotStop, registerAutopilot} from './autopilot-status.js';
+import {isAttitudeKey, takeoverControl, takeoverKey} from './pilot-takeover.js';
 import {PARTS} from './catalog.js';
 import * as T from 'three';
 import {element, setText} from './dom.js';
@@ -50,7 +52,9 @@ export interface CruisePanelHooks {
 }
 export interface CruisePanel {
   update(): void;
-  step(f: CruisePanelFlight, dt: number): AutopilotCommands | undefined;
+  /** `manual`: the player holds an attitude key this step (cruise then yields the attitude). */
+  step(f: CruisePanelFlight, dt: number, manual?: boolean): AutopilotCommands | undefined;
+  /** Stops whatever flies; the reason is shown ('' when the flight itself ends). */
   stop(reason?: string): void;
   close(): void;
   readonly active: boolean;
@@ -97,6 +101,8 @@ export function mountCruisePanel(
     shown: CruisePanelFlight | null = null,
     message = '待機',
     inputError: string | null = null;
+  // An attitude key is held over the cruise pilot.
+  let overridden = false;
   let takeoff: TakeoffPilot | null = null,
     takeoffPrevious: CruisePrevious | null = null,
     landingNotice: string | null = null;
@@ -150,7 +156,21 @@ export function mountCruisePanel(
     if (!owner) throw Error('自動操縦の対象機体がありません');
     return owner;
   };
-  const stop = (reason = '手動操縦') => {
+  const stopText = (reason: string) => (reason === '異常停止' || !reason ? reason : '停止：' + reason);
+  /** The name of what flies now, as the player knows it ('' while nothing does). */
+  const flyingName = () =>
+    takeoff
+      ? '自動離陸'
+      : pilot
+        ? '自動操縦'
+        : landing.pilot
+          ? '自動着陸'
+          : returning.owner
+            ? '自動帰投'
+            : '';
+  const stop = (reason = '停止ボタン') => {
+    const name = flyingName();
+    if (name && reason) noteAutopilotStop(name, reason);
     landingNotice = null;
     const pending = departure.state !== 'idle' || landing.state !== 'idle' || !!returning.owner,
       wasLanding = !!landing.pilot || !!returning.owner;
@@ -164,15 +184,16 @@ export function mountCruisePanel(
       o.holdQ = o.q.clone();
       if (reason === '異常停止') o.throttle = 0;
       takeoff = null;
-      message = reason;
+      message = stopText(reason);
       sync();
     }
     if (pilot) {
       pilot.stop(ownerFlight(), reason === '異常停止' ? 'fault' : 'manual');
       pilot = null;
-      message = reason;
+      message = stopText(reason);
       sync();
-    } else if (pending) message = reason;
+    } else if (pending) message = stopText(reason);
+    if (!reason) message = '待機';
   };
   function defaults(f: CruisePanelFlight): CruiseSettings {
     const heading = compassHeading(new T.Vector3(0, 0, 1).applyQuaternion(f.q), f.pos, f.universalTime) ?? 90;
@@ -287,6 +308,7 @@ export function mountCruisePanel(
         f.cruiseSettings = next;
         pilot = new CruisePilot(f, next);
         metrics.autopilot('cruise');
+        noteAutopilotStart();
         message = '捕捉中';
         sync();
       } catch (error) {
@@ -342,9 +364,11 @@ export function mountCruisePanel(
           pilot = null;
         }
         owner = f;
-        takeoffPrevious = {sas: f.sas, sasMode: f.sasMode, trim: f.trim};
+        // Given back, the craft holds its attitude: a direction followed before does not come back.
+        takeoffPrevious = {sas: f.sas, sasMode: 'hold', trim: f.trim};
         takeoff = candidate;
         metrics.autopilot('takeoff');
+        noteAutopilotStart();
         message = '滑走';
         sync();
       } catch (error) {
@@ -398,6 +422,7 @@ export function mountCruisePanel(
         owner = f;
         landing.start(f);
         metrics.autopilot('landing');
+        noteAutopilotStart();
         landingNotice = null;
         message = '進入';
         sync();
@@ -420,6 +445,7 @@ export function mountCruisePanel(
         owner = f;
         returning.start(f, {speed: next.speed, end: runwaySelection.end});
         metrics.autopilot('return');
+        noteAutopilotStart();
         message = '帰投';
         sync();
       } catch (error) {
@@ -466,14 +492,17 @@ export function mountCruisePanel(
       (pilot || takeoff || returning.owner || departure.state !== 'idle' || landing.state !== 'idle') &&
       (owner !== f || atCenter)
     )
-      stop('機体切替 · 待機');
+      stop('機体の切り替え');
     runwaySelection.bind(f);
     button.hidden = !f || atCenter || !hasCruiseHardware(f);
     if (button.hidden || !f) {
       close();
       return;
     }
-    const doing = returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status),
+    const doing =
+        returnStatus() ||
+        landingStatus() ||
+        (takeoff ? takeoffStatus() : overridden ? '手動操縦中' : pilot?.status),
       status = doing ? doing + runwayDistance(f) : doing;
     button.textContent = status ? '自動操縦 · ' + status : '自動操縦';
     if (!panel) return;
@@ -551,15 +580,20 @@ export function mountCruisePanel(
       setText(item, (row.ok ? '✓ ' : '! ') + row.label + ' · ' + row.value);
     }
   }
-  function step(f: CruisePanelFlight, dt: number): AutopilotCommands | undefined {
+  /** The autopilot that has just ended by itself: `message` says how. */
+  const ended = (name: string, done = false) => noteAutopilotStop(name, message, {done});
+  function step(f: CruisePanelFlight, dt: number, manual = false): AutopilotCommands | undefined {
+    overridden = manual && !!pilot;
     if (!pilot && !takeoff && !landing.pilot && !returning.owner) thrustAtStart = null;
     else {
       const thrust = thrustSignature(f);
       thrustAtStart ??= thrust;
       if (thrust !== thrustAtStart) {
-        const wasTakeoff = !!takeoff;
+        const wasTakeoff = !!takeoff,
+          name = flyingName();
         stop('異常停止');
         message = (wasTakeoff ? '離陸中止' : '異常停止') + ' · エンジンの推力が変わりました。手動操縦へ';
+        ended(name);
         notice(message);
         thrustAtStart = null;
         update();
@@ -577,6 +611,7 @@ export function mountCruisePanel(
             : returning.state === 'failed'
               ? '異常停止 · ' + (returning.message || '制御不能')
               : '待機';
+        ended('自動帰投', returning.state === 'landed');
         sync();
       } else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
       return commands;
@@ -591,6 +626,7 @@ export function mountCruisePanel(
           message = '再進入';
         } catch (error) {
           message = '異常停止 · ' + (error instanceof Error ? error.message : String(error));
+          ended('自動着陸');
           notice(message);
         }
         sync();
@@ -607,19 +643,21 @@ export function mountCruisePanel(
             : landing.state === 'failed'
               ? '異常停止 · ' + (landing.faultMessage || '制御不能')
               : '待機';
+        ended('自動着陸', landing.state === 'landed');
         sync();
       } else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
       return commands;
     }
     if (takeoff) {
       if (f !== owner) {
-        stop('機体切替 · 待機');
+        stop('機体の切り替え');
         return {};
       }
       const fault = cruiseAuthority(f) || cruisePropulsion(f);
       if (fault) {
         stop('異常停止');
         message = fault;
+        ended('自動離陸');
         return {};
       }
       const wasSas = f.sas,
@@ -630,6 +668,7 @@ export function mountCruisePanel(
         stop('異常停止');
         if (reason) {
           message = '離陸中止 · ' + reason;
+          ended('自動離陸');
           notice(message);
         }
       } else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
@@ -637,11 +676,17 @@ export function mountCruisePanel(
     }
     if (!pilot) return;
     if (f !== owner) {
-      stop('機体切替 · 待機');
+      stop('機体の切り替え');
       return;
     }
     if (!hasCruiseHardware(f)) {
       stop('異常停止');
+      return;
+    }
+    // The player flies while an attitude key is held; the captured target is flown again on release.
+    if (manual) {
+      pilot.settled = 0;
+      pilot.duration = 0;
       return;
     }
     const wasSas = f.sas,
@@ -651,6 +696,7 @@ export function mountCruisePanel(
       const detail = pilot.faultMessage;
       stop('異常停止');
       if (detail) message = '異常停止 · ' + detail;
+      ended('自動操縦');
     } else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
   }
   button.onclick = () => {
@@ -665,16 +711,48 @@ export function mountCruisePanel(
     render(f);
     update();
   };
-  const direct =
-    '#throttle,#trim,#sas,#sasDirections,#stage,#autoLaunch,#autoReturn,#navigationFrame,#navigationAuto,#brake';
-  for (const type of ['input', 'click'])
+  /** What the runway pilots and the cruise do next, as far as it is known. */
+  const upcoming = (f: CruisePanelFlight): string => {
+    if (takeoff) return '浮揚後は 自動操縦（高度 ' + Math.round(takeoff.target.altitude) + ' m）へ';
+    if (pilot)
+      return (
+        '目標 ' +
+        Math.round(pilot.target.speed) +
+        ' m/s · ' +
+        (pilot.target.mode === 'vertical'
+          ? '昇降率 ' + pilot.target.vertical + ' m/s'
+          : '高度 ' + Math.round(pilot.target.altitude) + ' m') +
+        ' · 針路 ' +
+        String(Math.round(pilot.target.heading)).padStart(3, '0') +
+        '°'
+      );
+    return runwayDistance(f).replace(' · ', '');
+  };
+  registerAutopilot(() => {
+    const name = flyingName();
+    if (!name || !owner) return null;
+    return {
+      id: 'cruise',
+      name,
+      phase: returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status) || '',
+      next: upcoming(owner),
+      manual: overridden,
+      stop: () => {
+        stop();
+        update();
+      }
+    };
+  });
+  for (const type of ['input', 'click', 'change'])
     root.addEventListener(
       type,
       e => {
         const target = e.target;
-        if (isControlTarget(target) && target.closest?.(direct))
+        if (!isControlTarget(target)) return;
+        const reason = takeoverControl(target);
+        if (reason)
           preserveManualControlEdit(target, () => {
-            stop();
+            stop(reason);
             update();
           });
       },
@@ -684,22 +762,25 @@ export function mountCruisePanel(
     'keydown',
     e => {
       if (!acceptsFlightKey(e.target, e.code)) return;
-      if (/^(Key[WASDQEZXCTB]|Space|ShiftLeft|ShiftRight)$/.test(e.code)) {
-        const controlled = pilot || takeoff || landing.pilot || returning.owner ? owner : null;
-        stop();
-        // The throttle command that releases cruise is applied here as well, so it also
-        // holds while paused, where the main key handler ignores keys.
-        if (controlled && ['KeyX', 'KeyZ'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          controlled.throttle = e.code === 'KeyX' ? 0 : 1;
-          sync();
-        }
-        update();
+      const controlled = pilot || takeoff || landing.pilot || returning.owner ? owner : null,
+        // Level flight yields to an attitude key; the runway pilots cannot take it back safely near the
+        // ground, and a prepared take-off or landing no longer fits: those end.
+        reason =
+          takeoverKey(e, !!pilot && !takeoff) || (!controlled && isAttitudeKey(e.code) ? '操縦キー' : '');
+      if (!reason) return;
+      stop(reason);
+      // The throttle command that releases cruise is applied here as well, so it also
+      // holds while paused, where the main key handler ignores keys.
+      if (controlled && (e.code === 'KeyX' || e.code === 'KeyZ')) {
+        controlled.throttle = e.code === 'KeyX' ? 0 : 1;
+        sync();
       }
+      update();
     },
     true
   );
   runwaySelection.subscribe(() => {
-    if (landing.state !== 'idle' || returning.owner) stop('着陸方向変更 · 待機');
+    if (landing.state !== 'idle' || returning.owner) stop('着陸方向の変更');
     inputError = null;
     landingNotice = null;
     update();

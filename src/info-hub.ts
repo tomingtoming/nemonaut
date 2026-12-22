@@ -12,12 +12,17 @@ import {craftSummary, showCraftSummary} from './craft-summary.js';
 import {stagingHazards} from './stage-defaults.js';
 import {renderStagingPanel} from './staging-panel.js';
 import {powerTotals} from './power.js';
+import type {Flight} from './core.js';
+import {powerReport, type PowerLine} from './power-report.js';
 import {PARTS} from './catalog.js';
 import {statistics} from './core.js';
 import {neutralPoint} from './aero.js';
 import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
 import * as T from 'three';
 import {usesTankPropellant, fuelNetworks, stagePerformance} from './resources.js';
+import {TURN_LIMIT, weakestStage, type StageAuthority} from './attitude-authority.js';
+import {formatDuration} from './orbit-plan.js';
+import {orbitCapability} from './orbit-capability.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
@@ -145,6 +150,29 @@ export function designStatistics() {
     $('#dv', 'b'),
     rockets.length ? Math.round(rockets.reduce((s, p) => s + p.dv, 0)).toLocaleString() : '—'
   );
+  // What orbit takes, beside what the design has (orbit-capability.ts). Building only.
+  if (!state.flight) {
+    const orbit = orbitCapability(state.parts, $('#environment', 'select').value),
+      cell = $('#orbitNeed', 'div'),
+      spare = orbit ? Math.round(orbit.have - orbit.need) : 0;
+    setText($('#orbitNeedValue', 'b'), orbit ? orbit.need.toLocaleString() : '—');
+    setText(
+      $('#orbitVerdict', 'i'),
+      !orbit
+        ? ''
+        : orbit.verdict === 'enough'
+          ? '✓ 足りる'
+          : orbit.verdict === 'heavy'
+            ? '✗ 推力不足で離昇できない'
+            : orbit.verdict === 'drag'
+              ? '✗ 空気抵抗が大きすぎる'
+              : '✗ あと ' + Math.max(1, -spare).toLocaleString() + ' 足りない'
+    );
+    cell.dataset.verdict = orbit?.verdict ?? 'none';
+    const about =
+      '発射台から高度80 kmの円軌道へ上がるのに使うΔvの目安。母星の重力・自転から求めた値に、重力と空気抵抗の損失（自動投入の実測）を足したもの。発射台以外から始める機体や、ロケット段の無い機体では「—」。';
+    if (cell.title !== about) cell.title = about;
+  }
   const power = state.flight
       ? powerTotals(state.flight.parts, state.flight.charge)
       : {capacity: viewParts.reduce((n, p) => n + (PARTS[p.type].battery || 0), 0), stored: null},
@@ -164,6 +192,7 @@ export function designStatistics() {
           (pt.ratio < 0.99 ? ' · ホイール出力低下' : '')
         : '')
   );
+  updatePowerParts(state.flight ?? null);
   setText($('#count', 'b'), String((state.flight ? state.flight.parts : state.parts).length));
   comMarker.position.copy(st.com);
   // The body's lift and moment count with the surfaces' (gear up, as in cruise).
@@ -232,6 +261,11 @@ export function designStatistics() {
         String(hazard.stage).padStart(2, '0') +
         '：点火と同時に切り離される部分があります · 右下の段で「分離」をあとの段へ'
     ]);
+  // Whether it can hold and turn itself once it coasts in space (attitude-authority.ts).
+  const weakest = state.flight
+    ? null
+    : weakestStage(state.parts, ['land', 'runway'].includes($('#environment', 'select').value));
+  if (weakest) warnings.push(attitudeCheck(weakest));
   // Flight refreshes the checks on a timer and rebuilds them only when they change; the workshop
   // renders on edits and always rebuilds (its list of unfed engines has buttons).
   if (signatureChanged($('#checks', 'div'), state.flight ? JSON.stringify(warnings) : '') || !state.flight)
@@ -342,7 +376,62 @@ export function designStatistics() {
     }
   });
 }
+/** The check of the weakest stage that coasts in space: how long a 90° turn takes, and what is missing. */
+function attitudeCheck({stage, mass, turn, turnRcs}: StageAuthority): [boolean, string] {
+  const time = (s: number) => (s < 3600 ? formatDuration(s) : '1時間以上');
+  if (turn <= TURN_LIMIT) return [true, 'SASで向きを変えて止まれる · 90°に ' + time(turn)];
+  if (turnRcs !== null && turnRcs <= TURN_LIMIT)
+    return [true, 'RCSを入れれば向きを変えて止まれる · 90°に ' + time(turnRcs)];
+  return [
+    false,
+    '段 ' +
+      String(stage).padStart(2, '0') +
+      '：噴射していない間、SASでは向きを変えきれません（' +
+      (mass / 1000).toFixed(1) +
+      ' t · 90°に ' +
+      time(turnRcs ?? turn) +
+      '） · ホイールかRCSを追加'
+  ];
+}
 export function updateInfo() {
   refreshPanels();
   designStatistics();
+}
+let powerParts: HTMLDetailsElement | null = null;
+const SUN_TEXT = {none: '', shadow: '天体の影の中', edge: 'パネルが太陽を向いていない', lit: ''};
+/** The electricity part by part under the vessel's power line, while in flight. */
+function updatePowerParts(f: Flight | null): void {
+  if (!powerParts) {
+    powerParts = document.createElement('details');
+    powerParts.id = 'powerParts';
+    powerParts.append(document.createElement('summary'), document.createElement('div'));
+    powerParts.open = true;
+    $('#powerInfo', 'p').after(powerParts);
+  }
+  if (powerParts.hidden !== !f) powerParts.hidden = !f;
+  if (!f) return;
+  const {uses, sources, sun} = powerReport(f),
+    row = (line: PowerLine, sign: string) =>
+      [
+        line.name + (line.count > 1 ? ' ×' + line.count : ''),
+        sign + line.rate.toFixed(2) + ' / 最大 ' + line.most.toFixed(1)
+      ] as const,
+    rows = [
+      ...uses.map(l => row(l, '−')),
+      ...(sources.length ? sources.map(l => row(l, '+')) : [['発電する部品', 'なし'] as const]),
+      ...(SUN_TEXT[sun] ? [['発電しない理由', SUN_TEXT[sun]] as const] : [])
+    ],
+    [summary, list] = powerParts.children;
+  setText(summary, '電力の内訳（EC/s）');
+  while (list.childElementCount > rows.length) list.lastElementChild?.remove();
+  while (list.childElementCount < rows.length) {
+    const line = document.createElement('p');
+    line.append(document.createElement('span'), document.createElement('b'));
+    list.append(line);
+  }
+  for (const [i, [name, value]] of rows.entries()) {
+    const [label, figure] = list.children[i].children;
+    setText(label, name);
+    setText(figure, value);
+  }
 }

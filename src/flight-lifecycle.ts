@@ -24,15 +24,17 @@ import {clearInterferenceHighlight} from './workshop-panels.js';
 import {cancelPlacement} from './workshop-place.js';
 import {setBay} from './workshop-toolbar.js';
 import {leaveWorkshopLighting} from './workshop-bay.js';
-import {updateOrbit} from './orbit-map-ui.js';
+import {resetOrbitMap, updateOrbit} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio} from './flight-shared.js';
 import {flightPanels, partWindowPanels} from './flight-panels.js';
 import {dockingPilot} from './docking-ui.js';
+import {stopDemoPilot} from './demo-pilot.js';
+import {noteAutopilotStart} from './autopilot-status.js';
 import {updateInfo} from './info-hub.js';
 import {parachuteVisuals, debrisVisuals, exhaust} from './flight-visuals.js';
 import {showCoastBlocker, updateDebrisList, updateNavigation} from './flight-hud.js';
 // 精密操縦 lives in its button, whose click handler (flight-controls-ui.ts) switches it.
-const precisionOn = () => $('#precisionControl', 'button').getAttribute('aria-pressed') === 'true';
+export const precisionOn = () => $('#precisionControl', 'button').getAttribute('aria-pressed') === 'true';
 /** startFlight for the flight already in progress (vessel switch, docking): keeps the precision mode a new flight resets. */
 function continueFlight(next: Flight) {
   const precise = precisionOn();
@@ -40,17 +42,16 @@ function continueFlight(next: Flight) {
   if (precise) $('#precisionControl', 'button').click();
 }
 export function startFlight(restored: Flight | null = null) {
-  const {maneuverPanel, orbitalPanel, cruisePanel, trajectoryPanel} = flightPanels(),
+  const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels(),
     {partWindows, designPartWindows} = partWindowPanels(),
     {scene, controls, bay, testWorld, craftRoot} = sceneCore(),
     {gizmo, comMarker, aeroMarker} = editorMarkers(),
     {highlight} = selectionOverlays();
-  maneuverPanel.stop();
-  orbitalPanel.stop();
-  cruisePanel.stop();
+  maneuverPanel.stop('');
+  orbitalPanel.stop('');
+  cruisePanel.stop('');
   partWindows.clear();
   designPartWindows.clear();
-  trajectoryPanel.reset();
   if (!state.parts.length) {
     notify('まず機体を組み立ててください');
     return;
@@ -79,8 +80,7 @@ export function startFlight(restored: Flight | null = null) {
   else state.worldRuntime = new WorldRuntime(state.flight);
   updateFlightControls(document, state.flight);
   if (!(restored instanceof Flight)) state.activeFlightName = $('#craftName', 'input').value;
-  state.launchPilot = null;
-  $('#autoLaunch', 'button').textContent = '自動軌道投入（見本用）';
+  stopDemoPilot();
   $('#autoLaunch', 'button').hidden = true;
   physicsClock.reset();
   state.trackedDebris = null;
@@ -176,7 +176,9 @@ export function switchVessel(target: Flight) {
     const next = selectVessel(currentFlight(), target),
       blueprint = state.parts;
     keys.clear();
-    state.launchPilot = null;
+    const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels();
+    for (const panel of [maneuverPanel, orbitalPanel, cruisePanel]) panel.stop('機体の切り替え');
+    stopDemoPilot('機体の切り替え');
     releaseFlightEffects();
     state.flight = next;
     state.parts = structuredClone(next.parts);
@@ -192,17 +194,18 @@ export function switchVessel(target: Flight) {
   }
 }
 export function endFlight() {
-  const {maneuverPanel, orbitalPanel, cruisePanel, flightPause, dockingWindow, trajectoryPanel} =
-      flightPanels(),
+  const {maneuverPanel, orbitalPanel, cruisePanel, flightPause, dockingWindow} = flightPanels(),
     {partWindows, designPartWindows} = partWindowPanels(),
     {scene, controls, ambient, sun, bay, testWorld, craftRoot} = sceneCore();
-  maneuverPanel.stop();
+  maneuverPanel.stop('');
   maneuverPanel.close();
-  orbitalPanel.stop();
+  orbitalPanel.stop('');
   orbitalPanel.close();
-  cruisePanel.stop();
+  cruisePanel.stop('');
   cruisePanel.close();
   dockingPilot.clear();
+  // The next flight begins without news of this one's autopilots.
+  noteAutopilotStart();
   flightPause.set(false);
   dockingWindow.close();
   partWindows.clear();
@@ -210,13 +213,13 @@ export function endFlight() {
   sun.intensity = 2.4;
   ambient.intensity = 0.9;
   state.flightScenery?.leave(scene, sun, ambient);
-  trajectoryPanel.reset();
   if (state.flight) state.universalTime = state.flight.universalTime;
   $('#dockingPanel', 'details').hidden = true;
   state.trackedDebris = null;
   debrisVisuals.clear();
   $('#orbitOverlay', 'section').hidden = true;
-  state.launchPilot = null;
+  stopDemoPilot();
+  resetOrbitMap();
   state.flight?.dispose();
   state.flight = null;
   state.worldRuntime = null;
@@ -271,7 +274,7 @@ export function stage() {
 export function refreshDockedFlight(next: Flight) {
   const blueprint = state.parts;
   keys.clear();
-  state.launchPilot = null;
+  stopDemoPilot();
   releaseFlightEffects();
   state.flight = next;
   state.parts = structuredClone(next.parts);

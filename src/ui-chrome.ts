@@ -13,12 +13,45 @@
 import {state} from './app-state.js';
 import {PARTS} from './catalog.js';
 import {canControl} from './fleet.js';
+import type {Flight} from './core.js';
+import type {GuidePrompt} from './flight-guide.js';
+import {driftText, planDrift} from './vessel-forecast.js';
 import {mainRenderQuality} from './scene.js';
-import {signatureChanged} from './dom.js';
+import {setText, setTitle, signatureChanged} from './dom.js';
 import {flightPrompt, flightAlerts} from './flight-prompt.js';
 import {flightGuidePrompt} from './flight-flow-ui.js';
 import {mountPhoneUi} from './phone-ui.js';
+import {mountFlightReadouts, autopilotFlying} from './flight-readouts.js';
+import {burningStageFuel} from './stage-fuel.js';
+import {spinWarning} from './flight-prompt.js';
+import {keys} from './flight-shared.js';
+import {mountAttitudeHud} from './attitude-hud.js';
+import {attitudeHelp, attitudeReading} from './attitude-state.js';
+import {drainText, powerReport} from './power-report.js';
+import {pitchKeys, yawKeys, rollCommand, keyAxis} from './flight-keyboard.js';
+import {airPrompt} from './periapsis-watch.js';
+import {plannedOrbit} from './plan-forecast.js';
+import {turnOffer} from './autopilot-status.js';
 
+/** The orbit moved from under the plan: where it can be made anew. */
+function driftPrompt(f: Flight, touch: boolean): GuidePrompt | null {
+  const text = autopilotFlying() ? '' : driftText(planDrift(f));
+  return text ? {key: touch ? '軌道マップ' : 'M', text, level: 'warn'} : null;
+}
+/** Where the plan being flown wants the periapsis; null without one. */
+const plannedPeriapsis = (f: Flight): number | null =>
+  f.maneuver && !f.maneuver.complete ? plannedOrbit(f.maneuver).periapsis : null;
+/** Rotation (rad/s) at which 「回転が速い」 comes up, and below which it is no longer true. */
+const SPIN_FAST = 0.45,
+  SPIN_SLOW = 0.25;
+const fuelTitle = (outer: number | null) =>
+  outer === null
+    ? 'いま使っている段の燃料の残り（点火前は次に点火する段）'
+    : 'つぎの段 ' +
+      String(outer).padStart(2, '0') +
+      ' で切り離す外側のタンクの燃料。エンジンはここから先に使います。0%で切り離せます（段の表の ' +
+      String(outer).padStart(2, '0') +
+      ' と同じ値）';
 export function mountUiChrome(body: HTMLElement = document.body): void {
   const html = document.documentElement,
     hud = document.getElementById('flightHud'),
@@ -33,6 +66,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       wantsGlass && mainRenderQuality().tier === 'high' && !body.classList.contains('touch')
     );
   glass();
+  mountFlightReadouts();
 
   // The sound button: in the top bar, before its right-hand group of buttons.
   const audio = document.getElementById('audioButton'),
@@ -124,12 +158,15 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   bar.append(alerts);
   hud.append(bar);
 
-  // Fuel beside altitude and climb rate: a number and a gauge (the status line only had it as text).
+  // Fuel beside altitude and climb rate: a number and a gauge, of the stage that burns (named in the label,
+  // so that the jump at a separation explains itself). The whole vessel's reserve is the Δv in the stage box.
   const fuelCell = document.createElement('div'),
     fuelValue = document.createElement('strong'),
     fuelFill = document.createElement('i');
   fuelCell.className = 'fuelCell';
-  fuelCell.innerHTML = '<small>燃料</small>';
+  const fuelLabel = document.createElement('small');
+  fuelLabel.textContent = '燃料';
+  fuelCell.append(fuelLabel);
   fuelValue.id = 'fuelPercent';
   fuelValue.textContent = '—';
   const fuelUnit = document.createElement('span'),
@@ -139,6 +176,8 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   fuelGauge.append(fuelFill);
   fuelCell.append(fuelValue, fuelUnit, fuelGauge);
   hud.querySelector('.hudreadings.altimeter')?.append(fuelCell);
+
+  mountAttitudeHud();
 
   // The next key.
   const prompt = document.createElement('div'),
@@ -151,6 +190,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   hud.append(prompt);
 
   const pause = document.getElementById('flightPause');
+  let spunAt = -Infinity;
   setInterval(() => {
     const f = state.flight;
     if (!f || state.atCenter) {
@@ -169,8 +209,29 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         braked: f.brake && f.parts.some(p => PARTS[p.type].wheel),
         touch: body.classList.contains('touch')
       }),
-      // After lift-off the flow owner's guide goes on (flight-guide.ts): the way up and the way home.
-      next = launch ?? flightGuidePrompt(f, body.classList.contains('touch'));
+      touch = body.classList.contains('touch'),
+      precise = document.getElementById('precisionControl')?.getAttribute('aria-pressed') === 'true';
+    // Turned hard by hand (a light upper stage answers several times faster than the full stack).
+    if (
+      f.rocketAxes &&
+      !precise &&
+      f.omega.length() > SPIN_FAST &&
+      (keyAxis(keys, pitchKeys) || keyAxis(keys, yawKeys) || rollCommand(keys)) &&
+      !autopilotFlying()
+    )
+      spunAt = performance.now();
+    // After lift-off the flow owner's guide goes on (flight-guide.ts): the way up and the way home.
+    const next =
+      launch ??
+      (!precise && performance.now() - spunAt < 4000 && f.omega.length() > SPIN_SLOW
+        ? spinWarning(touch)
+        : null) ??
+      // An SAS that cannot hold the craft: why, and what this craft has that helps (attitude-state.ts).
+      (f.orbit && airPrompt(f, f.orbit, f.throttle > 0 && !autopilotFlying(), plannedPeriapsis(f), touch)) ??
+      // With a plan and no charge the bar above the console says it, with the button (autopilot-indicator.ts).
+      (autopilotFlying() || turnOffer()?.only ? null : attitudeHelp(f, touch)) ??
+      driftPrompt(f, touch) ??
+      flightGuidePrompt(f, touch);
     if (signatureChanged(prompt, next ? next.key + '|' + next.text : '')) {
       prompt.hidden = !next;
       if (next) {
@@ -180,6 +241,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         prompt.classList.toggle('warn', 'level' in next && next.level === 'warn');
       }
     }
+    const charge = attitudeReading(f)?.battery ?? null;
     const shown = flightAlerts({
       started: f.started,
       landed: f.landed,
@@ -187,6 +249,12 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       thrust,
       fuelRatio: f.fuelRatio,
       heat: f.heat?.state ?? 'ok',
+      // Where the strip has room the electricity has its own cell beside the fuel.
+      battery: document.getElementById('powerCell')?.offsetWidth ? null : charge,
+      drain:
+        charge?.draining && !f.landed && !f.telemetry.groundContact
+          ? drainText(powerReport(f), f.telemetry.power?.generation ?? 0, touch)
+          : '',
       stalled: !f.rocketAxes && !f.landed && !f.telemetry.groundContact && (f.telemetry.stallCount ?? 0) > 0
     });
     // A paused flight says so beside the status (the pause button alone was easy to miss).
@@ -200,8 +268,22 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
           return chip;
         })
       );
+    // A phone has one line here: a warning with its reason takes the place of the clock.
+    bar.classList.toggle('reasoned', !!charge?.draining);
     if (bar.classList.contains('danger') !== f.crashed) bar.classList.toggle('danger', f.crashed);
-    const percent = thrust ? Math.round(Math.max(0, Math.min(1, f.fuelRatio)) * 100) : -1;
+    const burning = thrust ? burningStageFuel(f.parts, f.fuel, f.active, f.stage) : null,
+      percent = burning?.capacity ? Math.round((burning.remaining / burning.capacity) * 100) : -1;
+    setText(
+      fuelLabel,
+      !burning
+        ? '燃料'
+        : burning.outer !== null
+          ? touch
+            ? '外側燃料'
+            : '外側タンク'
+          : (touch ? '段' : '段 ') + String(burning.stage).padStart(2, '0') + ' 燃料'
+    );
+    setTitle(fuelCell, fuelTitle(burning?.outer ?? null));
     if (signatureChanged(fuelCell, String(percent))) {
       fuelValue.textContent = percent < 0 ? '—' : String(percent);
       fuelFill.style.transform = 'scaleX(' + Math.max(0, percent) / 100 + ')';
@@ -211,6 +293,45 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   mountPhoneUi(body);
   mountPauseVeil(body);
   mountPartSpecs();
+  // Its list lies in the top layer while open: the autopilot windows cover the HUD's own layer.
+  const flightMenu = document.getElementById('flightMenu'),
+    flightList = flightMenu?.querySelector<HTMLElement>('.hudtop');
+  if (flightMenu instanceof HTMLDetailsElement && flightList && 'showPopover' in flightList)
+    flightMenu.addEventListener('toggle', () => {
+      if (flightMenu.open && !body.classList.contains('touch')) {
+        flightList.popover = 'manual';
+        flightList.showPopover();
+      } else flightList.removeAttribute('popover');
+    });
+  // The automatic ascent and the automatic burn are looked for under 飛行 too: entries that open the windows of
+  // the 機器 drawer, there while their buttons are. (On a phone the list lies in the ☰ menu, phone-ui.ts.)
+  const list = document.querySelector<HTMLElement>('.hudtop'),
+    entries = (
+      [
+        ['openOrbitalAscent', '自動で軌道へ（自動投入）'],
+        ['openManeuverAutopilot', '計画を自動で噴射（自動噴射）']
+      ] as const
+    ).map(([id, text]) => {
+      const entry = document.createElement('button');
+      entry.type = 'button';
+      entry.className = 'autopilotEntry';
+      entry.textContent = text;
+      entry.onclick = () => {
+        if (flightMenu instanceof HTMLDetailsElement) flightMenu.open = false;
+        document.getElementById(id)?.click();
+      };
+      return {entry, id};
+    });
+  document.getElementById('quickLoad')?.after(...entries.map(e => e.entry));
+  const showEntries = () => {
+    for (const {entry, id} of entries) entry.hidden = document.getElementById(id)?.hidden !== false;
+  };
+  for (const {id} of entries) {
+    const opener = document.getElementById(id);
+    if (opener)
+      new MutationObserver(showEntries).observe(opener, {attributes: true, attributeFilter: ['hidden']});
+  }
+  showEntries();
   // The 飛行 drop-down closes when the player goes on to something else, instead of staying over the
   // panels beside it.
   document.addEventListener('pointerdown', e => {

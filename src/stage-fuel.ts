@@ -120,3 +120,26 @@ export function spentSolidsDue(
   const solids = parts.filter(p => dropped.has(p.id) && PARTS[p.type].solidMotor);
   return solids.length > 0 && solids.every(p => (fuel.get(p.id) || 0) < 0.001);
 }
+/**
+ * The propellant (kg) that runs out next for the lit engines, with the stage they belong to (the latest one
+ * lit); before the first ignition and between stages, that of the next stage with engines. Null without
+ * engines ahead. `outer`: the stage that drops the crossfeeding tanks the engines empty first; then the
+ * figures are those tanks', as on that stage's card. Null: the tanks of the stage itself.
+ */
+export function burningStageFuel(
+  parts: readonly ResourcePart[],
+  fuel: ReadonlyMap<string, number>,
+  active: {has(id: string): boolean},
+  current: number
+): {stage: number; capacity: number; remaining: number; outer: number | null} | null {
+  const levels = [...stageFuelLevels(parts, fuel)].sort((a, b) => a[0] - b[0]),
+    lit = levels.filter(([, l]) => l.engines.some(id => active.has(id))),
+    burning = lit.findLast(([, l]) => l.remaining > 0),
+    shown = burning ?? levels.find(([stage]) => stage > current) ?? lit.at(-1);
+  if (!shown) return null;
+  const [stage, {capacity, remaining}] = shown,
+    outer = burning && separationFuelLevels(parts, fuel).get(current + 1);
+  return outer
+    ? {stage, capacity: outer.capacity, remaining: outer.remaining, outer: current + 1}
+    : {stage, capacity, remaining, outer: null};
+}

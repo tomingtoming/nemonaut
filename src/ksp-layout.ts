@@ -4,9 +4,13 @@ import {
   type StageFuelLevel,
   type SeparationFuelLevel
 } from './stage-fuel.js';
-import {stagePerformance, type ResourcePart} from './resources.js';
+import {stagePerformance, type ResourcePart, type StagePerformance} from './resources.js';
+import {atmosphere} from './planet.js';
+import {formatDuration} from './orbit-plan.js';
 import {stagePlan, type StagePart} from './staging.js';
 import {PARTS} from './catalog.js';
+import {autopilotStatus} from './autopilot-status.js';
+import {maneuverOverdue} from './maneuver-node.js';
 import {chuteNames, type ParachuteState} from './recovery.js';
 import {element, closest, setText, setTitle, signatureChanged} from './dom.js';
 import {stageActionCaption, stagePartEditor} from './stage-part-editor.js';
@@ -16,6 +20,8 @@ export interface StackFlight {
   stage: number;
   chutes: ReadonlyMap<string, ParachuteState>;
   active: ReadonlySet<string>;
+  thermal?: ReadonlyMap<string, {ablator?: number}> | null;
+  orbit?: {altitude: number; bodyId: string} | null;
 }
 export interface StageStackOptions {
   flight?: StackFlight | null;
@@ -28,7 +34,8 @@ export interface StageStackOptions {
   onStagePart?: ((id: string, stage: number) => void) | null;
 }
 export interface SasDirectionFlight {
-  maneuver?: unknown;
+  maneuver?: import('./maneuver-node.js').ManeuverNodeRecord | null;
+  universalTime?: number;
   dockingPorts?: unknown;
   navigationTarget?: unknown;
   sas: boolean;
@@ -45,8 +52,69 @@ interface StageGauge {
   gauge: HTMLElement;
   meter: HTMLMeterElement;
   value: HTMLElement;
+  /** Flight: Δv, and TWR with burn time, of a stage with engines. */
+  figures?: {deltaV: HTMLElement; thrust: HTMLElement};
 }
 const stageGauges = new WeakMap<Element, Map<number, StageGauge>>();
+/** Seconds of full thrust in a stage's propellant (its Δv and mass give the exhaust speed). */
+export function stageBurnTime(p: Pick<StagePerformance, 'thrust' | 'mass' | 'fuel' | 'dv'>): number {
+  const ratio = Math.log(p.mass / Math.max(1, p.mass - p.fuel));
+  return ratio > 0 ? (p.fuel * (p.dv / ratio)) / p.thrust : 0;
+}
+/**
+ * The figures of the staging list in flight, as in the workshop but with the fuel that is left: vacuum Δv of
+ * each stage and of all together, burn time at full thrust, and TWR (against 9.81 m/s²) — of the burning
+ * stage in the air it is in, of the later ones in vacuum. Null Δv: no rocket engine left.
+ */
+export function flightStageFigures(
+  parts: readonly StackPart[],
+  flight: StackFlight
+): {total: number | null; stages: Map<number, {dv: number | null; twr: number; time: number | null}>} {
+  const thermal = flight.thermal ?? null,
+    rockets = new Map(
+      stagePerformance(parts, flight.fuel, thermal, {rocketOnly: true}).map(p => [p.stage, p])
+    ),
+    pressure = flight.orbit?.bodyId === 'planet' ? atmosphere(flight.orbit.altitude).pressure : 0,
+    stages = new Map(
+      stagePerformance(parts, flight.fuel, thermal).map(p => {
+        const rocket = rockets.get(p.stage),
+          air = p.stage <= Math.max(0, flight.stage) ? Math.min(1, pressure / 101325) : 0;
+        return [
+          p.stage,
+          {
+            dv: rocket ? rocket.dv : null,
+            twr: p.twr + (p.seaTwr - p.twr) * air,
+            time: rocket ? stageBurnTime(rocket) : null
+          }
+        ] as const;
+      })
+    );
+  return {
+    total: rockets.size ? [...rockets.values()].reduce((sum, p) => sum + p.dv, 0) : null,
+    stages
+  };
+}
+function showFlightFigures(
+  parts: readonly StackPart[],
+  flight: StackFlight,
+  gauges: ReadonlyMap<number, StageGauge>
+): void {
+  const {total, stages} = flightStageFigures(parts, flight);
+  for (const [stage, {figures}] of gauges) {
+    if (!figures) continue;
+    const p = stages.get(stage);
+    setText(
+      figures.deltaV,
+      'Δv ' + (p?.dv == null ? '—' : Math.round(p.dv).toLocaleString('en-US')) + ' m/s'
+    );
+    setText(
+      figures.thrust,
+      'TWR ' + (p ? p.twr.toFixed(2) : '—') + ' · ' + (p?.time == null ? '—' : formatDuration(p.time))
+    );
+  }
+  const sum = document.getElementById('stageTotal');
+  if (sum) setText(sum, total === null ? '—' : Math.round(total).toLocaleString('en-US') + ' m/s');
+}
 /** Everything the staging lists show in flight except the fuel amounts, which are updated in place. */
 export function stagingSignature(parts: readonly StackPart[], flight: StackFlight): string {
   return JSON.stringify([
@@ -132,6 +200,7 @@ export function renderStageStack(
       if (fuel) showStageFuel(gauge, fuel, flight);
       else if (separation) showSeparationFuel(gauge, separation, flight);
     }
+    showFlightFigures(parts, flight, shown);
     return;
   }
   host.replaceChildren();
@@ -147,6 +216,7 @@ export function renderStageStack(
     row.className = 'stageStackRow';
     row.classList.toggle('next', !!flight && slot.stage === flight.stage + 1);
     row.classList.toggle('spent', !!flight && slot.stage <= flight.stage);
+    row.classList.toggle('bare', !slot.actions.length);
     const label = document.createElement(!flight && onPreview ? 'button' : 'b');
     label.textContent = String(slot.stage).padStart(2, '0');
     if (!flight && onPreview) {
@@ -157,6 +227,13 @@ export function renderStageStack(
       label.onclick = () => onPreview(slot.stage);
     }
     row.append(label);
+    if (flight) {
+      // Which stage burns and which one Space fires next, in words: the outline alone was read wrongly.
+      const tag = document.createElement('small');
+      tag.className = 'stageTag';
+      label.append(tag);
+      tag.textContent = slot.stage === flight.stage + 1 ? '次' : '使用中';
+    }
     const icons = document.createElement('div');
     icons.className = 'stageStackIcons';
     for (const action of slot.actions) {
@@ -210,12 +287,22 @@ export function renderStageStack(
         '段 ' + slot.stage + (fuel ? ' の使用可能燃料' : ' で切り離すタンクの燃料')
       );
       const value = document.createElement('span'),
-        shownGauge = {row, gauge, meter, value};
+        shownGauge: StageGauge = {row, gauge, meter, value};
       if (fuel) showStageFuel(shownGauge, fuel, flight);
       else if (separation) showSeparationFuel(shownGauge, separation, flight);
       gauges.set(slot.stage, shownGauge);
       gauge.append(meter, value);
       row.append(gauge);
+      if (flight && fuel) {
+        const readout = document.createElement('div'),
+          figures = {deltaV: document.createElement('span'), thrust: document.createElement('span')};
+        readout.className = 'stagePerformance';
+        readout.title =
+          '残りの燃料での参考値。Δvは真空・損失なし、TWRは母星地表重力9.81 m/s²基準（使用中の段はいまの気圧、先の段は真空）、時間は全推力での燃焼時間。';
+        readout.append(figures.deltaV, figures.thrust);
+        row.append(readout);
+        shownGauge.figures = figures;
+      }
     }
     const perf = performance.get(slot.stage);
     if (perf) {
@@ -258,6 +345,7 @@ export function renderStageStack(
     }
     host.append(row);
   }
+  if (flight) showFlightFigures(parts, flight, gauges);
   if (flight && lastStages.get(host) !== flight.stage) {
     host.scrollTop = host.scrollHeight;
     lastStages.set(host, flight.stage);
@@ -318,6 +406,11 @@ export function mountKspLayout(): void {
     };
     modes.append(b);
   }
+  // MechJeb's AUTO: lit while an autopilot has the attitude, when none of the directions is the player's.
+  const auto = document.createElement('output');
+  auto.id = 'sasAuto';
+  auto.title = '自動操縦が姿勢を制御しています。向きを選ぶと自動操縦を停止します';
+  modes.append(auto);
   nav.append(modes);
   readings.classList.add('altimeter');
   element(closest(element(document, '#alt', 'strong'), 'div', 'div'), ':scope > small', 'small').textContent =
@@ -331,7 +424,15 @@ export function mountKspLayout(): void {
   dock.id = 'stageDock';
   const stack = document.createElement('div');
   stack.id = 'stageStack';
-  dock.append(stack, element(document, '#stage', 'button'));
+  const total = document.createElement('div'),
+    totalValue = document.createElement('b');
+  total.className = 'stageTotal';
+  total.innerHTML = '<small>残りΔv</small>';
+  total.title = '残っている全部の段を使い切ったときの速度変化の合計（真空・損失なしの参考値）';
+  totalValue.id = 'stageTotal';
+  totalValue.textContent = '—';
+  total.append(totalValue);
+  dock.append(stack, total, element(document, '#stage', 'button'));
   document.body.append(dock);
   const systems = document.createElement('details');
   systems.id = 'flightSystems';
@@ -352,7 +453,14 @@ export function mountKspLayout(): void {
   hud.append(menu);
 }
 
+/** Changes the words of a SAS button and leaves the navball mark in it (flight-readouts.ts) alone. */
+export function sasLabel(button: HTMLButtonElement, text: string): void {
+  const words = [...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE);
+  if (words) words.nodeValue = text;
+  else button.append(text);
+}
 export function updateSasDirections(f: SasDirectionFlight): void {
+  const pilot = autopilotStatus();
   const aircraft =
     f.rocketAxes === false && (f.orbit?.altitude ?? 0) < (f.orbit?.body.atmosphereTop ?? 70000);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#sasDirections button')) {
@@ -362,12 +470,29 @@ export function updateSasDirections(f: SasDirectionFlight): void {
     if (b.hidden !== put) b.hidden = put;
     b.disabled =
       m === 'maneuver'
-        ? !f.maneuver
+        ? !f.maneuver || (f.maneuver.complete && f.sasMode !== m)
         : m === 'dock'
           ? !f.dockingPorts
           : m === 'target' || m === 'relativeRetrograde'
             ? !f.navigationTarget
             : false;
-    b.setAttribute('aria-pressed', String(f.sas && f.sasMode === m));
+    b.setAttribute('aria-pressed', String(!pilot && f.sas && f.sasMode === m));
+    if (m === 'maneuver') {
+      // A plan whose time has passed is not one to burn: the button says so instead of just lighting up.
+      const overdue = String(maneuverOverdue(f.maneuver, f.universalTime ?? 0));
+      if (b.dataset.overdue !== overdue) {
+        b.dataset.overdue = overdue;
+        sasLabel(b, overdue === 'true' ? '噴射 ⚠' : '噴射');
+        b.title =
+          overdue === 'true'
+            ? '予定噴射：予定時刻を過ぎています。マップで時刻を変更してください'
+            : '予定噴射';
+      }
+    }
+  }
+  const auto = document.getElementById('sasAuto');
+  if (auto) {
+    setText(auto, !pilot ? '—' : pilot.manual ? '手動' : '自動');
+    auto.classList.toggle('on', !!pilot && !pilot.manual);
   }
 }

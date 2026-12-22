@@ -3,7 +3,10 @@
 // control and the lunar transfer guide buttons. app.ts calls wireFlightControls at the original place of the
 // first of them; each handler is the only one of its element and event, so assigning them together keeps
 // behaviour. No import-time side effects.
-import {setNavigationFrame, updateNavigationFrame} from './navigation-frame.js';
+import {closest} from './dom.js';
+import {updateNavigationFrame} from './navigation-frame.js';
+import {cycleSpeedMode, toggleSpeedAutomatic} from './speed-frame.js';
+import {autopilotFlying} from './flight-readouts.js';
 import {TARGET_MODES} from './relative-navigation.js';
 import {canControl} from './fleet.js';
 import {ReturnPilot} from './return-pilot.js';
@@ -11,11 +14,13 @@ import {LaunchPilot} from './launch-pilot.js';
 import {state} from './app-state.js';
 import {$, blurActive, notify} from './ui-common.js';
 import {stage} from './flight-lifecycle.js';
-import {updateNavigation, updateTransferGuide} from './flight-hud.js';
+import {targetDistance, updateNavigation, updateTransferGuide} from './flight-hud.js';
 import {setGear} from './landing-gear.js';
 import {flapControl, spoilerControl, armChutes} from './flight-keyboard.js';
 import {showBrakeState, updateFlightControls, nextSpoilerMode} from './flight-controls.js';
 import {metrics} from './metrics.js';
+import {demoPilotStarted, stopDemoPilot} from './demo-pilot.js';
+import {flightPanels} from './flight-panels.js';
 export function wireFlightControls() {
   for (const key of ['reactionEnabled', 'steeringEnabled', 'driveEnabled', 'rcsEnabled'] as const)
     $('#' + key, 'input').onchange = () => {
@@ -33,25 +38,30 @@ export function wireFlightControls() {
       notify('帰還実演は高度70 km以上で開始してください');
       return;
     }
+    for (const panel of [
+      flightPanels().maneuverPanel,
+      flightPanels().orbitalPanel,
+      flightPanels().cruisePanel
+    ])
+      panel.stop('別の自動操縦を開始');
     state.launchPilot = new ReturnPilot();
     metrics.autopilot('return-demo');
-    $('#autoLaunch', 'button').textContent = '自動実演を解除';
+    demoPilotStarted();
     blurActive();
   };
-  $('#navigationFrame', 'button').onclick = () => {
-    if (!state.flight) return;
-    state.launchPilot = null;
-    $('#autoLaunch', 'button').textContent = '自動軌道投入（見本用）';
-    state.flight.navigationAuto = false;
-    setNavigationFrame(state.flight, state.flight.navigationFrame === 'surface' ? 'orbit' : 'surface');
+  // The speed readout: a click anywhere on it steps ground → orbit → target speed and holds it
+  // (speed-frame.ts). The button in it is the same switch for the keyboard and for screen readers.
+  const readout = closest($('#speed', 'strong'), 'div', 'div');
+  readout.title = $('#navigationFrame', 'button').title;
+  readout.onclick = (e: MouseEvent) => {
+    if (!state.flight || (e.target instanceof Element && e.target.closest('#navigationAuto'))) return;
+    cycleSpeedMode(state.flight, autopilotFlying(), targetDistance(state.flight));
     updateNavigation();
     blurActive();
   };
   $('#sasMode', 'select').onchange = () => {
     const sasMode = $('#sasMode', 'select');
     if (!state.flight) return;
-    state.launchPilot = null;
-    $('#autoLaunch', 'button').textContent = '自動軌道投入（見本用）';
     state.flight.sasMode =
       (sasMode.value === 'maneuver' && !state.flight.maneuver) ||
       (TARGET_MODES.includes(sasMode.value) && !state.flight.navigationTarget) ||
@@ -66,21 +76,16 @@ export function wireFlightControls() {
   };
   $('#autoLaunch', 'button').onclick = () => {
     if (!state.flight) return;
-    if (state.launchPilot) {
-      state.launchPilot = null;
-      state.flight.throttle = 0;
-      $('#autoLaunch', 'button').textContent = '自動軌道投入（見本用）';
-    } else {
+    if (state.launchPilot) stopDemoPilot('停止ボタン');
+    else {
       state.launchPilot = new LaunchPilot();
       metrics.autopilot('launch-demo');
-      $('#autoLaunch', 'button').textContent = '自動実演を解除';
+      demoPilotStarted();
     }
     blurActive();
   };
   $('#stage', 'button').onclick = stage;
   $('#throttle', 'input').oninput = () => {
-    state.launchPilot = null;
-    $('#autoLaunch', 'button').textContent = '自動軌道投入（見本用）';
     if (state.flight) {
       state.flight.throttle = +$('#throttle', 'input').value / 100;
       $('#throttleVal', 'b').textContent = Math.round(state.flight.throttle * 100) + '%';
@@ -128,16 +133,15 @@ export function wireFlightControls() {
     const button = $('#precisionControl', 'button'),
       on = button.getAttribute('aria-pressed') !== 'true';
     button.setAttribute('aria-pressed', String(on));
-    button.textContent = on ? '精密操縦' : '通常操縦';
+    button.textContent = on ? '精密操縦 ON' : '精密操縦 OFF';
     button.classList.toggle('active', on);
     button.blur();
   };
   $('#navigationAuto', 'button').onclick = () => {
     if (!state.flight) return;
-    state.launchPilot = null;
-    $('#autoLaunch', 'button').textContent = '自動軌道投入（見本用）';
-    state.flight.navigationAuto = !state.flight.navigationAuto;
-    updateNavigationFrame(state.flight, {reset: true});
+    const piloted = autopilotFlying();
+    toggleSpeedAutomatic(state.flight, piloted, targetDistance(state.flight));
+    if (!piloted) updateNavigationFrame(state.flight, {reset: true});
     updateNavigation();
     blurActive();
   };

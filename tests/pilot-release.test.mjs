@@ -78,3 +78,23 @@ test('the names of stopped pilots survive the parked world and are read defensiv
     f.dispose();
   }
 });
+
+test("a save during the automatic burn keeps the player's own choice for the plan's cut-off", () => {
+  const f = loadFlight(
+    flightFromWorld(
+      launchWorld(worldFromFlight(null), {parts: preset('rocket'), environment: 'orbit', name: 'R'})
+    )
+  );
+  try {
+    const release = {name: '自動噴射', owner: f, settings: {throttle: 0}, stopAtTarget: false},
+      taken = () => recordWithoutPilots(f, [release], () => f.maneuver.stopAtTarget).record;
+    f.maneuver = {stopAtTarget: true};
+    assert.equal(taken(), false, 'the pilot armed it, not the player');
+    assert.equal(f.maneuver.stopAtTarget, true, 'the live burn stays armed');
+    release.stopAtTarget = true;
+    assert.equal(taken(), true, 'the player had armed it');
+  } finally {
+    f.maneuver = null;
+    f.dispose();
+  }
+});

@@ -24,6 +24,8 @@ export interface PilotRelease {
   name: string;
   owner: Flight;
   settings: PilotSettings;
+  /** The automatic burn arms the plan's own cut-off while it flies: the player's choice for the plan. */
+  stopAtTarget?: boolean;
 }
 const KEYS = [
   'sas',
@@ -48,15 +50,24 @@ export function recordWithoutPilots<R>(
   if (!own.length) return {record: record(), stopped: []};
   const kept: PilotSettings = {};
   for (const k of KEYS) Object.assign(kept, {[k]: f[k]});
-  const holdQ = f.holdQ;
+  const holdQ = f.holdQ,
+    plan = f.maneuver,
+    armed = plan?.stopAtTarget;
   try {
-    for (const r of own) Object.assign(f, r.settings);
+    for (const r of own) {
+      Object.assign(f, r.settings);
+      if (plan && r.stopAtTarget !== undefined) plan.stopAtTarget = r.stopAtTarget;
+    }
     if (f.sasMode === 'maneuver' && !f.maneuver) f.sasMode = 'hold';
     f.holdQ = f.q.clone();
     return {record: record(), stopped: own.map(r => r.name)};
   } finally {
     Object.assign(f, kept);
     f.holdQ = holdQ;
+    if (plan) {
+      if (armed === undefined) delete plan.stopAtTarget;
+      else plan.stopAtTarget = armed;
+    }
   }
 }
 /** The autopilot names a restore reports as not resumed; anything malformed in a save reads as none. */

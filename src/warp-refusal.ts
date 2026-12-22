@@ -1,17 +1,49 @@
 // Why time acceleration of 10× and more (coasting on rails) is refused right now: the one reason that
 // applies, most decisive first, instead of a list of everything that might be wrong. Pure.
+import {WARP_LEAD} from './maneuver-warp.js';
+import {formatDuration} from './orbit-plan.js';
+/** Seconds before the ignition from which the automatic burn wants 1×: with the attitude still being set, and with the craft pointed and steady. */
+export const BURN_STILL = 60,
+  BURN_READY = 10;
+/** What an engaged automatic burn is about: the seconds to its ignition, or what it does instead of counting. */
+export type BurnWait = number | 'aligning' | 'burning';
+/**
+ * Why the automatic burn refuses `level` now: 4× from WARP_LEAD seconds before the ignition, 1× from
+ * BURN_STILL (`ready`, pointed and steady: from BURN_READY) and while it burns. '' when it does not refuse;
+ * null: no automatic burn. Up to 4× every physics step is flown with the burn's own steering in it, so a
+ * steady craft loses nothing by it.
+ */
+export function burnWarpRefusal(wait: BurnWait | null, level: number, ready = false): string {
+  if (wait === null || level <= 1) return '';
+  if (wait === 'burning') return '自動噴射の噴射中は1倍だけ';
+  if (wait === 'aligning') return '噴射の向きへ回頭中は1倍だけ';
+  const still = wait <= (ready ? BURN_READY : BURN_STILL);
+  if (!still && (level <= 4 || wait > WARP_LEAD)) return '';
+  return (
+    (still ? (ready ? '点火の直前です' : '向きが定まるまで1倍だけ') : '4倍まで') +
+    ' · 点火まで ' +
+    formatDuration(Math.max(0, wait))
+  );
+}
+/** The automatic ascent: 'powered' while it burns or steers for a burn, 'coast' on its way to the apoapsis. */
+export type AscentWait = 'powered' | 'coast';
+/**
+ * Why the automatic ascent refuses `level`. In its coast above the air it may be stepped at up to 50× (it
+ * flies every step and leaves the coast by itself); on rails it could not steer. Below the air the altitude
+ * is the reason (warpRefusal).
+ */
+export function ascentWarpRefusal(wait: AscentWait | null, level: number): string {
+  if (wait === null || level <= 4) return '';
+  if (wait === 'powered') return '自動投入の噴射中は4倍まで';
+  return level > 50 ? '自動投入中は50倍まで' : '';
+}
 export interface WarpInput {
   docking: boolean;
-  /** An automatic burn is aligning or about to start (its warp budget is used up). */
-  burnDue: boolean;
-  /** The automatic burn panel is flying the node. */
-  autoBurn: boolean;
-  ascent: boolean;
+  /** Why the automatic burn refuses fast time (burnWarpRefusal), '' when it does not. */
+  burn: string;
+  /** Why the automatic ascent does (ascentWarpRefusal). */
+  ascent: string;
   autopilot: boolean;
-  /** A planned capture / return / departure burn starts within a minute. */
-  captureSoon: boolean;
-  /** The lunar transfer burn starts within 15 s. */
-  transferSoon: boolean;
   altitude: number;
   /** The lowest altitude at which coasting is allowed here (the top of the atmosphere, at least 1 km). */
   floor: number;
@@ -24,11 +56,9 @@ export interface WarpInput {
 export function warpRefusal(i: WarpInput): string {
   if (i.crashed) return '機体がこわれています';
   if (i.docking) return '自動ドッキング中です';
-  if (i.ascent) return '自動投入中です';
+  if (i.ascent) return i.ascent;
   if (i.autopilot) return '自動操縦中です';
-  if (i.burnDue) return i.autoBurn ? '自動噴射の姿勢合わせ（開始の90秒前から）' : '予定した噴射の時刻です';
-  if (i.captureSoon) return '予定した噴射まで1分を切りました';
-  if (i.transferSoon) return '月へ向かう噴射まで15秒を切りました';
+  if (i.burn) return i.burn;
   if (i.throttle !== 0)
     return (
       'スロットルが ' +

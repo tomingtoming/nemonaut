@@ -12,6 +12,14 @@ import {updateNavigationFrame, type NavigationFrame} from './navigation-frame.js
 import {sasTrim, handOverSasTrim, type SasTrimAxes} from './sas-trim.js';
 import {followBankHeading, manualAttitudeTarget} from './sas-attitude.js';
 import {
+  CAPTURE_RATE,
+  FOLLOW_LIMIT,
+  brakingTime,
+  controlAcceleration,
+  heavyCommand,
+  weakness
+} from './sas-gain.js';
+import {
   createObservations,
   observationDemand,
   advanceObservations,
@@ -519,6 +527,10 @@ export class Flight {
     return this.axialControls;
   }
   declare sas: boolean;
+  /** After the stick is let go: the attitude that follows the turn while it is stopped, and by when (s). */
+  private capture: {hold: T.Quaternion; until: number | null} | null = null;
+  /** The direction the SAS followed at the last step, for the rate at which it turns. */
+  private followed: {mode: string; direction: T.Vector3; time: number} | null = null;
   declare sasMode: string;
   declare separationCount: number;
   declare stage: number;
@@ -1068,10 +1080,59 @@ export class Flight {
     commands.yaw = steering.y;
     commands.roll = steering.z;
     const manual = steering.lengthSq() > 0.0001;
-    if (!this.holdQ || !this.sas || (manual && (this.rocketAxes || this.sasMode !== 'hold')))
+    const shrouded = shroudedEngines(this.parts);
+    // Craft heavy for their actuators get gains of their own (sas-gain.ts): rockets anywhere and any craft
+    // above the air. In the air an aircraft keeps its law, trims and protections.
+    let alpha: T.Vector3 | null = null;
+    if (this.sas && (this.rocketAxes || density === 0) && !this.telemetry.groundContact) {
+      const i = this.body.principalInertia(),
+        f = this.body.principalInertiaLocalFrame(),
+        a = controlAcceleration({
+          parts: this.parts,
+          com: st.com,
+          wheels: this.reactionEnabled
+            ? this.parts.reduce(
+                (s, p) => s + (p.reactionEnabled === false ? 0 : PARTS[p.type].reactionTorque || 0),
+                0
+              ) * (this.telemetry.power?.ratio ?? 1)
+            : 0,
+          thrusters: this.rcsEnabled
+            ? (this.rcsLayout = rcsLayout(this.rcsLayout, this.parts, PARTS)).thrusters.filter(
+                t => (this.fuel.get(t.id) || 0) > 0
+              )
+            : [],
+          thrust: this.engineThrust,
+          shrouded,
+          dynamicPressure: (density * relativeVelocity.lengthSq()) / 2,
+          principal: new T.Vector3(i.x, i.y, i.z),
+          frame: new T.Quaternion(f.x, f.y, f.z, f.w)
+        });
+      if (weakness(a.x) || weakness(a.y) || weakness(a.z)) alpha = a;
+    }
+    if (!this.holdQ || !this.sas || (manual && (this.rocketAxes || alpha || this.sasMode !== 'hold'))) {
       this.holdQ = this.q.clone();
-    else if (manual) this.holdQ = manualAttitudeTarget(this.q, this.holdQ, steering);
+      this.capture = {hold: this.holdQ, until: null};
+    } else if (manual) this.holdQ = manualAttitudeTarget(this.q, this.holdQ, steering);
+    else if (this.capture) {
+      // The stick was let go: stop the turn first and hold where it ends. Whoever has set another
+      // attitude or direction meanwhile takes over at once.
+      const rate = (freeFlight ? this.omega : relativeOmega).clone().applyQuaternion(this.q.clone().invert());
+      // In moving air the nose is not let go: an unstable rocket would turn over before its rate is gone.
+      if (
+        this.capture.hold !== this.holdQ ||
+        this.sasMode !== 'hold' ||
+        !alpha ||
+        (density * relativeVelocity.lengthSq()) / 2 > 50
+      )
+        this.capture = null;
+      else {
+        const until = (this.capture.until ??= this.time + brakingTime(rate, alpha, dt));
+        this.holdQ = this.q.clone();
+        this.capture = rate.length() < CAPTURE_RATE || this.time >= until ? null : {hold: this.holdQ, until};
+      }
+    }
     if (manual) this.sasMode = 'hold';
+    let following: T.Vector3 | null = null;
     if (this.sas && this.sasMode !== 'hold') {
       const guide = this.dockingPorts
         ? portGuidance(this, this.dockingPorts.own, navigationTarget, this.dockingPorts.target)
@@ -1101,8 +1162,19 @@ export class Flight {
       if (target) {
         const held = attitudeTarget(this.q, forward, target);
         if (held) this.holdQ = held;
+        if (alpha) following = target.clone().normalize();
       }
     }
+    // How fast the followed direction turns itself (prograde: once per orbit). Without it a heavy craft,
+    // whose approach slows down early, would trail behind it by degrees.
+    const turning = new T.Vector3();
+    if (following) {
+      const last = this.followed;
+      if (last?.mode === this.sasMode && this.time - last.time < dt * 1.5)
+        turning.copy(last.direction).cross(following).divideScalar(dt);
+      if (turning.length() > FOLLOW_LIMIT) turning.set(0, 0, 0);
+      this.followed = {mode: this.sasMode, direction: following, time: this.time};
+    } else this.followed = null;
     const banking =
       this.sas &&
       this.sasMode === 'hold' &&
@@ -1125,6 +1197,29 @@ export class Flight {
           .multiplyScalar(4)
           .addScaledVector(freeFlight ? this.omega : relativeOmega, -1.5)
           .applyQuaternion(inverse);
+      if (alpha) {
+        const half = localError.length(),
+          angle = half > 1e-12 ? (2 * Math.asin(Math.min(1, half))) / half : 2,
+          rate = (
+            following
+              ? this.omega.clone().sub(turning)
+              : freeFlight
+                ? this.omega.clone()
+                : relativeOmega.clone()
+          ).applyQuaternion(inverse);
+        for (const axis of ['x', 'y', 'z'] as const) {
+          const share = weakness(alpha[axis]);
+          // A steered axis keeps the feel of the stick: it is damped as before and turns as fast.
+          if (!share || Math.abs(steering[axis]) > 0.01) continue;
+          const plain = T.MathUtils.clamp(correction[axis], -1, 1),
+            heavy = T.MathUtils.clamp(
+              heavyCommand(localError[axis] * angle, rate[axis], alpha[axis], dt),
+              -1,
+              1
+            );
+          correction[axis] = plain + (heavy - plain) * share;
+        }
+      }
       const trimmed = (name: 'pitch' | 'yaw' | 'roll', axis: 'x' | 'y' | 'z'): boolean =>
         !this.rocketAxes &&
         Math.abs(steering[axis]) < 0.01 &&
@@ -1358,7 +1453,6 @@ export class Flight {
         : null;
     this.afloat = !!water?.some(part => part.samples.some(sample => sample.wet));
     let waterIndex = 0;
-    const shrouded = shroudedEngines(this.parts);
     for (const p of this.parts) {
       const waterPart = water?.[waterIndex++],
         d = PARTS[p.type],

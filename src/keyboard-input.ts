@@ -15,25 +15,83 @@ import {
   wheelBrake,
   acceptsFlightKey,
   actionGroupKey,
-  warpKeys,
-  warpKeyIndex
+  isWarpKey
 } from './flight-keyboard.js';
+import {wireKeyboardReturn} from './keyboard-return.js';
+import {stepWarp} from './warp-gate.js';
 import {fireGroup} from './action-groups-ui.js';
-import {canControl} from './fleet.js';
+import {canControl, fleet} from './fleet.js';
+import {vesselKey, vesselRing, nextInRing, switchQuestion} from './vessel-cycle.js';
+import {autopilotStatus} from './autopilot-status.js';
+import {askChoice} from './choice-dialog.js';
+import {transit} from './transition-veil.js';
+import {hooks} from './app-hooks.js';
+import {vesselCenter} from './current-flight.js';
+import {PARTS} from './catalog.js';
 import {state} from './app-state.js';
-import {$} from './ui-common.js';
+import {$, notify} from './ui-common.js';
 import {frame} from './scene.js';
 import {undo, redo} from './workshop-undo.js';
 import {cancelPlacement} from './workshop-place.js';
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
-import {toggleOrbitMap, orbitMapSelectionKey} from './orbit-map-ui.js';
+import {toggleOrbitMap, orbitMapSelectionKey, orbitMapOpen} from './orbit-map-ui.js';
 import {keys} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
 import {syncFlightControls, stage} from './flight-lifecycle.js';
 import {quickSave, requestQuickLoad} from './quick-save.js';
 import {isCameraKey} from './camera-up.js';
+/** The ring ] and [ walked last (vessel-cycle.ts keeps it while the same vessels exist). */
+let ring: string[] | null = null;
+/**
+ * ] and [ in the flight view: control goes to the next or previous controllable vessel through the same
+ * switch (and veil) as 「操縦」 in the list of other vessels. An autopilot at work is given up only after
+ * the player has said so.
+ */
+function cycleVessel(step: 1 | -1) {
+  const flight = state.flight;
+  if (!flight) return;
+  const here = vesselCenter(flight),
+    vessels = fleet(flight);
+  ring = vesselRing(
+    ring,
+    flight.vesselId,
+    vessels.map(v => ({
+      id: v.vesselId,
+      controllable: canControl(v),
+      distance: v === flight ? 0 : vesselCenter(v).distanceTo(here)
+    }))
+  );
+  const id = nextInRing(ring, flight.vesselId, step),
+    target = vessels.find(v => v.vesselId === id);
+  if (!target) {
+    notify('切り替えられる他の機体がありません');
+    return;
+  }
+  const control = target.parts.find(p => PARTS[p.type].control),
+    go = () => void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(target)),
+    autopilot = autopilotStatus(),
+    question = switchQuestion(
+      autopilot,
+      Number($('#warp', 'select').value) || 1,
+      target.vesselName || (control ? PARTS[control.type].name : '機体')
+    );
+  if (!question) go();
+  else
+    askChoice(question.title, question.lines, [
+      {
+        label: question.confirm,
+        danger: true,
+        run: () => {
+          autopilot?.stop();
+          go();
+        }
+      },
+      {label: question.cancel, primary: true}
+    ]);
+}
 export function wireKeyboard() {
+  wireKeyboardReturn(() => !!state.flight && !state.atCenter && !$('#modal', 'dialog').open);
   window.addEventListener('keydown', e => {
     if (state.atCenter) return;
     if (state.flight && ['F5', 'F9'].includes(e.code)) {
@@ -48,6 +106,8 @@ export function wireKeyboard() {
       $('#modal', 'dialog').open
     )
       return;
+    // A letter on a closed list would also choose the entry that begins with it.
+    if (state.flight && e.target instanceof HTMLSelectElement) e.preventDefault();
     // Flight frames the camera with V; F is kept free for the flaps, G is the gear.
     if (state.flight && e.code === cameraFrameKey) {
       e.preventDefault();
@@ -79,18 +139,19 @@ export function wireKeyboard() {
       return;
     }
     if (state.flight && flightPanels().flightPause.paused) return;
-    // Time warp as in KSP: `.` one step faster, `,` one step slower, `/` back to 1×. The list's own change
-    // handler decides whether the step is allowed, as for the on-screen stepper.
-    if (state.flight && e.code in warpKeys && !e.ctrlKey && !e.metaKey) {
-      e.preventDefault();
-      const warp = $('#warp', 'select'),
-        next = warpKeyIndex(e.code, warp.selectedIndex, warp.options.length);
-      // Reported also when the list is already there (`/` at 1×): the player has spoken for this warp,
-      // and automatic time warp leaves it alone for the rest of the wait (auto-warp.ts).
-      if (!warp.disabled && (next !== warp.selectedIndex || !e.repeat)) {
-        warp.selectedIndex = next;
-        warp.dispatchEvent(new Event('change', {bubbles: true}));
+    // In the flight view ] and [ switch to the next and the previous controllable vessel, as in KSP.
+    if (state.flight && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const use = vesselKey(e.key, orbitMapOpen());
+      if (use?.to === 'switch') {
+        e.preventDefault();
+        if (!e.repeat) cycleVessel(use.step);
+        return;
       }
+    }
+    // Time warp as in KSP: `.` one step faster, `,` one step slower, `/` back to 1×.
+    if (state.flight && isWarpKey(e.code) && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      stepWarp($('#warp', 'select'), e.code, e.repeat);
       return;
     }
     if (state.flight && (!canControl(state.flight) || e.ctrlKey || e.metaKey || e.altKey)) return;
@@ -111,8 +172,6 @@ export function wireKeyboard() {
       const group = actionGroupKey(e.code);
       if (group !== null) fireGroup(group);
       if (e.code === throttleKeys[1] || e.code === throttleKeys[0]) {
-        state.launchPilot = null;
-        $('#autoLaunch', 'button').textContent = '自動軌道投入（見本用）';
         state.flight.throttle = e.code === throttleKeys[0] ? 1 : 0;
         syncFlightControls();
       }

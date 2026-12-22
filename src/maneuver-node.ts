@@ -3,6 +3,8 @@ import {relativeMotion} from './celestial.js';
 import * as T from 'three';
 import {orbitalBasis} from './orbital-basis.js';
 import {PLANET} from './planet.js';
+import {maneuverPreview} from './maneuver.js';
+import {validPlannerGoal, type PlannerGoal} from './maneuver-operations.js';
 export interface ManeuverBurnWindow {
   midTime: number;
   duration: number;
@@ -27,8 +29,12 @@ export interface ManeuverNodeRecord {
   rendezvous?: import('./rendezvous-burn.js').RendezvousContractInput;
   tolerance?: number;
   plannedThrottle?: number;
+  /** The thrust the automatic burn uses for this node unless the player picks another; no contract. */
+  executionThrottle?: number;
   onAlignment?: boolean;
   stopAtTarget?: boolean;
+  /** What the planner's operation made this burn for; absent for a hand-shaped one. */
+  goal?: PlannerGoal;
   capture?: ManeuverOrbitBurn;
   returnPlan?: ManeuverReturnPlan;
   departure?: ManeuverOrbitBurn;
@@ -79,6 +85,46 @@ export function createManeuverNode(
     ...(onAlignment ? {onAlignment: true} : {})
   };
 }
+/** Nothing of this node's burn has been flown yet. */
+export function maneuverUntouched(node: Pick<ManeuverNodeRecord, 'impulse' | 'remaining'>): boolean {
+  return new T.Vector3(...node.impulse).distanceTo(new T.Vector3(...node.remaining)) <= 1e-5;
+}
+/** The node's time has passed with nothing burnt: it needs a new time (a node for "now" waits for the attitude). */
+export function maneuverOverdue(node: ManeuverNodeRecord | null | undefined, universalTime: number): boolean {
+  return (
+    !!node &&
+    !node.complete &&
+    !node.onAlignment &&
+    node.universalTime < universalTime &&
+    maneuverUntouched(node)
+  );
+}
+/** The name of a guide's button: `text`, or what a press does to an unfinished plan of another kind. */
+export const guidedPlanLabel = (
+  node: ManeuverNodeRecord | null | undefined,
+  own: boolean,
+  text: string
+): string => (node && !node.complete && !own ? '今の計画を置き換える（' + text + '）' : text);
+/** Why the burn of this plan cannot be changed on the map ('' when it can). */
+export function maneuverEditRefusal(node: ManeuverNodeRecord, now: number): string {
+  if (node.complete) return '噴射済みの計画です';
+  if (node.capture || node.returnPlan || node.departure || node.rendezvous)
+    return '専用の計画（会合・月・帰還）は、作った欄で作り直してください';
+  if (!(node.universalTime > now)) return '計画時刻を過ぎています。先に新しい時刻を選んでください';
+  return '';
+}
+/** The prograde / normal / radial parts of a node's burn, for giving the same burn another time. */
+export function maneuverComponents(node: ManeuverNodeRecord): Omit<ManeuverEditValues, 'universalTime'> {
+  const impulse = new T.Vector3(...node.impulse),
+    local = relativeMotion(
+      new T.Vector3(...node.position),
+      new T.Vector3(...node.velocity).sub(impulse),
+      node.universalTime
+    ),
+    {prograde: p, normal: n, radial: r} = orbitalBasis(local.r, local.velocity);
+  if (n.lengthSq() < 0.5) throw Error('軌道面を決められません');
+  return {prograde: impulse.dot(p), normal: impulse.dot(n), radial: impulse.dot(r)};
+}
 export function maneuverDirection(node: ManeuverNodeRecord | null | undefined): T.Vector3 | null {
   return node ? new T.Vector3(...(node.complete ? node.impulse : node.remaining)).normalize() : null;
 }
@@ -111,8 +157,11 @@ export function validateManeuverNode(
   }
   if (value.plannedThrottle !== undefined && ![0.01, 0.1, 1].includes(value.plannedThrottle))
     throw Error('計画推力の保存値が不正です');
+  if (value.executionThrottle !== undefined && ![0.01, 0.1, 1].includes(value.executionThrottle))
+    throw Error('計画推力の保存値が不正です');
   if (value.tolerance !== undefined && ![0.5, 0.05].includes(value.tolerance))
     throw Error('噴射精度の保存値が不正です');
+  if (value.goal !== undefined && !validPlannerGoal(value.goal)) throw Error('計画の目的の保存値が不正です');
   if (value.stopAtTarget !== undefined && typeof value.stopAtTarget !== 'boolean')
     throw Error('噴射停止支援の保存値が不正です');
   if (
@@ -214,33 +263,26 @@ export function validateManeuverNode(
   return structuredClone(value);
 }
 
+/**
+ * The burn of a plan as a change of it starts from: its components on the orbit the craft is on (position
+ * and velocity now). Of a partly burnt plan what is left; the changed plan then goes on from there.
+ */
 export function maneuverEditValues(
-  node: ManeuverNodeRecord | null | undefined,
+  node: ManeuverNodeRecord,
+  position: T.Vector3,
+  velocity: T.Vector3,
   now: number
 ): ManeuverEditValues {
-  if (
-    !node ||
-    !Number.isFinite(node.universalTime) ||
-    node.universalTime <= now ||
-    node.complete ||
-    node.capture ||
-    node.returnPlan ||
-    node.departure ||
-    node.rendezvous
-  )
-    throw Error('未実行の通常マニューバだけ再編集できます');
-  const impulse = new T.Vector3(...node.impulse);
-  if (impulse.distanceTo(new T.Vector3(...node.remaining)) > 1e-5)
-    throw Error('噴射を開始した計画は再編集できません');
-  const pos = new T.Vector3(...node.position),
-    vel = new T.Vector3(...node.velocity).sub(impulse),
-    local = relativeMotion(pos, vel, node.universalTime),
-    {prograde: p, normal: n, radial: r} = orbitalBasis(local.r, local.velocity);
-  if (n.lengthSq() < 0.5) throw Error('軌道面を決められません');
-  return {
-    universalTime: node.universalTime,
-    prograde: impulse.dot(p),
-    normal: impulse.dot(n),
-    radial: impulse.dot(r)
-  };
+  const refusal = maneuverEditRefusal(node, now);
+  if (refusal) throw Error(refusal);
+  const {universalTime} = node;
+  if (maneuverUntouched(node)) return {universalTime, ...maneuverComponents(node)};
+  const nothing = {prograde: 0, normal: 0, radial: 0},
+    {orbit, burnPos, burnVel} = maneuverPreview(position, velocity, {universalTime}, nothing, now, 2),
+    left = new T.Vector3(...node.remaining),
+    {prograde, normal, radial} = orbitalBasis(
+      burnPos.clone().sub(orbit.center),
+      burnVel.clone().sub(orbit.bodyVelocity)
+    );
+  return {universalTime, prograde: left.dot(prograde), normal: left.dot(normal), radial: left.dot(radial)};
 }

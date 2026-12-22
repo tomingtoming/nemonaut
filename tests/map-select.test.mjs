@@ -91,7 +91,7 @@ test('map rows say whether a vessel can be piloted exactly as the switch itself 
   assert.equal(rowDebris.controllable, false);
   assert.equal(rowDebris.crashed, true);
   assert.throws(() => selectVessel(a, debris), {message: vesselActions(rowDebris).switchTo.reason});
-  assert.match(vesselSituation(rowB), /周回軌道 · 高度 80\.0 km · 軌道 \d+ m\/s$/);
+  assert.match(vesselSituation(rowB), /周回軌道 · 高度 80\.0 km · 軌道速度 \d+ m\/s$/);
   assert.match(vesselSituation(rowDebris), / · 損傷 · /);
   b.landed = true;
   assert.match(vesselSituation(mapVessels(a)[0]), / · 着地 · /);
@@ -101,10 +101,10 @@ test('map rows say whether a vessel can be piloted exactly as the switch itself 
 test('the situation line gives body, status, altitude and orbital speed', () => {
   const orbit = {body: {name: '母星'}, altitude: 81234, speed: 2301.4, stable: true};
   const row = {name: 'x', controllable: true, landed: false, crashed: false, target: false, orbit};
-  assert.equal(vesselSituation(row), '母星 · 周回軌道 · 高度 81.2 km · 軌道 2301 m/s');
+  assert.equal(vesselSituation(row), '母星 · 周回軌道 · 高度 81.2 km · 軌道速度 2301 m/s');
   assert.equal(
     vesselSituation({...row, orbit: {...orbit, stable: false}}),
-    '母星 · 飛行中 · 高度 81.2 km · 軌道 2301 m/s'
+    '母星 · 飛行中 · 高度 81.2 km · 軌道速度 2301 m/s'
   );
   assert.match(vesselSituation({...row, landed: true, crashed: true}), / · 損傷 · /);
 });

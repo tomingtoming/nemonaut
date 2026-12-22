@@ -27,28 +27,36 @@ const pump = (ms = 5) => {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const {idleWork, idleTurn, holdIdleWork} = await import('../dist/idle-work.js');
 
-test('a job is asked again turn after turn until it is done, and a turn is short', () => {
+test('a job is asked again turn after turn until it is done, and a turn is short', t => {
+  // A clock the job itself moves, half a millisecond a step: what a turn takes does not hang on the machine's load.
+  let now = performance.now();
+  t.mock.method(performance, 'now', () => now);
   let steps = 0,
     longest = 0;
   assert.equal(
     idleWork(left => {
       const start = performance.now();
-      do steps++;
-      while (left() > 0);
+      do {
+        steps++;
+        now += 0.5;
+      } while (left() > 0);
       longest = Math.max(longest, performance.now() - start);
-      return steps > 1e6;
+      return steps >= 200;
     }),
     true
   );
   let turns = 0;
   while (pump()) turns++;
-  assert.ok(steps > 1e6);
+  assert.ok(steps >= 200);
   assert.ok(turns > 1, `the work took ${turns} turns`);
   assert.ok(longest < 20, `the longest turn took ${longest.toFixed(1)} ms`);
   assert.equal(pump(), 0);
 });
 
-test('a job that waits lets the next one start the following turn; awaited turns share one with the jobs', async () => {
+test('a job that waits lets the next one start the following turn; awaited turns share one with the jobs', async t => {
+  // The order is what is tested: a stopped clock keeps a loaded machine from using up the turn in between.
+  const now = performance.now();
+  t.mock.method(performance, 'now', () => now);
   const order = [];
   let waits = 2;
   idleWork(() => (order.push('waiting'), waits-- <= 0));

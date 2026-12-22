@@ -45,11 +45,11 @@ test('the automatic burn of a now-plan lights once aligned and completes', () =>
   try {
     const unmarked = vessel(false);
     try {
-      assert.throws(
-        () => new ManeuverSession().start(unmarked),
-        /過去/,
-        'without the mark the same plan is refused'
-      );
+      // Without the mark the start is simply overdue: the automatic burn burns late, and says so.
+      const late = new ManeuverSession();
+      late.start(unmarked);
+      assert.equal(late.plan.late, true);
+      late.stop();
     } finally {
       unmarked.dispose();
     }

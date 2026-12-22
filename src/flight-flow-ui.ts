@@ -5,20 +5,28 @@
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
 import * as T from 'three';
+import {orbitCapability} from './orbit-capability.js';
 import {PARTS} from './catalog.js';
 import type {Flight} from './core.js';
 import {bodyUp} from './celestial.js';
+import {atmosphere} from './planet.js';
+import {availableEngineForce} from './descent.js';
+import {solidUnspent} from './resources.js';
+import {suborbitalReason} from './ascent-readiness.js';
 import {canControl, fleet} from './fleet.js';
 import {stagePlan} from './staging.js';
 import {recoveryStatus} from './vessel-recovery.js';
 import {
+  chuteStays,
   guidePrompt,
   flightGoal,
   reachedSpace,
+  SPACE_ALTITUDE,
   type GuideInput,
   type GuidePrompt,
   type Goal
 } from './flight-guide.js';
+import {climbSteering} from './steer-key.js';
 import {hasCruiseHardware} from './cruise-pilot.js';
 import {flightOutcome, type Outcome} from './flight-result.js';
 import {state} from './app-state.js';
@@ -26,12 +34,19 @@ import {$, notify} from './ui-common.js';
 import {setText} from './dom.js';
 import {flightPanels} from './flight-panels.js';
 import {dockingPilot} from './docking-ui.js';
+import {lastStoppedAutopilot} from './autopilot-status.js';
 import {canRestart, requestRestart, requestLeaveFlight, launchSiteName} from './launch-ui.js';
 import {askChoice} from './choice-dialog.js';
 /** What this module remembers about one flight (a vessel switch or a restored save starts afresh). */
 interface Memory {
   startAltitude: number;
   maxAltitude: number | null;
+  /** Both ends of its path have been above the air. */
+  orbited: boolean;
+  /** The map was opened in orbit. */
+  mapSeen: boolean;
+  /** Whether the automatic ascent could take over, and when (flight time) that was last worked out. */
+  ascent: {ready: boolean; at: number} | null;
   flew: boolean;
   chuteUsed: boolean;
   /** When the craft came to rest (performance.now()), null while moving. */
@@ -48,6 +63,9 @@ function memory(f: Flight): Memory {
     m = {
       startAltitude: f.orbit?.altitude ?? 0,
       maxAltitude: null,
+      orbited: false,
+      mapSeen: false,
+      ascent: null,
       flew: false,
       chuteUsed: false,
       settledAt: null,
@@ -64,6 +82,35 @@ function chuteState(f: Flight): GuideInput['chute'] {
   if (states.some(s => s === 'reefed' || s === 'open')) return 'open';
   if (states.some(s => s === 'armed')) return 'armed';
   return 'stowed';
+}
+/** Whether the craft can reach orbit as it was when first seen; asked once per flight. */
+const orbitAnswers = new WeakMap<Flight, boolean>();
+function orbitReach(f: Flight): boolean {
+  let answer = orbitAnswers.get(f);
+  if (answer === undefined) {
+    const orbit = orbitCapability(f.parts, f.environment);
+    answer = !orbit || orbit.verdict === 'enough';
+    orbitAnswers.set(f, answer);
+  }
+  return answer;
+}
+/**
+ * Whether the automatic ascent could take over in flight, by what is quick to tell (once a second); its
+ * own start looks closer and says why not.
+ */
+function ascentReady(f: Flight, m: Memory): boolean {
+  if (m.orbited || !f.started || f.crashed || !orbitReach(f) || f.orbit?.bodyId !== 'planet') return false;
+  if (!m.ascent || Math.abs(f.time - m.ascent.at) >= 1) {
+    const air = atmosphere(f.orbit.altitude);
+    m.ascent = {
+      at: f.time,
+      ready:
+        f.orbit.energy < 0 &&
+        !solidUnspent(f) &&
+        suborbitalReason(f, availableEngineForce(f, air.density, air.pressure).length()) === null
+    };
+  }
+  return m.ascent.ready;
 }
 function guideInput(f: Flight, touch: boolean): GuideInput {
   const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels(),
@@ -87,17 +134,33 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     vertical: f.orbit?.vertical ?? 0,
     speed: f.telemetry.surfaceSpeed ?? 0,
     thrusting: (f.telemetry.engineForce?.lengthSq() ?? 0) > 1,
+    aborted: lastStoppedAutopilot()?.done === false,
+    throttled: f.throttle === 0,
+    engineReady: f.parts.some(
+      p =>
+        PARTS[p.type].thrust &&
+        f.active.has(p.id) &&
+        !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0.001)
+    ),
     tilt: T.MathUtils.radToDeg(
       new T.Vector3(0, 1, 0).applyQuaternion(f.q).angleTo(bodyUp(f.pos, f.universalTime))
     ),
+    ...climbSteering(f, touch),
     apoapsis: f.orbit?.apoapsis ?? 0,
     periapsis: f.orbit?.periapsis ?? 0,
     nextStage: next ? next.actions.filter(a => a.effective).map(a => a.kind) : [],
     chute: chuteState(f),
+    chuteStays: chuteStays(f.parts, f.stage),
+    planned: !!f.maneuver,
+    pending: !!f.maneuver && !f.maneuver.complete,
+    orbited: m.orbited,
+    mapSeen: m.mapSeen,
+    ascentReady: ascentReady(f, m),
     maxAltitude: m.maxAltitude ?? 0,
     // At rest after losing parts to a failure is not "home safely".
     backHome: m.settledAt !== null && !f.failureEvents?.length,
-    touch
+    touch,
+    reachesOrbit: orbitReach(f)
   };
 }
 /**
@@ -172,13 +235,17 @@ export function mountFlightFlow(): void {
   goalAction.onclick = () => goalRun?.();
   const showGoal = (shown: Goal | null, status: string | null) => {
     const text = status ?? shown?.text ?? '',
-      action = status ? null : (shown?.action ?? null),
+      offered = document.getElementById('autopilotBar'),
+      // Stopped just now, the ascent offers its 再開 above the console: one way in is enough.
+      action =
+        status || (shown?.action === 'ascent' && offered?.hidden === false) ? null : (shown?.action ?? null),
       label = action === 'ascent' ? '自動で軌道へ' : action === 'landing' ? '着陸アシスト' : '';
     if (goal.hidden !== !text) goal.hidden = !text;
     setText(goalText, text);
     if (goal.classList.contains('done') !== !!shown?.done) goal.classList.toggle('done', !!shown?.done);
     if (goalAction.hidden !== !label) goalAction.hidden = !label;
     setText(goalAction, label);
+    goal.classList.toggle('short', !!label && text.length < 14);
     // Both helpers live in the 機器 drawer; the goal line opens their windows from where the pilot looks.
     goalRun =
       action === 'ascent'
@@ -233,10 +300,17 @@ export function mountFlightFlow(): void {
     const m = memory(f),
       altitude = f.orbit?.altitude ?? 0,
       touch = document.body.classList.contains('touch');
+    if (
+      document.getElementById('orbitOverlay')?.hidden === false &&
+      (f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE
+    )
+      m.mapSeen = true;
     if (restart.hidden !== !canRestart(f)) restart.hidden = !canRestart(f);
     if (reachedSpace(m.maxAltitude, altitude) && f.orbit?.bodyId === 'planet' && !f.crashed)
       notify('高度70 km：ここから宇宙です！');
-    m.maxAltitude = Math.max(m.maxAltitude ?? altitude, altitude);
+    // A flight that was saved and loaded brings its greatest height along.
+    m.maxAltitude = Math.max(m.maxAltitude ?? f.maxAltitude, altitude);
+    if (!f.landed && (f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE) m.orbited = true;
     // A flight that begins in the air (a drop test) has flown once it has fallen as well.
     if (!f.landed && !f.telemetry.groundContact && Math.abs(altitude - m.startAltitude) > 15) m.flew = true;
     const chute = chuteState(f);

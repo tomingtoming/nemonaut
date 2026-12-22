@@ -224,7 +224,11 @@ test('cruise guidance commands actuators without changing physical state; pause 
     assert.equal(f.throttle, 0.23);
     assert.equal(f.sas, false);
     assert.equal(f.trim, 0.12);
-    assert.equal(f.sasMode, 'prograde');
+    assert.equal(
+      f.sasMode,
+      'hold',
+      'it holds its attitude: the direction followed before does not come back'
+    );
     assert.ok(f.holdQ.angleTo(q) < 1e-7);
     p.update(f, 1);
     assert.equal(f.throttle, 0.23);

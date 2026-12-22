@@ -1,3 +1,4 @@
+import {keepBurnPrecision, PRECISION_NAME, PRECISION_TIP, PRECISIONS} from './burn-precision.js';
 import {canControl, type ControllableVessel} from './fleet.js';
 export interface StopFlight extends ControllableVessel {
   maneuver?: import('./maneuver-node.js').ManeuverNodeRecord | null;
@@ -32,20 +33,20 @@ export function mountManeuverStop(
     input = document.createElement('input'),
     estimate = document.createElement('small');
   input.type = 'checkbox';
-  input.setAttribute('aria-label', '目標Δvで噴射停止');
+  input.setAttribute('aria-label', '計画のΔvに達したら噴射を止める');
   label.append(
     input,
-    document.createTextNode(kind ? '目標Δvで噴射停止（点火・推力調整は手動）' : '目標Δvで噴射停止')
+    document.createTextNode(
+      kind ? '計画のΔvで噴射を止める（点火・推力調整は手動）' : '計画のΔvに達したら噴射を止める'
+    )
   );
-  label.title = '点火・推力調整は手動';
+  label.title = '手で点火した噴射のスロットルを、残りΔvが0になったところで0%にします';
   panel.append(label, estimate);
   const precision = document.createElement('select');
-  precision.setAttribute('aria-label', 'マニューバ到達精度');
-  precision.title = '残りΔvの許容誤差。高精度では終盤の推力を下げてください';
-  for (const [value, name] of [
-    ['0.5', '通常 · 0.5 m/s'],
-    ['0.05', '精密 · 0.05 m/s']
-  ]) {
+  precision.id = 'planPrecisionNow';
+  precision.setAttribute('aria-label', PRECISION_NAME);
+  precision.title = PRECISION_TIP;
+  for (const [value, name] of PRECISIONS) {
     const option = document.createElement('option');
     option.value = value;
     option.textContent = name;
@@ -55,7 +56,7 @@ export function mountManeuverStop(
   precision.onchange = () => {
     const a = accepted(getFlight());
     if (a && !a.node.rendezvous && !a.node.complete && canControl(a.f))
-      a.node.tolerance = Number(precision.value);
+      a.node.tolerance = keepBurnPrecision(Number(precision.value));
     update();
   };
   input.onchange = () => {
@@ -71,15 +72,20 @@ export function mountManeuverStop(
     precision.disabled = input.disabled || !!node?.rendezvous;
     precision.value = String(node?.tolerance ?? 0.5);
     const seconds = a ? remainingBurnSeconds(a.f) : null;
+    const other = getFlight()?.maneuver;
     estimate.textContent = !a
-      ? '計画固定後に停止支援を選べます。'
+      ? other && !kind
+        ? other.departure || other.capture || other.returnPlan
+          ? '月への計画・月からの計画では選べません：±0.5 m/sで止める前提で軌道を計算しています。'
+          : 'この計画では選べません。'
+        : '計画を作成すると選べます。'
       : a.node.complete
         ? a.f.throttle > 0
           ? '目標到達 · 推力が残っています'
           : '目標到達 · 推力0'
         : seconds !== null
           ? `現在の推力なら残り約 ${seconds.toFixed(1)} 秒（整列時の目安）。`
-          : '点火・開始時刻・方向を確認してください。停止支援は点火しません。';
+          : '噴射開始の時刻に、機首を計画の向きへ合わせて自分で点火してください。';
   }
   return {update};
 }

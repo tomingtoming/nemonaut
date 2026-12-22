@@ -1,7 +1,8 @@
 import {mountManeuverStop, type StopFlight} from './maneuver-stop.js';
 import {maneuverBurnAvailable, type ManeuverBurnVessel} from './maneuver-controls.js';
 import * as T from 'three';
-import {element} from './dom.js';
+import {element, setText} from './dom.js';
+import {guidedPlanLabel} from './maneuver-node.js';
 import {lunarDeparturePlan, lunarDepartureNode, type LunarDepartureVessel} from './lunar-departure.js';
 import {canControl} from './fleet.js';
 import {formatDuration} from './orbit-plan.js';
@@ -16,13 +17,16 @@ export interface DeparturePanelFlight extends StopFlight, ManeuverBurnVessel, Lu
   orbit: {bodyId: string; stable?: boolean};
   transferGuide?: unknown;
 }
+type FixPlan = (node: import('./maneuver-node.js').ManeuverNodeRecord) => string;
 export interface DeparturePanel {
   update(): void;
 }
 export function mountDeparturePanel(
   host: Element,
   getFlight: () => DeparturePanelFlight | null | undefined,
-  changed: (message?: string) => void
+  changed: (message?: string) => void,
+  /** Makes the node the vessel's plan; what is said of an unfinished one it replaces, or ''. */
+  fix: FixPlan
 ): DeparturePanel {
   const panel = document.createElement('details');
   panel.id = 'departurePanel';
@@ -38,11 +42,11 @@ export function mountDeparturePanel(
     if (!f || !canControl(f)) return;
     try {
       const plan = lunarDeparturePlan(f);
-      f.maneuver = lunarDepartureNode(plan, f);
+      const before = fix(lunarDepartureNode(plan, f));
       f.sas = true;
       f.sasMode = 'maneuver';
       message = '';
-      changed('月遷移計画を固定しました。噴射と停止は手動です。');
+      changed(before + '月遷移計画を固定しました。噴射と停止は手動です。');
     } catch (e) {
       message = e instanceof Error ? e.message : String(e);
     }
@@ -78,7 +82,9 @@ export function mountDeparturePanel(
       message = '';
       panel.open = !!meta;
     }
-    element(panel, '.departurePlan', 'button').disabled = !canControl(f) || !!meta;
+    const make = element(panel, '.departurePlan', 'button');
+    make.disabled = !canControl(f) || (!!meta && !node?.complete);
+    setText(make, guidedPlanLabel(node, !!meta, '月遷移を計画・SAS整列'));
     for (const name of ['Full', 'Fine', 'Precise', 'Stop'])
       element(panel, '.departure' + name, 'button').disabled =
         name === 'Stop' ? !canControl(f) || !meta : !maneuverBurnAvailable(f, 'departure');

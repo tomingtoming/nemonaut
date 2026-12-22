@@ -101,6 +101,35 @@ export function constrainSurfaceCamera(controls: OrbitControls, center: Vector3,
   return true;
 }
 
+/** Lowest camera height above the ground or the water in flight, metres (the near plane may ask for more): above the grass. */
+export const CAMERA_GROUND_MARGIN = 1.2;
+/**
+ * The largest polar angle (measured from the local vertical at the orbit target, OrbitControls'
+ * maxPolarAngle) at which a camera `distance` from a target `targetAltitude` above a body of `radius` is
+ * still `margin` above the surface. Dragging or key-turning the view downwards stops there: the camera
+ * keeps its distance and stays above the ground, as in KSP, instead of being pushed up through the craft.
+ * π (no limit) when the whole orbit sphere clears the surface: in orbit, or zoomed in on a craft high up.
+ * `submerged`: the craft is under water; the view follows it below the sea surface, without a limit.
+ */
+export function groundPolarLimit(
+  radius: number,
+  targetAltitude: number,
+  distance: number,
+  margin = CAMERA_GROUND_MARGIN,
+  submerged = false
+): number {
+  if (submerged || !(distance > 0) || !(radius > 0)) return Math.PI;
+  const target = radius + targetAltitude,
+    lowest = radius + margin;
+  if (!(target > 0)) return Math.PI;
+  // |target·up + distance·dir|² ≥ lowest², with cos = up·dir.
+  const cos = (lowest * lowest - target * target - distance * distance) / (2 * target * distance);
+  if (cos <= -1) return Math.PI;
+  // A target lower than the margin and nearer than the shortfall cannot be seen from above the margin at
+  // this distance: the view stays just off the vertical and constrainSurfaceCamera lifts the camera.
+  return Math.max(1e-3, Math.acos(Math.min(1, cos)));
+}
+
 // Arrow-key orbit: Left/Right turn around the local vertical (camera.up); Up raises the camera
 // to look down more, Down lowers it.
 // Keeps the distance and stays inside the controls' polar range, short of the poles.
@@ -132,7 +161,8 @@ export function orbitByArrows(
 /**
  * Mouse buttons of the 3D view. In flight the left button is free (a click on the scene does nothing
  * there), so left drag turns the view like right drag. The workshop keeps the left button for picking
- * and placing parts and for the move/rotate handles.
+ * and placing parts and for the move/rotate handles; a left press on empty space (`emptyPress`,
+ * workshopEmptyPress below) turns the view there too.
  *
  * `modifier`: Shift, Ctrl or Cmd is held as the button goes down. OrbitControls swaps turn and pan under
  * a modifier; in flight Shift is the throttle, so the assignment is swapped back there and a drag turns
@@ -140,11 +170,31 @@ export function orbitByArrows(
  */
 export function sceneMouseButtons(
   flying: boolean,
-  modifier = false
+  modifier = false,
+  emptyPress = false
 ): {LEFT: MOUSE | null; MIDDLE: MOUSE; RIGHT: MOUSE} {
   const turn = flying && modifier ? MOUSE.PAN : MOUSE.ROTATE,
     pan = flying && modifier ? MOUSE.ROTATE : MOUSE.PAN;
-  return {LEFT: flying ? turn : null, MIDDLE: pan, RIGHT: turn};
+  return {LEFT: flying || emptyPress ? turn : null, MIDDLE: pan, RIGHT: turn};
+}
+/**
+ * A left press in the workshop that may turn the view when dragged: it starts on empty space (no part
+ * under the pointer), on no move/rotate handle, and no part is being placed (the ghost follows the pointer
+ * and the press places it). A press that does not move still counts as a click (workshopClick): on empty
+ * space that puts the selection away, as before.
+ */
+export function workshopEmptyPress(press: {
+  button: number;
+  placing: boolean;
+  onGizmo: boolean;
+  onPart: boolean;
+}): boolean {
+  return press.button === 0 && !press.placing && !press.onGizmo && !press.onPart;
+}
+/** Movement (px) from press to release that still counts as a click in the workshop. */
+export const WORKSHOP_CLICK_SLOP = 5;
+export function workshopClick(dx: number, dy: number): boolean {
+  return Math.hypot(dx, dy) <= WORKSHOP_CLICK_SLOP;
 }
 /**
  * Zoom on keys: PageUp and `+` move in, PageDown and `-` move out. By physical key (`Equal` is the key

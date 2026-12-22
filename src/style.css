@@ -84,8 +84,10 @@ html.glass dialog::backdrop{-webkit-backdrop-filter:blur(6px);backdrop-filter:bl
 dialog[open]{animation:dialogIn var(--dur-panel) var(--ease)}
 @keyframes dialogIn{from{opacity:0;transform:translateY(8px) scale(.985)}}
 dialog h2{font-size:var(--t-xl);margin:0 var(--s6) var(--s3) 0}
-/* The close button stays in reach while a long dialog (the controls list) scrolls. */
-dialog:not(.trackingDialog)>.close{position:sticky;float:right;top:0;right:auto;margin:-10px -10px 0 var(--s2);z-index:3;background:var(--surface-raised);border-color:var(--line)}
+/* The close button has a column of its own beside the text, which scrolls (the controls list is long). */
+#modal[open]:not(.trackingDialog){display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr) auto;overflow:hidden;padding-right:var(--s2)}
+#modal:not(.trackingDialog)>#modalBody{grid-area:1/1;overflow:auto;min-height:0;padding-right:var(--s2)}
+#modal:not(.trackingDialog)>.close{position:static;grid-area:1/2;align-self:start;margin:-10px 0 0;background:var(--surface-raised);border-color:var(--line)}
 dialog p{color:var(--text-2);line-height:1.8;font-size:var(--t-sm)}
 #modal h3{font-size:var(--t-md);font-weight:600;margin:var(--s5) 0 0;color:var(--text);padding-bottom:var(--s1);border-bottom:1px solid var(--line)}
 .close{position:absolute;right:var(--s3);top:var(--s3);width:36px;height:36px;padding:0;border-color:transparent;background:transparent;font-size:20px;line-height:1;border-radius:var(--r-pill)}
@@ -466,8 +468,6 @@ body.touch #selection{scroll-margin-top:104px}
 #flightPrompt kbd{font-size:var(--t-xs);margin:0;padding:4px 7px;color:var(--accent-ink);background:var(--accent);border-color:transparent}
 /* The developer's ?perf readout (perf-overlay.ts styles itself) sits under the altimeter and status line instead of over them. */
 @media (orientation:landscape){body.flying #perfReadout{top:108px}}
-/* English labels are longer: the SAS grid gets the width to keep most of them on one line. */
-@media(min-width:1041px){html[lang=en] body:not(.touch) .navpanel{grid-template-columns:204px 30px 176px 270px}}
 #flightPrompt.warn{border-color:var(--warn);color:var(--warn)}
 #flightPrompt.danger{border-color:var(--danger);color:#ffd9d4;background:#3a1512e6}
 
@@ -759,16 +759,6 @@ body.at-center #modal{z-index:30}
 .mapVesselCard button{font-size:var(--t-xs);padding:6px 10px;text-align:left}
 .mapVesselChoices{display:flex;flex-direction:column;gap:6px}
 body.touch .mapVesselCard button{min-height:44px;font-size:var(--t-sm)}
-.trajectoryPanel{border:1px solid var(--line);padding:10px;border-radius:var(--r-md);margin-top:12px}
-.trajectoryPanel summary{color:var(--data-b)}
-.trajectoryControls{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;align-items:center}
-.trajectoryControls label{display:flex;gap:6px;align-items:center}
-.trajectoryPanel canvas{display:block;width:100%;max-height:280px;object-fit:contain}
-.trajectoryPanel p{font-size:var(--t-xs);line-height:1.7;white-space:pre-line}
-.trajectoryPanel small{display:block;color:var(--text-2);line-height:1.7}
-.trajectoryResults{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:15px}
-.trajectoryResults p{border-left:2px solid var(--data-a);padding-left:10px}.trajectoryResults p+p{border-color:var(--data-b)}
-.trajectoryCursor{display:flex;align-items:center;gap:10px;margin-top:8px}.trajectoryCursor input{flex:1}
 
 /* ── Icons ─────────────────────────────────────────────────────────────────────────────────────── */
 /* Mask glyphs drawn before a control's own text (the text nodes are rewritten by code and by the
@@ -1257,3 +1247,447 @@ body.touch #toolbarMore>select{max-width:none}
   .examplegrid{grid-template-columns:1fr}
   .helpgrid{grid-template-columns:1fr;gap:2px var(--s3)}.helpgrid b{margin-top:var(--s2)}
 }
+
+/* ── Lane A: autopilot indicator and windows ─────────────────────────────────────────────────── */
+#autopilotBar{position:fixed;z-index:1002;left:50%;bottom:232px;transform:translateX(-50%);box-sizing:border-box;width:min(560px,calc(100vw - 16px));display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s3);align-items:center;padding:6px 8px 6px 14px;background:var(--surface-panel);border:1px solid var(--accent);border-radius:var(--r-lg);box-shadow:var(--shadow-panel);color:var(--text);font-size:var(--t-sm);font-variant-numeric:tabular-nums;pointer-events:auto}
+#autopilotBar[hidden]{display:none}
+#autopilotBar p{grid-column:1;margin:0;display:flex;gap:var(--s3);align-items:baseline;min-height:1.4em;line-height:1.4;white-space:nowrap;overflow:hidden}
+#autopilotBar p>*{overflow:hidden;text-overflow:ellipsis}
+#autopilotBar b{flex:none;color:var(--accent-hi);font-weight:700}
+#autopilotBar small{margin-left:auto;flex:none;color:var(--ok);font-size:var(--t-xs)}
+#autopilotBar button{grid-column:2;grid-row:1 / 3;min-width:72px;min-height:40px;font-weight:700}
+#autopilotBar[data-kind=flying] button,#autopilotBar[data-kind=warned] button,#autopilotBar[data-kind=manual] button{border-color:var(--danger);color:#ffd9d4;background:#3a1512e6}
+#autopilotBar[data-kind=manual],#autopilotBar[data-kind=stopped]{border-color:var(--warn)}
+#autopilotBar[data-kind=manual] p:first-child span,#autopilotBar[data-kind=stopped] p:first-child span{color:var(--warn)}
+#autopilotBar[data-kind=done]{border-color:var(--ok)}
+#autopilotBar.onMap{top:calc(var(--edge-t) + 56px);bottom:auto!important}
+@media(orientation:portrait){.touch #autopilotBar p{white-space:normal;flex-wrap:wrap;gap:0 var(--s3)}.touch #autopilotBar p:nth-child(2){min-height:2.8em}.touch #autopilotBar small{margin-left:0}.touch #autopilotBar.onMap{top:108px}}
+@media(orientation:landscape){.touch #autopilotBar.onMap{top:66px}.touch.sheet-open #autopilotBar{left:8px;right:calc(43vw + 8px);width:auto;transform:none}}
+.touch #autopilotBar button{min-height:44px}
+#sasAuto{display:flex;align-items:center;justify-content:center;padding:2px;font-size:var(--t-xs);font-weight:700;border:1px solid var(--line);border-radius:var(--r-sm);color:var(--text-3);background:var(--surface-sunken);min-width:0}
+#sasAuto.on{color:#ffd9d4;background:#3a1512e6;border-color:var(--danger);box-shadow:inset 0 0 0 1px var(--danger)}
+:is(.ascentWindow,.maneuverWindow){width:304px}
+.apReadout{margin:8px 0;border-top:1px solid var(--line);padding-top:6px;font-variant-numeric:tabular-nums}
+.apReadout p{margin:0 0 6px;min-height:3.9em;line-height:1.4}
+.apReadout p b,.apReadout p span{display:block}
+.apReadout p b{color:var(--accent-hi);font-size:var(--t-md)}
+.apReadout dl{display:grid;grid-template-columns:auto auto;gap:4px var(--s2);margin:0}
+.apReadout dt{color:var(--text-2)}
+.apReadout dd{margin:0;text-align:right;white-space:nowrap;font-weight:600}
+.apStop{margin-left:var(--s2)}
+.touch .apStop{margin-right:var(--s2)}
+.apSetting{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);margin:6px 0}
+/* ── Lane B (instrument pass, flight HUD): the rows beside the navball, marks on the SAS buttons, stage
+   figures, the hint area at the top, menus over windows ─────────────────────────────────────────── */
+#flightReadouts{pointer-events:auto;font-size:var(--t-xs);line-height:17px;min-width:0}
+#flightReadouts section{display:grid;gap:0}
+.readoutRow{display:flex;justify-content:space-between;align-items:baseline;gap:6px;white-space:nowrap;min-width:0}
+.readoutRow small{color:var(--text-2);font-size:var(--t-xs);line-height:inherit}
+.readoutRow b{font:600 var(--t-xs)/inherit var(--font-num);line-height:inherit;font-variant-numeric:tabular-nums;color:var(--text);text-align:right}
+.readoutRow.main b{font-size:var(--t-md);font-weight:700}
+.readoutRow.main small{color:var(--text);font-weight:700}
+#orbitReadout .main small{color:var(--data-a)}
+.readoutRow.below b{color:var(--warn)}
+#nodeReadout .main small{color:#7dbfff}
+.readoutRow.warn b{color:var(--warn)}
+.readoutRow.now b{color:var(--ok)}
+#nodeReadout{border-top:1px solid var(--line-strong);margin-top:4px;padding-top:4px}
+#nodeReadout.idle{opacity:.6}
+.nodeBar{display:block;height:4px;margin:1px 0;border-radius:2px;background:#ffffff1f;overflow:hidden}
+.nodeBar i{display:block;height:100%;background:#4aa8ff;transform-origin:0 50%}
+#sasDirections button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;line-height:1.2}
+#sasDirections button[hidden]{display:none}
+#sasDirections canvas{display:block;width:20px;height:20px;flex:none;margin:0;border-radius:0;background:none;box-shadow:none}
+.stageTag{display:none;font:600 var(--t-xs)/1.2 var(--font-ui);letter-spacing:0;white-space:nowrap}
+.flying .stageStackRow{grid-template-columns:38px 1fr}
+.flying .stageStackIcons button{padding:2px 0}
+html[lang=en] .flying .stageStackIcons button small{letter-spacing:-.05em}
+.stageStackRow.next .stageTag{display:block;color:var(--accent-hi)}
+.stageStackRow.engaged .stageTag{display:block;color:var(--ok)}
+/* The stage that burns carries the strong mark; the next one only its word and a thin outline. */
+.flying .stageStackRow.next{box-shadow:none}
+.flying .stageStackRow.spent.engaged{box-shadow:inset 3px 0 var(--ok)}
+.flying .stageStackRow.spent:not(.engaged) .stagePerformance{display:none}
+/* A stage that is gone leaves the list, as in KSP. */
+.flying .stageStackRow.spent.bare{display:none}
+.stageTotal{display:none}
+.flying .stageTotal{display:flex;justify-content:space-between;align-items:baseline;gap:4px;padding:5px 4px 0;flex-shrink:0;white-space:nowrap}
+.stageTotal small{color:var(--text-2)}
+.stageTotal b{font:700 var(--t-md) var(--font-num);font-variant-numeric:tabular-nums}
+body:not(.touch) .altimeter #alt{min-width:4.3ch}
+body:not(.touch).flying .navpanel{grid-template-columns:204px 30px 176px 176px 216px}
+body:not(.touch).flying #flightReadouts{grid-column:4;grid-row:1 / 4;align-self:center}
+body:not(.touch).flying #sasDirections{grid-column:5}
+/* Hints and toasts: a fixed place under the goal line, away from the console and the place above it. */
+body:not(.touch) #flightPrompt{bottom:auto;top:calc(var(--edge-t) + 142px)}
+body:not(.touch).flying #toast{top:calc(var(--edge-t) + 188px)}
+/* The 飛行 menu is a drop-down over everything: its list is a popover (top layer) while open (ui-chrome.ts),
+   because the autopilot windows stand in a layer above the whole HUD. */
+body:not(.touch) #flightMenu .hudtop[popover]{position:fixed;inset:auto;top:calc(var(--bar-h) + var(--edge) + 42px);right:var(--edge-r);width:300px;height:auto;margin:0;color:var(--text)}
+@media(min-width:1501px){html[lang=en] body:not(.touch).flying .navpanel{grid-template-columns:204px 30px 176px 184px 270px}}
+/* Narrower windows: the console starts beside the stage box, so the 機器 drawer fits at its right. */
+@media(max-width:1500px){
+  body:not(.touch).flying .navpanel{left:calc(var(--edge-l) + var(--dock-w) + 8px);transform:none;grid-template-columns:180px 28px 172px 168px 186px;gap:6px 10px}
+  body:not(.touch) #flightSystems[open]{width:min(320px,calc(100vw - var(--edge-l) - var(--dock-w) - 828px - var(--edge-r)))}
+  html[lang=en] body:not(.touch).flying .navpanel{grid-template-columns:180px 28px 172px 162px 232px}
+  html[lang=en] body:not(.touch) #flightSystems[open]{width:min(320px,calc(100vw - var(--edge-l) - var(--dock-w) - 868px - var(--edge-r)))}
+}
+@media(max-width:1200px){
+  html[lang=en] body:not(.touch).flying .navpanel{grid-template-columns:180px 28px 172px 232px}
+  /* No room for a fifth column: the rows go under the ball in two blocks. */
+  body:not(.touch).flying .navpanel{left:50%;transform:translateX(-50%);grid-template-columns:188px 28px 176px 198px}
+  body:not(.touch).flying #sasDirections{grid-column:4}
+  body:not(.touch).flying #flightReadouts{grid-column:1 / -1;grid-row:4;align-self:stretch;display:grid;grid-template-columns:1fr 1fr;gap:var(--s4);border-top:1px solid var(--line);padding-top:4px}
+  body:not(.touch).flying #nodeReadout{border-top:0;margin:0;padding:0}
+  body:not(.touch) #flightReadouts .extra:not(:nth-child(5)){display:none}
+  body:not(.touch) #flightSystems[open]{width:320px;bottom:calc(var(--edge-b) + 330px)}
+}
+@media(max-width:1040px){html[lang] body:not(.touch).flying .navpanel{grid-template-columns:176px 28px 152px 186px}}
+@media(max-width:820px){html[lang] body:not(.touch).flying .navpanel{grid-template-columns:150px 26px 128px 150px}}
+/* Phones: four orbit rows (and the plan's, when there is one) at the left of the view under the goal. */
+body.touch #flightReadouts{display:none}
+body.touch.flying #flightReadouts{position:absolute;top:calc(var(--bar-h) + 112px);left:var(--edge-l);display:flex;flex-direction:column;gap:4px;font-size:13px;line-height:16px;pointer-events:none}
+body.touch.flying #flightReadouts section{width:146px;margin:0;padding:3px 7px;background:var(--surface-hud);border:1px solid var(--line);border-radius:var(--r-md)}
+body.touch .readoutRow small,body.touch .readoutRow b,body.touch .readoutRow.main b{font-size:13px}
+body.touch #flightReadouts .extra,body.touch #nodeReadout.idle{display:none}
+body.touch.sheet-open #flightReadouts,body.touch.flying:has(.touchSasOpen) #flightReadouts,body.paused.touch #flightReadouts{visibility:hidden}
+body.touch.flying:has(#actionGroups:not([hidden])) #flightReadouts{top:calc(var(--bar-h) + 204px)}
+@media (orientation:landscape){
+  body.touch.flying #flightReadouts{flex-direction:row;top:calc(var(--bar-h) + 92px)}
+  body.touch.flying:has(#actionGroups:not([hidden])) #flightReadouts{top:calc(var(--bar-h) + 92px);left:calc(var(--edge-l) + 248px)}
+}
+body.touch.flying .stageStackRow{grid-template-columns:24px 1fr auto}
+body.touch.flying :is(.stageTag,.stagePerformance){display:none}
+body.touch.flying .stageTotal{padding:3px 4px}
+body.touch.flying .stageTotal small,body.touch.flying .stageTotal b{font-size:13px}
+body.touch #sasDirections canvas{width:18px;height:18px}
+body.touch #flightBar .fuelCell small{letter-spacing:0}
+@media (orientation:portrait){body.touch #flightPrompt{max-width:calc(100vw - 16px);width:max-content;white-space:normal}}
+/* ── Lane D (r8 instrument pass): orbit figure of the stats bar, examples' orbit line, centre tools ── */
+/* What orbit takes, between Δv and the part count; on narrower screens a line of its own under the four. */
+#viewport>.metrics div:nth-child(4){order:2}
+#viewport>.metrics #orbitNeed{order:1;grid-template-columns:auto auto auto}
+#orbitNeed span{grid-column:1/-1}
+#orbitVerdict{font-style:normal;font-size:var(--t-sm);font-weight:600;color:var(--text-2);white-space:nowrap;margin-left:var(--s1);font-variant-numeric:tabular-nums}
+#orbitNeed[data-verdict=enough] #orbitVerdict{color:var(--ok)}
+#orbitNeed:is([data-verdict=short],[data-verdict=heavy],[data-verdict=drag]) #orbitVerdict{color:var(--warn)}
+.flying #orbitNeed{display:none!important}
+.exampleOrbit{display:block;font-style:normal;font-size:var(--t-xs);line-height:1.6;color:var(--warn);font-variant-numeric:tabular-nums}
+.exampleOrbit[data-reaches=true]{color:var(--ok)}
+.centerTools{display:flex;gap:var(--s2);align-self:flex-start}
+.centerTools button{white-space:nowrap;background:var(--surface-panel)}
+#centerData::before{content:'';display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-3px;flex:none;background:currentColor;-webkit-mask:var(--i-save) center/contain no-repeat;mask:var(--i-save) center/contain no-repeat}
+body:not(.touch) .centerSidebar .centerTools{position:absolute;top:calc(var(--s6) + var(--s2) + 4px);left:calc(max(var(--s6),env(safe-area-inset-left,0px)) + 320px);width:max-content;transform:translateX(-100%)}
+body:not(.touch) .centerSidebar .centerTools #centerLanguage{position:static;transform:none}
+body.touch .centerTools{grid-column:1/-1}
+@media(max-height:960px){body:not(.touch) .centerSidebar .centerTools{top:calc(var(--s4) + var(--s2))}}
+@media(max-width:1720px){
+  body:not(.flying) #viewport>.metrics{flex-wrap:wrap}
+  body:not(.flying) #viewport>.metrics #orbitNeed{order:3;flex:0 0 100%;contain:inline-size;box-sizing:border-box;display:flex;justify-content:flex-start;align-items:baseline;gap:5px;border-left:0;border-top:1px solid var(--line);margin-top:4px;padding-top:3px}
+  body:not(.flying) #viewport>.metrics #orbitNeed b{font-size:var(--t-md)}
+  body:not(.flying):not(.touch) #viewport>.metrics #orbitNeed span{display:inline}
+}
+.helpHeld{color:var(--ok);font-size:var(--t-sm);margin:0 0 var(--s2)}
+.helpJumps{display:flex;flex-wrap:wrap;gap:var(--s1);margin:var(--s2) 0 var(--s3)}
+.helpJumps button{padding:6px 10px;font-size:var(--t-sm)}
+@media (orientation:portrait) and (max-width:600px){body.touch:not(.flying) #stageDock{max-height:calc(100dvh - var(--top-h) - var(--tool-h) - var(--tray-h) - 92px)}}
+@media(max-width:1340px){body:not(.touch):not(.flying) #viewport>.metrics span em{display:none}}
+#modalBody h3[id^=help-]{scroll-margin-top:52px}
+body.touch .helpHeld{margin-right:48px}
+/* ── Lane C: the orbit map as an instrument panel (time strip, orbit readout, planner, legend) ─────── */
+#orbitOverlay .mapHeader h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.mapTimeStrip{position:absolute;z-index:2;left:var(--edge-l);top:calc(var(--edge-t) + 48px);width:474px;padding:6px 10px;background:var(--surface-panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-panel);font-variant-numeric:tabular-nums}
+.mapTimeStrip[data-state=fast]{border-color:var(--accent-line)}
+.mapTimeStrip[data-state=paused]{border-color:var(--warn)}
+.mapWarp{display:flex;align-items:center;gap:6px}
+.mapWarp>span{font-size:var(--t-xs);font-weight:600;letter-spacing:.06em;color:var(--text-3)}
+.mapWarp button{flex:none;min-width:30px;padding:3px 8px;font-size:var(--t-md);font-weight:700}
+.mapWarp output{flex:none;min-width:66px;text-align:center;font:700 var(--t-md) var(--font-num);color:var(--text)}
+.mapTimeStrip[data-state=fast] output{color:var(--accent-hi)}
+.mapTimeStrip[data-state=paused] output{color:var(--warn)}
+.mapWarp small{flex:1;min-width:0;height:32px;line-height:16px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;align-content:center;color:var(--text-2)}
+.mapClocks{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr;gap:0 10px;margin-top:4px}
+.mapClocks div{display:flex;flex-direction:column;line-height:1.3;white-space:nowrap}
+.mapClocks small{color:var(--text-3)}
+.mapClocks b{font:600 var(--t-md) var(--font-num);font-variant-numeric:tabular-nums}
+#orbitOverlay .mapTargets{top:calc(var(--edge-t) + 156px)}
+#orbitOverlay .mapReadings{width:324px;top:calc(var(--edge-t) + 48px);max-height:calc(100% - 72px)}
+#orbitOverlay .mapReadings details details{margin:var(--s1) 0 0;padding:0;background:none;border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none}
+#orbitKind{font-weight:400;font-size:var(--t-xs);color:var(--data-a);margin-left:6px}
+.mapApsides{display:grid;grid-template-columns:auto 1fr 1.4fr;gap:4px 8px;align-items:center;font-size:var(--t-xs);font-variant-numeric:tabular-nums}
+.mapApsides>span,.mapElements>span{color:var(--text-3);white-space:nowrap}
+.mapApsides>b,.mapElements>b{font:600 var(--t-md) var(--font-num);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.mapApsides>b{min-width:62px}
+.mapApsides>b[data-tone=warn]{color:var(--warn)}
+.mapApsides>small{color:var(--text-2);white-space:nowrap;text-align:right}
+.mapCircularize button{padding:4px 6px;font-size:var(--t-xs);flex:1 1 0;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mapElements{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:2px 8px;margin-top:6px;font-size:var(--t-xs)}
+.mapRows{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;margin:6px 0;font-size:var(--t-xs)}
+.mapRows dt{color:var(--text-3);white-space:nowrap}
+.mapRows dd{margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums;color:var(--data-b)}
+.mapRows dd[data-tone=warn]{color:var(--warn)}
+.mapRows dd[data-tone=ok]{color:var(--ok)}
+#mapPlanPanel .maneuverControls{border:0;padding:0;margin:0}
+#mapPlanPanel .maneuverControls legend{float:left;width:100%;padding:4px 3px 0;font-size:var(--t-sm)}
+#mapPlanPanel .maneuverControls legend+*{clear:both}
+#mapPlanPanel .maneuverControls label{margin:5px 0;white-space:nowrap}
+#mapPlanPanel label>span{flex:1}
+#mapPlanPanel label:has(input[type=checkbox])>span{flex:none}
+#mapPlanPanel .maneuverControls label>select{max-width:190px}
+#mapPlanPanel .maneuverControls input[type=number]{width:92px;text-align:right;font-variant-numeric:tabular-nums}
+#orbitOverlay p.planMessage{margin:4px 0;color:var(--text-2)}
+#orbitOverlay p.planMessage[data-tone=warn]{color:var(--warn)}
+#orbitOverlay p.planMessage[data-tone=ask]{color:var(--accent-hi);font-weight:600}
+#orbitOverlay p.planMessage:empty{display:none}
+/* The line above the create buttons keeps its height: a warning that comes or goes must not move the buttons. */
+body:not(.touch) #orbitOverlay #planCreator p#maneuverResult{display:block;min-height:2.8em;line-height:1.4}
+.planButtons{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.planButtons button{flex:1 1 auto;margin:0;font-weight:600}
+.planDetails :is(p,small){white-space:normal}
+.planDetails select{max-width:100%}
+.finiteBurnControls small{grid-column:1/-1}
+.finiteBurnControls select{grid-column:1/-1}
+.mapLegend{position:absolute;z-index:1;left:500px;right:350px;bottom:var(--edge-b);display:flex;flex-wrap:wrap;justify-content:center;gap:2px 14px;font-size:var(--t-xs);color:var(--text-2);pointer-events:none}
+.mapLegend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.mapLegend i{width:22px;height:0}
+.mapPickHint{position:absolute;z-index:2;left:50%;bottom:72px;transform:translateX(-50%);display:none;padding:8px 16px;border-radius:var(--r-pill);background:var(--surface-panel);border:1px solid var(--accent-line);color:var(--accent-hi);font-size:var(--t-md);font-weight:600;white-space:nowrap;pointer-events:none}
+.map-picking .mapPickHint{display:block}
+.map-picking #largeOrbitMap{cursor:crosshair}
+#sasDirections button[data-overdue=true]{color:var(--warn);border-color:var(--warn)}
+/* Below 1400 px the top centre is kept free for the autopilot's indicator. */
+@media(max-width:1400px){body:not(.touch) #mapScale{display:none}body:not(.touch) .mapToolbar button{padding:6px 8px}body:not(.touch) .mapTimeStrip{width:404px}}
+/* Phones: the strip under the view chips, the legend left out, the map's own panels as sheets. */
+body.touch .mapLegend{display:none}
+body.touch .mapTimeStrip{padding:4px 8px}
+body.touch .mapTimeStrip small{font-size:var(--t-sm)}
+body.touch .mapWarp button{min-width:44px;min-height:44px}
+body.touch .mapWarp>span{display:none}
+body.touch .mapWarp output{min-width:62px}
+body.touch.sheet-open .mapClocks{display:none}
+body.touch .mapPickHint{white-space:normal;width:max-content;max-width:calc(100vw - 24px);text-align:center}
+body.touch .mapRows,body.touch .mapApsides,body.touch .mapElements{font-size:var(--t-sm)}
+body.touch .sheetDetails[open] .planDetails>summary,body.touch .sheetDetails[open] #planCreator>summary{min-height:40px;align-content:center}
+@media(orientation:portrait){
+  body.touch .mapTimeStrip{top:calc(env(safe-area-inset-top,0px) + 108px);width:auto;right:var(--edge-r)}
+  body.touch .mapClocks{grid-template-columns:repeat(4,auto);gap:0 8px}
+  body.touch.sheet-open #largeOrbitMap{transform:translateY(-15dvh)}
+  body.touch .mapPickHint{top:calc(env(safe-area-inset-top,0px) + 212px);bottom:auto}
+}
+@media(orientation:landscape){
+  body.touch .mapTimeStrip{top:calc(env(safe-area-inset-top,0px) + 66px);width:232px}
+  body.touch .mapWarp small{display:none}
+  body.touch .mapClocks{grid-template-columns:1fr 1fr}
+  body.touch .mapPickHint{top:calc(env(safe-area-inset-top,0px) + 66px);bottom:auto}
+}
+/* English names are longer. */
+html[lang=en] .mapElements{gap:2px 6px}
+html[lang=en] .mapElements>b{font-size:var(--t-sm)}
+html[lang=en] body:not(.touch) .mapToolbar button{padding:6px 8px}
+html[lang=en] body:not(.touch) .mapToolbar [data-focus=site]{max-width:104px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[lang=en] body:not(.touch) #mapScale{display:none}
+/* Lane A's autopilot bar on the map: between the time strip and the orbit panel; on phones under the strip. */
+@media(max-width:1400px){body:not(.touch) #autopilotBar.onMap{left:428px;right:348px;width:auto;transform:none}}
+@media(orientation:portrait){body.touch #autopilotBar.onMap{top:calc(env(safe-area-inset-top,0px) + 208px)}body.touch.sheet-open #autopilotBar.onMap{top:calc(env(safe-area-inset-top,0px) + 164px)}}
+@media(orientation:landscape){body.touch #autopilotBar.onMap{top:calc(env(safe-area-inset-top,0px) + 66px);left:250px;right:8px;width:auto;transform:none}body.touch.sheet-open #autopilotBar.onMap{right:calc(43vw + 8px)}}
+/* ── Round 2, map lane: the craft's line of the time strip, draft marks, panel notes ───────────────── */
+.mapCraft{display:grid;grid-template-columns:.55fr .8fr 1.35fr 1.35fr;gap:0 10px;margin-top:4px;padding-top:4px;border-top:1px solid var(--line);font-size:var(--t-xs)}
+.mapCraft div{display:flex;gap:6px;align-items:baseline;white-space:nowrap}
+.mapCraft small{color:var(--text-3)}
+.mapCraft b{font:600 var(--t-sm) var(--font-num);font-variant-numeric:tabular-nums}
+#orbitOverlay .mapTargets{top:calc(var(--edge-t) + 182px)}
+.mapTargets[open]{max-height:calc(100dvh - 270px)}
+.mapTargets .mapRows dd{color:#ee95e8}
+.mapTargets small.mapNeed{color:var(--text-2)}
+.mapLegend i.dot{width:8px;height:8px;border-radius:50%}
+.planDraft{margin-left:6px;padding:1px 7px;border:1px dashed #c3dfe3;border-radius:var(--r-pill);font-size:var(--t-xs);font-weight:600;color:#c3dfe3}
+.planDraft[hidden]{display:none}
+#planRendezvous{width:100%;margin:6px 0 0;font-size:var(--t-xs)}
+#planRendezvous[hidden]{display:none}
+#planCreator:not([open]) .planDraft{display:none}
+@media(orientation:portrait){
+  body.touch .mapCraft{grid-template-columns:repeat(4,auto);gap:0 6px}
+}
+@media(orientation:landscape){body.touch .mapCraft{grid-template-columns:auto auto;gap:0 8px}body.touch .mapTimeStrip{width:260px}body.touch #autopilotBar.onMap{left:276px}}
+
+/* ── Lane H (instrument pass 2, flight HUD): electricity, SAS state and rotation ─────────────────── */
+#powerCell[hidden],#attitudeRows[hidden]{display:none}
+body:not(.touch) #powerCell{min-width:176px}
+#powerCell small{letter-spacing:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+#powerCell strong{min-width:3.2ch}
+#powerCell.low :is(strong,small){color:var(--warn)}#powerCell.low .fuelGauge i{background:var(--warn)}
+#powerCell.empty :is(strong,small){color:var(--danger)}
+/* The status chips say it on a phone and in a narrow window, where the strip holds three cells. */
+body.touch #flightBar #powerCell{display:none}
+#attitudeRows{grid-column:1 / -1;font-size:var(--t-xs);line-height:17px;padding:2px 2px 0}
+#attitudeRows b.warn{color:var(--warn)}#attitudeRows b.ok{color:var(--ok)}
+body.touch #attitudeRows{display:none}
+.navSwitches #sas.failing,.navSwitches #sas.active.failing{color:var(--warn);border-color:var(--warn);background:var(--surface-raised)}
+.sasFailing #sasDirections button[aria-pressed="true"]{color:var(--warn);border-color:var(--warn);background:var(--surface-raised);box-shadow:inset 0 0 0 1px var(--warn)}
+body:not(.touch).flying .navpanel .navSwitches{grid-template-columns:repeat(2,minmax(0,1fr))}
+html[lang=en] body:not(.touch) .navSwitches button{white-space:normal}
+@media(max-width:1500px){body:not(.touch) #flightPrompt.warn{width:max-content;max-width:calc(100vw - 690px);white-space:normal}}
+@media(max-width:1500px){
+  body:not(.touch) .altimeter>div,body:not(.touch) #powerCell{min-width:126px;padding:0 var(--s2)}
+  body:not(.touch) .altimeter>div:first-child{min-width:160px}
+  body:not(.touch) .altimeter>.fuelCell{min-width:100px}
+  body:not(.touch) #powerCell{min-width:160px}
+}
+@media(max-width:1200px){body:not(.touch) #powerCell{display:none}}
+@media (orientation:landscape){body.touch #flightPrompt{white-space:normal;line-height:1.25;font-size:13px}}
+
+/* ── Lane P, round 2: warp stepper with its 「自動」, a refused step, the notice after a stop ── */
+.stepper button[aria-disabled=true],.mapWarp button[aria-disabled=true]{opacity:.4;cursor:not-allowed}
+.stepper button[aria-disabled=true]:hover{background:transparent}
+#flightQuickNav>label.autoWarp{flex:0 0 auto}
+.mapWarp>.autoWarp{flex:none}
+#autopilotBar .apDismiss{grid-column:3;grid-row:1 / 3;min-width:32px;min-height:40px;padding:0;font-size:var(--t-lg);font-weight:400;border-color:transparent;background:transparent;color:var(--text-2)}
+#autopilotBar:not([data-kind=flying],[data-kind=warned],[data-kind=manual]){grid-template-columns:minmax(0,1fr) auto auto}
+.mapWarp>.autoWarp{margin:0 4px}
+.autoWarp:has(input:indeterminate){color:var(--warn)}
+/* Phones: the 「自動」 beside the stepper takes the room of the status line, which gets a line of its own. */
+@media(orientation:portrait){
+  body.touch .mapWarp{flex-wrap:wrap}
+  body.touch .mapWarp small{order:1;flex:1 0 100%;height:18px;line-height:18px;-webkit-line-clamp:1}
+  body.touch #autopilotBar.onMap{top:calc(env(safe-area-inset-top,0px) + 230px)}
+  body.touch.sheet-open #autopilotBar.onMap{top:calc(env(safe-area-inset-top,0px) + 186px)}
+  body.touch .mapPickHint{top:calc(env(safe-area-inset-top,0px) + 234px)}
+}
+@media(orientation:landscape){
+  body.touch .mapWarp{flex-wrap:wrap}
+  body.touch .mapWarp output{min-width:52px}
+  body.touch .mapWarp small{display:-webkit-box;height:45px;line-height:15px;-webkit-line-clamp:3;font-size:var(--t-xs)}
+}
+@media(max-width:1400px){body:not(.touch) .mapWarp>span{display:none}}
+/* Portrait: strip, bar and hint follow the height of the view chips; the throttle follows that of the panel chips. */
+@media(orientation:portrait){
+  body.touch .mapTimeStrip{top:calc(var(--map-head,102px) + 6px)}
+  body.touch #autopilotBar.onMap,body.touch.sheet-open #autopilotBar.onMap{top:calc(var(--map-head,102px) + var(--map-strip,126px) + 14px)}
+  body.touch .mapPickHint{top:calc(var(--map-head,102px) + var(--map-strip,126px) + 18px)}
+  body.touch #mapThrottle{bottom:calc(var(--map-chips,110px) + 6px)}
+  body.touch #mapFlightState{bottom:calc(var(--map-chips,110px) + var(--map-throttle,44px) + 8px)}
+  html[lang=en] body.touch .mapToolbar button{padding:6px 7px}
+  body.touch #mapThrottle{right:var(--edge-r)}
+  body.touch #mapThrottle button{padding:6px 8px;min-width:44px}
+}
+/* Landscape has room for what a burn needs, not for the two clocks. */
+@media(orientation:landscape){body.touch .mapClocks>div:nth-child(-n+2){display:none}body.touch #mapFlightState{left:276px}}
+
+/* ── Lane F, round 3 ── */
+/* The whole speed readout is the switch of its frame: it looks and answers like a button. */
+.navSpeed{cursor:pointer}
+.navSpeed:hover{border-color:var(--accent);background:var(--surface-hover)}
+.navSpeed #navigationFrame{color:var(--text)}
+body:not(.touch) .navSpeed #navigationFrame::after{content:' ⇄';color:var(--accent);letter-spacing:0}
+.navSpeed:hover #navigationFrame{text-decoration:none}
+/* The name of a target gives way, its distance does not. */
+#attitudeRows .readoutRow small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#attitudeRows .readoutRow b{flex:none;white-space:nowrap}
+/* The warp's value never moves its buttons (10000× and 一時停止 are the widest). */
+.stepper output{width:58px;min-width:58px;box-sizing:border-box;white-space:nowrap}
+body:not(.touch) .mapWarp output{width:72px;min-width:72px;box-sizing:border-box;white-space:nowrap}
+/* The docking window stays below the buttons of the HUD's corner and scrolls. */
+body:not(.touch) .dockingWindow{max-height:calc(100dvh - 164px)}
+/* The title and the chapters of the help stay in place while the text scrolls under them. */
+.helpTop{position:sticky;top:0;z-index:1;padding-bottom:var(--s2);background:#131c23;border-bottom:1px solid var(--line)}
+.helpTop h2{margin-bottom:var(--s2)}
+.helpTop .helpJumps{margin:0}
+body.touch .helpTop .helpJumps{flex-wrap:nowrap;overflow-x:auto}
+body.touch .helpTop .helpJumps button{flex:none}
+#modal h3[id^=help-]{scroll-margin-top:var(--help-jumps,52px)}
+#flightPrompt kbd{white-space:nowrap}
+/* ── Round 3, map lane: the plan's buttons in fixed places, its other times, the warp line of the strip ── */
+.planActions{display:grid;grid-template-columns:1fr 1fr}
+.planActions button{padding-left:6px;padding-right:6px}
+.planActions button[aria-disabled=true]{opacity:.4;cursor:not-allowed}
+.planActions button[aria-disabled=true].primary{background:var(--surface-raised);color:var(--text)}
+#mapPlanPanel .planRetime{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center;margin:6px 0;font-size:var(--t-xs)}
+#mapPlanPanel .planRetime button{margin:0;padding:6px 8px;font-size:var(--t-xs);font-weight:600}
+#mapPlanPanel .planRetime small{white-space:pre-line;line-height:1.35;color:var(--text-2);font-variant-numeric:tabular-nums}
+#mapPlanPanel .planRetime small[data-tone=ok]{color:var(--ok)}
+#mapPlanPanel .planRetime small[data-tone=warn]{color:var(--warn)}
+#mapPlanPanel .planRetime>span{text-align:center}
+.planRetime button[aria-pressed=true]{border-color:var(--accent-line);color:var(--accent-hi)}
+.mapWarpStatus{display:block;height:32px;line-height:16px;margin-top:3px;overflow:hidden;color:var(--text-2)}
+#orbitOverlay .mapTargets{top:calc(var(--edge-t) + 217px)}
+.mapTargets[open]{max-height:calc(100dvh - 305px)}
+body.touch .mapWarpStatus{font-size:var(--t-sm);height:36px;line-height:18px}
+/* Landscape: beside the pause button, which has wrapped to a row of its own. */
+@media(orientation:landscape){body.touch .mapWarpStatus{position:absolute;left:62px;right:8px;top:52px;height:62px;margin:0;line-height:15px;font-size:var(--t-xs);align-content:center}body.touch .mapWarp{padding-bottom:14px}}
+#mapPlanPanel .finiteBurnControls label{grid-column:1/-1;margin:2px 0}
+#mapPlanPanel .finiteBurnControls label>select{width:auto;max-width:190px}
+/* With a plan and a draft in the panel the form is longer than the screen: its buttons stay in sight. */
+body:not(.touch) #planCreator .planButtons{position:sticky;bottom:0;z-index:1;padding:4px 0;background:var(--surface-panel)}
+
+/* Lane J, round 4: the electricity part by part in the vessel panel. */
+#powerParts summary{font-size:var(--t-xs)}
+#powerParts p{display:flex;justify-content:space-between;gap:var(--s2);margin:2px 0;font-size:var(--t-xs)}
+#powerParts b{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
+body.touch #flightStatusBar.reasoned #flightStatus{display:none}
+body.touch #flightGoal.short{max-width:calc(100vw - 142px - var(--edge-l))}
+/* ── Round 4, map lane: the card of a place, the Moon's panel, the line key clear of the throttle buttons ── */
+.mapPlaceCard button{white-space:normal}
+#mapMoonPanel>button{width:100%;margin:6px 0 4px;font-weight:600}
+#mapMoonPanel small{display:block}
+#mapMoonPanel small:empty{display:none}
+body:not(.touch) .mapLegend{left:570px}
+
+/* ── Lane L, round 5 ── */
+#autopilotBar[data-kind=warned]{border-color:var(--warn)}
+#autopilotBar[data-kind=warned] p:first-child span{color:var(--warn)}
+/* What helps may be two ways long: it wraps instead of being cut. */
+#autopilotBar:is([data-kind=warned],[data-kind=stopped]) p{white-space:normal}
+#planPowerNote{display:block;margin:4px 0 6px;color:var(--warn);font-size:var(--t-xs);line-height:1.45;white-space:pre-line}
+#planPowerNote[hidden]{display:none}
+#maneuverResult{white-space:pre-line}
+/* Stage · fuel · charge · Δv · climb. */
+body:not(.touch) .mapCraft:not(:has(div[hidden])){grid-template-columns:.36fr .8fr 1fr 1.42fr 1.5fr;gap:0 8px}
+.mapCraft div{gap:4px}
+.mapCraft div[hidden]{display:none}
+.mapCraft div[data-tone=warn] :is(b,small){color:var(--warn)}
+.mapCraft div[data-tone=danger] :is(b,small){color:var(--danger)}
+#mapMoonPanel>button[hidden]{display:none}
+#flightMenu .autopilotEntry[hidden],#appMenu .autopilotEntry[hidden]{display:none}
+/* Where the strip is narrow the five go into two rows: stage, fuel, charge over Δv and climb. */
+@media(max-width:1400px){
+  body:not(.touch) .mapCraft:not(:has(div[hidden])){grid-template-columns:repeat(6,1fr);gap:2px 8px}
+  body:not(.touch) .mapCraft:not(:has(div[hidden]))>:nth-child(-n+3){grid-column:span 2}
+  body:not(.touch) .mapCraft:not(:has(div[hidden]))>:nth-child(n+4){grid-column:span 3}
+  body:not(.touch) .mapTimeStrip:has(.mapCraft):not(:has(.mapCraft div[hidden]))~.mapTargets{top:calc(var(--edge-t) + 237px);max-height:calc(100dvh - 325px)}
+}
+@media(orientation:portrait){
+  body.touch .mapCraft:not(:has(div[hidden])){grid-template-columns:repeat(6,1fr)}
+  body.touch .mapCraft:not(:has(div[hidden]))>:nth-child(-n+3){grid-column:span 2}
+  body.touch .mapCraft:not(:has(div[hidden]))>:nth-child(n+4){grid-column:span 3}
+}
+@media(orientation:landscape){
+  body.touch .mapCraft:not(:has(div[hidden])){grid-template-columns:repeat(6,auto);gap:0 4px}
+  body.touch .mapCraft:not(:has(div[hidden]))>:nth-child(-n+3){grid-column:span 2}
+  body.touch .mapCraft:not(:has(div[hidden]))>:nth-child(n+4){grid-column:span 3}
+}
+/* Beside or above an open sheet there is one line for each: the plan's sheet has the whole of it. */
+body.touch.sheet-open #autopilotBar.onMap:is([data-kind=warned],[data-kind=stopped]) p{flex-wrap:nowrap;white-space:nowrap;min-height:1.4em}
+/* The climb rate's unit was cut off beside a two-digit rate. */
+@media(orientation:portrait){body.touch #flightBar .altimeter>div:nth-child(-n+2){flex-grow:1.2;padding-right:3px}}
+/* ── Round 6, lane N: a craft without electricity ── */
+#autopilotBar[data-kind=offer]{border-color:var(--warn)}
+#autopilotBar[data-kind=offer] p{white-space:normal}
+#autopilotBar[data-kind=offer] p:first-child span{color:var(--warn)}
+#autopilotBar[data-kind=offer] button{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent)}
+#autopilotBar[data-kind=offer]{grid-template-columns:minmax(0,1fr) auto}
+#planPowerNote{font-size:var(--t-sm)}
+#mapPlanPanel #planThrustTurn{grid-template-columns:1fr}
+#mapPlanPanel #planThrustTurn button{justify-self:start}
+#planThrustTurn button[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.readoutRow.danger b,.mapApsides>b[data-tone=danger],.mapRows dd[data-tone=danger]{color:var(--danger)}
+#vesselControls .controlsNote{margin:2px 0 4px;color:var(--warn)}
+.planPrecision[hidden]{display:none}
+/* Beside an open sheet there is no room for it, and the plan's own sheet has the same line and button. */
+body.touch.sheet-open #autopilotBar.onMap[data-kind=offer]{display:none}
+/* The status chips stay between the left panel and the menu buttons: what does not fit goes to a second row. */
+@media(min-width:1201px){body:not(.touch).flying #flightStatusBar{max-width:min(calc(100vw - 684px),860px)}}
+@media(max-width:1300px){html[lang=en] body:not(.touch) .altimeter>div:first-child{min-width:140px}}
+/* The target of a flying ascent is fixed: its fields look like it, and the line under them says the way. */
+.ascentWindow input[type=number]:disabled{opacity:.45;border-style:dashed;cursor:not-allowed}
+.apLocked{display:block;margin:0 0 6px;color:var(--text-2);font-size:var(--t-xs);line-height:1.4}
+.apLocked[hidden]{display:none}
+#autopilotBar[data-kind=done] p{white-space:normal}

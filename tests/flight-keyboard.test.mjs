@@ -25,7 +25,8 @@ test('typing and selecting never becomes flight input', () => {
   for (const target of [
     {tagName: 'INPUT', type: 'text'},
     {tagName: 'INPUT', type: 'number'},
-    {tagName: 'SELECT'},
+    {tagName: 'SELECT', matches: selector => selector === ':open'},
+    {tagName: 'INPUT', type: 'search'},
     {tagName: 'TEXTAREA'},
     {tagName: 'DIV', isContentEditable: true}
   ])
@@ -42,7 +43,6 @@ test('throttle down is C; Ctrl is not a flight key, so browser shortcuts stay wi
 test('a focused button passes every key on: floating windows keep only the keys of fields', () => {
   for (const code of ['KeyW', 'Space', 'KeyM', 'KeyP', 'KeyV', 'Enter'])
     assert.equal(acceptsFlightKey({tagName: 'BUTTON'}, code), true);
-  assert.equal(acceptsFlightKey({tagName: 'INPUT', type: 'checkbox'}, 'KeyW'), false);
 });
 test('time warp keys step through the list as in KSP and stop at its ends', async () => {
   const {warpKeyIndex, warpKeys} = await import('../dist/flight-keyboard.js');
@@ -53,5 +53,19 @@ test('time warp keys step through the list as in KSP and stop at its ends', asyn
   assert.equal(warpKeyIndex('Comma', 0, 7), 0);
   assert.equal(warpKeyIndex('Slash', 5, 7), 0);
   assert.equal(acceptsFlightKey({tagName: 'INPUT', type: 'range'}, 'Period'), true);
-  assert.equal(acceptsFlightKey({tagName: 'SELECT'}, 'Period'), false);
+});
+test('a closed list and a checkbox keep only the keys they use: X always cuts the throttle', () => {
+  const list = {tagName: 'SELECT', matches: () => false},
+    old = {
+      tagName: 'SELECT',
+      matches: () => {
+        throw new SyntaxError('no :open here');
+      }
+    };
+  for (const target of [list, old, {tagName: 'SELECT'}, {tagName: 'INPUT', type: 'checkbox'}]) {
+    for (const code of ['KeyX', 'KeyZ', 'KeyW', 'KeyM', 'Period', 'Slash', 'ShiftLeft'])
+      assert.equal(acceptsFlightKey(target, code), true, code);
+    for (const code of ['Space', 'Enter', 'ArrowDown', 'Home', 'Tab', 'Escape'])
+      assert.equal(acceptsFlightKey(target, code), false, code);
+  }
 });

@@ -31,3 +31,18 @@ test('split histories deduplicate by event identity, newest first, and bound sou
   assert.equal(c.update(f).length, 0);
   assert.match(failureDetail(event('a')), /衝突.*推進剤破裂.*20.0 m\/s/);
 });
+test('the record names the craft that was damaged when it is not the one being flown', () => {
+  const stage = {failureEvents: [event('dropped')], detached: [], parts: [{type: 'engine'}]},
+    other = {failureEvents: [event('ship')], detached: [], parts: [{type: 'capsule'}]},
+    f = {
+      universalTime: 6,
+      failureEvents: [event('own')],
+      detached: [stage, other],
+      parts: [{type: 'capsule'}]
+    };
+  stage.failureEvents.push(event('own'));
+  const told = Object.fromEntries(failureHistory(f).map(e => [e.id, failureDetail(e)]));
+  assert.match(told.dropped, /^UT 5\.0 · 切り離した段：/);
+  assert.match(told.ship, /ほかの機体：/);
+  assert.doesNotMatch(told.own, /切り離した段|ほかの機体/);
+});

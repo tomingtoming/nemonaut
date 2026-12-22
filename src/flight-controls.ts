@@ -1,6 +1,7 @@
 import {flapControl, spoilerControl, stabilizerTrimControl, armChutes, toggleRcs} from './flight-keyboard.js';
 import {equipmentSwitches} from './part-settings.js';
 import {PARTS} from './catalog.js';
+import {sasCaption} from './attitude-state.js';
 import {canControl, type ControllableVessel} from './fleet.js';
 import {element, setText} from './dom.js';
 import {hasRetractableGear} from './landing-gear.js';
@@ -73,7 +74,7 @@ export function updateFlightControls(
     brake.hidden = !parts.some(p => PARTS[p.type].wheel);
   // A wreck loses its SAS in the physics step (fracture), where no button is pressed.
   const sas = element(root, '#sas', 'button');
-  setText(sas, 'SAS ' + (flight.sas ? 'ON' : 'OFF'));
+  setText(sas, sasCaption(flight));
   sas.classList.toggle('active', flight.sas);
   for (const [key, available] of [
     [toggleRcs.input, parts.some(p => PARTS[p.type][toggleRcs.capability])],

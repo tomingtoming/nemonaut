@@ -54,28 +54,45 @@ export function mountFiniteBurn(
   for (const value of [1, 10, 100]) {
     const option = document.createElement('option');
     option.value = String(value / 100);
-    option.textContent = value + '%固定';
+    option.textContent = '推力 ' + value + '%';
     power.append(option);
   }
   power.value = '0.1';
   for (const [value, text] of [
-    ['start', '開始基準'],
-    ['center', '中央基準']
+    ['start', '計画時刻に噴射を始める'],
+    ['center', '計画時刻を噴射の中央にする']
   ]) {
     const option = document.createElement('option');
     option.value = value;
     option.textContent = text;
     timing.append(option);
   }
-  button.textContent = '噴射中の軌道を比較';
+  button.textContent = '噴射にかかる時間を含めて予測';
   button.title =
     '固定姿勢・一定推力。重力・燃料減少・胴体抗力・気圧を計算。姿勢誤差・熱損傷・段切替は含まない。計画とスロットルは変更しません';
   const returnButton = document.createElement('button');
-  returnButton.textContent = 'この推力で帰還案';
+  returnButton.textContent = 'この推力で帰還案（近点25 km）';
   returnButton.title =
-    '60秒後に開始し、選択した一定推力と精密0.05m/s停止で近点25 kmを狙う案。有限噴射を計算。中央基準ではなく開始基準へ切替。計画固定・点火・停止支援は別操作';
+    '60秒後に開始し、選択した一定推力と精密0.05m/s停止で近点25 kmを狙う案。有限噴射を計算。計画時刻に噴射を始める設定へ切替。計画の作成・点火は別操作';
   readout.setAttribute('role', 'status');
-  row.append(power, timing, button, returnButton, readout);
+  const purpose = document.createElement('small');
+  purpose.textContent =
+    '噴射にかかる時間のぶんのずれを、緑の線で確かめる欄です。ここの推力と始め方は予測だけに使い、自動噴射は変わりません。';
+  const labelled = (name: string, control: HTMLElement) => {
+    const label = document.createElement('label'),
+      text = document.createElement('span');
+    text.textContent = name;
+    label.append(text, control);
+    return label;
+  };
+  row.append(
+    purpose,
+    labelled('予測に使う推力', power),
+    labelled('予測の始め方', timing),
+    button,
+    returnButton,
+    readout
+  );
   anchor.after(row);
   let context: FiniteBurnContext | null = null,
     result: FiniteBurnPreview | null = null,

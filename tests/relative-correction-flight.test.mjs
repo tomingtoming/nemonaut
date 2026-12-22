@@ -30,6 +30,10 @@ test('Large vessel correction with relative alignment and shorter burns keeps re
     return p;
   }
   try {
+    // The craft drift 10 km apart first: over that distance gravity differs between them and turns the
+    // relative velocity while the vessel aligns and burns. (Until the SAS stopped a heavy stack without
+    // swinging, the drift came by itself during the two minutes of its first alignment.)
+    for (let steps = 0; steps < 180 * 120 && relativeState(f, g).distance <= 10000; steps++) f.step(1 / 120);
     let previous = relativeState(f, g).speed;
     for (let cycle = 0; cycle < 2; cycle++) {
       f.throttle = 0;

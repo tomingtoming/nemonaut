@@ -2,14 +2,18 @@ import {watchTouchDevice} from './touch-device.js';
 import {mountTouchFlight} from './touch-flight.js';
 import {mountVesselControls} from './vessel-controls-panel.js';
 import {wireHelp} from './help-dialog.js';
+import {wireNumberFields} from './number-fields.js';
 import {wireTouchPartWindows} from './touch-part-windows.js';
 import {mountFailureLog} from './failure-feedback.js';
 import {mountUiChrome} from './ui-chrome.js';
+import {mountAutopilotIndicator} from './autopilot-indicator.js';
+import {mountDemoPilot} from './demo-pilot.js';
 import {mountFlightFlow} from './flight-flow-ui.js';
 import {FailureVisuals} from './failure-visuals.js';
 import './overlay-panels.js'; // import-time DOM setup (panel dock); keeps its original evaluation order
 import {mountThrustOverlay} from './thrust-overlay.js';
-import {PARTS, preset} from './catalog.js';
+import {PARTS} from './catalog.js';
+import {beginnerRocket} from './beginner-craft.js';
 import {loadPhysics} from './physics.js';
 import {bootDone, bootError, bootStage} from './boot-screen.js';
 import {installTranslation, currentLanguage, setLanguage} from './i18n.js';
@@ -112,7 +116,8 @@ wireHooks({
 watchTouchDevice();
 mountTouchFlight($('#flightHud', 'div'));
 mountVesselControls($('#flightHud', 'div'));
-wireHelp($('#help', 'button'));
+wireNumberFields(document, () => !!state.flight);
+wireHelp($('#help', 'button'), on => flightPanels().flightPause.hold(on));
 // English display rewrites text through dist/i18n/en.json; Japanese changes nothing.
 await installTranslation();
 for (const id of ['language', 'centerLanguage']) {
@@ -159,7 +164,7 @@ createView(viewport);
 const thrustOverlay = mountThrustOverlay(scene);
 buildWorkshopBay();
 const {gizmo} = createEditorMarkers();
-state.parts = preset('rocket');
+state.parts = beginnerRocket();
 createWorkshopOverlays();
 function rebuild() {
   // A rebuild in the middle of a gizmo drag (Ctrl+Z or Delete with the button held) replaces the dragged
@@ -209,8 +214,8 @@ $('#modal', 'dialog').addEventListener('click', e => {
 });
 wireWorkshopToolbar();
 mountOrbitMapPanels(() => {
-  maneuverPanel.stop();
-  orbitalPanel.stop();
+  maneuverPanel.stop('スロットル操作');
+  orbitalPanel.stop('スロットル操作');
 });
 wireOrbitMapControls();
 
@@ -314,4 +319,6 @@ $('#load', 'button').onclick = () => {
 const {maneuverPanel, orbitalPanel} = mountFlightPanels(thrustOverlay);
 // Chrome over the finished layout: glass tier, stats bar, status line, prompts (ui-chrome.ts).
 mountUiChrome();
+mountAutopilotIndicator(document, keys);
+mountDemoPilot(keys);
 mountFlightFlow();

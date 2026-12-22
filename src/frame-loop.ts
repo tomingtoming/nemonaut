@@ -1,4 +1,9 @@
-import {warpRefusal} from './warp-refusal.js';
+import {warpRefusal, burnWarpRefusal, ascentWarpRefusal} from './warp-refusal.js';
+import {BurnCourtesy} from './burn-courtesy.js';
+import {setWarpGate, announceRefusal, announceWarp, warpNews, warpRefusedAt} from './warp-gate.js';
+import {instrumentsDue, instrumentTick, refreshInstruments} from './instrument-tick.js';
+import {nodeTiming} from './node-timing.js';
+import {autopilotFlying} from './flight-readouts.js';
 import {showBrakeState} from './flight-controls.js';
 import {
   rollCommand,
@@ -21,21 +26,30 @@ import {manualTranslation} from './flight-input.js';
 import * as T from 'three';
 import type {FailureVisuals} from './failure-visuals.js';
 import {markWreckVisual} from './failure-visuals.js';
-import type {mountFailureLog} from './failure-feedback.js';
+import {failureOwner, type mountFailureLog} from './failure-feedback.js';
 import {failureCaption} from './failure-events.js';
 import {syncCargoVisual} from './cargo-geometry.js';
 import {engineShrouds, syncEngineShrouds, drawnGimbal, type EngineShroudSpec} from './engine-shrouds.js';
 import {updateFlightEffects} from './flight-fx.js';
 import {chuteNames} from './recovery.js';
-import {constrainSurfaceCamera, orbitByArrows, zoomByKeys, cameraKeyView} from './camera-up.js';
+import {
+  constrainSurfaceCamera,
+  orbitByArrows,
+  zoomByKeys,
+  cameraKeyView,
+  groundPolarLimit,
+  CAMERA_GROUND_MARGIN
+} from './camera-up.js';
 import {physicalWarpStop} from './physics-clock.js';
 import {formatUniversalTime} from './universal-time.js';
-import {canControl} from './fleet.js';
+import {canControl, fleet} from './fleet.js';
 import {releaseBrakeForDrive} from './vessel-controls.js';
 import {PARTS} from './catalog.js';
 import type {FlightPart} from './core.js';
 import {setText} from './dom.js';
-import {navigationVelocity} from './navigation.js';
+import {sasCaption} from './attitude-state.js';
+import {formatAltitude, formatFixed} from './orbit-readout.js';
+import {formatDuration} from './orbit-plan.js';
 import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
 import {state} from './app-state.js';
 import {keepAboveFloor} from './workshop-camera.js';
@@ -55,18 +69,28 @@ import {updateWorldGeometry, warmFlightWorld, planetMaterial, patchMaterial} fro
 import {updateFlightChallenges} from './exploration-ui.js';
 import {updatePlacementCopies} from './workshop-place.js';
 import {dockingPilot} from './docking-ui.js';
-import {updateOrbit, orbitMapOpen, moveOrbitMapByKeys} from './orbit-map-ui.js';
+import {updateOrbit, updateOrbitDetail, orbitMapOpen, moveOrbitMapByKeys} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio as flightAudio} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
 import {updateInfo} from './info-hub.js';
 import {parachuteVisuals, allDebris, updateDebrisVisuals, controlName} from './flight-visuals.js';
-import {showCoastBlocker, updateDebrisList, updateNavigation} from './flight-hud.js';
+import {
+  coastBlockerText,
+  showCoastBlocker,
+  updateDebrisList,
+  updateNavigation,
+  updateSpeed
+} from './flight-hud.js';
 import {cameraKeys} from './keyboard-input.js';
 import {metrics} from './metrics.js';
-import {descentPhase} from './auto-warp.js';
-import {autoWarpEnabled, stepAutoWarp} from './auto-warp-ui.js';
-import {coastEligibility} from './coast-flight.js';
+import {descentPhase, RailsRetry} from './auto-warp.js';
+import {RealWarp} from './real-warp.js';
+import {autoWarpStatus, burnApproach, pointApproach, stepAutoWarp, warpingToBurn} from './auto-warp-ui.js';
+import {coastAnchor, coastBlocker, coastFallback, coastProximity} from './coast-flight.js';
 import {ReturnPilot} from './return-pilot.js';
+import {attitudeHeld} from './pilot-takeover.js';
+import {waitForPower} from './autopilot-power.js';
+import {stopDemoPilot} from './demo-pilot.js';
 /** Starts the loop: requests the first frame. The failure visuals and log are created by app.ts at their original places. */
 export function startFrameLoop(
   failureVisuals: FailureVisuals,
@@ -79,7 +103,6 @@ export function startFrameLoop(
     throttle: $('#throttle', 'input'),
     warp: $('#warp', 'select'),
     warpStatus: $('#warpStatus', 'small'),
-    autoLaunch: $('#autoLaunch', 'button'),
     brake: $('#brake', 'button'),
     sas: $('#sas', 'button'),
     trim: $('#trim', 'input'),
@@ -89,6 +112,7 @@ export function startFrameLoop(
     chuteStatus: $('#chuteStatus', 'small'),
     aeroFlight: $('#aeroFlight', 'small'),
     alt: $('#alt', 'strong'),
+    altUnit: $('#alt + span', 'span'),
     speed: $('#speed', 'strong'),
     navigationFrame: $('#navigationFrame', 'button'),
     navigationAuto: $('#navigationAuto', 'button'),
@@ -107,6 +131,15 @@ export function startFrameLoop(
     shroudSpecs: EngineShroudSpec[] = [];
   let shadowParts: readonly FlightPart[] | null = null,
     shadowRadiusOfParts = 0;
+  /** The stops before burns flown by hand that were made already. */
+  const courtesy = new BurnCourtesy();
+  const realWarp = new RealWarp();
+  /** After the rails refused, automatic warp steps for a while (auto-warp.ts). */
+  const rails = new RailsRetry();
+  /** The plan 「噴射前まで加速」 was on its way to at the last frame. */
+  let approaching: object | null = null;
+  /** The warp line without its numbers, as last written. */
+  let warpLineKind = '';
   let shownHeat: 'ok' | 'warning' | 'over' = 'ok';
   let shownMode: 'centre' | 'flight' | 'workshop' | null = null;
   function animate(now: number) {
@@ -123,7 +156,7 @@ export function startFrameLoop(
       pipeline.settle(now);
       state.centerView?.pipeline.settle(now);
     }
-    gameAudio.update(state.flight, state.atCenter, flightPause.paused);
+    gameAudio.update(state.flight, state.atCenter, flightPause.paused || flightPause.held);
     failureVisuals.update(state.atCenter ? null : state.flight);
     if (state.flight && !state.atCenter)
       for (const v of [state.flight, ...allDebris(state.flight)])
@@ -133,7 +166,8 @@ export function startFrameLoop(
           if (announcedFailures.size > 128) announcedFailures.delete(announcedFailures.values().next().value);
           if (state.flight.universalTime - e.time < 0.5) {
             // A piece that was cut loose breaking up far below is not the craft being flown.
-            notify((v === state.flight ? '' : '切り離した部分：') + failureCaption(e));
+            const owner = failureOwner(v, state.flight);
+            notify((owner && owner + '：') + failureCaption(e));
             metrics.failure(e.cause);
           }
         }
@@ -154,100 +188,144 @@ export function startFrameLoop(
     state.last = now;
     const hud = state.flight ? (found ??= lookUp()) : null;
     if (state.flight && hud) {
-      if (!flightPause.paused) {
+      if (!flightPause.paused && !flightPause.held) {
         if (throttleUp.codes.some(code => keys.has(code)))
           state.flight.throttle = Math.min(1, state.flight.throttle + dt * 0.35);
         if (throttleDown.codes.some(code => keys.has(code)))
           state.flight.throttle = Math.max(0, state.flight.throttle - dt * 0.35);
         hud.throttle.value = String(state.flight.throttle * 100);
-        const transferWindow =
-          state.flight.transferGuide &&
-          state.flight.transferGuide.firstBurnTime === null &&
-          state.flight.transferGuide.startTime - state.flight.universalTime < 15;
-        const captureWindow =
-          (state.flight.maneuver?.capture ||
-            state.flight.maneuver?.returnPlan ||
-            state.flight.maneuver?.departure) &&
-          !state.flight.maneuver.complete &&
-          state.flight.maneuver.universalTime - state.flight.universalTime < 60;
-        const maneuverWarp = maneuverPanel.warpBudget(state.flight),
-          // The one reason fast time is refused now, '' when it is allowed (warp-refusal.ts).
-          refusal = warpRefusal({
-            docking: dockingPilot.active,
-            burnDue: maneuverWarp <= 0,
-            autoBurn: maneuverPanel.active,
-            ascent: orbitalPanel.active,
-            autopilot: cruisePanel.active,
-            captureSoon: !!captureWindow,
-            transferSoon: !!transferWindow,
-            altitude: state.flight.orbit?.altitude || 0,
-            floor: Math.max(1000, state.flight.orbit?.body.atmosphereTop ?? 70000),
-            throttle: state.flight.throttle,
-            keys: keys.size > 0,
-            crashed: state.flight.crashed,
-            touch: document.body.classList.contains('touch')
-          });
-        const physicalStop = physicalWarpStop(state.flight, keys.size > 0);
-        // Automatic time warp (auto-warp.ts): while an autopilot only waits, the game selects the warp,
-        // from what the player could select at this moment. This is the one place it is applied.
-        const waiting =
-            maneuverPanel.autoWarp(state.flight) ??
-            orbitalPanel.autoWarp() ??
-            descentPhase(state.launchPilot, state.launchPilot instanceof ReturnPilot),
+        const flown = state.flight,
+          input = keys.size > 0,
+          ignitionIn = () => nodeTiming(flown)?.ignitionIn ?? Infinity,
+          maneuverWarp = maneuverPanel.warpBudget(flown),
+          // A burn the automatic burn does not fly: fast time stops once before it (burn-courtesy.ts).
+          handBudget = maneuverPanel.active ? Infinity : courtesy.budget(flown, ignitionIn),
+          physicalStop = () =>
+            physicalWarpStop(currentFlight(), keys.size > 0, false) ||
+            burnWarpRefusal(maneuverPanel.burnWait(currentFlight()), 2, maneuverPanel.burnReady),
+          // The one reason this fast level is refused now, '' when it is allowed (warp-refusal.ts).
+          refusal = (level = 10) =>
+            warpRefusal({
+              docking: dockingPilot.active,
+              burn: burnWarpRefusal(maneuverPanel.burnWait(flown), 10, maneuverPanel.burnReady),
+              ascent: ascentWarpRefusal(orbitalPanel.warpWait, level),
+              autopilot: cruisePanel.active,
+              altitude: flown.orbit?.altitude || 0,
+              floor: Math.max(1000, flown.orbit?.body.atmosphereTop ?? 70000),
+              throttle: flown.throttle,
+              keys: keys.size > 0,
+              crashed: flown.crashed,
+              touch: document.body.classList.contains('touch')
+            }),
+          // The piloted vessel's plans have their stop above; another vessel's stop the coast once.
+          passed = (plan: object) =>
+            plan === flown.maneuver || plan === flown.transferGuide || courtesy.passed(plan),
+          railsBlocker = () => {
+            const stop = coastBlocker(flown, {input: input || !!state.launchPilot, passed});
+            if (stop)
+              return stop.vesselId === coastAnchor(flown)
+                ? stop.reason
+                : coastBlockerText(stop) + '（終わるまで50倍まで）';
+            const near = coastProximity(flown);
+            return near ? coastBlockerText(near) : '';
+          };
+        setWarpGate(level =>
+          level <= 1
+            ? ''
+            : level <= 4
+              ? physicalStop()
+              : refusal(level) || (level > 50 && Number(hud.warp.value) <= 50 ? railsBlocker() : '')
+        );
+        const stopNow = physicalStop(),
+          refusedNow = refusal();
+        // Automatic time warp (auto-warp.ts): while an autopilot only waits, or on the way to a burn the
+        // player flies, the game selects the warp from what the player could select at this moment. This is
+        // the one place it is applied.
+        const waitingFor = () =>
+            waitForPower(flown, maneuverPanel.autoWarp(flown) ?? orbitalPanel.autoWarp()) ??
+            descentPhase(state.launchPilot, state.launchPilot instanceof ReturnPilot) ??
+            burnApproach(flown.maneuver, autopilotFlying(), ignitionIn) ??
+            pointApproach(flown.universalTime, autopilotFlying(), () =>
+              flown.maneuver && !flown.maneuver.complete ? ignitionIn() : Infinity
+            ),
+          waiting = waitingFor(),
           autoWarp = stepAutoWarp({
             phase: waiting,
+            busy: !autopilotFlying() ? '' : flown.throttle > 0 ? '動力飛行中' : '噴射の準備中',
             selected: Number(hud.warp.value),
-            physicalStop,
-            refusal,
+            physicalStop: stopNow,
+            refusal: refusedNow,
             railsBlocker:
-              waiting && !refusal && autoWarpEnabled()
-                ? (coastEligibility(state.flight, {input: keys.size > 0 || !!state.launchPilot}) ?? '')
+              waiting && !refusedNow
+                ? railsBlocker() || (rails.waits(flown.vesselId, flown.universalTime) ? '他機体への接近' : '')
                 : ''
           });
         if (autoWarp.warp !== null) {
           hud.warp.value = String(autoWarp.warp);
           physicsClock.reset();
         }
-        const autoSelected = hud.warp.value;
-        const physicalSelected = [2, 4].includes(Number(hud.warp.value));
-        if (physicalSelected ? !!physicalStop : !!refusal) {
-          if (physicalSelected) setText(hud.warpStatus, '通常速度へ：' + physicalStop);
-          else if (Number(hud.warp.value) > 1) setText(hud.warpStatus, '通常速度へ：' + refusal);
+        // 「噴射前まで加速」 ended before the burn: that was the one stop.
+        if (approaching && !warpingToBurn()) courtesy.announce(flown, ignitionIn);
+        approaching = warpingToBurn();
+        const wanted = Number(hud.warp.value);
+        if (wanted <= 4 ? wanted > 1 && !!stopNow : !!refusal(wanted)) {
+          announceRefusal('通常速度へ：', wanted);
           hud.warp.value = '1';
+        } else if (handBudget <= 0) {
+          if (wanted > 1) {
+            announceWarp('通常速度へ：まもなく予定の噴射です（もう一度上げられます）');
+            hud.warp.value = '1';
+          }
+          courtesy.announce(flown, ignitionIn);
         }
         const selectedWarp = Number(hud.warp.value);
+        // What the line under the warp says while nothing happens; a stop is news (warp-gate.ts).
+        let warpState = '通常速度 · 1倍';
         try {
           if (selectedWarp > 50) {
             physicsClock.reset();
             const world = currentWorldRuntime();
             world.replace(state.flight);
-            const result = world.coast(Math.max(0.000001, Math.min(dt * selectedWarp, maneuverWarp)), {
-              input: keys.size > 0 || !!state.launchPilot,
-              maxSteps: 64
-            });
-            showCoastBlocker(result.blocker);
-            setText(
-              hud.warpStatus,
-              result.reason
-                ? '通常速度へ：' + showCoastBlocker(result.blocker)
-                : '高速航行中 · 姿勢固定 / SAS・RCS停止 · 発電・冷却は継続' +
-                    (result.remaining > 0.01 ? ' · 処理上限に合わせ減速' : '')
+            const result = world.coast(
+              Math.max(0.000001, Math.min(dt * selectedWarp, maneuverWarp, handBudget)),
+              {
+                input: keys.size > 0 || !!state.launchPilot,
+                maxSteps: 64,
+                passed
+              }
             );
-            if (result.reason) hud.warp.value = '1';
+            const blocked = showCoastBlocker(result.blocker);
+            warpState = selectedWarp + '倍で加速中 · 向きは固定';
+            if (result.reason) {
+              // Another vessel's trouble leaves the fastest warp that steps its physics too.
+              const fallback =
+                result.blocker && !refusal(50) ? coastFallback(result.blocker, coastAnchor(flown)) : 1;
+              hud.warp.value = String(fallback);
+              // Longer each time they are refused at once: a craft that stays near does not make the warp flicker.
+              rails.refused(flown.vesselId, flown.universalTime, result.advanced);
+              // Said until the warp is touched again: the button beside it leads to the vessel.
+              announceWarp(
+                fallback === 50
+                  ? '50倍へ：' + blocked + (result.blocker?.near ? '' : '（終わるまで50倍まで）')
+                  : '通常速度へ：' + blocked,
+                !!result.blocker?.vesselId
+              );
+              if (result.blocker?.code === 'maneuver')
+                for (const v of fleet(flown))
+                  if (v.parts.some(p => p.id === result.blocker?.vesselId)) courtesy.pass(v);
+            }
           } else {
-            const physicsResult = physicsClock.advance(dt, selectedWarp, step => {
+            physicsClock.advance(dt, selectedWarp, step => {
               if (state.launchPilot) {
                 const piloted = currentFlight();
-                if (keys.size || piloted.crashed) {
-                  state.launchPilot = null;
-                  hud.autoLaunch.textContent = '自動軌道投入（見本用）';
-                } else {
+                if (piloted.crashed) stopDemoPilot('機体損傷');
+                else {
                   const before = piloted.parts,
                     count = before.length;
                   state.launchPilot.update(piloted);
                   showBrakeState(hud.brake, piloted.brake);
                   hud.sas.classList.toggle('active', piloted.sas);
-                  setText(hud.sas, 'SAS ' + (piloted.sas ? 'ON' : 'OFF'));
+                  setText(hud.sas, sasCaption(piloted));
                   // Parts the pilot staged away disappear at once.
                   if (piloted.parts !== before || piloted.parts.length !== count) {
                     const kept = new Set(piloted.parts.map(p => p.id));
@@ -255,9 +333,11 @@ export function startFrameLoop(
                   }
                 }
               }
-              maneuverPanel.step(currentFlight(), step);
-              orbitalPanel.step(currentFlight(), step);
-              const autopilotCommands = cruisePanel.step(currentFlight(), step);
+              // Attitude keys held: every autopilot yields the attitude to the player (pilot-takeover.ts).
+              const manual = attitudeHeld(keys);
+              maneuverPanel.step(currentFlight(), step, manual);
+              orbitalPanel.step(currentFlight(), step, manual);
+              const autopilotCommands = cruisePanel.step(currentFlight(), step, manual);
               const dockingCommands = dockingPilot.active ? dockingPilot.step(currentFlight(), step) : {};
               const stepped = currentFlight(),
                 world = currentWorldRuntime(),
@@ -287,41 +367,52 @@ export function startFrameLoop(
               updateFlightChallenges();
               if (state.launchPilot?.done) {
                 const completionMessage = state.launchPilot.completionMessage;
-                state.launchPilot = null;
-                hud.autoLaunch.textContent = '自動軌道投入（見本用）';
+                stopDemoPilot(state.launchPilot.phase, {done: true});
                 notify(completionMessage);
               }
-              if (selectedWarp > 1 && physicalWarpStop(currentFlight(), keys.size > 0)) {
+              const stop =
+                selectedWarp > 1
+                  ? physicalStop() ||
+                    (selectedWarp > 4 ? ascentWarpRefusal(orbitalPanel.warpWait, selectedWarp) : '')
+                  : '';
+              if (stop) {
                 hud.warp.value = '1';
-                setText(hud.warpStatus, '通常速度へ：' + physicalWarpStop(currentFlight(), keys.size > 0));
+                // Counts on with the other clocks for as long as it applies.
+                if (warpRefusedAt(selectedWarp)) announceRefusal('通常速度へ：', selectedWarp);
+                else announceWarp('通常速度へ：' + stop);
                 return false;
               }
             });
-            if (Number(hud.warp.value) > 1)
-              setText(
-                hud.warpStatus,
-                '物理計算 ' +
-                  selectedWarp +
-                  '倍 · 推力・空力・熱・接地を継続' +
-                  (physicsResult.limited ? ' · 処理上限に合わせ減速' : '')
-              );
+            if (selectedWarp > 1) warpState = selectedWarp + '倍で加速中';
           }
         } catch (error) {
           // A throwing step must not end the frame before it renders. Coasting falls back to normal
           // speed; at normal speed the step would throw again every frame, so the flight pauses.
           if (selectedWarp > 50) {
             hud.warp.value = '1';
-            setText(hud.warpStatus, '通常速度へ：' + errorMessage(error));
+            announceWarp('通常速度へ：' + errorMessage(error));
           } else {
             console.error(error);
             flightPause.set(true);
             notify('物理計算を続けられないため一時停止しました：' + errorMessage(error));
           }
         }
-        // The status line says that the autopilot does the warping and what it waits for; a stop this
-        // frame keeps its own reason.
-        if (autoWarp.status !== null && hud.warp.value === autoSelected && !flightPause.paused)
-          setText(hud.warpStatus, autoWarp.status);
+        // A countdown on the line steps with the other instruments, everything else at once.
+        if (!flightPause.paused) {
+          // Whatever the line has to say, the speed that is really reached stays on it.
+          const slow = realWarp.note(now, flown, Number(hud.warp.value)),
+            text =
+              (warpNews() ||
+                autoWarpStatus(waiting && waitingFor()) ||
+                (Number(hud.warp.value) > 1 ? warpState : '通常速度 · 1倍')) + slow,
+            kind = text.replace(/\d+/g, '');
+          if (kind !== warpLineKind || instrumentsDue(now)) {
+            // New words on the line bring the other instruments along in this frame.
+            if (kind !== warpLineKind) refreshInstruments();
+            warpLineKind = kind;
+            setText(hud.warpStatus, text);
+          }
+        }
       }
       if (shroudParts !== state.flight.parts) {
         shroudParts = state.flight.parts;
@@ -414,23 +505,12 @@ export function startFrameLoop(
         );
       }
       updateFlightEffects(state.flight);
-      setText(hud.alt, (state.flight.orbit?.altitude || 0).toFixed(1));
-      setText(
-        hud.speed,
-        navigationVelocity(
-          flightCenter(),
-          state.flight.vel,
-          state.flight.universalTime,
-          state.flight.navigationFrame
-        )
-          .length()
-          .toFixed(1)
-      );
-      setText(hud.navigationFrame, state.flight.navigationFrame === 'surface' ? '対地速度' : '軌道速度');
-      const navigationAuto = String(state.flight.navigationAuto !== false);
-      if (hud.navigationAuto.getAttribute('aria-pressed') !== navigationAuto)
-        hud.navigationAuto.setAttribute('aria-pressed', navigationAuto);
-      setText(hud.vspeed, (state.flight.orbit?.vertical || 0).toFixed(1));
+      const [altitude, altitudeUnit] = formatAltitude(state.flight.orbit?.altitude || 0);
+      setText(hud.alt, altitude);
+      setText(hud.altUnit, altitudeUnit);
+      updateSpeed(state.flight, hud.speed, hud.navigationFrame, hud.navigationAuto);
+      updateOrbitDetail();
+      setText(hud.vspeed, formatFixed(state.flight.orbit?.vertical || 0, 1));
       setText(hud.throttleVal, Math.round(state.flight.throttle * 100) + '%');
       // The trim follows the flight: switching SAS off hands its pitch trim over (sas-trim.ts).
       const trimPercent = String(Math.round(state.flight.trim * 100));
@@ -452,18 +532,20 @@ export function startFrameLoop(
           ? [...state.flight.thermal.values()].some(s => s.failed)
             ? '熱損傷 — 耐熱限界を超えました'
             : '機体損傷 — 組立棟で設計を見直してください'
-          : `T+ ${state.flight.time.toFixed(1)}s · 燃料 ${Math.round(state.flight.fuelRatio * 100)}% · ${state.launchPilot ? state.launchPilot.message : state.flight.landed ? '着地' : state.flight.started ? '飛行中' : ['orbit', 'moon-orbit', 'moon-surface', 'transfer'].includes(state.flight.environment) ? '初期円軌道・惰性飛行' : state.flight.environment === 'entry' ? '再突入試験 · SAS逆行で遮熱' : state.flight.environment === 'drop' ? 'カプセル降下試験' : '点火待機'}`
+          : `T+ ${formatDuration(state.flight.time)} · ${state.launchPilot ? state.launchPilot.message : state.flight.landed ? '着地' : state.flight.started ? '飛行中' : ['orbit', 'moon-orbit', 'moon-surface', 'transfer'].includes(state.flight.environment) ? '初期円軌道・惰性飛行' : state.flight.environment === 'entry' ? '再突入試験 · SAS逆行で遮熱' : state.flight.environment === 'drop' ? 'カプセル降下試験' : '点火待機'}`
       );
-      if (now - state.infoTime > 250) {
+      if (instrumentsDue(now)) {
         failureLog.update(state.flight);
         updateInfo();
         updateOrbit();
         updateNavigation();
         updateDebrisList();
+        instrumentTick();
         state.infoTime = now;
       }
     }
     if (hud && flightPause.paused) {
+      realWarp.reset();
       keys.clear();
       physicsClock.reset();
       flightPause.refresh();
@@ -487,6 +569,19 @@ export function startFrameLoop(
         zoomByKeys(controls, cameraKeys, cameraDt);
       }
     }
+    // In flight the view cannot be turned below the ground or the sea (camera-up.ts groundPolarLimit).
+    if (state.flight) {
+      const time = state.flight.universalTime,
+        body = referenceBody(controls.target, time),
+        targetAltitude = bodyAltitude(controls.target, time);
+      controls.maxPolarAngle = groundPolarLimit(
+        body.radius,
+        targetAltitude,
+        camera.position.distanceTo(controls.target),
+        Math.max(CAMERA_GROUND_MARGIN, camera.near * 2),
+        targetAltitude < 0 && overWater(controls.target, time, body)
+      );
+    } else controls.maxPolarAngle = Math.PI;
     controls.update();
     if (!state.flight && !state.atCenter)
       keepAboveFloor(camera.position, controls.target, state.workshopFloor);
@@ -510,7 +605,7 @@ export function startFrameLoop(
         ) || null;
     // Exposure and the balance of sun, sky fill and reflections for where the camera is (flight-lighting.ts).
     if (state.flight && state.flightScenery)
-      lightFlight(pipeline, scene, sun, ambient, camera, state.flight.universalTime);
+      lightFlight(pipeline, scene, sun, ambient, camera, state.flight.universalTime, controls.target);
     else lightWorkshop(pipeline, scene);
     if (highlight.visible) highlight.update();
     if (partHover.visible) {

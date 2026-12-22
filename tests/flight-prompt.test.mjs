@@ -47,7 +47,7 @@ const cruise = {
 };
 test('alerts: fuel low and out, cabin heat, stall; most severe first', () => {
   assert.deepEqual(flightAlerts(cruise), []);
-  assert.deepEqual(flightAlerts({...cruise, fuelRatio: 0.07}), [{level: 'warn', text: '燃料 残り 7%'}]);
+  assert.deepEqual(flightAlerts({...cruise, fuelRatio: 0.07}), [{level: 'warn', text: '全段の燃料 残り 7%'}]);
   assert.deepEqual(flightAlerts({...cruise, fuelRatio: 0}), [{level: 'danger', text: '燃料切れ'}]);
   assert.deepEqual(
     flightAlerts({...cruise, fuelRatio: 0.05, heat: 'warning', stalled: true}).map(a => a.level),

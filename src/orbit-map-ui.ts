@@ -3,6 +3,7 @@
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
 import * as T from 'three';
+import {stopDemoPilot} from './demo-pilot.js';
 import {transit} from './transition-veil.js';
 import {instrumentForward} from './command-frame.js';
 import {mountFiniteBurn} from './finite-burn-panel.js';
@@ -10,15 +11,40 @@ import {deorbitPlan} from './deorbit-plan.js';
 import {mountMapThrottle, maneuverCountdown} from './map-throttle.js';
 import {mountManeuverStop} from './maneuver-stop.js';
 import {mapVessels} from './map-vessels.js';
-import {maneuverEditValues, createManeuverNode, maneuverDirection} from './maneuver-node.js';
-import {mountFlightMap, mountMapPanels} from './flight-map.js';
+import {
+  maneuverEditRefusal,
+  maneuverEditValues,
+  createManeuverNode,
+  maneuverComponents,
+  maneuverOverdue,
+  maneuverUntouched,
+  type ManeuverNodeRecord
+} from './maneuver-node.js';
+import {mountFlightMap, mountMapPanels, type MapBurn, type MapBurnChange} from './flight-map.js';
+import {attitudeReading} from './attitude-state.js';
+import {burningStageFuel} from './stage-fuel.js';
+import {autopilotStatus, stopBurnExecution} from './autopilot-status.js';
+import {nodeTiming, spendsPlan} from './node-timing.js';
+import {captureBurnEstimate} from './lunar-capture.js';
+import {burnPrecision} from './burn-precision.js';
+import {airPrompt} from './periapsis-watch.js';
+import {plannedOrbit, type PlanForecast} from './plan-forecast.js';
+import {vesselForecast} from './vessel-forecast.js';
+import {followEncounter} from './moon-encounter.js';
+import {homePeriapsis, moonStep, moonStepNode} from './moon-mission.js';
+import {mountMapPlanner, PICK_POINT, type RetimeChoice, type RetimeChoices} from './map-planner.js';
+import {goalPlan, replanGoal} from './maneuver-operations.js';
+import {mountMapTimeStrip} from './map-time-strip.js';
+import {mountMapOrbitPanel} from './map-orbit-panel.js';
 import {fleet} from './fleet.js';
 import {setTarget} from './relative-navigation.js';
-import {apsisPlan, formatDuration} from './orbit-plan.js';
-import {maneuverPreview} from './maneuver.js';
-import {mountTrajectoryPanel} from './trajectory-panel.js';
-import {bodyOrbitState} from './celestial.js';
-import {closest} from './dom.js';
+import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
+import {maneuverPreview, type ManeuverComponents} from './maneuver.js';
+import {mountMoonPanel} from './moon-panel.js';
+import {bodyOrbitState, type OrbitState} from './celestial.js';
+import type {Flight} from './core.js';
+import {closest, setText} from './dom.js';
+import {refreshInstruments} from './instrument-tick.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
@@ -29,55 +55,53 @@ type MapPanels = {
   mapThrottle: ReturnType<typeof mountMapThrottle>;
   mapStopAssist: ReturnType<typeof mountManeuverStop>;
   flightMap: ReturnType<typeof mountFlightMap>;
+  planner: ReturnType<typeof mountMapPlanner>;
+  moonPanel: ReturnType<typeof mountMoonPanel>;
+  strip: ReturnType<typeof mountMapTimeStrip>;
+  orbitPanel: ReturnType<typeof mountMapOrbitPanel>;
 };
 let mounted: MapPanels | null = null;
 function mapPanels(): MapPanels {
   if (!mounted) throw Error('軌道図のパネルがまだ作られていません');
   return mounted;
 }
+function showOrbitDetail(o: Pick<OrbitState, 'speed' | 'circularSpeed' | 'gravity'>) {
+  setText(
+    $('#orbitDetail', 'small'),
+    '軌道速度 ' +
+      o.speed.toFixed(1) +
+      ' m/s · 円軌道速度 ' +
+      o.circularSpeed.toFixed(0) +
+      ' m/s · 重力 ' +
+      o.gravity.toFixed(2) +
+      ' m/s²'
+  );
+}
+/** With the 機体 panel open its speed is written with the readout above the ball, every frame, from the same state. */
+export function updateOrbitDetail() {
+  const {orbit} = currentFlight();
+  if (orbit && !document.body.classList.contains('inspector-closed')) showOrbitDetail(orbit);
+}
 export function updateOrbit() {
+  // Called out of turn (a press in the planner), it is followed by all the others.
+  refreshInstruments();
   const fl = currentFlight(),
     {scene} = sceneCore(),
-    o = fl.orbit || bodyOrbitState(flightCenter(), fl.vel, fl.universalTime),
-    km = (x: number) => (Number.isFinite(x) ? (x / 1000).toFixed(1) + ' km' : '∞'),
-    ap = apsisPlan(o).apoapsis;
+    o = fl.orbit || bodyOrbitState(flightCenter(), fl.vel, fl.universalTime);
+  // Body and situation only: the heights and times are the rows beside the navball (flight-readouts.ts).
   $('#orbitInfo', 'b').textContent =
     o.body.name +
     ' · ' +
-    (o.stable
-      ? '周回軌道'
-      : o.energy >= 0
-        ? '脱出軌道'
-        : o.periapsis < 0
-          ? 'このままだと地表へもどる道すじ'
-          : 'このままだと大気へもどる道すじ') +
-    ' · 最高点 ' +
-    km(o.apoapsis) +
-    (ap && typeof ap.time === 'number' && Number.isFinite(ap.time)
-      ? '（あと ' + maneuverCountdown(ap.time) + '）'
-      : '') +
-    // The lowest point of a path that ends in the ground is under it: a negative height says nothing.
-    (o.periapsis < 0 && o.energy < 0 ? '' : ' · 最低点 ' + km(o.periapsis));
-  $('#orbitInfo', 'b').title = '現在の速度から求めた二体軌道の予測。今後の噴射・空気抵抗は含みません。';
-  $('#maneuverHud', 'small').textContent = fl.maneuver
-    ? fl.maneuver.complete
-      ? fl.throttle > 0
-        ? '予定Δv到達 · Xで停止'
-        : '予定Δv到達 · 噴射停止'
-      : '計画残り ' +
-        new T.Vector3(...fl.maneuver.remaining).length().toFixed(1) +
-        ' m/s · ' +
-        (fl.maneuver.time >= fl.time ? '噴射まで ' : '予定から ') +
-        maneuverCountdown(Math.abs(fl.maneuver.time - fl.time))
-    : '';
-  $('#orbitDetail', 'small').textContent =
-    '軌道速度 ' +
-    o.speed.toFixed(1) +
-    ' m/s · 円軌道速度 ' +
-    o.circularSpeed.toFixed(0) +
-    ' m/s · 重力 ' +
-    o.gravity.toFixed(2) +
-    ' m/s²';
+    (fl.landed || fl.telemetry.groundContact
+      ? '地上'
+      : o.stable
+        ? '周回軌道'
+        : o.energy >= 0
+          ? '脱出軌道'
+          : o.periapsis < 0
+            ? 'このままだと地表へもどる道すじ'
+            : 'このままだと大気へもどる道すじ');
+  showOrbitDetail(o);
   if (!$('#orbitOverlay', 'section').hidden) updateOrbitPlan(o);
   const sky = scene.background;
   if (!(sky instanceof T.Color)) throw Error('空の色が設定されていません');
@@ -94,7 +118,7 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
     () => state.flight,
     value => {
       stopPilots();
-      state.launchPilot = null;
+      stopDemoPilot('スロットル操作');
       currentFlight().throttle = value;
       $('#throttle', 'input').value = String(value * 100);
       updateOrbit();
@@ -120,9 +144,410 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
     (id, control) => {
       const target = state.flight && fleet(state.flight).find(v => v.vesselId === id);
       if (target) void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(target), control);
-    }
+    },
+    {
+      change: (kind, change) => (kind === 'plan' ? changePlan(change) : changeDraft(change)),
+      leaveDraft
+    },
+    moonDoor
   );
-  mounted = {finiteBurnPanel, mapThrottle, mapStopAssist, flightMap};
+  const planner = mountMapPlanner({
+    getFlight: () => state.flight,
+    forward: f => instrumentForward(f.rocketAxes, f.instrumentRotation).applyQuaternion(f.q),
+    refresh: () => {
+      if (state.flight) updateOrbit();
+    },
+    create: createPlan,
+    retimeChoices,
+    retime: retimePlan,
+    replanChoice,
+    replan,
+    undo: undoReplacement,
+    undoable,
+    moon: moonDoor
+  });
+  const moonPanel = mountMoonPanel($('#mapPlanPanel', 'details'), moonDoor);
+  const strip = mountMapTimeStrip($('#orbitOverlay', 'section')),
+    orbitPanel = mountMapOrbitPanel($('#mapOrbitPanel', 'details'), at => planner.circularize(at));
+  mounted = {finiteBurnPanel, mapThrottle, mapStopAssist, flightMap, planner, moonPanel, strip, orbitPanel};
+  resetOrbitMap();
+}
+/** The map and the planner as a new flight finds them: nothing chosen, nothing typed, the default view. */
+export function resetOrbitMap(): void {
+  if (!mounted) return;
+  mounted.planner.reset();
+  mounted.flightMap.reset();
+}
+/** The plan whose numbers were put into the planner's fields to be changed. */
+let edited: ManeuverNodeRecord | null = null;
+/** Fixes the plan in the planner's fields as the vessel's node; '' or why it cannot. */
+function createPlan(executionThrottle: number): string {
+  const f = state.flight,
+    {finiteBurnPanel, flightMap} = mapPanels(),
+    location = $('#planLocation', 'select');
+  if (!f) return '飛行中の機体がありません';
+  try {
+    const preview = maneuverPreview(flightCenter(), f.vel, planLocation(), planDeltaV(), f.universalTime, 2),
+      options: import('./maneuver-node.js').ManeuverNodeOptions = {
+        plannedThrottle: finiteBurnPanel.plannedThrottle(preview),
+        ...flightMap.plannedOptions(preview)
+      };
+    if (location.value === 'now' && options.plannedThrottle === undefined && options.rendezvous === undefined)
+      options.onAlignment = true;
+    const replacement = createManeuverNode(preview, f.time, options);
+    // Only the same plan, edited, keeps the choice of a cut-off: carried over to a new one it would act unasked.
+    if (f.maneuver && edited === f.maneuver) keepBurnChoices(f.maneuver, replacement);
+    const goal = mapPanels().planner.goal();
+    if (goal && options.rendezvous === undefined) replacement.goal = goal;
+    if (options.plannedThrottle === undefined && options.rendezvous === undefined)
+      replacement.executionThrottle = executionThrottle;
+    if (options.rendezvous === undefined && burnPrecision() === 0.05) replacement.tolerance = 0.05;
+    if (location.dataset.tolerance === '0.05') {
+      replacement.tolerance = 0.05;
+      delete location.dataset.tolerance;
+    }
+    const instead = fixPlan(f, replacement);
+    mapPanels().planner.editing(false);
+    $('#planEnabled', 'input').checked = false;
+    updateOrbit();
+    notify(instead ? '今までの計画と入れ替えました。' : '噴射計画を作成しました。');
+    return '';
+  } catch (e) {
+    return errorMessage(e);
+  }
+}
+/** Makes `node` the vessel's plan; an unfinished one it takes the place of can be put back. True when there was one. */
+function fixPlan(f: Flight, node: ManeuverNodeRecord): boolean {
+  const before = f.maneuver;
+  replaced = before && !before.complete ? {by: node, before, until: performance.now() + UNDO * 1000} : null;
+  f.maneuver = node;
+  return !!replaced;
+}
+/** The same for the guides of the 機体 panel (the way to the Moon and back). Returns what the player is told of the plan before. */
+export function fixGuidedPlan(node: ManeuverNodeRecord): string {
+  const f = currentFlight();
+  stopBurnExecution('計画の変更');
+  return fixPlan(f, node)
+    ? '今までの計画と入れ替えました（' + UNDO + '秒以内なら軌道マップの「元の計画に戻す」で戻せます）。'
+    : '';
+}
+/** The way to the Moon and back, for the map's card of the Moon, its panel and the planner. */
+const moonDoor = {
+  step: () => {
+    const f = state.flight;
+    return f ? moonStep(f, orbitOf(f)) : null;
+  },
+  /** Makes the plan of the next step; '' or why there is none. */
+  make(): string {
+    const f = state.flight;
+    if (!f) return '飛行中の機体がありません';
+    const {planner} = mapPanels();
+    try {
+      const node = moonStepNode(f, orbitOf(f));
+      stopBurnExecution('計画の変更');
+      const instead = fixPlan(f, node);
+      $('#planEnabled', 'input').checked = false;
+      planner.editing(false);
+      planner.openCreator(false);
+      $('#mapPlanPanel', 'details').open = true;
+      updateOrbit();
+      notify(instead ? '今までの計画と入れ替えました。' : '噴射計画を作成しました。');
+      return '';
+    } catch (error) {
+      return errorMessage(error);
+    }
+  }
+};
+export type MoonDoor = typeof moonDoor;
+const orbitOf = (f: Flight): OrbitState => bodyOrbitState(flightCenter(), f.vel, f.universalTime);
+/** The vessel's plan as the map draws it, with what its handles change. */
+function planOnMap(f: Flight, node: ManeuverNodeRecord, o: OrbitState, ahead: PlanForecast): MapBurn {
+  const impulse = new T.Vector3(...node.remaining),
+    preview = {
+      original: o,
+      orbit: ahead.orbit,
+      universalTime: ahead.universalTime,
+      burnPos: ahead.position,
+      burnVel: ahead.velocity,
+      afterVel: ahead.velocity.clone().add(impulse),
+      impulse,
+      time: ahead.universalTime - f.universalTime,
+      deltaV: impulse.length()
+    };
+  let refusal = maneuverEditRefusal(node, f.universalTime),
+    components: ManeuverComponents | null = null;
+  if (!refusal)
+    try {
+      const {prograde, normal, radial} = maneuverEditValues(node, flightCenter(), f.vel, f.universalTime);
+      components = {prograde, normal, radial};
+    } catch (error) {
+      refusal = errorMessage(error);
+    }
+  return {kind: 'plan', preview, components, refusal};
+}
+/** A drag on the vessel's plan: it is changed itself, and the burn flying it stops first. */
+function changePlan({components, universalTime}: MapBurnChange): string {
+  const f = state.flight,
+    node = f?.maneuver;
+  if (!f || !node) return '計画がありません';
+  try {
+    const refusal = maneuverEditRefusal(node, f.universalTime);
+    if (refusal) return refusal;
+    const preview = maneuverPreview(
+        flightCenter(),
+        f.vel,
+        {universalTime: universalTime ?? node.universalTime},
+        components,
+        f.universalTime,
+        2
+      ),
+      before = Math.hypot(...node.impulse),
+      changed = createManeuverNode(
+        preview,
+        f.time,
+        node.plannedThrottle === undefined ? {} : {plannedThrottle: node.plannedThrottle}
+      );
+    stopBurnExecution('計画の変更');
+    keepBurnChoices(node, changed);
+    keepThrust(node, changed, before, preview.impulse.length());
+    f.maneuver = changed;
+    updateOrbit();
+    return '';
+  } catch (error) {
+    return errorMessage(error);
+  }
+}
+/** A drag on the draft: it goes on as a hand-made one in the planner's fields. */
+function changeDraft({components, universalTime}: MapBurnChange): string {
+  const location = $('#planLocation', 'select');
+  if (universalTime !== undefined) {
+    location.value = 'custom';
+    location.dataset.epoch = String(universalTime);
+  }
+  for (const [id, key] of COMPONENT_FIELDS)
+    $('#' + id, 'input').value = String(Number(components[key].toFixed(4)));
+  $('#planDeltaV', 'input').dispatchEvent(new Event('input', {bubbles: true}));
+  return '';
+}
+const COMPONENT_FIELDS = [
+  ['planDeltaV', 'prograde'],
+  ['planNormal', 'normal'],
+  ['planRadial', 'radial']
+] as const;
+/** Puts the draft away; the vessel's plan is shown again. */
+function leaveDraft(): void {
+  edited = null;
+  const {planner} = mapPanels();
+  $('#planEnabled', 'input').checked = false;
+  planner.editing(false);
+  planner.openCreator(false);
+  if (state.flight) updateOrbit();
+}
+/** How the player wants the burn cut off goes on when the same plan is edited or given another time. */
+function keepBurnChoices(from: ManeuverNodeRecord | null | undefined, to: ManeuverNodeRecord): void {
+  if (from?.stopAtTarget !== undefined) to.stopAtTarget = from.stopAtTarget;
+  // A rendezvous plan's precision is part of its contract, not a choice.
+  if (from?.tolerance !== undefined && !from.rendezvous && !to.rendezvous) to.tolerance = from.tolerance;
+}
+/** The thrust chosen for the size of the burn follows its size; one the player chose stays. */
+function keepThrust(from: ManeuverNodeRecord, to: ManeuverNodeRecord, before: number, after: number): void {
+  if (from.executionThrottle === undefined) return;
+  const {planner} = mapPanels();
+  to.executionThrottle =
+    from.executionThrottle === planner.executionThrottle(before)
+      ? planner.executionThrottle(after)
+      : from.executionThrottle;
+}
+/** For how long (s) a replaced plan can be put back. */
+const UNDO = 15;
+/** The plan the last one took the place of. */
+let replaced: {by: ManeuverNodeRecord; before: ManeuverNodeRecord; until: number} | null = null;
+function undoable(): {deltaV: number; burnIn: number; seconds: number} | null {
+  const seconds = replaced ? (replaced.until - performance.now()) / 1000 : 0;
+  if (!replaced || seconds <= 0 || state.flight?.maneuver !== replaced.by) return null;
+  return {
+    deltaV: Math.hypot(...replaced.before.remaining),
+    burnIn: replaced.before.universalTime - state.flight.universalTime,
+    seconds
+  };
+}
+function undoReplacement(): string {
+  if (!state.flight || !replaced || !undoable()) return '元の計画はもう戻せません';
+  stopBurnExecution('計画の変更');
+  state.flight.maneuver = replaced.before;
+  replaced = null;
+  return '';
+}
+/** A plan that was given another time, with the one it was made as: the other choices still start from that. */
+let retimed: {node: ManeuverNodeRecord; base: ManeuverNodeRecord; chosen: 'soon' | 'orbit'} | null = null;
+/**
+ * The plan `base` at another time: as early as the craft can turn, or the next pass of its point. A plan made
+ * for a goal is computed again for it; a hand-shaped one keeps its Δv.
+ */
+function retimePreview(f: Flight, base: ManeuverNodeRecord, when: 'soon' | 'orbit') {
+  const {planner} = mapPanels(),
+    o = bodyOrbitState(flightCenter(), f.vel, f.universalTime),
+    leadOf = (impulse: T.Vector3) => planner.leadFor(f, impulse, impulse.length()),
+    burnAt = (universalTime: number) => {
+      const wait = universalTime - f.universalTime,
+        at = (components: ManeuverComponents) =>
+          maneuverPreview(flightCenter(), f.vel, {universalTime}, components, f.universalTime, 2);
+      if (base.goal)
+        try {
+          return {preview: at(goalPlan(o, base.goal, wait).components), recomputed: true};
+        } catch (error) {
+          // At its own point the plan's Δv is right as it is; anywhere else it is not.
+          if (when === 'soon') throw error;
+        }
+      return {preview: at(maneuverComponents(base)), recomputed: false};
+    };
+  let lead = leadOf(new T.Vector3(...base.impulse));
+  if (when === 'soon') {
+    const first = burnAt(f.universalTime + lead);
+    if (!base.goal) return first;
+    // Another burn, another turn and another length of it.
+    lead = leadOf(first.preview.impulse);
+    return burnAt(f.universalTime + lead);
+  }
+  if (!(o.energy < 0) || !Number.isFinite(o.period) || o.periapsis < 0)
+    throw Error('周回軌道ではないため、次の周回はありません');
+  let {universalTime} = base;
+  while (universalTime < f.universalTime + lead) universalTime += o.period;
+  return burnAt(universalTime);
+}
+function retimeChoices(): RetimeChoices | null {
+  const f = state.flight,
+    node = f?.maneuver;
+  if (!f || !node || node.complete || node.onAlignment) return null;
+  const moved = retimed?.node === node && maneuverUntouched(node) ? retimed : null,
+    base = moved?.base ?? node,
+    {planner} = mapPanels(),
+    impulse = new T.Vector3(...node.remaining),
+    ignition = nodeTiming(f)?.ignitionIn ?? node.universalTime - f.universalTime,
+    late = maneuverUntouched(node) && (maneuverOverdue(node, f.universalTime) || ignition < 0);
+  if (!late && !moved) return null;
+  const choice = (
+    find: () => {preview: import('./maneuver.js').ManeuverPreview; recomputed: boolean}
+  ): RetimeChoice => {
+    try {
+      const {preview, recomputed} = find();
+      return {orbit: preview.orbit, refusal: '', time: preview.time, recomputed};
+    } catch (error) {
+      return {orbit: null, refusal: errorMessage(error), time: 0, recomputed: false};
+    }
+  };
+  return {
+    orbit: choice(() => retimePreview(f, base, 'orbit')),
+    soon: choice(() => retimePreview(f, base, 'soon')),
+    now: late
+      ? choice(() => {
+          // The burn itself, in space as it was planned, from where the craft is once it points along it.
+          const forward = instrumentForward(f.rocketAxes, f.instrumentRotation).applyQuaternion(f.q),
+            wait = forward.angleTo(impulse) < 0.05 ? 0 : planner.leadFor(f, impulse, impulse.length()),
+            still = {prograde: 0, normal: 0, radial: 0},
+            preview = maneuverPreview(
+              flightCenter(),
+              f.vel,
+              {universalTime: f.universalTime + wait},
+              still,
+              f.universalTime
+            ),
+            orbit = bodyOrbitState(
+              preview.burnPos,
+              preview.burnVel.clone().add(impulse),
+              preview.universalTime,
+              preview.orbit.body
+            );
+          return {preview: {...preview, orbit}, recomputed: false};
+        })
+      : null,
+    wanted: plannedOrbit(base),
+    chosen: moved?.chosen ?? null
+  };
+}
+function retimePlan(when: 'soon' | 'orbit'): string {
+  const f = state.flight,
+    node = f?.maneuver;
+  if (!f || !node) return '計画がありません';
+  try {
+    const base = retimed?.node === node ? retimed.base : node,
+      {preview} = retimePreview(f, base, when),
+      replacement = createManeuverNode(preview, f.time);
+    keepBurnChoices(node, replacement);
+    if (base.goal) replacement.goal = base.goal;
+    keepThrust(node, replacement, Math.hypot(...node.impulse), preview.impulse.length());
+    f.maneuver = replacement;
+    retimed = {node: replacement, base, chosen: when};
+    return '';
+  } catch (e) {
+    return errorMessage(e);
+  }
+}
+/** The plan made again on the present orbit: for its goal, or a hand-shaped one with its Δv. */
+function replanPreview(f: Flight, node: ManeuverNodeRecord, ahead: PlanForecast) {
+  const {planner} = mapPanels(),
+    o = orbitOf(f),
+    leadOf = (impulse: T.Vector3) => planner.leadFor(f, impulse, impulse.length()),
+    at = (location: import('./maneuver.js').ManeuverLocation, components: ManeuverComponents) =>
+      maneuverPreview(flightCenter(), f.vel, location, components, f.universalTime, 2),
+    lead = leadOf(new T.Vector3(...node.impulse));
+  if (node.goal) {
+    const {goal} = node,
+      first = replanGoal(o, goal, lead),
+      // Another burn, another turn and another length of it.
+      plan = replanGoal(o, goal, leadOf(at(first.location, first.components).impulse));
+    return {preview: at(plan.location, plan.components), recomputed: true};
+  }
+  let {universalTime} = node;
+  if (universalTime < f.universalTime + lead)
+    if (o.energy < 0 && Number.isFinite(o.period) && o.periapsis >= 0)
+      while (universalTime < f.universalTime + lead) universalTime += o.period;
+    else universalTime = f.universalTime + lead;
+  // Spent on something else, all of the burn is still to be made; else what is left of it.
+  const components = maneuverComponents(ahead.drift === 'thrust' ? node : {...node, impulse: node.remaining});
+  return {preview: at({universalTime}, components), recomputed: false};
+}
+function replanChoice(ahead: PlanForecast): RetimeChoice | null {
+  const f = state.flight,
+    node = f?.maneuver;
+  if (!f || !node || node.complete || !ahead.drift) return null;
+  const none = {orbit: null, time: 0, recomputed: true};
+  if (node.rendezvous)
+    return {...none, refusal: '目標への計画です。左の「目標 / 接近」で案を作り直してください'};
+  // The way to the Moon and back is a search: it is made on the press.
+  if (node.departure || node.capture || node.returnPlan) {
+    const step = moonStep(f, orbitOf(f)),
+      kind = node.departure ? 'departure' : node.capture ? 'capture' : 'return';
+    return {...none, refusal: step.kind === kind ? step.refusal : '今の軌道では作り直せません', search: true};
+  }
+  try {
+    const {preview, recomputed} = replanPreview(f, node, ahead);
+    return {orbit: preview.orbit, refusal: '', time: preview.time, recomputed};
+  } catch (error) {
+    return {...none, refusal: errorMessage(error)};
+  }
+}
+function replan(): string {
+  const f = state.flight,
+    node = f?.maneuver;
+  if (!f || !node) return '計画がありません';
+  try {
+    if (node.departure || node.capture || node.returnPlan) return moonDoor.make();
+    const {preview} = replanPreview(f, node, vesselForecast(f, node, orbitOf(f))),
+      replacement = createManeuverNode(
+        preview,
+        f.time,
+        node.plannedThrottle === undefined ? {} : {plannedThrottle: node.plannedThrottle}
+      );
+    stopBurnExecution('計画の変更');
+    keepBurnChoices(node, replacement);
+    if (node.goal) replacement.goal = node.goal;
+    keepThrust(node, replacement, Math.hypot(...node.impulse), preview.impulse.length());
+    fixPlan(f, replacement);
+    return '';
+  } catch (e) {
+    return errorMessage(e);
+  }
 }
 export function planDeltaV() {
   const value = (id: string) => {
@@ -134,7 +559,13 @@ export function planDeltaV() {
 }
 export function planLocation() {
   const select = $('#planLocation', 'select');
-  return select.value === 'custom' ? {universalTime: Number(select.dataset.epoch)} : select.value;
+  if (select.value === 'custom') {
+    if (!select.dataset.epoch) throw Error(PICK_POINT);
+    return {universalTime: Number(select.dataset.epoch)};
+  }
+  return select.value === 'soon'
+    ? {universalTime: currentFlight().universalTime + mapPanels().planner.lead}
+    : select.value;
 }
 /** The orbit map covers the flight view. */
 export function orbitMapOpen(): boolean {
@@ -165,7 +596,7 @@ export function toggleOrbitMap() {
   }
 }
 export function wireOrbitMapControls() {
-  const {finiteBurnPanel, flightMap} = mapPanels();
+  const {planner} = mapPanels();
   $('#openOrbitMap', 'button').onclick = toggleOrbitMap;
   $('#closeOrbitMap', 'button').onclick = () => ($('#orbitOverlay', 'section').hidden = true);
   for (const control of [
@@ -176,18 +607,10 @@ export function wireOrbitMapControls() {
     $('#planRadial', 'input')
   ])
     control.addEventListener('input', () => {
+      // A plan written into the hand-made fields (typed, dragged, or by another panel) is a manual one.
+      if (control.id !== 'planEnabled') planner.manual();
       if (state.flight) updateOrbit();
     });
-  // A map checkbox or list that was just set gives the keyboard back to the map (arrows and zoom keys,
-  // M, Esc), as a choice in a flight select does (flight-hud.ts).
-  $('#orbitOverlay', 'section').addEventListener('change', e => {
-    const control = e.target;
-    if (
-      control instanceof HTMLSelectElement ||
-      (control instanceof HTMLInputElement && control.type === 'checkbox')
-    )
-      control.blur();
-  });
   $('#planDeorbit', 'button').onclick = () => {
     if (!state.flight) return;
     try {
@@ -198,43 +621,8 @@ export function wireOrbitMapControls() {
       $('#planDeltaV', 'input').value = String(plan.components.prograde);
       $('#planNormal', 'input').value = '0';
       $('#planRadial', 'input').value = '0';
-      $('#planEnabled', 'input').checked = true;
+      planner.manual();
       updateOrbit();
-    } catch (e) {
-      notify(errorMessage(e));
-    }
-  };
-  $('#fixManeuver', 'button').onclick = () => {
-    if (!state.flight) return;
-    try {
-      const preview = maneuverPreview(
-        flightCenter(),
-        state.flight.vel,
-        planLocation(),
-        planDeltaV(),
-        state.flight.universalTime
-      );
-      const nowPlan = $('#planLocation', 'select').value === 'now',
-        options: import('./maneuver-node.js').ManeuverNodeOptions = {
-          plannedThrottle: finiteBurnPanel.plannedThrottle(preview),
-          ...flightMap.plannedOptions(preview)
-        };
-      if (nowPlan && options.plannedThrottle === undefined && options.rendezvous === undefined)
-        options.onAlignment = true;
-      const replacement = createManeuverNode(preview, state.flight.time, options);
-      if (state.flight.maneuver?.stopAtTarget !== undefined)
-        replacement.stopAtTarget = state.flight.maneuver.stopAtTarget;
-      if (state.flight.maneuver?.tolerance !== undefined)
-        replacement.tolerance = state.flight.maneuver.tolerance;
-      if ($('#planLocation', 'select').dataset.tolerance === '0.05') {
-        replacement.tolerance = 0.05;
-        delete $('#planLocation', 'select').dataset.tolerance;
-      }
-      state.flight.maneuver = replacement;
-      $('#cancelManeuverEdit', 'button').hidden = true;
-      $('#planEnabled', 'input').checked = false;
-      updateOrbit();
-      notify('噴射計画を固定しました。');
     } catch (e) {
       notify(errorMessage(e));
     }
@@ -242,31 +630,25 @@ export function wireOrbitMapControls() {
   $('#editManeuver', 'button').onclick = () => {
     if (!state.flight) return;
     try {
-      const values = maneuverEditValues(state.flight.maneuver, state.flight.universalTime);
+      const node = state.flight.maneuver;
+      if (!node) return;
+      const values = maneuverEditValues(node, flightCenter(), state.flight.vel, state.flight.universalTime);
       $('#planLocation', 'select').value = 'custom';
-      $('#planLocation', 'select').dataset.epoch = String(values.universalTime);
-      for (const [id, key] of [
-        ['planDeltaV', 'prograde'],
-        ['planNormal', 'normal'],
-        ['planRadial', 'radial']
-      ] as const)
+      $('#planLocation', 'select').dataset.epoch = String(node.universalTime);
+      for (const [id, key] of COMPONENT_FIELDS)
         $('#' + id, 'input').value = String(Number(values[key].toFixed(6)));
-      $('#planEnabled', 'input').checked = true;
-      $('#cancelManeuverEdit', 'button').hidden = false;
-      $('#mapPlanPanel', 'details').open = true;
+      planner.manual();
+      planner.editing(true);
+      edited = node;
       updateOrbit();
     } catch (error) {
       notify(errorMessage(error));
     }
   };
-  $('#cancelManeuverEdit', 'button').onclick = () => {
-    $('#planEnabled', 'input').checked = false;
-    $('#cancelManeuverEdit', 'button').hidden = true;
-    if (state.flight) updateOrbit();
-  };
+  $('#cancelManeuverEdit', 'button').onclick = leaveDraft;
   $('#alignManeuver', 'button').onclick = () => {
     if (!state.flight?.maneuver) return;
-    state.launchPilot = null;
+    stopDemoPilot('SAS操作');
     state.flight.sas = true;
     state.flight.sasMode = 'maneuver';
     $('#sas', 'button').textContent = 'SAS ON';
@@ -283,7 +665,7 @@ export function wireOrbitMapControls() {
   };
   $('#mapCutoff', 'button').onclick = () => {
     if (state.flight) {
-      state.launchPilot = null;
+      stopDemoPilot('スロットル操作');
       state.flight.throttle = 0;
       $('#throttle', 'input').value = '0';
       updateOrbit();
@@ -292,152 +674,67 @@ export function wireOrbitMapControls() {
 }
 function updateOrbitPlan(o: import('./celestial.js').OrbitState) {
   const fl = currentFlight(),
-    {finiteBurnPanel, mapThrottle, mapStopAssist, flightMap} = mapPanels();
-  mapStopAssist.update();
-  const plan = apsisPlan(o);
-  let preview: import('./flight-map.js').FlightMapPreview | null = null;
-  $('#maneuverResult', 'p').textContent = '比較プレビューはOFFです。';
-  if ($('#planEnabled', 'input').checked) {
-    try {
-      preview = maneuverPreview(flightCenter(), fl.vel, planLocation(), planDeltaV(), fl.universalTime);
-      const km = (x: number) => (Number.isFinite(x) ? (x / 1000).toFixed(1) + ' km' : 'なし（脱出）');
-      $('#maneuverResult', 'p').textContent =
-        '予定地点まで ' +
-        formatDuration(preview.time) +
-        ' · Δv ' +
-        preview.deltaV.toFixed(1) +
-        ' m/s\n予測遠点 ' +
-        km(preview.orbit.apoapsis) +
-        ' / 近点 ' +
-        km(preview.orbit.periapsis) +
-        (preview.orbit.periapsis < 0
-          ? '\n予測軌道は地表と交差します'
-          : preview.orbit.periapsis < preview.orbit.body.atmosphereTop
-            ? '\n予測軌道は大気と交差します'
-            : '');
-    } catch (error) {
-      $('#maneuverResult', 'p').textContent = errorMessage(error);
-    }
-  }
-  const node = fl.maneuver;
-  let editable = false;
-  try {
-    maneuverEditValues(node, fl.universalTime);
-    editable = true;
-  } catch {}
-  $('#editManeuver', 'button').disabled = !editable;
-  $('#alignManeuver', 'button').disabled = !node;
-  $('#clearManeuver', 'button').disabled = !node;
-  $('#fixedManeuverStatus', 'p').textContent = '計画なし';
-  if (node) {
-    const remaining = new T.Vector3(...node.remaining).length(),
-      dt = node.time - fl.time,
-      forward = instrumentForward(fl.rocketAxes, fl.instrumentRotation).applyQuaternion(fl.q),
-      direction = maneuverDirection(node);
-    if (!direction) throw Error('噴射方向が分かりません');
-    const angle = (forward.angleTo(direction) * 180) / Math.PI;
-    $('#fixedManeuverStatus', 'p').textContent =
-      (node.complete
-        ? fl.throttle > 0
-          ? '目標Δv到達：スロットルを切ってください'
-          : '目標Δv到達 · 噴射停止'
-        : dt >= 0
-          ? '噴射まで ' + maneuverCountdown(dt)
-          : '予定時刻から ' + maneuverCountdown(-dt)) +
-      '\n残り ' +
-      remaining.toFixed(node.tolerance === 0.05 ? 2 : 1) +
-      ' m/s · 方向差 ' +
-      angle.toFixed(1) +
-      '°' +
-      (node.plannedThrottle && !node.complete
-        ? '\n計画推力 ' +
-          Math.round(node.plannedThrottle * 100) +
-          '%' +
-          (fl.throttle > 0 && Math.abs(fl.throttle - node.plannedThrottle) > 0.0001
-            ? ' · 現在 ' + Math.round(fl.throttle * 100) + '% ⚠'
-            : '')
-        : '');
-    if (!preview)
-      preview = {
-        orbit: bodyOrbitState(
-          new T.Vector3(...node.position),
-          new T.Vector3(...node.velocity),
-          node.capture?.midTime ??
-            node.returnPlan?.midTime ??
-            node.departure?.midTime ??
-            node.universalTime ??
-            fl.universalTime + node.time - fl.time
-        )
-      };
-  }
-  mapThrottle.update(
-    preview?.impulse?.length() ?? (node && !node.complete ? new T.Vector3(...node.remaining).length() : null)
-  );
-  const finite = finiteBurnPanel.update(preview, node);
-  if (finite) {
-    if (!preview) throw Error('有限噴射の比較には予定軌道が必要です');
-    preview = {...preview, finite};
-  }
-  flightMap.update(o, preview, mapVessels(fl));
-  $('#mapFlightState', 'p').textContent =
-    '現在 ' + o.speed.toFixed(1) + ' m/s · スロットル ' + Math.round(fl.throttle * 100) + '%';
-  $('#orbitKind', 'span').textContent = {
-    circular: 'ほぼ円軌道',
-    ellipse: o.periapsis < 0 ? '地表へもどる道すじ（弾道飛行）' : '楕円軌道',
-    escape: '脱出軌道',
-    radial: '半径方向の飛行'
-  }[plan.kind];
-  $('#orbitCaution', 'p').textContent = plan.caution;
-  $('#orbitPeriod', 'p').textContent = '公転周期 ' + formatDuration(plan.period);
-  for (const key of ['apoapsis', 'periapsis'] as const) {
-    const point = plan[key],
-      name = key === 'apoapsis' ? '遠点' : '近点';
-    $('#' + key + 'Plan', 'p').textContent = point
-      ? name +
-        ' ' +
-        (point.altitude / 1000).toFixed(1) +
-        ' km\n到達まで ' +
-        formatDuration(point.time ?? Number.NaN) +
-        '\n円軌道化：' +
-        (point.deltaV === null
-          ? '地表内のため不可'
-          : (point.deltaV >= 0 ? '順行 ' : '逆行 ') + Math.abs(point.deltaV).toFixed(1) + ' m/s')
-      : name + '：' + (plan.kind === 'circular' ? '円軌道では方向が定まりません' : 'なし');
-  }
-  $('#orbitPlanNote', 'p').textContent =
-    plan.kind === 'escape'
-      ? '遠点はありません。近点の到達時間「—」は通過済み、または計算対象外です。'
-      : plan.kind === 'circular'
-        ? '遠点・近点を指定する必要がない、ほぼ円形の軌道です。'
-        : 'Δvはその遠点・近点で瞬間的に噴射する場合の目安です。現在位置での噴射量ではありません。';
-}
-export function mountOrbitTrajectory() {
-  return mountTrajectoryPanel($('.mapContent', 'div'), () => {
-    if (!state.flight) return null;
-    let burn: import('./trajectory.js').TrajectoryBurn | null = null,
-      note = '';
-    const time = state.flight.universalTime;
-    if ($('#planEnabled', 'input').checked) {
-      const preview = maneuverPreview(flightCenter(), state.flight.vel, planLocation(), planDeltaV(), time);
-      burn = {time: preview.universalTime, deltaV: preview.impulse.toArray()};
-    } else if (state.flight.maneuver && !state.flight.maneuver.complete) {
-      const node = state.flight.maneuver,
-        burnTime =
-          node.capture?.midTime ??
-          node.returnPlan?.midTime ??
-          node.departure?.midTime ??
-          node.universalTime ??
-          time + node.time - state.flight.time;
-      if (burnTime >= time) burn = {time: burnTime, deltaV: [...node.remaining]};
-      else note = '固定計画は過去のため比較対象外';
-    }
-    return {
-      position: flightCenter().clone(),
-      velocity: state.flight.vel.clone(),
-      time,
-      burn,
-      note,
-      name: state.flight.vesselName || '機体'
-    };
+    {finiteBurnPanel, mapThrottle, mapStopAssist, flightMap, planner, moonPanel, strip, orbitPanel} =
+      mapPanels(),
+    drawn = $('#planEnabled', 'input').checked,
+    // The planner computes while it shows its numbers or draws its orbit.
+    planning = drawn || ($('#mapPlanPanel', 'details').open && $('#planCreator', 'details').open);
+  strip.update({
+    time: fl.time,
+    altitude: o.altitude,
+    speed: o.speed,
+    vertical: o.vertical,
+    stage: burningStageFuel(fl.parts, fl.fuel, fl.active, fl.stage),
+    battery: attitudeReading(fl)?.battery ?? null
   });
+  mapStopAssist.update();
+  const node = fl.maneuver,
+    others = mapVessels(fl),
+    target = others.find(v => v.target && !v.stopped)?.orbit ?? null;
+  const ahead = node ? vesselForecast(fl, node, o) : null;
+  planner.showPlan(o, target, ahead);
+  let draft: import('./maneuver.js').ManeuverPreview | null = null;
+  if (planning) {
+    planner.compute(o, target);
+    let error = '',
+      planned: import('./maneuver.js').ManeuverPreview | null = null;
+    try {
+      planned = maneuverPreview(flightCenter(), fl.vel, planLocation(), planDeltaV(), fl.universalTime, 2);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+    if (planner.showCreator(planned, error) && drawn) draft = planned;
+  }
+  // A finished plan is not drawn any more: the orbit it led to is the one being flown.
+  const plan = node && ahead && !node.complete ? planOnMap(fl, node, o, ahead) : null;
+  $('#alignManeuver', 'button').disabled = $('#clearManeuver', 'button').disabled = !node;
+  // The plan that exists is the one these buttons burn; the draft's times are for a craft without one.
+  mapThrottle.update(
+    plan && node ? Math.hypot(...node.remaining) : (draft?.impulse.length() ?? null),
+    plan && node ? (nodeTiming(fl)?.slowFinish ?? null) : null
+  );
+  const finite = finiteBurnPanel.update(draft, node),
+    withFinite = (burn: MapBurn): MapBurn => (finite ? {...burn, preview: {...burn.preview, finite}} : burn);
+  if (draft)
+    flightMap.update(o, withFinite({kind: 'draft', preview: draft, components: planDeltaV()}), others, plan);
+  else flightMap.update(o, plan && withFinite(plan), others);
+  setText($('#mapFlightState', 'p'), 'スロットル ' + Math.round(fl.throttle * 100) + '%');
+  const apsides = apsisPlan(o),
+    impact = surfaceImpactTime(o);
+  // Only a path that is not simply an orbit needs the warning.
+  const touch = document.body.classList.contains('touch'),
+    plannedPeriapsis = node && !node.complete ? plannedOrbit(node).periapsis : null,
+    air = airPrompt(fl, o, fl.throttle > 0 && !autopilotStatus(), plannedPeriapsis, touch);
+  setText(
+    $('#orbitCaution', 'p'),
+    air
+      ? air.text + (touch ? '' : '（X）')
+      : fl.landed || (o.periapsis >= o.body.atmosphereTop && apsides.kind !== 'escape' && !leavesInfluence(o))
+        ? ''
+        : apsides.caution
+  );
+  orbitPanel.update(o, apsides, impact, !!fl.landed);
+  moonPanel.update(o, draft ?? plan?.preview ?? null, !!draft, flightMap.moonWarp());
 }
+const leavesInfluence = (o: import('./celestial.js').OrbitState) =>
+  o.body.sphereOfInfluence !== undefined && o.body.radius + o.apoapsis >= o.body.sphereOfInfluence;

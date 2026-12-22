@@ -100,7 +100,8 @@ export function lightFlight(
   sun: T.DirectionalLight,
   ambient: T.HemisphereLight,
   camera: T.Camera,
-  time: number
+  time: number,
+  focus?: T.Vector3
 ): void {
   radial.copy(camera.position).sub(center);
   const distance = radial.length(),
@@ -141,6 +142,28 @@ export function lightFlight(
   flightLight.exposure = look.exposure;
   flightLight.environment = look.environment;
   plumePool(scene, time);
+  if (focus) nightFill(camera, focus, distance - PLANET.radius);
+}
+// On the night side a craft would be a black shape against the stars: attitude and stage could be read off
+// the instruments only. While no sunlight reaches it and its engines are out, the engines' lamp (always in
+// the scene, so nothing recompiles) stands beside the camera as a faint cool fill. Only the craft and what
+// flies near it take point lights: planet, clouds and stars stay as they are, and so does every sunlit view.
+const NIGHT_FILL = 0.45,
+  NIGHT_FILL_COLOR = new T.Color(0.72, 0.84, 1),
+  /** Below this height (m) the ground's own lamps and the plume's pool are the light. */
+  NIGHT_FILL_FLOOR = 3000;
+const toCamera = new T.Vector3(),
+  aside = new T.Vector3();
+function nightFill(camera: T.Camera, focus: T.Vector3, height: number): void {
+  const dark = 1 - Math.min(1, luminance(flightLight.sun) / 0.05);
+  if (!lamp || lamp.intensity > 0 || dark <= 0 || height < NIGHT_FILL_FLOOR) return;
+  toCamera.copy(camera.position).sub(focus);
+  const reach = Math.max(5, toCamera.length());
+  // Up and to the right of the camera, so that the hull keeps its shape.
+  aside.set(0.5, 0.7, 0).applyQuaternion(camera.quaternion).multiplyScalar(reach);
+  lamp.position.copy(camera.position).add(aside);
+  lamp.color.copy(NIGHT_FILL_COLOR);
+  lamp.intensity = NIGHT_FILL * dark * lamp.position.distanceToSquared(focus);
 }
 // The plume's light on open ground. The engines' lamp (flight-fx.ts: the one PointLight that is a direct
 // child of the scene) lights the pad, the craft and every standard material, but the terrain, the grass

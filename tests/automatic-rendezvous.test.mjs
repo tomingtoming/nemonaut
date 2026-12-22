@@ -150,7 +150,7 @@ test('timed plan binding, saved contract and target changes never reuse stale gu
     assert.throws(() => b.options({...f}, preview), /作り直し/);
     b.remember(f, preview, p.burn);
     f.maneuver = createManeuverNode(preview, f.time, options);
-    assert.throws(() => maneuverEditValues(f.maneuver, 0), /通常/);
+    assert.throws(() => maneuverEditValues(f.maneuver, centerOfVessel(f), f.vel, 0), /専用の計画/);
     for (const mutate of [
       n => (n.rendezvous.burnThrottle = 0.2),
       n => (n.rendezvous.duration = NaN),

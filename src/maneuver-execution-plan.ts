@@ -16,6 +16,13 @@ export type ManeuverPlanNode = Pick<
 export interface ManeuverSettings {
   throttle?: number;
   timing?: string;
+  /**
+   * What a start that is already past does: 'refuse' (the default) throws; 'now' burns as soon as the
+   * attitude settles, as for a node fixed for "now" (the automatic burn does this for an overdue or
+   * partly burnt node, as MechJeb's "Execute next node" does). `fullDuration` is that of the Δv left,
+   * so a burn stopped half way is overdue by itself.
+   */
+  overdue?: 'refuse' | 'now';
 }
 export interface ManeuverExecutionPlan {
   startTime: number;
@@ -23,6 +30,10 @@ export interface ManeuverExecutionPlan {
   throttle: number;
   timing: string;
   onAlignment?: boolean;
+  /** The start had passed when the plan was made: it burns late. */
+  late?: boolean;
+  /** Of a late plan: its missed start was centred on the node's time. */
+  centered?: boolean;
 }
 // A node fixed for "now" (onAlignment) starts as soon as the attitude settles; its startTime is
 // only the alignment deadline, ALIGNMENT_WINDOW seconds ahead.
@@ -33,9 +44,9 @@ export function maneuverExecutionPlan(
   node: ManeuverPlanNode | null | undefined,
   now: number,
   fullDuration: number,
-  {throttle, timing = 'center'}: ManeuverSettings = {}
+  {throttle, timing = 'center', overdue = 'refuse'}: ManeuverSettings = {}
 ): ManeuverExecutionPlan {
-  if (!node || node.complete) throw Error('未実行のマニューバを固定してください');
+  if (!node || node.complete) throw Error('マップで計画を作成してください');
   if (
     !Number.isFinite(now) ||
     !Number.isFinite(node.universalTime) ||
@@ -66,6 +77,16 @@ export function maneuverExecutionPlan(
     };
   const startTime = node.universalTime - (!fixed && timing === 'center' ? duration / 2 : 0);
   if (duration > 1200) throw Error('20分を超える噴射は未対応です');
+  if (overdue === 'now' && startTime <= now)
+    return {
+      startTime: now + ALIGNMENT_WINDOW,
+      duration,
+      throttle: power,
+      timing: 'start',
+      onAlignment: true,
+      late: true,
+      ...(!fixed && timing === 'center' ? {centered: true} : {})
+    };
   if (startTime <= now) throw Error('噴射開始が過去になります。計画を先へ移してください');
   return {startTime, duration, throttle: power, timing: fixed ? 'start' : timing};
 }

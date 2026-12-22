@@ -22,7 +22,8 @@ export type PhysicsClockStep = (step: number) => boolean | void;
 
 // Frame scheduling only: simulated time advances exclusively through step().
 // Overload discards wall-clock demand, never integrates a larger physics step.
-export function physicalWarpStop(flight: PhysicsClockFlight, input = false): string {
+// `burns` false: the caller deals with planned burns itself (burn-courtesy.ts, warp-refusal.ts).
+export function physicalWarpStop(flight: PhysicsClockFlight, input = false, burns = true): string {
   if (input) return '操縦入力';
   if (flight.crashed) return '機体損傷';
   if (flight.landed) return '着地';
@@ -36,6 +37,7 @@ export function physicalWarpStop(flight: PhysicsClockFlight, input = false): str
     orbit.altitude <= coastSurfaceMargin(flight)
   )
     return '月面降下の減速準備';
+  if (!burns) return '';
   const node = flight.maneuver;
   if (node && !node.complete && node.universalTime - flight.universalTime <= 60) return '予定噴射の直前';
   const transfer = flight.transferGuide;

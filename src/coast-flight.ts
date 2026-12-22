@@ -81,6 +81,8 @@ export interface CoastBlocker {
   otherVesselName: string | null;
   overdue: boolean;
   scheduledTime: number | null;
+  /** Of a proximity: how far apart the two are (m), how fast they close in (m/s, negative: they part) and from what distance the rails carry them. */
+  near?: {distance: number; closing: number; clear: number};
 }
 /** A wreck without failure dynamics: carried along the surface/orbit with its attitude frozen. */
 interface FrozenCoastUpdate extends FrozenSurfaceState {
@@ -106,6 +108,11 @@ interface LiveCoastUpdate {
 export interface CoastOptions {
   input?: boolean;
   maxSteps?: number;
+  /**
+   * Whether this burn plan (a vessel's `maneuver` or `transferGuide`) no longer stops the coast. Given, a plan
+   * whose time has passed does not stop it either; without it every pending plan does.
+   */
+  passed?: (plan: object) => boolean;
 }
 export interface CoastResult {
   universalTime: number;
@@ -162,8 +169,11 @@ export function coolStationary(
   if (done !== parts.length) throw Error('真空冷却の計算上限です');
 }
 
-function deadline(v: BurnScheduleVessel): number {
-  const burn = pendingBurns(v)[0];
+function deadline(v: BurnScheduleVessel, passed?: CoastOptions['passed']): number {
+  const burn = pendingBurns(v).find(b => {
+    const plan = b.kind === 'transfer' ? v.transferGuide : v.maneuver;
+    return !passed || !(b.overdue || (plan && passed(plan)));
+  });
   return burn ? burn.cutoff + 15 : Infinity;
 }
 
@@ -196,15 +206,13 @@ function blocker(
   code: string | null = null,
   other: CoastVessel | null = null
 ): CoastBlocker {
-  const anchor: (x: CoastVessel) => string | null = x =>
-    (x.parts.find(p => PARTS[p.type].control) || x.parts[0])?.id ?? null;
   const scheduled = pendingBurns(v)[0]?.time ?? null;
   return {
     reason,
     code,
-    vesselId: anchor(v),
+    vesselId: coastAnchor(v),
     vesselName: v.vesselName || '名称未設定の機体',
-    otherVesselId: other ? anchor(other) : null,
+    otherVesselId: other ? coastAnchor(other) : null,
     otherVesselName: other?.vesselName || null,
     overdue: code === 'maneuver' && scheduled !== null && scheduled < v.universalTime,
     scheduledTime: code === 'maneuver' ? scheduled : null
@@ -213,6 +221,65 @@ function blocker(
 export function coastBlocker(root: CoastVessel, options: CoastOptions = {}): CoastBlocker | null {
   return worldCoastBlocker(fleet(root), root.universalTime, root, options);
 }
+/** Metres kept free around two vessels on rails, and the least step (s) worth taking there. */
+const CLEARANCE = 100,
+  LEAST_STEP = 0.05;
+function separation(a: CoastVessel, b: CoastVessel): NonNullable<CoastBlocker['near']> & {step: number} {
+  const between = center(b).clone().sub(center(a)),
+    distance = between.length(),
+    velocity = b.vel.clone().sub(a.vel),
+    fastest = velocity.length() + 100;
+  return {
+    distance,
+    closing: distance > 0 ? -velocity.dot(between) / distance : 0,
+    clear: CLEARANCE + LEAST_STEP * 2 * fastest,
+    step: (Math.max(0, distance - CLEARANCE) / fastest) * 0.5
+  };
+}
+/**
+ * Whether two vessels are watched for an encounter: not two wrecks, not two that stand still, and not two
+ * pieces that nobody can fly. Dropped stages near each other are no reason to hold up the craft that left
+ * them; on rails they pass each other untouched.
+ */
+function watched(
+  a: CoastVessel,
+  b: CoastVessel,
+  active: CoastVessel,
+  parked: (v: CoastVessel) => boolean | undefined
+): boolean {
+  const steered = (v: CoastVessel) => v === active || v.parts.some(p => PARTS[p.type].control);
+  return (
+    !((a.crashed && !a.failureDynamics) || (b.crashed && !b.failureDynamics)) &&
+    !(parked(a) && parked(b)) &&
+    (steered(a) || steered(b))
+  );
+}
+/** The vessel too near for the rails right now, which only the first coast step would find out; else null. */
+export function coastProximity(root: CoastVessel): CoastBlocker | null {
+  const vessels = fleet(root);
+  for (let i = 0; i < vessels.length; i++)
+    for (let j = i + 1; j < vessels.length; j++) {
+      const [a, b] = [vessels[i], vessels[j]];
+      if (!watched(a, b, root, isParked)) continue;
+      const {step, ...near} = separation(a, b);
+      if (step < LEAST_STEP) return {...blocker('他機体への接近', a, 'proximity', b), near};
+    }
+  return null;
+}
+/** Seconds of approach below which a neighbour is one to fly past at 1×. */
+const MEETING = 600;
+/**
+ * The warp to fall back to when the rails end: 50×, which steps the physics of every vessel, when only
+ * another vessel is in the way (a dropped stage beside the craft, or falling into the air); 1× when the
+ * flown craft itself has to be flown, or is about to meet somebody.
+ */
+export function coastFallback(b: CoastBlocker, own: string | null): 1 | 50 {
+  if (b.near) return b.near.closing > 0 && b.near.distance / b.near.closing < MEETING ? 1 : 50;
+  return b.vesselId !== own && b.code === 'surface' ? 50 : 1;
+}
+/** The id a blocker names this vessel by. */
+export const coastAnchor = (x: CoastVessel): string | null =>
+  (x.parts.find(p => PARTS[p.type].control) || x.parts[0])?.id ?? null;
 function throttleBlocksCoast(v: CoastVessel, active: CoastVessel): boolean {
   // A lit solid motor thrusts whatever the throttle says, until it is spent.
   if (
@@ -257,7 +324,7 @@ function worldCoastBlocker(
   vessels: readonly CoastVessel[],
   universalTime: number,
   active: CoastVessel,
-  {input = false}: CoastOptions = {},
+  {input = false, passed}: CoastOptions = {},
   parked: (v: CoastVessel) => boolean | undefined = isParked
 ): CoastBlocker | null {
   if (input) return blocker('操作中', active, 'input');
@@ -273,7 +340,7 @@ function worldCoastBlocker(
       return blocker('熱状態を確認してください', v, 'thermal');
     if (parked(v)) continue;
     const limit = coastStepLimit(center(v), v.vel, v.universalTime, {
-      deadline: deadline(v),
+      deadline: deadline(v, passed),
       surfaceMargin: coastSurfaceMargin(v)
     });
     if (limit.dt < 0.05)
@@ -308,7 +375,7 @@ export function advanceWorldCoast(
   universalTime: number,
   activeVesselId: string,
   requested: number,
-  {input = false, maxSteps = 64}: CoastOptions = {}
+  {input = false, maxSteps = 64, passed}: CoastOptions = {}
 ): CoastResult {
   const active = vessels.find(v => v.vesselId === activeVesselId);
   if (
@@ -329,19 +396,20 @@ export function advanceWorldCoast(
   const parkedOf = parkedMemo();
   let advanced = 0,
     steps = 0,
-    blocked = worldCoastBlocker(vessels, universalTime, active, {input}, parkedOf),
+    blocked = worldCoastBlocker(vessels, universalTime, active, {input, passed}, parkedOf),
     reason = blocked?.reason ?? null;
 
   while (!reason && advanced < requested && steps < maxSteps) {
     let dt = Math.min(5, requested - advanced),
       limiting: CoastLimitReason | 'proximity' | null = null,
       limitingVessel: CoastVessel | null = null,
-      nearby: CoastVessel | null = null;
+      nearby: CoastVessel | null = null,
+      near: CoastBlocker['near'];
     for (const v of vessels) {
       if ((v.crashed && !v.failureDynamics) || parkedOf(v)) continue;
       const limit = coastStepLimit(center(v), v.vel, v.universalTime, {
         requested: dt,
-        deadline: deadline(v),
+        deadline: deadline(v, passed),
         surfaceMargin: coastSurfaceMargin(v)
       });
       if (limit.dt < dt) {
@@ -356,22 +424,17 @@ export function advanceWorldCoast(
       for (let j = i + 1; j < vessels.length; j++) {
         const a = vessels[i],
           b = vessels[j];
-        if (
-          (a.crashed && !a.failureDynamics) ||
-          (b.crashed && !b.failureDynamics) ||
-          (parkedOf(a) && parkedOf(b))
-        )
-          continue;
-        const clearance = center(a).distanceTo(center(b)) - 100;
-        const safe = (Math.max(0, clearance) / (a.vel.clone().sub(b.vel).length() + 100)) * 0.5;
-        if (safe < dt) {
-          dt = safe;
+        if (!watched(a, b, active, parkedOf)) continue;
+        const apart = separation(a, b);
+        if (apart.step < dt) {
+          dt = apart.step;
+          near = {distance: apart.distance, closing: apart.closing, clear: apart.clear};
           limiting = 'proximity';
           limitingVessel = a;
           nearby = b;
         }
       }
-    if (dt < 0.05 && dt < requested - advanced) {
+    if (dt < LEAST_STEP && dt < requested - advanced) {
       reason =
         (limiting &&
           {
@@ -382,6 +445,7 @@ export function advanceWorldCoast(
           }[limiting]) ||
         '通常物理が必要';
       blocked = blocker(reason, limitingVessel || active, limiting, nearby);
+      if (nearby && near) blocked.near = near;
       break;
     }
     const time = universalTime,
@@ -523,7 +587,7 @@ export function advanceWorldCoast(
     universalTime = end;
     advanced += dt;
     steps++;
-    blocked = worldCoastBlocker(vessels, universalTime, active, {}, parkedOf);
+    blocked = worldCoastBlocker(vessels, universalTime, active, {passed}, parkedOf);
     reason = blocked?.reason ?? null;
   }
   return {

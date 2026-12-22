@@ -7,8 +7,6 @@ import {centerOfMass} from './center-of-mass.js';
 const Y = new T.Vector3(0, 1, 0);
 /** The flight fields LaunchPilot reads and the actuators it commands. */
 export interface LaunchPilotVessel {
-  navigationAuto: boolean;
-  navigationFrame: string;
   crashed?: boolean;
   started: boolean;
   stageNext(): unknown;
@@ -40,8 +38,6 @@ export class LaunchPilot {
     this.message = '自動実演：離昇';
   }
   update(f: LaunchPilotVessel): void {
-    f.navigationAuto = false;
-    f.navigationFrame = 'orbit';
     if (this.done || f.crashed) {
       f.throttle = 0;
       return;

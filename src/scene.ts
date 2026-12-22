@@ -67,6 +67,11 @@ let base: {
   core: SceneCore | null = null,
   editor: EditorMarkers | null = null,
   selection: SelectionOverlays | null = null;
+/** Whether a press in the workshop starts on empty space (workshop-place.ts answers; camera-up.ts). */
+let emptyPress: (e: PointerEvent) => boolean = () => false;
+export function setEmptyPressTest(test: (e: PointerEvent) => boolean): void {
+  emptyPress = test;
+}
 /** Renderer and scene (first part of the set-up; app.ts then creates the failure visuals). */
 export function createRenderer(canvas: HTMLCanvasElement) {
   const touch = isTouchDevice(),
@@ -129,7 +134,11 @@ export function createView(viewport: HTMLElement): SceneCore {
     'pointerdown',
     e => {
       if (e.target === canvas)
-        controls.mouseButtons = sceneMouseButtons(!!state.flight, e.shiftKey || e.ctrlKey || e.metaKey);
+        controls.mouseButtons = sceneMouseButtons(
+          !!state.flight,
+          e.shiftKey || e.ctrlKey || e.metaKey,
+          !state.flight && emptyPress(e)
+        );
     },
     true
   );

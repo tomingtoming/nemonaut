@@ -21,6 +21,10 @@ expect "tracking opens" "$(ev "()=>{document.getElementById('centerTracking').cl
 ev "()=>{document.getElementById('enterVAB').click();return 1}" >/dev/null; arrived; sleep 3
 expect "part selected" "$(ev "()=>{const c=[...document.querySelectorAll('.partcard')][1];c.click();return document.querySelector('.partcard.active, .partcard[aria-pressed=\"true\"]')?'yes':c?'clicked':'none'}")" 'yes|clicked'
 "$P" -s=$S press Escape >/dev/null 2>&1
+# A new player starts with the rocket that comes home; the checks below place on top of Pioneer / 01.
+expect "default craft" "$(ev "()=>document.getElementById('craftName').value")" 'Pioneer Home'
+expect "orbit figure" "$(ev "()=>document.getElementById('orbitVerdict').textContent")" '✗'
+ev "()=>{document.getElementById('examples').click();document.querySelector('[data-example=\"rocket\"]').click();return 1}" >/dev/null; sleep 2
 count(){ ev "()=>document.getElementById('assemblyTreeCount').textContent"; }
 before=$(count)
 ev "()=>{[...document.querySelectorAll('#assemblyTreeRows button')].at(-1).click();document.activeElement?.blur();return 1}" >/dev/null; sleep 1

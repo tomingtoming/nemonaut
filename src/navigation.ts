@@ -1,6 +1,7 @@
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import * as T from 'three';
 import {bodyUp, relativeMotion} from './celestial.js';
+import {drawHoldMark, drawMarker, drawRimArrow} from './navball-markers.js';
 type NavigationFrame = import('./navigation-frame.js').NavigationFrame;
 export const SAS_MODES = {
   dock: 'ポート面を整列',
@@ -100,6 +101,22 @@ export function compassHeading(forward: T.Vector3, pos: T.Vector3, time = 0): nu
     e = forward.dot(frame.east);
   return n * n + e * e < 1e-8 ? null : ((Math.atan2(e, n) * 180) / Math.PI + 360) % 360;
 }
+/** What the navball shows beyond the flight's own directions (unit vectors; null: not drawn). */
+/** The nose is this far (rad) from the held attitude before the ball marks it. */
+const HOLD_SHOWN = (3 * Math.PI) / 180;
+export interface NavballExtras {
+  /** Where the fixed plan must be burnt: drawn last, with a guide line from the nose. */
+  maneuver?: T.Vector3 | null;
+  target?: T.Vector3 | null;
+  /** Where the SAS holds the nose; drawn while the nose is visibly elsewhere. */
+  hold?: T.Vector3 | null;
+  /** Drawn as prograde and retrograde instead of the frame's own (the velocity against the target). */
+  velocity?: T.Vector3;
+  /** Fine steering is on: the nose mark turns cyan, as KSP's control indicators do. */
+  precision?: boolean;
+  /** Size of the marks: more than 1 on a small ball. */
+  scale?: number;
+}
 export function drawNavball(
   canvas: HTMLCanvasElement,
   q: T.Quaternion,
@@ -107,7 +124,8 @@ export function drawNavball(
   pos: T.Vector3,
   vel: T.Vector3,
   time = 0,
-  frame: NavigationFrame = 'orbit'
+  frame: NavigationFrame = 'orbit',
+  {maneuver, target, hold, velocity, precision = false, scale = 1}: NavballExtras = {}
 ): NavballReadout {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw Error('2D描画を初期化できません');
@@ -116,6 +134,11 @@ export function drawNavball(
     r = c - 4,
     {forward, right, top} = navFrame(q, rocket),
     directions = navDirections(pos, vel, time, frame),
+    prograde = velocity && (velocity.length() > 0.01 ? velocity.clone().normalize() : null),
+    marks =
+      prograde === undefined
+        ? directions
+        : {...directions, prograde, retrograde: prograde?.clone().negate() ?? null},
     up = directions.radial,
     ux = right.dot(up),
     uy = top.dot(up),
@@ -162,31 +185,40 @@ export function drawNavball(
       ctx.fillText(label, x, y);
     }
   }
-  for (const [name, color, label] of [
-    ['prograde', '#b5f778', '＋'],
-    ['retrograde', '#b5f778', '×'],
-    ['radial', '#7de6ef', '↑'],
-    ['antiradial', '#7de6ef', '↓'],
-    ['normal', '#dba2ff', '△'],
-    ['antinormal', '#dba2ff', '▽']
-  ] as const) {
-    const v = directions[name];
-    if (!v || v.dot(forward) < 0) continue;
-    const x = c + r * v.dot(right),
-      y = c - r * v.dot(top);
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(x, y, 7, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.font = 'bold 10px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, x, y);
+  const size = 8.5 * scale,
+    at = (v: T.Vector3) => [c + r * v.dot(right), c - r * v.dot(top)] as const;
+  for (const name of ['radial', 'antiradial', 'normal', 'antinormal', 'retrograde', 'prograde'] as const) {
+    const v = marks[name];
+    if (v && v.dot(forward) >= 0) drawMarker(ctx, name, ...at(v), size);
   }
-  ctx.strokeStyle = '#ffbf68';
-  ctx.lineWidth = 2;
+  if (hold && hold.dot(forward) >= 0 && hold.angleTo(forward) > HOLD_SHOWN)
+    drawHoldMark(ctx, ...at(hold), size);
+  if (target) {
+    const ahead = target.dot(forward) >= 0;
+    if (ahead) drawMarker(ctx, 'target', ...at(target), size);
+    else {
+      drawMarker(ctx, 'antitarget', ...at(target.clone().negate()), size);
+      drawRimArrow(ctx, 'target', c, r, target.dot(right), target.dot(top), size * 0.8);
+    }
+  }
+  if (maneuver) {
+    if (maneuver.dot(forward) >= 0) {
+      const [x, y] = at(maneuver);
+      if (Math.hypot(x - c, y - c) > size * 1.6) {
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = '#4aa8ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(c, c);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      drawMarker(ctx, 'maneuver', x, y, size * 1.25);
+    } else drawRimArrow(ctx, 'maneuver', c, r, maneuver.dot(right), maneuver.dot(top), size * 1.25);
+  }
+  ctx.strokeStyle = precision ? '#5fd2e6' : '#ffbf68';
+  ctx.lineWidth = 3;
   ctx.beginPath();
   ctx.moveTo(c - 25, c);
   ctx.lineTo(c - 9, c);

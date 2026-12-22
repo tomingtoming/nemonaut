@@ -209,7 +209,8 @@ export class CruisePilot {
     this.status = '捕捉中';
     this.duration = 0;
     this.settled = 0;
-    this.previous = {sas: f.sas, sasMode: f.sasMode, trim: f.trim};
+    // Given back, the craft holds its attitude: a direction followed before does not come back.
+    this.previous = {sas: f.sas, sasMode: 'hold', trim: f.trim};
     this.pitchBias = 0;
     this.powerBias = f.throttle;
     this.elapsed = 0.1;

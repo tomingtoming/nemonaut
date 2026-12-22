@@ -18,16 +18,34 @@ import {
   type RendezvousTransferOptions
 } from './rendezvous-transfer.js';
 import {relativeStopPlan, type RelativeStopPlan} from './relative-stop-plan.js';
-import {closestApproach, maneuverApproach, type ClosestApproach} from './closest-approach.js';
+import {approachAfter, nextApproach, type ClosestApproach, type NextApproach} from './closest-approach.js';
 import {relativeOrbitPlane} from './relative-orbit-plane.js';
-import {maneuverHandles, draggedComponent, type ManeuverHandle} from './maneuver-gizmo.js';
+import {
+  maneuverHandles,
+  spreadHandles,
+  placeHandles,
+  draggedComponent,
+  pulledHandle,
+  type ManeuverHandle
+} from './maneuver-gizmo.js';
+import {placeLabels, type MapLabel, type MapRect} from './map-labels.js';
+import {altitudeText, mapRows, untilText} from './map-rows.js';
+import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
+import {autopilotStatus} from './autopilot-status.js';
+import {warpingToPoint, warpToPoint} from './auto-warp-ui.js';
+import {POINT_LEAD, type WarpPoint} from './auto-warp.js';
+import {followEncounter, type MoonEncounter} from './moon-encounter.js';
+import {MOON_WARP, passText, PLANNED, type MoonWarp} from './moon-panel.js';
+import type {MoonStep} from './moon-mission.js';
+import {coastDrift} from './coast-orbit.js';
 import {mapPointEpoch, maneuverPreview, type ManeuverPreview, type ManeuverComponents} from './maneuver.js';
 import * as T from 'three';
-import {element, byId, closest, setText} from './dom.js';
+import {element, byId, closest, setText, signatureChanged} from './dom.js';
 import {PRIMARY, MOON, bodyState, type CelestialBody, type OrbitState} from './celestial.js';
 import {center} from './planet.js';
 import {projectTrackingPoint} from './tracking-orbits.js';
 import {mapViewByKeys, MAP_KEYS} from './camera-up.js';
+import {formatDistance} from './orbit-readout.js';
 import {clampExtent, hitRadius, DoubleTap, Pinch} from './touch-map.js';
 import {pickVessels, isDrag, cycleSelection, vesselSituation, vesselActions} from './map-select.js';
 /** The flight fields the map reads (a Flight satisfies it). */
@@ -41,6 +59,34 @@ export type MapConicOrbit = Pick<
 export type FlightMapPreview = (ManeuverPreview | import('./maneuver.js').NodeOrbitPreview) & {
   finite?: Pick<import('./finite-burn.js').FiniteBurnPreview, 'points' | 'orbit'> | null;
 };
+/** A burn on the map: the draft of the planner's fields (not made yet) or the vessel's plan. */
+export interface MapBurn {
+  kind: 'draft' | 'plan';
+  preview: FlightMapPreview;
+  /** What its handles change; null when it cannot be changed on the map, with the reason in `refusal`. */
+  components: ManeuverComponents | null;
+  refusal?: string;
+}
+/** What a drag on the map asks of a burn: other components, another time, or both. */
+export interface MapBurnChange {
+  components: ManeuverComponents;
+  universalTime?: number;
+}
+export interface MapBurnHooks {
+  /** Applies a drag; '' or why it cannot be applied (the burn then stays as it was). */
+  change(kind: MapBurn['kind'], change: MapBurnChange): string;
+  /** Puts the draft away: the vessel's plan is what the player pointed at. */
+  leaveDraft(): void;
+}
+/** The next plan on the way to the Moon and back, and making it ('' or why it cannot be made). */
+export interface MapMoonHooks {
+  step(): MoonStep | null;
+  make(): string;
+}
+/** What the card beside a place on the map is about: the Moon, the planet (from the Moon), a point of the orbit. */
+type MapPlace =
+  | {kind: 'body'; id: 'moon' | 'planet'}
+  | {kind: 'point'; name: string; event: string; apsis: 'apoapsis' | 'periapsis' | null; epoch: number};
 /** Result of the speed-match plan: instantaneous or burn-time corrected. */
 export type StopPlanResult = RelativeStopPlan & {burn?: TransferBurnTiming};
 /** Result of the transfer plan: instantaneous or burn-time corrected. */
@@ -67,6 +113,10 @@ export interface MapOrbitHit {
   x: number;
   y: number;
   point: T.Vector3;
+  /** Its place along the drawn orbit: neighbours are half a degree apart. */
+  index: number;
+  /** Behind a body: drawn faint, and picked only where nothing in front is as near. */
+  hidden: boolean;
 }
 export type MapScreenHandle = ManeuverHandle & {x: number; y: number};
 export interface MapDrag {
@@ -79,7 +129,12 @@ export interface MapDrag {
   pointerType: string;
   moved: boolean;
   handle: MapScreenHandle | null | undefined;
-  start: number;
+  /** How far the handle has been pulled (px): it goes with the pointer until it is let go. */
+  pull: {x: number; y: number};
+  /** The press is on the node itself: a drag slides it along the orbit. */
+  node: boolean;
+  /** The burn when it was taken. */
+  burn: {kind: MapBurn['kind']; components: ManeuverComponents; universalTime: number} | null;
 }
 /** Points of the conic every half degree, null where it is not drawn; `take` supplies the vectors to fill. */
 export function mapConic(
@@ -107,6 +162,42 @@ export function mapConic(
   }
   return points;
 }
+/** Marker radius of a gizmo handle, and its distance from the node (px). */
+const HANDLE_RADIUS = 15,
+  HANDLE_REACH = 68;
+/** How near its centre (px) the node itself is taken. */
+const NODE_RADIUS = 13;
+/** The component of the burn each handle changes. */
+const COMPONENTS: Record<string, keyof ManeuverComponents> = {
+  planDeltaV: 'prograde',
+  planNormal: 'normal',
+  planRadial: 'radial'
+};
+/** The burns' colours: the vessel's plan, and the lighter one of a draft. */
+const PLAN_COLOR = '#7de6ef',
+  DRAFT_COLOR = '#c3dfe3';
+/**
+ * What the panels leave free of the map on a desktop (px from each edge): the target panel, the
+ * autopilot's bar, the planner, the legend. The orbit is centred and sized in it.
+ */
+const FRAME = {left: 274, top: 128, right: 348, bottom: 40};
+/** An orbit drawn smaller than this (its half length, px) keeps its labels for the pointer. */
+const CROWDED = 60;
+/** The default view. */
+const YAW = 1.15,
+  PITCH = 0.4;
+/** The part of an orbit that runs through the air. */
+const AIR_COLOR = '#ff5d4d';
+const CRAFT = '◆ 機体';
+/** The points of the orbit that have a card, and how the warp to them is named. */
+const POINTS = {
+  apoapsis: {name: '遠点 Ap', event: '遠点 Ap まで'},
+  periapsis: {name: '近点 Pe', event: '近点 Pe まで'},
+  AN: {name: '昇交点 AN', event: '昇交点 AN まで'},
+  DN: {name: '降交点 DN', event: '降交点 DN まで'}
+} as const;
+/** The Moon in the list of targets. */
+const MOON_ENTRY = 'moon';
 /** The selected vessel's marker and orbit. */
 const SELECTED_COLOR = '#ffe27a';
 export function mountFlightMap(
@@ -114,7 +205,9 @@ export function mountFlightMap(
   onTarget: (id: string | null) => void = () => {},
   getFlight: () => FlightMapVessel | null = () => null,
   /** Take control of the vessel with this id; `control` is the pressed button. */
-  onSwitch: (id: string, control: HTMLElement) => void = () => {}
+  onSwitch: (id: string, control: HTMLElement) => void = () => {},
+  burns: MapBurnHooks = {change: () => '', leaveDraft: () => {}},
+  moonWay: MapMoonHooks = {step: () => null, make: () => ''}
 ) {
   const timedBinding = new RendezvousPlanBinding();
   const rememberTimed = (result: RememberedPlan) => {
@@ -159,10 +252,23 @@ export function mountFlightMap(
       return current;
     };
   let current: OrbitState | null = null,
-    preview: FlightMapPreview | null | undefined = null,
-    yaw = 1.15,
-    pitch = 0.4,
+    // The burn whose handles are shown, and the vessel's plan while a draft is drawn over it.
+    burn: MapBurn | null = null,
+    standing: MapBurn | null = null,
+    /** The player folded the handles of the plan away (a click on its node). */
+    folded = false,
+    overNode = false,
+    nodeAt: {x: number; y: number} | null = null,
+    yaw = YAW,
+    pitch = PITCH,
+    pointer: {x: number; y: number} | null = null,
+    hoverHandle: string | null = null,
+    nearCraft = false,
     extent: number | null = null,
+    /** The scale follows the orbit until the player zooms. */
+    fitted = true,
+    /** The apoapsis of the burn on the map the view was last checked against (m); 0 without one. */
+    plannedReach = 0,
     focus = 'body',
     drag: MapDrag | null = null,
     markers: MapMarker[] = [],
@@ -170,14 +276,20 @@ export function mountFlightMap(
     orbitHits: MapOrbitHit[] = [],
     handles: MapScreenHandle[] = [],
     vessels: MapVesselEntry[] = [],
+    /** The next passes of the target, without a burn and after the one on the map. */
     encounter: ClosestApproach | null = null,
-    encounterTarget: string | null = null,
     plannedEncounter: ClosestApproach | null = null,
+    planTarget: string | null = null,
     // The vessel selected on the map (its card is shown), the overlapping vessels offered as a list
     // instead, and the one under the mouse (its name is drawn).
     selected: string | null = null,
     choices: string[] = [],
-    hover: string | null = null;
+    hover: string | null = null,
+    /** The place whose card is open, and where the labels that can be pressed are. */
+    place: MapPlace | null = null,
+    placeNote = '',
+    labelHits: (MapRect & {key: string})[] = [],
+    lastFlight: FlightMapVessel | null = null;
   const overlay = element(document, '#orbitOverlay', 'section'),
     header = element(overlay, '.mapHeader', 'div');
   const toolbar = document.createElement('div');
@@ -202,7 +314,8 @@ export function mountFlightMap(
         yaw = view.yaw;
         pitch = view.pitch;
       }
-      draw();
+      // The Moon is a place to go to: its card says how.
+      openPlace(key === 'moon' ? {kind: 'body', id: 'moon'} : null);
     };
     toolbar.append(b);
   }
@@ -216,85 +329,121 @@ export function mountFlightMap(
   targetSelect.setAttribute('aria-label', 'マップの目標機体');
   const clear = document.createElement('button');
   clear.textContent = '目標解除';
-  const targetText = document.createElement('small');
-  targetPanel.append(targetSelect, clear, targetText);
+  const targetRows = mapRows([
+    ['distance', '距離', '自機から目標までの直線距離'],
+    ['speed', '相対速度', '目標から見た自機の速さ'],
+    ['plane', '相対傾斜', '自機と目標の軌道面のなす角']
+  ]);
+  targetPanel.append(targetSelect, clear, targetRows.element);
   overlay.append(targetPanel);
-  targetSelect.onchange = () => onTarget(targetSelect.value || null);
+  targetSelect.onchange = () => {
+    if (targetSelect.value === MOON_ENTRY) {
+      // Not a vessel to meet: the Moon's own card has the way there.
+      targetSelect.value = vessels.find(v => v.target)?.id ?? '';
+      focus = 'system';
+      extent = null;
+      openPlace({kind: 'body', id: 'moon'});
+    } else onTarget(targetSelect.value || null);
+  };
   clear.onclick = () => onTarget(null);
   let targetSignature = '';
-  const predict = document.createElement('button');
-  predict.textContent = '最接近を予測';
-  predict.title = '無噴射の二体軌道。最大6時間。計算時点の予測を保持';
-  const prediction = document.createElement('small');
-  targetPanel.append(predict, prediction);
-  predict.onclick = () => {
-    plannedEncounter = null;
-    comparison.textContent = '';
-    const target = vessels.find(v => v.target && !v.stopped);
+  // Why the buttons of this panel are grey now.
+  const targetNeed = document.createElement('small');
+  targetNeed.className = 'mapNeed';
+  // The next pass of the target, with every refresh of the map (0.4 ms): it counts down and never goes stale.
+  const approachRows = mapRows([
+      ['time', '最接近まで', '噴射しない場合に、次に最も近づくまでの時間'],
+      ['distance', '最接近時の距離'],
+      ['speed', '最接近時の相対速度']
+    ]),
+    approachNote = document.createElement('small'),
+    burnRows = mapRows([
+      ['time', '噴射後の最接近まで', '地図の案、または作成した計画どおりに噴射した場合。いまからの時間'],
+      ['distance', '噴射後の最接近距離'],
+      ['speed', '噴射後の相対速度', '噴射後の最接近のときの相対速度']
+    ]),
+    burnNote = document.createElement('small'),
+    prediction = document.createElement('small');
+  approachNote.className = burnNote.className = 'mapNeed';
+  targetPanel.append(targetNeed, approachRows.element, approachNote, burnRows.element, burnNote);
+  const speedText = (speed: number) => speed.toFixed(speed < 100 ? 2 : 1) + ' m/s';
+  /** Writes one approach; returns the pass the map marks, null when there is none. */
+  const showApproach = (
+    rows: typeof approachRows,
+    note: HTMLElement,
+    now: number,
+    from: string,
+    find: () => NextApproach
+  ): ClosestApproach | null => {
+    let found: NextApproach | null = null,
+      text = '';
     try {
-      if (!target) throw Error('同じ天体・時刻の軌道を選んでください');
-      encounter = closestApproach(orbitNow(), target.orbit);
-      encounterTarget = target.id;
-      prediction.textContent =
-        '無噴射・計算時点から約' +
-        (encounter.time / 60).toFixed(1) +
-        '分後 · ' +
-        (encounter.distance / 1000).toFixed(2) +
-        ' km · ' +
-        encounter.speed.toFixed(2) +
-        ' m/s';
-      prediction.title =
-        '無噴射・計算時点UT ' +
-        encounter.computedAt.toFixed(1) +
-        ' · 探索期間 ' +
-        (encounter.horizon / 3600).toFixed(2) +
-        '時間（数値探索の近似）';
+      found = find();
     } catch (error) {
-      encounter = null;
-      prediction.textContent = error instanceof Error ? error.message : String(error);
+      text = '計算できません：' + (error instanceof Error ? error.message : String(error));
     }
-    draw();
+    const at = found?.approach,
+      pass = found?.kind === 'pass' ? found.approach : null;
+    rows.set('time', pass ? untilText(pass.epoch - now) : '—');
+    rows.set('distance', pass ? formatDistance(pass.distance) : '—');
+    rows.set('speed', pass ? speedText(pass.speed) : '—');
+    if (found && at) {
+      const span = from + untilText(at.horizon);
+      text = {
+        pass: span + ' の範囲で計算',
+        parting: span + ' は、いまより近づきません',
+        closing: '次の最接近は ' + span + ' より先です（そのとき ' + formatDistance(at.distance) + '）',
+        steady: span + ' は距離がほぼ変わりません'
+      }[found.kind];
+    }
+    setText(note, text);
+    return pass;
   };
-  const compare = document.createElement('button');
-  compare.textContent = '噴射後を比較';
-  compare.title = '編集中の瞬間噴射と無噴射を、噴射時刻から同じ期間で比較';
-  const comparison = document.createElement('small');
-  targetPanel.append(compare, comparison);
-  compare.onclick = () => {
-    try {
-      const plan = preview,
-        result = maneuverApproach(plan, vessels.find(v => v.target && !v.stopped)?.orbit);
-      if (!plan?.burnVel) throw Error('目標と編集中のマニューバが必要です');
-      encounter = result.baseline;
-      plannedEncounter = result.planned;
-      encounterTarget = targetSelect.value;
-      prediction.textContent = '';
-      comparison.textContent =
-        '計算時点の計画 · 無噴射 ' +
-        (result.baseline.distance / 1000).toFixed(2) +
-        ' → 噴射後 ' +
-        (result.planned.distance / 1000).toFixed(2) +
-        ' km · ' +
-        result.planned.speed.toFixed(2) +
-        ' m/s · 噴射から' +
-        (result.planned.time / 60).toFixed(1) +
-        '分';
-      comparison.title =
-        '瞬間噴射 Δv ' +
-        plan.impulse.length().toFixed(1) +
-        ' m/s · 噴射UT ' +
-        result.planned.computedAt.toFixed(1) +
-        ' から共通の ' +
-        (result.planned.horizon / 3600).toFixed(2) +
-        '時間を探索 · 噴射後の最接近は噴射から ' +
-        (result.planned.time / 60).toFixed(1) +
-        '分後。編集・噴射後は再計算';
-    } catch (error) {
-      plannedEncounter = null;
-      encounter = null;
-      comparison.textContent = error instanceof Error ? error.message : String(error);
+  /** Why the approach of the own orbit cannot be computed, in terms of whose orbit it is; '' when it can. */
+  const approachRefusal = (own: OrbitState, other: OrbitState, plan: MapBurn | null): string => {
+    if (getFlight()?.landed) return '自機が地上にあります';
+    if (own.bodyId !== other.bodyId) return '目標は別の天体を回っています';
+    if (plan && plan.preview.orbit.universalTime < own.universalTime) return '計画時刻を過ぎています';
+    for (const [who, orbit] of [
+      ['自機の軌道', own],
+      ['目標の軌道', other],
+      ['噴射後の軌道', plan?.preview.orbit ?? own]
+    ] as const) {
+      if (orbit.energy >= 0) return who + 'が天体を離れます';
+      if (orbit.periapsis <= orbit.body.atmosphereTop)
+        return who + (orbit.body.atmosphereTop ? 'が大気か地表を通ります' : 'が地表を通ります');
     }
-    draw();
+    return '';
+  };
+  const followApproach = (own: OrbitState, target: MapVesselEntry | undefined, plan: MapBurn | null) => {
+    const other = target && !target.stopped ? target.orbit : null,
+      after = !!other && !!plan?.preview.burnVel && plan.preview.impulse.length() >= 0.5,
+      known = (find: (orbit: OrbitState) => NextApproach, burnt: MapBurn | null) => () => {
+        if (!other) throw Error('目標がありません');
+        const refusal = approachRefusal(own, other, burnt);
+        if (refusal) throw Error(refusal);
+        return find(other);
+      };
+    approachRows.element.hidden = approachNote.hidden = !other;
+    burnRows.element.hidden = burnNote.hidden = !after;
+    encounter = other
+      ? showApproach(
+          approachRows,
+          approachNote,
+          own.universalTime,
+          '噴射なしで、先の ',
+          known(orbit => nextApproach(own, orbit), null)
+        )
+      : null;
+    plannedEncounter = after
+      ? showApproach(
+          burnRows,
+          burnNote,
+          own.universalTime,
+          '噴射から ',
+          known(orbit => approachAfter(plan?.preview, orbit), plan)
+        )
+      : null;
   };
   const stopWhen = document.createElement('select');
   stopWhen.setAttribute('aria-label', '速度合わせの時点');
@@ -331,12 +480,12 @@ export function mountFlightMap(
   launchReadout.hidden = true;
   launchReadout.title =
     '地表の現在地点を固定地点として計算。目標の軌道面を通る時刻と慣性系の接線方位です。上昇時間・自転速度の補償・相手機との会合時刻は含みません';
-  targetText.after(launchReadout);
+  targetRows.element.after(launchReadout);
   const stopPlan = document.createElement('button');
   stopPlan.textContent = '速度合わせ案を作成';
   stopPlan.title =
     '選択した時点で相対速度を落とす単一の瞬間噴射案。位置は移動せず、既存計画への追加ではありません';
-  targetPanel.append(stopPlan);
+  targetPanel.append(stopPlan, prediction);
   stopPlan.onclick = () => {
     try {
       const result: StopPlanResult =
@@ -362,14 +511,11 @@ export function mountFlightMap(
       element(document, '#mapPlanPanel', 'details').open = true;
       select.dispatchEvent(new Event('input', {bubbles: true}));
       rememberTimed(result);
-      plannedEncounter = null;
-      encounter = null;
       prediction.textContent =
         '計算時点の案 · Δv ' +
         result.deltaV.toFixed(1) +
         ' m/s · 噴射時の距離 ' +
-        (result.distance / 1000).toFixed(2) +
-        ' km' +
+        formatDistance(result.distance) +
         (result.burn
           ? ' · ' +
             burnDescription(result.burn) +
@@ -381,7 +527,6 @@ export function mountFlightMap(
           : '');
       prediction.title =
         '現在の無噴射軌道から作成。瞬間噴射直後の相対速度を0にする近似。位置の差とその後の重力差は残ります。時間補正は選択した噴射推力・精密0.05m/s停止';
-      encounterTarget = targetSelect.value;
     } catch (error) {
       prediction.textContent = error instanceof Error ? error.message : String(error);
     }
@@ -447,10 +592,7 @@ export function mountFlightMap(
       element(document, '#mapPlanPanel', 'details').open = true;
       select.dispatchEvent(new Event('input', {bubbles: true}));
       rememberTimed(result);
-      encounter = null;
-      plannedEncounter = null;
       prediction.textContent = '';
-      encounterTarget = targetSelect.value;
       transferResult.textContent =
         result.duration / 60 +
         '分案 · 出発 Δv ' +
@@ -485,18 +627,13 @@ export function mountFlightMap(
     if (!['planEnabled', 'planLocation', 'planDeltaV', 'planNormal', 'planRadial'].includes(targetId)) return;
     timedBinding.clear();
     transferResult.textContent = '';
-    if (comparison.textContent) {
-      plannedEncounter = null;
-      encounter = null;
-      comparison.textContent = '';
-      draw();
-    }
   });
   const status = document.createElement('span');
   status.id = 'mapScale';
+  status.title = '画面の中心から端までの距離';
   toolbar.append(status);
   canvas.title =
-    'ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックで計画 · 色付きハンドルでΔv調整（Shiftで微調整） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示';
+    'ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックで計画 · 噴射の印をドラッグで軌道に沿って移動・色付きの丸でΔv調整（Shiftで微調整） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示';
   // The card of the selected vessel, next to its marker: who it is, where, and what can be done with it.
   // Its buttons are made once and only relabelled, so a press is never lost to a rebuild.
   const card = document.createElement('div'),
@@ -504,6 +641,7 @@ export function mountFlightMap(
     cardSituation = document.createElement('small'),
     cardSwitch = document.createElement('button'),
     cardReason = document.createElement('small'),
+    cardPilot = document.createElement('small'),
     cardTarget = document.createElement('button'),
     cardFocus = document.createElement('button'),
     cardChoices = document.createElement('div');
@@ -514,17 +652,197 @@ export function mountFlightMap(
   cardSwitch.className = 'primary';
   cardSwitch.textContent = 'この機体へ切り替える';
   cardReason.className = 'mapVesselRefusal';
+  cardPilot.className = 'mapVesselRefusal';
   cardFocus.textContent = 'ここを中心に表示';
   cardChoices.className = 'mapVesselChoices';
-  card.append(cardName, cardSituation, cardSwitch, cardReason, cardTarget, cardFocus, cardChoices);
+  card.append(cardName, cardSituation, cardSwitch, cardReason, cardPilot, cardTarget, cardFocus, cardChoices);
   overlay.append(card);
+  // The card of a place: the Moon (how to go there), or a point of the orbit (how to be there soon).
+  const placeCard = document.createElement('div'),
+    placeName = document.createElement('strong'),
+    placeText = document.createElement('small'),
+    placePass = document.createElement('small'),
+    placePlan = document.createElement('button'),
+    placeWarp = document.createElement('button'),
+    placeWhy = document.createElement('small'),
+    placeFocus = document.createElement('button');
+  placeCard.className = 'mapVesselCard mapPlaceCard';
+  placeCard.setAttribute('role', 'group');
+  placeCard.setAttribute('aria-label', '選択した場所');
+  placeCard.hidden = true;
+  placePlan.className = 'primary';
+  placeWhy.className = 'mapVesselRefusal';
+  placeFocus.textContent = 'ここを中心に表示';
+  placeCard.append(placeName, placeText, placePass, placePlan, placeWhy, placeWarp, placeFocus);
+  overlay.append(placeCard);
+  const openPlace = (to: MapPlace | null) => {
+    place = to;
+    placeNote = '';
+    if (to) {
+      selected = null;
+      choices = [];
+    }
+    draw();
+  };
+  placePlan.onclick = () => {
+    placeNote = moonWay.make();
+    draw();
+  };
+  placeFocus.onclick = () => {
+    if (place?.kind !== 'body') return;
+    focus = place.id;
+    extent = null;
+    draw();
+  };
+  /** The edge of the Moon's sphere of influence as the warp's goal; null when the craft is not on its way there. */
+  const moonGoal = () => {
+    const arrival = moonWay.step()?.arrival;
+    return arrival == null
+      ? null
+      : {
+          event: '月の重力圏まで',
+          universalTime: arrival + 5,
+          lead: 0,
+          reached: '月の重力圏に入りました：1倍へ戻しました'
+        };
+  };
+  /** The point of the open card, or the Moon. */
+  const placeGoal = (): WarpPoint | null =>
+    place?.kind === 'point' ? {event: place.event, universalTime: place.epoch} : place ? moonGoal() : null;
+  placeWarp.onclick = () => {
+    warpToPoint(warpingToPoint() ? null : placeGoal());
+    placeWarp.blur();
+    draw();
+  };
+  const planned = () => (burn?.kind === 'plan' ? burn : standing);
+  /** Why the warp to `time` cannot start; '' when it can. */
+  const warpRefusal = (time: number, lead: number): string => {
+    const pilot = autopilotStatus(),
+      plan = planned(),
+      now = orbitNow().universalTime;
+    return getFlight()?.landed
+      ? '地上にいます'
+      : pilot
+        ? '「' + pilot.name + '」が操縦中です。待つ間の加速は、時間倍率の横の「自動」です'
+        : plan && plan.preview.orbit.universalTime > now && plan.preview.orbit.universalTime < time
+          ? 'その前に噴射の予定があります。計画の「噴射前まで加速」を使ってください'
+          : time - now <= lead + 1
+            ? 'まもなく着きます'
+            : '';
+  };
+  /** The same warp for the panel of the Moon: null when there is nothing to warp to. */
+  const moonWarp = (): MoonWarp | null => {
+    const goal = moonGoal(),
+      warping = !!warpingToPoint();
+    return (
+      goal && {
+        label: warping ? '加速をやめる' : MOON_WARP,
+        refusal: warping ? '' : warpRefusal(goal.universalTime, 0),
+        press: () => {
+          warpToPoint(warping ? null : goal);
+          draw();
+        }
+      }
+    );
+  };
+  const showPlace = (at: {x: number; y: number; aside: number} | null) => {
+    // A phone's open sheet is all there is room for; it says the same.
+    const covered =
+      document.body.classList.contains('touch') && !!overlay.querySelector('.mapReadings>details[open]');
+    placeCard.hidden = !place || !at || covered;
+    if (!place || !at || covered) return;
+    const o = orbitNow(),
+      now = o.universalTime,
+      goal = placeGoal(),
+      warping = !!goal && !!warpingToPoint(),
+      refusal = !goal || warping ? '' : warpRefusal(goal.universalTime, goal.lead ?? POINT_LEAD);
+    let why = refusal;
+    placeWarp.hidden = !goal;
+    placeWarp.disabled = !!refusal;
+    if (place.kind === 'point') {
+      setText(placeName, place.name);
+      setText(placeText, 'あと ' + untilText(place.epoch - now));
+      placePass.hidden = placePlan.hidden = placeFocus.hidden = true;
+      setText(placeWarp, warping ? '加速をやめる' : 'ここまで加速（' + POINT_LEAD + '秒前で止まる）');
+    } else {
+      const body = place.id === 'moon' ? MOON : PRIMARY,
+        step = moonWay.step(),
+        shown = burn && (burn.preview.deltaV ?? 0) >= 0.5 ? burn : null,
+        pass = shown ? followEncounter(shown.preview.orbit) : followEncounter(o);
+      setText(placeName, body.name);
+      setText(
+        placeText,
+        '地表までの距離 ' +
+          formatDistance(
+            Math.max(0, o.r.clone().add(o.center).distanceTo(bodyState(body, now).position) - body.radius)
+          ) +
+          (body === MOON && o.bodyId === 'planet'
+            ? ' · 月の軌道の高さ ' + altitudeText(MOON.orbitRadius - PRIMARY.radius)
+            : '')
+      );
+      placePass.hidden = !pass || body !== MOON;
+      if (pass)
+        setText(
+          placePass,
+          (!shown ? 'いまの軌道の最接近：' : shown.kind === 'draft' ? '案の最接近：' : '計画の最接近：') +
+            passText(pass) +
+            '（あと ' +
+            untilText(pass.time - now) +
+            '）'
+        );
+      placeFocus.hidden = focus === place.id;
+      placePlan.hidden = !step || step.planned;
+      if (step) {
+        placePlan.disabled = !!step.refusal;
+        setText(placePlan, step.action + (planned() && !step.refusal ? '（今の計画を置き換える）' : ''));
+        if (step.refusal || step.planned) placeNote = '';
+        why = step.planned ? PLANNED : placeNote || step.refusal || refusal || step.note;
+        placeWhy.classList.toggle('mapVesselRefusal', !step.planned && !!(placeNote || step.refusal));
+      }
+      setText(placeWarp, warping ? '加速をやめる' : MOON_WARP);
+    }
+    if (place.kind === 'point') placeWhy.classList.add('mapVesselRefusal');
+    setText(placeWhy, why);
+    placeWhy.hidden = !why;
+    putCard(placeCard, at, place.kind === 'point' ? HANDLE_REACH + 30 : at.aside);
+  };
+  // While a burn point is asked for: what to do, over the map (shown by body.map-picking).
+  const pickHint = document.createElement('div');
+  pickHint.className = 'mapPickHint';
+  pickHint.setAttribute('role', 'status');
+  pickHint.textContent = '軌道上をクリックして噴射地点を指定してください';
+  // What each drawn line is; only the lines on the map now.
+  const legend = document.createElement('div');
+  legend.className = 'mapLegend';
+  legend.setAttribute('role', 'group');
+  legend.setAttribute('aria-label', '線の見方');
+  overlay.append(pickHint, legend);
+  const showLegend = (lines: readonly (readonly [color: string, style: string, name: string])[]) => {
+    if (!signatureChanged(legend, JSON.stringify(lines))) return;
+    legend.replaceChildren(
+      ...lines.map(([color, style, name]) => {
+        const item = document.createElement('span'),
+          swatch = document.createElement('i');
+        if (style === 'dot') {
+          swatch.className = 'dot';
+          swatch.style.background = color;
+        } else swatch.style.borderTop = (style === 'band' ? '7px solid ' : '2px ' + style + ' ') + color;
+        item.append(swatch, name);
+        return item;
+      })
+    );
+  };
   // Its size can change after it was placed (the English text is put in afterwards): place it again.
   new ResizeObserver(() => {
     if (!card.hidden) draw();
   }).observe(card);
+  new ResizeObserver(() => {
+    if (!placeCard.hidden) draw();
+  }).observe(placeCard);
   const select = (id: string | null, among: string[] = []) => {
     selected = id;
     choices = id ? [] : among;
+    place = null;
     draw();
   };
   cardSwitch.onclick = () => {
@@ -546,7 +864,7 @@ export function mountFlightMap(
       anchor = points.get(v?.id ?? listed[0]?.id ?? '');
     card.hidden = !anchor;
     if (!anchor) return;
-    for (const e of [cardSituation, cardSwitch, cardReason, cardTarget, cardFocus]) e.hidden = !v;
+    for (const e of [cardSituation, cardSwitch, cardReason, cardPilot, cardTarget, cardFocus]) e.hidden = !v;
     cardChoices.hidden = !!v;
     if (v) {
       const actions = vesselActions(v);
@@ -555,6 +873,10 @@ export function mountFlightMap(
       cardSwitch.disabled = !actions.switchTo.enabled;
       cardReason.hidden = actions.switchTo.enabled;
       setText(cardReason, actions.switchTo.reason);
+      // Taking another vessel ends an autopilot: said before the press.
+      const pilot = actions.switchTo.enabled ? autopilotStatus() : null;
+      cardPilot.hidden = !pilot;
+      setText(cardPilot, pilot ? '切り替えると「' + pilot.name + '」は止まります' : '');
       setText(cardTarget, actions.target === 'clear' ? '目標解除' : '目標にする');
     } else {
       setText(cardName, '重なっている機体');
@@ -571,38 +893,137 @@ export function mountFlightMap(
         );
       }
     }
-    // Beside the marker, flipped to the other side or pushed back where the map ends.
-    const rect = canvas.getBoundingClientRect(),
-      host = overlay.getBoundingClientRect(),
-      cw = card.offsetWidth,
-      ch = card.offsetHeight,
-      x = rect.left - host.left + anchor.x,
-      y = rect.top - host.top + anchor.y,
-      beside = x + 18 + cw <= host.width - 8 ? x + 18 : x - 18 - cw >= 8 ? x - 18 - cw : null,
-      // On a narrow screen neither side has room: under the marker, or over it near the lower edge.
-      left = beside ?? x - cw / 2,
-      top = beside !== null ? y - ch / 2 : y + 26 + ch <= host.height - 8 ? y + 26 : y - 26 - ch;
-    card.style.left = Math.max(8, Math.min(host.width - cw - 8, left)) + 'px';
-    card.style.top = Math.max(70, Math.min(host.height - ch - 8, top)) + 'px';
+    putCard(card, anchor, 18);
+    const rect = canvas.getBoundingClientRect();
     // Where the marker is on the page, for tools that drive the map.
     card.dataset.marker = Math.round(rect.left + anchor.x) + ',' + Math.round(rect.top + anchor.y);
-    card.style.left = Math.max(8, Math.min(host.width - cw - 8, left)) + 'px';
-    card.style.top = Math.max(70, Math.min(host.height - ch - 8, top)) + 'px';
+  };
+  /** Beside the marker, flipped to the other side or pushed back where the map ends. */
+  const putCard = (e: HTMLElement, anchor: {x: number; y: number}, aside: number) => {
+    const rect = canvas.getBoundingClientRect(),
+      host = overlay.getBoundingClientRect(),
+      cw = e.offsetWidth,
+      ch = e.offsetHeight,
+      x = rect.left - host.left + anchor.x,
+      y = rect.top - host.top + anchor.y,
+      // Clear of the panels on the right where the map is wide enough: rather under the marker than on the
+      // other side, over the orbits.
+      wide = host.width > 1100,
+      free = host.width - 8 - (wide ? FRAME.right : 0),
+      right = x + aside + cw <= free ? x + aside : null,
+      beside = right ?? (!wide && x - aside - cw >= 8 ? x - aside - cw : null),
+      // On a narrow screen neither side has room: under the marker, or over it near the lower edge.
+      left = beside ?? Math.min(free - cw, x - cw / 2),
+      below = aside + 8,
+      top = beside !== null ? y - ch / 2 : y + below + ch <= host.height - 8 ? y + below : y - below - ch;
+    e.style.left = Math.max(8, Math.min(host.width - cw - 8, left)) + 'px';
+    e.style.top = Math.max(70, Math.min(host.height - ch - 8, top)) + 'px';
   };
   // Touch: two fingers pinch-zoom like the wheel, a double tap re-centres like dblclick.
   const pinch = new Pinch(),
     doubleTap = new DoubleTap();
   let lastPointerType = '';
   const cancelDrag = () => {
-    if (drag?.handle) {
-      const input = byId(drag.handle.id, 'input');
-      input.value = String(drag.start);
-      input.dispatchEvent(new Event('input', {bubbles: true}));
-    }
+    const taken = drag?.moved && (drag.handle || drag.node) ? drag.burn : null;
     drag = null;
+    if (taken)
+      burns.change(taken.kind, {
+        components: taken.components,
+        ...(taken.kind === 'plan' ? {universalTime: taken.universalTime} : {})
+      });
+  };
+  /** The pointer is on the node of the burn that can be moved. */
+  const onNode = (x: number, y: number, pointerType: string) =>
+    !!burn && !!nodeAt && Math.hypot(nodeAt.x - x, nodeAt.y - y) < hitRadius(NODE_RADIUS, pointerType);
+  /**
+   * The time of the point of the present orbit nearest to (x, y) on screen. Where two parts of the orbit
+   * run side by side there, the one nearer in time to `near` (the node stays on its side).
+   */
+  const orbitEpochAt = (x: number, y: number, near: number): number | null => {
+    if (!current) return null;
+    const o = current,
+      found = orbitHits.map((p, i) => {
+        // Between two drawn points the nearest one lies on the line that joins them.
+        const next = orbitHits[i + 1];
+        let point = p.point,
+          d = Math.hypot(p.x - x, p.y - y);
+        if (next && next.index === p.index + 1) {
+          const dx = next.x - p.x,
+            dy = next.y - p.y,
+            t = Math.max(0, Math.min(1, ((x - p.x) * dx + (y - p.y) * dy) / (dx * dx + dy * dy || 1))),
+            to = Math.hypot(p.x + dx * t - x, p.y + dy * t - y);
+          if (to < d) {
+            d = to;
+            point = p.point.clone().lerp(next.point, t);
+          }
+        }
+        return {point, d};
+      }),
+      nearest = Math.min(...found.map(p => p.d));
+    let best: number | null = null,
+      gap = Infinity;
+    for (const p of found) {
+      if (p.d > nearest + 0.5) continue;
+      try {
+        const epoch = mapPointEpoch(o, p.point);
+        if (Math.abs(epoch - near) < gap) {
+          gap = Math.abs(epoch - near);
+          best = epoch;
+        }
+      } catch {}
+    }
+    return best;
+  };
+  /**
+   * A burn asked for on the orbit: a draft of 0 m/s there. Only while the planner waits for the point of a
+   * burn typed into it, that burn is kept.
+   */
+  const draftAt = (location: string, epoch?: number) => {
+    const select = element(document, '#planLocation', 'select');
+    if (!document.body.classList.contains('map-picking'))
+      for (const id of Object.keys(COMPONENTS)) byId(id, 'input').value = '0';
+    select.value = location;
+    if (epoch !== undefined) select.dataset.epoch = String(epoch);
+    delete select.dataset.tolerance;
+    element(document, '#planEnabled', 'input').checked = true;
+    element(document, '#mapPlanPanel', 'details').open = true;
+    select.dispatchEvent(new Event('input', {bubbles: true}));
   };
   const touchUp = (e: PointerEvent) => {
     if (e.pointerType === 'touch') pinch.up(e.pointerId);
+  };
+  /** The handle under the pointer: the nearest one, where two come close. */
+  const handleAt = (x: number, y: number, pointerType: string) =>
+    handles
+      .map(h => ({h, d: Math.hypot(h.x - x, h.y - y)}))
+      .filter(({d}) => d < hitRadius(HANDLE_RADIUS + 1, pointerType))
+      .sort((a, b) => a.d - b.d)[0]?.h;
+  /** The label of an apsis, a node of the target's plane or the Moon under the pointer: it stands for its marker. */
+  const labelAt = (x: number, y: number): string | null =>
+    labelHits.find(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)?.key ?? null;
+  /** The body under the pointer that has a card now: the Moon, and from there the planet. */
+  const onBody = (x: number, y: number, pointerType: string): 'moon' | 'planet' | null => {
+    const hit = focusHits.find(
+      p =>
+        (p.focus === 'moon' || (p.focus === 'planet' && current?.bodyId === 'moon')) &&
+        Math.hypot(p.x - x, p.y - y) <= Math.max(p.radius, hitRadius(12, pointerType))
+    );
+    return hit ? (hit.focus === 'moon' ? 'moon' : 'planet') : null;
+  };
+  /** The card of a point of the orbit, for a press on its marker, its label or the orbit. */
+  const pointPlace = (key: string): MapPlace | null => {
+    if (key === 'apoapsis' || key === 'periapsis')
+      return {kind: 'point', ...POINTS[key], apsis: key, epoch: 0};
+    if (!key.startsWith('epoch:')) return null;
+    const node = relativeOrbitPlane(orbitNow(), vessels.find(v => v.target && !v.stopped)?.orbit)?.nodes.find(
+      n => n.epoch !== null && Math.abs(n.epoch - Number(key.slice(6))) < 5
+    );
+    return {
+      kind: 'point',
+      ...(node ? POINTS[node.label] : {name: 'この地点', event: 'この地点まで'}),
+      apsis: null,
+      epoch: Number(key.slice(6))
+    };
   };
   canvas.addEventListener('pointerdown', e => {
     lastPointerType = e.pointerType;
@@ -615,10 +1036,9 @@ export function mountFlightMap(
       if (pinch.count > 1) return;
     }
     const rect = canvas.getBoundingClientRect(),
-      handle = handles.find(
-        h =>
-          Math.hypot(h.x - e.clientX + rect.left, h.y - e.clientY + rect.top) < hitRadius(12, e.pointerType)
-      );
+      handle = handleAt(e.clientX - rect.left, e.clientY - rect.top, e.pointerType),
+      grip = !handle && e.button === 0 && onNode(e.clientX - rect.left, e.clientY - rect.top, e.pointerType);
+    pointer = {x: e.clientX - rect.left, y: e.clientY - rect.top};
     if (e.button !== 0 && e.button !== 2) return;
     drag = {
       button: e.button,
@@ -629,8 +1049,18 @@ export function mountFlightMap(
       pointerType: e.pointerType,
       moved: false,
       handle: e.button === 0 ? handle : null,
-      start: handle ? Number(byId(handle.id, 'input').value) : 0
+      pull: {x: 0, y: 0},
+      node: grip,
+      burn:
+        (handle || grip) && burn?.components
+          ? {
+              kind: burn.kind,
+              components: {...burn.components},
+              universalTime: burn.preview.orbit.universalTime
+            }
+          : null
     };
+    if (handle || grip) canvas.style.cursor = 'grabbing';
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener('pointermove', e => {
@@ -639,6 +1069,7 @@ export function mountFlightMap(
         zoomed = pinch.move(e.pointerId, e.clientX - rect.left, e.clientY - rect.top);
       if (zoomed !== null) {
         extent = zoomed;
+        fitted = false;
         draw();
         return;
       }
@@ -647,16 +1078,34 @@ export function mountFlightMap(
       // The mouse over another vessel's marker shows its name.
       if (e.pointerType === 'mouse') {
         const rect = canvas.getBoundingClientRect(),
-          over =
-            pickVessels(
-              vesselMarkers(),
-              e.clientX - rect.left,
-              e.clientY - rect.top,
-              hitRadius(22, 'mouse')
-            )[0] ?? null;
-        if (over !== hover) {
+          x = e.clientX - rect.left,
+          y = e.clientY - rect.top,
+          grip = handleAt(x, y, 'mouse'),
+          overHandle = grip ? grip.id + grip.sign : null,
+          onBurn = !grip && onNode(x, y, 'mouse'),
+          over = pickVessels(vesselMarkers(), x, y, hitRadius(22, 'mouse'))[0] ?? null,
+          near = crowdedAt !== null && Math.hypot(crowdedAt.x - x, crowdedAt.y - y) < CROWDED + 20;
+        pointer = {x, y};
+        // On the orbit a press sets the burn point there.
+        const pickable =
+          !!over ||
+          labelAt(x, y) !== null ||
+          onBody(x, y, 'mouse') !== null ||
+          markers.some(m => Math.hypot(m.x - x, m.y - y) < 22) ||
+          orbitHits.some(p => Math.hypot(p.x - x, p.y - y) < 14);
+        canvas.style.cursor = grip || (onBurn && burn?.components) ? 'grab' : pickable ? 'pointer' : '';
+        if (
+          over !== hover ||
+          overHandle !== hoverHandle ||
+          near !== nearCraft ||
+          onBurn !== overNode ||
+          // Its text follows the time to the burn.
+          onBurn
+        ) {
+          overNode = onBurn;
           hover = over;
-          canvas.style.cursor = over ? 'pointer' : '';
+          hoverHandle = overHandle;
+          nearCraft = near;
           draw();
         }
       }
@@ -665,16 +1114,38 @@ export function mountFlightMap(
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
     drag.moved ||= isDrag(e.clientX - drag.x0, e.clientY - drag.y0, drag.pointerType);
-    if (drag.handle) {
-      const handleId = drag.handle.id,
-        input = byId(handleId, 'input'),
-        others = ['planDeltaV', 'planNormal', 'planRadial']
-          .filter(id => id !== handleId)
-          .map(id => Number(byId(id, 'input').value));
-      input.value = String(
-        Number(draggedComponent(drag.start, dx, dy, drag.handle, others, e.shiftKey).toFixed(2))
+    // The card of an orbit point stays behind when the burn slides away from it: it goes.
+    if (drag.node && drag.moved && place?.kind === 'point') openPlace(null);
+    if (drag.handle || drag.node) {
+      const taken = drag.burn;
+      // A node that cannot be changed stays; the map does not turn under it either.
+      if (!taken || !drag.moved) return;
+      if (drag.handle) {
+        const key = COMPONENTS[drag.handle.id];
+        if (!key) return;
+        drag.pull = {x: dx, y: dy};
+        const others = Object.values(COMPONENTS)
+          .filter(other => other !== key)
+          .map(other => taken.components[other]);
+        burns.change(taken.kind, {
+          components: {
+            ...taken.components,
+            [key]: Number(
+              draggedComponent(taken.components[key], dx, dy, drag.handle, others, e.shiftKey).toFixed(2)
+            )
+          },
+          ...(taken.kind === 'plan' ? {universalTime: taken.universalTime} : {})
+        });
+        return;
+      }
+      const rect = canvas.getBoundingClientRect();
+      pointer = {x: e.clientX - rect.left, y: e.clientY - rect.top};
+      const epoch = orbitEpochAt(
+        pointer.x,
+        pointer.y,
+        burn?.preview.orbit.universalTime ?? taken.universalTime
       );
-      input.dispatchEvent(new Event('input', {bubbles: true}));
+      if (epoch !== null) burns.change(taken.kind, {components: taken.components, universalTime: epoch});
       return;
     }
     // A press that has not left the click slop turns nothing: it is still a click on what is under it.
@@ -696,12 +1167,21 @@ export function mountFlightMap(
         return;
       }
     }
-    if (drag && drag.button === 0 && !drag.moved && !drag.handle) {
+    if (drag?.handle || drag?.node) {
+      // A click on the plan's node folds its handles away, or brings them back.
+      if (drag.node && !drag.moved && burn?.kind === 'plan') folded = !folded;
+      drag = null;
+      canvas.style.cursor = '';
+      draw();
+      return;
+    }
+    if (drag && drag.button === 0 && !drag.moved) {
       const rect = canvas.getBoundingClientRect(),
         hit = markers
           .map(m => ({...m, d: Math.hypot(m.x - (e.clientX - rect.left), m.y - (e.clientY - rect.top))}))
           .filter(m => m.d < hitRadius(22, e.pointerType))
-          .sort((a, b) => a.d - b.d)[0];
+          // The node over an apsis: the plan that exists is what is pointed at.
+          .sort((a, b) => a.d - (a.key === 'node' ? 3 : 0) - (b.d - (b.key === 'node' ? 3 : 0)))[0];
       // Another vessel: select it (its card offers the switch, the target and the focus). Overlapping
       // markers are offered as a list. A click anywhere else puts the selection away first.
       if (hit?.key?.startsWith('vessel:')) {
@@ -728,45 +1208,40 @@ export function mountFlightMap(
           return;
         }
       }
-      if (hit?.key?.startsWith('epoch:')) {
-        const select = element(document, '#planLocation', 'select');
-        select.value = 'custom';
-        select.dataset.epoch = hit.key.slice(6);
-        element(document, '#planEnabled', 'input').checked = true;
-        element(document, '#mapPlanPanel', 'details').open = true;
-        select.dispatchEvent(new Event('input', {bubbles: true}));
-        drag = null;
-        return;
-      }
+      const pressX = e.clientX - rect.left,
+        pressY = e.clientY - rect.top,
+        label = hit ? null : labelAt(pressX, pressY);
       if (hit?.key === 'node') {
-        const edit = element(document, '#editManeuver', 'button');
-        if (!edit.disabled) edit.click();
+        burns.leaveDraft();
+        openPlace(null);
         drag = null;
         return;
       }
-      if (hit) {
-        element(document, '#planLocation', 'select').value = hit.key;
-        element(document, '#planEnabled', 'input').checked = true;
-        element(document, '#mapPlanPanel', 'details').open = true;
-        element(document, '#planLocation', 'select').dispatchEvent(new Event('input', {bubbles: true}));
+      // An apsis or a node of the target's plane: its marker puts a draft there, and it or its label opens
+      // the card with the warp to it. A press on the label alone makes no draft.
+      if (hit?.key.startsWith('epoch:')) draftAt('custom', Number(hit.key.slice(6)));
+      else if (hit) draftAt(hit.key);
+      if (hit ?? label) {
+        openPlace(label === 'body:moon' ? {kind: 'body', id: 'moon'} : pointPlace(hit?.key ?? label ?? ''));
       } else {
-        const x = e.clientX - rect.left,
-          y = e.clientY - rect.top,
-          near = orbitHits.map(p => ({...p, d: Math.hypot(p.x - x, p.y - y)})).sort((a, b) => a.d - b.d)[0];
+        const x = pressX,
+          y = pressY,
+          near = orbitHits
+            .map(p => ({...p, d: Math.hypot(p.x - x, p.y - y) + (p.hidden ? 6 : 0)}))
+            .sort((a, b) => a.d - b.d)[0];
         if (near && near.d < hitRadius(14, e.pointerType)) {
           try {
-            const epoch = mapPointEpoch(orbitNow(), near.point),
-              select = element(document, '#planLocation', 'select');
-            select.dataset.epoch = String(epoch);
-            select.value = 'custom';
-            element(document, '#planEnabled', 'input').checked = true;
-            element(document, '#mapPlanPanel', 'details').open = true;
-            select.dispatchEvent(new Event('input', {bubbles: true}));
+            const epoch = mapPointEpoch(orbitNow(), near.point);
+            draftAt('custom', epoch);
+            openPlace({kind: 'point', name: 'この地点', event: 'この地点まで', apsis: null, epoch});
           } catch (error) {
             element(document, '#mapPlanPanel', 'details').open = true;
             element(document, '#maneuverResult', 'p').textContent =
               error instanceof Error ? error.message : String(error);
           }
+        } else {
+          const id = onBody(x, y, e.pointerType);
+          openPlace(id && {kind: 'body', id});
         }
       }
     }
@@ -777,8 +1252,11 @@ export function mountFlightMap(
     drag = null;
   });
   canvas.addEventListener('pointerleave', () => {
-    if (hover === null) return;
-    hover = null;
+    pointer = null;
+    if (hover === null && hoverHandle === null && !nearCraft && !overNode) return;
+    hover = hoverHandle = null;
+    overNode = false;
+    nearCraft = false;
     canvas.style.cursor = '';
     draw();
   });
@@ -806,6 +1284,7 @@ export function mountFlightMap(
     e => {
       e.preventDefault();
       extent = clampExtent((extent ?? 0) * Math.exp(e.deltaY * 0.001));
+      fitted = false;
       draw();
     },
     {passive: false}
@@ -816,12 +1295,33 @@ export function mountFlightMap(
   const conicPoints: T.Vector3[] = [];
   let conicsTaken = 0;
   const conicPoint = () => (conicPoints[conicsTaken++] ??= new T.Vector3());
+  /** The craft on screen while its orbit is too small for labels; null otherwise. */
+  let crowdedAt: {x: number; y: number} | null = null;
+  const labelMemory = new Map<string, number>();
+  /** The panels over the map, in canvas px: no label goes under them. */
+  const panelRects = (): MapRect[] => {
+    const host = canvas.getBoundingClientRect(),
+      out: MapRect[] = [];
+    for (const e of [
+      ...overlay.querySelectorAll(
+        '.mapToolbar,#closeOrbitMap,.mapTimeStrip,.mapReadings>details,.mapTargets,#mapThrottle,.mapLegend,.mapVesselCard:not([hidden]),#orbitCaution'
+      ),
+      ...document.querySelectorAll('#autopilotBar:not([hidden])')
+    ]) {
+      const r = e.getBoundingClientRect();
+      if (r.width && r.height)
+        out.push({
+          left: r.left - host.left,
+          top: r.top - host.top,
+          right: r.right - host.left,
+          bottom: r.bottom - host.top
+        });
+    }
+    return out;
+  };
   function draw() {
     element(toolbar, '[data-focus=site]', 'button').textContent = selectedDeliverySite().name;
     if (!current || overlay.hidden) return;
-    const trajectory = overlay.querySelector('.trajectoryPanel');
-    if (trajectory && trajectory.parentElement !== overlay.querySelector('.mapReadings'))
-      element(overlay, '.mapReadings', 'div').append(trajectory);
     const o = current,
       time = o.universalTime ?? 0,
       moon = bodyState(MOON, time).position,
@@ -846,27 +1346,62 @@ export function mountFlightMap(
                 ? (vessels.find(v => 'vessel:' + v.id === focus)?.position ?? o.center)
                 : o.center;
     // A map centred on another vessel is sized to that vessel's orbit, as the default view is to ours.
+    // By itself it follows an orbit that outgrows it (or the one a burn leads to), until the player zooms.
+    const leading = burn && (burn.preview.deltaV ?? 0) >= 0.5 ? burn : standing,
+      freePass = getFlight()?.landed ? null : followEncounter(o),
+      planPass = leading ? followEncounter(leading.preview.orbit) : null;
     const sized = (focus.startsWith('vessel:') && vessels.find(v => 'vessel:' + v.id === focus)?.orbit) || o;
-    if (extent === null)
-      extent =
-        focus === 'system'
-          ? MOON.orbitRadius * 1.25
-          : focus === 'moon'
-            ? MOON.radius * 3
-            : focus === 'site'
-              ? PRIMARY.radius * 1.4
-              : focus === 'planet'
-                ? PRIMARY.radius * 2
-                : Math.max(
-                    sized.body.radius * 1.5,
-                    Math.min(
-                      sized.body.sphereOfInfluence ?? 2e7,
-                      Number.isFinite(sized.apoapsis) ? sized.body.radius + sized.apoapsis : sized.radius * 2
-                    )
-                  ) * 1.15;
-    const scale = (Math.min(w, h) * 0.42) / extent,
-      cx = w / 2,
-      cy = h / 2;
+    if (extent === null) fitted = true;
+    if (!drag) {
+      const reach = (orbit: MapConicOrbit & OrbitState) =>
+          Math.max(
+            orbit.body.radius * 1.5,
+            Math.min(
+              orbit.body.sphereOfInfluence ?? 2e7,
+              Number.isFinite(orbit.apoapsis) ? orbit.body.radius + orbit.apoapsis : orbit.radius * 2
+            )
+          ) * 1.15,
+        own = reach(sized),
+        next = burn?.preview.orbit,
+        needed =
+          focus === 'system'
+            ? MOON.orbitRadius * 1.25
+            : focus === 'moon'
+              ? MOON.radius * 3
+              : focus === 'site'
+                ? PRIMARY.radius * 1.4
+                : focus === 'planet'
+                  ? PRIMARY.radius * 2
+                  : focus === 'body' && planPass && o.bodyId === 'planet'
+                    ? MOON.orbitRadius * 1.25
+                    : focus === 'body' && next && next.energy < 0 && next.bodyId === o.bodyId
+                      ? Math.max(own, Math.min(reach(next), own * 6))
+                      : own;
+      // The player's own zoom stands until the plan is another one that does not fit into it.
+      const planned = next && next.energy < 0 && next.bodyId === o.bodyId ? next.apoapsis : 0;
+      if (Math.abs(planned - plannedReach) > Math.max(20000, plannedReach * 0.05)) {
+        plannedReach = planned;
+        if (planned && extent !== null && needed > extent) fitted = true;
+      }
+      if (fitted && (extent === null || needed > extent || needed < extent * 0.6)) extent = needed;
+    }
+    const size = extent ?? PRIMARY.radius * 2,
+      // The part of the canvas between the panels (a phone's panels are sheets over the whole of it).
+      frame =
+        !document.body.classList.contains('touch') &&
+        w - FRAME.left - FRAME.right > 300 &&
+        h - FRAME.top - FRAME.bottom > 300
+          ? FRAME
+          : null,
+      scale =
+        (frame
+          ? Math.min(w - frame.left - frame.right, h - frame.top - frame.bottom) * 0.5
+          : Math.min(w, h) * 0.42) / size,
+      cx = frame ? (frame.left + w - frame.right) / 2 : w / 2,
+      cy = frame ? (frame.top + h - frame.bottom) / 2 : h / 2;
+    /** An orbit after a burn, about its body where that is now: the moon has moved on until then. */
+    const here = (orbit: OrbitState): OrbitState =>
+      orbit.bodyId === o.bodyId ? {...orbit, center: o.center} : orbit;
     const project = (v: T.Vector3): [number, number, number] => {
       const p = projectTrackingPoint(v.clone().sub(origin).toArray(), yaw, pitch);
       return [cx + p[0] * scale, cy - p[1] * scale, p[2]];
@@ -887,21 +1422,40 @@ export function mountFlightMap(
         r = b.radius * scale;
       return {bx, by, bz, rr: r * r};
     });
+    const bodyDepth = project(o.center)[2];
     // The same arithmetic as project(), without its temporaries.
     const cosYaw = Math.cos(yaw),
       sinYaw = Math.sin(yaw),
       cosPitch = Math.cos(pitch),
       sinPitch = Math.sin(pitch);
     conicsTaken = 0;
-    const path = (points: readonly (T.Vector3 | null)[], color: string, dashed = false, pick = false) => {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash(dashed ? [7, 5] : []);
-      ctx.beginPath();
-      let prior = false;
-      for (const v of points) {
+    /** Kinds of line on the map now that the legend must explain. */
+    let inAir = false,
+      behind = false;
+    /**
+     * A path in space. What passes behind a body goes on as a faint broken line; the far side is thinner
+     * than the near one. With `air`, an orbit's body and centre: what really runs below the top of its
+     * atmosphere is drawn in a warning colour. The haze around the body is only its outline on screen, so
+     * a tilted orbit crosses it at any height.
+     */
+    const path = (
+      points: readonly (T.Vector3 | null)[],
+      color: string,
+      dashed: boolean | 'dotted' = false,
+      {
+        pick = false,
+        air = null,
+        alpha = 1
+      }: {pick?: boolean; air?: Pick<MapConicOrbit, 'body' | 'center'> | null; alpha?: number} = {}
+    ) => {
+      const top = air?.body.atmosphereTop ? air.body.radius + air.body.atmosphereTop : 0,
+        // Runs of points of one look: [x, y, x, y, …], by look (1 hidden, 2 far, 4 in the air).
+        runs = new Map<number, number[][]>();
+      let look = -1,
+        run: number[] = [];
+      for (const [index, v] of points.entries()) {
         if (!v) {
-          prior = false;
+          look = -1;
           continue;
         }
         const dx = v.x - origin.x,
@@ -911,21 +1465,67 @@ export function mountFlightMap(
           zz = -sinYaw * dx + cosYaw * dz,
           x = cx + xx * scale,
           y = cy - (cosPitch * dy - sinPitch * zz) * scale,
-          z = sinPitch * dy + cosPitch * zz;
-        const hidden = discs.some(d => z < d.bz && (x - d.bx) ** 2 + (y - d.by) ** 2 < d.rr);
-        if (hidden) {
-          prior = false;
-          continue;
+          z = sinPitch * dy + cosPitch * zz,
+          hidden = discs.some(d => z < d.bz && (x - d.bx) ** 2 + (y - d.by) ** 2 < d.rr),
+          low = top > 0 && air !== null && v.distanceToSquared(air.center) < top * top,
+          next = (hidden ? 1 : z < bodyDepth ? 2 : 0) + (low ? 4 : 0);
+        if (pick) orbitHits.push({x, y, point: v, index, hidden});
+        if (next !== look) {
+          // Where the look changes the new run starts at the end of the last one.
+          run = look < 0 ? [] : run.slice(-2);
+          runs.set(next, [...(runs.get(next) ?? []), run]);
+          look = next;
         }
-        if (pick) orbitHits.push({x, y, point: v});
-        if (prior) ctx.lineTo(x, y);
-        else ctx.moveTo(x, y);
-        prior = true;
+        run.push(x, y);
       }
-      ctx.stroke();
+      for (const [key, parts] of runs) {
+        const hidden = !!(key & 1),
+          low = !!(key & 4);
+        inAir ||= low;
+        behind ||= hidden;
+        ctx.strokeStyle = low ? AIR_COLOR : color;
+        ctx.globalAlpha = (hidden ? 0.65 : 1) * alpha;
+        ctx.lineWidth = (hidden || key & 2 ? 1.25 : 2) + (low ? 1 : 0);
+        ctx.setLineDash(hidden ? [2, 5] : dashed === 'dotted' ? [2, 5] : dashed ? [7, 5] : []);
+        ctx.beginPath();
+        for (const p of parts)
+          for (let i = 0; i < p.length; i += 2)
+            if (i) ctx.lineTo(p[i] ?? 0, p[i + 1] ?? 0);
+            else ctx.moveTo(p[0] ?? 0, p[1] ?? 0);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
       ctx.setLineDash([]);
     };
     focusHits = [];
+    const lines: [string, string, string][] = [];
+    // Labels are asked for while the markers are drawn and placed together at the end, in this order.
+    const wanted: (MapLabel & {lines: string[]; color: string; rank: number})[] = [];
+    const want = (
+      key: string,
+      x: number,
+      y: number,
+      text: string,
+      color: string,
+      dx: number,
+      dy: number,
+      rank = 5
+    ) => {
+      ctx.font = 'bold 12px sans-serif';
+      const rows = text.split('\n');
+      wanted.push({
+        key,
+        x,
+        y,
+        dx,
+        dy,
+        w: Math.max(...rows.map(t => ctx.measureText(t).width)) + 6,
+        h: rows.length * 15 + 2,
+        lines: rows,
+        color,
+        rank
+      });
+    };
     const moonOrbit: T.Vector3[] = [];
     for (let i = 0; i <= 180; i++) {
       const a = (i * Math.PI) / 90;
@@ -952,16 +1552,28 @@ export function mountFlightMap(
         ctx.fill();
       }
       if (b.atmosphereTop) {
-        ctx.strokeStyle = '#5ea9d855';
-        ctx.lineWidth = 3;
+        // The air as a haze on the limb, thinning out to nothing at its top: a sphere seen from outside. No
+        // edge: a line there is taken for a limit that an orbit crossing it on screen has passed.
+        const depth = (r * b.atmosphereTop) / b.radius,
+          inner = Math.max(0, r - depth * 1.2),
+          haze = ctx.createRadialGradient(x, y, inner, x, y, r + depth);
+        haze.addColorStop(0, '#6db4e000');
+        haze.addColorStop((r - inner) / (r + depth - inner), '#6db4e06e');
+        haze.addColorStop((r + depth * 0.35 - inner) / (r + depth - inner), '#6db4e02c');
+        haze.addColorStop(1, '#6db4e000');
+        ctx.fillStyle = haze;
         ctx.beginPath();
-        ctx.arc(x, y, r * (1 + b.atmosphereTop / b.radius), 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.arc(x, y, r + depth, 0, Math.PI * 2);
+        ctx.arc(x, y, inner, 0, Math.PI * 2, true);
+        ctx.fill();
+        if (depth > 2)
+          lines.push([
+            '#5ea9d870',
+            'band',
+            b.name + 'の大気（高度 ' + altitudeText(b.atmosphereTop) + 'まで）'
+          ]);
       }
-      ctx.fillStyle = '#bdc8d5';
-      ctx.font = '12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(b.name, x, y + Math.max(2, r) + 18);
+      want(b.id === 'moon' ? 'body:moon' : 'body:planet', x, y + Math.max(2, r) + 4, b.name, '#bdc8d5', 0, 1);
     }
     for (const vessel of vessels)
       if (!vessel.stopped)
@@ -972,15 +1584,90 @@ export function mountFlightMap(
         );
     orbitHits = [];
     path(moonOrbit, '#49515c');
-    path(mapConic(o, 6e7, conicPoint), '#e5a45b', false, true);
-    if (preview) path(mapConic(preview.orbit, 6e7, conicPoint), '#7de6ef', true);
-    if (preview?.finite) {
-      path(preview.finite.points, '#9be888');
-      path(mapConic(preview.finite.orbit, 6e7, conicPoint), '#9be888', true);
+    /**
+     * The way to the Moon: the path as it will be flown, up to where it leaves the Moon again, in place of the
+     * ellipse that the Moon will not let it finish. Centred on the Moon, its part there as seen from the Moon.
+     */
+    const flight = (e: MoonEncounter, color: string, style: boolean | 'dotted') =>
+      path(
+        focus === 'moon' && e.enter !== null
+          ? e.path.flatMap(p => (p.time >= (e.enter ?? 0) ? [p.position.clone().sub(p.moon).add(moon)] : []))
+          : e.path.map(p => p.position),
+        color,
+        style
+      );
+    path(mapConic(o, 6e7, conicPoint), '#e5a45b', false, {
+      pick: true,
+      air: o,
+      alpha: freePass?.enter != null ? 0.3 : 1
+    });
+    if (freePass?.enter != null) flight(freePass, '#e5a45b', false);
+    lines.unshift(['#e5a45b', 'solid', '現在の軌道']);
+    const after = (b: MapBurn, color: string, style: true | 'dotted') => {
+      const orbit = here(b.preview.orbit),
+        pass = b === leading ? planPass : null;
+      if (pass?.enter != null) flight(pass, color, style);
+      else path(mapConic(orbit, 6e7, conicPoint), color, style, {air: orbit});
+    };
+    const planLines: [string, string, string][] = [];
+    if (standing) after(standing, PLAN_COLOR, true);
+    if (standing || burn?.kind === 'plan') planLines.push([PLAN_COLOR, 'dashed', '噴射後の軌道']);
+    if (burn?.kind === 'plan') after(burn, PLAN_COLOR, true);
+    if (burn?.kind === 'draft') {
+      after(burn, DRAFT_COLOR, 'dotted');
+      planLines.push([DRAFT_COLOR, 'dotted', '案の軌道（未作成）']);
     }
-    const marker = (pos: T.Vector3, label: string, color: string, key?: string | null) => {
-      const [x, y, z] = project(pos);
-      if (x < 10 || y < 65 || x > w - 10 || y > h - 20) return;
+    lines.splice(1, 0, ...planLines);
+    if (burn?.preview.finite) lines.push(['#9be888', 'solid', '噴射時間を含めた予測']);
+    const flying = vessels.filter(v => !v.stopped),
+      chosen = flying.find(v => v.id === selected);
+    if (flying.some(v => v.target && v !== chosen)) lines.push(['#ee95e8', 'dashed', '目標の軌道']);
+    if (chosen)
+      lines.push([SELECTED_COLOR, 'solid', chosen.target ? '目標の軌道（選択中）' : '選択中の機体の軌道']);
+    if (flying.some(v => !v.target && v !== chosen)) lines.push(['#526e78', 'dashed', '他の機体の軌道']);
+    // The numbers beside the grey dots.
+    if (vessels.some(v => !v.target && v.id !== selected))
+      lines.push([
+        '#8fa7b0',
+        'dot',
+        (vessels.length > 1 ? '他の機体 1〜' + vessels.length : '他の機体 1') + '（カーソルを合わせると名前）'
+      ]);
+    if (MOON.orbitRadius * scale < Math.hypot(w, h)) lines.push(['#6d7784', 'solid', '月の軌道']);
+    const finite = burn?.preview.finite;
+    if (finite) {
+      path(finite.points, '#9be888', false, {air: o});
+      path(mapConic(finite.orbit, 6e7, conicPoint), '#9be888', true, {air: finite.orbit});
+    }
+    // Beside the orbits they are about, and only when there is such a part.
+    if (inAir) lines.splice(1 + planLines.length, 0, [AIR_COLOR, 'solid', '大気の中を通る部分']);
+    if (behind) lines.push(['#aab4bf', 'dotted', '天体の向こう側']);
+    showLegend(lines);
+    const [bodyX, bodyY] = project(o.center),
+      craftAt = project(o.r.clone().add(o.center)),
+      halfLength = Number.isFinite(o.apoapsis)
+        ? (body.radius + (o.apoapsis + o.periapsis) / 2) * scale
+        : Infinity;
+    crowdedAt = halfLength < CROWDED ? {x: craftAt[0], y: craftAt[1]} : null;
+    // Zoomed far out the whole orbit is a few pixels: its markers stay, their text waits for the pointer.
+    const quiet =
+      crowdedAt !== null &&
+      !(pointer && Math.hypot(crowdedAt.x - pointer.x, crowdedAt.y - pointer.y) < CROWDED + 20);
+    /** Away from the body's centre on screen: across the orbit there, or nearly so. */
+    const outward = (x: number, y: number): [number, number] => {
+      const dx = x - bodyX,
+        dy = y - bodyY;
+      return Math.hypot(dx, dy) < 4 ? [0, -1] : [dx, dy];
+    };
+    const marker = (
+      pos: T.Vector3,
+      label: string,
+      color: string,
+      key?: string | null,
+      rank = 5,
+      away: [number, number] | null = null
+    ) => {
+      const [x, y] = project(pos);
+      if (x < 4 || y < 4 || x > w - 4 || y > h - 4) return;
       ctx.fillStyle = color;
       ctx.strokeStyle = '#03070e';
       ctx.lineWidth = 3;
@@ -989,9 +1676,13 @@ export function mountFlightMap(
       ctx.beginPath();
       ctx.arc(x, y, 4, 0, Math.PI * 2);
       ctx.fill();
-      const ly = label === 'AN' || label === 'DN' ? y + 24 : y - 13;
-      ctx.strokeText(label, x, ly);
-      ctx.fillText(label, x, ly);
+      if (
+        label &&
+        !(quiet && label !== CRAFT && Math.hypot(x - craftAt[0], y - craftAt[1]) < CROWDED * 2.5)
+      ) {
+        const [dx, dy] = away ?? outward(x, y);
+        want(key ?? label, x, y, label, color, dx, dy, rank);
+      }
       if (key) markers.push({x, y, key});
     };
     markers = [];
@@ -1013,26 +1704,87 @@ export function mountFlightMap(
         v.position,
         v.target ? '◎ ' + v.name : named ? i + 1 + '. ' + v.name : String(i + 1),
         v.id === selected ? SELECTED_COLOR : v.target ? '#ee95e8' : '#8fa7b0',
-        'vessel:' + v.id
+        'vessel:' + v.id,
+        v.id === selected || v.target || v.id === hover ? 4 : 6
       );
     }
     showCard(vesselPoints);
-    if (o.eccentricity > 1e-4 && o.normal.lengthSq() > 0.5) {
-      const axis = o.evec.clone().normalize();
-      for (const [key, label, r, sign] of [
-        ['apoapsis', 'Ap', body.radius + o.apoapsis, -1],
-        ['periapsis', 'Pe', body.radius + o.periapsis, 1]
-      ] as const)
-        if (Number.isFinite(r) && r >= body.radius && r < (body.sphereOfInfluence ?? Infinity))
-          marker(
-            axis
-              .clone()
-              .multiplyScalar(r * sign)
-              .add(o.center),
-            label + ' ' + ((r - body.radius) / 1000).toFixed(1) + ' km',
-            '#b9dcff',
-            key
-          );
+    /** Ap and Pe of an orbit, each with its altitude and (for the one being flown) the time to it. */
+    const apsides = (
+      orbit: OrbitState,
+      prefix: string,
+      color: string,
+      live: boolean,
+      rank: number,
+      /** The Moon takes the craft before it gets there. */
+      cut = false
+    ) => {
+      if (!(orbit.eccentricity > (live ? 1e-4 : 1e-3)) || orbit.normal.lengthSq() < 0.5) return;
+      const axis = orbit.evec.clone().normalize(),
+        plan = apsisPlan(orbit),
+        impact = surfaceImpactTime(orbit);
+      for (const [key, name, r, sign] of [
+        ['apoapsis', 'Ap', orbit.body.radius + orbit.apoapsis, -1],
+        ['periapsis', 'Pe', orbit.body.radius + orbit.periapsis, 1]
+      ] as const) {
+        if (cut && key === 'apoapsis') continue;
+        if (!Number.isFinite(r) || r < orbit.body.radius || r >= (orbit.body.sphereOfInfluence ?? Infinity))
+          continue;
+        const time = plan[key]?.time;
+        marker(
+          axis
+            .clone()
+            .multiplyScalar(r * sign)
+            .add(orbit.center),
+          prefix +
+            name +
+            ' ' +
+            altitudeText(r - orbit.body.radius) +
+            (live && typeof time === 'number'
+              ? '\n' + (time < impact ? 'あと ' + untilText(time) : '通過済み')
+              : ''),
+          r < orbit.body.radius + orbit.body.atmosphereTop ? AIR_COLOR : color,
+          live ? key : null,
+          rank
+        );
+      }
+    };
+    if (!getFlight()?.landed) apsides(o, '', '#b9dcff', true, 0, freePass?.enter != null);
+    // A burn of nothing changes no apsis: only the orbit's own are named.
+    if (burn && Math.hypot(...(burn.preview.impulse?.toArray() ?? [1])) >= 0.5)
+      apsides(
+        here(burn.preview.orbit),
+        burn.kind === 'draft' ? '案 ' : '噴射後 ',
+        burn.kind === 'draft' ? DRAFT_COLOR : PLAN_COLOR,
+        false,
+        2,
+        planPass?.enter != null
+      );
+    // Where the craft passes the Moon, with the Moon where it will be then.
+    for (const [e, color, name] of [
+      [
+        leading ? planPass : freePass,
+        leading ? (leading.kind === 'draft' ? DRAFT_COLOR : PLAN_COLOR) : '#ffdc70',
+        leading?.kind === 'draft' ? '案の月最接近 ' : '月最接近 '
+      ]
+    ] as const) {
+      if (!e) continue;
+      const seen = focus === 'moon',
+        [mx, my] = project(seen ? moon : e.moon),
+        own = seen ? e.position.clone().sub(e.moon).add(moon) : e.position;
+      if (seen && e.enter === null) continue;
+      if (!seen) {
+        ctx.strokeStyle = '#c9ced6';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(mx, my, Math.max(5, MOON.radius * scale), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (e.enter === null) path([own, e.moon], color, true);
+        want('moon-then', mx, my + Math.max(5, MOON.radius * scale) + 3, 'そのときの月', '#c9ced6', 0, 1, 4);
+      }
+      marker(own, name + passText(e) + '\nあと ' + untilText(e.time - time), color, null, 1.8);
     }
     const site = deliverySitePosition(time, selectedDeliverySite()),
       [sx, sy, sz] = project(site),
@@ -1051,72 +1803,246 @@ export function mountFlightMap(
       ctx.textAlign = 'center';
       ctx.strokeStyle = '#03070e';
       ctx.lineWidth = 3;
-      const label = selectedDeliverySite().name + (back ? ' · 裏側' : '');
-      ctx.strokeText(label, sx, sy + 28);
-      ctx.fillText(label, sx, sy + 28);
+      if (!quiet)
+        want('site', sx, sy, selectedDeliverySite().name + (back ? ' · 裏側' : ''), '#d4ec9c', 0, 1, 8);
     }
     const target = vessels.find(v => v.target && !v.stopped),
       plane = getFlight()?.landed ? null : relativeOrbitPlane(o, target?.orbit);
     if (plane)
       for (const node of plane.nodes)
-        marker(node.position, node.label, '#bcf18c', node.epoch === null ? null : 'epoch:' + node.epoch);
+        marker(
+          node.position,
+          node.label +
+            (node.label === 'AN' ? ' 昇交点' : ' 降交点') +
+            (node.epoch === null ? '' : '\nあと ' + untilText(node.epoch - time)),
+          '#bcf18c',
+          node.epoch === null ? null : 'epoch:' + node.epoch,
+          5
+        );
+    let placeAt: {x: number; y: number; aside: number} | null = null;
+    if (place?.kind === 'body') {
+      const [x, y] = project(place.id === 'moon' ? moon : center);
+      // Beside the disc, as long as that is small.
+      placeAt = {
+        x: Math.max(20, Math.min(w - 20, x)),
+        y: Math.max(90, Math.min(h - 60, y)),
+        aside: Math.min(160, Math.max(24, (place.id === 'moon' ? MOON : PRIMARY).radius * scale + 12))
+      };
+      if (place.id === 'planet' && o.bodyId !== 'moon') place = null;
+    } else if (place) {
+      if (place.apsis) place.epoch = time + (apsisPlan(o)[place.apsis]?.time ?? -1);
+      if (place.epoch <= time || getFlight()?.landed) place = null;
+      else
+        try {
+          const then = coastDrift(
+              o.r.clone().add(o.center),
+              o.relativeVelocity.clone().add(o.bodyVelocity),
+              time,
+              place.epoch - time
+            ).position,
+            [x, y] = project(then.sub(bodyState(body, place.epoch).position).add(o.center));
+          placeAt = {x, y, aside: 0};
+        } catch {
+          place = null;
+        }
+    }
+    showPlace(placeAt);
     const craftPoint = project(o.r.clone().add(o.center));
     focusHits.push({x: craftPoint[0], y: craftPoint[1], radius: 16, focus: 'craft'});
-    marker(o.r.clone().add(o.center), '◆ 機体', '#fff');
-    if (preview)
-      marker(
-        preview.orbit.r.clone().add(preview.orbit.center),
-        '◇ 噴射',
-        '#7de6ef',
-        preview.burnVel ? null : 'node'
-      );
+    // Named before all but the apsides: where the craft is must never have to be looked for.
+    marker(o.r.clone().add(o.center), CRAFT, '#ffffff', null, 1, outward(craftPoint[0], craftPoint[1]));
+    const nodePoint = (b: MapBurn) => {
+        const orbit = here(b.preview.orbit);
+        return orbit.r.clone().add(orbit.center);
+      },
+      screen = (v: T.Vector3) => {
+        const [x, y] = project(v);
+        return {x, y};
+      };
+    if (standing) marker(nodePoint(standing), '◇ 噴射（作成済み）', PLAN_COLOR, 'node', 3);
+    nodeAt = burn ? screen(nodePoint(burn)) : null;
+    if (burn && nodeAt) {
+      const draft = burn.kind === 'draft',
+        color = draft ? DRAFT_COLOR : PLAN_COLOR,
+        name = draft ? '◇ 案（未作成）' : '◇ 噴射',
+        held = !!drag?.node,
+        // On the node: when the burn is, and what a drag does with it.
+        text =
+          held || overNode
+            ? name +
+              '\nあと ' +
+              untilText(burn.preview.orbit.universalTime - time) +
+              (held
+                ? ''
+                : '\n' +
+                  (burn.components ? 'ドラッグで軌道に沿って移動' : (burn.refusal ?? '変更できません')))
+            : name;
+      marker(nodePoint(burn), text, color, null, held || overNode ? -1 : 1.5);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = held || overNode ? 3 : 1.5;
+      ctx.setLineDash(draft ? [2, 3] : []);
+      ctx.beginPath();
+      ctx.arc(nodeAt.x, nodeAt.y, held || overNode ? 10 : 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     handles = [];
-    if (preview?.burnVel && element(document, '#planEnabled', 'input').checked) {
-      const [x, y] = project(preview.burnPos);
-      for (const handle of maneuverHandles(preview, yaw, pitch)) {
-        const hx = x + handle.dx * 60,
-          hy = y + handle.dy * 60;
+    const panels = panelRects(),
+      edges = {left: 4, top: 4, right: w - 4, bottom: h - 4},
+      // The lines from the node to its handles: texts keep off them too.
+      stems: MapRect[] = [];
+    if (burn?.components && nodeAt && !(burn.kind === 'plan' && folded)) {
+      const {x, y} = nodeAt,
+        draft = burn.kind === 'draft';
+      for (const {handle, x: px, y: py} of placeHandles(
+        spreadHandles(maneuverHandles(burn.preview, yaw, pitch)),
+        x,
+        y,
+        {
+          reach: HANDLE_REACH,
+          radius: HANDLE_RADIUS,
+          bounds: edges,
+          covered: panels
+        }
+      )) {
+        const held = drag?.handle?.id === handle.id && drag.handle.sign === handle.sign ? drag : null,
+          on = drag?.handle ? !!held : hoverHandle === handle.id + handle.sign,
+          // Along its own line, from where it was taken.
+          {x: hx, y: hy} = held?.handle ? pulledHandle({x, y}, held.handle, held.pull) : {x: px, y: py},
+          away = Math.hypot(hx - x, hy - y) || 1,
+          key = COMPONENTS[handle.id];
         ctx.strokeStyle = handle.color;
-        ctx.fillStyle = '#15212b';
-        ctx.lineWidth = 2;
+        ctx.fillStyle = on ? handle.color : '#15212b';
+        ctx.lineWidth = draft ? 1.5 : 2;
+        ctx.setLineDash(draft ? [2, 3] : []);
         ctx.beginPath();
         ctx.moveTo(x, y);
         ctx.lineTo(hx, hy);
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(hx, hy, 10, 0, Math.PI * 2);
+        ctx.arc(hx, hy, HANDLE_RADIUS, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = handle.color;
-        ctx.font = '10px sans-serif';
-        ctx.fillText(handle.label, hx, hy + 3);
+        ctx.setLineDash([]);
+        ctx.fillStyle = on ? '#0a1116' : handle.color;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(handle.label, hx, hy + 4);
         handles.push({...handle, x: hx, y: hy});
+        for (const part of [0.35, 0.65]) {
+          const sx = x + (hx - x) * part,
+            sy = y + (hy - y) * part;
+          stems.push({left: sx - 3, right: sx + 3, top: sy - 3, bottom: sy + 3});
+        }
+        if (on && key)
+          want(
+            'handle',
+            hx + ((hx - x) / away) * 10,
+            hy + ((hy - y) / away) * 10,
+            handle.name + ' ' + Number(burn.components[key].toFixed(2)) + ' m/s',
+            handle.color,
+            hx - x,
+            hy - y,
+            -1
+          );
       }
     }
-    if (encounter) {
-      path([encounter.own, encounter.target], '#ffdc70', true);
-      marker(encounter.own, '接近時 自機', '#ffdc70');
-      marker(encounter.target, '接近時 目標', '#ee95e8');
+    // Where both are at the next pass, about the body where it is now (the moon moves on until then).
+    for (const [pass, color, name, targetName] of [
+      [encounter, '#ffdc70', '最接近 ', '最接近時の目標'],
+      [plannedEncounter, PLAN_COLOR, '噴射後の最接近 ', '噴射後の最接近時の目標']
+    ] as const) {
+      if (!pass) continue;
+      const drift = o.center.clone().sub(bodyState(body, pass.epoch).position),
+        own = pass.own.clone().add(drift),
+        other = pass.target.clone().add(drift);
+      path([own, other], color, true);
+      marker(
+        own,
+        name + formatDistance(pass.distance) + '\nあと ' + untilText(pass.epoch - time),
+        color,
+        null,
+        3.5
+      );
+      marker(other, targetName, '#ee95e8', null, 7);
     }
-    if (plannedEncounter) {
-      path([plannedEncounter.own, plannedEncounter.target], '#7de6ef', true);
-      marker(plannedEncounter.own, '噴射後 自機', '#7de6ef');
-      marker(plannedEncounter.target, '噴射後 目標', '#ee95e8');
+    // The texts, clear of each other, of the markers, the handles and the panels.
+    wanted.sort((a, b) => a.rank - b.rank);
+    const texts = new Map(wanted.map(l => [l.key, l])),
+      placed = placeLabels(
+        wanted,
+        [
+          ...panels,
+          ...handles.map(p => ({
+            left: p.x - HANDLE_RADIUS,
+            right: p.x + HANDLE_RADIUS,
+            top: p.y - HANDLE_RADIUS,
+            bottom: p.y + HANDLE_RADIUS
+          })),
+          ...stems
+        ],
+        edges,
+        labelMemory
+      );
+    labelHits = placed.filter(b => /^(apoapsis|periapsis|epoch:.*|body:moon)$/.test(b.key));
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    for (const box of placed) {
+      const label = texts.get(box.key);
+      if (!label) continue;
+      const middle = (box.left + box.right) / 2;
+      if (box.leader) {
+        ctx.strokeStyle = label.color + '99';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(label.x, label.y);
+        ctx.lineTo(
+          Math.max(box.left, Math.min(box.right, label.x)),
+          Math.max(box.top, Math.min(box.bottom, label.y))
+        );
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#03070eb8';
+      ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
+      ctx.fillStyle = label.color;
+      for (const [i, line] of label.lines.entries()) ctx.fillText(line, middle, box.top + 13 + i * 15);
     }
-    status.textContent = (extent / 1000).toFixed(0) + ' km';
+    status.textContent = (size / 1000).toFixed(0) + ' km';
     for (const b of toolbar.querySelectorAll('button')) {
       b.setAttribute('aria-pressed', String(b.dataset.focus === focus));
       if (b.dataset.focus === 'target') b.disabled = !vessels.some(v => v.target);
     }
   }
   return {
+    moonWarp,
+    /** The view and the choices a new flight starts with. */
+    reset(): void {
+      yaw = YAW;
+      pitch = PITCH;
+      extent = null;
+      focus = 'body';
+      selected = null;
+      choices = [];
+      pointer = hover = hoverHandle = null;
+      overNode = folded = false;
+      encounter = plannedEncounter = null;
+      planTarget = null;
+      timedBinding.clear();
+      labelMemory.clear();
+      current = null;
+      burn = standing = null;
+      card.hidden = true;
+      place = null;
+      placeCard.hidden = true;
+      warpToPoint(null);
+    },
     /**
      * Keys of the selection: `]` and `[` select the next and the previous other vessel, Escape puts the
      * selection away. True when the key was used.
      */
     selectionKey(key: string): boolean {
       if (key === 'Escape') {
-        if (!selected && !choices.length) return false;
+        if (!selected && !choices.length && !place) return false;
         select(null);
         return true;
       }
@@ -1131,17 +2057,28 @@ export function mountFlightMap(
     },
     /** Held arrow / zoom keys turn, tilt and zoom the map; a handle being dragged keeps the view still. */
     moveByKeys(held: {has(code: string): boolean}, dt: number) {
-      const next = drag?.handle ? null : mapViewByKeys({yaw, pitch, extent}, held, dt, clampExtent);
+      const next =
+        drag?.handle || drag?.node ? null : mapViewByKeys({yaw, pitch, extent}, held, dt, clampExtent);
       if (!next) return;
+      if (next.extent !== extent) fitted = false;
       ({yaw, pitch, extent} = next);
       draw();
     },
     plannedOptions(p: RendezvousPreview) {
       return timedBinding.options(getFlight(), p);
     },
-    update(o: OrbitState, p: FlightMapPreview | null | undefined, others: MapVesselEntry[] = []) {
+    /** `shown`: the burn with the handles; `plan`: the vessel's plan while a draft is shown over it. */
+    update(o: OrbitState, shown: MapBurn | null, others: MapVesselEntry[] = [], plan: MapBurn | null = null) {
       timedBinding.observe(getFlight());
       vessels = others;
+      // A point of the orbit belongs to the craft that was flown when it was chosen.
+      if (lastFlight !== getFlight()) {
+        if (lastFlight) {
+          warpToPoint(null);
+          if (place?.kind === 'point') place = null;
+        }
+        lastFlight = getFlight();
+      }
       // A vessel that is no longer another vessel (the player took control of it, it docked, it is gone)
       // is not selected any more; a map centred on it follows the piloted craft.
       if (selected && !others.some(v => v.id === selected)) selected = null;
@@ -1164,6 +2101,10 @@ export function mountFlightMap(
           option.textContent = i + 1 + '. ' + v.name;
           targetSelect.append(option);
         }
+        const moonEntry = document.createElement('option');
+        moonEntry.value = MOON_ENTRY;
+        moonEntry.textContent = '月（天体）へ行く…';
+        targetSelect.append(moonEntry);
         targetSignature = signature;
       }
       const target = others.find(v => v.target);
@@ -1171,15 +2112,19 @@ export function mountFlightMap(
         focus = 'body';
         extent = null;
       }
-      predict.disabled = !target || !!target.stopped;
       stopPlan.disabled = !target || !!target.stopped;
       transferButton.disabled = !target || !!target.stopped;
-      compare.disabled = !target || target.stopped || !p?.burnVel;
-      if (encounterTarget !== (target?.id ?? null)) {
-        encounter = null;
-        plannedEncounter = null;
-        comparison.textContent = '';
-        encounterTarget = target?.id ?? null;
+      const need = !others.length
+        ? '他の機体がありません。月へ行くには、地図の月か一覧の「月」を選びます'
+        : !target
+          ? '機体を選ぶと、最接近の予測・速度合わせ・移送を使えます。「月」を選ぶと、月へ行く計画を作れます'
+          : target.stopped
+            ? '目標は地上にあるため、接近の計算はできません'
+            : '';
+      setText(targetNeed, need);
+      targetNeed.hidden = !need;
+      if (planTarget !== (target?.id ?? null)) {
+        planTarget = target?.id ?? null;
         prediction.textContent = '';
         transferResult.textContent = '';
       }
@@ -1187,13 +2132,12 @@ export function mountFlightMap(
       const grounded = !!getFlight()?.landed,
         launchGuide = grounded && target && !target.stopped ? launchPlaneGuide(o, target.orbit) : null,
         plane = !grounded && target && !target.stopped ? relativeOrbitPlane(o, target.orbit) : null;
-      targetText.textContent = target
-        ? (target.distance / 1000).toFixed(2) +
-          ' km · ' +
-          target.speed.toFixed(2) +
-          ' m/s' +
-          (plane ? ' · 相対傾斜 ' + plane.inclination.toFixed(2) + '°' : '')
-        : '';
+      targetRows.element.hidden = !target;
+      if (target) {
+        targetRows.set('distance', formatDistance(target.distance));
+        targetRows.set('speed', speedText(target.speed));
+        targetRows.set('plane', plane ? plane.inclination.toFixed(2) + '°' : '—');
+      }
       launchReadout.hidden = !launchGuide;
       if (launchGuide)
         launchReadout.textContent =
@@ -1213,7 +2157,10 @@ export function mountFlightMap(
       clear.hidden = !target;
       if (current?.bodyId !== o.bodyId) extent = null;
       current = o;
-      preview = p;
+      followApproach(o, target, shown);
+      if (shown?.kind !== 'plan') folded = false;
+      burn = shown;
+      standing = plan;
       draw();
     }
   };
@@ -1221,7 +2168,7 @@ export function mountFlightMap(
 export function mountMapPanels() {
   const edit = document.createElement('button');
   edit.id = 'editManeuver';
-  edit.textContent = '計画を編集';
+  edit.textContent = '数値で編集';
   element(document, '#clearManeuver', 'button').before(edit);
   const cancel = document.createElement('button');
   cancel.id = 'cancelManeuverEdit';
@@ -1259,7 +2206,7 @@ export function mountMapPanels() {
     plan = document.createElement('details');
   plan.id = 'mapPlanPanel';
   const label = document.createElement('summary');
-  label.textContent = 'マニューバ';
+  label.textContent = 'マニューバ計画';
   plan.append(label, ...readings.querySelectorAll('fieldset'));
   readings.prepend(plan);
   const info = document.createElement('details');
@@ -1267,12 +2214,9 @@ export function mountMapPanels() {
   const summary = document.createElement('summary');
   summary.textContent = '軌道情報';
   info.append(summary);
-  for (const id of ['orbitPeriod', 'apoapsisPlan', 'periapsisPlan', 'orbitPlanNote'])
-    info.append(byId(id, 'p'));
-  readings.append(info);
-  const headingText = element(document, '.mapHeader h2', 'h2').firstChild;
-  if (!headingText) throw Error('軌道マップ見出しの文字が見つかりません');
-  headingText.textContent = '';
+  // The orbit first, then the planner: both open, side by side with the map (on a phone they are chips).
+  info.open = plan.open = true;
+  readings.prepend(info);
   const closeMap = element(document, '#closeOrbitMap', 'button'),
     closeKey = document.createElement('kbd');
   closeMap.textContent = '飛行へ';

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {AUTO_WARP_KEY} from '../dist/auto-warp.js';
 import {
   GAME_KEY,
   QUICK_SAVE_KEY,
@@ -77,6 +78,7 @@ function played(time = 4000) {
   s.setItem(QUICK_SAVE_KEY, JSON.stringify(record));
   s.setItem(LANG_KEY, 'en');
   s.setItem(AUDIO_KEY, JSON.stringify({music: 0.1, effects: 0.2, muted: true}));
+  s.setItem(AUTO_WARP_KEY, '1');
   s.setItem('nemonaut-visitor', 'private-id');
   return s;
 }
@@ -105,7 +107,11 @@ test('a written file names its format, version, build and time and leaves out ev
     'quickSave',
     'settings'
   ]);
-  assert.deepEqual(file.settings, {language: 'en', audio: {music: 0.1, effects: 0.2, muted: true}});
+  assert.deepEqual(file.settings, {
+    language: 'en',
+    audio: {music: 0.1, effects: 0.2, muted: true},
+    autoWarp: true
+  });
   assert.ok(!fileOf(s).includes('private-id'));
   assert.throws(() => writeGameFile(storage(), {build: 'x'}), /書き出すゲームの保存がありません/);
 });
@@ -123,8 +129,12 @@ test('export then import into an empty browser brings back the world, designs, q
   });
   assert.equal(content.build, 'test');
   assert.deepEqual(applyGameFile(target, content, {stamp: 5}), {backups: []});
-  for (const key of [GAME_KEY, DESIGN_LIBRARY_KEY, LANG_KEY, AUDIO_KEY])
+  for (const key of [GAME_KEY, DESIGN_LIBRARY_KEY, LANG_KEY, AUDIO_KEY, AUTO_WARP_KEY])
     assert.equal(target.getItem(key), source.getItem(key), key);
+  // A file written before the setting was carried leaves it as it is.
+  const older = JSON.parse(text);
+  delete older.settings.autoWarp;
+  assert.equal(readGameFile(JSON.stringify(older)).autoWarp, null);
   assert.deepEqual(JSON.parse(target.getItem(QUICK_SAVE_KEY)), JSON.parse(source.getItem(QUICK_SAVE_KEY)));
   assert.equal(target.getItem('nemonaut-visitor'), null);
   // The imported world flies: the same vessel with the same fuel as the one that was exported.

@@ -3,6 +3,8 @@
 // control and targeting, the navigation readout with the navball, and the lunar transfer guide. app.ts calls
 // mountWarpGuard and wireFlightHud at their original places (each handler of wireFlightHud is the only one of
 // its element and event). Calls up into app.ts through app-hooks. No import-time side effects.
+import {announceWarp} from './warp-gate.js';
+import {coastAnchor} from './coast-flight.js';
 import * as T from 'three';
 import {transit} from './transition-veil.js';
 import {instrumentForward} from './command-frame.js';
@@ -11,12 +13,17 @@ import {frameTrackedVessel} from './camera-up.js';
 import {setTarget, resolveTargets, relativeState} from './relative-navigation.js';
 import {powerTotals} from './power.js';
 import {canControl} from './fleet.js';
-import {drawNavball} from './navigation.js';
+import {updateFlightReadouts, autopilotFlying, markTargetFrame} from './flight-readouts.js';
+import {updateAttitudeHud} from './attitude-hud.js';
+import {speedMode, speedFrameAutomatic, ballFrame, SPEED_LABELS, type SpeedMode} from './speed-frame.js';
+import {formatDistance, formatFixed} from './orbit-readout.js';
+import {NAVBALL_LEGEND} from './navball-markers.js';
+import {drawNavball, navigationVelocity} from './navigation.js';
 import {bodyUp} from './celestial.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
-import {$} from './ui-common.js';
-import {setText} from './dom.js';
+import {$, notify} from './ui-common.js';
+import {setText, setTitle} from './dom.js';
 import type {Flight} from './core.js';
 import {currentFlight, vesselCenter, flightCenter} from './current-flight.js';
 import {sceneCore, flightFocus, frame} from './scene.js';
@@ -56,11 +63,21 @@ export function mountWarpGuard() {
   // (part, docking and descent windows) count by their content, not their pin and close buttons;
   // the sound, survey, runway and buoyancy windows hold no flight control, and the settings of the
   // automation windows (automatic burn, orbital ascent, cruise) stay adjustable while warping, as do
-  // the action group selectors of a part window (an assignment operates nothing).
+  // the action group selectors of a part window (an assignment operates nothing). On the orbit map only
+  // the thrust buttons and the plan being flown count: looking around and planning leave the warp alone.
   const flightControls =
-    '#flightHud,#inspector,#orbitOverlay,#stageDock,' +
+    '#flightHud,#inspector,#mapThrottle,#planFixed,#createAndExecute,.mapVesselCard .primary,#stageDock,' +
+    // Stopping an autopilot hands the craft to the pilot: at the pilot's speed.
+    '#autopilotBar:is([data-kind="flying"],[data-kind="manual"]) button,.apStop,' +
     '.floatingWindow:not(.audioWindow,.deliveryWindow,.runwayWindow,.maneuverWindow,.ascentWindow,.cruiseWindow)' +
     ' .floatingContent:not(.buoyancyPanel)';
+  // What leaves the time warp alone wherever it stands: views, readouts and settings that command nothing.
+  const viewControls =
+    '#openOrbitMap,#closeOrbitMap,.mapToolbar,#flightPause,.navFrameControls,#precisionControl,' +
+    '#trackPrimary,#returnCamera,#trackingFocus,#flightResult';
+  // An attitude command works while the physics is still stepped (up to 50×), as KSP allows it under physics
+  // warp. Above that the craft coasts on rails and cannot turn: only there the command needs 1×.
+  const attitudeControls = '#sasDirections,#sasMode,#sas';
   for (const type of ['click', 'input', 'change'])
     document.addEventListener(
       type,
@@ -71,7 +88,10 @@ export function mountWarpGuard() {
           !control ||
           control.id === 'warp' ||
           control.closest('.autoWarp') ||
+          control.closest('.stepper') ||
           control.classList.contains('groupSelect') ||
+          control.closest(viewControls) ||
+          (control.closest(attitudeControls) && Number($('#warp', 'select').value) <= 50) ||
           !state.flight ||
           !control.closest(flightControls)
         )
@@ -79,21 +99,35 @@ export function mountWarpGuard() {
         if (Number($('#warp', 'select').value) > 1) {
           $('#warp', 'select').value = '1';
           physicsClock.reset();
-          $('#warpStatus', 'small').textContent = '通常速度へ：画面から操縦操作';
+          announceWarp(
+            control.closest(attitudeControls)
+              ? '通常速度へ：100倍以上では向きを変えられません'
+              : '通常速度へ：画面から操縦操作'
+          );
         }
       },
       true
     );
 }
+/** Who ends the rails, and what has to happen before they carry again. */
+export function coastBlockerText(b: import('./coast-flight.js').CoastBlocker): string {
+  const {near} = b;
+  if (!near) return b.vesselName + '：' + b.reason;
+  const flown = state.flight && coastAnchor(state.flight),
+    other = b.vesselId === flown ? (b.otherVesselName ?? '他の機体') : b.vesselName;
+  return (
+    other +
+    ' まで ' +
+    Math.round(near.distance) +
+    ' m。' +
+    Math.ceil(near.clear / 10) * 10 +
+    ' m離れるまで50倍まで'
+  );
+}
 export function showCoastBlocker(blocked: import('./coast-flight.js').CoastBlocker | null) {
   state.lastCoastBlocker = blocked;
   inspectButton().hidden = !blocked?.vesselId;
-  return blocked
-    ? blocked.vesselName +
-        '：' +
-        (blocked.overdue ? '予定噴射の時刻を過ぎています。再計画または計画削除を確認' : blocked.reason) +
-        (blocked.otherVesselName ? ' · 相手機 ' + blocked.otherVesselName : '')
-    : '';
+  return blocked ? coastBlockerText(blocked) : '';
 }
 export function updateDebrisList() {
   const controlled = currentFlight(),
@@ -147,7 +181,7 @@ export function updateDebrisList() {
         f.parts.length +
         '部品 · ' +
         ((f.orbit?.altitude || 0) / 1000).toFixed(1) +
-        ' km · 軌道 ' +
+        ' km · 軌道速度 ' +
         (f.orbit?.speed ?? 0).toFixed(0) +
         ' m/s · 燃料 ' +
         Math.round(f.fuelRatio * 100) +
@@ -163,6 +197,7 @@ export function updateDebrisList() {
   }
 }
 export function wireFlightHud() {
+  setTitle($('#navball', 'canvas'), NAVBALL_LEGEND);
   $('#trackPrimary', 'button').onclick = $('#returnCamera', 'button').onclick = () => {
     state.trackedDebris = null;
     $('#trackingFocus', 'div').hidden = true;
@@ -178,24 +213,67 @@ export function wireFlightHud() {
   $('#warp', 'select').addEventListener('change', () => {
     physicsClock.reset();
     showCoastBlocker(null);
-    $('#warpStatus', 'small').textContent = Number($('#warp', 'select').value) === 1 ? '通常速度 · 1倍' : '';
+    announceWarp('');
   });
-  // A choice made in a flight select gives the keyboard back to the craft (X, Z, Space went to the list).
-  $('#flightHud', 'div').addEventListener('change', e => {
-    if (e.target instanceof HTMLSelectElement) e.target.blur();
-  });
+}
+const headings = new WeakMap<Flight, number>();
+/**
+ * The heading to print. Within 2° of straight up or down the nose has no compass direction worth reading
+ * (it jumps through every value): the last steady one is held, and — stands until there is one.
+ */
+function steadyHeading(f: Flight, heading: number | null, pitch: number): number | null {
+  if (f.landed && Math.abs(pitch) > 88) headings.delete(f);
+  if (heading !== null && Math.abs(pitch) <= 88) headings.set(f, heading);
+  return headings.get(f) ?? null;
+}
+/** The speed the readout and the navball's prograde marks show now (speed-frame.ts). */
+function shownSpeedMode(f: Flight): SpeedMode {
+  return speedMode(f, autopilotFlying(), targetDistance(f));
+}
+/** Metres to the navigation target, null without one. */
+export function targetDistance(f: Flight): number | null {
+  return relativeState(f, f.navigationTarget)?.distance ?? null;
+}
+let lastMode: {f: Flight; mode: SpeedMode} | null = null;
+/** The speed readout, every frame: the number and which speed it is. */
+export function updateSpeed(f: Flight, value: HTMLElement, label: HTMLElement, auto: HTMLElement) {
+  const mode = shownSpeedMode(f),
+    speed =
+      mode === 'target'
+        ? (relativeState(f, f.navigationTarget)?.speed ?? 0)
+        : navigationVelocity(flightCenter(), f.vel, f.universalTime, mode).length(),
+    automatic = speedFrameAutomatic(f, autopilotFlying());
+  // The rule brought the target's frame up (speed-frame.ts, TARGET_NEAR): the number means something else now.
+  if (automatic && mode === 'target' && lastMode?.f === f && lastMode.mode !== 'target')
+    notify('目標まで10 km以内：速度の表示を「目標相対」に切り替えました');
+  lastMode = {f, mode};
+  setText(value, speed.toFixed(1));
+  setText(label, SPEED_LABELS[mode]);
+  const touch = document.body.classList.contains('touch');
+  setText(auto, automatic ? (touch ? '自動' : '自動切替') : touch ? '固定' : '固定中');
+  const pressed = String(automatic);
+  if (auto.getAttribute('aria-pressed') !== pressed) auto.setAttribute('aria-pressed', pressed);
+}
+/** The way to meet the target that fits how far away it is. */
+function approachAdvice({distance, speed}: {distance: number; speed: number}, landed: boolean): string {
+  if (landed) return '目標は地上にあります';
+  if (distance > 20000) return '遠いので、軌道マップで接近を計画します';
+  return distance < 1000 && speed < 20
+    ? 'SAS「相対逆行」で整列後 I でRCS噴射'
+    : 'SAS「相対逆行」で整列後、主エンジンで減速';
 }
 export function updateNavigation() {
   resolveTargets(currentFlight());
   updateDocking();
   const fl = currentFlight(),
-    relative = relativeState(fl, fl.navigationTarget);
+    resolved = fl.navigationTarget,
+    relative = relativeState(fl, resolved);
   // Refreshed four times a second: each text is written only when it changed (setText), so an unchanged
   // HUD costs no layout and, in English, no translation pass.
   setText(
     $('#targetInfo', 'b'),
     relative
-      ? '目標まで ' + relative.distance.toFixed(1) + ' m · 相対速度 ' + relative.speed.toFixed(2) + ' m/s'
+      ? '目標まで ' + formatDistance(relative.distance) + ' · 相対速度 ' + relative.speed.toFixed(1) + ' m/s'
       : '目標未指定'
   );
   const detail = relative
@@ -217,7 +295,8 @@ export function updateNavigation() {
               180) /
             Math.PI
           ).toFixed(0) +
-          '° · 整列後 I でRCS噴射'
+          '° · ' +
+          approachAdvice(relative, resolved?.landed === true)
         : '速度差 0.01 m/s以下 · 噴射を停止')
     : '';
   setText(
@@ -231,6 +310,8 @@ export function updateNavigation() {
       : 'RCS並進: I/K 前後 · J/L 左右 · U/O 上下（機体軸）'
   );
   if ($('#clearTarget', 'button').hidden !== !relative) $('#clearTarget', 'button').hidden = !relative;
+  const maneuver = updateFlightReadouts(fl),
+    mode = shownSpeedMode(fl);
   const nav = drawNavball(
     $('#navball', 'canvas'),
     fl.q.clone().multiply(fl.instrumentRotation),
@@ -238,18 +319,32 @@ export function updateNavigation() {
     flightCenter(),
     fl.vel,
     fl.universalTime,
-    fl.navigationFrame
+    ballFrame(fl, mode),
+    {
+      maneuver,
+      target: relative?.direction,
+      hold:
+        fl.sas && fl.sasMode === 'hold' && fl.holdQ && fl.rocketAxes && !fl.landed
+          ? instrumentForward(fl.rocketAxes, fl.instrumentRotation).applyQuaternion(fl.holdQ)
+          : null,
+      ...(mode === 'target' && relative ? {velocity: relative.velocity.clone().negate()} : {}),
+      precision: $('#precisionControl', 'button').getAttribute('aria-pressed') === 'true',
+      scale: document.body.classList.contains('touch') ? 1.9 : 1
+    }
   );
+  const heading = steadyHeading(fl, nav.heading, nav.pitch);
   setText(
     $('#navPitch', 'small'),
     'HDG ' +
-      (nav.heading === null ? '—' : String(Math.round(nav.heading) % 360).padStart(3, '0') + '°') +
+      (heading === null ? '—' : String(Math.round(heading) % 360).padStart(3, '0') + '°') +
       ' · PITCH ' +
-      nav.pitch.toFixed(0) +
+      formatFixed(nav.pitch, 0) +
       '°'
   );
   if ($('#sasMode', 'select').value !== fl.sasMode) $('#sasMode', 'select').value = fl.sasMode;
   updateSasDirections(fl);
+  markTargetFrame(fl, mode === 'target');
+  updateAttitudeHud(fl, mode);
 }
 export function updateTransferGuide() {
   const guided = state.flight,

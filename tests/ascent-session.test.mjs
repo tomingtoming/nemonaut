@@ -17,9 +17,10 @@ test('pause, manual cancellation and vessel replacement do not leak ascent comma
     assert.deepEqual(a.vel, before.vel);
     assert.equal(a.stage, before.stage);
     s.step(a, 1 / 120);
-    assert.equal(a.navigationFrame, 'orbit');
+    // The speed frame is the HUD's: on the pad the ascent leaves it to the surface.
+    assert.equal(a.navigationFrame, 'surface');
     s.stop();
-    assert.equal(a.sas, false);
+    assert.deepEqual([a.sas, a.sasMode], [true, 'hold'], 'given back with its attitude held');
     assert.equal(a.navigationAuto, true);
     assert.equal(a.throttle, 0);
     const stage = a.stage;
@@ -75,10 +76,6 @@ for (const [kind, epoch, limit] of [
       s.start(f, {altitude: 120000});
       for (let i = 0; i < 1201 * 120 && s.owner; i++) {
         s.step(f, 1 / 120);
-        if (!s.owner) {
-          assert.equal(f.navigationFrame, 'surface');
-          assert.equal(f.navigationAuto, true);
-        }
         f.step(1 / 120);
       }
       assert.equal(s.state, 'complete');
@@ -88,7 +85,7 @@ for (const [kind, epoch, limit] of [
       assert.ok(f.orbit.periapsis >= 118000);
       assert.ok(f.orbit.apoapsis <= 122000);
       // Restored automatic selection then legitimately follows the orbital flight state.
-      assert.equal(f.sas, false);
+      assert.deepEqual([f.sas, f.sasMode], [true, 'hold']);
       assert.equal(f.navigationAuto, true);
       assert.equal(f.navigationFrame, 'orbit');
       assert.equal(f.throttle, 0);

@@ -34,5 +34,8 @@ export function reportFailure(msg: string) {
 export function showModal(html: string) {
   $('#modal', 'dialog').classList.remove('trackingDialog');
   $('#modalBody', 'div').innerHTML = html;
-  $('#modal', 'dialog').showModal();
+  const modal = $('#modal', 'dialog');
+  modal.showModal();
+  // Opening focuses the first control, and a remembered or focus-driven scroll would start in the middle.
+  modal.scrollTop = $('#modalBody', 'div').scrollTop = 0;
 }

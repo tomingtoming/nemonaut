@@ -4,6 +4,7 @@ import * as T from 'three';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
 import {maneuverPreview} from '../dist/maneuver.js';
+import {centerOfMass} from '../dist/center-of-mass.js';
 import {createManeuverNode, maneuverDirection, advanceManeuver} from '../dist/maneuver-node.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 const plan = (f, dv = 30) =>
@@ -177,7 +178,8 @@ test('Editing recovers all three components and leaves the original untouched; s
     ),
     node = createManeuverNode(p, f.time),
     before = structuredClone(node),
-    values = maneuverEditValues(node, f.universalTime);
+    at = now => [centerOfMass(f), f.vel, now],
+    values = maneuverEditValues(node, ...at(f.universalTime));
   for (const [key, n] of Object.entries({prograde: -30, normal: 40, radial: 50}))
     assert.ok(Math.abs(values[key] - n) < 1e-8);
   assert.deepEqual(node, before);
@@ -185,10 +187,15 @@ test('Editing recovers all three components and leaves the original untouched; s
   for (const bad of [
     {...node, complete: true},
     {...node, departure: {}},
-    {...node, remaining: [0, 0, 0]}
+    {...node, rendezvous: {}}
   ])
-    assert.throws(() => maneuverEditValues(bad, f.universalTime));
-  assert.throws(() => maneuverEditValues(node, epoch));
+    assert.throws(() => maneuverEditValues(bad, ...at(f.universalTime)));
+  assert.throws(() => maneuverEditValues(node, ...at(epoch)), /計画時刻を過ぎ/);
+  // Partly burnt: what is left of it, wherever the burn has brought the craft.
+  const left = maneuverEditValues({...node, remaining: node.impulse.map(x => x / 2)}, ...at(f.universalTime));
+  for (const [key, n] of Object.entries({prograde: -15, normal: 20, radial: 25}))
+    assert.ok(Math.abs(left[key] - n) < 0.01, key + ' ' + left[key]);
+  assert.equal(left.universalTime, epoch);
   f.dispose();
 });
 

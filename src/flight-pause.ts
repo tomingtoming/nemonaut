@@ -6,6 +6,9 @@ export interface FlightPauseOptions {
 }
 export interface FlightPauseControl {
   readonly paused: boolean;
+  /** The flight stands still behind a dialog that covers it: no pause of the player's, the warp stays. */
+  readonly held: boolean;
+  hold(on: boolean): void;
   set(value: unknown): void;
   refresh(): void;
   toggle(): void;
@@ -14,7 +17,8 @@ export function mountFlightPause(
   root: Document,
   {keys, clock, onChange}: FlightPauseOptions
 ): FlightPauseControl {
-  let paused = false;
+  let paused = false,
+    held = false;
   const button = root.createElement('button');
   button.id = 'flightPause';
   button.type = 'button';
@@ -52,6 +56,15 @@ export function mountFlightPause(
   return {
     get paused() {
       return paused;
+    },
+    get held() {
+      return held;
+    },
+    hold(on: boolean) {
+      held = on;
+      // No key held down before, and no time that passed meanwhile, reaches the flight.
+      keys.clear();
+      clock.reset();
     },
     set,
     refresh,

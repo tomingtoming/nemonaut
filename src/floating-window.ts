@@ -2,7 +2,37 @@ import {acceptsFlightKey} from './flight-keyboard.js';
 import {registerSheet} from './sheets.js';
 let top = 30;
 /** What a window does not open over: the workshop's tool bar, the flight console and the prompt above it. */
-const KEEP_CLEAR = '#toolbar, .navpanel, #flightPrompt';
+const KEEP_CLEAR = '#toolbar, .navpanel, #flightPrompt, #autopilotBar';
+/** Where each window belongs while the 機体 drawer is closed: opening the drawer moves them aside. */
+const homes = new WeakMap<HTMLElement, {left: number; top: number}>();
+/** How far the windows step left of the open 機体 drawer in flight (it takes the right edge); 0 while closed. */
+function drawerShift(): number {
+  const {classList} = document.body,
+    drawer = document.getElementById('inspector');
+  if (!drawer || !classList.contains('flying') || classList.contains('touch')) return 0;
+  const box = drawer.getBoundingClientRect();
+  return classList.contains('inspector-closed') || !box.width ? 0 : innerWidth - box.left;
+}
+/** Windows asking for a corner this close below or above another's would lie on it. */
+const NEAR_TOP = 80;
+interface Place {
+  title: string;
+  left: number;
+  top: number;
+  /** The player put it there; else it is the place it opened at, which the 機体 drawer moves aside. */
+  dragged: boolean;
+}
+/** Where each open window stands. */
+const placed = new Map<HTMLElement, () => Place>();
+let keptPlaces = new Map<string, Place>();
+/**
+ * Before windows are closed only to be opened again (a quick load): the next window of the same title opens
+ * where this one stands. Returns the call that forgets the places nobody took.
+ */
+export function keepWindowPlaces(): () => void {
+  keptPlaces = new Map([...placed.values()].map(place => place()).map(at => [at.title, at] as const));
+  return () => keptPlaces.clear();
+}
 export interface FloatingWindowOptions {
   title: string;
   x: number;
@@ -65,14 +95,40 @@ export function floatingWindow(
     element.style.top = Math.max(4, Math.min(up, floor - height)) + 'px';
   };
   // A new window does not open on top of another one: it steps to the left of a window whose corner it
-  // would cover (the autopilot panels all ask for the same place under the top-right buttons).
-  let left = x;
-  for (const other of document.querySelectorAll<HTMLElement>('.floatingWindow')) {
-    if (other === element || other.hidden || !other.offsetWidth) continue;
-    if (Math.abs(other.offsetLeft - left) < 80 && Math.abs(other.offsetTop - y) < 80)
-      left = other.offsetLeft - element.offsetWidth - 8;
+  // would cover (the autopilot panels all ask for the same place under the top-right buttons). Its opener
+  // gives it its class, and with it its real width, only after this: it steps again when it has it.
+  const home = {left: x, top: y};
+  const settle = () => {
+    const width = element.offsetWidth,
+      others = [...document.querySelectorAll<HTMLElement>('.floatingWindow')].flatMap(other => {
+        if (other === element || other.hidden || !other.offsetWidth) return [];
+        const place = homes.get(other) ?? {left: other.offsetLeft, top: other.offsetTop};
+        return [{...place, right: place.left + other.offsetWidth}];
+      });
+    let left = Math.min(x, innerWidth - width - 4);
+    for (let step = 0; step < others.length; step++) {
+      const under = others.find(
+        o => o.left < left + width && o.right > left && Math.abs(o.top - y) < NEAR_TOP
+      );
+      if (!under) break;
+      left = under.left - width - 8;
+    }
+    home.left = Math.max(4, left);
+    homes.set(element, home);
+    position(home.left - drawerShift(), y, true);
+  };
+  settle();
+  const kept = keptPlaces.get(title);
+  keptPlaces.delete(title);
+  if (kept && !kept.dragged) {
+    home.left = kept.left;
+    home.top = kept.top;
+    position(home.left - drawerShift(), home.top, true);
+  } else if (kept) {
+    dragged = true;
+    homes.delete(element);
+    position(kept.left, kept.top);
   }
-  position(left, y, true);
   front();
   element.addEventListener('pointerdown', front);
   pin.onclick = () => {
@@ -84,6 +140,7 @@ export function floatingWindow(
     if (e.button !== 0 || (e.target instanceof Element && e.target.closest('button'))) return;
     drag = {x: e.clientX, y: e.clientY, left: element.offsetLeft, top: element.offsetTop};
     dragged = true;
+    homes.delete(element);
     header.setPointerCapture(e.pointerId);
     e.preventDefault();
   });
@@ -108,14 +165,37 @@ export function floatingWindow(
   });
   // Re-clamped after its content was filled or changed: the bars are looked for again only when the
   // window has changed height and the player has not put it somewhere by hand.
-  let lastHeight = 0;
+  let lastHeight = 0,
+    lastWidth = element.offsetWidth;
   const resize = () => {
     const height = element.offsetHeight,
       grown = height !== lastHeight;
     lastHeight = height;
+    if (element.offsetWidth !== lastWidth && !dragged && !kept && !element.hidden) {
+      lastWidth = element.offsetWidth;
+      settle();
+      return;
+    }
     position(element.offsetLeft, element.offsetTop, grown && !dragged);
   };
   window.addEventListener('resize', resize);
+  const grown = new ResizeObserver(() => {
+    if (element.offsetWidth !== lastWidth) resize();
+  });
+  grown.observe(element);
+  let shifted = drawerShift();
+  const drawer = new MutationObserver(() => {
+    const shift = drawerShift();
+    if (shift === shifted) return;
+    shifted = shift;
+    if (!dragged) position(home.left - shift, home.top, true);
+  });
+  drawer.observe(document.body, {attributes: true, attributeFilter: ['class']});
+  placed.set(element, () =>
+    dragged
+      ? {title, left: element.offsetLeft, top: element.offsetTop, dragged}
+      : {title, left: home.left, top: home.top, dragged}
+  );
   // On phones the window is a sheet (style.css): one at a time, the newest on top.
   const unregister = registerSheet(element);
   return {
@@ -128,6 +208,9 @@ export function floatingWindow(
     clamp: resize,
     remove() {
       window.removeEventListener('resize', resize);
+      drawer.disconnect();
+      grown.disconnect();
+      placed.delete(element);
       element.remove();
       unregister();
     }

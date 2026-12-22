@@ -108,7 +108,8 @@ export class ReturnPilot {
     this.end = end;
     this.heading = end === '27' ? 270 : 90;
     this.owner = f;
-    this.previous = {sas: f.sas, sasMode: f.sasMode, trim: f.trim};
+    // Given back, the craft holds its attitude: a direction followed before does not come back.
+    this.previous = {sas: f.sas, sasMode: 'hold', trim: f.trim};
     this.phase = 'return';
     this.running = true;
     this.orientation = launchSiteOrientation('runway');

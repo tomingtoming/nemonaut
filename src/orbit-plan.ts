@@ -72,6 +72,33 @@ export function apsisPlan(o: ApsisInput): ApsisPlan {
   if (Number.isFinite(ra)) base.apoapsis = at(ra, apoTime);
   return base;
 }
+/**
+ * Seconds until the orbit next passes this radius going up and going down; null where it never does
+ * (unbound, circular, or the radius is outside the apsides).
+ */
+export function radiusPassTimes(
+  o: ApsisInput,
+  radius: number
+): {ascending: number; descending: number} | null {
+  const body: BodyPhysics = o.body || PLANET,
+    e = o.eccentricity;
+  if (!(o.energy < 0) || !(e >= 1e-4) || e >= 1 || o.normal.lengthSq() < 0.5 || !(radius > 0)) return null;
+  const cosNu = (o.p / radius - 1) / e;
+  if (!(Math.abs(cosNu) <= 1)) return null;
+  const a = -body.mu / (2 * o.energy),
+    nu = Math.acos(cosNu),
+    E = 2 * Math.atan2(Math.sqrt(1 - e) * Math.sin(nu / 2), Math.sqrt(1 + e) * Math.cos(nu / 2)),
+    M = E - e * Math.sin(E),
+    now = Math.atan2((o.radius * o.vertical) / (e * Math.sqrt(body.mu * a)), (1 - o.radius / a) / e),
+    Mnow = now - e * Math.sin(now),
+    n = Math.sqrt(body.mu / a ** 3);
+  return {ascending: wrap(M - Mnow) / n, descending: wrap(-M - Mnow) / n};
+}
+/** Seconds until an orbit whose periapsis is under the ground reaches the surface; Infinity when it never does. */
+export function surfaceImpactTime(o: ApsisInput): number {
+  if (!(o.periapsis < 0) || !(o.energy < 0)) return Infinity;
+  return radiusPassTimes(o, (o.body || PLANET).radius)?.descending ?? Infinity;
+}
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '—';
   const s = Math.round(seconds),

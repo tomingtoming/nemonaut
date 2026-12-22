@@ -1,3 +1,22 @@
+import {storageKey} from './app-id.js';
+const TARGET_KEY = storageKey('ascent-target');
+type AscentTargetSettings = {altitude: number; inclination: number};
+let last: AscentTargetSettings | null = null;
+/** The target the player set last, for a flight that has none of its own (a relaunch, another craft). */
+export function lastAscentTarget(): Partial<AscentTargetSettings> {
+  if (last) return last;
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(TARGET_KEY) ?? 'null');
+    if (kept && typeof kept === 'object') last = orbitalAscentSettings(kept);
+  } catch {}
+  return last ?? {};
+}
+export function keepAscentTarget(target: AscentTargetSettings): void {
+  last = target;
+  try {
+    localStorage.setItem(TARGET_KEY, JSON.stringify(target));
+  } catch {}
+}
 export function orbitalAscentSettings(value: {altitude?: number; inclination?: number} = {}) {
   const altitude = value.altitude ?? 120000,
     inclination = value.inclination ?? 0;

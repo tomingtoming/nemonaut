@@ -9,7 +9,8 @@ import * as T from 'three';
 import {lunarReturnPlan, lunarReturnNode, type LunarReturnVessel} from './lunar-return.js';
 import {canControl} from './fleet.js';
 import {formatDuration} from './orbit-plan.js';
-import {element} from './dom.js';
+import {element, setText} from './dom.js';
+import {guidedPlanLabel} from './maneuver-node.js';
 
 /** The flight fields the lunar return panel reads and sets. */
 export interface ReturnPanelFlight
@@ -24,6 +25,8 @@ export interface ReturnPanelFlight
 }
 export interface ReturnPanelOptions {
   isPractice?: () => boolean;
+  /** Makes the node the vessel's plan; what is said of an unfinished one it replaces, or ''. */
+  fix: (node: import('./maneuver-node.js').ManeuverNodeRecord) => string;
 }
 export interface ReturnPanel {
   update(): void;
@@ -32,7 +35,7 @@ export function mountReturnPanel(
   host: Element,
   getFlight: () => ReturnPanelFlight | null | undefined,
   changed: (message?: string) => void,
-  {isPractice = () => false}: ReturnPanelOptions = {}
+  {isPractice = () => false, fix}: ReturnPanelOptions
 ): ReturnPanel {
   const panel = document.createElement('details');
   panel.id = 'returnPanel';
@@ -50,11 +53,11 @@ export function mountReturnPanel(
       const p = lunarReturnPlan(f, {
         targetPeriapsis: Number(element(panel, '.returnTarget', 'select').value)
       });
-      f.maneuver = lunarReturnNode(p, f);
+      const before = fix(lunarReturnNode(p, f));
       f.sas = true;
       f.sasMode = 'maneuver';
       message = '';
-      changed('母星帰還計画を固定しました。点火・停止は手動です。');
+      changed(before + '母星帰還計画を固定しました。点火・停止は手動です。');
     } catch (e) {
       message = e instanceof Error ? e.message : String(e);
     }
@@ -91,7 +94,9 @@ export function mountReturnPanel(
       panel.open = !!meta;
       element(panel, '.returnTarget', 'select').value = meta ? String(meta.targetPeriapsis ?? '') : '35000';
     }
-    element(panel, '.returnPlan', 'button').disabled = !canControl(f) || !!meta;
+    const make = element(panel, '.returnPlan', 'button');
+    make.disabled = !canControl(f) || (!!meta && !node?.complete);
+    setText(make, guidedPlanLabel(node, !!meta, '帰還計画を固定・SAS整列'));
     element(panel, '.returnTarget', 'select').disabled = !!meta;
     for (const name of ['Full', 'Fine', 'Precise', 'Stop'])
       element(panel, '.return' + name, 'button').disabled =

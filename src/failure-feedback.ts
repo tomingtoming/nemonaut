@@ -1,27 +1,40 @@
 import {fleet} from './fleet.js';
+import {PARTS} from './catalog.js';
 import {failureCaption, type FailureEvent} from './failure-events.js';
 /** A vessel tree carrying recorded failure events (the root also carries the clock). */
 export interface FailureFleet {
   detached: FailureFleet[];
   failureEvents?: readonly FailureEvent[];
   universalTime: number;
+  parts?: readonly {type: string}[];
 }
-export function failureHistory(f: FailureFleet | null | undefined): FailureEvent[] {
+/** An event with whose damage it is: '' for the craft being flown. */
+export interface FailureRecord extends FailureEvent {
+  owner?: string;
+}
+/** What the vessel `v` of the fleet of `f` is called beside its damage. */
+export const failureOwner = (v: FailureFleet, f: FailureFleet): string =>
+  v === f ? '' : v.parts?.some(p => PARTS[p.type]?.control) ? 'ほかの機体' : '切り離した段';
+export function failureHistory(f: FailureFleet | null | undefined): FailureRecord[] {
   return f
     ? [
         ...new Map(
           fleet(f)
-            .flatMap(v => v.failureEvents ?? [])
-            .map((e): [string, FailureEvent] => [e.id, e])
+            // The flown craft last: damage from before a separation is recorded with both.
+            .reverse()
+            .flatMap(v => (v.failureEvents ?? []).map(e => ({...e, owner: failureOwner(v, f)})))
+            .map((e): [string, FailureRecord] => [e.id, e])
         ).values()
       ]
         .sort((a, b) => b.time - a.time)
         .slice(0, 64)
     : [];
 }
-export function failureDetail(e: FailureEvent): string {
+export function failureDetail(e: FailureRecord): string {
   return (
-    `UT ${e.time.toFixed(1)} · ${failureCaption(e)} · ` +
+    `UT ${e.time.toFixed(1)} · ` +
+    (e.owner ? e.owner + '：' : '') +
+    `${failureCaption(e)} · ` +
     (e.cause === 'thermal' ? `${Math.round(e.temperature)} K` : `${e.speed.toFixed(1)} m/s`)
   );
 }
@@ -64,7 +77,7 @@ export function mountFailureLog(parent: ParentNode): {update(f: FailureFleet | n
   return {
     update(f: FailureFleet | null | undefined) {
       const events = failureHistory(f),
-        next = events.map(e => e.id).join('|');
+        next = events.map(e => e.id + e.owner).join('|');
       panel.hidden = !events.length;
       if (next === key) return;
       key = next;

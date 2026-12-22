@@ -3,9 +3,17 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {Flight} from '../dist/core.js';
 import {preset, PARTS} from '../dist/catalog.js';
+import {PLANET} from '../dist/planet.js';
 import {saveFlight} from '../dist/flight-save.js';
 import {ascentReadiness} from '../dist/ascent-readiness.js';
 import {AscentSession} from '../dist/ascent-session.js';
+/** Puts the launcher at a height with `share` of the circular speed across and `vertical` m/s up. */
+function orbitAt(f, height, share, vertical = 0) {
+  const r = PLANET.radius + height;
+  f.stageNext();
+  f.pos.set(0, height, 0);
+  f.vel.set(0, vertical, share * Math.sqrt(PLANET.mu / r));
+}
 for (const kind of ['launcher', 'atlas'])
   test(`preflight accepts ${kind} without consuming fuel or executing real stages`, () => {
     const f = new Flight(preset(kind), 'land');
@@ -33,7 +41,17 @@ for (const [label, change, reason] of [
     /重量/
   ],
   ['lying down', f => f.q.setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2), /直立/],
-  ['moving', f => (f.vel.z += 10), /静止/],
+  ['an orbit', f => orbitAt(f, 100000, 1), /周回軌道/],
+  ['an escape', f => orbitAt(f, 100000, 1.5), /脱出軌道/],
+  ['a fall it cannot stop', f => orbitAt(f, 3000, 0, -400), /上昇へ転じられません/],
+  [
+    'too little Δv for an orbit',
+    f => {
+      orbitAt(f, 60000, 0.2, 50);
+      for (const [id, kg] of f.fuel) f.fuel.set(id, kg * 0.1);
+    },
+    /Δvが足りません/
+  ],
   [
     'no attitude actuators',
     f => {

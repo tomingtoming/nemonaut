@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {holdAttitude} from './attitude-hold.js';
 import {PARTS} from './catalog.js';
 import {partCenter} from './aero.js';
 import {canControl, fleet} from './fleet.js';
@@ -154,7 +155,7 @@ export class DockingAutopilot {
     if (!this.owner) return;
     if (state !== 'complete') {
       Object.assign(this.owner, this.previous);
-      this.owner.holdQ = this.owner.q.clone();
+      holdAttitude(this.owner);
     }
     this.owner = null;
     this.state = state;
@@ -166,7 +167,9 @@ export class DockingAutopilot {
   }
   /** The flight ended: stop, restoring the vessel's settings, and leave no message for the next flight. */
   clear(): void {
+    const f = this.owner;
     this.stop('cancelled');
+    if (f) f.sas = this.previous.sas;
     this.state = 'idle';
     this.message = '待機';
   }

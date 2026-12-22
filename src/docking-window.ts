@@ -2,6 +2,9 @@ import {PARTS} from './catalog.js';
 import {DOCK_LIMITS, type DockingStatus} from './docking.js';
 import {floatingWindow} from './floating-window.js';
 import {element, closest} from './dom.js';
+import {formatDistance} from './orbit-readout.js';
+/** Distance (m) between the ports inside which their alignment is worth reading. */
+export const PORT_NEAR = 1000;
 type DockLimitKey = keyof typeof DOCK_LIMITS;
 export interface DockingReading {
   key: DockLimitKey;
@@ -61,6 +64,12 @@ export function mountDockingWindow(
   axes.innerHTML =
     '<thead><tr><th></th><th>ずれ m</th><th>速度 m/s</th></tr></thead><tbody><tr><th>右＋</th><td></td><td></td></tr><tr><th>上＋</th><td></td><td></td></tr></tbody>';
   element(document, '#portReadings', 'small').after(axes);
+  // Far from the target the port figures say nothing: one line says when they come.
+  const far = document.createElement('p');
+  far.className = 'muted';
+  far.textContent = 'ずれ・面角度・結合条件は、ポートまで ' + formatDistance(PORT_NEAR) + ' 以内で表示します';
+  far.hidden = true;
+  axes.after(far);
   const cells = axes.querySelectorAll('td');
   const conditions = document.createElement('table');
   conditions.className = 'dockConditions';
@@ -124,7 +133,10 @@ export function mountDockingWindow(
     update,
     close,
     readings(guide, status) {
-      conditions.hidden = !Number.isFinite(status?.distance);
+      const near = (status?.distance ?? 0) <= PORT_NEAR;
+      far.hidden = !guide || near;
+      element(document, '#portCrosshair', 'canvas').hidden = !near;
+      conditions.hidden = !Number.isFinite(status?.distance) || !near;
       if (!conditions.hidden)
         for (const r of readings) {
           const value = status?.[r.key] ?? NaN,
@@ -138,8 +150,8 @@ export function mountDockingWindow(
             r.unit;
           r.row.classList.toggle('satisfied', pass);
         }
-      axes.hidden = !guide;
-      if (!guide) return;
+      axes.hidden = !guide || !near;
+      if (!guide || !near) return;
       [guide.horizontal, guide.horizontalSpeed, guide.vertical, guide.verticalSpeed].forEach((v, i) => {
         cells[i].textContent = (v >= 0 ? '+' : '') + v.toFixed(3);
       });

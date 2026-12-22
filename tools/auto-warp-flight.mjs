@@ -8,10 +8,20 @@ import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
 import {WorldRuntime} from '../dist/world-runtime.js';
 import {PhysicsClock, physicalWarpStop} from '../dist/physics-clock.js';
-import {warpRefusal} from '../dist/warp-refusal.js';
+import {warpRefusal, burnWarpRefusal, ascentWarpRefusal} from '../dist/warp-refusal.js';
+import {BurnCourtesy} from '../dist/burn-courtesy.js';
+import {nodeTiming} from '../dist/node-timing.js';
 import {maneuverWarpBudget, WARP_LEAD} from '../dist/maneuver-warp.js';
 import {coastEligibility, advanceCoastFleet} from '../dist/coast-flight.js';
-import {autoWarpIdle, decideAutoWarp, burnPhase, ascentPhase, descentPhase} from '../dist/auto-warp.js';
+import {
+  autoWarpIdle,
+  decideAutoWarp,
+  burnPhase,
+  burnReady,
+  ascentPhase,
+  descentPhase,
+  RailsRetry
+} from '../dist/auto-warp.js';
 import {ManeuverSession} from '../dist/maneuver-session.js';
 import {AscentSession} from '../dist/ascent-session.js';
 import {ReturnPilot} from '../dist/return-pilot.js';
@@ -28,12 +38,15 @@ const FRAME = 1 / 60;
 export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
   const world = new WorldRuntime(f),
     clock = new PhysicsClock(),
+    courtesy = new BurnCourtesy(),
     start = f.universalTime,
     log = [];
+  const rails = new RailsRetry();
   let warp = 1,
     memory = autoWarpIdle(),
     frames = 0,
     burnStart = null,
+    circular = null,
     maxWarp = 1,
     status = '';
   while (!done() && f.universalTime - start < limit) {
@@ -41,18 +54,25 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
     if (byHand !== undefined && byHand !== warp) warp = byHand;
     const session = pilots.maneuver,
       budget = maneuverWarpBudget(session, f),
-      node = f.maneuver,
+      plan = session?.owner === f ? session.plan : null,
+      wait = !plan
+        ? null
+        : session.lit
+          ? 'burning'
+          : plan.onAlignment
+            ? 'aligning'
+            : plan.startTime - f.universalTime,
+      ignitionIn = () => nodeTiming(f)?.ignitionIn ?? Infinity,
+      handBudget = plan ? Infinity : courtesy.budget(f, ignitionIn),
+      passed = p => p === f.maneuver || p === f.transferGuide || courtesy.passed(p),
+      ready = !!session && burnReady(session),
+      ascentWait = () =>
+        !pilots.ascent?.owner ? null : ascentPhase(pilots.ascent.pilot) ? 'coast' : 'powered',
       refusal = warpRefusal({
         docking: false,
-        burnDue: budget <= 0,
-        autoBurn: !!session?.owner,
-        ascent: !!pilots.ascent?.owner,
+        burn: burnWarpRefusal(wait, 10, ready),
+        ascent: ascentWarpRefusal(ascentWait(), 10),
         autopilot: false,
-        captureSoon:
-          !!(node?.capture || node?.returnPlan || node?.departure) &&
-          !node.complete &&
-          node.universalTime - f.universalTime < 60,
-        transferSoon: false,
         altitude: f.orbit?.altitude || 0,
         floor: Math.max(1000, f.orbit?.body.atmosphereTop ?? 70000),
         throttle: f.throttle,
@@ -60,7 +80,7 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
         crashed: f.crashed,
         touch: false
       }),
-      physicalStop = physicalWarpStop(f, false),
+      physicalStop = physicalWarpStop(f, false, false) || burnWarpRefusal(wait, 2, ready),
       phase =
         burnPhase(session, f, WARP_LEAD) ??
         (pilots.ascent?.owner ? ascentPhase(pilots.ascent.pilot) : null) ??
@@ -72,7 +92,11 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
         manual: byHand !== undefined,
         physicalStop,
         refusal,
-        railsBlocker: phase && !refusal && autoWarp ? (coastEligibility(f, {input: !!pilots.demo}) ?? '') : ''
+        railsBlocker:
+          phase && !refusal && autoWarp
+            ? (coastEligibility(f, {input: !!pilots.demo, passed}) ??
+              (rails.waits(f.vesselId, f.universalTime) ? 'near' : ''))
+            : ''
       });
     memory = decision.memory;
     if (decision.warp !== null) {
@@ -81,6 +105,10 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
     }
     if (decision.status !== null) status = decision.status;
     if ([2, 4].includes(warp) ? !!physicalStop : !!refusal) warp = 1;
+    else if (handBudget <= 0) {
+      warp = 1;
+      courtesy.announce(f, ignitionIn);
+    }
     const selected = warp;
     maxWarp = Math.max(maxWarp, selected);
     if (log.at(-1)?.warp !== selected)
@@ -88,20 +116,43 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
     if (selected > 50) {
       clock.reset();
       world.replace(f);
-      const result = world.coast(Math.max(0.000001, Math.min(FRAME * selected, budget)), {
+      const result = world.coast(Math.max(0.000001, Math.min(FRAME * selected, budget, handBudget)), {
         input: !!pilots.demo,
-        maxSteps: 64
+        maxSteps: 64,
+        passed
       });
-      if (result.reason) warp = 1;
+      if (result.reason) {
+        warp = 1;
+        rails.refused(f.vesselId, f.universalTime, result.advanced);
+      }
     } else
       clock.advance(FRAME, selected, step => {
         if (pilots.demo && !pilots.demo.done) pilots.demo.update(f);
         session?.step(f, step);
         pilots.ascent?.step(f, step);
         if (burnStart === null && f.throttle > 0 && session?.state === 'burning') burnStart = f.universalTime;
+        // The ascent's circularisation: planned when the coast ends, burning from its first thrust after it.
+        if (pilots.ascent?.pilot?.insertion === 'circularise') {
+          circular ??= {planned: pilots.ascent.pilot.ignition, start: null};
+          if (f.universalTime >= circular.planned && f.throttle > 0) circular.start ??= f.universalTime;
+        }
         world.replace(f);
         world.step(step);
-        if (selected > 1 && physicalWarpStop(f, false)) {
+        if (
+          selected > 1 &&
+          (physicalWarpStop(f, false, false) ||
+            (session?.owner === f &&
+              burnWarpRefusal(
+                session.lit
+                  ? 'burning'
+                  : session.plan.onAlignment
+                    ? 'aligning'
+                    : session.plan.startTime - f.universalTime,
+                2,
+                burnReady(session)
+              )) ||
+            (selected > 4 && ascentWarpRefusal(ascentWait(), selected)))
+        ) {
           warp = 1;
           return false;
         }
@@ -112,6 +163,7 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
     real: frames * FRAME,
     simulated: f.universalTime - start,
     burnStart,
+    circular,
     maxWarp,
     log,
     warp,
@@ -128,10 +180,18 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
   };
 }
 /** A 30 m/s prograde burn `ahead` seconds from now, flown by the automatic burn from a 100 km orbit. */
-export function burnFlight({autoWarp, ahead = 1500, dv = 30, manual}) {
-  const f = new Flight(preset('rocket'), 'orbit');
+export function burnFlight({
+  autoWarp,
+  craft = 'rocket',
+  stages = 1,
+  throttle = 0.1,
+  ahead = 1500,
+  dv = 30,
+  manual
+}) {
+  const f = new Flight(preset(craft), 'orbit');
   try {
-    f.stageNext();
+    for (let i = 0; i < stages; i++) f.stageNext();
     f.maneuver = createManeuverNode(
       maneuverPreview(
         f.pos.clone().add(f.stats.com.clone().applyQuaternion(f.q)),
@@ -143,7 +203,7 @@ export function burnFlight({autoWarp, ahead = 1500, dv = 30, manual}) {
       f.time
     );
     const maneuver = new ManeuverSession();
-    maneuver.start(f, {throttle: 0.1});
+    maneuver.start(f, {throttle});
     const planned = maneuver.plan.startTime,
       result = flyFrames(f, {maneuver}, {autoWarp, manual, done: () => !maneuver.owner, limit: ahead + 600});
     return {
@@ -158,11 +218,15 @@ export function burnFlight({autoWarp, ahead = 1500, dv = 30, manual}) {
     f.dispose();
   }
 }
-/** The Luna Expedition preset from a parking orbit: the planned Moon transfer burn flown by the automatic burn. */
-export function moonTransferFlight({autoWarp}) {
+/**
+ * The Luna Expedition preset from a parking orbit: the planned Moon transfer burn flown by the automatic
+ * burn, planned `delay` seconds after the start (a player takes a moment; the stack then swings).
+ */
+export function moonTransferFlight({autoWarp, delay = 0}) {
   const f = new Flight(preset('lunar-expedition'), 'orbit');
   try {
     f.stageNext();
+    for (let t = 0; t < delay; t += FRAME) f.step(FRAME);
     const departure = lunarDeparturePlan(f);
     if (!departure.ready) throw Error(departure.warnings.join(','));
     f.maneuver = lunarDepartureNode(departure, f);
@@ -192,8 +256,8 @@ function moonArrival(f) {
   return f.orbit.bodyId === 'moon' ? f.orbit.periapsis : null;
 }
 /** The launcher from the pad to a circular orbit by the orbital ascent. */
-export function ascentFlight({autoWarp, altitude = 120000, inclination = 0}) {
-  const f = new Flight(preset('launcher'), 'land');
+export function ascentFlight({autoWarp, craft = 'launcher', altitude = 120000, inclination = 0}) {
+  const f = new Flight(preset(craft), 'land');
   try {
     const ascent = new AscentSession();
     ascent.start(f, {altitude, inclination});

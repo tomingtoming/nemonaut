@@ -1,6 +1,6 @@
 import {coastDrift} from './coast-orbit.js';
 import {bodyOrbitState, bodyState} from './celestial.js';
-import {apsisPlan} from './orbit-plan.js';
+import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
 type OrbitState = import('./celestial.js').OrbitState;
 type Vector3 = import('three').Vector3;
 export interface ManeuverComponents {
@@ -30,7 +30,9 @@ export function maneuverPreview(
   vel: Vector3,
   location: ManeuverLocation,
   deltaV: number | ManeuverComponents,
-  universalTime = 0
+  universalTime = 0,
+  /** How many turns ahead a given time may lie. */
+  turns = 1
 ): ManeuverPreview {
   const components: ManeuverComponents =
     typeof deltaV === 'number' ? {prograde: deltaV, normal: 0, radial: 0} : deltaV;
@@ -51,14 +53,11 @@ export function maneuverPreview(
     time = 0;
   if (custom) {
     time = location.universalTime - universalTime;
-    if (
-      !Number.isFinite(time) ||
-      time < 0 ||
-      time > original.period ||
-      original.energy >= 0 ||
-      original.periapsis < 0
-    )
+    if (!Number.isFinite(time) || time < 0 || time > original.period * turns || original.energy >= 0)
       throw Error('この時刻に将来の噴射を計画できません');
+    // A path that ends in the ground can still be planned on, up to where it comes down.
+    if (time >= surfaceImpactTime(original))
+      throw Error('その地点は地表に落ちた後です。遠点か、それより手前の地点を選んでください');
     if (body.sphereOfInfluence && body.radius + original.apoapsis >= body.sphereOfInfluence)
       throw Error('重力圏を出る軌道の将来噴射は未対応です');
     const next = coastDrift(pos, vel, universalTime, time);
@@ -68,7 +67,15 @@ export function maneuverPreview(
     const point = location === 'apoapsis' || location === 'periapsis' ? plan[location] : null;
     if (!point || point.time === null || !Number.isFinite(point.time))
       throw new Error('この軌道には指定できる次の遠近点がありません');
-    if (original.periapsis < 0) throw new Error('地表と交差する軌道では将来の噴射を計画できません');
+    // Suborbital: the apoapsis ahead of a climbing craft is above the ground and can carry a node (the
+    // circularisation after an ascent); the periapsis is under the ground, and an apoapsis already passed
+    // comes round again only after the impact.
+    if (original.periapsis < 0) {
+      if (location === 'periapsis')
+        throw new Error('近点は地表の下にあります。噴射地点を「次の遠点」にしてください');
+      if (point.time <= 0 || point.time >= surfaceImpactTime(original))
+        throw new Error('遠点を過ぎて降下中です。噴射地点を「できるだけ早く」にしてください');
+    }
     const radius = body.radius + point.altitude,
       direction = original.evec
         .clone()
@@ -115,8 +122,8 @@ export function maneuverPreview(
 
 // Next passage through a point on the current elliptical conic, including circles.
 export function mapPointEpoch(o: OrbitState, point: Vector3): number {
-  if (o.energy >= 0 || o.periapsis < 0 || o.normal.lengthSq() < 0.5 || !Number.isFinite(o.period))
-    throw Error('周回軌道上で噴射地点を選んでください');
+  if (o.energy >= 0 || o.normal.lengthSq() < 0.5 || !Number.isFinite(o.period))
+    throw Error('脱出軌道では地点を指定できません。噴射地点を「できるだけ早く」にしてください');
   const axis = o.eccentricity > 1e-7 ? o.evec.clone().normalize() : o.r.clone().normalize(),
     side = o.normal.clone().cross(axis),
     e = o.eccentricity;

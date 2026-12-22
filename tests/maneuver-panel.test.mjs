@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {preserveManualControlEdit, isControlTarget} from '../dist/manual-control-edit.js';
+import {takeoverControl, takeoverKey, isAttitudeKey} from '../dist/pilot-takeover.js';
+import * as status from '../dist/autopilot-status.js';
+import {formatAltitude} from '../dist/ascent-status.js';
 // A built module as a script: drop its imports and exports (dist is esbuild output from src/*.ts).
 const script = url =>
   readFileSync(url, 'utf8')
@@ -10,6 +13,7 @@ const script = url =>
     .replace(/^export\s*\{[\s\S]*?\};?\s*$/gm, '')
     .replace(/^export (?=function|class|const|let|async)/gm, '');
 
+import * as precisionSetting from '../dist/burn-precision.js';
 test('timed rendezvous precision remains fixed through the real stop panel', () => {
   const elements = [];
   const document = {
@@ -20,7 +24,7 @@ test('timed rendezvous precision remains fixed through the real stop panel', () 
     },
     createTextNode: t => t
   };
-  const context = vm.createContext({document, canControl: () => true});
+  const context = vm.createContext({document, canControl: () => true, ...precisionSetting});
   const source = script(new URL('../dist/maneuver-stop.js', import.meta.url));
   vm.runInContext(source, context);
   const f = {maneuver: {rendezvous: {burnThrottle: 0.1}, tolerance: 0.05, complete: false}, throttle: 0};
@@ -64,6 +68,11 @@ function harness(kind = 'maneuver') {
     AscentSession: Session,
     preserveManualControlEdit,
     isControlTarget,
+    takeoverControl,
+    takeoverKey,
+    isAttitudeKey,
+    formatAltitude,
+    ...status,
     window: {addEventListener() {}},
     floatingWindow() {
       throw Error('unused');
@@ -96,13 +105,15 @@ function harness(kind = 'maneuver') {
 
 for (const kind of ['maneuver', 'ascent'])
   test(`${kind}: manual actuator and throttle edits survive release synchronization`, () => {
-    for (const [id, value, checked] of [
-      ['rcsEnabled', 'on', false],
-      ['reactionEnabled', 'on', false],
-      ['throttle', '62', undefined]
+    for (const [id, value, checked, stops] of [
+      // RCS and wheels help an autopilot turn: they do not take the vessel from it.
+      ['rcsEnabled', 'on', false, false],
+      ['reactionEnabled', 'on', false, false],
+      ['throttle', '62', undefined, true]
     ]) {
       const result = harness(kind).edit(id, value, checked);
-      assert.equal(result.session.owner, null, id + ' releases control');
+      assert.equal(result.session.owner === null, stops, id + (stops ? ' releases control' : ' leaves it'));
+      if (stops) assert.equal(status.lastAutopilotStop(), 'スロットル操作');
       assert.equal(result.control.value, value, id + ' preserves pending value');
       if (checked !== undefined)
         assert.equal(result.control.checked, checked, id + ' preserves pending toggle');
@@ -144,6 +155,11 @@ test('aircraft return release preserves the throttle edit through stop and updat
   const context = vm.createContext({
     preserveManualControlEdit,
     isControlTarget,
+    takeoverControl,
+    takeoverKey,
+    isAttitudeKey,
+    formatAltitude,
+    ...status,
     TakeoffSession: IdleSession,
     LandingSession: IdleSession,
     ReturnSession: Returning,

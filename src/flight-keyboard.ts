@@ -78,10 +78,12 @@ export const translationKeyLabel = [forwardKeys, leftKeys, upKeys]
   .join(' · ');
 export const throttleAdjustLabel = throttleUp.label + ' / ' + throttleDown.label;
 /** Time warp on the keys KSP uses: `.` faster, `,` slower, `/` back to 1×. The value is the step in the list. */
-export const warpKeys: Readonly<Record<string, number>> = {Period: 1, Comma: -1, Slash: 0};
+export const warpKeys = {Period: 1, Comma: -1, Slash: 0} as const;
+export type WarpKey = keyof typeof warpKeys;
+export const isWarpKey = (code: string): code is WarpKey => code in warpKeys;
 /** The entry of the warp list a warp key leads to, from the one selected now (`/` goes to the first, 1×). */
-export function warpKeyIndex(code: string, index: number, length: number): number {
-  const by = warpKeys[code] ?? 0;
+export function warpKeyIndex(code: WarpKey, index: number, length: number): number {
+  const by = warpKeys[code];
   return by === 0 ? 0 : Math.min(length - 1, Math.max(0, index + by));
 }
 const flightKeys = new Set([
@@ -109,14 +111,42 @@ const flightKeys = new Set([
   ...throttleDown.codes
 ]);
 
+/** The input types one types into: every letter belongs to them. */
+const TYPED = new Set([
+  'text',
+  'number',
+  'search',
+  'email',
+  'url',
+  'tel',
+  'password',
+  'date',
+  'datetime-local',
+  'month',
+  'time',
+  'week'
+]);
+/** A list whose popup is open. Browsers without `:open` keep the keys of an open popup to themselves. */
+export function isPopupOpen(target: object): boolean {
+  try {
+    return 'matches' in target && typeof target.matches === 'function' && !!target.matches(':open');
+  } catch {
+    return false;
+  }
+}
+/**
+ * Whether a key pressed on `target` flies the craft. A field one types into and a list with its popup open
+ * keep every key; a closed list, a checkbox and a slider keep only what they use themselves, so X cuts the
+ * throttle whatever has the focus.
+ */
 export function acceptsFlightKey(target: EventTarget | null, code: string): boolean {
   if (!target) throw Error('キー入力の対象がありません');
   if ('isContentEditable' in target && target.isContentEditable) return false;
   const tag = 'tagName' in target ? target.tagName : undefined;
+  if (tag === 'TEXTAREA') return false;
   // A focused slider keeps its own range keys, Home and End among them (the stabilizer trim).
-  if (tag === 'INPUT')
-    return (
-      'type' in target && target.type === 'range' && flightKeys.has(code) && code !== 'Home' && code !== 'End'
-    );
-  return tag !== 'SELECT' && tag !== 'TEXTAREA';
+  const own = flightKeys.has(code) && code !== 'Home' && code !== 'End';
+  if (tag === 'INPUT') return own && !('type' in target && TYPED.has(String(target.type)));
+  if (tag === 'SELECT') return own && !isPopupOpen(target);
+  return true;
 }

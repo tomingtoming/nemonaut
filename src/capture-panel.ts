@@ -5,7 +5,8 @@ import * as T from 'three';
 import {lunarCapturePlan, captureNode, type LunarCaptureVessel} from './lunar-capture.js';
 import {MOON} from './celestial.js';
 import {formatDuration} from './orbit-plan.js';
-import {element} from './dom.js';
+import {element, setText} from './dom.js';
+import {guidedPlanLabel} from './maneuver-node.js';
 
 /** The flight fields the lunar capture panel reads and sets. */
 export interface CapturePanelFlight extends StopFlight, ManeuverBurnVessel, LunarCaptureVessel {
@@ -15,13 +16,16 @@ export interface CapturePanelFlight extends StopFlight, ManeuverBurnVessel, Luna
   sasMode: string;
   orbit?: {bodyId: string; energy: number; periapsis: number; apoapsis: number} | null;
 }
+type FixPlan = (node: import('./maneuver-node.js').ManeuverNodeRecord) => string;
 export interface CapturePanel {
   update(): void;
 }
 export function mountCapturePanel(
   host: Element,
   getFlight: () => CapturePanelFlight | null | undefined,
-  notify: (message: string) => void
+  notify: (message: string) => void,
+  /** Makes the node the vessel's plan; what is said of an unfinished one it replaces, or ''. */
+  fix: FixPlan
 ): CapturePanel {
   const panel = document.createElement('section');
   panel.id = 'capturePanel';
@@ -40,11 +44,11 @@ export function mountCapturePanel(
     if (!f || !canControl(f)) return;
     try {
       const plan = lunarCapturePlan(f);
-      f.maneuver = captureNode(plan, f);
+      const before = fix(captureNode(plan, f));
       f.sas = true;
       f.sasMode = 'maneuver';
       message = '';
-      notify('月周回計画を固定しました。60秒の整列後、点火・停止は手動です。');
+      notify(before + '月周回計画を固定しました。60秒の整列後、点火・停止は手動です。');
     } catch (e) {
       message = e instanceof Error ? e.message : String(e);
     }
@@ -88,7 +92,8 @@ export function mountCapturePanel(
         o.energy < 0 &&
         o.periapsis > 1000 &&
         o.apoapsis + MOON.radius < MOON.sphereOfInfluence;
-    planButton.disabled = !!meta || !canControl(f);
+    planButton.disabled = (!!meta && !node?.complete) || !canControl(f);
+    setText(planButton, guidedPlanLabel(node, !!meta, '月周回計画を固定・SAS整列'));
     for (const name of ['Full', 'Fine', 'Stop'])
       element(panel, '.capture' + name, 'button').disabled =
         name === 'Stop' ? !meta || !canControl(f) : !maneuverBurnAvailable(f, 'capture');

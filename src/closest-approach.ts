@@ -11,17 +11,48 @@ export interface ClosestApproach {
   own: import('three').Vector3;
   target: import('three').Vector3;
 }
+/** The next approach as the map follows it, or why the search has no approach to show. */
+export interface NextApproach {
+  /**
+   * pass: they come closest at `approach` and part again; parting / closing: over the whole search they only
+   * part (the start is nearest) or only close in (the end is); steady: the distance hardly changes.
+   */
+  kind: 'pass' | 'parting' | 'closing' | 'steady';
+  approach: ClosestApproach;
+}
 export interface ManeuverApproach {
   baseline: ClosestApproach;
   planned: ClosestApproach;
   delay: number;
 }
+/** Below this change of the distance over the search (m) there is no approach to speak of. */
+const STEADY = 1;
+/** How far ahead both orbits are searched: one turn of the longer one, at most six hours. */
+export const approachHorizon = (...orbits: Pick<OrbitState, 'period'>[]): number =>
+  Math.min(21600, Math.max(...orbits.map(o => o.period)));
 // Snapshot search of simultaneous positions. No burns, drag, or SOI transitions.
 export function closestApproach(
   a: OrbitState,
   b: OrbitState | null | undefined,
   searchHorizon: number | null = null
 ): ClosestApproach {
+  return search(a, b, searchHorizon).nearest;
+}
+/** Turns searched when the first one has no pass: craft on nearly the same orbit close in slowly. */
+const TURNS = 3;
+/** The nearest pass ahead: a distance that is only small now, at the start of the search, is no pass. */
+export function nextApproach(a: OrbitState, b: OrbitState | null | undefined): NextApproach {
+  let {nearest, pass, spread} = search(a, b, null);
+  if (!pass && b) ({nearest, pass, spread} = search(a, b, Math.min(21600, nearest.horizon * TURNS)));
+  if (spread < STEADY) return {kind: 'steady', approach: nearest};
+  if (pass) return {kind: 'pass', approach: pass};
+  return {kind: nearest.time > 0 ? 'closing' : 'parting', approach: nearest};
+}
+function search(
+  a: OrbitState,
+  b: OrbitState | null | undefined,
+  searchHorizon: number | null
+): {nearest: ClosestApproach; pass: ClosestApproach | null; spread: number} {
   if (!b || a.bodyId !== b.bodyId || Math.abs(a.universalTime - b.universalTime) > 1e-4)
     throw Error('同じ天体・時刻の軌道を選んでください');
   for (const o of [a, b]) {
@@ -31,7 +62,7 @@ export function closestApproach(
     if (max >= (o.body.sphereOfInfluence ?? MOON.orbitRadius - MOON.sphereOfInfluence))
       throw Error('重力圏の移行を含む接近予測は未対応です');
   }
-  const horizon = searchHorizon ?? Math.min(21600, Math.max(a.period, b.period));
+  const horizon = searchHorizon ?? approachHorizon(a, b);
   if (!Number.isFinite(horizon) || horizon <= 0 || horizon > 21600) throw Error('探索期間は6時間以内です');
   const steps = 512,
     dt = horizon / steps;
@@ -45,40 +76,55 @@ export function closestApproach(
     return difference < -0.001 || (Math.abs(difference) <= 0.001 && y.t < x.t) ? y : x;
   };
   const samples = Array.from({length: steps + 1}, (_, i) => at(i * dt));
-  let best = samples.reduce(earlierMinimum);
-  for (let i = 1; i < steps; i++) {
-    if (samples[i].d > samples[i - 1].d || samples[i].d > samples[i + 1].d) continue;
-    let lo = (i - 1) * dt,
-      hi = (i + 1) * dt;
+  let best = samples.reduce(earlierMinimum),
+    pass: ReturnType<typeof at> | null = null;
+  const refine = (lo: number, hi: number) => {
     for (let j = 0; j < 48; j++) {
       const l = lo + (hi - lo) / 3,
         r = hi - (hi - lo) / 3;
       if (at(l).d < at(r).d) hi = r;
       else lo = l;
     }
-    const candidate = at((lo + hi) / 2);
+    return at((lo + hi) / 2);
+  };
+  for (let i = 1; i < steps; i++) {
+    if (samples[i].d > samples[i - 1].d || samples[i].d > samples[i + 1].d) continue;
+    const candidate = refine((i - 1) * dt, (i + 1) * dt);
     best = earlierMinimum(best, candidate);
+    pass = pass ? earlierMinimum(pass, candidate) : candidate;
   }
-  const epoch = a.universalTime + best.t,
-    origin = bodyState(a.body, epoch).position;
+  // The last seconds before a pass: nearer now than at the next sample, and still closing in.
+  const soon = refine(0, dt);
+  if (soon.t > 0.01 && soon.d < samples[0].d - 1e-6 && soon.d < samples[1].d)
+    pass = pass ? earlierMinimum(pass, soon) : soon;
+  const found = ({t, x, y, d}: ReturnType<typeof at>): ClosestApproach => {
+    const epoch = a.universalTime + t,
+      origin = bodyState(a.body, epoch).position;
+    return {
+      epoch,
+      computedAt: a.universalTime,
+      horizon,
+      time: t,
+      distance: Math.sqrt(d),
+      speed: x.velocity.distanceTo(y.velocity),
+      own: x.position.clone().add(origin),
+      target: y.position.clone().add(origin)
+    };
+  };
+  const distances = samples.map(s => Math.sqrt(s.d));
   return {
-    epoch,
-    computedAt: a.universalTime,
-    horizon,
-    time: best.t,
-    distance: Math.sqrt(best.d),
-    speed: best.x.velocity.distanceTo(best.y.velocity),
-    own: best.x.position.add(origin),
-    target: best.y.position.add(origin)
+    nearest: found(best),
+    pass: pass && found(pass),
+    spread: Math.max(...distances) - Math.min(...distances)
   };
 }
 
-// Compare both alternatives over the SAME interval, starting at the burn.
-export function maneuverApproach(
+/** The two orbits at the burn, and the baseline without it; throws with the reason when they cannot be compared. */
+function atBurn(
   preview:
     import('./maneuver.js').ManeuverPreview | import('./maneuver.js').NodeOrbitPreview | null | undefined,
   target: OrbitState | null | undefined
-): ManeuverApproach {
+): {baseline: OrbitState; planned: OrbitState; targetAtBurn: OrbitState; delay: number} {
   if (!preview?.burnVel || !preview.original || !target) throw Error('目標と編集中のマニューバが必要です');
   const original = preview.original,
     epoch = preview.orbit.universalTime,
@@ -108,10 +154,28 @@ export function maneuverApproach(
     target.body
   );
   const baseline = bodyOrbitState(preview.burnPos, preview.burnVel, epoch, original.body);
-  const horizon = Math.min(21600, Math.max(baseline.period, targetAtBurn.period, preview.orbit.period));
+  return {baseline, planned: preview.orbit, targetAtBurn, delay};
+}
+// Compare both alternatives over the SAME interval, starting at the burn.
+export function maneuverApproach(
+  preview:
+    import('./maneuver.js').ManeuverPreview | import('./maneuver.js').NodeOrbitPreview | null | undefined,
+  target: OrbitState | null | undefined
+): ManeuverApproach {
+  const {baseline, planned, targetAtBurn, delay} = atBurn(preview, target),
+    horizon = approachHorizon(baseline, targetAtBurn, planned);
   return {
     baseline: closestApproach(baseline, targetAtBurn, horizon),
-    planned: closestApproach(preview.orbit, targetAtBurn, horizon),
+    planned: closestApproach(planned, targetAtBurn, horizon),
     delay
   };
+}
+/** The next approach on the orbit a burn leads to, from the burn on. */
+export function approachAfter(
+  preview:
+    import('./maneuver.js').ManeuverPreview | import('./maneuver.js').NodeOrbitPreview | null | undefined,
+  target: OrbitState | null | undefined
+): NextApproach {
+  const {planned, targetAtBurn} = atBurn(preview, target);
+  return nextApproach(planned, targetAtBurn);
 }

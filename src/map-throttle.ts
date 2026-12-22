@@ -9,7 +9,8 @@ export interface MapThrottleFlight extends BurnEstimateVessel, ControllableVesse
   maneuver?: {complete?: boolean; plannedThrottle?: number} | null;
 }
 export interface MapThrottle {
-  update(deltaV?: number | null): void;
+  /** `slowFinish`: seconds of the plan's burn at 100% when its end is flown slower (node-timing.ts). */
+  update(deltaV?: number | null, slowFinish?: number | null): void;
 }
 export const maneuverCountdown = (seconds: number): string =>
   seconds < 10 ? seconds.toFixed(1) + ' 秒' : formatDuration(seconds);
@@ -35,14 +36,15 @@ export function mountMapThrottle(
     row.append(button);
     return [button, value] as const;
   });
-  function update(deltaV: number | null = null) {
+  function update(deltaV: number | null = null, slowFinish: number | null = null) {
     const f = getFlight();
     let estimate: CaptureBurnEstimate | null = null;
     try {
       if (f && deltaV !== null && deltaV > 0) estimate = captureBurnEstimate(f, deltaV);
     } catch {}
     for (const [button, value] of buttons) {
-      const duration = (estimate?.duration ?? NaN) / (value / 100),
+      const slow = value === 100 && slowFinish !== null,
+        duration = slow ? slowFinish : (estimate?.duration ?? NaN) / (value / 100),
         period = f?.orbit?.period,
         long = estimate && typeof period === 'number' && Number.isFinite(period) && duration > period * 0.05;
       const planned = !!f?.maneuver && !f.maneuver.complete && f.maneuver.plannedThrottle === value / 100;
@@ -63,6 +65,7 @@ export function mountMapThrottle(
       button.title = estimate
         ? estimate.enough
           ? '残りΔvをこの推力で噴射する真空での概算。姿勢ずれ・重力・段切替は含みません。' +
+            (slow ? '最後の10 m/sは10%、2 m/sは1%に絞る時間を含みます。' : '') +
             (long ? ' 長時間噴射：瞬間噴射の軌道予測から大きくずれる可能性があります。' : '')
           : '現在の点火段の燃料では残りΔvに届きません。'
         : '点火済みのロケットエンジンと計画があると噴射時間を表示します';

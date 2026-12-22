@@ -28,6 +28,14 @@ export function flightPrompt(i: PromptInput): Prompt | null {
   if (i.braked && i.throttle > 0) return {key: i.touch ? 'BRAKE' : 'B', text: 'ブレーキ解除'};
   return null;
 }
+/** The craft spins fast under the pilot's own keys: fine steering is one key away. */
+export function spinWarning(touch: boolean): Prompt & {level: 'warn'} {
+  return {
+    key: touch ? '精密操縦' : 'CapsLock',
+    text: touch ? '回転が速い：効きを4分の1に' : '回転が速い：精密操縦で効きを4分の1に',
+    level: 'warn'
+  };
+}
 export interface AlertInput {
   started: boolean;
   landed: boolean;
@@ -35,6 +43,10 @@ export interface AlertInput {
   thrust: boolean;
   fuelRatio: number;
   heat: 'ok' | 'warning' | 'over';
+  /** The store of electricity (attitude-state.ts); null without one. */
+  battery?: {empty: boolean; low: boolean; stored: number; capacity: number} | null;
+  /** Why the charge falls (power-report.ts), '' while it lasts. */
+  drain?: string;
   /** Wings beyond their stall angle, on a vessel flown as an aircraft and off the ground. */
   stalled: boolean;
 }
@@ -50,7 +62,17 @@ export function flightAlerts(i: AlertInput): Alert[] {
   if (i.stalled) alerts.push({level: 'danger', text: '失速'});
   if (i.thrust && i.started && i.fuelRatio <= 0) alerts.push({level: 'danger', text: '燃料切れ'});
   else if (i.thrust && i.started && i.fuelRatio < 0.1)
-    alerts.push({level: 'warn', text: '燃料 残り ' + Math.max(1, Math.round(i.fuelRatio * 100)) + '%'});
+    alerts.push({level: 'warn', text: '全段の燃料 残り ' + Math.max(1, Math.round(i.fuelRatio * 100)) + '%'});
+  // Without a cell for the electricity one chip says how much is left and why.
+  const why = i.battery && i.drain ? i.drain.replace(/^電力：/, ' · ') : '';
+  if (i.battery?.empty) alerts.push({level: 'danger', text: '電力切れ' + why});
+  else if (i.battery?.low)
+    alerts.push({
+      level: 'warn',
+      text:
+        (why ? '電力 ' : '電力 残り ') + Math.round((i.battery.stored / i.battery.capacity) * 100) + '%' + why
+    });
+  if (i.drain && !(i.battery?.empty || i.battery?.low)) alerts.push({level: 'warn', text: i.drain});
   if (i.heat === 'warning') alerts.push({level: 'warn', text: '機内温度 上昇'});
   return alerts;
 }

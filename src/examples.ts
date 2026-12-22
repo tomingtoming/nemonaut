@@ -81,11 +81,20 @@ Object.assign(examples, {
   'boat-large': ['Pelican / 33', '大型双胴船', '12 m船体 ×2 · 可動スクリュー', 'water'],
   'sub-large': ['Leviathan / 34', '大型潜水艦', '大型水密区画・バラスト・可動推進器', 'water']
 });
+/** The craft a new player starts with (beginner-craft.ts), listed before the examples of the rocket group. */
+export const BEGINNER_EXAMPLE = 'beginner';
+export const beginnerExample = [
+  'Pioneer Home / 00',
+  'はじめてのロケット',
+  '1段式 · カプセルを分離してパラシュートで帰還',
+  'land'
+];
 export const exampleGroups = [
   {
     id: 'rocket',
     label: 'ロケット',
     keys: [
+      BEGINNER_EXAMPLE,
       'atlas',
       'tug-launcher',
       'asparagus',
