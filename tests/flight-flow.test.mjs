@@ -160,6 +160,26 @@ test('the result card says what broke in plain words, or that the craft came hom
   );
   assert.match(flightOutcome({...base, crashed: true, maxAltitude: 64}).lines.at(-1), /まっすぐ上へ/);
 });
+test('a part lost on the Moon does not make the landing at home a break-up', () => {
+  const home = flightOutcome({
+    crashed: false,
+    failure: null,
+    lost: {type: 'truss', cause: 'scrape'},
+    settled: 'land',
+    flew: true,
+    reached: new Set(['space', 'orbit', 'moon-arrival', 'moon-orbit', 'moon-landing']),
+    maxAltitude: 11952000,
+    time: 65024,
+    chute: true,
+    chuteUsed: true
+  });
+  assert.equal(home.kind, 'landed');
+  assert.equal(home.title, '月から帰ってきました！');
+  assert.ok(
+    home.lines.includes('構造フレーム は、途中で地面にこすって、なくしました。'),
+    home.lines.join(' / ')
+  );
+});
 test('a refused warp gives the one reason that applies', () => {
   const free = {
     docking: false,

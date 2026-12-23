@@ -17,6 +17,8 @@ export interface OutcomeInput {
   crashed: boolean;
   /** The failure that began the break-up, if one was recorded. */
   failure: {type: PartType; cause: FailureCause; speed: number} | null;
+  /** A part lost earlier in the flight, which went on without it. */
+  lost?: {type: PartType; cause: FailureCause} | null;
   /** What was flown; a rocket when left out. */
   craft?: 'rocket' | 'aircraft' | 'other';
   /** The vessel whose hit began the break-up, when it was one. */
@@ -71,6 +73,12 @@ function groundAdvice(i: OutcomeInput): string {
     ? '離陸してすぐは、機首を上げすぎず、速度がつくのを待ちましょう。'
     : '着陸では、脚を出して（G）速度を落とし、地面の近くで機首を少し上げて、ゆっくり降りましょう。';
 }
+const LOST_BY: Readonly<Record<FailureCause, string>> = {
+  impact: ' は、途中でぶつけて、なくしました。',
+  scrape: ' は、途中で地面にこすって、なくしました。',
+  thermal: ' は、途中で熱にたえられず、なくなりました。',
+  structural: ' は、途中で力がかかりすぎて、折れました。'
+};
 /** The result of the flight; null while it is still going (or never left the ground and nothing broke). */
 export function flightOutcome(i: OutcomeInput): Outcome | null {
   const record = '最高高度 ' + height(i.maxAltitude) + ' · 飛行時間 ' + duration(i.time);
@@ -121,12 +129,18 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
     };
   }
   if (!i.settled || !i.flew) return null;
+  const loss = i.lost ? [PARTS[i.lost.type].name + LOST_BY[i.lost.cause]] : [];
   const where = i.place ? ['着地点 ' + i.place] : [];
   if (i.onMoon)
     return {
       kind: 'landed',
       title: '月に着陸しました！',
-      lines: ['母星から1万1400 km、月の上に立っています。飛び立って、母星へ帰りましょう。', ...where, record]
+      lines: [
+        '母星から1万1400 km、月の上に立っています。飛び立って、母星へ帰りましょう。',
+        ...loss,
+        ...where,
+        record
+      ]
     };
   const best = greatest(i.reached),
     down = i.settled === 'water' ? '着水成功！' : '着陸成功！';
@@ -138,6 +152,6 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
       : best === 'orbit'
         ? '軌道から帰ってきました！'
         : down,
-    lines: [...(best ? [deedText(i.reached)] : []), ...NEXT_STEP[best ?? 'air'], ...where, record]
+    lines: [...(best ? [deedText(i.reached)] : []), ...NEXT_STEP[best ?? 'air'], ...loss, ...where, record]
   };
 }

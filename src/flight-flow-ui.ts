@@ -80,6 +80,8 @@ import {placeText, touchedDown} from './landing-readout.js';
 /** What this module remembers about one flight (a vessel switch or a restored save starts afresh). */
 interface Memory {
   startAltitude: number;
+  /** Universal time at which the craft was last seen flying clear of the ground. */
+  flyingAt?: number;
   maxAltitude: number | null;
   /** Both ends of its path have been above the air. */
   orbited: boolean;
@@ -398,7 +400,7 @@ function followRoll(f: Flight, m: Memory): void {
     m.rolling = true;
   }
   // At rest: told so by the goal line, or damaged and only still.
-  const still = (f.telemetry.surfaceSpeed ?? 0) < 1 && (m.settledAt !== null || !!f.failureEvents?.length);
+  const still = (f.telemetry.surfaceSpeed ?? 0) < 1 && (m.settledAt !== null || !!brokenNow(f, m));
   if (m.rolling && (still || f.throttle >= 0.5)) m.rolling = false;
 }
 /** A hit long before the break-up (s) did not cause it. */
@@ -520,7 +522,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     ascentReady: ascentReady(f, m),
     maxAltitude: m.maxAltitude ?? 0,
     // At rest after losing parts to a failure is not "home safely".
-    backHome: m.settledAt !== null && !f.failureEvents?.length,
+    backHome: m.settledAt !== null && !brokenNow(f, m),
     touch
   };
 }
@@ -558,6 +560,15 @@ function firstFailure(f: Flight) {
     last = events.at(-1);
   return last ? (events.find(e => last.time - e.time < 5) ?? last) : null;
 }
+/** What broke this long (s) before the craft last flew was behind it: it flew on without the part. */
+const FLEW_ON = 30;
+/** The failure that ended the flight, or marred this landing; not one the craft flew on after. */
+function brokenNow(f: Flight, m: Memory) {
+  const failure = firstFailure(f);
+  return failure && (f.crashed || !flewOn(failure.time, m.flyingAt)) ? failure : null;
+}
+const flewOn = (failed: number, flying: number | undefined): boolean =>
+  flying !== undefined && flying - failed > FLEW_ON;
 /** Under this width (px) the goal and its button have one line only with the shorter words. */
 const NARROW = 1400;
 const MOMENT_TIP =
@@ -820,6 +831,7 @@ export function mountFlightFlow(): void {
     if (!f.landed && (f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE) m.orbited = true;
     // A flight that begins in the air (a drop test) has flown once it has fallen as well.
     if (!f.landed && !f.telemetry.groundContact && Math.abs(altitude - m.startAltitude) > 15) m.flew = true;
+    if (!f.landed && !f.telemetry.groundContact && altitude > 30) m.flyingAt = f.universalTime;
     followRoll(f, m);
     const chute = chuteState(f);
     if (chute === 'armed' || chute === 'open') m.chuteUsed = true;
@@ -854,10 +866,12 @@ export function mountFlightFlow(): void {
       ? m.crashedAt !== null && now - m.crashedAt > 1500
       : m.settledAt !== null && now - m.settledAt > 2000;
     if (due && !m.resultShown && !$('#modal', 'dialog').open) {
-      const failure = firstFailure(f),
+      const failure = brokenNow(f, m),
+        lost = failure ? null : firstFailure(f),
         outcome = flightOutcome({
           crashed: f.crashed,
           failure: failure ? {type: failure.type, cause: failure.cause, speed: failure.speed} : null,
+          lost: lost ? {type: lost.type, cause: lost.cause} : null,
           craft: m.craft,
           struck: struckBy(failure, m.struck),
           // A rover that stops after a bump has not "landed": only rockets and aircraft get that card.
