@@ -30,6 +30,10 @@ import {
   moonGLSL,
   noiseGLSL,
   planetGLSL,
+  MOON_HIGHLAND,
+  MOON_HILL_MEAN,
+  moonGroundCutGLSL,
+  moonGroundParsGLSL,
   moonReliefSlopeGLSL,
   planetReliefSlopeGLSL,
   reliefParsGLSL,
@@ -134,6 +138,8 @@ export interface BodyMaterialOptions {
   clouds?: boolean;
   /** A surface cap centred on the craft (flight-world.ts): its far rings rise into hills. */
   relief?: boolean;
+  /** The Moon's ground as a mesh that stands still on it (body-ground.ts), which gives way to the cap. */
+  ground?: boolean;
 }
 interface BodyUniforms {
   kind: BodyKind;
@@ -144,6 +150,11 @@ interface BodyUniforms {
   camDetail: T.IUniform<T.Vector3>;
   patchDir: T.IUniform<T.Vector3>;
   patchCos: T.IUniform<number>;
+  reliefLod: T.IUniform<number>;
+  groundFold: T.IUniform<number>;
+  groundCut: T.IUniform<number>;
+  reliefNear: T.IUniform<T.Vector4>;
+  reliefShade: T.IUniform<T.Vector3>;
   surfaceTime: T.IUniform<number>;
   cloudPhase: T.IUniform<number>;
   waterDepth: T.IUniform<number>;
@@ -157,11 +168,18 @@ interface BodyUniforms {
   camTile: T.IUniform<T.Vector3>;
   siteEye: T.IUniform<T.Vector3>;
 }
+/**
+ * The mip level (of a lookup at one cell per radius) at which the Moon's standing ground reads its hills from
+ * close by, and the eye's height in metres from which on it reads them coarser, by a level each time the
+ * height doubles: as fine as its mesh for that height (body-ground.ts) carries.
+ */
+const GROUND_LOD = -4,
+  GROUND_THIN_FROM = 12000;
 const bodyUniforms = new WeakMap<T.Material, BodyUniforms>();
 
 function bodyMaterial(
   kind: BodyKind,
-  {tier = 'high', globe = false, clouds = true, relief = false}: BodyMaterialOptions
+  {tier = 'high', globe = false, clouds = true, relief = false, ground = false}: BodyMaterialOptions
 ): T.MeshStandardMaterial {
   const material = new T.MeshStandardMaterial({
     color: 0xffffff,
@@ -180,6 +198,11 @@ function bodyMaterial(
       camDetail: {value: new T.Vector3()},
       patchDir: {value: new T.Vector3(0, 1, 0)},
       patchCos: {value: 2},
+      reliefLod: {value: 0},
+      groundFold: {value: 0},
+      groundCut: {value: 0},
+      reliefNear: {value: new T.Vector4()},
+      reliefShade: {value: new T.Vector3()},
       surfaceTime: {value: 0},
       cloudPhase: {value: 0},
       waterDepth: {value: 0},
@@ -209,6 +232,11 @@ function bodyMaterial(
       camDetail: uniforms.camDetail,
       patchDir: uniforms.patchDir,
       patchCos: uniforms.patchCos,
+      reliefLod: uniforms.reliefLod,
+      groundFold: uniforms.groundFold,
+      groundCut: uniforms.groundCut,
+      reliefNear: uniforms.reliefNear,
+      reliefShade: uniforms.reliefShade,
       surfaceTime: uniforms.surfaceTime,
       cloudPhase: uniforms.cloudPhase,
       waterDepth: uniforms.waterDepth,
@@ -248,7 +276,7 @@ function bodyMaterial(
       (planet && CITY_LIGHTS ? '#define CITY_LIGHTS\n' : '') +
       (detail ? `#define GROUND_DETAIL ${detail}\n` : '') +
       (canopied ? '#define CANOPY_SHADE\n' : '') +
-      (relief && tier !== 'low' ? '#define BODY_RELIEF\n' : '') +
+      ((relief || ground) && tier !== 'low' ? '#define BODY_RELIEF\n' : '') +
       // The rims' shadows in the Moon's craters; `low` keeps its old cost there.
       (!planet && tier !== 'low' ? '#define CRATER_SHADOWS\n' : '') +
       bodyParsGLSL +
@@ -258,21 +286,34 @@ function bodyMaterial(
       skyAmbientGLSL +
       (planet ? cloudGLSL + waterGLSL + coastGLSL + siteGroundGLSL + meadowGLSL : craterGLSL) +
       (canopied ? canopyGLSL : '') +
-      (relief && tier !== 'low' ? (planet ? planetReliefSlopeGLSL : moonReliefSlopeGLSL) : '') +
+      ((relief || ground) && tier !== 'low' ? (planet ? planetReliefSlopeGLSL : moonReliefSlopeGLSL) : '') +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         (planet ? planetGLSL : moonGLSL) + '#include <opaque_fragment>'
       );
-    if (relief)
+    if (ground && mainDepthEncoding() !== 'reversed')
+      shader.fragmentShader =
+        'uniform float groundCut;\n' +
+        shader.fragmentShader.replace('void main() {', 'void main() {' + moonGroundCutGLSL);
+    if (relief || ground)
       shader.vertexShader =
         reliefParsGLSL(planet, tier !== 'low') +
         (planet ? coastGLSL : '') +
-        shader.vertexShader.replace(
-          '#include <project_vertex>',
-          '#include <project_vertex>\n' + reliefVertexGLSL(planet, tier !== 'low')
-        );
+        (ground ? moonGroundParsGLSL(tier !== 'low') : '') +
+        shader.vertexShader
+          .replace(
+            '#include <beginnormal_vertex>',
+            ground
+              ? 'vec3 objectNormal=normalize(cornerA*position.x+cornerB*position.y+cornerC*position.z);'
+              : '#include <beginnormal_vertex>'
+          )
+          .replace(
+            '#include <project_vertex>',
+            '#include <project_vertex>\n' + reliefVertexGLSL(planet, tier !== 'low', ground)
+          );
   };
-  material.customProgramCacheKey = () => ['body', kind, tier, globe, cloudy, relief, CITY_LIGHTS].join('-');
+  material.customProgramCacheKey = () =>
+    ['body', kind, tier, globe, cloudy, relief, ground, CITY_LIGHTS].join('-');
   return material;
 }
 /** The planet's surface: land, sea and (unless switched off) the cloud layer seen from above. */
@@ -287,6 +328,63 @@ export function setSurfacePatch(material: T.Material, up: T.Vector3 | null, cosi
   if (!uniforms) return;
   if (up) uniforms.patchDir.value.copy(up);
   uniforms.patchCos.value = up ? cosine : 2;
+}
+/** Tells the Moon's standing ground where the craft is over it and how far its cap reaches (0: there is none). */
+export function setMoonCap(material: T.Material, up: T.Vector3 | null, reach: number): void {
+  const uniforms = bodyUniforms.get(material);
+  if (!uniforms) return;
+  if (up) uniforms.patchDir.value.copy(up);
+  uniforms.groundCut.value = up ? reach : 0;
+}
+/** The noise-frame direction at which the Moon's broad highlands are read for the eye, and its offsets. */
+const highlandAt = new T.Vector3(),
+  highlandSide = new T.Vector3(),
+  highlandOver = new T.Vector3();
+/** Mean height (metres) of the Moon's broad highlands about a direction from its centre: see reliefHeight. */
+function moonHighland(up: T.Vector3): number {
+  highlandAt.copy(up).applyMatrix3(MOON_NOISE_FRAME).normalize();
+  highlandSide.set(highlandAt.z, highlandAt.x, highlandAt.y).cross(highlandAt).normalize();
+  highlandOver.crossVectors(highlandAt, highlandSide);
+  let sum = 0;
+  // The place itself and six round it, five kilometres off.
+  for (let k = 0; k < 7; k++) {
+    const r = k && 5000 / MOON.radius,
+      c = r * Math.cos((k * Math.PI) / 3),
+      s = r * Math.sin((k * Math.PI) / 3),
+      at = (axis: 'x' | 'y' | 'z') =>
+        9 * (highlandAt[axis] + c * highlandSide[axis] + s * highlandOver[axis]);
+    sum += T.MathUtils.smoothstep(noiseAt(at('x') + 4.4, at('y') + 1.2, at('z') + 7.7)[0], 0.4, 0.8);
+  }
+  return (MOON_HIGHLAND * sum) / 7;
+}
+/**
+ * Tells the materials that draw the Moon's hills where the eye is: its direction from the Moon's centre and
+ * its height, and the height of the craft it follows, which counts instead where the two are together
+ * (metres); `fold` is what the standing ground's view() gave. From a few kilometres up everything here depends on heights alone, so a craft that flies level
+ * leaves the hills as they are; see moonReliefVertexGLSL for what the numbers do.
+ */
+export function setMoonRelief(
+  materials: readonly T.Material[],
+  up: T.Vector3,
+  eye: number,
+  craft: number,
+  fold: number
+): void {
+  const step = T.MathUtils.smoothstep,
+    h = Math.max(0, Math.abs(craft - eye) < 200 ? craft : eye),
+    // The hills under the craft rise with the square of the height: seen from there, at an even pace.
+    stand = Math.min(1, Math.max(0, h - 100) / 2900) ** 2,
+    // From here down the highland below counts as level ground.
+    level = 1 - step(h, 2500, 7000),
+    highland = level > 0 ? level * moonHighland(up) : 0;
+  for (const material of materials) {
+    const u = bodyUniforms.get(material);
+    if (!u) continue;
+    u.reliefLod.value = GROUND_LOD + Math.log2(Math.max(1, eye / GROUND_THIN_FROM));
+    u.groundFold.value = fold;
+    u.reliefNear.value.set(stand, highland, stand * MOON_HILL_MEAN, step(h, 300, 1200));
+    u.reliefShade.value.set(step(h, 100, 900), 1 - step(h, 3000, 7000), highland * step(h, 100, 1500));
+  }
 }
 /**
  * A fixed oblique turn between the body-fixed frame and the frame the noise is looked up in: the launch

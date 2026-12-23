@@ -244,7 +244,8 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       // By instance count, not visibility: the programs compile with the Moon's ground.
       for (const field of fields)
         field.geometry.instanceCount = Math.ceil(
-          field.count * (1 - T.MathUtils.smoothstep(height, field.tile, field.tile * 2.5))
+          field.count *
+            (1 - T.MathUtils.smoothstep(height, Math.min(field.tile, 100), Math.min(field.tile * 2.5, 200)))
         );
     }
   };

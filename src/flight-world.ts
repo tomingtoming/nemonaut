@@ -8,9 +8,12 @@ import {
   FlightScenery,
   MOON_NOISE_FRAME,
   moonMaterial,
+  setMoonCap,
+  setMoonRelief,
   setSurfacePatch,
   surfaceMaterial
 } from './flight-scenery.js';
+import {bodyGround, type BodyGround} from './body-ground.js';
 import {moonRocks, type MoonRocks} from './moon-rocks.js';
 import {CAP_COARSE_GROWTH, CAP_FINE_FROM, CAP_GROWTH, CAP_RING_MAX, CAP_SPOKES} from './surface-shaders.js';
 import {warmNoise} from './sky-noise.js';
@@ -29,7 +32,7 @@ import {assets} from './asset-loader.js';
 import {disposeVisuals} from './part-visuals.js';
 let surfacePatch: T.Mesh, moonPatch: T.Mesh;
 let planetGlobe: T.Mesh, moonGlobe: T.Mesh, groundFacilities: T.Group, runwaySite: T.Group;
-let moonGlobeMaterial: T.Material;
+let moonGround: BodyGround, moonGlobeMaterial: T.Material, moonPatchMaterial: T.Material;
 let rocks: MoonRocks | null = null;
 const rockEye = new T.Vector3(),
   rockCraft = new T.Vector3();
@@ -37,23 +40,30 @@ const rockEye = new T.Vector3(),
 const PATCH_EXTENT = 0.62,
   // The globe is cut out a little inside the cap's rim so the two overlap.
   PATCH_CUT = Math.cos(PATCH_EXTENT - 0.012);
+/** How far the Moon's cap reaches from the craft in metres: to the farthest hills one sees from the ground. */
+const MOON_CAP = 32000;
+/** The rings of a surface cap: their distances from the craft in metres, out to `extent`. */
+function capRings(extent: number): number[] {
+  const arcs: number[] = [];
+  // The far rings draw the horizon seen from altitude, and beyond 4 km from the craft they carry the
+  // distant relief, read at the mesh's own spacing (see reliefParsGLSL, which these numbers are shared with).
+  for (
+    let arc = 30;
+    arc < extent;
+    arc += Math.min(arc * (arc < CAP_FINE_FROM ? CAP_COARSE_GROWTH : CAP_GROWTH), CAP_RING_MAX)
+  )
+    arcs.push(arc);
+  arcs.push(extent);
+  return arcs;
+}
 /**
  * A cap of the sphere of `radius` centred on its top at the origin, as rings that widen with distance:
  * a few centimetres from the true sphere under the craft (the globes' facets sag by tens of metres
  * there), and round to the horizon.
  */
-function surfaceCap(radius: number): T.BufferGeometry {
+function surfaceCap(radius: number, extent: number): T.BufferGeometry {
   const spokes = CAP_SPOKES,
-    arcs: number[] = [];
-  // The far rings draw the horizon seen from altitude, and beyond 4 km from the craft they carry the
-  // distant relief, read at the mesh's own spacing (see reliefParsGLSL, which these numbers are shared with).
-  for (
-    let arc = 30;
-    arc < PATCH_EXTENT * radius;
-    arc += Math.min(arc * (arc < CAP_FINE_FROM ? CAP_COARSE_GROWTH : CAP_GROWTH), CAP_RING_MAX)
-  )
-    arcs.push(arc);
-  arcs.push(PATCH_EXTENT * radius);
+    arcs = capRings(extent);
   const positions = [0, 0.01, 0],
     normals = [0, 1, 0],
     indices: number[] = [];
@@ -159,27 +169,29 @@ function* worldStages(time: number): Generator<void, void, void> {
   planetGlobe.position.copy(center);
   testWorld.add(planetGlobe);
   yield;
-  moonGlobeMaterial = moonMaterial({tier, globe: true});
-  moonGlobe = new T.Mesh(new T.SphereGeometry(MOON.radius, 192, 96), moonGlobeMaterial);
+  moonGlobeMaterial = moonMaterial({tier, ground: true});
+  moonGround = bodyGround(MOON.radius, moonGlobeMaterial);
+  moonGlobe = moonGround.mesh;
   moonGlobe.layers.set(1);
   moonGlobe.position.copy(bodyState(MOON, time).position);
   testWorld.add(moonGlobe);
   yield;
   patchMaterial = surfaceMaterial({tier, relief: true});
-  surfacePatch = new T.Mesh(surfaceCap(PLANET.radius), patchMaterial);
+  surfacePatch = new T.Mesh(surfaceCap(PLANET.radius, PATCH_EXTENT * PLANET.radius), patchMaterial);
   yield;
-  const scenery = new FlightScenery(testWorld, tier),
-    moonPatchMaterial = moonMaterial({tier, relief: true});
+  const scenery = new FlightScenery(testWorld, tier);
+  moonPatchMaterial = moonMaterial({tier, relief: true});
   state.flightScenery = scenery;
   scenery.track(moonGlobeMaterial, moonPatchMaterial);
   yield;
-  moonPatch = new T.Mesh(surfaceCap(MOON.radius), moonPatchMaterial);
+  moonPatch = new T.Mesh(surfaceCap(MOON.radius, MOON_CAP), moonPatchMaterial);
   surfacePatch.receiveShadow = moonPatch.receiveShadow = true;
   surfacePatch.frustumCulled = moonPatch.frustumCulled = false;
   // The ground under the camera is drawn after the scenery that stands on it: three.js sorts opaque
   // objects by the distance of their origin, and these would otherwise be shaded under the whole pad
   // (1 ms on the pad with the reversed depth buffer; see scene-depth.ts).
-  surfacePatch.renderOrder = moonPatch.renderOrder = planetGlobe.renderOrder = moonGlobe.renderOrder = 5;
+  surfacePatch.renderOrder = moonPatch.renderOrder = planetGlobe.renderOrder = 5;
+  moonGlobe.renderOrder = 6;
   testWorld.add(surfacePatch, moonPatch);
   yield;
   rocks = moonRocks(tier, MOON_NOISE_FRAME);
@@ -226,26 +238,65 @@ export function updateWorldGeometry() {
   const up = bodyUp(fl.pos, fl.universalTime);
   // The cap of the body the craft belongs to follows the craft; that body's globe steps aside under it,
   // and is not drawn at all while the cap reaches past the eye's horizon (low and near the craft).
-  const eye = sceneCore().camera.position;
-  for (const [patch, globe, material, own] of [
-    [surfacePatch, planetGlobe, planetMaterial, o.bodyId === 'planet'],
-    [moonPatch, moonGlobe, moonGlobeMaterial, o.bodyId !== 'planet']
-  ] as const) {
-    patch.visible = own;
-    if (patch === moonPatch && rocks) {
-      rocks.mesh.visible = own;
-      if (own) rocks.view(rockEye.copy(eye).sub(o.center), rockCraft.copy(flightCenter()).sub(o.center));
-    }
-    setSurfacePatch(material, own ? up : null, PATCH_CUT);
-    globe.visible = true;
-    if (!own) continue;
-    patch.position.copy(up).multiplyScalar(o.body.radius).add(o.center);
-    patch.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), up);
-    const reach = PATCH_EXTENT * o.body.radius,
-      height = eye.distanceTo(o.center) - o.body.radius;
-    globe.visible = !(
+  const {camera} = sceneCore(),
+    eye = camera.position,
+    own = o.bodyId === 'planet';
+  surfacePatch.visible = own;
+  setSurfacePatch(planetMaterial, own ? up : null, PATCH_CUT);
+  planetGlobe.visible = true;
+  if (own) {
+    placeCap(surfacePatch, up, o.body.radius, o.center);
+    const height = eye.distanceTo(o.center) - o.body.radius;
+    planetGlobe.visible = !(
       height > -1000 &&
-      eye.distanceTo(patch.position) + Math.sqrt(2 * o.body.radius * Math.max(height, 0)) < 0.8 * reach
+      eye.distanceTo(surfacePatch.position) + Math.sqrt(2 * o.body.radius * Math.max(height, 0)) <
+        0.8 * PATCH_EXTENT * o.body.radius
     );
   }
+  updateMoonGround(own ? null : up, fl.pos, camera);
+}
+function placeCap(cap: T.Mesh, up: T.Vector3, radius: number, center: T.Vector3) {
+  cap.position.copy(up).multiplyScalar(radius).add(center);
+  cap.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), up);
+}
+const moonEye = new T.Vector3();
+const moonRings = capRings(MOON_CAP);
+/**
+ * The Moon: its standing ground (body-ground.ts) and, near it, the cap under the craft (`up` is null while the
+ * craft belongs to the planet). The cap is exact where the craft stands and carries the fine shapes, but what
+ * it draws far off slides; so it draws in from a hundred metres up, and from two kilometres it is gone.
+ */
+function updateMoonGround(up: T.Vector3 | null, craft: T.Vector3, camera: T.PerspectiveCamera) {
+  const center = moonGlobe.position,
+    height = craft.distanceTo(center) - MOON.radius,
+    eyeHeight = camera.position.distanceTo(center) - MOON.radius;
+  let ring = -1;
+  if (up) {
+    const reach = MOON_CAP * Math.max(0, 1 - Math.max(0, height - 100) / 2400) ** 2.5;
+    while (ring + 1 < moonRings.length && moonRings[ring + 1] <= reach) ring++;
+    if (moonRings[Math.max(ring, 0)] < 300) ring = -1;
+  }
+  const edge = ring < 0 ? 0 : moonRings[ring];
+  moonPatch.visible = ring >= 0;
+  if (up && ring >= 0) {
+    placeCap(moonPatch, up, MOON.radius, center);
+    // A fan of three indices a spoke, then six to each ring.
+    moonPatch.geometry.setDrawRange(0, CAP_SPOKES * (3 + 6 * ring));
+  }
+  if (rocks) {
+    rocks.mesh.visible = !!up;
+    if (up) rocks.view(rockEye.copy(camera.position).sub(center), rockCraft.copy(flightCenter()).sub(center));
+  }
+  setMoonRelief(
+    [moonGlobeMaterial, moonPatchMaterial],
+    moonEye.copy(camera.position).sub(center).normalize(),
+    eyeHeight,
+    height,
+    // (what lies well under the cap is not drawn at all)
+    moonGround.view(camera, center, up && edge ? {up, reach: edge - 1400} : null)
+  );
+  setMoonCap(moonGlobeMaterial, up, edge);
+  // From the ground itself the cap holds all there is to see, the tops of hills beyond the horizon included.
+  if (edge && Math.sqrt(2 * MOON.radius * Math.max(eyeHeight, 0)) + 26000 < edge - 1400)
+    moonGlobe.visible = false;
 }

@@ -839,9 +839,6 @@ export const moonGLSL = `
   vec3 rel=toWorld*(-vViewPosition),rd;float dist;
   if(isOrthographic){rd=toWorld*vec3(0.,0.,-1.);dist=vViewPosition.z;}else{dist=length(rel);rd=rel/max(dist,1e-6);}
   vec3 p=normalize(rel-moonRel);
-#ifdef BODY_GLOBE
-  if(dot(p,patchDir)>patchCos)discard;
-#endif
   // Everything below is in the noise frame (surfaceRotation: a fixed oblique turn, see the planet).
   p=surfaceRotation*p;
   vec3 relF=surfaceRotation*rel;
@@ -849,7 +846,12 @@ export const moonGLSL = `
   float footprint=footprintOf(rel),lm=log2(footprint)+4.,lp=lm-log2(${MOON.radius.toFixed(1)});
   vec4 m1=NOISE(p,1.1,vec3(.2,.6,.4),lp);
   vec4 m2=NOISE(p,9.,vec3(4.4,1.2,7.7),lp);
+  // (the hills' slope wants this octave no finer than its level ${RELIEF_SHADE_LOD.moon}: off the ground one lookup serves both)
+#ifdef BODY_RELIEF
+  vec4 m3=fbm3(p*75.+vec3(2.8,9.1,3.3),max(lp+6.229,${RELIEF_SHADE_LOD.moon.toFixed(1)}*reliefShade.x));
+#else
   vec4 m3=NOISE(p,75.,vec3(2.8,9.1,3.3),lp);
+#endif
   float mare=smoothstep(.48,.56,m1.x+(m2.x-.5)*.18);
   // Regolith is dark; the frame is exposed for it by the harsh, unfilled sunlight.
   float albedo=mix(.2,.115,mare)*(.8+.4*m2.x)*(.88+.24*m3.x);
@@ -858,7 +860,7 @@ export const moonGLSL = `
   vec3 pm=p;
 #ifdef BODY_RELIEF
   if(vLift.x+vLift.y>0.){
-    vec3 hill=reliefSlope(p,m2,vLift,lp);
+    vec3 hill=reliefSlope(p,m2,m3,vLift,lp);
     hill-=p*dot(hill,p);
     pm=normalize(p-hill*.7);
     albedo*=1.+.07*min(length(hill),1.);
@@ -962,6 +964,14 @@ export const moonGLSL = `
  * (full at 3.5 times that). Visual only, like the hills: 0 here switches them off.
  */
 export const MOON_SWELL_FROM = 400;
+/** The swells' mean height in metres. */
+export const MOON_SWELL_MEAN = 21.5;
+/**
+ * The mean height in metres of the Moon's hills and swells without the broad highlands, and of those the
+ * highest (the first term of reliefHeight; moonHighland in flight-scenery.ts reads it on the CPU).
+ */
+export const MOON_HILL_MEAN = 291;
+export const MOON_HIGHLAND = 1100;
 
 /** One scale of craters, and of rocks; declared for the Moon's shader only. */
 export const craterGLSL = `
@@ -1162,7 +1172,7 @@ export const CAP_SPOKES = 144,
  * field in the body's own frame (planetReliefSlopeGLSL, moonReliefSlopeGLSL): it cannot move against the ground.
  */
 export const reliefParsGLSL = (planet: boolean, slopes: boolean): string => `
-uniform mat3 surfaceRotation,noiseToFixed;uniform vec3 planetRel,moonRel;uniform highp sampler3D noiseA;
+uniform mat3 surfaceRotation,noiseToFixed;uniform vec3 planetRel,moonRel,patchDir;uniform float reliefLod;uniform vec4 reliefNear;uniform vec3 reliefShade;uniform highp sampler3D noiseA;
 // x: how much of the hills stands at this vertex (before the shore takes its share), y: how much of the
 // Moon's swells the fragment is to shade.
 ${slopes ? 'varying vec2 vLift;' : ''}
@@ -1175,7 +1185,7 @@ ${
   return 2400.*mount*mount*(.5+c.x)+(300.*smoothstep(.4,.8,c.x)+90.*d.x)*(.4+1.2*b.x);`
     : `  vec4 b=textureLod(noiseA,(p*9.+vec3(4.4,1.2,7.7))*.125,max(lod+3.170,0.)),c=textureLod(noiseA,(p*75.+vec3(2.8,9.1,3.3))*.125,max(lod+6.229,0.));
   vec4 d=textureLod(noiseA,(p*260.+vec3(6.3,2.9,4.1))*.125,max(lod+8.022,1.));
-  return 1100.*smoothstep(.4,.8,b.x)+420.*c.x+120.*d.x;
+  return ${MOON_HIGHLAND.toFixed(1)}*smoothstep(.4,.8,b.x)+420.*c.x+120.*d.x;
 }
 // Low swells nearer than the hills (the Moon only: nothing is built there): from MOON_SWELL_FROM metres
 // they lift the plain's horizon out of its ruler line. Like the hills they flatten as one approaches.
@@ -1189,8 +1199,8 @@ float swellHeight(vec3 p,float lod){
  * \`slopes\`: also hand the fragment the weights of the hills and, on the Moon, of the near swells, for its
  * normal. Left out on \`low\`, whose far ground shades as level and whose Moon has no swells.
  */
-export const reliefVertexGLSL = (planet: boolean, slopes: boolean): string => `
-#define RELIEF_RADIUS ${planet ? '600000.' : MOON.radius.toFixed(1)}
+const planetReliefVertexGLSL = (slopes: boolean): string => `
+#define RELIEF_RADIUS 600000.
 {
   vec3 relV=transpose(mat3(viewMatrix))*mvPosition.xyz;
   float fromCraftV=length(position.xz),reachV=min(fromCraftV,length(relV));
@@ -1199,34 +1209,102 @@ export const reliefVertexGLSL = (planet: boolean, slopes: boolean): string => `
   float spacingV=max(min(fromCraftV*${CAP_GROWTH.toFixed(4)},${CAP_RING_MAX.toFixed(1)}),fromCraftV*${((2 * Math.PI) / CAP_SPOKES).toFixed(5)});
   float lodV=log2(max(spacingV,1.)*(16./RELIEF_RADIUS))+${RELIEF_LOD_BIAS.toFixed(1)};
 ${slopes ? '  vLift=vec2(0.);' : ''}
-${
-  planet || !slopes
-    ? ''
-    : `  float swellV=smoothstep(${MOON_SWELL_FROM.toFixed(1)},${(MOON_SWELL_FROM * 3.5).toFixed(1)},reachV);
-  if(swellV>0.){
-    vec3 upS=normalize(relV-moonRel);
-    // (the fragment shades them only where the mesh still holds their broader octave)
-    vLift.y=swellV*(1.-smoothstep(2.,4.,lodV+8.022));
-    mvPosition.xyz+=mat3(viewMatrix)*upS*(swellHeight(surfaceRotation*upS,lodV)*swellV);
-    gl_Position=projectionMatrix*mvPosition;
-  }
-`
-}  if(lift>0.){
-    vec3 upV=normalize(relV-${planet ? 'planetRel' : 'moonRel'}),pV=surfaceRotation*upV;
+  if(lift>0.){
+    vec3 upV=normalize(relV-planetRel),pV=surfaceRotation*upV;
 ${slopes ? '    vLift.x=lift;' : ''}
-${
-  planet
-    ? `    // No hills at the shore: they rise over the first kilometres inland (over more where the mesh is
+    // No hills at the shore: they rise over the first kilometres inland (over more where the mesh is
     // coarser than that, and from a coast drawn no finer than the mesh).
     vec3 slopeV,fixedV=noiseToFixed*pV;float fieldV=coastField(fixedV,max(.0015,spacingV/RELIEF_RADIUS),slopeV);
     slopeV-=fixedV*dot(slopeV,fixedV);
-    lift*=smoothstep(150.,max(3500.,1.5*spacingV),-fieldV*600000./max(length(slopeV),3e4));`
-    : ''
-}
+    lift*=smoothstep(150.,max(3500.,1.5*spacingV),-fieldV*600000./max(length(slopeV),3e4));
     mvPosition.xyz+=mat3(viewMatrix)*upV*(reliefHeight(pV,lodV)*lift);
     gl_Position=projectionMatrix*mvPosition;
   }
 }
+`;
+/**
+ * The Moon's hills. A cap that travels with the craft cannot hold them still (its vertices slide over the
+ * ground), and the ramp that keeps the plain under the craft level travelled with it: the hills ahead sank as
+ * one came near and rose again behind. So the cap draws them only from close to the ground and the standing
+ * mesh of body-ground.ts (`ground`: its vertices are fixed on the Moon) everything else, and the ramp lets go
+ * of them with the craft's height. Per frame (setMoonRelief in flight-scenery.ts):
+ *  - reliefNear.x: how much of the hills stands even where the ramp would have none: 0 on the ground, all
+ *    from a few kilometres up.
+ *  - reliefNear.y: metres taken off the hills before the ramp: the broad highland under a craft near the
+ *    ground, so that it does not have to sink away as the craft comes down on it.
+ *  - reliefNear.z: metres taken off everything: the hills' mean height, for as much of them as stands under
+ *    the craft, which leaves the ground there where the altimeter has it.
+ *    (Both move the Moon as a whole, which looks like nothing but a slightly different rate of climb.)
+ *  - reliefNear.w fades out the shapes that only the cap can carry, before the standing mesh takes over.
+ *  - reliefShade.x: how far the shading has let go of the ramp; reliefShade.y: how much of the swells it shades.
+ *  - reliefShade.z: reliefNear.y for the hills beyond the ramp. It goes back to 0 over the last kilometre, so
+ *    that who stands in the highlands has them round his horizon.
+ */
+const moonReliefVertexGLSL = (slopes: boolean, ground: boolean): string =>
+  ground
+    ? `
+{
+  float liftV,sideV;
+  vec3 atV=groundPoint(position,liftV);
+  // On its way to the next coarser subdivision a vertex slides to where that one's edge will pass.
+  if(groundFold>0.&&fold!=vec3(0.))
+    atV=mix(atV,.5*(groundPoint(position+fold,sideV)+groundPoint(position-fold,sideV)),groundFold);
+${slopes ? '  vLift=vec2(mix(liftV,1.,reliefShade.x),reliefShade.x*reliefShade.y);' : ''}
+  mvPosition.xyz=mat3(viewMatrix)*atV;
+  gl_Position=projectionMatrix*mvPosition;
+}
+`
+    : `
+#define RELIEF_RADIUS ${MOON.radius.toFixed(1)}
+{
+  vec3 relV=transpose(mat3(viewMatrix))*mvPosition.xyz,upV=normalize(relV-moonRel);
+  float fromCraftV=length(position.xz);
+  // The mesh's spacing here (the wider of ring and spoke) and the mip level that goes with it.
+  float spacingV=max(min(fromCraftV*${CAP_GROWTH.toFixed(4)},${CAP_RING_MAX.toFixed(1)}),fromCraftV*${((2 * Math.PI) / CAP_SPOKES).toFixed(5)});
+  float lodV=log2(max(spacingV,1.)*(16./RELIEF_RADIUS))+${RELIEF_LOD_BIAS.toFixed(1)};
+  float reachV=min(fromCraftV,length(relV)),lift=smoothstep(4000.,9000.,reachV);
+  vec3 pV=surfaceRotation*upV;
+  // (what stands under the craft, and what beyond the ramp)
+  float innerV=reliefNear.x*(1.-lift),standV=innerV+lift,highV=-reliefNear.z;
+  if(standV>0.)highV+=standV*reliefHeight(pV,mix(lodV,reliefLod,reliefNear.w))-innerV*reliefNear.y-lift*reliefShade.z;
+${
+  slopes
+    ? `  float swellV=smoothstep(${MOON_SWELL_FROM.toFixed(1)},${(MOON_SWELL_FROM * 3.5).toFixed(1)},reachV);
+  // (close to the ground the fragment shades them only where the mesh still holds their broader octave)
+  vLift=vec2(mix(lift,1.,reliefShade.x),mix(swellV*(1.-smoothstep(2.,4.,lodV+8.022)),1.,reliefShade.x)*reliefShade.y);
+  swellV=mix(mix(reliefNear.x,1.,swellV),standV,reliefNear.w);
+  if(swellV>0.)highV+=swellV*mix(swellHeight(pV,lodV),${MOON_SWELL_MEAN.toFixed(1)},reliefNear.w);`
+    : ''
+}
+  mvPosition.xyz+=mat3(viewMatrix)*upV*highV;
+  gl_Position=projectionMatrix*mvPosition;
+}
+`;
+/**
+ * The standing ground's own declarations (body-ground.ts): a patch's corners, a vertex' place between them
+ * (`position`, barycentric) and the way to its neighbours on the coarser mesh' edge; and where such a place
+ * lies from the eye, in the world's axes. Needs reliefParsGLSL.
+ */
+export const moonGroundParsGLSL = (slopes: boolean): string => `
+attribute vec3 cornerA,cornerB,cornerC,fold;
+uniform float groundFold,groundCut;
+vec3 groundPoint(vec3 at,out float lift){
+  // (from the Moon's centre as the eye has it: in the world's coordinates a float is a metre wide here)
+  vec3 up=normalize(mat3(modelMatrix)*(cornerA*at.x+cornerB*at.y+cornerC*at.z)),rel=moonRel+up*${MOON.radius.toFixed(1)};
+  lift=smoothstep(4000.,9000.,min(length(up-patchDir)*${MOON.radius.toFixed(1)},length(rel)));
+  float inner=reliefNear.x*(1.-lift),stand=inner+lift;
+  // Under the cap, which reaches to groundCut metres from the craft, the ground is drawn out of its way (not
+  // cut out: with a discard the GPU could no longer reject hidden pixels before it shades them; with a
+  // logarithmic depth buffer it never could, and there it is cut: moonGroundCutGLSL).
+  float under=300.*(1.-smoothstep(groundCut-1400.,groundCut-600.,length(up-patchDir)*${MOON.radius.toFixed(1)}));
+  return rel+up*(-under+stand*(reliefHeight(surfaceRotation*up,reliefLod)${slopes ? `+${MOON_SWELL_MEAN.toFixed(1)}` : ''})-inner*reliefNear.y-lift*reliefShade.z-reliefNear.z);
+}
+`;
+export const reliefVertexGLSL = (planet: boolean, slopes: boolean, ground = false): string =>
+  planet ? planetReliefVertexGLSL(slopes) : moonReliefVertexGLSL(slopes, ground);
+/** First thing in the fragment shader of the standing ground with a logarithmic depth buffer: nothing where the cap covers it. */
+export const moonGroundCutGLSL = `
+  if(length(normalize(transpose(mat3(viewMatrix))*(-vViewPosition)-moonRel)-patchDir)*${MOON.radius.toFixed(1)}<groundCut-600.)discard;
 `;
 /**
  * The slope of the same hills for the fragment's normal (rise per metre in the noise frame, pointing
@@ -1235,7 +1313,7 @@ ${
  * them). \`p\` is the unit direction in the noise frame, \`lp\` the pixel's mip level for a lookup at one
  * cell per radius. The finest octave (330 cells per radius on the planet, 260 on the Moon) is left out: it
  * is a few degrees of slope, and the ground's own detail shades at that scale already. \`a\` (planet) and
- * \`b\` (Moon) are lookups the bodies' shaders have made already: n1 and m2.
+ * \`b\`, \`c\` (Moon) are lookups the bodies' shaders have made already: n1; m2 and m3.
  */
 export const planetReliefSlopeGLSL = `
 vec3 reliefSlope(vec3 p,vec4 a,float lp){
@@ -1248,12 +1326,13 @@ vec3 reliefSlope(vec3 p,vec4 a,float lp){
 }
 `;
 export const moonReliefSlopeGLSL = `
-vec3 reliefSlope(vec3 p,vec4 b,vec2 lift,float lp){
-  vec4 c=fbm3(p*75.+vec3(2.8,9.1,3.3),max(lp+6.229,${RELIEF_SHADE_LOD.moon.toFixed(1)}));
+uniform vec3 reliefShade;
+vec3 reliefSlope(vec3 p,vec4 b,vec4 c,vec2 lift,float lp){
+  if(reliefShade.x<1.)c=fbm3(p*75.+vec3(2.8,9.1,3.3),max(lp+6.229,${RELIEF_SHADE_LOD.moon.toFixed(1)}));
   float u=clamp((b.x-.4)/.4,0.,1.);
-  vec3 slope=lift.x*(1100.*(6.*u*(1.-u)/.4)*9.*b.yzw+420.*75.*c.yzw);
-  // The near swells.
-  if(lift.y>0.)slope+=lift.y*(34.*260.*fbm3(p*260.+vec3(6.3,2.9,4.1),max(lp+8.022,0.)).yzw+9.*1100.*fbm3(p*1100.+vec3(1.3,7.7,5.2),max(lp+10.103,0.)).yzw);
+  vec3 slope=lift.x*(${MOON_HIGHLAND.toFixed(1)}*(6.*u*(1.-u)/.4)*9.*b.yzw+420.*75.*c.yzw);
+  // The near swells, as far as a pixel tells them apart.
+  if(lift.y>0.&&lp<-3.)slope+=lift.y*(34.*260.*fbm3(p*260.+vec3(6.3,2.9,4.1),max(lp+8.022,0.)).yzw+9.*1100.*fbm3(p*1100.+vec3(1.3,7.7,5.2),max(lp+10.103,0.)).yzw);
   return slope/${MOON.radius.toFixed(1)};
 }
 `;
