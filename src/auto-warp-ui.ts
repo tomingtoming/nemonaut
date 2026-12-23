@@ -63,9 +63,10 @@ export function setAutoWarp(on: boolean): void {
 }
 /**
  * A checkbox for the one shared setting; every copy follows the others. While a change by hand holds the
- * automatic warp off, it shows the mixed state, and a press resumes. `short`: beside a warp stepper.
+ * automatic warp off, it shows the mixed state, and a press resumes. `short`: the words where there is no
+ * room for the full name (beside a warp stepper, on the autopilot indicator).
  */
-export function autoWarpToggle(root: Document, short = false): HTMLLabelElement {
+export function autoWarpToggle(root: Document, short = ''): HTMLLabelElement {
   const label = root.createElement('label'),
     box = root.createElement('input'),
     note = root.createElement('span');
@@ -82,7 +83,7 @@ export function autoWarpToggle(root: Document, short = false): HTMLLabelElement 
   for (const old of boxes.keys()) if (!old.isConnected) boxes.delete(old);
   boxes.set(box, note);
   // Beside the stepper there is no room for the note: the mixed box, its colour and the status line say it.
-  if (short) label.append(box, '自動');
+  if (short) label.append(box, short);
   else label.append(box, '自動で時間加速', note);
   return label;
 }
@@ -91,7 +92,7 @@ export function mountAutoWarp(root: Document): void {
   const warp = root.querySelector('#warp'),
     home = warp?.closest('label');
   if (!warp || !home) throw Error('画面要素が見つかりません: #warp');
-  const toggle = autoWarpToggle(root, true);
+  const toggle = autoWarpToggle(root, '自動');
   toggle.id = 'autoWarpToggle';
   home.after(toggle);
   // The list, its stepper and the warp keys all report a change by the player as this event; the game
@@ -159,6 +160,8 @@ export function burnApproach(
   }
   return phase;
 }
+/** Whether an autopilot is waiting now, so that ticking the setting would warp: the indicator offers it there. */
+export const autoWarpOffered = (): boolean => !!waited && !approach && !point;
 /** What automatic time warp does now, for the autopilot indicator (which has the countdown itself); '' while there is nothing to warp. */
 export const autoWarpLine = (): string => line;
 /** One frame of the controller: the warp to select and the status text (null: leave as it is). */

@@ -12,7 +12,7 @@ import {
   type AutopilotStop
 } from './autopilot-status.js';
 import {onInstrumentTick, refreshInstruments} from './instrument-tick.js';
-import {autoWarpLine, warpToBurn, warpingToBurn} from './auto-warp-ui.js';
+import {autoWarpLine, autoWarpOffered, autoWarpToggle, warpToBurn, warpingToBurn} from './auto-warp-ui.js';
 import {attitudeHeld} from './pilot-takeover.js';
 import {setText} from './dom.js';
 import type {Flight} from './core.js';
@@ -65,7 +65,9 @@ export function mountAutopilotIndicator(root: Document, keys: ReadonlySet<string
     next = root.createElement('span'),
     warp = root.createElement('small'),
     button = root.createElement('button'),
-    dismiss = root.createElement('button');
+    dismiss = root.createElement('button'),
+    // The setting itself, where the wait is: on a phone the one beside the warp is inside the menu.
+    fast = autoWarpToggle(root, '自動加速');
   bar.id = 'autopilotBar';
   bar.setAttribute('role', 'group');
   bar.setAttribute('aria-label', '自動操縦の状態');
@@ -78,7 +80,8 @@ export function mountAutopilotIndicator(root: Document, keys: ReadonlySet<string
   dismiss.textContent = '×';
   dismiss.title = 'この表示を閉じる（自動操縦は止まったまま）';
   dismiss.setAttribute('aria-label', dismiss.title);
-  bar.append(head, tail, button, dismiss);
+  fast.hidden = true;
+  bar.append(head, tail, fast, button, dismiss);
   root.body.append(bar);
   let run: (() => void) | null = null;
   button.onclick = () => {
@@ -96,6 +99,7 @@ export function mountAutopilotIndicator(root: Document, keys: ReadonlySet<string
     if (bar.dataset.kind !== kind) bar.dataset.kind = kind;
     [name, phase, next, warp, button].forEach((node, i) => setText(node, texts[i]));
     button.hidden = !act;
+    fast.hidden = !(kind === 'flying' && autoWarpOffered());
     dismiss.hidden = kind === 'flying' || kind === 'manual' || kind === 'warned' || kind === 'offer';
     run = act;
   };

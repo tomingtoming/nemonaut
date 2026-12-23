@@ -11,7 +11,8 @@ import {
   burnPhase,
   ascentPhase,
   approachPhase,
-  APPROACH_LEAD
+  APPROACH_LEAD,
+  launchPhase
 } from '../dist/auto-warp.js';
 import {WARP_LEAD} from '../dist/maneuver-warp.js';
 
@@ -251,4 +252,16 @@ test('a wait long enough for the rails says why it stays at 50×', () => {
   const free = decideAutoWarp(autoWarpIdle(), input({phase: wait(20000)}));
   assert.equal(free.warp, 10000);
   assert.doesNotMatch(free.status, /50倍/);
+});
+
+test('the autopilot indicator offers the setting while an autopilot waits, and only then', async () => {
+  const {autoWarpOffered, stepAutoWarp} = await import('../dist/auto-warp-ui.js'),
+    frame = {selected: 1, physicalStop: '', refusal: '', railsBlocker: ''},
+    wait = launchPhase(3600);
+  stepAutoWarp({...frame, phase: wait});
+  assert.equal(autoWarpOffered(), true);
+  // Offered, not forced: without the setting the warp stays where it is.
+  assert.equal(stepAutoWarp({...frame, phase: wait}).warp, null);
+  stepAutoWarp({...frame, phase: null});
+  assert.equal(autoWarpOffered(), false);
 });

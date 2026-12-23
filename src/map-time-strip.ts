@@ -51,7 +51,7 @@ export function mountMapTimeStrip(overlay: HTMLElement): MapTimeStrip {
   faster.setAttribute('aria-label', '時間倍率を上げる');
   pause.className = 'mapPause';
   status.setAttribute('role', 'status');
-  controls.append(title, slower, rate, faster, autoWarpToggle(document, true), pause);
+  controls.append(title, slower, rate, faster, autoWarpToggle(document, '自動'), pause);
   // A line of its own, the width of the strip: what it says ends with what to do.
   status.className = 'mapWarpStatus';
   cells.className = 'mapClocks';
