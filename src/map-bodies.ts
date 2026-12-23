@@ -7,7 +7,9 @@ import {moonMaterial, surfaceMaterial, viewBody} from './flight-scenery.js';
 export function mapViewVector(x: number, y: number, z: number, yaw: number, pitch: number): T.Vector3 {
   const yy = Math.cos(pitch) * y + Math.sin(pitch) * z,
     zz = -Math.sin(pitch) * y + Math.cos(pitch) * z;
-  return new T.Vector3(Math.cos(yaw) * x - Math.sin(yaw) * zz, yy, Math.sin(yaw) * x + Math.cos(yaw) * zz);
+  const east = Math.cos(yaw) * x - Math.sin(yaw) * zz,
+    out = Math.sin(yaw) * x + Math.cos(yaw) * zz;
+  return new T.Vector3(yy, out, east);
 }
 export type MapBodyKind = 'moon' | 'planet';
 export interface MapBodyImage {

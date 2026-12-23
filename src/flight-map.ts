@@ -216,8 +216,8 @@ const FRAME = {left: 274, top: 128, right: 348, bottom: 40};
 /** An orbit drawn smaller than this (its half length, px) keeps its labels for the pointer. */
 const CROWDED = 60;
 /** The default view. */
-const YAW = 1.15,
-  PITCH = 0.4;
+const YAW = 0.5,
+  PITCH = 0.55;
 /**
  * The colours of a path past the edge of a sphere of influence: in the Moon's, and out of it again. For the
  * orbit being flown two of their own; a burn's keep its hue, lighter and darker.
@@ -1709,9 +1709,9 @@ export function mountFlightMap(
           look = -1;
           continue;
         }
-        const dx = v.x - origin.x,
-          dy = v.y - origin.y,
-          dz = v.z - origin.z,
+        const dy = v.x - origin.x,
+          dz = v.y - origin.y,
+          dx = v.z - origin.z,
           xx = cosYaw * dx + sinYaw * dz,
           zz = -sinYaw * dx + cosYaw * dz,
           x = cx + xx * scale,

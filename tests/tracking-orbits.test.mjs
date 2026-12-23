@@ -42,7 +42,7 @@ test('Impact trajectories never draw segments through the solid planet; escape t
 });
 test('View rotation preserves distance, and fleet map extraction does not change the stored world', () => {
   const point = [100, 200, 300];
-  assert.deepEqual(projectTrackingPoint(point, 0, 0), point);
+  assert.deepEqual(projectTrackingPoint(point, 0, 0), [300, 100, 200]);
   assert.ok(Math.abs(Math.hypot(...projectTrackingPoint(point, 0.7, 0.4)) - Math.hypot(...point)) < 1e-9);
   const a = launchIntoFleet(null, {parts: preset('rocket'), name: 'A', environment: 'orbit'}),
     b = launchIntoFleet(saveFlight(a), {parts: preset('rocket'), name: 'B', environment: 'orbit'});

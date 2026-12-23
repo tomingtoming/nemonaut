@@ -163,9 +163,9 @@ test('the heat of the air is a share of the limit, coloured by how near it is', 
 });
 test('the whole map is never opened edge-on', () => {
   const normal = new T.Vector3(0, 0, 1),
-    sight = v => Math.abs(Math.cos(v.pitch) * Math.cos(v.yaw)),
-    edge = openOrbitView(normal, {yaw: Math.PI / 2, pitch: 0}, 1.15, 0.4);
+    sight = v => Math.abs(Math.cos(v.pitch) * Math.sin(v.yaw)),
+    edge = openOrbitView(normal, {yaw: 0, pitch: 0}, 1.15, 0.4);
   assert.ok(Math.abs(sight(edge) - Math.sin((38 * Math.PI) / 180)) < 1e-9);
-  const own = {yaw: 0.3, pitch: 0.2};
+  const own = {yaw: 1.3, pitch: 0.2};
   assert.equal(openOrbitView(normal, own, 1.15, 0.4), own, 'a view that shows them stays');
 });

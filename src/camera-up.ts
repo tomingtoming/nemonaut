@@ -243,7 +243,7 @@ export function zoomByKeys(controls: OrbitControls, held: Held, dt: number): boo
  * The orbit map's view after `dt` seconds of held camera keys. The arrows turn it the way the same drag
  * does: Left like dragging left, Up like dragging down (seen more from above), as in the 3D view.
  */
-export const MAP_KEYS = {yawRate: Math.PI / 2, pitchRate: Math.PI / 3, pitchLimit: 1.5};
+export const MAP_KEYS = {yawRate: Math.PI / 2, pitchRate: Math.PI / 3, pitchLimit: Math.PI / 2};
 export type MapView = {yaw: number; pitch: number; extent: number | null};
 export function mapViewByKeys(
   view: MapView,

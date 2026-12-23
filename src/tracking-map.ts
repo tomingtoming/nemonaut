@@ -31,7 +31,7 @@ export function mountTrackingMap<Id>(
   const wrap = document.createElement('section');
   wrap.className = 'trackingMap';
   wrap.innerHTML =
-    '<canvas width="900" height="490" aria-label="全機体の軌道と位置。下の機体一覧で選択できます。"></canvas><div class="trackingMapControls"><label>方位 <input aria-label="軌道図の方位" type="range" min="-180" max="180" value="35"></label><label>傾き <input aria-label="軌道図の傾き" type="range" min="-89" max="89" value="25"></label><button type="button" class="trackingReset">視点を戻す</button><button type="button" class="trackingFit" aria-pressed="false">選択軌道</button><button type="button" class="trackingAll" aria-pressed="true">全体</button></div><p class="trackingMapLegend"></p><small>現在の位置・速度から求めた二体軌道。月軌道は現在の月位置に描画し、重力圏外は省略。大気抵抗と噴射は含みません。惑星の裏側の機体は白い破線で表示。表示範囲外の軌道は省略します。</small>';
+    '<canvas width="900" height="490" aria-label="全機体の軌道と位置。下の機体一覧で選択できます。"></canvas><div class="trackingMapControls"><label>方位 <input aria-label="軌道図の方位" type="range" min="-180" max="180" value="35"></label><label>傾き <input aria-label="軌道図の傾き" type="range" min="-90" max="90" value="25"></label><button type="button" class="trackingReset">視点を戻す</button><button type="button" class="trackingFit" aria-pressed="false">選択軌道</button><button type="button" class="trackingAll" aria-pressed="true">全体</button></div><p class="trackingMapLegend"></p><small>現在の位置・速度から求めた二体軌道。月軌道は現在の月位置に描画し、重力圏外は省略。大気抵抗と噴射は含みません。惑星の裏側の機体は白い破線で表示。表示範囲外の軌道は省略します。</small>';
   host.append(wrap);
   const canvas = element(wrap, 'canvas', 'canvas'),
     context = canvas.getContext('2d'),

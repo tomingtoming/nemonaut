@@ -113,11 +113,11 @@ test('map: arrows turn and tilt like the same drag, at a stated rate', () => {
   assert.ok(mapViewByKeys(view, held('ArrowDown'), 0.5).pitch < 0.4);
   assert.deepEqual(view, {yaw: 1, pitch: 0.4, extent: 1e6}, 'the given view is not changed');
 });
-test('map: the tilt stops short of the poles, so the map never flips', () => {
+test('map: the tilt stops straight above the poles, so the map never flips', () => {
   let view = {yaw: 0, pitch: 0, extent: 1e6};
   for (let i = 0; i < 600; i++) view = mapViewByKeys(view, held('ArrowUp'), 1 / 60);
   assert.equal(view.pitch, MAP_KEYS.pitchLimit);
-  assert.ok(MAP_KEYS.pitchLimit < Math.PI / 2);
+  assert.ok(MAP_KEYS.pitchLimit <= Math.PI / 2);
   for (let i = 0; i < 1200; i++) view = mapViewByKeys(view, held('ArrowDown'), 1 / 60);
   assert.equal(view.pitch, -MAP_KEYS.pitchLimit);
 });

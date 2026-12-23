@@ -7,9 +7,14 @@ export interface MapView {
   yaw: number;
   pitch: number;
 }
+/** The view from this direction (a unit vector of the world): north is up (tracking-orbits.ts projectTrackingPoint). */
+const anglesFrom = (d: T.Vector3): MapView => ({
+  yaw: Math.atan2(-d.z, d.y),
+  pitch: Math.asin(Math.max(-1, Math.min(1, d.x)))
+});
 export function deliveryMapView(time: number, site: DeliverySite = DELIVERY_SITE): MapView {
   const up = deliverySitePosition(time, site).sub(bodyState(PRIMARY, time).position).normalize();
-  return {yaw: Math.atan2(-up.x, up.z), pitch: Math.asin(Math.max(-1, Math.min(1, up.y)))};
+  return anglesFrom(up);
 }
 
 /** Sine of the least angle between the line of sight and an orbit's plane that shows it as an orbit. */
@@ -17,7 +22,7 @@ const OPEN_ENOUGH = Math.sin((22 * Math.PI) / 180),
   /** The angle it is opened to. */
   OPEN_TO = (38 * Math.PI) / 180;
 const sight = (yaw: number, pitch: number) =>
-  new T.Vector3(-Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw));
+  new T.Vector3(Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw), -Math.cos(pitch) * Math.sin(yaw));
 /**
  * The view that shows an orbit with this normal as an open ellipse: `view` where it already does, else
  * tilted to it from the side `yaw`, `pitch` look from.
@@ -37,5 +42,5 @@ export function openOrbitView(
     .normalize()
     .multiplyScalar(Math.cos(OPEN_TO))
     .addScaledVector(normal, side * Math.sin(OPEN_TO));
-  return {yaw: Math.atan2(-to.x, to.z), pitch: Math.asin(Math.max(-1, Math.min(1, to.y)))};
+  return anglesFrom(to);
 }
