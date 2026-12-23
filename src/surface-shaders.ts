@@ -842,7 +842,9 @@ export const moonGLSL = `
   // Everything below is in the noise frame (surfaceRotation: a fixed oblique turn, see the planet).
   p=surfaceRotation*p;
   vec3 relF=surfaceRotation*rel;
-  vec3 det=camDetail+relF,sunF=surfaceRotation*sunDir,V=-(surfaceRotation*rd);
+  // The metre-scale detail is laid out on the sphere: hills that rise or level out carry it along.
+  float risen=length(rel-moonRel)-${MOON.radius.toFixed(1)};risen*=smoothstep(.1,1.,abs(risen));
+  vec3 det=camDetail+relF-p*risen,sunF=surfaceRotation*sunDir,V=-(surfaceRotation*rd);
   float footprint=footprintOf(rel),lm=log2(footprint)+4.,lp=lm-log2(${MOON.radius.toFixed(1)});
   vec4 m1=NOISE(p,1.1,vec3(.2,.6,.4),lp);
   vec4 m2=NOISE(p,9.,vec3(4.4,1.2,7.7),lp);
@@ -868,11 +870,16 @@ export const moonGLSL = `
 #endif
   float fresh=1.-.55*mare;
   vec3 sunFlat=sunF-p*dot(sunF,p);
-  crSun=sunFlat/max(length(sunFlat),1e-4);crTan=dot(sunF,p)/max(length(sunFlat),1e-4);
+  crEye=max(length(moonRel)-${MOON.radius.toFixed(1)},2.);
+  crUp=p;crSun=sunFlat/max(length(sunFlat),1e-4);crTan=dot(sunF,p)/max(length(sunFlat),1e-4);
   G+=craters(p*3.+vec3(.3,.1,.7),${(MOON.radius / 3).toFixed(1)},footprint,albedo)*fresh;
   G+=craters(p*14.+vec3(5.7,2.3,.9),${(MOON.radius / 14).toFixed(1)},footprint,albedo)*fresh;
   G+=craters(p*65.+vec3(1.1,7.4,3.6),${(MOON.radius / 65).toFixed(1)},footprint,albedo);
   G+=craters(p*300.+vec3(8.2,4.9,6.3),${(MOON.radius / 300).toFixed(1)},footprint,albedo);
+#ifdef CRATER_SHADOWS
+  G+=craters(p*30.+vec3(7.7,3.5,1.6),${(MOON.radius / 30).toFixed(1)},footprint,albedo);
+  G+=craters(p*140.+vec3(4.6,8.8,2.9),${(MOON.radius / 140).toFixed(1)},footprint,albedo);
+#endif
   G+=craters(det*.01+vec3(.1,.7,.4),100.,footprint,albedo);
   G+=craters(det*.08+vec3(.6,.4,.8),12.5,footprint,albedo);
 #ifndef GROUND_DETAIL
@@ -880,8 +887,6 @@ export const moonGLSL = `
 #endif
 #if TERRAIN_OCTAVES>6
   G+=craters(p*6.5+vec3(2.2,6.1,4.3),${(MOON.radius / 6.5).toFixed(1)},footprint,albedo)*fresh;
-  G+=craters(p*30.+vec3(7.7,3.5,1.6),${(MOON.radius / 30).toFixed(1)},footprint,albedo);
-  G+=craters(p*140.+vec3(4.6,8.8,2.9),${(MOON.radius / 140).toFixed(1)},footprint,albedo);
   G+=craters(p*640.+vec3(3.3,.8,2.1),${(MOON.radius / 640).toFixed(1)},footprint,albedo);
   G+=craters(det*.025+vec3(.5,.3,.1),40.,footprint,albedo);
 #if !defined(GROUND_DETAIL)||GROUND_DETAIL<2
@@ -976,7 +981,7 @@ export const MOON_HIGHLAND = 1100;
 /** One scale of craters, and of rocks; declared for the Moon's shader only. */
 export const craterGLSL = `
 // The sun's direction along the ground (unit, noise frame) and the tangent of its height: set before craters().
-vec3 crSun;float crTan;
+vec3 crSun,crUp;float crTan,crEye;
 #ifdef GROUND_DETAIL
 // A relief tile laid turned by r (a rotation whose rows are 3-4-5 fractions: the tile still wraps with the
 // detail origin if its size divides 640 m), and its slope in body-fixed axes.
@@ -989,47 +994,77 @@ vec4 groundReliefTurned(sampler2D t,float k,mat2 r,out vec3 slope){
   return c;
 }
 #endif
+uniform highp sampler3D craterMap;
+// The crater of the cell u lies in: its centre and its random number (sky-noise.ts craterTable).
+vec4 craterAt(vec3 cell){return texelFetch(craterMap,ivec3(cell)&15,0);}
 // u in cells of size cellM metres. Returns the slope to add and brightens the ejecta of young craters.
+// Set crUp (the ground's own up) and crEye (the eye's height in metres) before.
 vec3 craters(vec3 u,float cellM,float footprint,inout float albedo){
-  float w=1.-smoothstep(.1,.35,footprint/cellM);
+  float size=footprint/cellM;
+  if(size>=.3)return vec3(0.);
+  vec3 cell=floor(u);
+  vec4 c=craterAt(cell);
+  float id=c.w;
+  if(id<.18)return vec3(0.);
+  // From the centre along the ground, and how far the ground passes from it: everything of a crater keeps
+  // to a quarter cell of its centre, so one that lies off the ground is smaller.
+  vec3 v=u-cell-c.xyz;float off=dot(v,crUp);
+  float reach2=.0625-off*off;
+  if(reach2<=.004)return vec3(0.);
+  v-=crUp*off;
+  float d2=dot(v,v);
+  if(d2>=reach2)return vec3(0.);
+  float reach=sqrt(reach2),d=sqrt(d2),vary=fract(id*7.31+dot(c.xyz,vec3(3.7,5.3,2.9)));
+  float rad=min(mix(.055,.2,vary),.76*reach),pixel=size/rad;
+  float w=1.-smoothstep(.55,1.5,pixel);
   if(w<=0.)return vec3(0.);
-  vec4 c=textureLod(noiseB,u*.125,log2(footprint/cellM)+3.);
-  vec3 v=(c.xyz-.5)*2.;
-  // A random number for the crater, from the cell its centre lies in (wrapped like the tile, so the
-  // wrapped detail origin cannot re-roll it).
-  float id=fract(sin(dot(mod(floor(u-v),8.),vec3(12.9898,78.233,37.719)))*43758.5453);
-  float d=c.w,rad=mix(.08,.2,fract(id*7.31)),x=d/rad;
-  // Everything ends within a quarter cell of the centre, before a neighbour's cell can begin.
-  float present=step(.18,id)*w*(1.-smoothstep(.215,.25,d));
-  // A parabolic bowl, a raised lip and an ejecta blanket falling away outside it: steep enough that a
-  // low sun leaves the wall facing away from it in the dark.
-  float slope=mix(2.*x,-2.4*exp(-(x-1.)*3.5),smoothstep(.82,1.12,x));
-  float young=step(.6,id);
+  vec3 vh=v/max(d,1e-5);
+  // The ground is level under all this. From within a crater far wider than the eye is high it shows, most of
+  // all where a rim that is not there throws its shadow: those keep little more than their outline.
+  float drawn=1.-smoothstep(4.,14.,rad*cellM/crEye);
+  // No two rims are alike: drawn out one way, with a corner or two; and seen close, slumped here and there.
+  vec3 seed=fract(c.zxy*vec3(17.3,23.9,31.1)+id*5.7)-.5;
+  float e=dot(vh,normalize(seed+1e-3)),g=dot(vh,normalize(seed.yzx-seed.zxy*.7+1e-3));
+  float rim=1.+.09*(e*e-.4)+.05*(4.*g*g*g-3.*g);
+  vec3 slump=vec3(0.);
+#ifdef CRATER_SHADOWS
+  float near=1.-smoothstep(.04,.14,pixel);
+  if(near>0.){
+    vec4 rough=fbm3(v*(1.1/rad)+seed*40.,max(log2(pixel)+4.,1.));
+    rim+=near*(rough.x-.5)*.2;
+    slump=rough.yzw*(near*.14);
+  }
+#endif
+  float x=d/(rad*rim);
+  // The old ones are shallow, their lips worn down; the young lie in a bright blanket of ejecta.
+  float young=smoothstep(.55,.8,id),deep=.5+.5*fract(id*11.3+.4*vary);
+  deep=max(deep,young);
+  float present=w*(1.-smoothstep(.72,1.,d/reach));
+  // A bowl with a floor, steepest under a raised lip, and an ejecta blanket falling away outside it: steep
+  // enough that a low sun leaves the wall facing away from it in the dark. The lip is as sharp as a pixel lets it.
+  float soft=.6*min(pixel,1.)+.16*(1.-deep);
+  float slope=mix(x*(.7+1.4*x),-2.4*exp(-max(x-1.,0.)*3.5),smoothstep(.9-soft,1.07+soft,x));
   albedo*=1.+present*(young*.24*exp(-max(x-1.,0.)*1.6)-.16*(1.-smoothstep(.4,1.,x)));
   // The rim's shadow in the bowl: from here toward the sun the rim stands (1 - x²) of the bowl's depth
-  // higher, t radii away. Long crescents under a low sun, a sliver under a high one.
-  vec3 vh=v/max(length(v),1e-4);
+  // (a little under half its radius when fresh) higher, t radii away. Long crescents under a low sun, a sliver under a high one.
 #ifdef CRATER_SHADOWS
-  if(present>0.&&x<1.){
+  if(x<1.){
     float os=dot(vh,crSun)*x,t=-os+sqrt(max(os*os+1.-x*x,0.));
-    // (not for a bowl magnified until the volume's texels show: its distance field is too coarse there)
-    albedo*=1.-.8*present*smoothstep(.003,.012,footprint/cellM)*smoothstep(crTan*.8,crTan*1.5,.75*(1.-x*x)/max(t,1e-3));
+    albedo*=1.-.8*present*drawn*smoothstep(crTan*.8,crTan*1.5,.46*deep*(1.-x*x)/max(t,1e-3));
   }
 #endif
   // Rays of bright ejecta from the youngest.
-  if(present*step(.82,id)>0.&&x>.9)albedo*=1.+present*.5*smoothstep(.56,.75,fbm3(v/max(d,1e-4)*2.6+id*31.,0.).x)*exp(-(x-1.)*.7);
-  return vh*(slope*.75*present);
+  if(present*step(.82,id)>0.&&x>.9)albedo*=1.+present*.5*smoothstep(.56,.75,fbm3(vh*2.6+id*31.,0.).x)*exp(-(x-1.)*.7);
+  return (vh*(slope*.56*deep*mix(.3,1.,drawn))+slump*drawn*(1.-smoothstep(1.,1.6,x)))*present;
 }
-// Rocks: the same cells read as small domes, dark on the side away from the sun.
+// Rocks: small domes in the same cells, dark on the side away from the sun.
 vec3 rocks(vec3 u,float cellM,float footprint,inout float albedo){
   float w=1.-smoothstep(.06,.25,footprint/cellM);
   if(w<=0.)return vec3(0.);
-  vec4 c=textureLod(noiseB,u*.125,log2(footprint/cellM)+3.);
-  vec3 v=(c.xyz-.5)*2.;
-  float id=fract(sin(dot(mod(floor(u-v),8.),vec3(41.31,17.77,63.19)))*24634.6345);
-  float rad=mix(.03,.11,id*id),x=c.w/rad,present=step(.45,id)*w*(1.-smoothstep(.8,1.,x));
+  vec3 cell=floor(u);vec4 c=craterAt(cell);vec3 v=u-cell-c.xyz;
+  float id=fract(c.w*3.7),d=length(v),rad=mix(.03,.11,id*id),x=d/rad,present=step(.45,id)*w*(1.-smoothstep(.8,1.,x));
   albedo*=1.-present*.25;
-  return v/max(length(v),1e-4)*(-2.2*x*present);
+  return v/max(d,1e-4)*(-2.2*x*present);
 }
 `;
 

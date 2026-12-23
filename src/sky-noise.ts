@@ -240,3 +240,24 @@ export function warmNoise(): void {
   });
   if (queued) pending = builders = {gradient: gradientNoise(), cell: cellNoise()};
 }
+
+/** Cells a side of the crater table: every wrapped coordinate the craters are laid out in repeats in multiples of it. */
+const CRATER_CELLS = 16;
+let craters: T.Data3DTexture | null = null;
+/**
+ * One crater per cell: RGB its centre in the cell (within the middle half, so that whatever keeps to a
+ * quarter cell of it stays in its own cell), A a random number. Read with texelFetch: the shader works the
+ * distance out exactly, where a stored distance field turned every crater into the polygon of its texels.
+ */
+export function craterTable(): T.Data3DTexture {
+  if (craters) return craters;
+  const n = CRATER_CELLS,
+    random = generator(41233),
+    data = Uint8Array.from({length: n ** 3 * 4}, (_, k) =>
+      byte(k % 4 === 3 ? random() : 0.25 + 0.5 * random())
+    );
+  craters = volume(data, n);
+  craters.minFilter = craters.magFilter = T.NearestFilter;
+  craters.generateMipmaps = false;
+  return craters;
+}

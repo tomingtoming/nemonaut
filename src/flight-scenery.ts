@@ -19,7 +19,7 @@ import {
   sunTransmittance
 } from './atmosphere.js';
 import {currentEnvironment} from './hangar-environment.js';
-import {noiseTextures} from './sky-noise.js';
+import {craterTable, noiseTextures} from './sky-noise.js';
 import {coastGLSL} from './coast.js';
 import {
   DETAIL_PERIOD,
@@ -262,6 +262,7 @@ function bodyMaterial(
       seaChord: {value: 2 * Math.sin(seaRadius / (2 * PLANET.radius))},
       noiseA: {value: noise.gradient},
       noiseB: {value: noise.cell},
+      ...(planet ? {} : {craterMap: {value: craterTable()}}),
       skyAmbientMap: {value: skyAmbientTexture()}
     });
     if (canopied) shader.uniforms.canopyMap = {value: canopyTexture()};
