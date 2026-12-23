@@ -76,6 +76,7 @@ import {airEntry, airLead} from './air-entry.js';
 import {followEncounter} from './moon-encounter.js';
 import {acceptsFlightKey, cameraFrameKey} from './flight-keyboard.js';
 import {landingSettings} from './lander-settings.js';
+import {greatestDepth} from './dive-record.js';
 import {placeText, touchedDown} from './landing-readout.js';
 /** What this module remembers about one flight (a vessel switch or a restored save starts afresh). */
 interface Memory {
@@ -874,9 +875,9 @@ export function mountFlightFlow(): void {
           lost: lost ? {type: lost.type, cause: lost.cause} : null,
           craft: m.craft,
           struck: struckBy(failure, m.struck),
-          // A rover that stops after a bump has not "landed": only rockets and aircraft get that card.
+          // A rover that stops after a bump has not "landed": only rockets, aircraft and what dived get that card.
           settled:
-            rest?.recoverable && m.craft !== 'other'
+            rest?.recoverable && (m.craft !== 'other' || greatestDepth(f) > 0)
               ? rest.reason.startsWith('着水')
                 ? 'water'
                 : 'land'
@@ -885,6 +886,7 @@ export function mountFlightFlow(): void {
           reached: m.reached ?? new Set(),
           onMoon: f.orbit?.bodyId === 'moon',
           maxAltitude: m.maxAltitude ?? 0,
+          maxDepth: greatestDepth(f),
           time: f.time,
           chute: fleet(f).some(v => v.parts.some(p => PARTS[p.type].parachute)),
           chuteUsed: m.chuteUsed,

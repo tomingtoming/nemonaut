@@ -1,3 +1,4 @@
+import {bayShelters} from './bay-shelter.js';
 import {resolveVesselCollisions} from './vessel-collision.js';
 // The scheduler owns the epoch and reads every target at the same step boundary.
 // It accepts a flat fleet; neither its order nor its selected vessel owns time.
@@ -31,11 +32,18 @@ export function advanceWorldPhysics(
         vel: v.vel.clone(),
         omega: v.omega.clone()
       });
+  // So does a craft standing in another's cargo bay read the air it is carried in.
+  const shelters = bayShelters(vessels);
   const endTime = universalTime + dt;
   for (const v of vessels) v.universalTime = endTime;
   try {
     for (const v of vessels)
-      v.stepBody(dt, v.vesselId === activeVesselId ? input : {}, snapshots.get(v.navigationTarget) ?? null);
+      v.stepBody(
+        dt,
+        v.vesselId === activeVesselId ? input : {},
+        snapshots.get(v.navigationTarget) ?? null,
+        shelters?.get(v)
+      );
   } catch (error) {
     // The caller keeps its clock when a step fails; vessels left ahead of it would be rejected forever.
     for (const v of vessels) v.universalTime = universalTime;

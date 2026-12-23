@@ -132,7 +132,7 @@ dialog p{color:var(--text-2);line-height:1.8;font-size:var(--t-sm)}
 .buoyancyPanel{padding:var(--s3)}.buoyancyPanel label{display:block;margin-top:var(--s2)}.buoyancyPanel output{float:right;display:inline;border:0;padding:0;line-height:inherit}.buoyancyPanel input{width:100%;margin:7px 0}.buoyancyPanel dl{display:grid;grid-template-columns:1fr auto;gap:6px;margin:8px 0 0}.buoyancyPanel dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}.buoyancyLegend{display:flex;justify-content:space-between;margin-top:8px}.buoyancyLegend span:first-child{color:#e7cf4c}.buoyancyLegend span:last-child{color:#bf8dff}
 .runwayWindow{width:290px}.runwayWindow output{display:block;white-space:pre-line;line-height:1.7;font-variant-numeric:tabular-nums}.runwayWindow select{width:100%}
 .deliveryWindow{width:320px}.deliveryWindow h3{margin:0 0 8px}.deliveryWindow p{line-height:1.6}.deliveryWindow details{margin-top:12px}.deliveryResult{color:var(--ok)}
-.surveyProgress{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.deliveryWindow .surveyProgress label{display:grid;grid-template-columns:30px 1fr 85px;gap:6px;align-items:center;font-size:var(--t-xs);margin:8px 0}.surveyProgress progress{width:100%;height:10px}.deliveryWindow .surveyProgress output{text-align:right;white-space:nowrap;border:0;padding:0;line-height:inherit}
+.surveyProgress{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}.deliveryWindow .surveyProgress label{display:grid;grid-template-columns:minmax(48px,max-content) 1fr 85px;gap:6px;align-items:center;font-size:var(--t-xs);margin:8px 0}.surveyProgress progress{width:100%;height:10px}.deliveryWindow .surveyProgress output{text-align:right;white-space:nowrap;border:0;padding:0;line-height:inherit}
 .surveyQuality table{width:100%;border-collapse:collapse;font-size:var(--t-xs);margin-top:8px}.surveyQuality th,.surveyQuality td{padding:5px 2px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.surveyQuality th:first-child{text-align:left}.surveyQuality p{font-size:var(--t-xs);color:var(--text-2)}
 .dockingWindow{position:fixed;width:300px}.dockingWindow #dockingPanel{margin:0;padding:0;border:0}.dockingWindow #dockingPanel>summary{display:none}.dockingWindow #portCrosshair{display:block;width:100%;height:100px;object-fit:contain}.dockingWindow select{max-width:180px;min-width:0}.dockingWindow #alignDock,.dockingWindow #dockButton{width:100%;margin:4px 0}.dockingWindow small{display:block;line-height:1.5;margin:5px 0;color:var(--text-2)}
 .portAxes{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse;margin:5px 0}.portAxes th,.portAxes td{padding:3px;text-align:right}.portAxes th:first-child{text-align:left}.portAxes thead{color:var(--text-3);font-size:var(--t-xs)}.portAxes tbody{border-top:1px solid var(--line)}
@@ -443,7 +443,7 @@ body.touch #selection{scroll-margin-top:104px}
 #flightQuickNav>b{font-size:var(--t-xs);color:var(--text)}
 #flightQuickNav>small{color:var(--text-2)}
 #flightQuickNav>small:empty{display:none}
-#deliveryGuide{flex-basis:100%;width:100%;padding:6px 8px;background:var(--ok-soft);border:1px solid var(--ok);color:var(--text);font-size:var(--t-xs);text-align:left;pointer-events:auto;white-space:normal}
+#flightQuickNav #deliveryGuide,#deliveryGuide{flex-basis:100%;width:100%;padding:6px 8px;background:var(--ok-soft);border:1px solid var(--ok);color:var(--text);font-size:var(--t-xs);text-align:left;pointer-events:auto;white-space:normal}
 .at-center #deliveryGuide{display:none}
 #deliverySiteMarker{position:absolute;transform:translate(-50%,-100%);padding:3px 8px;background:#0c141acc;color:var(--ok);border:1px solid var(--ok);border-radius:var(--r-sm);font-size:var(--t-xs);pointer-events:auto}
 #vesselControls,#actionGroups{position:absolute;top:228px;left:var(--edge-l);width:320px;z-index:4;overflow:auto}
@@ -1847,3 +1847,13 @@ body.touch.sheet-open #handednessNotice{visibility:hidden}
 #runwaySign i{width:12px;height:14px;background:currentColor;clip-path:polygon(50% 0,100% 100%,50% 74%,0 100%)}
 #runwayMark{position:absolute;left:0;top:0;z-index:0;padding:2px 8px;border:1px solid var(--accent-line);border-radius:var(--r-md);background:var(--surface-hud);color:var(--accent-hi);font-size:var(--t-sm);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
 body.touch.sheet-open #runwayMark,body.paused #runwayMark{visibility:hidden}
+/* Lane ground: the guide to a site in two lines, and the table of day and night. */
+#flightQuickNav #deliveryGuide,#deliveryGuide{display:block;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#flightQuickNav #deliveryGuide[hidden],#deliveryGuide[hidden]{display:none}
+#deliveryGuide>span{display:block}
+.surveyWait{color:var(--text-2);font-size:var(--t-xs)}
+.dayNight{width:100%;border-collapse:collapse;font-size:var(--t-xs);margin-top:8px;font-variant-numeric:tabular-nums}
+.dayNight[hidden]{display:none}
+.dayNight caption{text-align:left;font-weight:600;padding-bottom:2px}
+.dayNight th,.dayNight td{padding:5px 2px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.dayNight tbody th{text-align:left;font-weight:400;color:var(--text-2)}

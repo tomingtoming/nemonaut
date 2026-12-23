@@ -934,7 +934,9 @@ export class Flight {
   stepBody(
     dt: number,
     input: FlightInput = {},
-    navigationTarget: FlightTarget | null = this.navigationTarget
+    navigationTarget: FlightTarget | null = this.navigationTarget,
+    /** The air of the cargo bay this vessel stands in (bay-shelter.ts); undefined out in the wind. */
+    shelter?: import('./bay-shelter.js').BayShelter
   ): void {
     if (!this.parts.some(p => PARTS[p.type].control)) input = {};
     updateNavigationFrame(this, {time: this.universalTime - dt});
@@ -1385,6 +1387,7 @@ export class Flight {
           const point = aeroPoint(p).applyQuaternion(this.q).add(this.pos);
           const velocity = relativeVelocity.clone().add(relativeOmega.clone().cross(point.clone().sub(com)));
           const sub = surfaceSubmersion(p, point);
+          if (shelter && !sub) velocity.sub(shelter.part(p.id, point));
           const wake = this.wingSurface.get(p.id),
             toWorld = (v: T.Vector3) => v.clone().applyQuaternion(this.q).add(this.pos);
           return {
@@ -1519,7 +1522,8 @@ export class Flight {
           },
           dt
         );
-        apply(parachuteDrag(pv, density, d.parachute, state.fraction, mass, dt), wp);
+        const through = shelter ? pv.clone().sub(shelter.part(p.id, wp)) : pv;
+        apply(parachuteDrag(through, density, d.parachute, state.fraction, mass, dt), wp);
       }
       if (d.wing) {
         const {point, velocity, medium, section} = surfaces[surfaceIndex];
@@ -1715,7 +1719,7 @@ export class Flight {
     const bodyAero = bodyDrag(
       this.bodyAerodynamics,
       this.q,
-      relativeVelocity,
+      shelter ? relativeVelocity.clone().sub(shelter.body(com)) : relativeVelocity,
       density,
       air.soundSpeed,
       st.com

@@ -2,6 +2,7 @@
 // restored flight, syncing the flight controls, switching the controlled vessel, ending the flight, staging,
 // and replacing the flight after docking (kept separate from switchVessel: it does not select the vessel
 // through the fleet and does not notify). Calls up into app.ts through app-hooks. No import-time side effects.
+import {element} from './dom.js';
 import * as T from 'three';
 import {createEnginePlume} from './engine-plume.js';
 import {releaseFlightEffects} from './flight-fx.js';
@@ -133,6 +134,9 @@ export function startFlight(restored: Flight | null = null) {
   for (const [id, o] of objects) o.visible = state.flight.parts.some(p => p.id === id);
   frame();
   updateInfo();
+  // The ballast is what a submarine is flown with: its slider is not to be searched for.
+  if (state.flight.parts.some(p => PARTS[p.type].ballast))
+    element(document, '.flightExtra', 'details').open = true;
   if (state.flight.transferGuide) $('#inspector', 'aside').scrollTop = 0;
   notify(
     state.flight.environment === 'moon-surface'

@@ -2510,7 +2510,8 @@ export function preset(kind: string): Part[] {
   if (kind === 'courier') {
     add('probe', [0, 1.6, -1.345]);
     add('solar', [0, 1.6 + PARTS.probe.size[1] / 2 + PARTS.solar.size[2] / 2, -1.345], [-Math.PI / 2, 0, 0]);
-    const sep = add('decoupler', [0, 1.6, -0.61], [Math.PI / 2, 0, 0], 0, 1);
+    // The first stage: the first Space sets the station down.
+    const sep = add('decoupler', [0, 1.6, -0.61], [Math.PI / 2, 0, 0], 0);
     const chassis = add('truss', [0, 0.9, 0], [0, 0, 0], sep);
     add('truss', [0, 0.9, 1], [0, 0, 0], chassis);
     add('probe', [0, 1.6, 0.5], [0, 0, 0], chassis);

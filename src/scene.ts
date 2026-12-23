@@ -16,6 +16,7 @@ import {
 } from './camera-up.js';
 import {SUN_DIRECTION} from './power.js';
 import {bodyView, bodyViewOffset, highOver} from './body-view.js';
+import {chaseOffset, wayAhead} from './chase-view.js';
 import {bodyAltitude, bodyUp, referenceBody} from './celestial.js';
 import {workshopFrame} from './workshop-layout.js';
 import {freeView} from './workshop-free-view.js';
@@ -346,8 +347,10 @@ export function frame(room?: T.Box3) {
   const up = bodyUp(flightCenter(), state.flight.universalTime),
     water =
       overWater(flightFocus, state.flight.universalTime) &&
-      bodyAltitude(flightFocus, state.flight.universalTime) <= fit.distance;
-  if (water) {
+      bodyAltitude(flightFocus, state.flight.universalTime) <= fit.distance,
+    // A rover, a boat, an aircraft: seen from behind, with its way ahead in the picture (chase-view.ts).
+    ahead = wayAhead(state.flight);
+  if (water && !ahead) {
     controls.target.copy(fit.target);
     camera.position.copy(fit.target).add(flightFrameOffset(fit.distance, up, true));
     controls.update();
@@ -392,7 +395,9 @@ export function frame(room?: T.Box3) {
     .add(
       highOver(body, altitude)
         ? bodyViewOffset(distance, up, body, altitude, SUN_DIRECTION)
-        : flightViewOffset(distance, up, SUN_DIRECTION, size.y, onPad)
+        : ahead
+          ? chaseOffset(distance, up, ahead, water)
+          : flightViewOffset(distance, up, SUN_DIRECTION, size.y, onPad)
     );
   controls.update();
 }

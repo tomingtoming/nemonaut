@@ -243,8 +243,10 @@ test('Group keys are the digit row only, and never fire from a field being edite
   const field = type => ({tagName: 'INPUT', type});
   assert.equal(acceptsFlightKey(field('number'), 'Digit1'), false);
   assert.equal(acceptsFlightKey(field('text'), 'Digit1'), false);
-  assert.equal(acceptsFlightKey(field('range'), 'Digit1'), false);
-  assert.equal(acceptsFlightKey({tagName: 'SELECT'}, 'Digit1'), false);
+  assert.equal(acceptsFlightKey({tagName: 'SELECT', matches: () => true}, 'Digit1'), false);
+  // A slider and a closed list have no use for a digit: the group fires, as the stage does on Space.
+  assert.equal(acceptsFlightKey(field('range'), 'Digit1'), true);
+  assert.equal(acceptsFlightKey({tagName: 'SELECT'}, 'Digit1'), true);
   assert.equal(acceptsFlightKey({tagName: 'TEXTAREA'}, 'Digit1'), false);
   assert.equal(acceptsFlightKey({isContentEditable: true, tagName: 'DIV'}, 'Digit1'), false);
   assert.equal(acceptsFlightKey({tagName: 'BUTTON'}, 'Digit1'), true);

@@ -3,7 +3,7 @@
 // nothing gets no result: its one line stays enough. Pure: no DOM.
 import {historyActionLabel} from './departure-mode.js';
 import {deedText, greatest, MILESTONES, milestoneTimes, type Milestone} from './flight-milestones.js';
-import {duration, height} from './flight-result.js';
+import {depthText, duration, height} from './flight-result.js';
 import {altitudeText} from './map-rows.js';
 import {referenceBody} from './celestial.js';
 import {pointBelow, pointDistance, pointText, type SurfacePoint} from './surface-point.js';
@@ -35,7 +35,10 @@ const RECORDED: Readonly<Record<string, Milestone | undefined>> = {
 const PAD: SurfacePoint = {body: 'planet', latitude: 0, longitude: 0};
 /** Records that are deeds of their own. */
 const DEEDS = new Set(['delivery', 'survey', 'precision-landing']);
-type Recovered = Pick<WorldVessel, 'vesselId' | 'vesselName' | 'parts' | 'pos' | 'state' | 'environment'>;
+type Recovered = Pick<
+  WorldVessel,
+  'vesselId' | 'vesselName' | 'parts' | 'pos' | 'state' | 'environment' | 'maxDepth'
+>;
 /** `now`: the universal time of the world it stands in. */
 export function recoveryResult(
   v: Recovered,
@@ -57,18 +60,22 @@ export function recoveryResult(
   }
   const reached = new Set(times.keys()),
     deeds = mine.filter(e => DEEDS.has(e.type));
-  if (!greatest(reached) && !deeds.length) return null;
+  const depth = v.maxDepth ?? 0;
+  if (!greatest(reached) && !deeds.length && !depth) return null;
   const at = (t: number) => 'T+ ' + duration(Math.max(0, t)),
     place = pointBelow(position, now, 'planet');
-  const figures: [string, string][] = [
-    ['最高高度', height(v.state.maxAltitude)],
-    ['飛行時間', duration(v.state.time)],
-    ['着地点', pointText(place)]
-  ];
+  const figures: [string, string][] = depth ? [['最大深度', depthText(depth)]] : [];
+  // A submarine that never left the water has no height to tell.
+  if (!depth || v.state.maxAltitude >= 10) figures.push(['最高高度', height(v.state.maxAltitude)]);
+  figures.push(['飛行時間', duration(v.state.time)], ['着地点', pointText(place)]);
   if (v.environment === 'land') figures.push(['発射台からの距離', altitudeText(pointDistance(place, PAD))]);
   return {
     name: v.vesselName || '機体',
-    deed: greatest(reached) ? deedText(reached) : 'ぶじに帰ってきました！',
+    deed: greatest(reached)
+      ? deedText(reached)
+      : depth
+        ? '海の中へもぐって、ぶじに帰ってきました！'
+        : 'ぶじに帰ってきました！',
     steps: [
       ...MILESTONES.flatMap((m): [string, string][] => {
         const t = times.get(m);

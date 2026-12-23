@@ -3,6 +3,7 @@
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
 import * as T from 'three';
+import {inWater} from './flight-situation.js';
 import {transit} from './transition-veil.js';
 import {instrumentForward} from './command-frame.js';
 import {mountFiniteBurn} from './finite-burn-panel.js';
@@ -116,13 +117,17 @@ export function updateOrbit() {
     ' · ' +
     (fl.landed || fl.telemetry.groundContact
       ? '地上'
-      : o.stable
-        ? '周回軌道'
-        : o.energy >= 0
-          ? '脱出軌道'
-          : o.periapsis < 0
-            ? 'このままだと地表へもどる道すじ'
-            : 'このままだと大気へもどる道すじ');
+      : inWater(fl)
+        ? inWater(fl) === 'under'
+          ? '水中'
+          : '水上'
+        : o.stable
+          ? '周回軌道'
+          : o.energy >= 0
+            ? '脱出軌道'
+            : o.periapsis < 0
+              ? 'このままだと地表へもどる道すじ'
+              : 'このままだと大気へもどる道すじ');
   showOrbitDetail(o);
   if (!$('#orbitOverlay', 'section').hidden) updateOrbitPlan(o);
   const sky = scene.background;

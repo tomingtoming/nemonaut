@@ -17,6 +17,7 @@ import {updateNavigationFrame, type NavigationFrame} from './navigation-frame.js
 import {copyObservationQuality} from './observation-quality.js';
 import {DELIVERY_SITE, deliverySite} from './delivery-sites.js';
 import {createObservations, type ObservationState, type ObservationMap} from './observation.js';
+import {greatestDepth, restoreDepth, savedDepth} from './dive-record.js';
 import {restoreSeparationCounters} from './separation-name.js';
 /** Saved state is in the frame of the rotating home planet; saves from before it are not read. */
 export const PHYSICS_MODEL = 'rotating-primary-v1';
@@ -103,6 +104,8 @@ export interface SavedFlight {
   maneuverChain?: SavedChain;
   transferGuide?: TransferGuide | null;
   state: SavedFlightState;
+  /** The greatest depth under water, m (dive-record.ts); absent in older saves and where it has not dived. */
+  maxDepth?: number;
   /** Landing gear down; saves written before it load with the gear down. */
   gearDeployed?: boolean;
   flapStage?: number;
@@ -233,6 +236,7 @@ export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
     ...(chain ? {maneuverChain: chain} : {}),
     transferGuide: f.transferGuide || null,
     state,
+    ...(greatestDepth(f) ? {maxDepth: greatestDepth(f)} : {}),
     gearDeployed: f.gearDeployed,
     flapStage: f.flapStage,
     flapPosition: f.flapPosition,
@@ -481,6 +485,7 @@ export function loadFlight(
         value.separationCount <= 1e9)
   );
   if (value.universalTime !== undefined) validUniversalTime(value.universalTime);
+  check(savedDepth(value.maxDepth));
   check(value.failureDynamics === undefined || typeof value.failureDynamics === 'boolean');
   check(!value.failureDynamics || value.state.crashed);
   const failureEvents = validateFailureEvents(value.failureEvents);
@@ -540,6 +545,7 @@ export function loadFlight(
   f.ballast = s.ballast;
   f.trim = s.trim;
   f.maxAltitude = s.maxAltitude;
+  restoreDepth(f, value.maxDepth);
   f.landedTime = s.landedTime;
   f.pos.fromArray(value.pos);
   f.vel.fromArray(value.vel);

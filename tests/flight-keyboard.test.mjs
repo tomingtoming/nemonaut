@@ -15,10 +15,17 @@ test('focused sliders allow piloting but retain native range keys', () => {
     'KeyX',
     'KeyP',
     'KeyF',
-    'CapsLock'
+    'CapsLock',
+    // The stage, the action groups, the zoom, the next vessel: a slider uses none of them (p5 0181).
+    'Space',
+    'Digit1',
+    'Digit0',
+    'Equal',
+    'BracketRight',
+    'Escape'
   ])
-    assert.equal(acceptsFlightKey(range, code), true);
-  for (const code of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Space', 'Tab'])
+    assert.equal(acceptsFlightKey(range, code), true, code);
+  for (const code of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'Tab'])
     assert.equal(acceptsFlightKey(range, code), false);
 });
 test('typing and selecting never becomes flight input', () => {
@@ -63,7 +70,7 @@ test('a closed list and a checkbox keep only the keys they use: X always cuts th
       }
     };
   for (const target of [list, old, {tagName: 'SELECT'}, {tagName: 'INPUT', type: 'checkbox'}]) {
-    for (const code of ['KeyX', 'KeyZ', 'KeyW', 'KeyM', 'Period', 'Slash', 'ShiftLeft'])
+    for (const code of ['KeyX', 'KeyZ', 'KeyW', 'KeyM', 'Period', 'Slash', 'ShiftLeft', 'Digit3'])
       assert.equal(acceptsFlightKey(target, code), true, code);
     for (const code of ['Space', 'Enter', 'ArrowDown', 'Home', 'Tab', 'Escape'])
       assert.equal(acceptsFlightKey(target, code), false, code);

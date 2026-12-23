@@ -55,6 +55,8 @@ export interface WarpInput {
   floor: number;
   /** Hanging under an open parachute, where stepping faster is as good as stepping slowly: the level asked for. */
   chute?: number | null;
+  /** On the ground: what the craft has to do there first (standingRefusal), named instead of its altitude. */
+  ground?: string;
   throttle: number;
   keys: boolean;
   crashed: boolean;
@@ -81,11 +83,39 @@ export function warpRefusal(i: WarpInput): string {
   if (i.keys) return KEYS;
   if (!(i.altitude > i.floor))
     return (
+      i.ground ||
       '高度 ' +
-      Math.round(i.floor / 1000) +
-      ' km より下では 4× までです（いま ' +
-      (i.altitude / 1000).toFixed(1) +
-      ' km）'
+        Math.round(i.floor / 1000) +
+        ' km より下では 4× までです（いま ' +
+        (i.altitude / 1000).toFixed(1) +
+        ' km）'
     );
   return '';
+}
+/**
+ * Whether the craft stands on the ground and time may be sped up there, as in KSP. A touchdown under time warp
+ * ends the warp once, like every arrival; from 1× a craft at rest may be warped again.
+ */
+export class StandingWarp {
+  private craft: object | null = null;
+  private stands = false;
+  /** Once a frame, before the warp is judged: the level selected now, and the craft as it is. */
+  update(craft: object, level: number, landed: boolean, parked: boolean): boolean {
+    // A craft first seen at rest (switched to, loaded) has not just touched down.
+    if (craft !== this.craft || (level <= 1 && parked)) this.stands = parked;
+    else if (!landed && !parked) this.stands = false;
+    this.craft = craft;
+    return this.stands;
+  }
+}
+/** What a craft on the ground has to do before time may be sped up; '' off the ground. */
+export function standingRefusal(grounded: boolean, speed: number, wheels: boolean, touch: boolean): string {
+  if (!grounded) return '';
+  return speed < 0.05
+    ? '着地しました。ここからまた上げられます'
+    : '地上では止まってから上げられます（いま ' +
+        speed.toFixed(1) +
+        ' m/s' +
+        (wheels ? ' · ' + (touch ? '「BRAKE」' : 'B') + 'でブレーキ' : '') +
+        '）';
 }

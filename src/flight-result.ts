@@ -33,6 +33,8 @@ export interface OutcomeInput {
   onMoon?: boolean;
   /** Highest point (m above sea level) and flight time (s). */
   maxAltitude: number;
+  /** Greatest depth under water (m), 0 or left out when it has not dived. */
+  maxDepth?: number;
   time: number;
   /** A parachute is aboard / was armed or open at some point. */
   chute: boolean;
@@ -48,6 +50,8 @@ export interface Outcome {
 export function height(m: number): string {
   return m >= 10000 ? Math.round(m / 1000).toLocaleString('en-US') + ' km' : Math.round(m) + ' m';
 }
+/** A depth, to the metre. */
+export const depthText = (m: number): string => Math.round(m).toLocaleString('en-US') + ' m';
 export function duration(s: number): string {
   const minutes = Math.floor(s / 60);
   if (minutes >= 60) return formatDuration(s);
@@ -81,7 +85,15 @@ const LOST_BY: Readonly<Record<FailureCause, string>> = {
 };
 /** The result of the flight; null while it is still going (or never left the ground and nothing broke). */
 export function flightOutcome(i: OutcomeInput): Outcome | null {
-  const record = '最高高度 ' + height(i.maxAltitude) + ' · 飛行時間 ' + duration(i.time);
+  const dived = (i.maxDepth ?? 0) > 0,
+    // A submarine that never left the water has no height to tell.
+    record =
+      [
+        ...(dived ? ['最大深度 ' + depthText(i.maxDepth ?? 0)] : []),
+        ...(dived && i.maxAltitude < 10 ? [] : ['最高高度 ' + height(i.maxAltitude)])
+      ].join(' · ') +
+      ' · 飛行時間 ' +
+      duration(i.time);
   // Down and at rest, but after losing parts to a failure: that is a break-up, not a landing.
   if (i.crashed || (i.settled && i.failure)) {
     const name = i.failure ? PARTS[i.failure.type].name : '機体',
@@ -143,7 +155,7 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
       ]
     };
   const best = greatest(i.reached),
-    down = i.settled === 'water' ? '着水成功！' : '着陸成功！';
+    down = i.settled === 'water' ? (dived && i.maxAltitude < 10 ? '浮上成功！' : '着水成功！') : '着陸成功！';
   return {
     kind: i.settled === 'water' ? 'splashed' : 'landed',
     // The greatest thing of the flight is its headline; the landing alone is that of a hop.

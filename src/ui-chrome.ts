@@ -37,7 +37,7 @@ import {pitchKeys, yawKeys, rollCommand, keyAxis} from './flight-keyboard.js';
 import {airPrompt} from './periapsis-watch.js';
 import {plannedOrbit} from './plan-forecast.js';
 import {turnOffer} from './autopilot-status.js';
-import {cargoDropText, readyDrop} from './cargo-drop.js';
+import {cargoDropText, cargoDropWarns, readyDrop} from './cargo-drop.js';
 
 /** The orbit moved from under the plan: where it can be made anew. */
 function driftPrompt(f: Flight, touch: boolean): GuidePrompt | null {
@@ -47,7 +47,7 @@ function driftPrompt(f: Flight, touch: boolean): GuidePrompt | null {
 /** Cargo that could go now from an open bay: whether it would fall clear of the craft. */
 function cargoPrompt(f: Flight): GuidePrompt | null {
   const drop = readyDrop(f);
-  return drop && {key: '', text: cargoDropText(drop), ...(drop.hits ? {level: 'warn'} : {})};
+  return drop && {key: '', text: cargoDropText(drop), ...(cargoDropWarns(drop) ? {level: 'warn'} : {})};
 }
 /** An attitude kept by numbers is changed there: a key would only interrupt it. */
 const steerAdvice = (f: Flight, prompt: GuidePrompt | null): GuidePrompt | null =>

@@ -22,9 +22,8 @@ for (const site of DELIVERY_SITES)
       f = loadFlight(flightFromWorld(world));
     try {
       f.sas = false;
-      f.stageNext();
-      assert.equal(f.brake, false);
-      f.throttle = 0.5;
+      // Driven with W: the first Space sets the station down.
+      f.brake = false;
       let stopped = false;
       for (let i = 0; i < 120 * 600 && !f.crashed; i++) {
         const target = deliverySitePosition(f.universalTime, site)
@@ -33,11 +32,10 @@ for (const site of DELIVERY_SITES)
           angle = Math.atan2(target.x, target.z),
           distance = deliveryDistance(f.pos, f.universalTime, site);
         if (distance < 12) {
-          f.throttle = 0;
           f.brake = true;
           stopped = true;
         }
-        f.step(1 / 120, {yaw: stopped ? 0 : Math.max(-1, Math.min(1, angle * 2))});
+        f.step(1 / 120, {drive: stopped ? 0 : 0.5, yaw: stopped ? 0 : Math.max(-1, Math.min(1, angle * 2))});
 
         if (stopped && f.landed) break;
       }
@@ -48,7 +46,7 @@ for (const site of DELIVERY_SITES)
       assert.equal(f.crashed, false);
       assert.equal(deliveryTelemetry(f, world.history, {site}).reason, '運搬機から分離');
       assert.equal(recordDeliveryAchievements(world.history, f), world.history);
-      f.stageNext();
+      f.stageNext({keepBrake: true});
       assert.ok(fleet(f).every(v => v.brake));
       for (let i = 0; i < 1200; i++) f.step(1 / 120);
       assert.equal(f.crashed, false);
@@ -121,7 +119,7 @@ test('Courier remains upright during a full-key steering correction at cruising 
     f = loadFlight(flightFromWorld(w));
   try {
     f.sas = false;
-    f.stageNext();
+    f.brake = false;
     for (let i = 0; i < 25 * 120; i++) f.step(1 / 120, {drive: 1});
     for (let i = 0; i < 10 * 120; i++) {
       f.step(1 / 120, {drive: 1, yaw: 1});

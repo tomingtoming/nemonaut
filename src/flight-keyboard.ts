@@ -96,31 +96,6 @@ export function warpKeyIndex(code: WarpKey, index: number, length: number): numb
   const by = warpKeys[code];
   return by === 0 ? 0 : Math.min(length - 1, Math.max(0, index + by));
 }
-const flightKeys = new Set([
-  ...pitchKeys,
-  ...yawKeys,
-  ...rollKeys,
-  ...forwardKeys,
-  ...leftKeys,
-  ...upKeys,
-  ...throttleKeys,
-  'KeyP',
-  'KeyM',
-  ...Object.keys(warpKeys),
-  toggleRcs.code,
-  armChutes.code,
-  wheelBrake.code,
-  sasKey,
-  flapControl.code,
-  spoilerControl.code,
-  ...stabilizerTrimKeys,
-  landingGear.code,
-  cameraFrameKey,
-  'CapsLock',
-  ...throttleUp.codes,
-  ...throttleDown.codes
-]);
-
 /** The input types one types into: every letter belongs to them. */
 const TYPED = new Set([
   'text',
@@ -144,19 +119,42 @@ export function isPopupOpen(target: object): boolean {
     return false;
   }
 }
+/** What a focused slider uses itself. */
+const SLIDER_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'Tab',
+  // Shortcuts belong to the browser.
+  'ControlLeft',
+  'ControlRight',
+  'AltLeft',
+  'AltRight',
+  'MetaLeft',
+  'MetaRight'
+]);
+/** What a checkbox or a closed list uses itself, or leaves the control with. */
+const CONTROL_KEYS = new Set([...SLIDER_KEYS, 'Space', 'Enter', 'NumpadEnter', 'Escape']);
 /**
  * Whether a key pressed on `target` flies the craft. A field one types into and a list with its popup open
  * keep every key; a closed list, a checkbox and a slider keep only what they use themselves, so X cuts the
- * throttle whatever has the focus.
+ * throttle whatever has the focus, and Space fires the next stage right after the ballast slider was set.
+ * What a control keeps is named here, not what it lets through: a key bound later flies from everywhere.
  */
 export function acceptsFlightKey(target: EventTarget | null, code: string): boolean {
   if (!target) throw Error('キー入力の対象がありません');
   if ('isContentEditable' in target && target.isContentEditable) return false;
   const tag = 'tagName' in target ? target.tagName : undefined;
   if (tag === 'TEXTAREA') return false;
-  // A focused slider keeps its own range keys, Home and End among them (the stabilizer trim).
-  const own = flightKeys.has(code) && code !== 'Home' && code !== 'End';
-  if (tag === 'INPUT') return own && !('type' in target && TYPED.has(String(target.type)));
-  if (tag === 'SELECT') return own && !isPopupOpen(target);
+  if (tag === 'INPUT') {
+    const type = 'type' in target ? String(target.type) : 'text';
+    return !TYPED.has(type) && !(type === 'range' ? SLIDER_KEYS : CONTROL_KEYS).has(code);
+  }
+  if (tag === 'SELECT') return !CONTROL_KEYS.has(code) && !isPopupOpen(target);
   return true;
 }

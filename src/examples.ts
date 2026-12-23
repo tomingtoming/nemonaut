@@ -72,7 +72,7 @@ Object.assign(examples, {
   'transport-cargo': [
     'Colossus Cargo / 37',
     '貨物輸送機',
-    '下面開閉貨物室 · 探査機を130 m/s以下で投下 · 6発・20輪',
+    '下面開閉貨物室 · 探査機を空から投下 · 6発・20輪',
     'runway'
   ],
   'cargo-lab': ['Cargo Lab / 36', '貨物搬出練習機', '軌道練習 · 貨物扉を開く → 内部リングを切離す', 'orbit'],
