@@ -519,6 +519,15 @@ function hallFor(layout: WorkshopLayout, top: number, sph: boolean): Hall {
   };
 }
 const SIGNS: PropKind[] = ['sign1', 'sign2', 'sign3', 'sign4', 'sign5', 'sign6'];
+/** The room of the hall in the scene, wall to wall and floor to roof trusses. */
+export function hallRoom(): T.Box3 {
+  const {bay} = sceneCore(),
+    {x: halfW, y: height, z: halfD, w: unit} = workshopBay().uniforms.hallSize.value;
+  return new T.Box3(
+    new T.Vector3(-halfW, 0, -halfD),
+    new T.Vector3(halfW, height - 2.2 * unit, halfD)
+  ).translate(bay.position);
+}
 /** Deterministic 0–1 sequence for placing props. */
 function sequence(seed: number): () => number {
   let s = seed >>> 0;
@@ -997,6 +1006,8 @@ export function leaveWorkshopLighting() {
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0;
 }
+/** How far (m) the craft's middle may stand off the turntable's before the hall moves under it. */
+const HALL_SLACK = 3;
 export function updateWorkshop() {
   const {bay, camera, controls, craftRoot} = sceneCore(),
     parts = workshopBay(),
@@ -1005,6 +1016,11 @@ export function updateWorkshop() {
   const bounds = new T.Box3().setFromObject(craftRoot),
     layout = workshopLayout(bounds, camera.fov, camera.aspect);
   craftBounds.copy(bounds);
+  // The hall stands still while the craft grows: it follows the craft's middle only when that has gone well
+  // away from the turntable's, not at every metre.
+  for (const [i, axis] of [[0, 'x'] as const, [2, 'z'] as const])
+    if (!bounds.isEmpty() && Math.abs(layout.origin[i] - bay.position[axis]) < HALL_SLACK)
+      layout.origin[i] = bay.position[axis];
   bay.position.fromArray(layout.origin);
   state.workshopFloor = layout.origin[1];
   uniforms.hallOrigin.value.copy(bay.position);

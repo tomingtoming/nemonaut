@@ -17,7 +17,8 @@ import {$, $$, dataValue, notify, errorMessage, showModal} from './ui-common.js'
 import {editorMarkers, frame} from './scene.js';
 import {assetThumbnail} from './asset-loader.js';
 import {checkpoint, undo, redo} from './workshop-undo.js';
-import {showNodes, cancelPlacement, beginPlacement} from './workshop-place.js';
+import {showNodes, cancelPlacement, beginPlacement, dragOut} from './workshop-place.js';
+import {mountWorkshopView} from './workshop-view.js';
 import {isEditMode, setMode} from './workshop-select.js';
 const exampleTable: Record<string, string[]> = {...examples, [BEGINNER_EXAMPLE]: beginnerExample};
 const exampleParts = (k: string) => (k === BEGINNER_EXAMPLE ? beginnerRocket() : preset(k));
@@ -46,6 +47,7 @@ export function loadData(data: SavedCraftInput) {
   const loaded = loadCraft(data);
   checkpoint();
   state.parts = loaded;
+  state.aside = [];
   $('#craftName', 'input').value = typeof data.name === 'string' ? data.name.slice(0, 80) : 'Untitled';
   cancelPlacement();
   hooks.rebuild();
@@ -89,6 +91,7 @@ function loadExample(k: string) {
   cancelPlacement();
   state.selected = null;
   state.parts = exampleParts(k);
+  state.aside = [];
   metrics.example(k);
   $('#craftName', 'input').value = exampleTable[k][0];
   setBay(HORIZONTAL_EXAMPLES.includes(k) ? 'sph' : 'vab');
@@ -180,10 +183,12 @@ export function wireWorkshopToolbar() {
     if (state.flight) return;
     checkpoint();
     state.parts = [];
+    state.aside = [];
     state.selected = null;
     cancelPlacement();
     $('#craftName', 'input').value = 'Untitled / 01';
     hooks.rebuild();
+    frame();
     notify(
       document.body.classList.contains('touch')
         ? '左の一覧から最初の部品を選び、画面をタップすると中央に置けます'
@@ -206,7 +211,7 @@ export function wireWorkshopToolbar() {
     setBay('sph');
     offerAircraftSamples();
   };
-  $('#frame', 'button').onclick = () => frame();
+  mountWorkshopView();
   $('#com', 'button').onclick = () => {
     comMarker.visible = !comMarker.visible;
     $('#com', 'button').classList.toggle('active', comMarker.visible);
@@ -223,7 +228,6 @@ export function wireWorkshopToolbar() {
         setMode(next);
       })
   );
-  $('#attach', 'select').onchange = showNodes;
   $('#snap', 'input').onchange = applySnap;
   applySnap();
   $('#environment', 'select').onchange = hooks.updateInfo;
@@ -262,6 +266,8 @@ export function wireWorkshopToolbar() {
     $('#file', 'input').value = '';
   };
 }
+/** The group and search the list was last drawn for. */
+let shownCategory = '';
 export function catalog() {
   const word = $('#search', 'input').value.trim(),
     q = word.toLowerCase(),
@@ -275,14 +281,19 @@ export function catalog() {
         `<button class="partcard" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img src="${assetThumbnail(k)}" alt=""><strong>${d.name}</strong></button>`
     )
     .join('');
-  $$('.partcard', 'button').forEach(
-    b =>
-      (b.onclick = () => {
-        const type = dataValue(b, 'type');
-        if (!isPartType(type)) throw Error('不明な部品です: ' + type);
-        beginPlacement(type);
-      })
-  );
+  $$('.partcard', 'button').forEach(b => {
+    const take = () => {
+      const type = dataValue(b, 'type');
+      if (!isPartType(type)) throw Error('不明な部品です: ' + type);
+      beginPlacement(type);
+    };
+    b.onclick = take;
+    // Or dragged onto the craft in one go.
+    dragOut(b, take);
+  });
+  // Another group of parts is read from its top.
+  if (shownCategory !== state.category + q) $('#parts', 'div').scrollTop = 0;
+  shownCategory = state.category + q;
   // Nothing to show has a reason: the word still in the search field, here or everywhere.
   if (!shown.length) nothingFound(word, found.length);
 }

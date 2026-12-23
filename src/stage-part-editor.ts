@@ -14,11 +14,15 @@ export function stagePartEditor(
   parts: readonly {id: string; type: PartType; symmetryGroup?: string | null}[],
   id: string,
   stage: number,
-  onStagePart: (id: string, stage: number) => void
+  onStagePart: (id: string, stage: number) => void,
+  onStageInsert: ((ids: readonly string[], at: number) => void) | null = null
 ): HTMLElement {
   const part = parts.find(p => p.id === id);
   if (!part) throw Error('段の部品が見つかりません: ' + id);
-  const copies = part.symmetryGroup ? parts.filter(p => p.symmetryGroup === part.symmetryGroup).length : 1,
+  const ids = part.symmetryGroup
+      ? parts.filter(p => p.symmetryGroup === part.symmetryGroup).map(p => p.id)
+      : [id],
+    copies = ids.length,
     editor = document.createElement('div'),
     name = document.createElement('small');
   editor.className = 'stagePartEdit';
@@ -37,6 +41,14 @@ export function stagePartEditor(
     b.dataset.stageStep = String(direction);
     b.disabled = stage + direction < 0 || stage + direction > 9;
     b.onclick = () => onStagePart(id, stage + direction);
+    editor.append(b);
+  }
+  if (onStageInsert) {
+    const b = document.createElement('button');
+    b.textContent = '＋ 新しい段';
+    b.title = '選んだ部品だけの段を、この段のすぐあとに作る';
+    b.setAttribute('aria-label', b.title);
+    b.onclick = () => onStageInsert(ids, stage + 1);
     editor.append(b);
   }
   return editor;

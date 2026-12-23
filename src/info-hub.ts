@@ -6,7 +6,7 @@ import {syncEngineShrouds} from './engine-shrouds.js';
 import {updateDepartureButton} from './departure-mode.js';
 import {updateFlightControls} from './flight-controls.js';
 import {formatUniversalTime} from './universal-time.js';
-import {moveStage} from './staging.js';
+import {insertStage, moveStage} from './staging.js';
 import {editSymmetrySetting} from './symmetry.js';
 import {craftSummary, showCraftSummary} from './craft-summary.js';
 import {chuteHazard, stagingHazards} from './stage-defaults.js';
@@ -411,6 +411,26 @@ export function designStatistics() {
         state.parts = next;
         hooks.rebuild();
         notify(PARTS[part.type].name + ' を段 ' + String(stage).padStart(2, '0') + ' へ移しました');
+      } catch (e) {
+        notify(errorMessage(e));
+      }
+    },
+    onStageInsert: (ids, at) => {
+      if (state.flight) return;
+      try {
+        const next = insertStage(state.parts, new Set(ids), at),
+          part = next.find(p => p.id === ids[0]);
+        if (!part) throw Error('段の部品が見つかりません: ' + ids[0]);
+        hooks.cancelPlacement();
+        // A set alone in its stage dropped beside it: everything stands as it stood.
+        if (next.every((p, i) => p.stage === state.parts[i].stage)) {
+          notify('この部品は、もう自分だけの段にいます');
+          return;
+        }
+        hooks.checkpoint();
+        state.parts = next;
+        hooks.rebuild();
+        notify(PARTS[part.type].name + ' の段を新しく作りました · 段 ' + String(part.stage).padStart(2, '0'));
       } catch (e) {
         notify(errorMessage(e));
       }

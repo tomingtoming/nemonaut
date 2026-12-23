@@ -153,7 +153,7 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
 
   // ── Workshop tool bar: the four tools stay, the rest folds into ⋯ ────────────────────────────────
   const more = make('div', {id: 'toolbarMore'}),
-    moreButton = make('button', {id: 'toolbarMoreButton', text: '⋯', label: '対称・スナップ・取付方法'});
+    moreButton = make('button', {id: 'toolbarMoreButton', text: '⋯', label: '対称・スナップ'});
   moreButton.type = 'button';
   moreButton.setAttribute('aria-expanded', 'false');
   moreButton.setAttribute('aria-controls', 'toolbarMore');
@@ -220,7 +220,7 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
   };
   const q = (selector: string) => document.querySelector(selector);
   const viewToggles = [...document.querySelectorAll('.viewactions > button')].filter(
-    b => !['undo', 'redo', 'frame'].includes(b.id)
+    b => !['undo', 'redo', 'frame', 'viewButton'].includes(b.id)
   );
   // A touch screen has no keys: these labels lose their key letters there (the list of keys under them
   // is hidden by style.css). [selector, with a keyboard, on touch]; the text is the element's last node.
@@ -266,6 +266,7 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
     place(q('#vesselControls'), on(flightBox));
     place(q('.craftFiles'), on(files));
     for (const b of viewToggles) place(b, on(markers));
+    place(q('#viewChoices'), on(markers));
     place(q('#language'), on(common));
     place(q('#audioButton'), touch && !center ? common : null);
     place(q('#toCenter'), on(common));

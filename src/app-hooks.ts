@@ -3,6 +3,7 @@
 // real functions once at start-up; a slot that is called before that throws instead of doing nothing.
 // Type-only imports: no runtime dependencies and no import-time side effects.
 import type {Flight} from './core.js';
+import type {PartBranch} from './assembly-branch.js';
 import type {SavedCraftInput} from './craft-save.js';
 import type {SavedWorld} from './world-save.js';
 import type {PracticeDesign} from './practice-session.js';
@@ -34,6 +35,8 @@ export type AppHooks = {
   frame: () => void;
   updateWorkshop: () => void;
   renderInterferences: () => void;
+  /** Puts a sub-assembly on the shelf (part-shelf.ts). */
+  shelve: (branch: PartBranch) => void;
 };
 const unwired = (name: string) => () => {
   throw Error('app-hooks: ' + name + ' is not wired');
@@ -65,7 +68,8 @@ export const hooks: AppHooks = {
   loadData: unwired('loadData'),
   frame: unwired('frame'),
   updateWorkshop: unwired('updateWorkshop'),
-  renderInterferences: unwired('renderInterferences')
+  renderInterferences: unwired('renderInterferences'),
+  shelve: unwired('shelve')
 };
 /** Called once by app.ts with its real functions; the object type makes it list every slot. */
 export function wireHooks(real: AppHooks) {

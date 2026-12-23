@@ -295,11 +295,8 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   expect(`${tag} workshop long press opens a design part window`, !!designHit, JSON.stringify(designHit));
   if (designHit) {
     await shot('workshop-partwindow');
-    expect(
-      `${tag} long press release does not select`,
-      (await selectedPart()) === selectedBefore,
-      `${selectedBefore} -> ${await selectedPart()}`
-    );
+    // The window is about the part that was pressed: it is the selected one from then on.
+    expect(`${tag} long press selects the part`, !!(await selectedPart()), selectedBefore);
     await closePartWindows('designPartWindows');
     // The view slides back from under the closed sheet before the next tap.
     await page.waitForTimeout(400);
@@ -310,7 +307,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     await closePartWindows('designPartWindows');
   }
   // Placement: the first tap previews the ghost (no part added), a second tap on it places the part;
-  // the touch cancel button ends placing. Taps go to the canvas through CDP.
+  // which ends placing; the touch cancel button does so without placing. Taps go to the canvas through CDP.
   const partCount = () => page.evaluate(() => Number(document.getElementById('count')?.textContent));
   const placement = () =>
     page.evaluate(() => {
@@ -390,6 +387,10 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     );
     await shot('workshop-place-placed');
   }
+  // One part, then the hand is empty; taken again, it is put away by the cancel button.
+  expect(`${tag} a placed part leaves the hand empty`, !(await placement()).shown, previewAt);
+  if (!(await placement()).shown) await page.tap('#parts .partcard');
+  await page.waitForTimeout(300);
   await page.tap('#placementCancel');
   await page.waitForTimeout(300);
   expect(
@@ -428,8 +429,12 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
       [...document.querySelectorAll('#selection input[data-field=p]')].map(i => i.value).join(',')
     );
   const cameraMoved = (a, b) => a.camera.some((v, i) => Math.abs(v - b.camera[i]) > 1e-3);
-  if (designHit) {
-    await shortTap(designHit.x, designHit.y);
+  // The view may have moved to keep the placed part in the picture: look for a part anew.
+  const gizmoHit = designHit && (await longPressPart('designPartWindows'));
+  if (gizmoHit) {
+    await closePartWindows('designPartWindows');
+    await page.waitForTimeout(400);
+    await shortTap(gizmoHit.x, gizmoHit.y);
     // On a loaded machine the tap can last long enough to count as a long press: a part sheet would
     // hide the toolbar, so close any before going on.
     await closePartWindows('designPartWindows');
@@ -471,16 +476,32 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
         const r = document.querySelector('#viewport>.metrics')?.getBoundingClientRect();
         return r && r.top > innerHeight / 2 ? r.top : innerHeight;
       });
+      // Clear of every panel's edge: a finger that near a button is taken as meant for it.
+      const clear = ([x, y]) =>
+        page.evaluate(
+          ([x, y]) =>
+            [-28, 0, 28].every(dx =>
+              [-28, 0, 28].every(dy => document.elementFromPoint(x + dx, y + dy)?.id === 'scene')
+            ),
+          [x, y]
+        );
       // Over it, not in the strip above the part tray: a drag there moves the tray.
-      const free = (await canvasPoints(20)).find(
-        ([x, y]) => Math.hypot(x - gx, y - gy) > 150 && y < innerFreeBottom
-      );
+      let free = null;
+      for (const at of await canvasPoints(20))
+        if (Math.hypot(at[0] - gx, at[1] - gy) > 150 && at[1] < innerFreeBottom && (await clear(at))) {
+          free = at;
+          break;
+        }
       if (free) {
         await touch('touchStart', free[0], free[1]);
         for (let i = 1; i <= 8; i++) await touch('touchMove', free[0] + i * 6, free[1]);
         await touch('touchEnd', free[0] + 48, free[1]);
         await page.waitForTimeout(600);
-        expect(`${tag} control: a free drag rotates the camera`, cameraMoved(g1, await view()), true);
+        expect(
+          `${tag} control: a free drag rotates the camera`,
+          cameraMoved(g1, await view()),
+          `from ${free.map(Math.round)}`
+        );
       }
       await page.evaluate(() => document.getElementById('undo').click());
       await page.waitForTimeout(400);

@@ -6,6 +6,7 @@ import * as T from 'three';
 import {PARTS, nodes, nodePoint, nodeAxis, preset} from '../dist/catalog.js';
 import {occupiedNodes, nodeAvailable} from '../dist/attachment-nodes.js';
 import {isStackEnd, stackHold} from '../dist/node-pick.js';
+import {isSeat, isTurnKey, seatOf} from '../dist/smart-snap.js';
 import {symmetryCopies, symmetricParts} from '../dist/symmetry-placement.js';
 import {TouchPlacementTaps} from '../dist/touch-placement.js';
 import {placementStages} from '../dist/stage-defaults.js';
@@ -28,7 +29,7 @@ function placement(state) {
     objects.set(p.id, o);
   }
   const elements = {
-    '#attach': {value: 'node'},
+    '#placementFree': {setAttribute: () => {}},
     '#symmetry': {value: '1'},
     '#symmetryAxis': {dataset: {axis: 'vessel'}},
     '#placement': {firstChild: {textContent: ''}, dataset: {}, hidden: false}
@@ -43,6 +44,11 @@ function placement(state) {
     nodeAvailable,
     isStackEnd,
     stackHold,
+    isSeat,
+    isTurnKey,
+    seatOf,
+    hideGuides: () => {},
+    showGuides: () => {},
     symmetryCopies,
     symmetricParts,
     placementStages,
@@ -55,15 +61,23 @@ function placement(state) {
     disposeMaterial: () => {},
     freeView: () => ({metrics: 0}),
     sceneCore: () => ({markers}),
-    selectionOverlays: () => ({placementCopies}),
+    selectionOverlays: () => ({placementCopies, clash: {visible: false}}),
     partObject: id => objects.get(id) ?? assert.fail('no object for ' + id)
   });
   vm.runInContext(script(new URL('../dist/workshop-place.js', import.meta.url)), context);
   return {context, markers, placementCopies};
 }
-const freeNodes = parts => {
+/** The free stack ends of a craft that the carried part can stand on. */
+const freeEnds = (parts, held) => {
   const used = occupiedNodes(parts);
-  return parts.reduce((n, p) => n + nodes(p.type).filter((_, i) => nodeAvailable(used, p.id, i)).length, 0);
+  return parts.reduce(
+    (n, p) =>
+      n +
+      nodes(p.type).filter(
+        (_, i) => isStackEnd(p, i) && nodeAvailable(used, p.id, i) && stackHold(held, p, i) !== 'none'
+      ).length,
+    0
+  );
 };
 
 test('A rebuild while placing drops a shown pose whose attach target was deleted', () => {
@@ -93,7 +107,11 @@ test('A rebuild while placing drops a shown pose whose attach target was deleted
   assert.equal(state.pendingPose, null, 'a click or a commit tap must not attach to the deleted part');
   assert.equal(ghost.visible, false);
   assert.equal(placementCopies.visible, false);
-  assert.equal(markers.children.length, freeNodes(state.parts), 'node markers are those of the craft now');
+  assert.equal(
+    markers.children.length,
+    freeEnds(state.parts, craft[1]),
+    'node markers are those of the craft now'
+  );
 });
 
 test('A rebuild while placing keeps a pose on a part that still exists and redraws the markers', () => {
@@ -114,7 +132,7 @@ test('A rebuild while placing keeps a pose on a part that still exists and redra
   context.refreshPlacement();
   assert.equal(state.pendingPose, pose);
   assert.equal(ghost.visible, true);
-  assert.equal(markers.children.length, freeNodes(craft));
+  assert.equal(markers.children.length, freeEnds(craft, craft[1]));
   // A branch being moved stays hidden in the rebuilt objects (the rebuild made them visible).
   state.movingBranch = {id: craft[1].id, ids: new Set([craft[1].id]), before: '', parent: craft[0].id};
   context.refreshPlacement();

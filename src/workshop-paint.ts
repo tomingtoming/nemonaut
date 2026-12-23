@@ -13,7 +13,7 @@ export type PaintScope = 'part' | 'symmetry' | 'branch' | 'craft';
 const SCOPES: [PaintScope, string][] = [
   ['part', '部品'],
   ['symmetry', '対称配置'],
-  ['branch', '枝全体'],
+  ['branch', '付いている部品も'],
   ['craft', '機体全体']
 ];
 const tool: {scheme: string; scope: PaintScope; panel: HTMLElement | null} = {
@@ -77,9 +77,11 @@ export function paintPalette(pick: (scheme: string) => void): {
     }
   };
 }
+/** Whether the paint tool is open. */
+export const painting = (): boolean => !!tool.panel && !tool.panel.hidden && !state.flight;
 /** The paint tool is open: a click on a part paints it. Returns whether the click was taken. */
 export function paintClick(id: string | null): boolean {
-  if (!tool.panel || tool.panel.hidden || state.flight) return false;
+  if (!painting()) return false;
   if (id !== null) applyPaint(id, tool.scheme, tool.scope);
   return true;
 }

@@ -21,7 +21,7 @@ export function mountWorkshopSymmetry(
   // workshop-place.ts reads the choice from data-axis ('vessel' | 'parent').
   function renderAxis(axis: string) {
     axisButton.dataset.axis = axis;
-    axisButton.innerHTML = `${axis === 'parent' ? '親部品' : '機体'}<span class="keyhint"> V</span>`;
+    axisButton.innerHTML = `${axis === 'parent' ? '付ける部品' : '機体'}<span class="keyhint"> V</span>`;
     axisButton.classList.toggle('active', axis === 'parent');
   }
   const toggleAxis = () => renderAxis(axisButton.dataset.axis === 'parent' ? 'vessel' : 'parent');

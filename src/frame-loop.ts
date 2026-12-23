@@ -65,6 +65,7 @@ import {formatDuration} from './orbit-plan.js';
 import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
 import {state} from './app-state.js';
 import {keepAboveFloor} from './workshop-camera.js';
+import {stayInHall, stepView} from './workshop-view.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
 import {sceneCore, selectionOverlays, objects, flightFocus, setCameraUp} from './scene.js';
@@ -79,7 +80,8 @@ import {
 import {updateFan} from './turbofan-visuals.js';
 import {updateWorldGeometry, warmFlightWorld, planetMaterial, patchMaterial} from './flight-world.js';
 import {updateFlightChallenges} from './exploration-ui.js';
-import {updatePlacementCopies} from './workshop-place.js';
+import {asideInHand, updatePlacementCopies} from './workshop-place.js';
+import {showAside} from './workshop-aside.js';
 import {dockingPilot} from './docking-ui.js';
 import {updateOrbit, updateOrbitDetail, orbitMapOpen, moveOrbitMapByKeys} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio as flightAudio} from './flight-shared.js';
@@ -701,15 +703,19 @@ export function startFrameLoop(
         targetAltitude < 0 && overWater(controls.target, time, body)
       );
     } else controls.maxPolarAngle = Math.PI;
+    if (!state.flight) stepView();
     controls.update();
-    if (!state.flight && !state.atCenter)
+    if (!state.flight && !state.atCenter) {
+      stayInHall();
       keepAboveFloor(camera.position, controls.target, state.workshopFloor);
+    }
     if (state.flight) {
       const body = referenceBody(controls.target, state.flight.universalTime);
       if (!overWater(camera.position, state.flight.universalTime, body))
         constrainSurfaceCamera(controls, bodyState(body, state.flight.universalTime).position, body.radius);
     }
     if (!state.flight) updatePlacementCopies();
+    showAside(!state.flight, asideInHand());
     if (!state.flight) warmFlightWorld();
     if (state.flight) updateWorldGeometry();
     if (state.flight)

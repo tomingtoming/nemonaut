@@ -35,13 +35,23 @@ export interface DesignPartWindows {
   open(id: string, x: number, y: number): void;
   update(): void;
   clear(): void;
+  /** Closes the window opened last; false when there is none. */
+  closeLast(): boolean;
+}
+/** What the window does with the part itself. */
+export interface DesignPartAction {
+  label: string;
+  title: string;
+  danger?: boolean;
+  run(id: string): void;
 }
 export function mountDesignPartWindows(
   getParts: () => SettablePart[] | null | undefined,
   change: DesignPartChange,
   highlight: (id: string | null) => void = () => {},
   assign: DesignGroupChange = () => {},
-  paint: DesignPaint | null = null
+  paint: DesignPaint | null = null,
+  actions: readonly DesignPartAction[] = []
 ): DesignPartWindows {
   const host = document.createElement('div');
   host.id = 'designPartWindows';
@@ -120,6 +130,23 @@ export function mountDesignPartWindows(
       }
     );
     windows.set(id, w);
+    if (actions.length) {
+      const row = document.createElement('div');
+      row.className = 'partActions';
+      for (const {label, title, danger, run} of actions) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.title = title;
+        b.classList.toggle('danger', !!danger);
+        b.onclick = () => {
+          if (!w.pinned) close(id);
+          run(id);
+        };
+        row.append(b);
+      }
+      w.content.append(row);
+    }
     if (PARTS[p.type].commandFrame)
       w.reference = referenceSelect(w.content, value => {
         change(id, 'referenceDirection', value, false);
@@ -174,7 +201,7 @@ export function mountDesignPartWindows(
       assign(id, operation, group, w.link.checked);
       update();
     });
-    if (!w.rows.size && !w.reference && !w.groups.size && !paint) {
+    if (!w.rows.size && !w.reference && !w.groups.size && !paint && !actions.length) {
       const text = document.createElement('output');
       text.textContent = '設定なし';
       w.content.append(text);
@@ -182,5 +209,11 @@ export function mountDesignPartWindows(
     update();
     w.clamp();
   }
-  return {open, update, clear};
+  const closeLast = () => {
+    const last = [...windows.keys()].at(-1);
+    if (last === undefined) return false;
+    close(last);
+    return true;
+  };
+  return {open, update, clear, closeLast};
 }

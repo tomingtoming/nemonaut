@@ -18,8 +18,9 @@ import {SUN_DIRECTION} from './power.js';
 import {bodyView, bodyViewOffset, highOver} from './body-view.js';
 import {chaseOffset, wayAhead} from './chase-view.js';
 import {bodyAltitude, bodyUp, referenceBody} from './celestial.js';
-import {workshopFrame} from './workshop-layout.js';
+import {workshopFrame, type WorkshopFrame} from './workshop-layout.js';
 import {freeView} from './workshop-free-view.js';
+import {OPENING_VIEW} from './workshop-camera.js';
 import {state} from './app-state.js';
 import {flightCenter} from './current-flight.js';
 import {
@@ -56,7 +57,13 @@ export type EditorMarkers = {
   comMarker: T.Mesh<T.SphereGeometry, T.MeshBasicMaterial>;
   gizmo: TransformControls;
 };
-export type SelectionOverlays = {highlight: T.BoxHelper; placementCopies: T.Group; partHover: T.BoxHelper};
+export type SelectionOverlays = {
+  highlight: T.BoxHelper;
+  placementCopies: T.Group;
+  partHover: T.BoxHelper;
+  /** The part that the one being placed, or just placed, stands in. */
+  clash: T.BoxHelper;
+};
 /** Part id → its object under craftRoot (filled by rebuild and by the flight). */
 export const objects = new Map<string, T.Object3D>();
 /** The point the camera follows in flight. */
@@ -247,7 +254,10 @@ export function createSelectionOverlays(): SelectionOverlays {
   const partHover = new PartOutline(craftRoot, '#7fe8c4');
   partHover.visible = false;
   scene.add(partHover);
-  selection = {highlight, placementCopies, partHover};
+  const clash = new PartOutline(craftRoot, '#ff5347');
+  clash.visible = false;
+  scene.add(clash);
+  selection = {highlight, placementCopies, partHover, clash};
   return selection;
 }
 export function selectionOverlays(): SelectionOverlays {
@@ -298,51 +308,93 @@ function isPlume(object: T.Object3D): boolean {
   for (let o: T.Object3D | null = object; o; o = o.parent) if ('nominalThrust' in o.userData) return true;
   return false;
 }
-/** Frames the craft; in the workshop with `room`, a space to keep in view beside it. */
-export function frame(room?: T.Box3) {
-  const {camera, controls, craftRoot} = sceneCore();
-  setCameraUp(state.flight ? bodyUp(flightCenter(), state.flight.universalTime) : new T.Vector3(0, 1, 0));
-  const bounds = new T.Box3();
-  if (state.flight) {
-    craftRoot.updateWorldMatrix(true, true);
-    for (const p of state.flight.parts) {
-      const object = objects.get(p.id);
-      if (object) bounds.expandByObject(object);
-    }
-  } else {
-    bounds.setFromObject(craftRoot);
-    if (room) bounds.union(room);
-  }
-  if (bounds.isEmpty()) return;
-  // In the workshop the panels leave a part of the picture free: the craft fits into that.
-  const {clientWidth: w, clientHeight: h} = sceneCore().viewport,
-    covered = state.flight ? null : freeView(),
-    wide = covered && w ? Math.max(0.3, 1 - (2 * Math.max(covered.left, covered.right)) / w) : 1,
-    high = covered && h ? Math.max(0.3, 1 - (covered.top + covered.bottom) / h) : 1,
+/** Where an empty hall is looked at: the room the first part and its neighbours will take. */
+const EMPTY_ROOM = {
+  vab: new T.Box3(new T.Vector3(-1.8, 0, -1.8), new T.Vector3(1.8, 6.4, 1.8)),
+  sph: new T.Box3(new T.Vector3(-2.4, 0.4, -2.8), new T.Vector3(2.4, 3.8, 2.8))
+};
+/** The view of the whole craft in the workshop from a direction, clear of the panels. */
+export function workshopShot(direction: T.Vector3): {
+  target: T.Vector3;
+  position: T.Vector3;
+  fit: WorkshopFrame;
+} {
+  const {camera, craftRoot, viewport} = sceneCore(),
+    bounds = new T.Box3().setFromObject(craftRoot);
+  if (bounds.isEmpty())
+    bounds
+      .copy(state.bayMode === 'sph' ? EMPTY_ROOM.sph : EMPTY_ROOM.vab)
+      .translate(new T.Vector3(0, state.workshopFloor, 0));
+  // The panels leave a part of the picture free: the craft fits into that.
+  const {clientWidth: w, clientHeight: h} = viewport,
+    covered = freeView(),
+    wide = w ? Math.max(0.3, 1 - (2 * Math.max(covered.left, covered.right)) / w) : 1,
+    high = h ? Math.max(0.3, 1 - (covered.top + covered.bottom) / h) : 1,
     half = Math.tan(T.MathUtils.degToRad(camera.fov) / 2),
     fit = workshopFrame(
       bounds,
       2 * T.MathUtils.radToDeg(Math.atan(half * high)),
       (camera.aspect * wide) / high
     );
-  if (!fit) return;
+  if (!fit) throw Error('組立棟の視点を決められません');
+  const target = fit.target.clone(),
+    toEye = direction.clone().normalize();
+  // No farther than the box needs from this side: the sphere round it leaves a long craft small.
+  const right = new T.Vector3(0, 1, 0).cross(toEye);
+  if (right.lengthSq() < 1e-4) right.set(0, 0, -1);
+  right.normalize();
+  const up = toEye.clone().cross(right),
+    corner = new T.Vector3();
+  let distance = 0;
+  for (let i = 0; i < 8; i++) {
+    corner
+      .set(
+        i & 1 ? bounds.max.x : bounds.min.x,
+        i & 2 ? bounds.max.y : bounds.min.y,
+        i & 4 ? bounds.max.z : bounds.min.z
+      )
+      .sub(target);
+    distance = Math.max(
+      distance,
+      corner.dot(toEye) + Math.abs(corner.dot(up)) / (half * high),
+      corner.dot(toEye) + Math.abs(corner.dot(right)) / (half * camera.aspect * wide)
+    );
+  }
+  distance = Math.min(fit.distance, Math.max(6, distance * 1.12));
+  // Its middle stands in the middle of the free part: the view turns about a point a little over or under it.
+  // Clear of the floor, which moves with the lowest part and would push the view up; where that leaves the
+  // craft low behind the panels (an upright phone), the view stays farther off instead.
+  if (h && Math.abs(toEye.y) < 0.9) {
+    const middle = target.y,
+      lowest = Math.min(middle, state.workshopFloor + 2),
+      shifted = (d: number) => middle + ((covered.top - covered.bottom) / h) * half * d;
+    if (shifted(distance) < lowest) distance = fit.distance;
+    target.y = Math.max(lowest, shifted(distance));
+  }
+  return {target, position: target.clone().addScaledVector(toEye, distance), fit};
+}
+/** Frames the craft: in the workshop from the opening view, in flight from where it is best seen. */
+export function frame() {
+  const {camera, controls, craftRoot} = sceneCore();
+  setCameraUp(state.flight ? bodyUp(flightCenter(), state.flight.universalTime) : new T.Vector3(0, 1, 0));
   if (!state.flight) {
-    // Its middle stands in the middle of the free part: the view turns about a point a little over or under it.
-    if (covered && h)
-      // Clear of the floor, which moves with the lowest part and would push the view up.
-      fit.target.y = Math.max(
-        Math.min(fit.target.y, state.workshopFloor + 2),
-        fit.target.y + ((covered.top - covered.bottom) / h) * half * fit.distance
-      );
+    const {target, position, fit} = workshopShot(new T.Vector3(...OPENING_VIEW));
     controls.maxDistance = fit.maxDistance;
     setWorkshopFog(fit.fogNear, fit.fogFar);
-    controls.target.copy(fit.target);
-    camera.position
-      .copy(fit.target)
-      .add(new T.Vector3(1, 0.65, 1.3).normalize().multiplyScalar(fit.distance));
+    controls.target.copy(target);
+    camera.position.copy(position);
     controls.update();
     return;
   }
+  const bounds = new T.Box3();
+  craftRoot.updateWorldMatrix(true, true);
+  for (const p of state.flight.parts) {
+    const object = objects.get(p.id);
+    if (object) bounds.expandByObject(object);
+  }
+  if (bounds.isEmpty()) return;
+  const fit = workshopFrame(bounds, camera.fov, camera.aspect);
+  if (!fit) return;
   flightFocus.copy(flightCenter());
   const up = bodyUp(flightCenter(), state.flight.universalTime),
     water =

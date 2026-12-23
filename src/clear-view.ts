@@ -1,6 +1,6 @@
 // The hall steps aside for the craft: where a column, a beam, a window or a piece of equipment stands between
-// the camera and the craft, its pixels over the craft dissolve, with a soft edge around it. Everything beside
-// and behind the craft stays, so the hall does not change while the view is inside it.
+// the camera and the craft, its pixels over the craft dissolve, with a soft edge around it. What stands right
+// before the lens dissolves whole. Everything else beside and behind the craft stays, so the hall does not change while the view is inside it.
 import {Box3, Sphere, Vector4, type Camera, type Material} from 'three';
 /** The craft in the camera's own axes: its middle and its radius; radius 0 clears nothing. */
 export type ClearView = {value: Vector4};
@@ -24,8 +24,11 @@ const VERTEX = '#include <project_vertex>\nvClear = mvPosition.xyz;',
       clearAlong = dot(vClear, clearCraft.xyz) / (clearFar * clearFar),
       clearOff = length(vClear - clearCraft.xyz * clearAlong) / (clearCraft.w * max(clearAlong, 1e-3)),
       clearNear = 1.0 - clamp(clearCraft.w / clearFar, 0.0, 0.9),
-      clearAway = (1.0 - smoothstep(0.92 * clearNear, clearNear, clearAlong)) * (1.0 - smoothstep(1.0, 1.35, clearOff));
-    if (clearAlong > 0.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < clearAway) discard;
+      clearAway = (1.0 - smoothstep(0.92 * clearNear, clearNear, clearAlong)) * (1.0 - smoothstep(1.0, 1.35, clearOff)),
+      // What stands right before the lens fills the picture wherever the craft is: it steps aside whole.
+      clearLens = min(0.5 * clearFar, 9.0);
+    clearAway = max(clearAway, 1.0 - smoothstep(0.75 * clearLens, clearLens, length(vClear)));
+    if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < clearAway) discard;
   }`;
 /** Gives a material of the hall this behaviour, over what it does already. */
 export function stepsAside<M extends Material>(material: M, view: ClearView): M {

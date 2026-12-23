@@ -66,6 +66,30 @@ export function orientedBounds(
     aabb: new T.Box3(center.clone().sub(extents), center.clone().add(extents))
   };
 }
+/**
+ * Boxes that lie inside a part's body, for a warning that must not cry wolf: a round body as the two square
+ * prisms inscribed in it, an eighth of a turn apart, and any other part's box a little smaller.
+ */
+export function coreBounds(p: Part, bounds: ReadonlyMap<string, T.Box3>): OrientedBounds[] {
+  const d = PARTS[p.type];
+  // A fairing half is a shell round what stands in it.
+  if (d.surfaceCentred) return [];
+  const whole = partInterferenceBounds(p, bounds);
+  if (whole.length > 1) return whole;
+  const [top, bottom] = d.stackDiameters ?? [null, null],
+    cone = d.surfaceRound === true || !!d.skinProfile || d.streamlinedNose === true;
+  if (!d.stackDiameters && !cone) return whole.map(b => ({...b, half: b.half.clone().multiplyScalar(0.92)}));
+  const across = Math.min(top ?? Infinity, bottom ?? Infinity, d.size[0]),
+    side = (across / 2) * Math.SQRT1_2 * (cone ? 0.8 : SKIN_RATIO),
+    half = new T.Vector3(side, (d.size[1] / 2) * 0.96, side),
+    box = new T.Box3(half.clone().negate(), half),
+    turned = new T.Euler().setFromQuaternion(
+      new T.Quaternion()
+        .setFromEuler(new T.Euler(...p.r))
+        .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 4))
+    );
+  return [orientedBounds(p, box), orientedBounds({p: p.p, r: [turned.x, turned.y, turned.z]}, box)];
+}
 export function overlapDepth(a: OrientedBounds, b: OrientedBounds, tolerance = 0.002): number {
   if (!a.aabb.intersectsBox(b.aabb)) return 0;
   const delta = b.center.clone().sub(a.center),
@@ -97,11 +121,23 @@ function seatDepth(type: string): number {
 export function assemblyInterferences(
   parts: readonly Part[],
   bounds: ReadonlyMap<string, T.Box3>,
-  {tolerance = 0.002, limit = 60}: {tolerance?: number; limit?: number} = {}
+  {
+    tolerance = 0.002,
+    limit = 60,
+    focus,
+    core = false
+  }: {
+    tolerance?: number;
+    limit?: number;
+    /** Only pairs of one of these parts with one that is not. */
+    focus?: ReadonlySet<string>;
+    /** Compare what surely belongs to each part (coreBounds) instead of the boxes around them. */
+    core?: boolean;
+  } = {}
 ): AssemblyInterferences {
   const boxes = parts
       .map(p => {
-        const shapes = partInterferenceBounds(p, bounds),
+        const shapes = core ? coreBounds(p, bounds) : partInterferenceBounds(p, bounds),
           aabb = new T.Box3();
         for (const s of shapes) aabb.union(s.aabb);
         return {id: p.id, parent: p.parent, type: p.type, shapes, aabb};
@@ -114,6 +150,7 @@ export function assemblyInterferences(
       const a = boxes[i],
         b = boxes[j];
       if (b.aabb.min.x >= a.aabb.max.x - tolerance) break;
+      if (focus && focus.has(a.id) === focus.has(b.id)) continue;
       // A part standing on its parent reaches into the parent's envelope by design: the skin of a round
       // body lies inside its box, and mounts are buried by their embed depth.
       const seated = a.parent === b.id || b.parent === a.id ? seatDepth(a.type) + seatDepth(b.type) : 0;

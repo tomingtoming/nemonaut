@@ -6,7 +6,7 @@ import {equipmentSwitches, isEquipmentKey} from './part-settings.js';
 import {selectReference} from './command-frame.js';
 import {PARTS, nodes} from './catalog.js';
 import {attachmentProfile} from './attachment-profile.js';
-import {attachmentProfileLabel, attachmentSizeLabel, attachmentModeLabel} from './attachment-label.js';
+import {attachmentProfileLabel, attachmentSizeLabel} from './attachment-label.js';
 import {descendants, type FlightPart} from './core.js';
 import {occupiedNodes, nodeAvailable, nodeConnection, releasedAttachments} from './attachment-nodes.js';
 import {editSymmetryPose} from './symmetry-geometry.js';
@@ -23,12 +23,13 @@ import {sceneCore, selectionOverlays, editorMarkers, objects, partObject} from '
 import {updateWorkshop} from './workshop-bay.js';
 import {checkpoint} from './workshop-undo.js';
 import {workshopOverlays, clearInterferenceHighlight, renderAssemblyTree} from './workshop-panels.js';
-import {cancelPlacement, beginPlacement} from './workshop-place.js';
+import {cancelPlacement, beginPlacement, pickUp} from './workshop-place.js';
 import {wirePaint} from './workshop-paint.js';
 export function select(id: string | null) {
   const {gizmo} = editorMarkers();
-  const {highlight} = selectionOverlays();
+  const {highlight, clash} = selectionOverlays();
   clearInterferenceHighlight();
+  clash.visible = false;
   state.selected = id;
   const o = id === null ? undefined : objects.get(id);
   highlight.visible = !!o && !state.flight;
@@ -78,7 +79,7 @@ function renderInspector() {
       })
       .filter(Boolean)
       .join(' · ');
-  root.innerHTML = `<div class="parttitle"><b>${d.name}</b><small>${d.code}</small></div><p class="desc">${d.desc}</p>${endLabels ? `<p class="muted" data-stack-diameters>${endLabels}</p>` : ''}<p class="muted">接続点：${openNodes} / ${nodes(p.type).length} 空き${connection ? ` · 親の点${connection.parentNode + 1} ↔ この点${connection.ownNode + 1}${fitLabel ? ` · ${fitLabel}` : ''}` : ''}</p>${group.length > 1 ? `<label class="field">対称 ${group.length} 部品を連動<input id="linkSymmetry" type="checkbox" ${state.linkSymmetry ? 'checked' : ''}></label><p class="muted">${hasSymmetryGeometry(state.parts, p.id) ? '位置・回転・作動段・装備設定を連動。子部品も追従します。' : 'この旧グループは作動段・装備設定のみ連動。位置・回転は個別です。'}</p>` : ''}${equipmentSwitches
+  root.innerHTML = `<div class="parttitle"><b>${d.name}</b><small>${d.code}</small></div><p class="desc">${d.desc}</p>${endLabels ? `<p class="muted" data-stack-diameters>${endLabels}</p>` : ''}<p class="muted">付けられる所：${openNodes} / ${nodes(p.type).length} 空き${fitLabel ? ` · つなぎ目 ${fitLabel}` : ''}</p>${group.length > 1 ? `<label class="field">対称 ${group.length} 部品を連動<input id="linkSymmetry" type="checkbox" ${state.linkSymmetry ? 'checked' : ''}></label><p class="muted">${hasSymmetryGeometry(state.parts, p.id) ? '位置・回転・作動段・装備設定を連動。子部品も追従します。' : 'この旧グループは作動段・装備設定のみ連動。位置・回転は個別です。'}</p>` : ''}${equipmentSwitches
     .filter(({capability}) => d[capability])
     .map(
       ({key, label, keys}) =>
@@ -86,7 +87,7 @@ function renderInspector() {
     )
     .join(
       ''
-    )}<div class="xyz"><span>m</span>${p.p.map((v, i) => `<input aria-label="位置 ${'XYZ'[i]}" data-field="p" data-axis="${i}" type="number" step="0.1" value="${v.toFixed(2)}">`).join('')}</div><div class="xyz"><span>°</span>${p.r.map((v, i) => `<input aria-label="回転 ${'XYZ'[i]}" data-field="r" data-axis="${i}" type="number" step="15" value="${Math.round((v * 180) / Math.PI)}">`).join('')}</div><label class="field">作動ステージ<select id="partStage">${Array.from({length: 10}, (_, i) => `<option value="${i}" ${p.stage === i ? 'selected' : ''}>${String(i).padStart(2, '0')}</option>`).join('')}</select></label><div class="actions"><button id="duplicate">同じ種類を追加</button><button id="duplicateBranch">枝を複製</button><button id="moveBranch">枝を付け替える</button><button id="deletePart" class="danger">枝 ${descendants(state.parts, p.id).size} 部品を削除</button></div>`;
+    )}<div class="xyz"><span>m</span>${p.p.map((v, i) => `<input aria-label="位置 ${'XYZ'[i]}" data-field="p" data-axis="${i}" type="number" step="0.1" value="${v.toFixed(2)}">`).join('')}</div><div class="xyz"><span>°</span>${p.r.map((v, i) => `<input aria-label="回転 ${'XYZ'[i]}" data-field="r" data-axis="${i}" type="number" step="15" value="${Math.round((v * 180) / Math.PI)}">`).join('')}</div><label class="field">作動ステージ<select id="partStage">${Array.from({length: 10}, (_, i) => `<option value="${i}" ${p.stage === i ? 'selected' : ''}>${String(i).padStart(2, '0')}</option>`).join('')}</select></label><div class="actions"><button id="duplicate">同じ部品をもう1つ</button><button id="duplicateBranch">付いている部品ごと複製</button><button id="moveBranch">外して付けなおす</button><button id="shelveBranch">棚にしまう</button><button id="deletePart" class="danger">${descendants(state.parts, p.id).size} 部品を削除</button></div>`;
   const feed = fuelNetworks(state.parts).network.get(p.id);
   if (feed && (feed.engines.length || feed.tanks.length)) {
     const button = document.createElement('button');
@@ -141,25 +142,18 @@ function renderInspector() {
   $('#partStage', 'select').onchange = () => applySetting('stage', +$('#partStage', 'select').value);
   $('#duplicate', 'button').onclick = () => beginPlacement(p.type);
   $('#duplicateBranch', 'button').onclick = () => {
-    try {
-      beginPlacement(p.type, extractBranch(state.parts, p.id));
-    } catch (e) {
-      notify(errorMessage(e));
-    }
+    pickUp(p.id, true);
   };
+  $('#shelveBranch', 'button').onclick = () => shelvePart(p.id);
   $('#moveBranch', 'button').onclick = () => {
-    try {
-      beginPlacement(p.type, extractBranch(state.parts, p.id), true);
-    } catch (e) {
-      notify(errorMessage(e));
-    }
+    pickUp(p.id, false);
   };
   $('#deletePart', 'button').onclick = deleteSelected;
 }
 /** Says so when an edit moved node-mounted parts off their joints (they become free attachments). */
 function notifyReleased(before: readonly FlightPart[], after: readonly FlightPart[]) {
   const count = releasedAttachments(before, after);
-  if (count) notify(`${attachmentModeLabel('node')} → ${attachmentModeLabel('free')} ×${count}`);
+  if (count) notify(count + ' 部品が、付いていた端から離れました（つかんで端に近づけると、また付きます）');
 }
 function dragPose() {
   if (!state.selected) throw Error('部品が選択されていません');
@@ -201,6 +195,14 @@ export function applyActionGroup(id: string, operation: string, group: number | 
     const next = assignActionGroup(state.parts, id, operation, group, linked);
     checkpoint();
     state.parts = next;
+  } catch (e) {
+    notify(errorMessage(e));
+  }
+}
+/** Puts a part with everything on it on the shelf; the craft stays as it is. */
+export function shelvePart(id: string) {
+  try {
+    hooks.shelve(extractBranch(state.parts, id));
   } catch (e) {
     notify(errorMessage(e));
   }

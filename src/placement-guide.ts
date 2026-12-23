@@ -1,0 +1,65 @@
+// What a carried part is lined up with, drawn over the scene: a thin line for each plane or edge that
+// attracted it, and its name beside the pointer. The lines are kept and moved, never made anew per frame.
+import * as T from 'three';
+import type {SnapMark} from './smart-snap.js';
+import {sceneCore} from './scene.js';
+
+const material = new T.MeshBasicMaterial({
+  color: '#0fc4e6',
+  transparent: true,
+  opacity: 1,
+  depthTest: false,
+  fog: false
+});
+const lines: T.Mesh[] = [],
+  /** Width of a line on the screen (px): a rod as thin as that wherever it is. */
+  WIDTH = 2.4,
+  rod = new T.CylinderGeometry(0.5, 0.5, 1, 6),
+  up = new T.Vector3(0, 1, 0);
+let tag: HTMLElement | null = null;
+function label(): HTMLElement {
+  if (!tag) {
+    tag = document.createElement('div');
+    tag.id = 'snapTag';
+    tag.hidden = true;
+    sceneCore().viewport.append(tag);
+  }
+  return tag;
+}
+export function showGuides(marks: readonly SnapMark[], at: {clientX: number; clientY: number}): void {
+  const {scene, viewport, camera} = sceneCore(),
+    words = [...new Set(marks.map(m => m.label).filter(Boolean))];
+  while (lines.length < marks.length) {
+    const line = new T.Mesh(rod, material);
+    line.frustumCulled = false;
+    line.renderOrder = 21;
+    lines.push(line);
+    scene.add(line);
+  }
+  for (const [i, line] of lines.entries()) {
+    const mark = marks[i];
+    line.visible = !!mark;
+    if (!mark) continue;
+    line.position.lerpVectors(mark.from, mark.to, 0.5);
+    const along = mark.to.clone().sub(mark.from),
+      length = along.length(),
+      width =
+        (2 *
+          WIDTH *
+          Math.tan(T.MathUtils.degToRad(camera.fov) / 2) *
+          camera.position.distanceTo(line.position)) /
+        Math.max(1, viewport.clientHeight);
+    line.quaternion.setFromUnitVectors(up, along.normalize());
+    line.scale.set(width, Math.max(length, 1e-3), width);
+  }
+  const text = label();
+  text.hidden = !words.length;
+  if (!words.length) return;
+  const r = viewport.getBoundingClientRect();
+  text.textContent = words.join(' · ');
+  text.style.transform = `translate(${Math.round(at.clientX - r.left + 18)}px,${Math.round(at.clientY - r.top + 16)}px)`;
+}
+export function hideGuides(): void {
+  for (const line of lines) line.visible = false;
+  if (tag) tag.hidden = true;
+}

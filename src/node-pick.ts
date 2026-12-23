@@ -4,7 +4,9 @@
 // carried part will stand; none of that needs the pointer to touch a surface (a ring is a hole, and the hall
 // is behind most ends). Only elsewhere on a body does the nearest of its other nodes count.
 // Pure: screen geometry in pixels, no three.js, no DOM.
-import {PARTS, nodes, type PartType} from './catalog.js';
+import {PARTS, nodes, type Part} from './catalog.js';
+
+type OfType = Pick<Part, 'type'>;
 
 /** Pointing this near a node's dot (px) means that node, whatever lies in front of it. */
 export const DOT_REACH = 26;
@@ -17,40 +19,41 @@ const INWARD = 0.25,
   INWARD_SMALL = 0.08;
 
 /** Whether a node is an end of its part's own axis: the middle of the top or of the bottom face. */
-export function isStackEnd(type: PartType, index: number): boolean {
-  const n = nodes(type)[index];
+export function isStackEnd(p: OfType, index: number): boolean {
+  const n = nodes(p.type)[index];
   if (!n) return false;
   const [x, y, z, , ay] = n;
   return (
     Math.abs(x) < 1e-6 &&
     Math.abs(z) < 1e-6 &&
     Math.abs(ay) > 0.99 &&
-    Math.abs(Math.abs(y) - PARTS[type].size[1] / 2) < 1e-6
+    Math.abs(Math.abs(y) - PARTS[p.type].size[1] / 2) < 1e-6
   );
 }
 /** Radius (m) of the end face at a stack end: its declared interface, else the part's envelope. */
-export function endRadius(type: PartType, index: number): number {
-  const d = PARTS[type],
-    up = (nodes(type)[index]?.[4] ?? 1) > 0;
+export function endRadius(p: OfType, index: number): number {
+  const d = PARTS[p.type],
+    up = (nodes(p.type)[index]?.[4] ?? 1) > 0;
   return (d.stackDiameters?.[up ? 0 : 1] ?? Math.min(d.size[0], d.size[2])) / 2;
 }
 /**
  * How a carried part takes to the ends of a stack: not at all (its own mount is sideways: a wing, a wheel, a
  * ladder), only on the face itself (a small thing that may as well stand on the skin), or as a stack part.
  */
-export function stackHold(held: PartType, target: PartType, index: number): 'none' | 'face' | 'stack' {
-  const d = PARTS[held];
+export function stackHold(held: OfType, target: OfType, index: number): 'none' | 'face' | 'stack' {
+  const d = PARTS[held.type];
   if (d.placementNode !== undefined || d.surfaceCentred) return 'none';
-  if (d.surfaceMount && Math.abs(d.surfaceMount[4]) < 0.9) return 'none';
-  const ends = nodes(held).some((_, i) => isStackEnd(held, i));
+  // A nacelle with a declared interface (a propeller engine) goes on the nose as well as on a side.
+  if (d.surfaceMount && !d.stackDiameters && Math.abs(d.surfaceMount[4]) < 0.9) return 'none';
+  const ends = nodes(held.type).some((_, i) => isStackEnd(held, i));
   if (!ends) return 'none';
   if (d.stackDiameters) return 'stack';
   const share = Math.min(d.size[0], d.size[2]) / (2 * endRadius(target, index));
   return share >= (d.surfaceMount ? 0.55 : 0.3) ? 'stack' : 'face';
 }
 /** How far (m) the reach of an end goes into its own body. */
-export function endInward(hold: 'face' | 'stack', target: PartType): number {
-  const [x, y, z] = PARTS[target].size;
+export function endInward(hold: 'face' | 'stack', target: OfType): number {
+  const [x, y, z] = PARTS[target.type].size;
   // A flat part (a ring, a heat shield) is all ends; the inside wall of a ring lies deep below its rim.
   return y * (hold !== 'stack' ? INWARD_SMALL : y < Math.min(x, z) / 2 ? 1 : INWARD);
 }
@@ -125,6 +128,20 @@ export function pickEnd<O extends EndOffer>(offers: readonly O[], p: Point, side
     const value = score + (!o.away ? 0 : distance(o, p) <= SIDE_DOT ? 0.1 : 0.45) - (o.matched ? 0.15 : 0);
     if (value < least) {
       least = value;
+      best = o;
+    }
+  }
+  return best;
+}
+
+/** The free end whose dot is nearest within `reach` px: for a part that goes nowhere but on an end. */
+export function nearestEnd<O extends EndOffer>(offers: readonly O[], p: Point, reach: number): O | null {
+  let best: O | null = null,
+    least = reach;
+  for (const o of offers) {
+    const d = distance(o, p) * (o.away || o.covered ? 1.5 : 1);
+    if (d < least) {
+      least = d;
       best = o;
     }
   }

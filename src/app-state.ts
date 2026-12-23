@@ -20,7 +20,16 @@ export type AppState = {
   workshopGridSize: number;
   recoveryUndo: {before: SavedWorld; after: string; message: string} | null;
   branchDraft: PartBranch | null;
-  movingBranch: {id: string; ids: Set<string>; before: string; parent: string | null} | null;
+  /** The part taken off its place, with everything that moves along (its counterparts when linked). */
+  movingBranch: {
+    id: string;
+    ids: Set<string>;
+    before: string;
+    parent: string | null;
+    linked: boolean;
+  } | null;
+  /** Pieces laid aside in the hall, parts at their places there (workshop-aside.ts). */
+  aside: PartBranch[];
   universalTime: number;
   practiceSession: PracticeSession | null;
   activeFlightName: string;
@@ -62,6 +71,7 @@ export const state: AppState = {
   recoveryUndo: null,
   branchDraft: null,
   movingBranch: null,
+  aside: [],
   universalTime: 0,
   practiceSession: null,
   activeFlightName: '',

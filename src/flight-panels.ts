@@ -37,9 +37,9 @@ import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {vesselCenter} from './current-flight.js';
 import {sceneCore, editorMarkers, selectionOverlays, objects, flightFocus} from './scene.js';
-import {applySetting, applyActionGroup, select} from './workshop-select.js';
+import {applySetting, applyActionGroup, deleteSelected, select, shelvePart} from './workshop-select.js';
 import {applyPaint} from './workshop-paint.js';
-import {cancelPlacement} from './workshop-place.js';
+import {cancelPlacement, pickUp} from './workshop-place.js';
 import {moonStepNode, type MoonStepKind} from './moon-mission.js';
 import {fixGuidedPlan} from './orbit-map-ui.js';
 import {keys, physicsClock} from './flight-shared.js';
@@ -135,7 +135,29 @@ export function mountPartWindowPanels(): PartWindowPanels {
     {
       current: id => state.parts.find(p => p.id === id)?.paint,
       apply: (id, scheme, linked) => applyPaint(id, scheme, linked ? 'symmetry' : 'part')
-    }
+    },
+    [
+      {
+        label: '動かす',
+        title: '付いている部品ごと外して、付けなおす（ドラッグでも）',
+        run: id => pickUp(id, false)
+      },
+      {
+        label: '複製',
+        title: '付いている部品と塗装ごと写しを手に取る（Alt+ドラッグ、Ctrl+D）',
+        run: id => pickUp(id, true)
+      },
+      {label: '棚へ', title: '付いている部品ごと、部品一覧の下の棚にしまう', run: shelvePart},
+      {
+        label: '削除',
+        title: '付いている部品ごと外す（Delete）',
+        danger: true,
+        run: id => {
+          hooks.select(id);
+          deleteSelected();
+        }
+      }
+    ]
   );
   windows = {partWindows, designPartWindows};
   return windows;

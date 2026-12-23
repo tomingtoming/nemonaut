@@ -10,6 +10,7 @@ const history: string[] = [],
 export function snapshot() {
   return JSON.stringify({
     parts: state.parts,
+    aside: state.aside,
     name: $('#craftName', 'input').value,
     bay: state.bayMode,
     environment: $('#environment', 'select').value
@@ -19,6 +20,7 @@ function restoreWorkshopSnapshot(raw: string) {
   const draft = JSON.parse(raw);
   hooks.cancelPlacement();
   state.parts = draft.parts;
+  state.aside = draft.aside;
   $('#craftName', 'input').value = draft.name;
   hooks.setBay(draft.bay);
   $('#environment', 'select').value = draft.environment;

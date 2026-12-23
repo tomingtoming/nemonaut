@@ -40,6 +40,53 @@ export function stagePlan(parts: readonly StagePart[]): StageSlot[] {
   }));
 }
 
+/** One icon of the stage box: a part, or every part of its symmetric set that does the same in the stage. */
+export interface StageIcon {
+  action: StageAction;
+  ids: string[];
+}
+export function stageIcons(
+  actions: readonly StageAction[],
+  parts: readonly {id: string; symmetryGroup?: string | null}[]
+): StageIcon[] {
+  const icons: StageIcon[] = [],
+    sets = new Map<string, StageIcon>();
+  for (const action of actions) {
+    const group = parts.find(p => p.id === action.id)?.symmetryGroup,
+      key = group ? group + action.kind : '',
+      known = key ? sets.get(key) : undefined;
+    if (known) {
+      known.ids.push(action.id);
+      continue;
+    }
+    const icon = {action, ids: [action.id]};
+    icons.push(icon);
+    if (key) sets.set(key, icon);
+  }
+  return icons;
+}
+/**
+ * Opens a new stage `at` for the parts `ids`: the stages from there on move one up, and the stage the parts
+ * leave closes when nothing in it acts any more. Returns copies.
+ */
+export function insertStage<P extends StagePart = Part>(
+  parts: readonly P[],
+  ids: ReadonlySet<string>,
+  at: number
+): P[] {
+  const from = parts.find(p => ids.has(p.id))?.stage;
+  if (from === undefined || !Number.isInteger(at) || at < 0) throw Error('移動する作動部品がありません');
+  const next = parts.map(p => ({
+      ...structuredClone(p),
+      stage: ids.has(p.id) ? at : p.stage >= at ? p.stage + 1 : p.stage
+    })),
+    left = from >= at ? from + 1 : from,
+    empty = !stagePlan(next).find(s => s.stage === left)?.actions.length,
+    closed = empty ? next.map(p => (p.stage > left ? {...p, stage: p.stage - 1} : p)) : next;
+  if (closed.some(p => p.stage > 9)) throw Error('段は10個までです');
+  return closed;
+}
+
 export function moveStage<P extends StagePart = Part>(
   parts: readonly P[],
   from: number,

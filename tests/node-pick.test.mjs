@@ -55,22 +55,23 @@ test('the ends of every stack part are ends, its side nodes are not', () => {
     assert.deepEqual(
       nodes(type)
         .map((_, i) => i)
-        .filter(i => isStackEnd(type, i)),
+        .filter(i => isStackEnd({type}, i)),
       [0, 1],
       type
     );
   }
   assert.equal(
-    nodes('radialDecoupler').some((_, i) => isStackEnd('radialDecoupler', i)),
+    nodes('radialDecoupler').some((_, i) => isStackEnd({type: 'radialDecoupler'}, i)),
     false
   );
 });
+const tank = {type: 'tank'};
 test('stack parts take to the ends, wings and gear never, small things only to the face', () => {
   for (const held of ['capsule', 'tank', 'engine', 'decoupler', 'nose', 'parachute', 'heatShieldSmall'])
-    assert.equal(stackHold(held, 'tank', 0), 'stack', held);
+    assert.equal(stackHold({type: held}, tank, 0), 'stack', held);
   for (const held of ['wing', 'fin', 'solar', 'landingLeg', 'fairingHalfSmall', 'radialDecoupler'])
-    assert.equal(stackHold(held, 'tank', 0), 'none', held);
-  assert.equal(stackHold('rcs', 'tank', 0), 'face');
-  assert.ok(endInward('face', 'tank') < endInward('stack', 'tank'));
-  assert.equal(endInward('stack', 'decoupler'), PARTS.decoupler.size[1], 'a ring is all end');
+    assert.equal(stackHold({type: held}, tank, 0), 'none', held);
+  assert.equal(stackHold({type: 'rcs'}, tank, 0), 'face');
+  assert.ok(endInward('face', tank) < endInward('stack', tank));
+  assert.equal(endInward('stack', {type: 'decoupler'}), PARTS.decoupler.size[1], 'a ring is all end');
 });

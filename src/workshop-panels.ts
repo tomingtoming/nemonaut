@@ -50,8 +50,7 @@ export function renderAssemblyTree() {
       PARTS[item.type].code +
       ' ' +
       PARTS[item.type].name +
-      ' · 枝' +
-      item.count +
+      (item.count > 1 ? ' · ' + item.count + '部品' : '') +
       ' · 段' +
       item.stage;
     button.classList.toggle('branchMember', branch.has(item.id));

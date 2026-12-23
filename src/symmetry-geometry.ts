@@ -38,7 +38,8 @@ export function editSymmetryPose(
     seen = new Set();
   for (const {ids} of branches)
     for (const key of ids) {
-      if (seen.has(key)) throw Error('対称部品の枝が重複しています。個別編集を選んでください');
+      if (seen.has(key))
+        throw Error('対称の部品どうしが重なってつながっています。連動を外して1つずつ動かしてください');
       seen.add(key);
     }
   const delta = matrix({p: position, r: rotation}).multiply(matrix(selected).invert());

@@ -35,6 +35,8 @@ import {loadAssets, renderThumbnails} from './asset-loader.js';
 import {holdIdleWork, idleWork} from './idle-work.js';
 import {transitPending} from './transition-veil.js';
 import {rebuildCraft} from './part-visuals.js';
+import {renderAside} from './workshop-aside.js';
+import {mountShelf, shelve} from './part-shelf.js';
 import {updateExploration} from './exploration-ui.js';
 import {openTracking} from './tracking-recovery.js';
 import {saveDesign, openLaunchLibrary} from './design-library-ui.js';
@@ -110,7 +112,8 @@ wireHooks({
   loadData,
   frame,
   updateWorkshop,
-  renderInterferences
+  renderInterferences,
+  shelve
 });
 // Touch devices get body.touch (touch controls and layout); a mouse keeps the desktop layout.
 watchTouchDevice();
@@ -172,6 +175,7 @@ function rebuild() {
   // object and the design: the drag is dropped, so that its release does not commit the copy taken when it began.
   state.saveDrag = null;
   rebuildCraft();
+  renderAside();
   if (state.selected && !objects.has(state.selected)) state.selected = null;
   select(state.selected);
   updateInfo();
@@ -187,7 +191,9 @@ const canOpenPartWindow = () => !state.atCenter && !state.placing && !state.movi
 function openPartWindow(x: number, y: number) {
   pointer({clientX: x, clientY: y});
   const hit = hitPart();
-  if (hit) (state.flight ? partWindows : designPartWindows).open(hit.id, x, y);
+  if (!hit) return;
+  if (!state.flight) select(hit.id);
+  (state.flight ? partWindows : designPartWindows).open(hit.id, x, y);
 }
 canvas.addEventListener('pointerup', e => {
   if (
@@ -233,6 +239,7 @@ state.last = performance.now();
 mountFlightAudio();
 startFrameLoop(failureVisuals, failureLog);
 wireCatalog();
+mountShelf();
 /**
  * Background work once the first screen is up: the catalogue's thumbnails, a few per idle slice, into
  * the cards that show placeholders until then; after them the flight world (terrain caps, launch sites,

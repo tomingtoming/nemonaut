@@ -32,15 +32,16 @@ import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 import {frame} from './scene.js';
 import {undo, redo} from './workshop-undo.js';
-import {cancelPlacement} from './workshop-place.js';
+import {cancelPlacement, discardCarried, freePlacement, pickUp, turnPlacement} from './workshop-place.js';
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
 import {toggleOrbitMap, orbitMapSelectionKey, orbitMapOpen} from './orbit-map-ui.js';
 import {keys} from './flight-shared.js';
-import {flightPanels} from './flight-panels.js';
+import {flightPanels, partWindowPanels} from './flight-panels.js';
 import {syncFlightControls, stage} from './flight-lifecycle.js';
 import {quickSave, requestQuickLoad} from './quick-save.js';
 import {isCameraKey} from './camera-up.js';
+import {VIEW_KEYS, frameCraft, handOnView, showView} from './workshop-view.js';
 /** The ring ] and [ walked last (vessel-cycle.ts keeps it while the same vessels exist). */
 let ring: string[] | null = null;
 /**
@@ -90,6 +91,8 @@ function cycleVessel(step: 1 | -1) {
       {label: question.cancel, primary: true}
     ]);
 }
+/** The part Ctrl+C was pressed on. */
+let copied: string | null = null;
 export function wireKeyboard() {
   wireKeyboardReturn(() => !!state.flight && !state.atCenter && !$('#modal', 'dialog').open);
   window.addEventListener('keydown', e => {
@@ -155,6 +158,18 @@ export function wireKeyboard() {
       return;
     }
     if (state.flight && (!canControl(state.flight) || e.ctrlKey || e.metaKey || e.altKey)) return;
+    // A part in the hand: Alt lets go of every snap, the flying keys turn it (held: again and again).
+    if (!state.flight && state.placing) {
+      if (e.key === 'Alt') {
+        e.preventDefault();
+        freePlacement(true);
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && turnPlacement(e.code, e.shiftKey)) {
+        e.preventDefault();
+        return;
+      }
+    }
     // The camera keys (arrows, zoom) are not piloting: held, they neither stop time warp nor take the
     // craft from an autopilot. wireCameraKeys holds them.
     if (!isCameraKey(e.code)) keys.add(e.code);
@@ -187,8 +202,18 @@ export function wireKeyboard() {
       undo();
     } else if (e.code === 'Escape') {
       if (cancelGizmoDrag()) return;
+      if (!state.placing && partWindowPanels().designPartWindows.closeLast()) return;
       cancelPlacement();
       setMode('select');
+    } else if (command && e.code === 'KeyD' && state.selected) {
+      e.preventDefault();
+      pickUp(state.selected, true);
+    } else if (command && e.code === 'KeyC' && state.selected) {
+      copied = state.selected;
+      notify('写しを取りました · Ctrl+V で手に取ります');
+    } else if (command && e.code === 'KeyV' && copied && state.parts.some(p => p.id === copied)) {
+      e.preventDefault();
+      pickUp(copied, true);
     } else if (e.code === 'KeyG') setMode('translate');
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyR') workshopSymmetry().toggle();
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyX') workshopSymmetry().cycle(e.shiftKey);
@@ -197,11 +222,18 @@ export function wireKeyboard() {
       $('#snap', 'input').checked = !$('#snap', 'input').checked;
       applySnap();
     } else if (e.code === 'KeyE') setMode('rotate');
-    else if (e.code === 'KeyF') frame();
-    else if (e.code === 'Delete') deleteSelected();
+    else if (e.code === 'KeyF') frameCraft();
+    else if (!command && !e.altKey && e.code in VIEW_KEYS) showView(VIEW_KEYS[e.code]);
+    else if (e.code === 'Delete' && !discardCarried()) deleteSelected();
   });
-  window.addEventListener('keyup', e => keys.delete(e.code));
-  window.addEventListener('blur', () => keys.clear());
+  window.addEventListener('keyup', e => {
+    keys.delete(e.code);
+    if (e.key === 'Alt') freePlacement(false);
+  });
+  window.addEventListener('blur', () => {
+    keys.clear();
+    freePlacement(false);
+  });
 }
 // Arrow keys orbit the camera in the workshop and in flight, also for wrecks and while paused; PageUp/PageDown
 // and +/- zoom it. While the orbit map is open the same keys move the map's view (frame-loop.ts routes them).
@@ -220,6 +252,7 @@ export function wireCameraKeys() {
     )
       return;
     e.preventDefault();
+    handOnView();
     cameraKeys.add(e.code);
   });
   window.addEventListener('keyup', e => cameraKeys.delete(e.code));

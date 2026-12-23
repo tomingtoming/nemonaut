@@ -7,7 +7,8 @@ import {
 import {stagePerformance, type ResourcePart, type StagePerformance} from './resources.js';
 import {atmosphere} from './planet.js';
 import {formatDuration} from './orbit-plan.js';
-import {stagePlan, type StagePart} from './staging.js';
+import {stageIcons, stagePlan, type StagePart} from './staging.js';
+import {wireStageIcon} from './stage-drag.js';
 import {PARTS} from './catalog.js';
 import {autopilotStatus} from './autopilot-status.js';
 import {steeringName} from './attitude-state.js';
@@ -35,6 +36,8 @@ export interface StageStackOptions {
   /** Workshop: the selected part; its row offers to move it (with its symmetric copies) one stage. */
   selected?: string | null;
   onStagePart?: ((id: string, stage: number) => void) | null;
+  /** Workshop: an icon dropped between two stages: its parts get a new stage of that number. */
+  onStageInsert?: ((ids: readonly string[], at: number) => void) | null;
 }
 export interface SasDirectionFlight {
   maneuver?: import('./maneuver-node.js').ManeuverNodeRecord | null;
@@ -193,7 +196,8 @@ export function renderStageStack(
     onPreview,
     previewStage = null,
     selected = null,
-    onStagePart = null
+    onStagePart = null,
+    onStageInsert = null
   }: StageStackOptions
 ): void {
   const fuelLevels = stageFuelLevels(parts, flight?.fuel),
@@ -222,6 +226,7 @@ export function renderStageStack(
   for (const slot of stagePlan(parts).reverse()) {
     const row = document.createElement('section');
     row.className = 'stageStackRow';
+    row.dataset.stage = String(slot.stage);
     row.classList.toggle('next', !!flight && slot.stage === flight.stage + 1);
     row.classList.toggle('spent', !!flight && slot.stage <= flight.stage);
     row.classList.toggle('bare', !slot.actions.length);
@@ -256,7 +261,10 @@ export function renderStageStack(
     }
     const icons = document.createElement('div');
     icons.className = 'stageStackIcons';
-    for (const action of slot.actions) {
+    // In the workshop a symmetric set that acts together is one icon with its number.
+    for (const {action, ids} of flight
+      ? slot.actions.map(action => ({action, ids: [action.id]}))
+      : stageIcons(slot.actions, parts)) {
       const p = parts.find(p => p.id === action.id),
         button = document.createElement('button');
       if (!p) throw Error('段の部品が見つかりません: ' + action.id);
@@ -273,8 +281,9 @@ export function renderStageStack(
         ' · ' +
         (parts.indexOf(p) + 1) +
         '. ' +
-        PARTS[p.type].name;
-      button.title = name;
+        PARTS[p.type].name +
+        (ids.length > 1 ? ' ×' + ids.length : '');
+      button.title = flight ? name : name + ' · ドラッグでほかの段へ';
       button.setAttribute('aria-label', name);
       button.disabled = !!flight;
       button.innerHTML = {
@@ -285,7 +294,18 @@ export function renderStageStack(
       }[action.kind];
       // The icon says what it does: 点火 / 分離 / 傘 (stage-part-editor.ts).
       button.append(stageActionCaption(action.kind));
-      if (!flight && p.id === selected) button.setAttribute('aria-pressed', 'true');
+      if (ids.length > 1) {
+        const count = document.createElement('b');
+        count.className = 'stageCount';
+        count.textContent = '×' + ids.length;
+        button.append(count);
+      }
+      if (!flight && host instanceof HTMLElement && onStagePart && onStageInsert)
+        wireStageIcon(button, host, at => {
+          if ('between' in at) onStageInsert(ids, at.between);
+          else if (at.into !== slot.stage) onStagePart(p.id, at.into);
+        });
+      if (!flight && selected !== null && ids.includes(selected)) button.setAttribute('aria-pressed', 'true');
       button.onclick = () => onSelect(p.id);
       icons.append(button);
     }
@@ -345,17 +365,20 @@ export function renderStageStack(
       row.append(readout);
     }
     const picked = !flight && onStagePart ? slot.actions.find(a => a.id === selected) : undefined;
-    if (picked && onStagePart) row.append(stagePartEditor(parts, picked.id, slot.stage, onStagePart));
+    if (picked && onStagePart)
+      row.append(stagePartEditor(parts, picked.id, slot.stage, onStagePart, onStageInsert));
     if (!flight) {
       const moves = document.createElement('div');
       moves.className = 'stackMoves';
       for (const direction of [-1, 1]) {
         const b = document.createElement('button');
-        b.textContent = direction < 0 ? '−' : '＋';
+        b.textContent = direction < 0 ? '段 ↓' : '段 ↑';
         b.title =
           '段 ' +
           slot.stage +
-          (direction < 0 ? '：この段をまるごと前の段と入れ替える' : '：この段をまるごと後の段と入れ替える');
+          (direction < 0
+            ? '：この段をまるごと、先に作動する下の段と入れかえる'
+            : '：この段をまるごと、あとで作動する上の段と入れかえる');
         b.setAttribute('aria-label', b.title);
         b.disabled = !slot.actions.length || slot.stage + direction < 0 || slot.stage + direction > 9;
         b.onclick = () => onMove(slot.stage, direction);

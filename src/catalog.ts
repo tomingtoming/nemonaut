@@ -304,7 +304,7 @@ const BASE_PARTS = {
     mass: 15,
     size: [0.625, 0.16, 0.625],
     decoupler: true,
-    desc: '直径0.625 m。ステージで接続枝を分離。燃料通過は設定で切替。'
+    desc: '直径0.625 m。ステージで、ここから先を切り離す。燃料通過は設定で切替。'
   },
   decouplerLarge: {
     surfaceMount: [0, -0.16, 0, 0, -1, 0],
@@ -318,7 +318,7 @@ const BASE_PARTS = {
     mass: 140,
     size: [2.5, 0.32, 2.5],
     decoupler: true,
-    desc: '直径2.5 m。ステージで接続枝を分離。燃料通過は設定で切替。'
+    desc: '直径2.5 m。ステージで、ここから先を切り離す。燃料通過は設定で切替。'
   },
   radialDecoupler: {
     // The core side: its rails straddle the skin, its height along the parent's axis. A body on the far
@@ -381,7 +381,7 @@ const BASE_PARTS = {
     mass: 315,
     size: [3.75, 0.4, 3.75],
     decoupler: true,
-    desc: '直径3.75 m。ステージで接続枝を分離。燃料通過は設定で切替。'
+    desc: '直径3.75 m。ステージで、ここから先を切り離す。燃料通過は設定で切替。'
   },
   decouplerXXL: {
     surfaceMount: [0, -0.25, 0, 0, -1, 0],
@@ -395,7 +395,7 @@ const BASE_PARTS = {
     mass: 800,
     size: [6, 0.5, 6],
     decoupler: true,
-    desc: '直径6 m。ステージで接続枝を分離。燃料通過は設定で切替。'
+    desc: '直径6 m。ステージで、ここから先を切り離す。燃料通過は設定で切替。'
   },
   engineSeaSmall: {
     stackDiameters: [0.625, null],
@@ -1172,7 +1172,7 @@ const BASE_PARTS = {
     mass: 40,
     size: [1.25, 0.22, 1.25],
     decoupler: true,
-    desc: 'ステージ実行時、この部品から先の接続枝を分離。燃料通過は設定で切替。'
+    desc: 'ステージで、ここから先を切り離す。燃料通過は設定で切替。'
   },
   truss: {
     stackRectangles: [
