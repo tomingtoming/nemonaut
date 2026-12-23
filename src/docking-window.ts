@@ -2,6 +2,7 @@ import {PARTS} from './catalog.js';
 import {DOCK_LIMITS, type DockingStatus} from './docking.js';
 import {floatingWindow} from './floating-window.js';
 import {element, closest} from './dom.js';
+import {portSide} from './port-scope.js';
 import {formatDistance} from './orbit-readout.js';
 /** Distance (m) between the ports inside which their alignment is worth reading. */
 export const PORT_NEAR = 1000;
@@ -152,7 +153,8 @@ export function mountDockingWindow(
         }
       axes.hidden = !guide || !near;
       if (!guide || !near) return;
-      [guide.horizontal, guide.horizontalSpeed, guide.vertical, guide.verticalSpeed].forEach((v, i) => {
+      const side = portSide(guide);
+      [side.offset, side.rate, guide.vertical, guide.verticalSpeed].forEach((v, i) => {
         cells[i].textContent = (v >= 0 ? '+' : '') + v.toFixed(3);
       });
     }

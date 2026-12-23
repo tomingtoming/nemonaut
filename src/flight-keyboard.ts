@@ -69,6 +69,16 @@ export function keyAxis(held: ReadonlySet<string>, [positive, negative]: AxisKey
 export function rollCommand(held: ReadonlySet<string>): number {
   return -keyAxis(held, rollKeys);
 }
+/**
+ * The yaw command of the held keys: A turns the nose left, D right, seen with the top of the craft up. The
+ * physics turns the nose of an aircraft to the left on a positive command and that of a craft flown along its
+ * stack (`rocketAxes`) to the right, so A is negated there. `wheels`: the command steers wheels, which turn
+ * left on a positive one whatever the craft. The autopilots do not pass here.
+ */
+export function yawCommand(held: ReadonlySet<string>, rocketAxes: boolean, wheels = false): number {
+  const [left, right] = yawKeys;
+  return rocketAxes && !wheels ? keyAxis(held, [right, left]) : keyAxis(held, yawKeys);
+}
 export function axisLabel(pair: AxisKeys, separator = ' / '): string {
   return pair.map(code => code.slice(3)).join(separator);
 }

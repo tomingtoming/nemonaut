@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {projectDeliverySite} from '../dist/site-marker.js';
+import {projectDeliverySite, projectGround} from '../dist/site-marker.js';
 import {deliverySitePosition} from '../dist/delivery-sites.js';
 import {PRIMARY, bodyState} from '../dist/celestial.js';
 function cameraAt(position, target) {
@@ -27,6 +27,23 @@ test('Site marker follows rotating world coordinates and hides behind the camera
     const opposite = cameraAt(center.clone().addScaledVector(up, -PRIMARY.radius - 100), point);
     assert.equal(projectDeliverySite(opposite, time, 1280, 720), null);
   }
+});
+test('a place behind the camera has no marker with the reversed depth of the game either', () => {
+  // The projection of a WebGL reversed depth buffer: near 1, far 0, and behind the camera just below 0.
+  const ground = deliverySitePosition(0),
+    up = ground.clone().sub(bodyState(PRIMARY, 0).position).normalize(),
+    side = new T.Vector3(1, 0, 0).cross(up).normalize(),
+    from = ground.clone().addScaledVector(up, 400).addScaledVector(side, -5000),
+    c = cameraAt(from, ground);
+  const reverse = () => {
+    c.projectionMatrix.elements[10] = c.near / (c.far - c.near);
+    c.projectionMatrix.elements[14] = (c.far * c.near) / (c.far - c.near);
+  };
+  reverse();
+  assert.ok(projectGround(c, 0, 1280, 720, ground));
+  c.lookAt(from.clone().addScaledVector(side, -100).addScaledVector(up, -5));
+  c.updateMatrixWorld(true);
+  assert.equal(projectGround(c, 0, 1280, 720, ground), null);
 });
 test('Off-screen and zero-sized views do not place a misleading marker', () => {
   const point = deliverySitePosition(0),

@@ -22,6 +22,14 @@ export interface GuideInput {
   fromHome: boolean;
   /** Down again and at rest after having flown. */
   backHome: boolean;
+  /** Down again after having flown, and still rolling: not yet at rest, and not on the way up again. */
+  rollingOut?: boolean;
+  /** Its wheel brake: null without wheels. */
+  braked?: boolean | null;
+  /** The speed (m/s) at which this aircraft's wing carries it off the ground; undefined while unknown. */
+  liftSpeed?: number;
+  /** What stands on the runway in front of it (runway-sight.ts), in words. */
+  runwayBlocked?: string;
   started: boolean;
   onGround: boolean;
   crashed: boolean;
@@ -185,7 +193,17 @@ export function guidePrompt(i: GuideInput): GuidePrompt | null {
   if (!i.fromHome) return i.onGround ? null : (burnCoach(i) ?? entryPrompt(i) ?? sightPrompt(i));
   if (!i.rocket && !i.aircraft) return null;
   if (!i.rocket) {
-    // An aircraft on its take-off run: say which key lifts the nose.
+    if (i.onGround && i.rollingOut)
+      return !i.throttled
+        ? {key: i.touch ? '推力0' : 'X', text: '着陸しました。推力を切る'}
+        : i.braked === false
+          ? {key: i.touch ? 'BRAKE' : 'B', text: '着陸しました。ブレーキで止まる'}
+          : {key: '', text: '減速中。止まるまで、まっすぐ'};
+    // An aircraft on its take-off run: say which key lifts the nose, once the wing can carry it.
+    if (i.onGround && i.speed > 25 && i.speed < (i.liftSpeed ?? 0))
+      return !i.thrusting
+        ? null
+        : {key: '', text: '加速中。約 ' + Math.round(i.liftSpeed ?? 0) + ' m/sで機首上げ'};
     if (i.onGround && i.speed > 25)
       return {key: i.touch ? 'スティック' : 'S', text: i.touch ? '手前に引いて機首上げ' : '機首上げ（離陸）'};
     return i.onGround ? null : burnCoach(i);
@@ -392,6 +410,8 @@ export interface Goal {
   action: 'ascent' | 'landing' | 'home' | 'moon' | 'stranded' | null;
   /** The goal is reached. */
   done: boolean;
+  /** The goal is the runway: where it is stands beside it (runway-sign.ts). */
+  runway?: boolean;
 }
 /** Said honestly, and with what the flight was worth: home is out of reach. */
 function strandedGoal(i: GuideInput, reached: ReadonlySet<Milestone>): Goal | null {
@@ -580,8 +600,14 @@ export function flightGoal(i: GuideInput): Goal | null {
   if (!i.rocket) {
     const airborne = i.started && !i.onGround && i.maxAltitude > 0;
     return airborne
-      ? {text: '目標：滑走路へもどって着陸する', action: 'landing', done: false}
-      : {text: '目標：離陸する', action: null, done: false};
+      ? {text: '目標：滑走路へもどって着陸する', action: 'landing', done: false, runway: true}
+      : i.rollingOut
+        ? {text: '目標：止まる', action: null, done: false}
+        : {
+            text: '目標：離陸する' + (i.runwayBlocked ? ' · ' + i.runwayBlocked : ''),
+            action: null,
+            done: false
+          };
   }
   // The way to the automatic ascent stays in sight until the craft is in orbit.
   const action = i.ascentReady && !i.piloted ? 'ascent' : null,

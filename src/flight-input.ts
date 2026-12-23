@@ -14,7 +14,10 @@ export function attitudeCommands(
   };
 }
 
-/** I/K moves forward, L/J right, U/O up. A docking port resolves its own local axes in physics. */
+/**
+ * I/K moves forward, L/J right, U/O up. The assembly's +X is to the pilot's left; so is the +X of a target
+ * port for the craft that faces it, which the physics calls the port's right.
+ */
 export function manualTranslation(
   keys: ReadonlySet<string>,
   axial: boolean,
@@ -22,14 +25,13 @@ export function manualTranslation(
   rotation?: Quaternion
 ) {
   const forward = keyAxis(keys, forwardKeys);
-  const [leftKey, rightKey] = leftKeys;
-  const right = Number(keys.has(rightKey)) - Number(keys.has(leftKey));
+  const left = keyAxis(keys, leftKeys);
   const up = keyAxis(keys, upKeys);
-  const body = new Vector3(right, axial ? forward : up, axial ? -up : forward);
+  const body = new Vector3(left, axial ? forward : up, axial ? -up : forward);
   if (rotation) body.applyQuaternion(rotation);
   return {
     portForward: forward * portPower,
-    portRight: right * portPower,
+    portRight: left * portPower,
     portUp: up * portPower,
     translateX: body.x,
     translateY: body.y,

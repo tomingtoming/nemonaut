@@ -2704,15 +2704,31 @@ export function preset(kind: string): Part[] {
     const bay = presetPart(a, p => p.type === 'transportFuselage' && p.p[2] === 0);
     bay.type = 'cargoBay';
     bay.r = [Math.PI / 2, 0, 0];
-    // Belly doors clear the high wing; the payload hangs from the internal mount.
+    // Belly doors clear the high wing. A payload let go in flight falls out slower than the wind carries it aft
+    // (cargo-drop.ts): it hangs from the bay's front mount, on a rack that ends just above the doors, so that it
+    // is below the fuselage before it reaches the bay's rear wall.
+    const front = 7,
+      rack = 3,
+      forward = nodes('cargoBay')[front][1],
+      ceiling = 5 - nodes('cargoBay')[front][2];
+    let mount = bay.id;
+    for (let i = 0; i < rack; i++) {
+      const frame = part('truss', [0, ceiling - 0.5 - i, forward], [Math.PI, 0, 0], mount);
+      frame.attachment = {mode: 'node', parentNode: i ? 0 : front, ownNode: 1};
+      a.push(frame);
+      mount = frame.id;
+    }
     const lab = preset('cargo-lab'),
       source = lab[0];
     const payload = lab.filter(p => p.id !== source.id && (p.parent !== source.id || p.type === 'decoupler'));
     for (const p of payload) {
       const [x, y, z] = p.p;
-      p.p = [x, 5 - z, y];
+      p.p = [x, 5 - z - rack, y + forward];
       p.r = [p.r[0] + Math.PI / 2, p.r[1], p.r[2]];
-      if (p.parent === source.id) p.parent = bay.id;
+      if (p.parent === source.id) {
+        p.parent = mount;
+        p.attachment = {mode: 'node', parentNode: 0, ownNode: 1};
+      }
     }
     a.push(...payload);
   }

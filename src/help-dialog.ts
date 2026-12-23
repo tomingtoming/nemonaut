@@ -49,7 +49,10 @@ const FLIGHT_KEYS: Rows = [
   [stageKey, 'エンジン始動 / 次段'],
   [axisLabel(throttleKeys), '全推力 / 推力0'],
   [throttleAdjustLabel, '推力を上げる / 下げる'],
-  [attitudeKeyLabel, 'ピッチ · ヨー · ロール（姿勢制御・操舵面）'],
+  [
+    attitudeKeyLabel,
+    'ピッチ · ヨー · ロール（姿勢制御・操舵面）。W で機首下げ、A で左、D で右、Q で左、E で右'
+  ],
   [sasKey.slice(3), 'SAS（姿勢保持）'],
   [
     `${axisLabel(pitchKeys)} · ${axisLabel(yawKeys)}`,

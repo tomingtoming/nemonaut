@@ -15,6 +15,10 @@ import {availableEngineForce} from './descent.js';
 import {solidUnspent} from './resources.js';
 import {suborbitalReason} from './ascent-readiness.js';
 import {canControl, fleet} from './fleet.js';
+import {VESSEL_COLLISION} from './vessel-collision.js';
+import {obstacleText, runwayObstacle} from './runway-sight.js';
+import {mountRunwaySign, showRunwaySign} from './runway-sign.js';
+import {rotationSpeed} from './takeoff-prototype.js';
 import {stagePlan} from './staging.js';
 import {recoveryStatus} from './vessel-recovery.js';
 import {
@@ -47,7 +51,7 @@ import {endMoonClimb, moonClimb} from './moon-climb-coach.js';
 import {climbFigures, climbSteering, nodeKey, type NamedKeys} from './steer-key.js';
 import {hasCruiseHardware} from './cruise-pilot.js';
 import {hangsFromChute} from './recovery.js';
-import {flightOutcome, type Outcome} from './flight-result.js';
+import {flightOutcome, type Outcome, type Struck} from './flight-result.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 import {setText, setTitle} from './dom.js';
@@ -114,6 +118,14 @@ interface Memory {
   viewed: Set<Sight>;
   /** Whether the automatic ascent could take over, and when (flight time) that was last worked out. */
   ascent: {ready: boolean; at: number} | null;
+  /** What it was while it was whole: a wreck is judged as the craft it came from. */
+  craft: 'rocket' | 'aircraft' | 'other' | null;
+  /** Up in the air since the last time it stood or rolled. */
+  aloft: boolean;
+  /** Down again and rolling out: until it stands, or the throttle says it starts again. */
+  rolling: boolean;
+  /** The last other vessel it hit hard enough to break something. */
+  struck: (Struck & {at: number}) | null;
   flew: boolean;
   chuteUsed: boolean;
   /** When the craft came to rest (performance.now()), null while moving. */
@@ -147,6 +159,10 @@ function memory(f: Flight): Memory {
       burning: null,
       offered: null,
       viewed: new Set(),
+      craft: null,
+      aloft: false,
+      rolling: false,
+      struck: null,
       flew: false,
       chuteUsed: false,
       settledAt: null,
@@ -360,6 +376,57 @@ function handTiming(f: Flight, m: Memory): ReturnType<typeof nodeTiming> {
   }
   return timing;
 }
+/** A wing that lifts its craft only above this speed (m/s) is none to take off with. */
+const SLOW_LIFT = 150;
+/** What an aircraft on its wheels has to know: its brake, when the wing carries it, what stands in the way. */
+function groundRun(f: Flight): Pick<GuideInput, 'braked' | 'liftSpeed' | 'runwayBlocked'> {
+  const wheels = f.parts.some(p => PARTS[p.type].wheel),
+    obstacle = runwayObstacle(f, fleet(f)),
+    lift = wheels ? rotationSpeed(f) : NaN;
+  return {
+    braked: wheels ? f.brake : null,
+    ...(lift < SLOW_LIFT ? {liftSpeed: lift} : {}),
+    ...(obstacle ? {runwayBlocked: obstacleText(obstacle)} : {})
+  };
+}
+/** How a landing roll begins and ends (Memory.rolling). */
+function followRoll(f: Flight, m: Memory): void {
+  const ground = f.landed || !!f.telemetry.groundContact;
+  if (!ground && m.flew) m.aloft = true;
+  if (ground && m.aloft) {
+    m.aloft = false;
+    m.rolling = true;
+  }
+  // At rest: told so by the goal line, or damaged and only still.
+  const still = (f.telemetry.surfaceSpeed ?? 0) < 1 && (m.settledAt !== null || !!f.failureEvents?.length);
+  if (m.rolling && (still || f.throttle >= 0.5)) m.rolling = false;
+}
+/** A hit long before the break-up (s) did not cause it. */
+const STRUCK_FOR = 60;
+/** The hit that began the break-up; null when it came from something else, or the hit came after it. */
+const struckBy = (failure: {time: number} | null, struck: Memory['struck']): Struck | null =>
+  failure && struck && failure.time > struck.at - 0.1 && failure.time - struck.at < STRUCK_FOR
+    ? struck
+    : null;
+/** Remembers whom the flown craft hits: the record of a failure does not say it. */
+function watchCollisions(): void {
+  VESSEL_COLLISION.onContact = e => {
+    const f = state.flight;
+    if (!f || e.speed <= VESSEL_COLLISION.impactSpeed || (e.a !== f.vesselId && e.b !== f.vesselId)) return;
+    const other = fleet(f).find(v => v !== f && (v.vesselId === e.a || v.vesselId === e.b));
+    if (!other) return;
+    const m = memory(f);
+    // What broke off flies among the pieces: the first hit is the news.
+    if (m.struck && f.universalTime - m.struck.at < STRUCK_FOR) return;
+    m.struck = {
+      name: other.vesselName,
+      speed: e.speed,
+      parked: other.landed,
+      own: !!f.vesselName && other.vesselName.startsWith(f.vesselName + ' / '),
+      at: f.universalTime
+    };
+  };
+}
 function guideInput(f: Flight, touch: boolean): GuideInput {
   const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
     m = memory(f),
@@ -394,6 +461,8 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     started: f.started,
     onGround: f.landed || !!f.telemetry.groundContact,
     crashed: f.crashed,
+    rollingOut: m.rolling,
+    ...(hasCruiseHardware(f) && (f.landed || f.telemetry.groundContact) ? groundRun(f) : {}),
     controllable: canControl(f),
     piloted:
       maneuverPanel.active ||
@@ -456,11 +525,11 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
   };
 }
 /**
- * Down and at rest after a flight, as the tracking station judges a recovery, except that a throttle left
+ * Down and at rest after a flight (or a hit on the ground that ended it before), as the tracking station judges a recovery, except that a throttle left
  * open on a craft whose engines no longer burn (an empty tank, a pod without an engine) does not count.
  */
 function atRest(f: Flight, m: Memory) {
-  if (f.crashed || !m.flew || (f.telemetry.engineForce?.lengthSq() ?? 0) > 1) return null;
+  if (f.crashed || !(m.flew || m.struck) || (f.telemetry.engineForce?.lengthSq() ?? 0) > 1) return null;
   return recoveryStatus({
     pos: f.pos,
     vel: f.vel,
@@ -478,6 +547,7 @@ function atRest(f: Flight, m: Memory) {
 }
 /** The hint for the prompt above the console once the craft has left the ground (ui-chrome.ts shows it). */
 export function flightGuidePrompt(f: Flight, touch: boolean): GuidePrompt | null {
+  followRoll(f, memory(f));
   const prompt = guidePrompt(guideInput(f, touch));
   memory(f).offered = prompt?.sight ?? null;
   return prompt;
@@ -501,6 +571,7 @@ function chuteFall(f: Flight): {open: boolean; falling: number} | null {
     : null;
 }
 export function mountFlightFlow(): void {
+  watchCollisions();
   const hud = $('#flightHud', 'div'),
     goal = document.createElement('div'),
     goalText = document.createElement('span'),
@@ -513,7 +584,9 @@ export function mountFlightFlow(): void {
   goal.hidden = true;
   goalAction.hidden = momentWarp.hidden = true;
   momentWarp.id = 'nextMoment';
-  goal.append(goalText, goalAction, momentWarp);
+  goal.append(goalText);
+  mountRunwaySign(goal, hud);
+  goal.append(goalAction, momentWarp);
   card.id = 'flightResult';
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', '飛行の結果');
@@ -728,6 +801,7 @@ export function mountFlightFlow(): void {
     const f = state.flight;
     if (!f || state.atCenter) {
       if (!goal.hidden) goal.hidden = true;
+      showRunwaySign(null);
       if (!card.hidden) card.hidden = true;
       return;
     }
@@ -746,6 +820,7 @@ export function mountFlightFlow(): void {
     if (!f.landed && (f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE) m.orbited = true;
     // A flight that begins in the air (a drop test) has flown once it has fallen as well.
     if (!f.landed && !f.telemetry.groundContact && Math.abs(altitude - m.startAltitude) > 15) m.flew = true;
+    followRoll(f, m);
     const chute = chuteState(f);
     if (chute === 'armed' || chute === 'open') m.chuteUsed = true;
     if (f.orbit?.bodyId !== 'moon') m.leaving = false;
@@ -755,13 +830,17 @@ export function mountFlightFlow(): void {
     }
     const input = guideInput(f, touch),
       status = flightPanels().cruisePanel.progress();
+    if (!m.craft || !f.failureEvents?.length)
+      m.craft = input.rocket ? 'rocket' : input.aircraft ? 'aircraft' : 'other';
     // Round the Moon, and the engine out: from here on the map has the word.
     if (m.leaving && !input.thrusting && input.guided?.done) {
       m.leaving = false;
       endMoonClimb(f);
     }
     m.inserting = insertionRuns(input) && (m.inserting || !m.orbited);
-    showGoal(flightGoal(input), status);
+    const shownGoal = flightGoal(input);
+    showGoal(shownGoal, status);
+    showRunwaySign(shownGoal?.runway ? f : null);
     showMoment(f);
     layGoal();
     // The result card: a moment after the break-up, or once the craft has been at rest for two seconds.
@@ -779,9 +858,11 @@ export function mountFlightFlow(): void {
         outcome = flightOutcome({
           crashed: f.crashed,
           failure: failure ? {type: failure.type, cause: failure.cause, speed: failure.speed} : null,
+          craft: m.craft,
+          struck: struckBy(failure, m.struck),
           // A rover that stops after a bump has not "landed": only rockets and aircraft get that card.
           settled:
-            rest?.recoverable && (input.rocket || input.aircraft)
+            rest?.recoverable && m.craft !== 'other'
               ? rest.reason.startsWith('着水')
                 ? 'water'
                 : 'land'

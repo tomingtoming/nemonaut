@@ -1828,3 +1828,22 @@ body:not(.touch) .aeroWindow{width:330px}.aeroPanel dt{white-space:nowrap}.aeroV
 .aeroPanel .buoyancyLegend .aeroCenter{color:#55dce8}.aeroPanel>p:last-child{margin:var(--s2) 0 0;color:var(--muted);line-height:1.5}
 /* The result of a flight lies over the windows its autopilots left open. */
 body:not(.touch) #flightResult{z-index:900}
+
+/* handedness: told once to who has flown before the left/right of the controls was put right */
+#handednessNotice{position:absolute;z-index:6;left:50%;top:calc(var(--edge-t) + 240px);transform:translateX(-50%);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s4);align-items:center;width:max-content;max-width:min(720px,calc(100vw - 24px));padding:var(--s3) var(--s4);background:var(--surface-panel);border:1px solid var(--line-strong);border-left:3px solid var(--accent);border-radius:var(--r-md);box-shadow:var(--shadow-panel);pointer-events:auto}
+#handednessNotice b{font-size:var(--t-md)}
+#handednessNotice small{grid-row:2;color:var(--text-2);font-size:var(--t-sm)}
+#handednessNotice button{grid-area:1/2/3/3;margin:0}
+body.touch #handednessNotice button{min-height:44px}
+@media(orientation:portrait){body.touch #handednessNotice{top:calc(var(--edge-t) + 268px);width:calc(100vw - 24px)}}
+/* On a phone held sideways: over the craft, between the goal line and the stages. */
+@media(orientation:landscape){body.touch #handednessNotice{top:calc(var(--bar-h) + 8px);left:calc(var(--edge-l) + 276px);right:calc(var(--edge-r) + 140px);transform:none;width:auto;max-width:430px;padding:var(--s2) var(--s3)}}
+body.touch.sheet-open #handednessNotice{visibility:hidden}
+
+/* Where the runway is (runway-sign.ts): an arrow as seen by the pilot with the distance, in the goal line, and
+   the mark over the runway in the view. */
+#runwaySign{display:inline-flex;align-items:center;gap:var(--s2);padding:1px var(--s2);border-radius:var(--r-md);background:var(--accent-soft);color:var(--accent-hi);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+#runwaySign[hidden],#runwayMark[hidden],#runwaySign i[hidden]{display:none}
+#runwaySign i{width:12px;height:14px;background:currentColor;clip-path:polygon(50% 0,100% 100%,50% 74%,0 100%)}
+#runwayMark{position:absolute;left:0;top:0;z-index:0;padding:2px 8px;border:1px solid var(--accent-line);border-radius:var(--r-md);background:var(--surface-hud);color:var(--accent-hi);font-size:var(--t-sm);font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
+body.touch.sheet-open #runwayMark,body.paused #runwayMark{visibility:hidden}

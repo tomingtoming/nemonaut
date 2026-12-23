@@ -7,6 +7,7 @@ import {PARTS} from './catalog.js';
 import {loadFlight, type SavedFlight} from './flight-save.js';
 import {fleet} from './fleet.js';
 import {FLIGHT_ENVIRONMENTS} from './flight-environments.js';
+import {turnToEast} from './pad-orientation.js';
 export function freshLaunchParts(
   parts: FlightPart[],
   used: ReadonlySet<string> = new Set<string>(),
@@ -62,6 +63,7 @@ export function launchIntoFleet(
     if (previous && time !== previous.universalTime) throw Error('出発時の共通時刻が保存と一致しません');
     const fresh = freshLaunchParts(checked, used);
     launched = new Flight(fresh, environment, time);
+    turnToEast(launched);
     const base = name.trim().slice(0, 70) || '新しい機体',
       names = new Set(others.map(v => v.vesselName));
     let candidate = base,

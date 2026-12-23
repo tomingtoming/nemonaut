@@ -24,6 +24,13 @@ export const TAKEOFF_FLAP_STAGE = 1;
  * The lift coefficient the flaps add to the craft's level wing area as they stand (0 with them up): the
  * section camber over the panels it acts on, weighted by their area.
  */
+/** The speed (m/s) at which the take-off lifts the nose: the wing carries the weight at 12° then, flaps as they stand. */
+export function rotationSpeed(f: Flight): number {
+  const center = centerOfMass(f),
+    weight = 2 * f.stats.mass * bodyGravity(center, f.universalTime).length(),
+    density = atmosphere(bodyAltitude(center, f.universalTime)).density;
+  return 0.95 * Math.sqrt(weight / (density * liftingArea(f) * (4.5 * 12 * rad + flapLift(f))));
+}
 function flapLift(f: Flight): number {
   const sections = wingSections(f.parts, p => flapSetting(p.type, f.flapPosition));
   let area = 0,

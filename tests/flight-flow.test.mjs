@@ -281,3 +281,67 @@ test('with the throttle closed on a stage that still has fuel the hint is the th
     'a rocket for orbit that falls out of its climb keeps its engine'
   );
 });
+test('after touch-down the aircraft is told to stop, not to take off again', () => {
+  const roll = {
+    ...flying,
+    rocket: false,
+    aircraft: true,
+    onGround: true,
+    speed: 66,
+    vertical: 0,
+    thrusting: false,
+    throttled: true,
+    rollingOut: true,
+    braked: false,
+    liftSpeed: 62
+  };
+  assert.equal(flightGoal(roll).text, '目標：止まる');
+  assert.deepEqual([guidePrompt(roll).key, guidePrompt({...roll, touch: true}).key], ['B', 'BRAKE']);
+  assert.match(guidePrompt({...roll, braked: true}).text, /減速中/);
+  assert.equal(guidePrompt({...roll, throttled: false}).key, 'X');
+  assert.match(guidePrompt({...roll, braked: null}).text, /減速中/, 'no wheels, no brake to ask for');
+  // Stopped, or the throttle opened for another start: the take-off words again.
+  const again = {...roll, rollingOut: false, thrusting: true, throttled: false};
+  assert.equal(guidePrompt(again).key, 'S');
+  assert.match(guidePrompt({...again, speed: 40}).text, /約 62 m\/sで機首上げ/);
+  assert.equal(guidePrompt({...again, speed: 40, thrusting: false}), null);
+  assert.equal(flightGoal(again).text, '目標：離陸する');
+  assert.match(flightGoal({...again, runwayBlocked: '滑走路の 330 m先に「X」がいます'}).text, /330 m先/);
+  assert.equal(flightGoal({...roll, onGround: false}).runway, true, 'in the air the runway is the goal');
+  assert.equal(flightGoal(roll).runway, undefined);
+  assert.equal(flightGoal(flying).runway, undefined, 'a rocket has another goal');
+});
+test('the advice after a crash fits the craft and names what it hit', () => {
+  const crash = {
+    crashed: true,
+    settled: null,
+    flew: true,
+    reached: new Set(),
+    maxAltitude: 39,
+    time: 37,
+    chute: false,
+    chuteUsed: false,
+    failure: {type: 'stabilizerLarge', cause: 'impact', speed: 15}
+  };
+  const words = o => flightOutcome({...crash, ...o}).lines,
+    struck = {name: 'Swift / 03', speed: 58.7, parked: true, own: false};
+  assert.match(words({craft: 'rocket'}).at(-1), /打ち上げてすぐは/);
+  for (const craft of ['aircraft', 'other'])
+    for (const maxAltitude of [39, 2000])
+      for (const flew of [true, false])
+        for (const cause of ['impact', 'structural', 'scrape'])
+          assert.doesNotMatch(
+            words({craft, maxAltitude, flew, failure: {...crash.failure, cause}}).at(-1),
+            /打ち上げ|発射台|パラシュート/
+          );
+  const parked = words({craft: 'aircraft', struck});
+  assert.match(parked[0], /止めてあった「Swift \/ 03」に 秒速 59 m/);
+  assert.match(parked.at(-1), /回収するか/);
+  assert.match(words({craft: 'aircraft', struck: {...struck, parked: false}})[0], /飛んでいた機体「/);
+  assert.match(words({craft: 'aircraft', struck: {...struck, own: true}}).at(-1), /速度を落としてから/);
+  assert.match(
+    words({craft: 'aircraft', struck, failure: {...crash.failure, cause: 'thermal'}})[0],
+    /熱/,
+    'a hit is no cause of a burn'
+  );
+});

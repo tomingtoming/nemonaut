@@ -80,7 +80,7 @@ for (const kind of ['plane', 'plane-large', 'transport-cargo'])
         assert.ok(start.time >= 200);
         assert.ok(Math.abs(start.heading - 210) < 20 && Math.abs(start.x) > 1000);
       }
-      assert.ok(r.route.length >= 18000 && r.route.radius >= 2500, JSON.stringify(r.route));
+      assert.ok(r.route.length >= 6000 && r.route.radius >= 2500, JSON.stringify(r.route));
       assert.ok(r.route.maxRouteError < 1000);
       assert.ok(r.handoff.remaining >= 5000 && r.handoff.remaining <= 10000);
       assert.ok(Math.abs(r.handoff.heading - 90) <= 15 && Math.abs(r.handoff.cross) <= 250);

@@ -1,5 +1,5 @@
 // Which attitude key turns the nose toward a wanted direction right now. The keys turn the craft about its
-// own axes, so the answer depends on how it is rolled: "east" is W on one launch and D on another.
+// own axes, so the answer depends on how it is rolled: "east" is D off the launch pad, and another once it rolled.
 // The axes are those the physics steps with (flight-input.ts attitudeCommands, core.ts). Pure.
 import * as T from 'three';
 import {instrumentForward} from './command-frame.js';
@@ -29,7 +29,8 @@ export function steerKey(f: SteeredCraft, wanted: T.Vector3, named: SteerKey | n
   if (nose.angleTo(wanted) < 0.01) return null;
   const moved = (axis: T.Vector3) => axis.applyQuaternion(rotation).cross(nose).dot(way),
     pitch = moved(new T.Vector3(1, 0, 0)),
-    yaw = moved(f.rocketAxes ? new T.Vector3(0, 0, 1) : new T.Vector3(0, 1, 0));
+    // What A does (flight-keyboard.ts yawCommand): the nose to the left, on every craft.
+    yaw = moved(f.rocketAxes ? new T.Vector3(0, 0, -1) : new T.Vector3(0, 1, 0));
   const does: Readonly<Record<SteerKey, number>> = {KeyW: pitch, KeyS: -pitch, KeyA: yaw, KeyD: -yaw};
   if (named && does[named] >= KEEP * Math.max(Math.abs(pitch), Math.abs(yaw))) return named;
   return Math.abs(pitch) >= Math.abs(yaw) ? pitchKeys[pitch >= 0 ? 0 : 1] : yawKeys[yaw >= 0 ? 0 : 1];

@@ -34,6 +34,38 @@ test('return paths preserve both poses and tangent continuity across varied posi
         }
   assert.equal(count, 160);
 });
+test('a tighter turn at the goal meets both poses, keeps its tangents and is no longer', () => {
+  const goal = {x: 0, y: -12000, heading: Math.PI / 2};
+  for (const [x, y] of [
+    [-3000, -150],
+    [500, 300],
+    [9000, 2000],
+    [0, -26000]
+  ])
+    for (const heading of [0.2, 2.1, Math.PI, 5.2]) {
+      const start = {x, y, heading},
+        wide = planReturnRoute(start, goal, {radius: 6700}),
+        r = planReturnRoute(start, goal, {radius: 6700, goalRadius: 2900});
+      for (const [point, expected] of [
+        [routePoint(r, 0), start],
+        [routePoint(r, r.length), goal]
+      ]) {
+        near(point.x, expected.x);
+        near(point.y, expected.y);
+        near(angleError(point.heading, expected.heading), 0);
+      }
+      let distance = 0;
+      for (const s of r.segments.slice(0, -1)) {
+        distance += s.length;
+        const before = routePoint(r, Math.max(0, distance - 1e-4)),
+          after = routePoint(r, distance + 1e-4);
+        assert.ok(Math.hypot(after.x - before.x, after.y - before.y) < 0.00021);
+        assert.ok(Math.abs(angleError(after.heading, before.heading)) < 1e-6);
+      }
+      assert.ok(r.length <= wide.length + 1, `${r.length} > ${wide.length}`);
+    }
+  assert.throws(() => planReturnRoute(goal, {...goal, x: 1}, {radius: 1000, goalRadius: 0}), RangeError);
+});
 test('additional holding turns provide requested path length without moving the target', () => {
   const start = {x: 4000, y: 3000, heading: 1},
     goal = {x: 0, y: -8000, heading: Math.PI / 2};

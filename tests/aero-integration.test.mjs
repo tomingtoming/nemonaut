@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import golden from './golden/aero-integration.json' with {type: 'json'};
 import {Euler, Quaternion, Vector3} from 'three';
+import {hungHigh} from './fixtures/high-cargo.mjs';
 import {surfaceForce} from '../tools/golden/wing-reference.mjs';
 import {wingLoads} from '../dist/wing-loads.js';
 import {Flight} from '../dist/core.js';
@@ -68,8 +69,7 @@ test('batched wing loads preserve mixed media, part order and previous reads on 
   assert.ok(Number.isNaN(missing.force.x));
 });
 
-function flightLoads(kind, localFlow, fuel) {
-  const parts = preset(kind);
+function flightLoads(kind, localFlow, fuel, parts = preset(kind)) {
   for (const p of parts) if (PARTS[p.type].fuel) p.fuelLoad = fuel;
   const flight = new Flight(parts, 'runway', 161700);
   try {
@@ -149,7 +149,9 @@ function returnForecast() {
 const scenarios = {
   small: () => flightLoads('plane', [3, -5, 80], 1),
   stalled: () => flightLoads('plane', [-9, -40, 75], 0.5),
-  transport: () => flightLoads('transport-cargo', [2, -6, 75], 0.5)
+  transport: () =>
+    // As recorded: before its cargo moved to a rack at the front of the bay.
+    flightLoads('transport-cargo', [2, -6, 75], 0.5, hungHigh())
 };
 for (const [name, run] of Object.entries(scenarios)) {
   test('airframe loads and wing moments: ' + name, () => {

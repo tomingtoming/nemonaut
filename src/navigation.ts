@@ -24,6 +24,7 @@ export interface NavDirections {
   normal: T.Vector3 | null;
   antinormal: T.Vector3 | null;
 }
+/** The craft's own axes as the pilot sits: right is starboard, the hand on the side a turn to the right goes. */
 export interface NavFrame {
   forward: T.Vector3;
   right: T.Vector3;
@@ -81,8 +82,9 @@ export function attitudeTarget(
 }
 export function navFrame(q: T.Quaternion, rocket: boolean): NavFrame {
   const forward = new T.Vector3(0, rocket ? 1 : 0, rocket ? 0 : 1).applyQuaternion(q),
-    right = new T.Vector3(1, 0, 0).applyQuaternion(q),
-    top = forward.clone().cross(right);
+    // The assembly's +X is to port (command-frame.ts): starboard is −X.
+    right = new T.Vector3(-1, 0, 0).applyQuaternion(q),
+    top = right.clone().cross(forward);
   return {forward, right, top};
 }
 // +X is celestial north, matching the rotating surface frame. Longitude is

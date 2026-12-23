@@ -13,6 +13,7 @@ import {separationDue} from './stage-fuel.js';
 import {burnStages, guidedBurn, type BurnLaw, type BurnStage, type GuidedBurn} from './burn-estimate.js';
 import {ascentOptions, turnPitch, type AscentOptions} from './ascent-options.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
+import {attitudeTarget} from './navigation.js';
 /** Greatest thrust acceleration (m/s²) the gravity turn commands below 35 km: 4 g. */
 export const ASCENT_ACCELERATION_LIMIT = 4 * 9.81;
 /**
@@ -119,6 +120,8 @@ export class AscentPrototype {
   matchPlane = false;
   /** With a path of the player's: the turn is over, by its altitude or because the apoapsis is there. */
   private turned = false;
+  /** The attitude commanded last. Without a roll of the player's the next one is reached the shortest way from it, so the craft keeps the roll it had. */
+  private attitude: T.Quaternion | null = null;
   /** Since when a staging is due, and when the last one was (universal time). */
   private dueSince: number | null = null;
   private stagedAt = -Infinity;
@@ -393,7 +396,8 @@ export class AscentPrototype {
             this.options.roll.value,
             f.instrumentRotation
           )
-        : new T.Quaternion().setFromUnitVectors(force.normalize(), command.normalize());
+        : (attitudeTarget(this.attitude ?? f.q, force, command) ?? f.q.clone());
+    this.attitude = f.holdQ.clone();
     f.sas = true;
     f.sasMode = 'hold';
     this.actualInclination = orbitInclination(r, f.vel);

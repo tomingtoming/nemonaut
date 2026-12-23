@@ -4,10 +4,23 @@ import {PARTS, type PartType} from './catalog.js';
 import {formatDuration} from './orbit-plan.js';
 import type {FailureCause} from './failure-events.js';
 import {deedText, greatest, type Milestone} from './flight-milestones.js';
+/** The other vessel the craft hit. */
+export interface Struck {
+  name: string;
+  speed: number;
+  /** It stood on the ground. */
+  parked: boolean;
+  /** It was a part of this craft before: a stage, a payload. */
+  own: boolean;
+}
 export interface OutcomeInput {
   crashed: boolean;
   /** The failure that began the break-up, if one was recorded. */
   failure: {type: PartType; cause: FailureCause; speed: number} | null;
+  /** What was flown; a rocket when left out. */
+  craft?: 'rocket' | 'aircraft' | 'other';
+  /** The vessel whose hit began the break-up, when it was one. */
+  struck?: Struck | null;
   /** At rest and intact on land or on water; null while moving. */
   settled: 'land' | 'water' | null;
   /** The craft left the ground in this flight. */
@@ -47,6 +60,17 @@ const NEXT_STEP: Readonly<Record<Milestone | 'air', readonly string[]>> = {
   'moon-orbit': ['つぎは、月面に着陸。'],
   'moon-landing': []
 };
+/** What to try after breaking a craft that does not launch upright. */
+function groundAdvice(i: OutcomeInput): string {
+  if (i.craft !== 'aircraft') return '段差や岸の手前では、速度を落としましょう。';
+  if (!i.flew) return '滑走路の上をまっすぐ走り、十分に速くなってから機首を上げましょう。';
+  if (i.failure?.cause === 'structural')
+    return '速いときに急に機首を上げると、折れます。ゆっくり引きましょう。';
+  if (i.failure?.cause === 'scrape') return '着陸では脚を出して（G）、機首を少しだけ上げましょう。';
+  return i.maxAltitude < 100
+    ? '離陸してすぐは、機首を上げすぎず、速度がつくのを待ちましょう。'
+    : '着陸では、脚を出して（G）速度を落とし、地面の近くで機首を少し上げて、ゆっくり降りましょう。';
+}
 /** The result of the flight; null while it is still going (or never left the ground and nothing broke). */
 export function flightOutcome(i: OutcomeInput): Outcome | null {
   const record = '最高高度 ' + height(i.maxAltitude) + ' · 飛行時間 ' + duration(i.time);
@@ -54,8 +78,15 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
   if (i.crashed || (i.settled && i.failure)) {
     const name = i.failure ? PARTS[i.failure.type].name : '機体',
       speed = i.failure ? Math.round(i.failure.speed) : 0;
-    const what =
-      i.failure?.cause === 'thermal'
+    const struck = i.failure?.cause === 'impact' ? i.struck : null,
+      whom = struck && '「' + (struck.name || '名称未設定の機体') + '」';
+    const what = struck
+      ? (struck.own ? '切り離した' : struck.parked ? '止めてあった' : '飛んでいた機体') +
+        whom +
+        'に 秒速 ' +
+        Math.round(struck.speed) +
+        ' m でぶつかって、こわれました。'
+      : i.failure?.cause === 'thermal'
         ? name + ' が熱にたえられず、こわれました。'
         : i.failure?.cause === 'structural'
           ? name + ' に力がかかりすぎて、折れました。'
@@ -64,18 +95,25 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
             : i.failure
               ? name + ' が 秒速 ' + speed + ' m でぶつかって、こわれました。'
               : '機体がこわれて、操縦できなくなりました。';
-    const advice =
-      i.failure?.cause === 'thermal'
-        ? '空気に速くつっこむと熱くなります。熱シールドを下に向けてもどりましょう。'
-        : !i.flew
-          ? '発射台でこわれたときは、段（点火と切り離しの順番）を組立棟で見直しましょう。'
-          : i.maxAltitude < 500
-            ? '打ち上げてすぐは、まっすぐ上へ。かたむけるのは高く上がってからにしましょう。'
-            : !i.chute
-              ? 'パラシュートを付けると、ゆっくり降りられます。'
-              : !i.chuteUsed
-                ? '降りるときは、落ちはじめたらパラシュートを用意しましょう。'
-                : '組立棟で設計を見直して、もう一度ためしましょう。';
+    const advice = struck
+      ? struck.own
+        ? '切り離したものは、風で後ろへ流されます。速度を落としてから切り離しましょう。'
+        : struck.parked
+          ? '出発する前に、じゃまな機体を回収するか、手前で飛びこえましょう。'
+          : 'ほかの機体の近くでは、速度をそろえて、間をあけましょう。'
+      : (i.craft ?? 'rocket') !== 'rocket' && i.failure?.cause !== 'thermal'
+        ? groundAdvice(i)
+        : i.failure?.cause === 'thermal'
+          ? '空気に速くつっこむと熱くなります。熱シールドを下に向けてもどりましょう。'
+          : !i.flew
+            ? '発射台でこわれたときは、段（点火と切り離しの順番）を組立棟で見直しましょう。'
+            : i.maxAltitude < 500
+              ? '打ち上げてすぐは、まっすぐ上へ。かたむけるのは高く上がってからにしましょう。'
+              : !i.chute
+                ? 'パラシュートを付けると、ゆっくり降りられます。'
+                : !i.chuteUsed
+                  ? '降りるときは、落ちはじめたらパラシュートを用意しましょう。'
+                  : '組立棟で設計を見直して、もう一度ためしましょう。';
     return {
       kind: 'crashed',
       title: 'こわれてしまいました',

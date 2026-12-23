@@ -9,6 +9,14 @@ export interface ScopePoint {
   x: number;
   y: number;
 }
+/**
+ * The offset and its rate toward the right hand of the craft that faces the port. The guidance counts along the
+ * port's own +X, which is to the left for whoever looks at its face with its top up.
+ */
+export const portSide = (g: Pick<PortGuide, 'horizontal' | 'horizontalSpeed'>) => ({
+  offset: -g.horizontal,
+  rate: -g.horizontalSpeed
+});
 export function portScope(g: PortGuide): {scale: number; current: ScopePoint; future: ScopePoint} {
   const scale =
     0.5 *
@@ -17,14 +25,15 @@ export function portScope(g: PortGuide): {scale: number; current: ScopePoint; fu
         0,
         Math.ceil(Math.log2(Math.max(0.5, Math.abs(g.horizontal) * 1.25, Math.abs(g.vertical) * 1.25) / 0.5))
       );
+  const side = portSide(g);
   const project = (x: number, y: number): ScopePoint => ({
     x: 110 + T.MathUtils.clamp((x / scale) * 60, -90, 90),
     y: 80 - T.MathUtils.clamp((y / scale) * 60, -60, 60)
   });
   return {
     scale,
-    current: project(g.horizontal, g.vertical),
-    future: project(g.horizontal + g.horizontalSpeed * 5, g.vertical + g.verticalSpeed * 5)
+    current: project(side.offset, g.vertical),
+    future: project(side.offset + side.rate * 5, g.vertical + g.verticalSpeed * 5)
   };
 }
 export function drawPortScope(canvas: HTMLCanvasElement, g: PortGuide): void {

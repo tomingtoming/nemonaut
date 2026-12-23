@@ -133,12 +133,43 @@ export function mountCruisePanel(
     takeoff?.cruise && Math.abs(takeoff.cruise.target.speed - takeoff.target.speed) > 1
       ? '捕捉中'
       : (takeoff?.cruise?.status ?? (takeoff ? TAKEOFF_STATUS[takeoff.phase] : undefined) ?? '待機');
+  /** Seconds to the runway on a return or a landing in the air; null while unknown. */
+  const secondsLeft = (f: CruisePanelFlight): number | null => {
+    if (returning.pilot && !returning.landing.pilot) {
+      const left = returning.pilot.timeLeft();
+      return left === null || returning.pilot.outbound ? left : onFinal(f);
+    }
+    return activeLanding().pilot?.phase === 'approach' ? onFinal(f) : null;
+  };
+  /** From the final approach on it flies straight at the runway. */
+  const onFinal = (f: CruisePanelFlight): number | null => {
+    const at = runwayApproach(f.pos, f.universalTime, runwaySelection.end),
+      speed = f.telemetry.surfaceSpeed ?? 0;
+    return at && speed > 20 && at.remaining > 0 ? at.remaining / speed : null;
+  };
+  /** The time as a passenger is told it: to ten seconds in the last two minutes, else to the half minute. */
+  const timeText = (f: CruisePanelFlight): string => {
+    const seconds = secondsLeft(f);
+    if (seconds === null) return '';
+    const step = seconds < 120 ? 10 : 30,
+      rounded = Math.max(step, Math.round(seconds / step) * step);
+    return (
+      '着陸まで 約' +
+      (rounded >= 60 ? Math.floor(rounded / 60) + '分' : '') +
+      (rounded % 60 ? (rounded % 60) + '秒' : '')
+    );
+  };
+  /** What a return does now: the way round, and why it may lead away from the runway. */
+  const returnPhase = (): string =>
+    returning.pilot?.outbound && returning.state === 'return'
+      ? '進入の始点（' + Math.round(returning.pilot.finalLeg / 1000) + ' km手前）へ回りこみ中'
+      : (returnStatus() ?? '');
   /** How far the runway is, for the status of a return or a landing in the air. */
   const runwayDistance = (f: CruisePanelFlight) => {
     if (!returning.owner && !landing.pilot) return '';
     const approach = runwayApproach(f.pos, f.universalTime, runwaySelection.end);
     return approach && !f.telemetry.contacts
-      ? ' · 滑走路まで ' + (approach.distance / 1000).toFixed(1) + ' km'
+      ? '滑走路まで ' + (approach.distance / 1000).toFixed(1) + ' km'
       : '';
   };
   const button = root.createElement('button');
@@ -503,7 +534,7 @@ export function mountCruisePanel(
         returnStatus() ||
         landingStatus() ||
         (takeoff ? takeoffStatus() : overridden ? '手動操縦中' : pilot?.status),
-      status = doing ? doing + runwayDistance(f) : doing;
+      status = doing ? [doing, runwayDistance(f)].filter(Boolean).join(' · ') : doing;
     button.textContent = status ? '自動操縦 · ' + status : '自動操縦';
     if (!panel) return;
     if (shown !== f) render(f);
@@ -524,6 +555,11 @@ export function mountCruisePanel(
       (returning.owner && returning.message) ||
       preparing ||
       landingNotice ||
+      (returning.pilot?.outbound && !returning.landing.pilot
+        ? returnPhase() +
+          '。向き・高さ・速さをそろえるため、いったん滑走路から離れることがあります。' +
+          [runwayDistance(f), timeText(f)].filter(Boolean).join(' · ')
+        : '') ||
       status ||
       (message === '待機'
         ? (ground ? departureReadiness(f, defaults(f)) : cruiseReadiness(f)) || message
@@ -726,7 +762,7 @@ export function mountCruisePanel(
         String(Math.round(pilot.target.heading)).padStart(3, '0') +
         '°'
       );
-    return runwayDistance(f).replace(' · ', '');
+    return [runwayDistance(f), timeText(f)].filter(Boolean).join(' · ');
   };
   registerAutopilot(() => {
     const name = flyingName();
@@ -734,7 +770,7 @@ export function mountCruisePanel(
     return {
       id: 'cruise',
       name,
-      phase: returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status) || '',
+      phase: returnPhase() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status) || '',
       next: upcoming(owner),
       manual: overridden,
       stop: () => {
@@ -795,7 +831,10 @@ export function mountCruisePanel(
     },
     progress() {
       const status = returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status);
-      return owner && status ? '自動操縦：' + status + runwayDistance(owner) : null;
+      if (!owner || !status) return null;
+      // The distance stands beside it (runway-sign.ts).
+      const left = timeText(owner);
+      return '自動操縦：' + status + (left ? ' · ' + left : '');
     },
     release() {
       const returnPrevious = returning.owner

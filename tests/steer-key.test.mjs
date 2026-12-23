@@ -3,8 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {Flight} from '../dist/core.js';
+import {launchIntoFleet} from '../dist/launch-fleet.js';
 import {preset} from '../dist/catalog.js';
 import {climbFigures, climbSteering, nodeKey, steerKey, steerKeyName} from '../dist/steer-key.js';
+import {yawCommand} from '../dist/flight-keyboard.js';
 import {instrumentForward} from '../dist/command-frame.js';
 import {compassFrame} from '../dist/navigation.js';
 import {bodyUp} from '../dist/celestial.js';
@@ -13,7 +15,9 @@ import {climbAim, insertionRuns, judge, MOON_CLIMB} from '../dist/climb-coach.js
 import {moonClimb} from '../dist/moon-climb-coach.js';
 import {stagePlan} from '../dist/staging.js';
 
-const INPUT = {KeyW: {pitch: 1}, KeyS: {pitch: -1}, KeyA: {yaw: 1}, KeyD: {yaw: -1}};
+// As the frame loop makes it for a rocket: A is a negative yaw there.
+const yaw = key => ({yaw: yawCommand(new Set([key]), true)}),
+  INPUT = {KeyW: {pitch: 1}, KeyS: {pitch: -1}, KeyA: yaw('KeyA'), KeyD: yaw('KeyD')};
 test('the named key turns the nose east at every roll, flown with the real physics', () => {
   for (const name of ['launcher', 'lunar-expedition'])
     for (const roll of [0, 80, 170, 260]) {
@@ -160,7 +164,7 @@ test('a climb flown by the named keys alone stays on course, also after a wrong 
 });
 /** Flies a craft by nothing but what the hint says: the key it names, for as long as a hand would hold it. */
 function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) {
-  const f = new Flight(preset(name), moon ? 'moon-surface' : 'land'),
+  const f = launchIntoFleet(null, {parts: preset(name), environment: moon ? 'moon-surface' : 'land', name}),
     named = {lean: null, node: null},
     seen = [],
     m = {max: 0, orbited: false, inserting: false};
@@ -265,11 +269,12 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
 for (const name of ['launcher', 'atlas', 'lunar-expedition'])
   test(`${name} reaches orbit by the hints alone, also after a wrong key`, () => {
     // Two seconds of a wrong key at the worst moment tumble the 100 t Atlas: no hint flies that out.
-    for (const wrongKey of name === 'atlas' ? [null] : [null, 'KeyD']) {
+    for (const wrongKey of name === 'atlas' ? [null] : [null, 'KeyW']) {
       const flown = flyByHints(name, {wrongKey}),
         told = flown.seen.map(s => s.join(' ')).join('\n');
       if (process.env.COACH_LOG)
         console.log(name, wrongKey, flown.first, flown.periapsis, flown.apoapsis, '\n' + told);
+      assert.equal(flown.first, 'D', 'off the pad D is the way east');
       assert.ok(flown.orbited && !flown.crashed, told);
       assert.ok(flown.periapsis >= 70000 && flown.apoapsis < 300000, told);
     }

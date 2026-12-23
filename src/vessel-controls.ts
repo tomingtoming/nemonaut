@@ -70,6 +70,22 @@ export function releaseBrakeForDrive(v: DriveVessel, drive: number): boolean {
   return true;
 }
 
+/**
+ * Whether A/D steer the wheels the vessel stands on. The wheels and the attitude of a craft flown along its
+ * stack turn opposite ways on one command, and on the ground the wheels are what the pilot steers.
+ */
+export function onSteeredWheels(v: {
+  parts: VesselParts;
+  steeringEnabled: boolean;
+  telemetry: {groundContact?: boolean};
+}): boolean {
+  return (
+    !!v.telemetry.groundContact &&
+    v.steeringEnabled &&
+    v.parts.some(p => PARTS[p.type].steer && p.steeringEnabled !== false)
+  );
+}
+
 export interface ControlOptions {
   /** On-screen control names instead of key letters. */
   touch?: boolean;
@@ -115,6 +131,8 @@ export function vesselControls(
       action: landingGear.action,
       how: touch ? '「ギア上げ」「ギア下げ」ボタン' : landingGear.code.slice(3)
     });
+  if (has(d => d.cargoBay))
+    rows.push({action: '貨物扉', how: touch ? '貨物胴体を長押し' : '貨物胴体を右クリック'});
   const air = has(d => d.thrust && d.thrustMedium !== 'water'),
     water = has(d => d.thrust && d.thrustMedium === 'water');
   if (air || water) {

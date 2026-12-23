@@ -74,18 +74,33 @@ export function routePoint(route: Pick<ReturnRoute, 'segments' | 'length'>, dist
   throw new Error('Empty route');
 }
 // Four circle-straight-circle families. This is not a global shortest-path
-// solver (three-arc paths are omitted), terrain avoidance, or a flyability proof.
+// solver (three-arc paths are omitted), terrain avoidance, or a flyability proof. The turn at the goal may be
+// tighter than the one at the start (`goalRadius`): a craft that arrives slower turns tighter.
 export function planReturnRoute(
   start: RoutePose,
   goal: RoutePose,
-  {radius, minLength = 0}: {radius?: number; minLength?: number} = {}
+  {
+    radius,
+    goalRadius = radius,
+    minLength = 0
+  }: {radius?: number; goalRadius?: number; minLength?: number} = {}
 ): ReturnRoute {
   if (
-    ![start?.x, start?.y, start?.heading, goal?.x, goal?.y, goal?.heading, radius, minLength].every(
-      Number.isFinite
-    ) ||
+    ![
+      start?.x,
+      start?.y,
+      start?.heading,
+      goal?.x,
+      goal?.y,
+      goal?.heading,
+      radius,
+      goalRadius,
+      minLength
+    ].every(Number.isFinite) ||
     radius === undefined ||
     radius <= 0 ||
+    goalRadius === undefined ||
+    goalRadius <= 0 ||
     minLength < 0
   )
     throw new RangeError('Finite poses, positive radius and nonnegative minimum length required');
@@ -93,13 +108,13 @@ export function planReturnRoute(
   for (const first of [-1, 1])
     for (const last of [-1, 1]) {
       const c1 = circle(start, first, radius),
-        c2 = circle(goal, last, radius),
+        c2 = circle(goal, last, goalRadius),
         delta = add(c2, c1, -1);
       const distance = Math.hypot(delta.x, delta.y),
         k = first === last ? 1 : -1;
       if (distance < 1e-8) continue;
-      const projection = (radius * (1 - k)) / distance;
-      if (projection > 1) continue;
+      const projection = (radius - k * goalRadius) / distance;
+      if (Math.abs(projection) > 1) continue;
       const along = {x: delta.x / distance, y: delta.y / distance},
         normal = left(along);
       for (const side of [-1, 1]) {
@@ -111,7 +126,7 @@ export function planReturnRoute(
         const tangent = left(n),
           direction = {x: first * tangent.x, y: first * tangent.y};
         const p1 = add(c1, n, radius),
-          p2 = add(c2, n, k * radius),
+          p2 = add(c2, n, k * goalRadius),
           line = add(p2, p1, -1);
         if (dot(line, direction) < -1e-7) continue;
         const segments: [RouteArc, RouteLine, RouteArc] = [
@@ -122,7 +137,7 @@ export function planReturnRoute(
             heading: Math.atan2(direction.y, direction.x),
             length: Math.hypot(line.x, line.y)
           },
-          arc(c2, p2, goal, last, radius)
+          arc(c2, p2, goal, last, goalRadius)
         ];
         let length = segments.reduce((sum, s) => sum + s.length, 0);
         const loops = Math.max(0, Math.ceil((minLength - length) / (TAU * radius)));

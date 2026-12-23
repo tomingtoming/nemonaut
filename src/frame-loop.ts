@@ -1,3 +1,4 @@
+import {placeRunwayMark} from './runway-sign.js';
 import {warpRefusal, burnWarpRefusal, ascentWarpRefusal} from './warp-refusal.js';
 import {BurnCourtesy} from './burn-courtesy.js';
 import {airEntry, airLead, AirStop} from './air-entry.js';
@@ -12,7 +13,7 @@ import {
   throttleDown,
   keyAxis,
   pitchKeys,
-  yawKeys,
+  yawCommand,
   stabilizerTrimKeys
 } from './flight-keyboard.js';
 import {overWater, surfaceOrientation} from './surface-frame.js';
@@ -45,7 +46,7 @@ import {LANDED, LUNAR_BRAKING, physicalWarpStop} from './physics-clock.js';
 import {hangsFromChute} from './recovery.js';
 import {formatUniversalTime} from './universal-time.js';
 import {canControl, fleet} from './fleet.js';
-import {releaseBrakeForDrive} from './vessel-controls.js';
+import {onSteeredWheels, releaseBrakeForDrive} from './vessel-controls.js';
 import {PARTS} from './catalog.js';
 import type {FlightPart} from './core.js';
 import {setText} from './dom.js';
@@ -403,7 +404,7 @@ export function startFrameLoop(
                 precision: hud.precisionControl.getAttribute('aria-pressed') === 'true',
                 drive: pitch,
                 pitch,
-                yaw: keyAxis(keys, yawKeys),
+                yaw: yawCommand(keys, stepped.rocketAxes, onSteeredWheels(stepped)),
                 stabilizerTrim: keyAxis(keys, stabilizerTrimKeys),
                 roll: rollCommand(keys),
                 assemblyAttitude: autopilotCommands,
@@ -682,6 +683,7 @@ export function startFrameLoop(
       partHover.update();
     }
     deliveryPanel.updateMarker(camera, viewport.clientWidth, viewport.clientHeight);
+    placeRunwayMark(camera, viewport.clientWidth, viewport.clientHeight);
     pipeline.render(scene, camera, now);
   }
   requestAnimationFrame(animate);

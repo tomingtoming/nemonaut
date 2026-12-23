@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runCargoFlight} from '../tools/cargo-flight-profile.mjs';
+import {containingCargoBay} from '../dist/cargo-access.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 test('loaded cargo transport departs, lands gently, stops and restores the entire payload', () => {
   const result = runCargoFlight();
@@ -12,13 +13,13 @@ test('loaded cargo transport departs, lands gently, stops and restores the entir
     assert.ok(result.touch.speed > 80);
     assert.equal(f.crashed, false);
     assert.equal(f.landed, true);
-    assert.equal(f.parts.length, 62);
+    assert.equal(f.parts.length, 65);
     assert.equal(f.detached.length, 0);
     assert.equal(f.throttle, 0);
     assert.equal(f.brake, true);
     const bay = f.parts.find(p => p.type === 'cargoBay'),
       ring = f.parts.find(p => p.type === 'decoupler');
-    assert.equal(ring.parent, bay.id);
+    assert.equal(containingCargoBay(f.parts, ring).id, bay.id);
     assert.equal(f.parts.filter(p => p.type === 'probe').length, 1);
     assert.equal(f.parts.filter(p => p.type === 'solar').length, 2);
     const pos = f.pos.clone(),

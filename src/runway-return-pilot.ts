@@ -58,6 +58,12 @@ export const CAPTURE_LATENCY = 10;
  * before the landing is prepared; a fixed 13.85 km kept a slow craft on final for 5 minutes.
  */
 const finalLeg = (speed: number) => 8850 + 46 * speed;
+/**
+ * The first turn is as wide as the speed at the start needs, the turn onto final as the return speed needs: with
+ * the wide one at both ends a fast craft that asked 3 km from the runway went 21 km away first.
+ */
+const SLOWING = 0.4,
+  SHORTEST_ROUTE = 6000;
 // The driver's cruise pilot is installed by the constructor and never removed.
 function cruisePilot(driver: TakeoffPrototype): CruisePilot {
   if (!driver.cruise) throw TypeError('The return guidance has no cruise pilot');
@@ -92,6 +98,9 @@ export class ReturnPilot {
   declare orientation: T.Quaternion;
   declare inverse: T.Quaternion;
   declare route: ReturnRoute;
+  /** The return speed (m/s), and where the route ends: metres before the runway. */
+  declare speed: number;
+  declare finalLeg: number;
   declare progress: number;
   declare maxRouteError: number;
   declare elapsed: number;
@@ -106,6 +115,8 @@ export class ReturnPilot {
     const problem = returnReadiness(f, speed, end);
     if (problem) throw Error(problem);
     this.end = end;
+    this.speed = speed;
+    this.finalLeg = finalLeg(speed);
     this.heading = end === '27' ? 270 : 90;
     this.owner = f;
     // Given back, the craft holds its attitude: a direction followed before does not come back.
@@ -119,21 +130,26 @@ export class ReturnPilot {
     const v = surfaceRelativeVelocity(center, f.vel, f.universalTime)
       .applyQuaternion(surfaceOrientation(f.universalTime).invert())
       .applyQuaternion(this.inverse);
-    const radius = Math.max(2500, Math.max(speed, v.length()) ** 2 / (9.81 * Math.tan((15 * Math.PI) / 180)));
-    // Allow at least 5 m/s descent plus capture reserve; still experimental.
+    const turn = (v: number) => Math.max(2500, v ** 2 / (9.81 * Math.tan((15 * Math.PI) / 180))),
+      radius = turn(Math.max(speed, v.length()));
+    // Room to lose the speed and the height before the final approach, and to settle on it: at least 5 m/s of
+    // descent, and SLOWING with the engines idle.
     const minLength = Math.max(
-      18000,
-      (Math.max(0, bodyAltitude(center, f.universalTime) - 350) / 5 + 30) * speed
+      SHORTEST_ROUTE,
+      (Math.max(0, bodyAltitude(center, f.universalTime) - 350) / 5 + 30) * speed,
+      (v.lengthSq() - speed ** 2) / (2 * SLOWING)
     );
-    this.route = planReturnRoute(
-      {x: local.x, y: local.z, heading: Math.atan2(v.z, v.x)},
-      {
+    const from = {x: local.x, y: local.z, heading: Math.atan2(v.z, v.x)},
+      to = {
         x: 0,
-        y: RUNWAY.center + (end === '27' ? 1 : -1) * (RUNWAY.length / 2 + finalLeg(speed)),
+        y: RUNWAY.center + (end === '27' ? 1 : -1) * (RUNWAY.length / 2 + this.finalLeg),
         heading: end === '27' ? -Math.PI / 2 : Math.PI / 2
-      },
-      {radius, minLength}
-    );
+      };
+    // Where the tight circle lies inside the wide one no straight joins them: there the way with two wide turns
+    // can be the shorter one.
+    this.route = [turn(speed), radius]
+      .map(goalRadius => planReturnRoute(from, to, {radius, goalRadius, minLength}))
+      .reduce((best, route) => (route.length < best.length ? route : best));
     this.progress = 0;
     this.maxRouteError = 0;
     this.elapsed = 0;
@@ -175,6 +191,15 @@ export class ReturnPilot {
     cruise.target.heading = unknownHeading(
       compassHeading(new T.Vector3(0, 0, 1).applyQuaternion(f.q), center, f.universalTime)
     );
+  }
+  /** Seconds of flight left to the runway; null while it climbs away from a failed approach. */
+  timeLeft(): number | null {
+    if (this.phase.startsWith('recovery')) return null;
+    return (this.route.length - this.progress + this.finalLeg) / this.speed;
+  }
+  /** On the way round to the start of the final approach: for now it may lead away from the runway. */
+  get outbound(): boolean {
+    return this.phase === 'return' && this.route.length - this.progress > 1200;
   }
   drive(f: Flight, dt: number): AutopilotCommands {
     const commands = this.driver.update(f, dt),

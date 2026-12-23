@@ -1,6 +1,7 @@
 import {watchTouchDevice} from './touch-device.js';
 import {mountTouchFlight} from './touch-flight.js';
 import {mountVesselControls} from './vessel-controls-panel.js';
+import {mountHandednessNotice} from './handedness-notice.js';
 import {wireHelp} from './help-dialog.js';
 import {wireNumberFields} from './number-fields.js';
 import {wireTouchPartWindows} from './touch-part-windows.js';
@@ -115,6 +116,7 @@ wireHooks({
 watchTouchDevice();
 mountTouchFlight($('#flightHud', 'div'));
 mountVesselControls($('#flightHud', 'div'));
+mountHandednessNotice($('#flightHud', 'div'));
 wireNumberFields(document, () => !!state.flight);
 wireHelp($('#help', 'button'), on => flightPanels().flightPause.hold(on));
 // English display rewrites text through dist/i18n/en.json; Japanese changes nothing.
