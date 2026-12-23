@@ -27,4 +27,4 @@ export const PRECISIONS: readonly (readonly [value: string, name: string])[] = [
 ];
 export const PRECISION_NAME = '噴射を止める精度',
   PRECISION_TIP =
-    '残りΔvがこれより小さくなったら噴射を止めます。自動噴射にも、手動で噴射するときの自動停止にも効きます。次に作る計画にも使います';
+    '残りΔvがこれより小さくなったら噴射を止めます。自動噴射にも、手動で噴射するときの自動停止にも効きます。次に作るマニューバにも使います';

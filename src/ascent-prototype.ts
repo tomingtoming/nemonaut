@@ -11,6 +11,8 @@ import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
 import {separationDue} from './stage-fuel.js';
 import {burnStages, guidedBurn, type BurnLaw, type BurnStage, type GuidedBurn} from './burn-estimate.js';
+import {ascentOptions, turnPitch, type AscentOptions} from './ascent-options.js';
+import {surfaceRelativeVelocity} from './surface-frame.js';
 /** Greatest thrust acceleration (m/s²) the gravity turn commands below 35 km: 4 g. */
 export const ASCENT_ACCELERATION_LIMIT = 4 * 9.81;
 /**
@@ -61,7 +63,17 @@ export interface AscentTarget {
   altitude?: number;
   tolerance?: number;
   inclination?: number;
+  /** The detailed settings; without them the flight is the one it always was. */
+  options?: Partial<AscentOptions> | null;
 }
+/** What holds the thrust, or the nose, back at this moment. */
+export type AscentLimiter = 'dynamicPressure' | 'acceleration' | 'throttle' | 'angleOfAttack';
+/** Share of the dynamic pressure limit from which the thrust is taken back, to next to nothing at the limit. */
+const PRESSURE_BAND = 0.05,
+  /** The engine never goes out for a limit: its gimbal steers the stack. */
+  LEAST_LIMITED = 0.02,
+  /** Below this dynamic pressure (kPa) the air does not mind an angle: the limit widens with it, as MechJeb's. */
+  THIN_AIR = 2.5;
 export class AscentPrototype {
   declare inclination: number;
   declare plane: T.Vector3 | null;
@@ -94,17 +106,34 @@ export class AscentPrototype {
   declare nextIn: number;
   declare ignitionIn: number;
   declare burnAcceleration: number;
+  options!: AscentOptions;
+  /** How it throttles an insertion burn: the constants above under the acceleration limit of the settings. */
+  law!: BurnLaw;
+  /** The most thrust the settings allow, as a share of the engine's. */
+  thrustShare!: number;
+  /** What acts at this step; empty while nothing does. */
+  limiters: AscentLimiter[] = [];
+  /** It has nothing to burn and leaves the next stage to the player: '' while it does not wait. */
+  waiting: '' | 'ignition' | 'stage' = '';
+  /** Steer into `plane` itself, a target's, and not into any plane of that inclination. */
+  matchPlane = false;
+  /** With a path of the player's: the turn is over, by its altitude or because the apoapsis is there. */
+  private turned = false;
+  /** Since when a staging is due, and when the last one was (universal time). */
+  private dueSince: number | null = null;
+  private stagedAt = -Infinity;
   /** The stages a burn can run through, read again when one is dropped and each second of a burn. */
   private stages: {list: BurnStage[]; stage: number; time: number} | null = null;
   /** The last burn flown ahead, for the Δv and the stages it was worked out for. */
   private ahead: {stages: BurnStage[]; dv: number; burn: GuidedBurn | null} | null = null;
-  constructor({altitude = 90000, tolerance = 2000, inclination = 0}: AscentTarget = {}) {
+  constructor({altitude = 90000, tolerance = 2000, inclination = 0, options}: AscentTarget = {}) {
     if (!Number.isFinite(altitude) || altitude < 80000 || altitude > 500000)
       throw Error('Target altitude outside 80–500 km');
     if (!Number.isFinite(tolerance) || tolerance <= 0 || tolerance > 5000)
       throw Error('Invalid orbit tolerance');
     if (!Number.isFinite(inclination) || inclination < 0 || inclination > 180)
       throw Error('Inclination outside 0–180 degrees');
+    this.configure(options);
     this.inclination = inclination;
     this.plane = null;
     this.altitude = altitude;
@@ -125,6 +154,14 @@ export class AscentPrototype {
     this.ignitionIn = NaN;
     this.burnAcceleration = 0;
   }
+  /** Takes other settings, in flight too. */
+  configure(options?: Partial<AscentOptions> | null): void {
+    this.options = ascentOptions(options);
+    const {acceleration, throttle} = this.options;
+    this.law = {...INSERTION_LAW, limit: acceleration.on ? acceleration.value * 9.81 : Infinity};
+    this.thrustShare = throttle.on ? throttle.value / 100 : 1;
+    this.stages = this.ahead = null;
+  }
   /**
    * An insertion burn of `dv` flown ahead: through the stages it empties, eased off at its end as
    * `insert` throttles it. `a`: the thrust acceleration now, for a craft whose stages do not hold it.
@@ -136,15 +173,88 @@ export class AscentPrototype {
       known.stage !== f.stage ||
       (f.throttle > 0 ? Math.abs(f.universalTime - known.time) >= 1 : false)
     )
-      this.stages = {list: burnStages(f), stage: f.stage, time: f.universalTime};
+      this.stages = {
+        list: burnStages(f).map(s =>
+          this.thrustShare < 1 ? {...s, acceleration: s.acceleration * this.thrustShare} : s
+        ),
+        stage: f.stage,
+        time: f.universalTime
+      };
     const stages = this.stages?.list ?? [];
     if (this.ahead?.stages !== stages || Math.abs(this.ahead.dv - dv) > 0.01 * this.ahead.dv)
       this.ahead = {
         stages,
         dv,
-        burn: guidedBurn(stages, dv, INSERTION_LAW)
+        burn: guidedBurn(stages, dv, this.law)
       };
     return this.ahead.burn ?? {duration: dv / a, centre: dv / a / 2};
+  }
+  /** The greatest throttle the settings allow at this moment; `a`: thrust acceleration at full throttle (m/s²). */
+  private cap(f: Flight, a: number, density: number): number {
+    const {dynamicPressure} = this.options,
+      byAcceleration = Math.min(1, this.law.limit / a);
+    let cap = byAcceleration,
+      by: AscentLimiter | null = byAcceleration < 1 ? 'acceleration' : null;
+    if (this.thrustShare < cap) {
+      cap = this.thrustShare;
+      by = 'throttle';
+    }
+    if (dynamicPressure.on && density > 0) {
+      const air = surfaceRelativeVelocity(centerOfMass(f), f.vel, f.universalTime).lengthSq(),
+        share = (density * air) / 2000 / dynamicPressure.value,
+        allowed = T.MathUtils.clamp((1 - share) / PRESSURE_BAND, LEAST_LIMITED, 1);
+      if (allowed < cap) {
+        cap = allowed;
+        by = 'dynamicPressure';
+      }
+    }
+    this.limiters = by ? [by] : [];
+    return cap;
+  }
+  /** The direction turned towards the flow of the air until it is within the allowed angle of it. */
+  private withinFlow(f: Flight, command: T.Vector3, density: number): T.Vector3 {
+    const {angleOfAttack: limit} = this.options;
+    if (!limit.on || !(density > 0) || !command.lengthSq()) return command;
+    const flow = surfaceRelativeVelocity(centerOfMass(f), f.vel, f.universalTime),
+      pressure = (density * flow.lengthSq()) / 2000,
+      allowed = (limit.value * Math.PI * Math.max(1, THIN_AIR / Math.max(pressure, 1e-6))) / 180,
+      angle = flow.length() > 30 ? flow.angleTo(command) : 0;
+    if (!(angle > allowed)) return command;
+    this.limiters.push('angleOfAttack');
+    const axis = flow.clone().cross(command);
+    return axis.lengthSq() > 0
+      ? flow.normalize().applyAxisAngle(axis.normalize(), allowed).multiplyScalar(command.length())
+      : command;
+  }
+  /** Whether the turn still goes on at this altitude; from then on the insertion has the craft. */
+  private turning(o: ReturnType<typeof orbitState>): boolean {
+    const {path} = this.options;
+    if (!path.on) return o.altitude < 35000;
+    this.turned ||=
+      o.altitude >= path.end * 1000 ||
+      (o.energy < 0 && o.apoapsis >= this.altitude && o.altitude > path.start * 1000);
+    return !this.turned;
+  }
+  /**
+   * The next stage is wanted: fires it, now or once the delays are over. `dry`: nothing burns meanwhile. True
+   * when the craft has to be left as it is until then, or until the player stages.
+   */
+  private stageOn(f: Flight, dry: boolean): boolean {
+    const {autostage, lastStage, stageBefore, stageAfter} = this.options;
+    if (!autostage || (lastStage.on && f.stage + 1 > lastStage.value)) {
+      if (dry) this.waiting = f.started ? 'stage' : 'ignition';
+      return dry;
+    }
+    this.dueSince ??= f.universalTime;
+    if (
+      f.started &&
+      (f.universalTime - this.dueSince < stageBefore || f.universalTime - this.stagedAt < stageAfter)
+    )
+      return dry;
+    f.stageNext();
+    this.dueSince = null;
+    this.stagedAt = f.universalTime;
+    return false;
   }
   update(f: Flight): void {
     if (this.done || f.crashed) {
@@ -155,7 +265,14 @@ export class AscentPrototype {
     this.coastRemaining = 0;
     this.nextIn = NaN;
     this.ignitionIn = NaN;
-    if (!f.started) f.stageNext();
+    this.waiting = '';
+    this.limiters = [];
+    if (!f.started && this.stageOn(f, true)) {
+      f.throttle = 0;
+      this.phase = '点火待ち';
+      this.message = '自動投入：' + this.phase;
+      return;
+    }
     const active = [...f.active].filter(id => f.parts.some(p => p.id === id));
     if (
       !active.length ||
@@ -173,8 +290,13 @@ export class AscentPrototype {
         this.message = this.completionMessage;
         return;
       }
-      f.stageNext();
-    } else if (separationDue(f.parts, f.fuel, f.stage)) f.stageNext();
+      if (this.stageOn(f, true)) {
+        if (this.waiting) this.phase = '次の段を待っています';
+        this.message = '自動投入：' + this.phase;
+        return;
+      }
+    } else if (separationDue(f.parts, f.fuel, f.stage)) this.stageOn(f, false);
+    else this.dueSince = null;
 
     const com = centerOfMass(f),
       o = orbitState(com, f.vel),
@@ -196,14 +318,19 @@ export class AscentPrototype {
       }
       return;
     }
-    const lateral =
-      o.altitude < 35000
-        ? T.MathUtils.clamp(-f.vel.dot(this.plane) / 60 - r.dot(this.plane) / 3600, -3, 3) *
-          T.MathUtils.clamp((o.altitude - 800) / 5000, 0, 1)
-        : T.MathUtils.clamp(-f.vel.dot(this.plane) / 10 - r.dot(this.plane) / 400, -20, 20);
+    const turning = this.turning(o),
+      {path} = this.options,
+      turnStart = path.on ? path.start * 1000 : 800,
+      turnEnd = path.on ? path.end * 1000 : 35000;
+    const lateral = turning
+      ? T.MathUtils.clamp(-f.vel.dot(this.plane) / 60 - r.dot(this.plane) / 3600, -3, 3) *
+        T.MathUtils.clamp((o.altitude - turnStart) / 5000, 0, 1)
+      : T.MathUtils.clamp(-f.vel.dot(this.plane) / 10 - r.dot(this.plane) / 400, -20, 20);
     let command: T.Vector3;
-    if (o.altitude < 35000) {
-      const angle = (T.MathUtils.clamp((o.altitude - 800) / 34200, 0, 1) * Math.PI) / 3;
+    if (turning) {
+      const angle = path.on
+        ? ((90 - turnPitch(o.altitude, path)) * Math.PI) / 180
+        : (T.MathUtils.clamp((o.altitude - 800) / 34200, 0, 1) * Math.PI) / 3;
       command = up
         .clone()
         .multiplyScalar(a * Math.cos(angle))
@@ -211,21 +338,35 @@ export class AscentPrototype {
         .addScaledVector(this.plane, lateral);
       // Full thrust up to the acceleration limit: an overpowered booster would otherwise cross the
       // dense air at several times the dynamic pressure of the flight the pitch programme is made for.
-      f.throttle = Math.min(1, ASCENT_ACCELERATION_LIMIT / a);
-      const vertical = o.altitude < 800;
+      f.throttle = this.cap(f, a, air.density);
+      const vertical = o.altitude < turnStart;
       this.phase = vertical ? '垂直上昇' : '重力ターン';
       // The climb gathers speed by what the thrust leaves over the weight, without air.
       const climb = a * f.throttle * Math.cos(angle) - PLANET.mu / (o.radius * o.radius),
-        height = (vertical ? 800 : 35000) - o.altitude;
+        height = (vertical ? turnStart : turnEnd) - o.altitude;
       if (climb > 0.1)
         this.nextIn = (Math.sqrt(o.vertical * o.vertical + 2 * climb * height) - o.vertical) / climb;
       else if (o.vertical > 1) this.nextIn = height / o.vertical;
       this.burnAcceleration = a * f.throttle;
+      command = this.withinFlow(f, command, air.density);
       // The insertion turns on from here at its own rate, instead of jumping to its first direction.
       this.command = command.clone().normalize();
       this.commandTime = f.universalTime;
     } else {
-      ({command, throttle: f.throttle} = this.insert(f, com, o, this.plane, tangent, up, force, a, lateral));
+      const cap = this.cap(f, a, air.density);
+      ({command, throttle: f.throttle} = this.insert(
+        f,
+        com,
+        o,
+        this.plane,
+        tangent,
+        up,
+        force,
+        a,
+        lateral,
+        cap
+      ));
+      if (f.throttle < cap - 1e-6 || !f.throttle) this.limiters = [];
       // A heavy stack swung by its gimbal overshoots a sudden change of direction and can be set
       // spinning: the command turns at most INSERTION_TURN_RATE.
       const unit = command.clone().normalize(),
@@ -239,11 +380,20 @@ export class AscentPrototype {
             .lerp(unit, step / angle)
             .normalize();
       }
+      command = this.withinFlow(f, command, air.density);
       if (command.lengthSq() > 0) this.command = command.clone().normalize();
       this.commandTime = f.universalTime;
     }
     if (command.lengthSq() > 0)
-      f.holdQ = new T.Quaternion().setFromUnitVectors(force.normalize(), command.normalize());
+      f.holdQ = this.options.roll.on
+        ? rolled(
+            force.normalize(),
+            command.normalize(),
+            tangent.clone().cross(up),
+            this.options.roll.value,
+            f.instrumentRotation
+          )
+        : new T.Quaternion().setFromUnitVectors(force.normalize(), command.normalize());
     f.sas = true;
     f.sasMode = 'hold';
     this.actualInclination = orbitInclination(r, f.vel);
@@ -252,14 +402,39 @@ export class AscentPrototype {
       o.apoapsis <= this.altitude + this.tolerance &&
       o.energy < 0 &&
       this.actualInclination !== null &&
-      Math.abs(this.actualInclination - this.inclination) <= 0.25
+      this.planeError(r, f.vel) <= this.planeTolerance(up)
     ) {
       f.throttle = 0;
       this.done = true;
       this.phase = '周回達成';
+      if (this.matchPlane)
+        this.completionMessage =
+          '目標の軌道面の軌道に乗りました（面の差 ' + this.planeError(r, f.vel).toFixed(2) + '°）';
+    } else if (
+      !this.options.circularize &&
+      this.insertion !== 'raise' &&
+      !turning &&
+      o.altitude >= PLANET.atmosphereTop
+    ) {
+      f.throttle = 0;
+      this.done = true;
+      this.phase = '遠点到達';
+      this.completionMessage =
+        '遠点 ' + (o.apoapsis / 1000).toFixed(1) + ' km へ上がる道すじに乗りました（円軌道化は行いません）';
     }
 
     this.message = '自動投入：' + this.phase;
+  }
+  /** How near (degrees) the orbit comes to the wanted plane: a target's, only where the craft crosses it. */
+  private planeTolerance(up: T.Vector3): number {
+    return this.matchPlane && this.plane
+      ? Math.max(0.25, (Math.asin(Math.min(1, Math.abs(up.dot(this.plane)))) * 180) / Math.PI + 0.05)
+      : 0.25;
+  }
+  /** Degrees from the wanted inclination, or from the wanted plane where one is given. */
+  private planeError(r: T.Vector3, velocity: T.Vector3): number {
+    if (this.matchPlane && this.plane) return (r.clone().cross(velocity).angleTo(this.plane) * 180) / Math.PI;
+    return Math.abs((this.actualInclination ?? NaN) - this.inclination);
   }
   /**
    * One step of the insertion above 35 km: the commanded thrust direction (or the attitude to hold
@@ -274,10 +449,10 @@ export class AscentPrototype {
     up: T.Vector3,
     force: T.Vector3,
     a: number,
-    lateral: number
+    lateral: number,
+    cap: number
   ): {command: T.Vector3; throttle: number} {
     const target = this.altitude,
-      cap = Math.min(1, ASCENT_ACCELERATION_LIMIT / a),
       floor = Math.min(INSERTION_ACCELERATION_FLOOR / a, cap),
       throttleFor = (dv: number) =>
         T.MathUtils.clamp(dv / (a * cap * INSERTION_TIME_CONSTANT), floor / cap, 1) * cap,
@@ -419,9 +594,11 @@ export class AscentPrototype {
     // The horizontal speed at this radius of the orbit whose other apsis is at the target.
     const radius = o.radius,
       targetRadius = target + PLANET.radius,
-      horizontal = inclinedTangent(plane, up, this.inclination).multiplyScalar(
-        Math.sqrt((2 * PLANET.mu * targetRadius) / (radius * (radius + targetRadius)))
-      ),
+      horizontal = (
+        this.matchPlane
+          ? plane.clone().addScaledVector(up, -plane.dot(up)).cross(up).normalize()
+          : inclinedTangent(plane, up, this.inclination)
+      ).multiplyScalar(Math.sqrt((2 * PLANET.mu * targetRadius) / (radius * (radius + targetRadius)))),
       // A long burn sinks below the apoapsis it is centred on. Below a quarter of the tolerance it
       // climbs back while much of the burn remains; near its end the vertical speed is brought to
       // zero, since any left over moves both apsides.
@@ -437,7 +614,7 @@ export class AscentPrototype {
       (o.periapsis >= target - CIRCULAR_WINDOW &&
         o.apoapsis <= target + CIRCULAR_WINDOW &&
         this.actualInclination != null &&
-        Math.abs(this.actualInclination - this.inclination) <= PLANE_WINDOW) ||
+        this.planeError(up, f.vel) <= PLANE_WINDOW) ||
       dv.length() < 0.5 ||
       // On the frozen axis the burn ends once it no longer closes the gap.
       (this.burnAxis && (along < 0.3 || dv.length() > this.burnRemaining))
@@ -474,6 +651,31 @@ export class AscentPrototype {
     };
   }
 }
+/**
+ * The attitude with the thrust along `command` and the craft's top (−Z, navigation.ts) `degrees` to the right
+ * of heads up. `across`: the horizontal direction to the left or right of the flight path, which never lines up
+ * with the nose: straight up too the roll is defined.
+ */
+function rolled(
+  force: T.Vector3,
+  command: T.Vector3,
+  across: T.Vector3,
+  degrees: number,
+  instruments: T.Quaternion
+): T.Quaternion {
+  const right = across.addScaledVector(command, -across.dot(command)).normalize(),
+    top = right
+      .clone()
+      .cross(command)
+      .applyAxisAngle(command, (degrees * Math.PI) / 180),
+    level = new T.Quaternion().setFromRotationMatrix(
+      new T.Matrix4().makeBasis(top.clone().cross(command), command, top.clone().negate())
+    );
+  // The command part may be mounted turned about the length of the craft.
+  if (new T.Vector3(0, 1, 0).applyQuaternion(instruments).y > 0.999)
+    level.multiply(instruments.clone().invert());
+  return level.multiply(new T.Quaternion().setFromUnitVectors(force, new T.Vector3(0, 1, 0)));
+}
 /** The speed change (m/s) that makes a bound orbit a circle at its apoapsis. */
 function circularChange(o: Pick<ReturnType<typeof orbitState>, 'energy' | 'apoapsis'>): number {
   const r = o.apoapsis + PLANET.radius;
@@ -497,7 +699,7 @@ export function timeToApsis(
  * whose plane is nearest `plane`. Off the launch plane by a few kilometres, the launch plane itself
  * would leave the orbit a few tenths of a degree off its inclination.
  */
-function inclinedTangent(plane: T.Vector3, up: T.Vector3, inclination: number): T.Vector3 {
+export function inclinedTangent(plane: T.Vector3, up: T.Vector3, inclination: number): T.Vector3 {
   const e1 = plane.clone().addScaledVector(up, -plane.dot(up)).normalize(),
     e2 = up.clone().cross(e1),
     s = Math.hypot(e1.x, e2.x),

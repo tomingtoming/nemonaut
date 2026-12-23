@@ -19,12 +19,10 @@ import {
   burnPhase,
   burnReady,
   ascentPhase,
-  descentPhase,
   RailsRetry
 } from '../dist/auto-warp.js';
 import {ManeuverSession} from '../dist/maneuver-session.js';
 import {AscentSession} from '../dist/ascent-session.js';
-import {ReturnPilot} from '../dist/return-pilot.js';
 import {maneuverPreview} from '../dist/maneuver.js';
 import {createManeuverNode} from '../dist/maneuver-node.js';
 import {lunarDeparturePlan, lunarDepartureNode} from '../dist/lunar-departure.js';
@@ -32,8 +30,7 @@ import {lunarDeparturePlan, lunarDepartureNode} from '../dist/lunar-departure.js
 const FRAME = 1 / 60;
 /**
  * Runs frames until `done()` or `limit` simulated seconds. `pilots` holds what the frame loop holds:
- * `maneuver` (ManeuverSession), `ascent` (AscentSession), `demo` (ReturnPilot). `manual(frame, warp)` may
- * return a warp the player selects by hand at that frame.
+ * `maneuver` (ManeuverSession), `ascent` (AscentSession). `manual(frame, warp)` may return a warp the player selects by hand at that frame.
  */
 export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
   const world = new WorldRuntime(f),
@@ -82,9 +79,7 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
       }),
       physicalStop = physicalWarpStop(f, false, false) || burnWarpRefusal(wait, 2, ready),
       phase =
-        burnPhase(session, f, WARP_LEAD) ??
-        (pilots.ascent?.owner ? ascentPhase(pilots.ascent.pilot) : null) ??
-        descentPhase(pilots.demo, pilots.demo instanceof ReturnPilot),
+        burnPhase(session, f, WARP_LEAD) ?? (pilots.ascent?.owner ? ascentPhase(pilots.ascent.pilot) : null),
       decision = decideAutoWarp(memory, {
         enabled: autoWarp,
         phase,
@@ -94,8 +89,7 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
         refusal,
         railsBlocker:
           phase && !refusal && autoWarp
-            ? (coastEligibility(f, {input: !!pilots.demo, passed}) ??
-              (rails.waits(f.vesselId, f.universalTime) ? 'near' : ''))
+            ? (coastEligibility(f, {passed}) ?? (rails.waits(f.vesselId, f.universalTime) ? 'near' : ''))
             : ''
       });
     memory = decision.memory;
@@ -117,7 +111,6 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
       clock.reset();
       world.replace(f);
       const result = world.coast(Math.max(0.000001, Math.min(FRAME * selected, budget, handBudget)), {
-        input: !!pilots.demo,
         maxSteps: 64,
         passed
       });
@@ -127,7 +120,6 @@ export function flyFrames(f, pilots, {autoWarp, done, limit, manual}) {
       }
     } else
       clock.advance(FRAME, selected, step => {
-        if (pilots.demo && !pilots.demo.done) pilots.demo.update(f);
         session?.step(f, step);
         pilots.ascent?.step(f, step);
         if (burnStart === null && f.throttle > 0 && session?.state === 'burning') burnStart = f.universalTime;
@@ -267,32 +259,12 @@ export function ascentFlight({autoWarp, craft = 'launcher', altitude = 120000, i
     f.dispose();
   }
 }
-/** The returner from orbit to the ground by the return demonstration. */
-export function returnFlight({autoWarp}) {
-  const f = new Flight(preset('returner'), 'orbit');
-  try {
-    const demo = new ReturnPilot();
-    const result = flyFrames(f, {demo}, {autoWarp, done: () => demo.done || f.crashed, limit: 4000});
-    return {
-      ...result,
-      done: demo.done,
-      landed: f.landed,
-      crashed: f.crashed,
-      parts: f.parts.length,
-      universalTime: f.universalTime,
-      position: f.pos.toArray()
-    };
-  } finally {
-    f.dispose();
-  }
-}
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const which = process.argv.slice(2);
   for (const [name, fly] of [
     ['burn', burnFlight],
     ['moon', moonTransferFlight],
-    ['ascent', ascentFlight],
-    ['return', returnFlight]
+    ['ascent', ascentFlight]
   ]) {
     if (which.length && !which.includes(name)) continue;
     for (const autoWarp of [false, true]) {

@@ -15,8 +15,10 @@ import {
   sceneMouseButtons
 } from './camera-up.js';
 import {SUN_DIRECTION} from './power.js';
-import {bodyAltitude, bodyUp} from './celestial.js';
+import {bodyView, bodyViewOffset, highOver} from './body-view.js';
+import {bodyAltitude, bodyUp, referenceBody} from './celestial.js';
 import {workshopFrame} from './workshop-layout.js';
+import {freeView} from './workshop-free-view.js';
 import {state} from './app-state.js';
 import {flightCenter} from './current-flight.js';
 import {
@@ -142,6 +144,10 @@ export function createView(viewport: HTMLElement): SceneCore {
     },
     true
   );
+  // The view the player turns is his: the game leaves it alone (body-view.ts).
+  canvas.addEventListener('pointermove', e => {
+    if (state.flight && e.buttons) bodyView.turned(performance.now());
+  });
   let hangar = hangarEnvironment(renderer);
   scene.environment = hangar;
   // The hall's map is lost with the WebGL context; rebuilt when the context comes back.
@@ -291,7 +297,8 @@ function isPlume(object: T.Object3D): boolean {
   for (let o: T.Object3D | null = object; o; o = o.parent) if ('nominalThrust' in o.userData) return true;
   return false;
 }
-export function frame() {
+/** Frames the craft; in the workshop with `room`, a space to keep in view beside it. */
+export function frame(room?: T.Box3) {
   const {camera, controls, craftRoot} = sceneCore();
   setCameraUp(state.flight ? bodyUp(flightCenter(), state.flight.universalTime) : new T.Vector3(0, 1, 0));
   const bounds = new T.Box3();
@@ -301,11 +308,31 @@ export function frame() {
       const object = objects.get(p.id);
       if (object) bounds.expandByObject(object);
     }
-  } else bounds.setFromObject(craftRoot);
+  } else {
+    bounds.setFromObject(craftRoot);
+    if (room) bounds.union(room);
+  }
   if (bounds.isEmpty()) return;
-  const fit = workshopFrame(bounds, camera.fov, camera.aspect);
+  // In the workshop the panels leave a part of the picture free: the craft fits into that.
+  const {clientWidth: w, clientHeight: h} = sceneCore().viewport,
+    covered = state.flight ? null : freeView(),
+    wide = covered && w ? Math.max(0.3, 1 - (2 * Math.max(covered.left, covered.right)) / w) : 1,
+    high = covered && h ? Math.max(0.3, 1 - (covered.top + covered.bottom) / h) : 1,
+    half = Math.tan(T.MathUtils.degToRad(camera.fov) / 2),
+    fit = workshopFrame(
+      bounds,
+      2 * T.MathUtils.radToDeg(Math.atan(half * high)),
+      (camera.aspect * wide) / high
+    );
   if (!fit) return;
   if (!state.flight) {
+    // Its middle stands in the middle of the free part: the view turns about a point a little over or under it.
+    if (covered && h)
+      // Clear of the floor, which moves with the lowest part and would push the view up.
+      fit.target.y = Math.max(
+        Math.min(fit.target.y, state.workshopFloor + 2),
+        fit.target.y + ((covered.top - covered.bottom) / h) * half * fit.distance
+      );
     controls.maxDistance = fit.maxDistance;
     setWorkshopFog(fit.fogNear, fit.fogFar);
     controls.target.copy(fit.target);
@@ -357,6 +384,15 @@ export function frame() {
   const onPad =
     fixedToInertial(new T.Vector3(0, PLANET.radius, 0), state.flight.universalTime).distanceTo(flightFocus) <
     40;
-  camera.position.copy(controls.target).add(flightViewOffset(distance, up, SUN_DIRECTION, size.y, onPad));
+  bodyView.framed();
+  const body = referenceBody(flightFocus, state.flight.universalTime),
+    altitude = bodyAltitude(flightFocus, state.flight.universalTime, body);
+  camera.position
+    .copy(controls.target)
+    .add(
+      highOver(body, altitude)
+        ? bodyViewOffset(distance, up, body, altitude, SUN_DIRECTION)
+        : flightViewOffset(distance, up, SUN_DIRECTION, size.y, onPad)
+    );
   controls.update();
 }

@@ -1,5 +1,4 @@
-// What a flight record holds while autopilots fly the vessel. Saves do not resume autopilots (only the
-// launch/return demo is restored), so a record is taken as if each running autopilot had been stopped at
+// What a flight record holds while autopilots fly the vessel. Saves do not resume autopilots, so a record is taken as if each running autopilot had been stopped at
 // that moment: the settings it switched on go back to the vessel's own, and its name is kept so that
 // the restore can say which autopilot did not resume. Pure: no DOM, no state.
 import type {Flight} from './core.js';
@@ -78,4 +77,15 @@ export function stoppedPilots(meta: SavedFlightMeta | undefined): string[] {
     .filter((v): v is string => typeof v === 'string')
     .slice(0, 8)
     .map(v => v.slice(0, 24));
+}
+/**
+ * The autopilot that can take over a flight saved by an older build while one of its two demonstrations flew it:
+ * the sample launch, or the sample return, which most such saves hold. '' for every other save, and for one whose
+ * demonstration was over.
+ */
+export function savedDemo(meta: {pilot?: unknown} | undefined): '自動投入' | '自動着陸' | '' {
+  const pilot = meta?.pilot;
+  if (typeof pilot !== 'object' || pilot === null || !('kind' in pilot)) return '';
+  if ('done' in pilot && pilot.done === true) return '';
+  return pilot.kind === 'return' ? '自動着陸' : pilot.kind === 'launch' ? '自動投入' : '';
 }

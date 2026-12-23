@@ -10,7 +10,6 @@
 // key of its own; it is checked when the game starts (game-storage.ts readAutosave) and every game save
 // replaces it. It runs on a timer and after flight events (autosave-plan.ts), and when the page is hidden
 // or left, which is what a phone does instead of unloading.
-import {ReturnPilot} from './return-pilot.js';
 import {saveFlight, type SavedFlightMeta} from './flight-save.js';
 import {recordWithoutPilots} from './pilot-release.js';
 import {editingParts, gameRecord} from './game-save.js';
@@ -40,25 +39,23 @@ import {flightPanels} from './flight-panels.js';
 import {dockingPilot} from './docking-ui.js';
 export function flightRecord() {
   updateExploration();
-  const recorded = currentFlight(),
-    pilot = state.launchPilot
-      ? {
-          kind: state.launchPilot instanceof ReturnPilot ? 'return' : 'launch',
-          done: state.launchPilot.done,
-          released: !!state.launchPilot.released
-        }
-      : null;
-  // Saves resume only the launch/return demo: the other autopilots are recorded as stopped, with the
+  const recorded = currentFlight();
+  // Saves resume no autopilot: they are recorded as stopped, with the
   // vessel's own settings, and named so the restore can say they did not resume.
-  const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels(),
+  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
     meta: SavedFlightMeta = {
       name: recorded.vesselName || state.activeFlightName || $('#craftName', 'input').value,
-      pilot,
       worldHistory: state.parkedWorld?.history ?? []
     },
     {record, stopped} = recordWithoutPilots(
       recorded,
-      [maneuverPanel.release(), orbitalPanel.release(), cruisePanel.release(), dockingPilot.release()],
+      [
+        maneuverPanel.release(),
+        orbitalPanel.release(),
+        landingPanel.release(),
+        cruisePanel.release(),
+        dockingPilot.release()
+      ],
       () => saveFlight(recorded, meta)
     );
   if (stopped.length) record.meta = {...record.meta, stoppedPilots: stopped};

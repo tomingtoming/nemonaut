@@ -1,0 +1,143 @@
+// What the way home takes and whether the craft still has it: for the plan that was not found, which says
+// what is missing, and for the goal line, which does not recommend what cannot be done. Pure.
+import {MOON, PRIMARY, type OrbitState} from './celestial.js';
+import {burnStages} from './burn-estimate.js';
+import {orbitInclination} from './ascent-plane.js';
+import {homewardIn} from './homeward-window.js';
+import {lunarEscape} from './lunar-return.js';
+import {followHome} from './home-pass.js';
+import {followLeaving} from './moon-leaving.js';
+import {altitudeText, untilText} from './map-rows.js';
+
+/** A path whose lowest point is under this (m) ends at home after some passes through the air. */
+const HOME_PERIAPSIS = 60000;
+/**
+ * The speed (m/s) left far from the Moon that is enough to fall home from there, at the best moment and in the
+ * best direction. The cheapest returns the search finds from circles of 10 to 500 km keep 251 to 262.
+ */
+const LEAVING = 250;
+/** Shares of the least Δv: below the first the craft surely cannot do it, whatever the moment. */
+const SURE = 0.95;
+/** The Δv (m/s) of every stage the craft still carries. */
+export const deltaVLeft = (f: Parameters<typeof burnStages>[0]): number =>
+  burnStages(f).reduce((sum, s) => sum + s.dv, 0);
+/** The least Δv (m/s) that brings the craft home from this path; null where there is no simple answer. */
+export function homeNeed(o: OrbitState): number | null {
+  const {mu, radius} = o.body;
+  if (o.bodyId === 'moon') {
+    if (o.energy >= 0) {
+      const exit = lunarEscape(
+        o.r.clone().add(o.center),
+        o.relativeVelocity.clone().add(o.bodyVelocity),
+        o.universalTime
+      );
+      // On the pass itself, or once it is over: whichever takes less.
+      const ways = [
+        exit && homeNeed(exit.orbit),
+        ...[o, exit?.orbit].map(way => way && followHome(way, {aim: HOME_PERIAPSIS, lead: 0})?.deltaV)
+      ].filter(dv => typeof dv === 'number');
+      return ways.length ? Math.min(...ways) : null;
+    }
+    // At the lowest point, where a burn does most; from the ground the climb comes before it.
+    const low = Math.max(o.periapsis, 0) + radius,
+      escape = Math.sqrt(LEAVING ** 2 + (2 * mu) / low);
+    return o.periapsis < 0 ? null : escape - Math.sqrt(2 * (o.energy + mu / low));
+  }
+  if (o.periapsis <= PRIMARY.atmosphereTop) return 0;
+  // At the highest point, where the least brings the lowest one down.
+  if (o.energy >= 0) return null;
+  const high = radius + o.apoapsis,
+    low = radius + HOME_PERIAPSIS,
+    speed = (r: number) => Math.sqrt((2 * mu * r) / (high * (high + r)));
+  return speed(radius + o.periapsis) - speed(low);
+}
+/** The least Δv (m/s) from the Moon's ground to an orbit about it and home: together the speed that leaves from there. */
+export const groundNeed = (): number => Math.sqrt(LEAVING ** 2 + (2 * MOON.mu) / MOON.radius);
+export interface Shortfall {
+  need: number;
+  have: number;
+}
+/** What is missing when the craft surely cannot get home any more; null while it can, or may. */
+export function strandedBy(
+  f: Parameters<typeof burnStages>[0] & {landed?: boolean},
+  o: OrbitState
+): Shortfall | null {
+  const need = f.landed && o.bodyId === 'moon' ? groundNeed() : homeNeed(o);
+  if (!need || need < 1) return null;
+  const have = deltaVLeft(f);
+  return have < need * SURE ? {need, have} : null;
+}
+/** A pass by the Moon: what staying there takes, and where the path goes without a burn. */
+export interface Flyby {
+  /** The Δv the craft has pays for a circle at the lowest point and for the way home from it. */
+  affords: boolean;
+  /** The height (m) over the planet at which the path passes it after the Moon; null: it does not come back. */
+  home: number | null;
+}
+export function flyby(f: Parameters<typeof burnStages>[0], o: OrbitState): Flyby | null {
+  if (o.bodyId !== 'moon' || o.energy <= 0) return null;
+  const {mu, radius} = o.body,
+    low = Math.max(o.periapsis, 0) + radius,
+    round = Math.sqrt(mu / low),
+    capture = Math.sqrt(2 * (o.energy + mu / low)) - round,
+    back = Math.sqrt(LEAVING ** 2 + (2 * mu) / low) - round,
+    way = followLeaving(o);
+  return {
+    affords: deltaVLeft(f) >= (capture + back) * SURE,
+    home: way && way.time !== null && way.orbit.energy < 0 ? way.periapsis : null
+  };
+}
+/** Metres a second for a sentence. */
+const dv = (n: number) => String(Math.round(n));
+/** What a burn of `need` m/s lacks, in one sentence; '' when the craft has it. */
+export function shortText(need: number, have: number, about = '約'): string {
+  return have >= need
+    ? ''
+    : '必要なΔvは' +
+        about +
+        ' ' +
+        dv(need) +
+        ' m/s、残りは ' +
+        dv(have) +
+        ' m/s：あと約 ' +
+        dv(Math.max(1, need - have)) +
+        ' m/s 足りません';
+}
+/** The lit stage lacks it, the craft does not. */
+export const nextStageText = (need: number, lit: number): string =>
+  '必要なΔvは約 ' + dv(need) + ' m/s、いまの段は ' + dv(lit) + ' m/s まで。次の段に点火してから作れます';
+/** What to do about too little Δv. */
+const REFUEL = '。燃料のある機体とドッキングして給油すれば帰れます';
+/** Why no plan home was found from this orbit about the Moon, and what helps. `need`: of the plan that was found but not affordable. */
+export function returnMissing(
+  f: Parameters<typeof burnStages>[0],
+  o: OrbitState,
+  need: number | null,
+  lit: number
+): string {
+  const have = deltaVLeft(f),
+    least = need ?? homeNeed(o);
+  if (least !== null && have < least) return shortText(least, have, need ? '約' : '少なくとも') + REFUEL;
+  if (need !== null && lit < need) return nextStageText(need, lit);
+  const wait = homewardIn(o.normal, o.universalTime),
+    tilt = (orbitInclination(o.r, o.relativeVelocity) ?? 0).toFixed(1);
+  if (wait > 0 && Number.isFinite(wait))
+    return (
+      '今の月の位置では、傾斜角 ' +
+      tilt +
+      '° のこの軌道から母星へ帰る噴射がありません。あと約 ' +
+      untilText(Math.ceil(wait / 600) * 600) +
+      ' で作れます（燃料は足りています：少なくとも約 ' +
+      dv(least ?? 0) +
+      '・残り ' +
+      dv(have) +
+      ' m/s）'
+    );
+  return o.eccentricity > 0.1
+    ? '軌道が細長い（近点 ' +
+        altitudeText(o.periapsis) +
+        '・遠点 ' +
+        altitudeText(o.apoapsis) +
+        '）ため、帰る噴射が見つかりません。先に円軌道化すると見つかります'
+    : '';
+}

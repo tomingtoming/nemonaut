@@ -20,8 +20,11 @@ import {powerTotals} from './power.js';
 import {powerReport} from './power-report.js';
 import type {SpeedMode} from './speed-frame.js';
 import {atmosphere} from './planet.js';
+import {flightGrip, UNSTABLE} from './aero-stability.js';
+import {instrumentForward} from './command-frame.js';
 import {noseRate, pushText, thrustTurn, TURN_EARLIEST, turnWithin} from './thrust-turn.js';
-import {surfaceAngularVelocity} from './surface-frame.js';
+import {surfaceAngularVelocity, surfaceRelativeVelocity} from './surface-frame.js';
+import {inAirAsAircraft, steering, steeringError, type Steering} from './steered-attitude.js';
 const DEG = 180 / Math.PI;
 /**
  * off; manual: the player's keys steer; rails: fast time holds every attitude; power: the wheels have no
@@ -61,6 +64,8 @@ export interface AttitudeReading {
   arrival: number | null;
   /** The charge ends before that turn does. */
   runsOut: boolean;
+  /** A rocket whose controls have lost the nose to the air: it turns over (aero-stability.ts). */
+  losing: boolean;
 }
 export interface AttitudeContext {
   /** An attitude key is held. */
@@ -75,6 +80,8 @@ interface Memory {
   parts: unknown;
   /** Flight time since which the craft has been unsettled. */
   unsettledAt: number | null;
+  /** Degrees between the nose and the flight through the air at that time; null out of the air. */
+  flowAngle: number | null;
 }
 const memories = new WeakMap<object, Memory>();
 const wheel = (p: FlightPart) => !!PARTS[p.type].reactionTorque && p.reactionEnabled !== false;
@@ -116,15 +123,53 @@ function battery(f: Flight, known: Memory | undefined): BatteryReading | null {
     draining: empty || (left !== null && (low || left < (before?.draining ? 480 : DRAIN_WARNING)))
   };
 }
-/** An aircraft (a rover, a boat) in the air steers with its surfaces: the wheels' torque says nothing about it. */
-export const inAirAsAircraft = (f: Flight): boolean =>
-  !f.rocketAxes && !!f.orbit && f.orbit.altitude < (f.orbit.body.atmosphereTop ?? 0);
+/** The nose off the flight from which a runaway is called one, and below which it is over (degrees), and the rate (°/s). */
+const LOST_FROM = 10,
+  LOST_UNTIL = 8,
+  LOST_RATE = 10;
+/**
+ * Whether the air turns the climbing craft over: it is further off its flight than any steering needs, goes on
+ * that way, and the air pushes harder than the SAS answers. Said until the nose is back or the air is thin.
+ */
+function losesNose(
+  f: Flight,
+  known: Memory | undefined,
+  grounded: boolean
+): {now: boolean; angle: number | null} {
+  const was = known?.reading.losing ?? false,
+    speed = f.telemetry.surfaceSpeed ?? 0;
+  if (grounded || !f.rocketAxes || f.orbit?.bodyId !== 'planet' || speed < 30)
+    return {now: false, angle: null};
+  const angle =
+    instrumentForward(true, f.instrumentRotation)
+      .applyQuaternion(f.q)
+      .angleTo(surfaceRelativeVelocity(f.pos, f.vel, f.universalTime)) * DEG;
+  // Tumbling, the nose passes its flight again and again: it is back when it stays there.
+  if (was ? angle < LOST_UNTIL && noseRate(f) < LOST_RATE : angle < LOST_FROM || f.orbit.vertical <= 0)
+    return {now: false, angle};
+  const grip = flightGrip(f);
+  if (!grip || (was && f.orbit.vertical < 0 && f.throttle === 0)) return {now: false, angle};
+  // A capsule that comes home blunt end first, or a craft with its engine off, is not steered into its flight.
+  return {
+    now:
+      was ||
+      // Between two stages nothing steers for a moment: that is no loss yet.
+      ((f.telemetry.engineForce?.length() ?? 0) > 1 &&
+        grip.share > UNSTABLE &&
+        known?.flowAngle != null &&
+        angle > known.flowAngle),
+    angle
+  };
+}
+/** An aircraft in the air steers with its surfaces: the wheels' torque says nothing about it. */
+export {inAirAsAircraft};
 /** Reads the flight (four times a second) and remembers the reading. */
 export function readAttitude(f: Flight, {manual, rails}: AttitudeContext): AttitudeReading {
   const known = memories.get(f),
     grounded = f.landed || !!f.telemetry.groundContact,
     rate = (grounded ? f.omega.clone().sub(surfaceAngularVelocity()) : f.omega).length() * DEG,
-    error = f.sas && f.holdQ ? f.q.angleTo(f.holdQ) * DEG : null,
+    // Kept on a direction by numbers the angle is to that direction, not to what the SAS is told meanwhile.
+    error = f.sas && f.holdQ ? (steeringError(f) ?? f.q.angleTo(f.holdQ) * DEG) : null,
     charge = battery(f, known),
     held = known?.reading.sas === 'holding',
     settled = (error ?? 0) < (held ? 5 : 2) && rate < (held ? 1 : 0.3),
@@ -193,14 +238,27 @@ export function readAttitude(f: Flight, {manual, rails}: AttitudeContext): Attit
       }
     }
   }
-  const pushed = sas === 'turning' && f.sasMode === 'hold' && !grounded && air >= 50,
-    reading = {sas, error, pushed, rate, noseRate: noseRate(f), battery: charge, turn, arrival, runsOut};
+  const losing = losesNose(f, known, grounded),
+    pushed = sas === 'turning' && f.sasMode === 'hold' && !grounded && air >= 50,
+    reading = {
+      sas,
+      error,
+      pushed,
+      rate,
+      noseRate: noseRate(f),
+      battery: charge,
+      turn,
+      arrival,
+      runsOut,
+      losing: losing.now
+    };
   memories.set(f, {
     reading,
     time: f.universalTime,
     stored: charge?.stored ?? 0,
     parts: f.parts,
-    unsettledAt
+    unsettledAt,
+    flowAngle: losing.angle
   });
   return reading;
 }
@@ -244,11 +302,51 @@ export function sasDirectionName(
 ): string {
   return (shown === 'target' && FRAMED[frame][mode]) || (DIRECTIONS[mode] ?? mode);
 }
+const degrees = (v: number, digits: number): string =>
+  String(Math.round(Math.abs(v))).padStart(digits, '0') + '°';
+/** A direction the SAS is kept on by numbers, e.g. 'HDG 090° PIT +45° ROL 0°', or by its name. */
+export function steeringName({mode, heading, pitch, roll}: Steering): string {
+  if (mode !== 'surface') return STEERED[mode];
+  return (
+    'HDG ' +
+    degrees(Math.round(heading) % 360, 3) +
+    ' PIT ' +
+    signed(pitch) +
+    (roll === null ? '' : ' ROL ' + signed(roll))
+  );
+}
+/** The same where there is little room: 'H090° P+45° R0°'. */
+export const steeringShort = (s: Steering): string =>
+  steeringName(s).replace('HDG ', 'H').replace('PIT ', 'P').replace('ROL ', 'R');
+const signed = (v: number): string => (Math.round(v) ? (v < 0 ? '−' : '+') : '') + degrees(v, 1);
+const STEERED: Record<Exclude<Steering['mode'], 'surface'>, string> = {
+  horizontal: '水平逆行',
+  antitarget: '反目標',
+  relativePrograde: '相対順行'
+};
+/**
+ * The state of an SAS kept on such a direction: like any other's, but a key only interrupts it, and in the
+ * air it may never get there.
+ */
+export function steeredStateText(f: Flight, reading: AttitudeReading): string {
+  if (f.landed || f.telemetry.groundContact) return '離れたら向ける';
+  if (reading.sas === 'manual') return '手動（離すと戻る）';
+  if (reading.sas === 'rails') return '姿勢固定（後で向ける）';
+  if (reading.pushed && reading.noseRate < 0.7 && (reading.error ?? 0) >= 2)
+    return '空気で ずれ ' + Math.round(reading.error ?? 0) + '°';
+  // Without electricity the angle that is left stands beside the reason, as for any direction of the player's.
+  return sasStateText(reading, reading.pushed);
+}
+/** °/s of the nose above which a craft in the air is not called held. */
+export const STILL_TURNING = 3;
 /** The state in words, with how far off the nose is while it is on its way. `guided`: an autopilot moves the attitude it holds. */
 export function sasStateText(
-  {sas, error, pushed, arrival, runsOut}: AttitudeReading,
+  {sas, error, pushed, arrival, runsOut, losing, noseRate}: AttitudeReading,
   guided = false
 ): string {
+  if (losing && sas !== 'off' && sas !== 'rails') return '舵が負けて回転中';
+  // Let go in the middle of a turn: held is what stands still.
+  if (pushed && !guided && noseRate >= STILL_TURNING) return '回転を止めています';
   // An autopilot that waits without electricity steers nothing: the angle to what the SAS once held says nothing.
   if (guided && sas === 'power') return '電力切れ';
   // Short: beside it stands the direction it turns to.
@@ -338,6 +436,17 @@ export function attitudeWays(f: Flight, power = true): string[] {
 /** The hint about an SAS that cannot hold the craft: why, and what helps. Null while the SAS does its work. */
 export function attitudeHelp(f: Flight, touch: boolean): (Prompt & {level: 'warn'}) | null {
   const reading = attitudeReading(f);
+  // Flown out of a full turn-over with four finless stacks and Surveyor: upright by the SAS at half thrust all
+  // five were righted within 8 to 35 s, though the shortest and Surveyor were lost again later; at full thrust
+  // four were; with the engine off all five fell to the ground.
+  if (reading?.losing)
+    return {
+      key: '',
+      text: touch
+        ? '舵が空気に負けた：SAS「天頂」・推力は半分（切らない）'
+        : '舵が空気に負けています：SAS「天頂」・推力は半分くらいに（エンジンは切らない）',
+      level: 'warn'
+    };
   if (reading?.runsOut)
     return {
       key: '',

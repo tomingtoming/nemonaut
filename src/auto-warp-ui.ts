@@ -127,7 +127,11 @@ export function pointApproach(now: number, flown: boolean, ignitionIn: () => num
     return null;
   }
   if (!phase) {
-    if (!flown) announceWarp(point.reached ?? point.event + ' あと ' + POINT_LEAD + '秒：1倍へ戻しました');
+    if (!flown) {
+      const text = point.reached ?? point.event + ' あと ' + POINT_LEAD + '秒：1倍へ戻しました';
+      announceWarp(text);
+      point.arrived?.(text);
+    }
     point = null;
   }
   return phase;

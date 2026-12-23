@@ -7,6 +7,7 @@ import {partCenter, partRotation} from './aero.js';
 import {bodyAltitude, bodyUp, relativeMotion} from './celestial.js';
 import {PARTS} from './catalog.js';
 import {centerOfMass} from './center-of-mass.js';
+import {enginesPush, type DrivenVessel} from './coast-flight.js';
 
 export type RecoveryVessel = Pick<
   import('./core.js').Flight,
@@ -22,7 +23,18 @@ export type RecoveryVessel = Pick<
   | 'crashed'
   | 'time'
   | 'landed'
->;
+> &
+  Partial<Omit<DrivenVessel, 'parts' | 'throttle'>>;
+/** The throttle does nothing: closed, or left open on a craft without a lit engine that has propellant, or a drive. */
+function idle(v: RecoveryVessel): boolean {
+  if (v.throttle === 0) return true;
+  const {parts, throttle, started, active, fuel, networks} = v;
+  if (started === undefined || !active || !fuel || !networks) return false;
+  return (
+    !parts.some(p => PARTS[p.type].poweredWheel || PARTS[p.type].thrustMedium === 'water') &&
+    !enginesPush({parts, throttle, started, active, fuel, networks})
+  );
+}
 export interface RecoveryStatus {
   recoverable: boolean;
   bodyId: string;
@@ -34,7 +46,7 @@ export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
     quiet =
       surfaceRelativeVelocity(centerOfMass(v), v.vel, v.universalTime, motion.body).length() < 0.8 &&
       v.omega.clone().sub(surfaceAngularVelocity(motion.body)).length() < 0.15 &&
-      v.throttle === 0;
+      idle(v);
   const afloat =
     motion.body.id === 'planet' &&
     v.parts.some(p => {
@@ -60,14 +72,16 @@ export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
   return {
     recoverable,
     bodyId: motion.body.id,
-    action: recoverable ? '回収' : '運用終了',
+    action: recoverable ? '回収' : '片づける',
     reason: v.crashed
       ? '機体損傷'
       : recoverable
         ? afloat
           ? '着水・静止'
           : '着地・静止'
-        : '飛行中または移動中'
+        : v.landed || afloat
+          ? '動いている'
+          : '飛行中'
   };
 }
 
@@ -83,7 +97,7 @@ export function retireVessel(record: SavedFlight, partId: string, mode: string):
     vessels = fleet(root);
     const target = vessels.find(v => v.parts.some(p => p.id === partId));
     if (!target) throw Error('対象の機体が見つかりません');
-    if (!['recover', 'terminate'].includes(mode)) throw Error('運用終了の操作が不正です');
+    if (!['recover', 'terminate'].includes(mode)) throw Error('片づける操作が不正です');
     const status = recoveryStatus(target);
     if (mode === 'recover' && !status.recoverable)
       throw Error('回収には損傷のない着地・着水状態と停止が必要です');
@@ -103,7 +117,7 @@ export function retireVessel(record: SavedFlight, partId: string, mode: string):
         name: target.vesselName || '機体',
         parts: target.parts.length,
         bodyId: status.bodyId,
-        action: mode === 'recover' ? '回収' : '運用終了'
+        action: mode === 'recover' ? '回収' : '片づける'
       }
     };
   } finally {

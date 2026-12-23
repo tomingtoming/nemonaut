@@ -5,11 +5,9 @@ import {showBrakeState} from './flight-controls.js';
 import {QUICK_SAVE_KEY as flightSaveKey, MAX_QUICK_SAVE_LENGTH} from './game-storage.js';
 import {worldFromFlight} from './world-save.js';
 import {loadFlight, type SavedFlight} from './flight-save.js';
-import {stoppedPilots} from './pilot-release.js';
-import {demoPilotStarted} from './demo-pilot.js';
+import {savedDemo, stoppedPilots} from './pilot-release.js';
+import {LANDING_NAME} from './rocket-landing-panel.js';
 import {noteAutopilotStart} from './autopilot-status.js';
-import {ReturnPilot} from './return-pilot.js';
-import {LaunchPilot} from './launch-pilot.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
@@ -36,6 +34,15 @@ export function quickSave() {
     notify('飛行を保存できませんでした：' + errorMessage(e));
   }
 }
+/** Whether F9 has something to go back to. */
+export function hasQuickSave(): boolean {
+  if (state.practiceSession) return true;
+  try {
+    return !!localStorage.getItem(flightSaveKey);
+  } catch {
+    return false;
+  }
+}
 /** quickLoad as the player asks for it (the button, F9): behind the veil. */
 export function requestQuickLoad() {
   void transit('保存した飛行を読み込んでいます…', quickLoad, $('#quickLoad', 'button'));
@@ -60,20 +67,6 @@ export function quickLoad() {
     restoreView();
   }
 }
-function isSavedPilot(
-  value: unknown
-): value is {kind: 'return' | 'launch'; done: boolean; released: boolean} {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'kind' in value &&
-    (value.kind === 'return' || value.kind === 'launch') &&
-    'done' in value &&
-    typeof value.done === 'boolean' &&
-    'released' in value &&
-    typeof value.released === 'boolean'
-  );
-}
 export function restoreFlight(data: SavedFlight) {
   const draft = {
     parts: state.parts,
@@ -83,9 +76,6 @@ export function restoreFlight(data: SavedFlight) {
   };
   let restored;
   try {
-    const rawPilot = data.meta?.pilot,
-      pilot = isSavedPilot(rawPilot) ? rawPilot : undefined;
-    if (rawPilot && !pilot) throw Error('自動実演の保存形式が不正です');
     const restoredWorld = worldFromFlight(data);
     restored = loadFlight(data);
     // The switch for fine steering is the player's, not the flight's: loading leaves it alone.
@@ -116,24 +106,22 @@ export function restoreFlight(data: SavedFlight) {
     showBrakeState($('#brake', 'button'), restoredFlight.brake);
     // What stopped before the load belongs to the flight it replaced.
     noteAutopilotStart();
-    if (pilot) {
-      state.launchPilot = pilot.kind === 'return' ? new ReturnPilot() : new LaunchPilot();
-      state.launchPilot.done = pilot.done;
-      state.launchPilot.released = pilot.released;
-      demoPilotStarted();
-    }
     flightPanels().flightPause.set(true);
-    const stopped = stoppedPilots(data.meta);
+    const stopped = stoppedPilots(data.meta),
+      demo = savedDemo(data.meta);
     notify(
       '飛行を復元しました · 一時停止 · T+ ' +
         formatDuration(restoredFlight.time) +
-        (stopped.length ? ' · 自動操縦は停止：' + stopped.join('・') : '')
+        (stopped.length ? ' · 自動操縦は停止：' + stopped.join('・') : '') +
+        (demo ? ' · 実演はなくなりました。続きは「' + demo + '」で飛べます' : '')
     );
     // An ascent or a burn that was flying at the save can go on from here: the indicator offers it.
-    const {maneuverPanel, orbitalPanel} = flightPanels(),
+    const {maneuverPanel, orbitalPanel, landingPanel} = flightPanels(),
       reason = '飛行の読み込み';
-    if (stopped.includes('自動投入')) orbitalPanel.offer(restoredFlight, reason);
+    if (stopped.includes('自動投入') || demo === '自動投入') orbitalPanel.offer(restoredFlight, reason);
     else if (stopped.includes('自動噴射')) maneuverPanel.offer(restoredFlight, reason);
+    else if ((stopped.includes(LANDING_NAME) || demo) && restoredFlight.rocketAxes)
+      landingPanel.offer(restoredFlight, reason);
     return true;
   } catch (e) {
     if (restored && restored !== state.flight) restored.dispose();

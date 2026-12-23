@@ -1,6 +1,7 @@
 import {HELD} from './attitude-hold.js';
 import {PARTS} from './catalog.js';
 import {canControl} from './fleet.js';
+import {storageKey} from './app-id.js';
 import {ManeuverSession, remainingBurnPlan} from './maneuver-session.js';
 import {formatAltitude} from './ascent-status.js';
 import {formatDuration} from './orbit-plan.js';
@@ -43,8 +44,27 @@ import type {Flight} from './core.js';
 import {metrics} from './metrics.js';
 import {maneuverUntouched, type ManeuverNodeRecord} from './maneuver-node.js';
 import {plannedOrbit} from './plan-forecast.js';
+import {chainOf, planCount, planLabel, planNumber} from './maneuver-chain.js';
+import {advanceChain} from './chain-flight.js';
+import {followEncounter} from './moon-encounter.js';
 import type {PilotRelease} from './pilot-release.js';
 
+const AUTOSTAGE_KEY = storageKey('burn-autostage');
+function kept(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+function keep(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? '1' : '0');
+  } catch {}
+}
+/** What the button of a run of all does. */
+export const ALL_TIP =
+  '残りのマニューバを順に全部噴射します。1つ終わるごとに、次のマニューバを実際の軌道から計算し直します。待つ間の加速は「自動で時間加速」です';
 const NO_POWER = '電力切れで向きを変えられませんでした',
   TURN = '向き合わせ';
 export type ManeuverPanelFlight = Flight;
@@ -54,6 +74,8 @@ interface ManeuverWindow {
   power: HTMLSelectElement;
   timing: HTMLSelectElement;
   start: HTMLButtonElement;
+  /** Offered while more than one plan is left. */
+  all: HTMLButtonElement;
   status: HTMLOutputElement;
   readout: ReadoutRows;
 }
@@ -64,6 +86,8 @@ export interface ManeuverPanelState {
 export interface ManeuverPanelHooks {
   claim(): void;
   sync(): void;
+  /** Says that a plan is done and the next one is on. */
+  say?(text: string): void;
 }
 export interface ManeuverPanel {
   update(): void;
@@ -85,10 +109,12 @@ export interface ManeuverPanel {
   /** While burning: the settings its stop restores, for a flight record that does not resume it. */
   release(): PilotRelease | null;
 }
+/** Stands in a message for the words the start button has when it is read: they follow the clock. */
+const START = '\u0001';
 export function mountManeuverPanel(
   root: Document,
   getState: () => ManeuverPanelState,
-  {claim, sync}: ManeuverPanelHooks
+  {claim, sync, say = () => {}}: ManeuverPanelHooks
 ): ManeuverPanel {
   const session = new ManeuverSession(),
     button = root.createElement('button');
@@ -103,10 +129,22 @@ export function mountManeuverPanel(
     message = '待機',
     /** The thrust and timing the next start uses: the window's selects, kept while it is closed. */
     chosen = {throttle: 0.1, timing: 'center'},
+    /** A stage that runs dry is dropped and the next one lit: off until the player ticks it, then remembered. */
+    autostage = kept(AUTOSTAGE_KEY),
     /** The charge was not expected to cover the turn of this run: said until the craft is pointed. */
     shortage = '',
     /** The plan the craft was last pointed along by the player's button. */
-    aligned: ManeuverNodeRecord | null | undefined = null;
+    aligned: ManeuverNodeRecord | null | undefined = null,
+    /**
+     * Between two plans of a run of all: the way to the Moon is burnt, the burn into its orbit is worked out
+     * in the Moon's sphere of influence. The vessel coasts, its attitude is the player's.
+     */
+    transit: ManeuverPanelFlight | null = null;
+  /** The vessel's chain has more to fly after its present plan. */
+  const more = (f: ManeuverPanelFlight): boolean => chainOf(f).later.length > 0;
+  const label = (f: ManeuverPanelFlight | null | undefined): string => (f ? planLabel(f) : '');
+  const named = (f: ManeuverPanelFlight | null | undefined): string =>
+    '自動噴射' + (label(f) && ' ' + label(f));
   const close = () => {
     ui?.panel.remove();
     ui = null;
@@ -126,7 +164,7 @@ export function mountManeuverPanel(
     const parts = off
       .filter(([, by]) => Math.abs(by) >= 1000)
       .map(([name, by]) => name + ' ' + (by > 0 ? '+' : '−') + (Math.abs(by) / 1000).toFixed(1) + ' km');
-    return parts.length ? ' · 計画との差 ' + parts.join(' / ') : '';
+    return parts.length ? ' · 予定との差 ' + parts.join(' / ') : '';
   };
   /** The burn did not start for want of attitude, and that for want of electricity. */
   const endReason = (f: ManeuverPanelFlight): string =>
@@ -136,7 +174,7 @@ export function mountManeuverPanel(
   /** The burn gave the vessel back: say why, in the window until the next start and on the indicator. */
   const ended = (f: ManeuverPanelFlight, reason: string, done = false, turned = false) => {
     if (turned && done) {
-      message = '計画の向きにそろいました。点火の時刻に噴射してください（「残りを噴射」なら自動）';
+      message = 'マニューバの向きにそろいました。点火の時刻に噴射してください（「' + START + '」なら自動）';
       noteAutopilotStop(TURN, reason, {
         done,
         resume: () => engage(),
@@ -163,22 +201,76 @@ export function mountManeuverPanel(
       : '停止：' +
         reason +
         rest +
-        (plan ? ' · 「' + (maneuverUntouched(plan) ? '実行開始' : '残りを噴射') + '」で再開' : '') +
+        (plan ? ' · 「' + START + '」で再開' : '') +
         (reason === NO_POWER ? ' · ' + powerWays(f, false) : '');
+    // The rest of the chain is said with it: what the player may go on with.
+    const {number, total} = planNumber(f),
+      next = done && more(f) ? ' · 次はマニューバ ' + (number + 1) + '/' + total : '';
+    if (next) message += next;
     noteAutopilotStop(
-      turned ? TURN : '自動噴射',
-      done ? '予定噴射を完了' + shortfall(f, plan) : reason,
+      turned ? TURN : named(f),
+      done ? '予定噴射を完了' + shortfall(f, plan) + next : reason,
       done
         ? {done}
         : plan
           ? {
-              resume: () => engage(turned),
+              resume: () => engage(turned, !turned && chainOf(f).all),
               resumable: () => getState().flight === f && f.maneuver === plan && !plan.complete && !f.crashed
             }
           : {}
     );
   };
+  /** The run of all stands still before plan `next`: why, and the way on. */
+  const paused = (f: ManeuverPanelFlight, reason: string) => {
+    const {edits} = chainOf(f);
+    message = '停止：' + reason;
+    noteAutopilotStop(f.maneuver && !f.maneuver.complete ? named(f) : '自動噴射', reason, {
+      resume: () => goOn(f, false),
+      // Until the plans are others than those it stopped at.
+      resumable: () =>
+        getState().flight === f && !f.crashed && planCount(f) > 0 && chainOf(f).edits === edits && !f.throttle
+    });
+  };
+  /**
+   * A run of all goes on with the next plan: computed for the orbit that was reached, then engaged; on the way
+   * to the Moon it waits. '' or why it cannot.
+   */
+  const goOn = (f: ManeuverPanelFlight, on = true): string => {
+    const {number} = planNumber(f),
+      finished = !!f.maneuver?.complete,
+      way = advanceChain(f),
+      ready = way.kind === 'next' || (!!f.maneuver && !f.maneuver.complete);
+    chainOf(f).all = true;
+    if (way.kind === 'wait') {
+      if (transit !== f) {
+        noteAutopilotStart();
+        if (!on) claim();
+      }
+      transit = f;
+      message = '月の重力圏に入ると、次のマニューバを計算し直して続けます';
+      return '';
+    }
+    transit = null;
+    const refused = ready
+      ? engage(false, true, on)
+      : 'マニューバ ' + (number + 1) + '：' + (way.reason || '続けられません');
+    if (refused) paused(f, refused);
+    else if (finished) say('マニューバ ' + number + ' を完了 → ' + label(f));
+    return refused;
+  };
+  /** The burn of a run of all is done: on with the chain, else as after any burn. */
+  const finished = (f: ManeuverPanelFlight, reason: string, done: boolean, turned: boolean) => {
+    if (done && !turned && chainOf(f).all && more(f)) goOn(f);
+    else ended(f, reason, done, turned);
+  };
   const stop = (reason = '停止ボタン') => {
+    if (transit) {
+      const waiting = transit;
+      transit = null;
+      if (reason) paused(waiting, reason);
+      else message = '待機';
+      return;
+    }
     const f = session.owner,
       turned = session.turnOnly;
     if (!f) return;
@@ -187,17 +279,24 @@ export function mountManeuverPanel(
     else message = '待機';
     sync();
   };
-  /** Burns the fixed node, or what is left of it; returns '' or why it does not. `turnOnly`: only points the craft along it. */
-  const engage = (turnOnly = false): string => {
+  /**
+   * Burns the fixed node, or what is left of it; returns '' or why it does not. `turnOnly`: only points the craft
+   * along it. `all`: the plans after it too. `on`: a run of all goes on, the vessel is its own already.
+   */
+  const engage = (turnOnly = false, all = false, on = false): string => {
     const f = getState().flight,
       // Who asks for the autopilot gives it the throttle: it is not left to the player to close it first.
       open = f?.throttle ?? 0;
     try {
       update();
       if (f && !session.owner) f.throttle = 0;
-      session.start(f, chosen, turnOnly);
-      metrics.autopilot('maneuver');
-      claim();
+      session.start(f, {...chosen, autostage}, turnOnly);
+      transit = null;
+      if (f && !turnOnly) chainOf(f).all = all;
+      if (!on) {
+        metrics.autopilot('maneuver');
+        claim();
+      }
       if (!f) missing('自動噴射の対象機体');
       noteAutopilotStart();
       const left = session.planned.toFixed(1) + ' m/s',
@@ -240,11 +339,11 @@ export function mountManeuverPanel(
       turn = thrustTurn(f, angle, turnWithin(early ? TURN_EARLIEST : ignition));
     if (!turn) return null;
     return {
-      text: '弱い噴射' + pushText(turn) + 'で計画の向きへ回せます',
+      text: '弱い噴射' + pushText(turn) + 'でマニューバの向きへ回せます',
       wait: early
-        ? '点火の直前（60秒前から）に使います。早いと軌道が変わり、計画とずれます'
+        ? '点火の直前（60秒前から）に使います。早いと軌道が変わり、マニューバとずれます'
         : ignition < 0 && maneuverUntouched(plan) && !plan.onAlignment
-          ? '予定時刻を過ぎています。先に計画の時刻を選び直してください'
+          ? '予定時刻を過ぎています。先に予定時刻を選び直してください'
           : '',
       early,
       only: batteryOut(f)
@@ -261,7 +360,7 @@ export function mountManeuverPanel(
     let burnTime = NaN,
       ignitionIn = n.universalTime - f.universalTime;
     try {
-      const plan = remainingBurnPlan(f, n, n === node ? chosen : {});
+      const plan = remainingBurnPlan(f, n, {...(n === node ? chosen : {}), autostage});
       burnTime = plan.duration;
       // An overdue plan's own start is only its alignment deadline.
       ignitionIn = plan.late
@@ -369,8 +468,10 @@ export function mountManeuverPanel(
   }
   function update() {
     const {flight: f, atCenter} = getState();
+    if (transit && (transit !== f || atCenter || !more(transit)))
+      stop(more(transit) ? '機体の切り替え' : 'マニューバの変更');
     if (session.owner && (session.owner !== f || atCenter)) stop('機体の切り替え');
-    else if (session.owner && session.node !== f?.maneuver) stop('計画の変更');
+    else if (session.owner && session.node !== f?.maneuver) stop('マニューバの変更');
     if (bound !== f || node !== f?.maneuver) {
       // A stop keeps its reason; a new vessel or plan starts afresh.
       if (bound !== f || f?.maneuver) message = '待機';
@@ -391,19 +492,23 @@ export function mountManeuverPanel(
       return;
     }
     const clock = session.owner || ui ? timing() : null,
+      run = session.owner ?? transit,
       // With an autopilot's trouble in it, as the indicator has it.
-      {phase, next} = (session.owner && autopilotStatus()) || doing(clock);
-    button.textContent = session.owner ? '自動噴射 · ' + phase : '自動噴射';
+      {phase, next} = (run && autopilotStatus()) || doing(clock);
+    button.textContent = run ? '自動噴射 · ' + phase : '自動噴射';
     if (!ui) return;
-    const {start, halt, power, timing: when, status, readout} = ui,
-      flying = !!session.owner;
+    const {start, all, halt, power, timing: when, status, readout} = ui,
+      flying = !!run;
     const press = burnStartLabel(
       !node || maneuverUntouched(node),
       flying || !node || node.complete ? null : clock
     );
     setText(start, press.label);
     setTitle(start, press.note);
-    start.disabled = flying || !node || node.complete;
+    // With later plans the finished one makes way for the next.
+    start.disabled = flying || ((!node || node.complete) && !more(f));
+    all.hidden = !more(f);
+    all.disabled = flying;
     halt.disabled = !flying;
     power.disabled = when.disabled = fixed(node) || flying;
     setText(
@@ -413,15 +518,15 @@ export function mountManeuverPanel(
           ? '予定より遅れて噴射中'
           : '予定どおり噴射中'
         : !node && !flying && message === '待機'
-          ? 'マップで計画を作成してください'
+          ? 'マップでマニューバを作成してください'
           : // Burnt by hand after a stop: there is nothing left to resume.
             !flying && node?.complete && message.startsWith('停止')
-            ? 'この計画は噴射済みです'
-            : message
+            ? 'このマニューバは噴射済みです'
+            : message.replace(START, press.label)
     );
-    readout.set(phase, next, [
+    readout.set((label(f) && label(f) + ' · ') + phase, next, [
       [
-        'Δv 残り / 計画',
+        'Δv 残り / 予定',
         node
           ? Math.hypot(...node.remaining).toFixed(1) + ' / ' + Math.hypot(...node.impulse).toFixed(1) + ' m/s'
           : '—'
@@ -483,12 +588,16 @@ export function mountManeuverPanel(
     }
     const start = root.createElement('button');
     start.textContent = '実行開始';
+    const all = root.createElement('button');
+    all.textContent = 'すべて実行';
+    all.title = ALL_TIP;
     const halt = root.createElement('button');
     halt.textContent = '停止';
     const status = root.createElement('output');
     status.setAttribute('role', 'status');
     const readout = readoutRows(root);
     start.onclick = () => void engage();
+    all.onclick = () => void begin(true);
     halt.className = 'apStop';
     halt.onclick = () => {
       stop();
@@ -506,35 +615,96 @@ export function mountManeuverPanel(
       label.append(text, control);
       return label;
     };
+    const staging = root.createElement('input'),
+      staged = root.createElement('label');
+    staging.type = 'checkbox';
+    staging.checked = autostage;
+    staged.className = 'autoWarp burnStaging';
+    staged.title =
+      '燃え尽きた段を切り離し、次の段に点火して続けます。燃料の残る段や操縦席は切り離さず、パラシュートの段の前では止まります';
+    staged.append(staging, '自動で次段へ進む');
+    staging.onchange = () => {
+      autostage = staging.checked;
+      keep(AUTOSTAGE_KEY, autostage);
+      session.setAutostage(autostage);
+      if (!session.owner && !message.startsWith('停止')) message = '待機';
+      update();
+    };
     panel.content.append(
       labelled('推力', power),
       labelled('点火の時刻', timing),
+      staged,
       start,
+      all,
       halt,
       autoWarpToggle(root),
       readout.element,
       status
     );
-    ui = {panel, power, timing, start, halt, status, readout};
+    ui = {panel, power, timing, start, all, halt, status, readout};
     configure(ui);
     update();
   }
   function step(f: ManeuverPanelFlight, dt: number, manual = false) {
+    if (transit) {
+      if (transit !== f) stop('機体の切り替え');
+      else if (f.orbit?.bodyId === 'moon' || !encounterAhead(f)) goOn(f);
+      return;
+    }
     const was = session.owner;
     if (!was) return;
     const phase = session.state,
       {steering, turnOnly: turned} = session;
     session.step(f, dt, manual);
-    if (!session.owner) ended(was, endReason(was), session.state === 'complete', turned);
+    if (!session.owner) finished(was, endReason(was), session.state === 'complete', turned);
     if (phase !== session.state || steering !== session.steering) sync();
   }
   button.onclick = open;
+  /** Seconds until the coasting vessel enters the Moon's sphere of influence; null when it does not. */
+  function encounterAhead(f: ManeuverPanelFlight): number | null {
+    const enter = f.orbit && followEncounter(f.orbit)?.enter;
+    return enter == null ? null : enter - f.universalTime;
+  }
+  /** Starts from the buttons: the plan of the vessel, or the next one where that is done or was taken out. */
+  function begin(all: boolean): string {
+    const f = getState().flight;
+    if (f && more(f) && (!f.maneuver || f.maneuver.complete)) {
+      if (all) {
+        const refused = goOn(f, false);
+        update();
+        return refused;
+      }
+      const way = advanceChain(f);
+      if (way.kind === 'wait')
+        return '月の重力圏に入ると計算し直します。入るまで待つ間も続けるのは「すべて実行」です';
+      if (way.kind !== 'next') return way.reason;
+    }
+    return engage(false, all);
+  }
   registerAutopilot(() => {
+    if (transit) {
+      const f = transit,
+        wait = encounterAhead(f),
+        {number, total} = planNumber(f);
+      return {
+        id: 'burn',
+        name: '自動噴射 マニューバ ' + (number + 1) + '/' + total,
+        phase: '月の重力圏に入るのを待っています',
+        next:
+          (wait === null ? '' : '月の重力圏まで ' + formatDuration(wait) + ' · ') +
+          '入ったら月を回る噴射を計算し直します',
+        steers: true,
+        stop: () => {
+          stop();
+          update();
+        }
+      };
+    }
     if (!session.owner) return null;
     const clock = timing();
     return {
       id: session.turnOnly ? 'turn' : 'burn',
-      name: session.turnOnly ? TURN : '自動噴射',
+      name: session.turnOnly ? TURN : named(session.owner),
       ...doing(clock),
       warn: !session.lit && (!!shortage || !!session.turn || runsLow(clock)),
       // Burning, or turning the craft with the engine, it does not wait for the wheels.
@@ -557,33 +727,34 @@ export function mountManeuverPanel(
     }
   });
   registerBurnExecution({
-    start: () => engage(),
+    start: (all = false) => begin(all),
     stop: reason => {
       stop(reason);
       update();
     }
   });
   // The map's own plan buttons change what the burn flies: it stops before they act.
-  const planning =
-    '#fixManeuver,#clearManeuver,#capturePanel button,#returnPanel button,#departurePanel button';
+  const planning = '#capturePanel button,#returnPanel button,#departurePanel button';
   for (const type of ['input', 'click', 'change'])
     root.addEventListener(
       type,
       e => {
         const target = e.target;
-        if (!session.owner || !isControlTarget(target)) return;
-        const reason = takeoverControl(target) || (target.closest?.(planning) ? '計画の変更' : '');
-        if (reason) preserveManualControlEdit(target, () => stop(reason));
+        if (!(session.owner || transit) || !isControlTarget(target)) return;
+        const reason = takeoverControl(target) || (target.closest?.(planning) ? 'マニューバの変更' : '');
+        // Between two burns the attitude is the player's.
+        if (reason && !(transit && reason === 'SAS操作'))
+          preserveManualControlEdit(target, () => stop(reason));
       },
       true
     );
   window.addEventListener(
     'keydown',
     e => {
-      const f = session.owner;
+      const f = session.owner ?? transit;
       if (!f || !acceptsFlightKey(e.target, e.code)) return;
       const reason = takeoverKey(e);
-      if (!reason) return;
+      if (!reason || (transit && reason.startsWith('SAS操作'))) return;
       stop(reason);
       if (e.code === 'KeyX' || e.code === 'KeyZ') {
         f.throttle = e.code === 'KeyZ' ? 1 : 0;
@@ -597,7 +768,10 @@ export function mountManeuverPanel(
     update,
     step,
     offer: (f, reason) => {
-      if (!f.maneuver || f.maneuver.complete) return;
+      if (!f.maneuver || f.maneuver.complete) {
+        if (more(f)) paused(f, reason);
+        return;
+      }
       // The window takes the vessel and its plan over first: that wipes what it said before.
       update();
       ended(f, reason);
@@ -605,7 +779,7 @@ export function mountManeuverPanel(
     stop,
     close,
     get active() {
-      return !!session.owner;
+      return !!(session.owner || transit);
     },
     warpBudget: f => maneuverWarpBudget(session, f),
     burnWait: f =>
@@ -619,15 +793,32 @@ export function mountManeuverPanel(
     get burnReady() {
       return burnReady(session);
     },
-    autoWarp: f => burnPhase(session, f, WARP_LEAD),
+    autoWarp: f => {
+      if (transit !== f || !transit) return burnPhase(session, f, WARP_LEAD);
+      const wait = encounterAhead(f);
+      return wait === null
+        ? null
+        : {
+            key: 'moon',
+            event: '月の重力圏まで',
+            eventIn: wait,
+            // Past its edge, so that the last stretch before it is not flown at 1×.
+            coast: wait + 5,
+            rails: '',
+            physical: wait + 5,
+            hold: ''
+          };
+    },
     release: () =>
-      session.owner
-        ? {
-            name: session.turnOnly ? TURN : '自動噴射',
-            owner: session.owner,
-            settings: {...HELD, throttle: 0},
-            stopAtTarget: session.previousStop ?? false
-          }
-        : null
+      transit
+        ? {name: '自動噴射', owner: transit, settings: {}}
+        : session.owner
+          ? {
+              name: session.turnOnly ? TURN : '自動噴射',
+              owner: session.owner,
+              settings: {...HELD, throttle: 0},
+              stopAtTarget: session.previousStop ?? false
+            }
+          : null
   };
 }

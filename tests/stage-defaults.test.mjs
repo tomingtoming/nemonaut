@@ -4,7 +4,7 @@ import {PARTS, preset} from '../dist/catalog.js';
 import {Flight} from '../dist/core.js';
 import {examples} from '../dist/examples.js';
 import {stagePerformance} from '../dist/resources.js';
-import {placementStages, stagingHazards, repairStaging} from '../dist/stage-defaults.js';
+import {chuteHazard, placementStages, stagingHazards, repairStaging} from '../dist/stage-defaults.js';
 import {symmetricParts} from '../dist/symmetry-placement.js';
 import * as T from 'three';
 
@@ -169,6 +169,36 @@ test('a second pair of boosters joins the first; a separator on another section 
   ]);
   assert.equal(late.created[0].stage, 1);
   assert.equal(late.parts.find(p => p.id === 'chute').stage, 2);
+});
+
+test('a parachute put on first stays last while the rocket is built under it, unless the player moved it', () => {
+  let parts = [];
+  const add = (type, on, at) => {
+    const result = placementStages(parts, [
+      {id: type + parts.length, type, p: [0, at, 0], r: [0, 0, 0], parent: on, stage: 0}
+    ]);
+    parts = [...result.parts, ...result.created];
+    return parts.at(-1).id;
+  };
+  // The order of a player's clicks: pod, parachute, then everything from the top down.
+  const pod = add('capsule', null, 0);
+  add('parachute', pod, 1);
+  let last = pod,
+    y = -1;
+  for (const type of ['decoupler', 'tank', 'engineVacMedium', 'decoupler', 'tank', 'engineSeaMedium'])
+    last = add(type, last, y--);
+  const stage = type => parts.filter(p => p.type === type).map(p => p.stage);
+  assert.deepEqual(
+    [stage('engineSeaMedium'), stage('engineVacMedium'), stage('decoupler'), stage('parachute')],
+    [[0], [1], [2, 1], [3]]
+  );
+  assert.equal(chuteHazard(parts), null);
+  // Given a place among the others by the player it keeps it, and the check says what that means.
+  parts.find(p => p.type === 'parachute').stage = 1;
+  add('decoupler', last, y);
+  assert.equal(parts.find(p => p.type === 'parachute').stage, 1);
+  assert.equal(chuteHazard(parts), 1);
+  for (const kind of Object.keys(examples)) assert.equal(chuteHazard(preset(kind)), null, kind);
 });
 
 test('ten stages are the limit: a new separator shares the last one instead of pushing parts past it', () => {

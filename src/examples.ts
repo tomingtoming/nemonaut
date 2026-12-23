@@ -25,7 +25,7 @@ export const examples = {
   'lunar-surface-expedition': [
     'Selene Expedition / 21',
     '月面往復ロケット（上級）',
-    '55部品 · 真空用上段 · 着陸・再離陸・カプセル帰還',
+    '43部品 · 真空用上段 · 着陸・再離陸・カプセル帰還',
     'land'
   ],
   'lunar-expedition': [

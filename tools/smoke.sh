@@ -34,8 +34,8 @@ ev "()=>{[...document.querySelectorAll('#assemblyTreeRows button')].at(-1).click
 "$P" -s=$S press Control+z >/dev/null 2>&1; sleep 1
 expect "delete/undo/redo" "$before $deleted $undone $redone" '^"7" "6" "7" "6"$'
 ev "()=>{[...document.querySelectorAll('.partcard')].find(c=>/小型タンク|Small tank/.test(c.textContent))?.click();return 1}" >/dev/null; sleep 1
-# Place on the top attachment node of the default rocket (the canvas takes pointer events, not page clicks).
-expect "place part" "$(ev "()=>{const c=[...document.querySelectorAll('canvas')].find(c=>c.offsetParent&&c.getBoundingClientRect().width>600);const o={clientX:633,clientY:212,bubbles:true,button:0,pointerId:1,isPrimary:true};for(const t of ['pointermove','pointerdown','pointerup'])c?.dispatchEvent(new PointerEvent(t,o));return new Promise(r=>setTimeout(()=>r(document.getElementById('assemblyTreeCount').textContent),800))}")" '^"8"$'
+# Place on the top attachment node of the default rocket, wherever the view has framed it (the canvas takes pointer events, not page clicks).
+expect "place part" "$(ev "async()=>{const {sceneCore}=await import(new URL('scene.js',location.href));const {markers,camera,canvas}=sceneCore();const c=canvas.getBoundingClientRect(),at=markers.children.map(m=>m.getWorldPosition(m.position.clone())).sort((a,b)=>b.y-a.y)[0].project(camera);const o={clientX:c.left+(at.x+1)/2*c.width,clientY:c.top+(1-at.y)/2*c.height,bubbles:true,button:0,pointerId:1,isPrimary:true};for(const t of ['pointermove','pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(t,o));await new Promise(r=>setTimeout(r,800));return document.getElementById('assemblyTreeCount').textContent}")" '^"8"$'
 "$P" -s=$S press Control+z >/dev/null 2>&1; sleep 1
 expect "example dialog" "$(click 見本機)" '見本機'
 ev "()=>{document.querySelector('[data-example=\"rocket\"]')?.click();document.getElementById('modal').open&&document.getElementById('modal').close();return 1}" >/dev/null; sleep 2

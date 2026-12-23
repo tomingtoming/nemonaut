@@ -10,6 +10,7 @@ import {
   appendDesign,
   designForLaunch
 } from './design-library.js';
+import {BEGINNER_NAME, beginnerRocket} from './beginner-craft.js';
 import {loadCraft} from './craft-save.js';
 import {ownDesignName} from './design-name.js';
 import {updateDepartureButton} from './departure-mode.js';
@@ -86,6 +87,21 @@ export function openLaunchLibrary(facility: string) {
       const empty = document.createElement('p');
       empty.textContent = 'まだ保存した設計がありません。上のボタンで現在の設計を保存できます。';
       list.append(empty);
+      if (facility === 'pad') {
+        // The first building most people press: a rocket that can come home is one more press away.
+        const row = document.createElement('article'),
+          name = document.createElement('strong'),
+          info = document.createElement('p'),
+          go = document.createElement('button');
+        row.className = 'facilityRow';
+        name.textContent = '見本ロケット ' + BEGINNER_NAME;
+        info.textContent = 'まっすぐ宇宙まで上がり、パラシュートで帰ってこられる機体です。最初の飛行にどうぞ';
+        go.className = 'primary';
+        go.textContent = '見本ロケットで出発';
+        go.onclick = () => void transit('発射台へ移動中…', launchSample, go);
+        row.append(name, info, go);
+        list.append(row);
+      }
     }
     for (const design of [...library.designs].reverse()) {
       const row = document.createElement('article');
@@ -123,6 +139,13 @@ export function openLaunchLibrary(facility: string) {
     }
   } catch (e) {
     reportFailure('設計一覧を開けませんでした：' + errorMessage(e));
+  }
+}
+function launchSample() {
+  try {
+    hooks.launchAdditional({name: BEGINNER_NAME, parts: beginnerRocket(), environment: 'land', bay: 'vab'});
+  } catch (e) {
+    reportFailure(errorMessage(e));
   }
 }
 function launchStoredDesign(

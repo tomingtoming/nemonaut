@@ -71,6 +71,9 @@ export function plannerGoal(request: PlannerRequest): PlannerGoal {
 /** The burn that reaches `goal` from orbit `o` when it is made `wait` seconds from now. */
 export const goalPlan = (o: OrbitState, goal: PlannerGoal, wait: number): PlannerPlan =>
   plannerPlan(o, goalRequest(goal, 'soon', wait));
+/** The burn for `goal` at the very moment it was asked for, `lead` seconds from now at the earliest; throws where this orbit does not have it. */
+export const goalAt = (o: OrbitState, goal: PlannerGoal, lead: number): PlannerPlan =>
+  plannerPlan(o, goalRequest(goal, goal.at ?? defaultSchedule(goal.operation, o), lead));
 const goalRequest = (
   {normal, at: _, ...goal}: PlannerGoal,
   schedule: PlannerSchedule,
@@ -163,9 +166,13 @@ export const MIN_LEAD = 60;
  * more and 10 s are added for the battery, the settling and an unlucky axis.
  */
 export function soonLead(angle: number, burnSeconds: number, slowness = 5): number {
+  return Math.max(MIN_LEAD, Math.ceil(leastLead(angle, burnSeconds, slowness) / 10) * 10);
+}
+/** The same without the rounding and the least of a minute: the wait below which the burn would come late. */
+export function leastLead(angle: number, burnSeconds: number, slowness = 5): number {
   const turn = 5.4 * slowness * Math.sqrt(Math.min(Math.PI, Math.max(0, angle)) / Math.PI) + 10,
     half = Number.isFinite(burnSeconds) && burnSeconds > 0 ? burnSeconds / 2 : 0;
-  return Math.max(MIN_LEAD, Math.ceil((Math.min(600, turn) + half) / 10) * 10);
+  return Math.min(600, turn) + half;
 }
 /** The schedule an operation starts with on this orbit (MechJeb's defaults; never "now"). */
 export function defaultSchedule(operation: PlannerOperation, o: OrbitState): PlannerSchedule {
@@ -321,7 +328,9 @@ export function plannerPlan(o: OrbitState, request: PlannerRequest): PlannerPlan
       request.schedule
     ];
   if (o.energy >= 0)
-    throw Error('脱出軌道では予約できません。操作を「手動」、噴射地点を「今すぐ」にしてください');
+    throw Error(
+      '脱出軌道では予約できません。操作を「手動」、噴射地点を「今すぐ（向きがそろい次第）」にしてください'
+    );
   if (turning) {
     // Without a target there is nothing to have nodes with: planePlan asks for one.
     if (refusal && !(request.operation === 'plane' && !request.targetNormal))

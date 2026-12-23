@@ -1,6 +1,6 @@
 // Return-to-runway guidance for aircraft: flies a planned route (return-route.ts) to the start of
 // the final approach at 350 m, then holds the centreline until the landing session takes over.
-// (return-pilot.ts is the orbital capsule return demonstration, a different pilot.)
+// (The way home from orbit is capsule-landing.ts, a different pilot.)
 import * as T from 'three';
 import {PRIMARY, bodyAltitude} from './celestial.js';
 import {

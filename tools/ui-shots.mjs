@@ -487,7 +487,9 @@ const SCENES = [
       await h.expect(
         () =>
           !document.getElementById('orbitOverlay').hidden &&
-          !/^(計画なし|No plan)/.test(document.getElementById('fixedManeuverStatus').textContent.trim()),
+          !/^(マニューバなし|No plan)/.test(
+            document.getElementById('fixedManeuverStatus').textContent.trim()
+          ),
         null,
         'no manoeuvre was fixed'
       );

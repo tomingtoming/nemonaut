@@ -17,6 +17,7 @@ import {bodyOrbitState} from './celestial.js';
 import {terminalBurnDuration} from './maneuver-thrust-profile.js';
 import {captureBurnEstimate} from './lunar-capture.js';
 import {maneuverDirection, validateManeuverNode, type ManeuverNodeRecord} from './maneuver-node.js';
+import {flyByAutopilot} from './node-timing.js';
 import {
   ALIGNMENT_WINDOW,
   maneuverExecutionPlan,
@@ -26,6 +27,8 @@ import {
 } from './maneuver-execution-plan.js';
 import {holdAttitude} from './attitude-hold.js';
 import type {Flight} from './core.js';
+import {burnStages, stagedBurnTime} from './burn-estimate.js';
+import {litStageDry, safeStaging} from './safe-staging.js';
 import {centerOfMass} from './center-of-mass.js';
 import {batteryOut, wheelsFallShort} from './autopilot-power.js';
 import {
@@ -41,7 +44,9 @@ export type {ManeuverExecutionPlan, ManeuverSettings} from './maneuver-execution
 
 /** Δv (m/s) left at the end of a burn that a craft without electricity does not turn for again. */
 const LAST_BIT = 1;
-const TOO_SMALL = '電力切れ：この計画は小さく、向き合わせの噴射のほうが大きくなります';
+/** Seconds the engine rests after a separation. */
+const STAGE_CLEAR = 1.5;
+const TOO_SMALL = '電力切れ：このマニューバは小さく、向き合わせの噴射のほうが大きくなります';
 const planKey = (n: ManeuverNodeRecord): string =>
   JSON.stringify([
     n.universalTime,
@@ -60,6 +65,31 @@ const craftKey = (f: Flight): string =>
     [...f.active],
     f.parts.map(p => [p.id, p.thrustLimit, p.fuelEnabled, p.fuelCrossfeed])
   ]);
+/** A plan worked out for the thrust profile of the lit stage: another stage would fly another burn. */
+const profiled = (n: ManeuverNodeRecord): boolean => !!(n.returnPlan || n.departure || n.rendezvous);
+const STAGE_SHORT = '現在の点火段の燃料が不足しています';
+/** Seconds of burn at full thrust: in the lit stage, or with `autostage` through the ones after it too. */
+function burnLength(f: Flight, n: ManeuverNodeRecord, left: number, autostage: boolean): {duration: number} {
+  let refused = Error(STAGE_SHORT);
+  if (!litStageDry(f) || !autostage || profiled(n))
+    try {
+      const estimate = captureBurnEstimate(f, left);
+      if (estimate.enough) return estimate;
+    } catch (error) {
+      if (!autostage || profiled(n) || !(error instanceof Error)) throw error;
+      refused = error;
+    }
+  const next = profiled(n) ? '' : safeStaging(f),
+    duration = typeof next === 'number' ? stagedBurnTime(burnStages(f), left) : null;
+  if (typeof next === 'number' && duration === null)
+    throw Error('残りの全段でもΔvが足りません（このマニューバの残り ' + left.toFixed(1) + ' m/s）');
+  if (autostage && duration !== null) return {duration};
+  throw autostage && next
+    ? Error(refused.message + '。自動では次段へ進めません：' + next)
+    : duration !== null
+      ? Error(refused.message + '。「自動で次段へ進む」を入れると、燃え尽きたら次の段で続けます')
+      : refused;
+}
 /** When and how long the Δv left on a node burns from now on: at its time, or at once when that has passed. */
 export function remainingBurnPlan(
   f: Flight,
@@ -67,8 +97,7 @@ export function remainingBurnPlan(
   settings: ManeuverSettings = {}
 ): ManeuverExecutionPlan {
   const left = new T.Vector3(...n.remaining).length(),
-    estimate = captureBurnEstimate(f, left);
-  if (!estimate.enough) throw Error('現在の点火段の燃料が不足しています');
+    estimate = burnLength(f, n, left, settings.autostage === true);
   const plan = maneuverExecutionPlan(n, f.universalTime, estimate.duration, {...settings, overdue: 'now'});
   if (n.rendezvous)
     plan.duration = transferBurnTiming(f, left, {burnThrottle: n.rendezvous.burnThrottle}).duration;
@@ -111,6 +140,9 @@ export class ManeuverSession {
   declare steering: boolean;
   /** The run ends when the craft points: the burn is the player's. */
   declare turnOnly: boolean;
+  /** Drops a dry stage and lights the next one by itself; until `clearAt` the engine then rests. */
+  declare autostage: boolean;
+  declare private clearAt: number;
   /** Flight time at which `turn` was worked out, and at which its burn began. */
   declare private judged: number;
   declare private steeredFrom: number;
@@ -130,6 +162,8 @@ export class ManeuverSession {
     this.righting = 0;
     this.steering = false;
     this.turnOnly = false;
+    this.autostage = false;
+    this.clearAt = -Infinity;
   }
   start(f: Flight | null | undefined, settings: ManeuverSettings = {}, turnOnly = false): void {
     if (this.owner) throw Error('実行中の噴射を停止してください');
@@ -139,20 +173,21 @@ export class ManeuverSession {
     if (orbit.altitude < Math.max(1000, orbit.body.atmosphereTop ?? 0))
       throw Error('大気圏外で開始してください');
     const n = validateManeuverNode(f.maneuver);
-    if (!n) throw Error('マップで計画を作成してください');
+    if (!n) throw Error('マップでマニューバを作成してください');
     const left = new T.Vector3(...n.remaining).length();
     if (n.complete || left < (n.tolerance ?? 0.5))
-      throw Error('この計画は噴射済みです（残り ' + left.toFixed(2) + ' m/s）');
+      throw Error('このマニューバは噴射済みです（残り ' + left.toFixed(2) + ' m/s）');
     const resumed = new T.Vector3(...n.remaining).distanceTo(new T.Vector3(...n.impulse)) > 1e-5;
     if (
       n.rendezvous &&
       (f.targetPartId !== n.rendezvous.targetPartId || !f.navigationTarget || f.navigationTarget.crashed)
     )
-      throw Error('会合計画の目標が変更されたか失われました');
+      throw Error('会合マニューバの目標が変更されたか失われました');
     if (turnOnly && !thrustTurn(f, 90)) throw Error('噴射で向きを変えられるエンジンが点火していません');
     this.plan = remainingBurnPlan(f, n, settings);
     this.node = f.maneuver;
     if (!this.node) throw TypeError('The validated maneuver is no longer on the vessel');
+    flyByAutopilot(this.node);
     this.previousStop = this.node.stopAtTarget;
     this.signature = planKey(this.node);
     this.craft = craftKey(f);
@@ -173,6 +208,8 @@ export class ManeuverSession {
     this.righting = 0;
     this.steering = false;
     this.turnOnly = turnOnly;
+    this.setAutostage(settings.autostage === true);
+    this.clearAt = -Infinity;
     this.judged = -Infinity;
     this.steeredFrom = 0;
     this.waitingAt = null;
@@ -193,6 +230,9 @@ export class ManeuverSession {
         wheelsFallShort(f, Math.max(angle, 2), wait)
           ? thrustTurn(f, angle, within)
           : null;
+  }
+  setAutostage(on: boolean): void {
+    this.autostage = on && !!this.node && !profiled(this.node) && !this.turnOnly;
   }
   stop(state = 'cancelled', message = '中止'): void {
     const f = this.owner;
@@ -231,7 +271,7 @@ export class ManeuverSession {
       planKey(this.node) !== this.signature ||
       craftKey(f) !== this.craft
     ) {
-      this.stop('cancelled', '機体または計画が変更されました');
+      this.stop('cancelled', '機体またはマニューバが変更されました');
       return;
     }
     if (
@@ -240,7 +280,7 @@ export class ManeuverSession {
         !f.navigationTarget ||
         f.navigationTarget.crashed)
     ) {
-      this.stop('cancelled', '会合計画の目標が変更されたか失われました');
+      this.stop('cancelled', '会合マニューバの目標が変更されたか失われました');
       return;
     }
     if (this.node.complete) {
@@ -253,6 +293,17 @@ export class ManeuverSession {
       return;
     }
     if (!this.plan) throw TypeError('No execution plan');
+    if (this.autostage && litStageDry(f)) {
+      const presses = safeStaging(f);
+      if (typeof presses === 'string') {
+        this.stop('failed', '燃料切れ · 自動では次段へ進めません：' + presses);
+        return;
+      }
+      f.throttle = 0;
+      for (let i = 0; i < presses; i++) f.stageNext({keepBrake: true});
+      this.craft = craftKey(f);
+      this.clearAt = f.universalTime + STAGE_CLEAR;
+    }
     if (f.universalTime > this.plan.startTime + this.plan.duration * 2 + 60 + this.delay) {
       this.stop('failed', '予定噴射を完了できませんでした');
       return;
@@ -310,7 +361,7 @@ export class ManeuverSession {
     if (this.turnOnly) {
       this.message = '向きを確かめています';
       if (this.stable < 0.5) return;
-      this.stop('complete', '計画の向きにそろいました');
+      this.stop('complete', 'マニューバの向きにそろいました');
       f.sasMode = 'maneuver';
       return;
     }
@@ -375,6 +426,8 @@ export class ManeuverSession {
     }
     this.state = 'burning';
     this.message = '予定噴射';
+    // The stage that was dropped gets out of the way first.
+    if (f.universalTime < this.clearAt) return;
     f.throttle = maneuverExecutionThrottle(
       this.node,
       this.plan,

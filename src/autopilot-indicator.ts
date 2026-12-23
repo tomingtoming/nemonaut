@@ -16,7 +16,8 @@ import {autoWarpLine, warpToBurn, warpingToBurn} from './auto-warp-ui.js';
 import {attitudeHeld} from './pilot-takeover.js';
 import {setText} from './dom.js';
 import type {Flight} from './core.js';
-import {attitudeReading, sasDirectionName, sasFails} from './attitude-state.js';
+import {attitudeReading, sasDirectionName, sasFails, steeringName} from './attitude-state.js';
+import {steering} from './steered-attitude.js';
 import {powerWays} from './autopilot-power.js';
 import {topSheet} from './sheets.js';
 import {notify} from './ui-common.js';
@@ -26,13 +27,16 @@ export const TURN_LABEL = '弱い噴射で向きを合わせる';
 export const STOP_SHOWN = 10000;
 
 /** An autopilot that handed over its own vessel: what the craft does now is news beside the reason. */
-const autopilotLeft = (last: AutopilotStop, f: Flight): boolean => !f.landed && last.name !== '自動着陸';
+const autopilotLeft = (last: AutopilotStop, f: Flight): boolean =>
+  !f.landed && (f.rocketAxes || last.name !== '自動着陸');
 /** What the craft does now that nobody flies it: its thrust and its attitude, as they are at this moment. */
 function heldText(f: Flight, shown: boolean): string {
   if (!shown || f.crashed) return '';
   const reading = attitudeReading(f),
     thrust = f.throttle ? '推力 ' + Math.round(f.throttle * 100) + '%・' : '推力0%・';
   if (!f.sas) return thrust + 'SAS OFF';
+  const kept = steering(f);
+  if (kept) return thrust + 'SAS ' + steeringName(kept);
   if (f.sasMode !== 'hold') return thrust + 'SAS ' + sasDirectionName(f.sasMode, 'orbit');
   if (sasFails(reading))
     return reading?.sas === 'power'

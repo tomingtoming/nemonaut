@@ -42,3 +42,14 @@ test('a low orbit is not said to come near the Moon; one that misses says how ne
   }
   assert.ok(missed > 0);
 });
+
+test('an escape orbit has an answer about the Moon, not an error', () => {
+  const up = 160.5,
+    o = bodyOrbitState(
+      center.clone().add(new T.Vector3(0, PLANET.radius + 124700, 0)),
+      new T.Vector3(0, up, Math.sqrt(3186.8 ** 2 - up * up)),
+      2865.8
+    );
+  assert.ok(o.energy > 0);
+  assert.doesNotThrow(() => moonEncounter(o));
+});

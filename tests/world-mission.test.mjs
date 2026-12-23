@@ -5,8 +5,8 @@ import {recordOrbitAchievements} from '../dist/exploration-history.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {preset} from '../dist/catalog.js';
-import {LaunchPilot} from '../dist/launch-pilot.js';
-import {ReturnPilot} from '../dist/return-pilot.js';
+import {LaunchPilot} from './fixtures/launch-pilot.mjs';
+import {CapsuleLanding} from '../dist/capsule-landing.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
 import {fleet} from '../dist/fleet.js';
 import {worldFromFlight, flightFromWorld} from '../dist/world-save.js';
@@ -136,15 +136,16 @@ test('surface-launched A survives B launch, orbit, return, recovery and whole-ga
     f = loadFlight(flightFromWorld(world));
     runtime = new WorldRuntime(f);
     checkRestored(f, orbitalState);
-    const returning = new ReturnPilot();
+    const returning = new CapsuleLanding();
+    returning.start(f, {target: null, touchdown: 0.7});
     let opened = false;
-    for (let i = 0; i < 2500 * 60 && !returning.done && !f.crashed; i++) {
-      returning.update(f);
+    for (let i = 0; i < 6000 * 60 && returning.owner && !f.crashed; i++) {
+      returning.step(f, 1 / 60);
       runtime.replace(f);
       runtime.step(1 / 60);
       opened ||= [...f.chutes.values()].some(c => c.status === 'open');
     }
-    assert.ok(returning.done, 'B completes deorbit and landing');
+    assert.equal(returning.state, 'complete', returning.message);
     assert.ok(opened);
     assert.ok(f.landed);
     assert.equal(f.crashed, false);

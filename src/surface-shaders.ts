@@ -949,6 +949,9 @@ export const moonGLSL = `
   // The planet's light: a faint blue fill, strongest when the planet is full in the Moon's sky.
   vec3 toPlanet=normalize(planetRel-rel);
   colour+=albedo*vec3(.5,.7,1.)*(.012*(1.-dot(sunDir,toPlanet))*max(dot(N,surfaceRotation*toPlanet),0.)+.0015);
+  // An eye used to the dark: from orbit the night side is a dim ground under the craft, not a hole in the
+  // stars. Nothing of it where the sun shines.
+  colour+=albedo*vec3(.6,.74,1.)*(.22*(1.-smoothstep(-.12,.02,dot(p,sunF)))*(.35+.65*max(dot(N,V),0.)));
   vec3 trans,haze=scatter(-planetRel,rd,dist,sunDir,trans);
   outgoingLight=colour*trans+haze*skyGain;
 }

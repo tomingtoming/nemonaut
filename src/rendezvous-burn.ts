@@ -23,7 +23,7 @@ export function validateRendezvousBurn(value: RendezvousContractInput): Rendezvo
     !value.targetPartId.length ||
     value.targetPartId.length > 200
   )
-    throw Error('会合噴射計画の保存値が不正です');
+    throw Error('会合マニューバの保存値が不正です');
   return value;
 }
 function hasTargetPart(value: RendezvousContractInput): value is RendezvousContract {

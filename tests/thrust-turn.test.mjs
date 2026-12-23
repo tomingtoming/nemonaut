@@ -183,7 +183,7 @@ test('a plan smaller than the turn it needs is refused before anything is burnt'
     s.start(f, {throttle: 1});
     assert.equal(fly(f, s), 0);
     assert.equal(s.state, 'failed');
-    assert.match(s.message, /計画は小さく/);
+    assert.match(s.message, /マニューバは小さく/);
   } finally {
     f.dispose();
   }

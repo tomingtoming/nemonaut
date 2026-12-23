@@ -8,6 +8,7 @@ import {orbitInclination} from './ascent-plane.js';
 import {altitudeText, untilText} from './map-rows.js';
 import {airBelow} from './periapsis-watch.js';
 import {groundTime} from './orbit-readout.js';
+import {autopilotStatus} from './autopilot-status.js';
 
 export interface MapOrbitPanel {
   update(o: OrbitState, plan: ApsisPlan, impact: number, landed: boolean): void;
@@ -96,7 +97,7 @@ export function mountMapOrbitPanel(
           reached
             ? 'あと ' + untilText(point.time)
             : at === 'periapsis' && !landed && Number.isFinite(impact)
-              ? '地表まで ' + groundTime(o)
+              ? '地表まで ' + groundTime(o, '', autopilotStatus()?.touchdownIn)
               : at === 'apoapsis' && !landed && point !== null
                 ? '通過済み'
                 : '—'
@@ -110,7 +111,7 @@ export function mountMapOrbitPanel(
         );
         row.button.title =
           (at === 'apoapsis' ? '次の遠点' : '次の近点') +
-          'で円軌道にする噴射計画を作成します（数字は必要なΔv、m/s）。今ある計画とは入れ替わります';
+          'で円軌道にするマニューバを作成します（数字は必要なΔv、m/s）。いま飛んでいる軌道の遠点・近点なので、今あるマニューバがあれば最初のマニューバと入れ替わります';
       }
       setText(altitude, altitudeText(o.altitude));
       setText(speed, o.speed.toFixed(1) + ' m/s');

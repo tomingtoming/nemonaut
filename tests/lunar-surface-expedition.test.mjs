@@ -12,7 +12,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {preset, PARTS} from '../dist/catalog.js';
-import {LaunchPilot} from '../dist/launch-pilot.js';
+import {LaunchPilot} from './fixtures/launch-pilot.mjs';
 import {lunarDeparturePlan, lunarDepartureNode} from '../dist/lunar-departure.js';
 import {advanceCoastFleet} from '../dist/coast-flight.js';
 import {lunarCapturePlan, captureNode} from '../dist/lunar-capture.js';

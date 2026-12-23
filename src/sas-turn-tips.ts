@@ -14,6 +14,8 @@ import {powerTotals} from './power.js';
 import {relativeState} from './relative-navigation.js';
 /** Where the SAS points the nose in `mode`; null for a direction this moment does not have. */
 function direction(f: Flight, mode: string): T.Vector3 | null {
+  if (mode === 'relativePrograde')
+    return relativeState(f, f.navigationTarget)?.braking?.clone().negate() ?? null;
   if (mode === 'maneuver') return f.maneuver ? maneuverDirection(f.maneuver) : null;
   if (mode === 'target') return relativeState(f, f.navigationTarget)?.direction ?? null;
   if (mode === 'relativeRetrograde') return relativeState(f, f.navigationTarget)?.braking ?? null;

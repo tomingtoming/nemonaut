@@ -52,9 +52,10 @@ export interface OrbitReadout {
 /**
  * The time to the ground as it is shown. Falling through air, the path without drag is only the least it can
  * take (and far too little under a parachute): it is given as that, and under an open parachute the present
- * rate of descent counts instead.
+ * rate of descent counts instead. `known`: the seconds the automatic landing reckons with, which say it best.
  */
-export function groundTime(o: OrbitState, chute: 'open' | 'reefed' | '' = ''): string {
+export function groundTime(o: OrbitState, chute: 'open' | 'reefed' | '' = '', known?: number): string {
+  if (known !== undefined) return '約' + formatDuration(known);
   const seconds = timeToSurface(o);
   if (seconds === null) return NONE;
   const air = o.vertical < 0 && o.radius - o.body.radius < (o.body.atmosphereTop ?? 0);
@@ -67,7 +68,8 @@ const NONE = '—';
 export function orbitReadout(
   o: OrbitState,
   onGround: boolean,
-  chute: 'open' | 'reefed' | '' = ''
+  chute: 'open' | 'reefed' | '' = '',
+  touchdownIn?: number
 ): OrbitReadout {
   const plan = apsisPlan(o),
     height = (metres: number) => formatAltitude(metres).join(' ').trim(),
@@ -81,7 +83,7 @@ export function orbitReadout(
     toApoapsis: !onGround && toSurface && o.vertical <= 0 ? '通過' : time(plan.apoapsis?.time),
     periapsis: height(o.periapsis),
     toSurface: toSurface && !onGround,
-    toPeriapsis: toSurface && !onGround ? groundTime(o, chute) : time(plan.periapsis?.time),
+    toPeriapsis: toSurface && !onGround ? groundTime(o, chute, touchdownIn) : time(plan.periapsis?.time),
     inclination: inclination === null ? NONE : formatFixed(inclination, 1) + '°',
     period: toSurface || o.energy >= 0 ? NONE : formatDuration(o.period),
     eccentricity: Number.isFinite(o.eccentricity) ? o.eccentricity.toFixed(4) : NONE

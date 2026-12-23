@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import * as T from 'three';
 import {PARTS, nodes, nodePoint, nodeAxis, preset} from '../dist/catalog.js';
 import {occupiedNodes, nodeAvailable} from '../dist/attachment-nodes.js';
+import {isStackEnd, stackHold} from '../dist/node-pick.js';
 import {symmetryCopies, symmetricParts} from '../dist/symmetry-placement.js';
 import {TouchPlacementTaps} from '../dist/touch-placement.js';
 import {placementStages} from '../dist/stage-defaults.js';
@@ -40,6 +41,8 @@ function placement(state) {
     nodeAxis,
     occupiedNodes,
     nodeAvailable,
+    isStackEnd,
+    stackHold,
     symmetryCopies,
     symmetricParts,
     placementStages,
@@ -50,6 +53,7 @@ function placement(state) {
     $: sel => elements[sel] ?? assert.fail('unexpected element ' + sel),
     $$: () => [],
     disposeMaterial: () => {},
+    freeView: () => ({metrics: 0}),
     sceneCore: () => ({markers}),
     selectionOverlays: () => ({placementCopies}),
     partObject: id => objects.get(id) ?? assert.fail('no object for ' + id)

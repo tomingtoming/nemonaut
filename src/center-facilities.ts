@@ -115,14 +115,14 @@ export function centerGuidance({
         : (vesselCount
             ? `保持中 ${vesselCount} 機は追跡施設で確認できます。`
             : '帰還装備を備えた機体を設計しましょう。') +
-          '軌道から逆噴射し、無損傷で着地・静止した機体を回収します。'
+          '軌道から逆噴射して無損傷で着地した機体を、着地後の「回収」（追跡施設でもできます）で回収すると記録します。着地しただけではまだ記録になりません。'
     },
     {
       title: title('月到達', progress.moonArrival),
       completed: !!progress.moonArrival,
       text: progress.moonArrival
         ? evidence(progress.moonArrival)
-        : '地表から出発した機体で月の重力圏へ。周回後、月遷移計画で接近を準備します。'
+        : '地表から出発した機体で月の重力圏へ。周回後、月遷移マニューバで接近を準備します。'
     },
     {
       title: title('月面着陸', progress.moonLanding),

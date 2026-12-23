@@ -20,13 +20,17 @@ export interface PhysicsClockAdvance {
 }
 export type PhysicsClockStep = (step: number) => boolean | void;
 
+/** What stops physical warp for a craft on the ground. */
+export const LANDED = '着地';
+/** What stops physical warp for a craft that is about to brake for the Moon's ground. */
+export const LUNAR_BRAKING = '月面降下の減速準備';
 // Frame scheduling only: simulated time advances exclusively through step().
 // Overload discards wall-clock demand, never integrates a larger physics step.
 // `burns` false: the caller deals with planned burns itself (burn-courtesy.ts, warp-refusal.ts).
 export function physicalWarpStop(flight: PhysicsClockFlight, input = false, burns = true): string {
   if (input) return '操縦入力';
   if (flight.crashed) return '機体損傷';
-  if (flight.landed) return '着地';
+  if (flight.landed) return LANDED;
   const orbit = flight.orbit;
   // Physical warp still integrates collisions, but must return control before
   // a lunar landing needs braking. Use the same speed/thrust margin as coast.
@@ -36,7 +40,7 @@ export function physicalWarpStop(flight: PhysicsClockFlight, input = false, burn
     orbit.vertical < -5 &&
     orbit.altitude <= coastSurfaceMargin(flight)
   )
-    return '月面降下の減速準備';
+    return LUNAR_BRAKING;
   if (!burns) return '';
   const node = flight.maneuver;
   if (node && !node.complete && node.universalTime - flight.universalTime <= 60) return '予定噴射の直前';

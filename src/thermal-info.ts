@@ -10,6 +10,46 @@ function thermalState(f: Flight, id: string) {
   if (!heat) throw Error('部品の熱状態が見つかりません: ' + id);
   return heat;
 }
+/** What a part has before the air heats it (K): the share of its limit counts from here. */
+const COOL = 290,
+  /** Shares from which the heat of the air is shown: on the way down at once, on a climb only when it matters. */
+  FALL_FROM = 0.05,
+  CLIMB_FROM = 0.5,
+  /** Once shown on the way down it stays to here, also while the craft skips up again. */
+  FALL_UNTIL = 0.03;
+let entering: Flight | null = null;
+/**
+ * How far the air has brought the hottest part toward the temperature it breaks at: 0 as it was, 1 broken;
+ * null while that is no matter.
+ */
+export function entryHeat(f: Flight): {share: number; name: string} | null {
+  const top = f.orbit?.body.atmosphereTop ?? 0;
+  let share = 0,
+    name = '';
+  if (
+    !f.crashed &&
+    !f.landed &&
+    (f.orbit?.altitude ?? Infinity) < top &&
+    (f.telemetry.surfaceSpeed ?? 0) > 300
+  )
+    for (const p of f.parts) {
+      const heat = f.thermal.get(p.id),
+        limit = PARTS[p.type].maxTemperature || 1100,
+        of = heat ? (heat.temperature - COOL) / (limit - COOL) : 0;
+      if (of > share) {
+        share = of;
+        name = PARTS[p.type].name;
+      }
+    }
+  const falling = (f.orbit?.vertical ?? 0) <= 0,
+    from = entering === f ? FALL_UNTIL : falling ? FALL_FROM : CLIMB_FROM;
+  if (share < from) {
+    if (entering === f) entering = null;
+    return null;
+  }
+  if (falling) entering = f;
+  return {share, name};
+}
 let wired = false;
 /** Refreshes the panel while it is open; a closed panel is brought up to date as it opens. */
 export function updateThermalInfo() {

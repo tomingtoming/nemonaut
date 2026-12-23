@@ -6,7 +6,7 @@ import {recordOrbitAchievements} from '../dist/exploration-history.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {preset} from '../dist/catalog.js';
-import {LaunchPilot} from '../dist/launch-pilot.js';
+import {LaunchPilot} from './fixtures/launch-pilot.mjs';
 import {AscentSession} from '../dist/ascent-session.js';
 import {ManeuverSession} from '../dist/maneuver-session.js';
 import {deorbitPlan} from '../dist/deorbit-plan.js';

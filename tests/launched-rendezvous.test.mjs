@@ -2,7 +2,7 @@ import {ManeuverSession} from '../dist/maneuver-session.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {preset} from '../dist/catalog.js';
-import {LaunchPilot} from '../dist/launch-pilot.js';
+import {LaunchPilot} from './fixtures/launch-pilot.mjs';
 import {WorldRuntime} from '../dist/world-runtime.js';
 import {launchWorld, selectWorldVessel} from '../dist/world-operations.js';
 import {worldFromFlight, flightFromWorld} from '../dist/world-save.js';

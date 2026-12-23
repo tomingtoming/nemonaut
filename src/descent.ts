@@ -156,7 +156,8 @@ export function descentGuidance(d: DescentTelemetry, throttle = 0): string {
     return throttle > 0 ? '月面で静止：噴射を停止してください' : '月面着陸完了：噴射停止・静止を確認';
   // Braking distance alone says nothing about whether a surface intercept exists.
   // Do not tell an escaping or safely orbiting craft to cancel its velocity.
-  if (d.energy >= 0 && d.vertical >= 0) return '月から離脱中。帰還計画と脱出後の母星軌道を確認してください';
+  if (d.energy >= 0 && d.vertical >= 0)
+    return '月から離脱中。帰還マニューバと脱出後の母星軌道を確認してください';
   if (d.energy < 0 && d.periapsis > 1000 && d.apoapsis + MOON.radius < MOON.sphereOfInfluence)
     return '月周回中。着陸する場合は近点を下げ、降下経路と燃料を確認してください';
   if (d.vertical > 1) return '上昇中。遠点・近点と再離陸の計器を確認してください';

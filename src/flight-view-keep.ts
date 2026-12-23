@@ -12,6 +12,7 @@ import {sceneCore} from './scene.js';
 const WINDOWS = [
   ['.maneuverWindow', '#openManeuverAutopilot'],
   ['.ascentWindow', '#openOrbitalAscent'],
+  ['.landingWindow', '#openLanding'],
   ['.cruiseWindow', '#openCruise'],
   ['.dockingWindow', '#openDocking']
 ] as const;

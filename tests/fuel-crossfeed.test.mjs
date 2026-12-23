@@ -22,7 +22,7 @@ import {partActions, setPartAction, engineState} from '../dist/part-actions.js';
 import {editSymmetrySetting} from '../dist/symmetry.js';
 import {transferTargets, transferFuel} from '../dist/fuel-transfer.js';
 import {stageThrustDiagnostics} from '../dist/design-diagnostics.js';
-import {LaunchPilot} from '../dist/launch-pilot.js';
+import {LaunchPilot} from './fixtures/launch-pilot.mjs';
 import {exampleId} from '../dist/metrics.js';
 
 const G = 9.81;

@@ -1,0 +1,32 @@
+// The texts that send the player to the button of the automatic burn name the one that is there.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {preset} from '../dist/catalog.js';
+import {followFlight} from '../dist/chain-flight.js';
+import {Flight} from '../dist/core.js';
+import {chainOf, removePlan} from '../dist/maneuver-chain.js';
+import {plannedWords, startLabel} from '../dist/start-words.js';
+import {append} from './chain-pilot.mjs';
+test('the start button by its words: one plan, several, late, begun, and none', () => {
+  const f = new Flight(preset('launcher'), 'orbit');
+  for (let i = 0; i < 3; i++) f.stageNext();
+  f.step(1 / 120);
+  assert.equal(startLabel(f), '');
+  append(f, {operation: 'apoapsis', schedule: 'apoapsis', apoapsis: 250e3});
+  assert.equal(startLabel(f), '実行開始');
+  assert.equal(startLabel(f, true), '次のマニューバを実行');
+  append(f, {operation: 'circularize', schedule: 'apoapsis'});
+  assert.equal(startLabel(f), 'すべて実行');
+  assert.match(plannedWords(f), /「すべて実行」で自動噴射します$/);
+  const {universalTime} = f.maneuver;
+  f.maneuver.universalTime = f.universalTime - 5;
+  assert.equal(startLabel(f), '今すぐ噴射して続ける');
+  removePlan(f, 1);
+  followFlight(f);
+  assert.equal(chainOf(f).later.length, 0);
+  assert.equal(startLabel(f), '今すぐ噴射');
+  f.maneuver.universalTime = universalTime;
+  f.maneuver.remaining = f.maneuver.remaining.map(x => x / 2);
+  assert.equal(startLabel(f), '残りを噴射');
+  f.dispose();
+});

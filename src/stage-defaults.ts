@@ -42,9 +42,31 @@ function behindNozzle(engine: StagedPart, other: StagedPart): boolean {
  *    there holds only separators hanging beside the same engines.
  *  - An engine lights with the engines of its own section. The first engine under a separator lights one
  *    stage before that separator fires; one above it lights as it fires.
- *  - A parachute goes after everything else.
+ *  - A parachute goes after everything else, and stays there: the parts placed after it come before it, unless
+ *    the player has given it a place among them.
  */
 export function placementStages<P extends StagedPart>(
+  parts: readonly P[],
+  created: readonly P[]
+): {parts: P[]; created: P[]} {
+  const chute = (p: StagedPart) => !!PARTS[p.type].parachute,
+    others = parts.filter(p => staged(p) && !chute(p)).map(p => p.stage),
+    closing = parts.filter(p => chute(p) && p.stage > Math.max(-1, ...others));
+  if (!closing.length || !created[0] || !staged(created[0]) || chute(created[0]))
+    return stagesFor(parts, created);
+  const rest = parts.filter(p => !closing.includes(p)),
+    placed = stagesFor(rest, created),
+    last = Math.max(...[...placed.parts, ...placed.created].filter(staged).map(p => p.stage)),
+    order = [...new Set(closing.map(p => p.stage))].sort((a, b) => a - b),
+    moved = new Map(placed.parts.map(p => [p.id, p]));
+  for (const p of closing)
+    moved.set(p.id, {
+      ...p,
+      stage: Math.min(LAST_STAGE, Math.max(p.stage, last + 1 + order.indexOf(p.stage)))
+    });
+  return {parts: parts.map(p => moved.get(p.id) ?? p), created: placed.created};
+}
+function stagesFor<P extends StagedPart>(
   parts: readonly P[],
   created: readonly P[]
 ): {parts: P[]; created: P[]} {
@@ -139,4 +161,17 @@ export function repairStaging<P extends StagedPart>(parts: readonly P[]): P[] {
     );
   }
   return next;
+}
+/** The first stage that opens a parachute together with an engine's ignition or a separation; null when there is none. */
+export function chuteHazard(parts: readonly StagedPart[]): number | null {
+  const early = parts
+    .filter(
+      p =>
+        PARTS[p.type].parachute &&
+        parts.some(
+          o => o.stage === p.stage && (PARTS[o.type].thrust || (PARTS[o.type].decoupler && o.parent))
+        )
+    )
+    .map(p => p.stage);
+  return early.length ? Math.min(...early) : null;
 }

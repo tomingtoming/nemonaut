@@ -50,6 +50,8 @@ export interface AutoWarpPhase {
   physical: number;
   /** Why nothing may pass yet (the attitude is still being set), '' otherwise. */
   hold: string;
+  /** The fastest level for this wait, where less than all is allowed. */
+  most?: number;
   /** The craft is turned by a weak burn just before the event: its attitude needs no electricity meanwhile. */
   byThrust?: boolean;
 }
@@ -136,19 +138,15 @@ export function ascentPhase(pilot: AutoWarpAscent | null | undefined): AutoWarpP
     hold: ''
   };
 }
-/** The return demonstration once its capsule is released: nothing left to do but fall and land. */
-export function descentPhase(
-  pilot: {done: boolean; released?: boolean} | null | undefined,
-  returning: boolean
-): AutoWarpPhase | null {
-  if (!pilot || !returning || pilot.done || !pilot.released) return null;
+/** The countdown to a timed launch: the craft stands on its pad, nothing steers; back at 1× for the last seconds. */
+export function launchPhase(left: number): AutoWarpPhase {
   return {
-    key: 'descent',
-    event: '着地まで',
-    eventIn: Infinity,
-    coast: Infinity,
+    key: 'launch',
+    event: '発射まで',
+    eventIn: Math.max(0, left),
+    coast: Math.max(0, left - 10),
     rails: '',
-    physical: Infinity,
+    physical: Math.max(0, left - 5),
     hold: ''
   };
 }
@@ -178,6 +176,10 @@ export interface WarpPoint {
   /** Seconds before it at which the warp ends, and what is said then; POINT_LEAD by default. */
   lead?: number;
   reached?: string;
+  /** The fastest level on the way to it. */
+  most?: number;
+  /** Called with `reached` once it is there: on a phone the line under the warp is out of sight. */
+  arrived?(text: string): void;
 }
 /** The way to it; null once it is reached. */
 export function pointPhase(point: WarpPoint, now: number): AutoWarpPhase | null {
@@ -190,7 +192,8 @@ export function pointPhase(point: WarpPoint, now: number): AutoWarpPhase | null 
     coast: left,
     rails: '',
     physical: left,
-    hold: ''
+    hold: '',
+    ...(point.most === undefined ? {} : {most: point.most})
   };
 }
 /** Seconds of flight for which automatic warp steps after the coast on rails was refused, and the longest. */
@@ -262,7 +265,7 @@ export function autoWarpLevel(
 ): number {
   let best = 1;
   for (const level of WARP_LEVELS) {
-    if (level === 1) continue;
+    if (level === 1 || level > (phase.most ?? Infinity)) continue;
     const physical = level <= 4;
     if (
       physical

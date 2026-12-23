@@ -79,7 +79,7 @@ test('flight controls follow real separation and vessel switching without changi
     assert.equal(ui.querySelector('#ballastControl').hidden, false);
     flight.crashed = true;
     updateFlightControls(ui, flight);
-    for (const id of ['#stage', '#throttle', '#sas', '#driveEnabled', '#rcsEnabled', '#autoLaunch'])
+    for (const id of ['#stage', '#throttle', '#sas', '#driveEnabled', '#rcsEnabled'])
       assert.equal(ui.querySelector(id).disabled, true);
   } finally {
     flight.dispose();

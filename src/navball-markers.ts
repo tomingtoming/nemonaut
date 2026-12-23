@@ -30,13 +30,13 @@ export const MARKER_COLORS: Record<MarkerKind, string> = {
 export const NAVBALL_LEGEND = [
   'ナビボールの印（SASボタンの絵と同じ）',
   '橙の線：機首の向き',
-  '橙のひし形：SASが保とうとしている向き（機首からずれているときだけ）',
+  '橙のひし形：SASが保とうとしている向き（機首からずれているときと、方位・仰角を数字で決めたとき）',
   '黄緑：順行（丸）・逆行（丸に×）。左の速度計と同じ基準（目標相対なら目標に対する速度）',
   '紫の三角：軌道面＋（上向き）・軌道面−（下向き）',
   '水色：天頂（外向き）・天底（内向き）',
-  '青：噴射計画の方向。ここへ機首を向けて噴射',
+  '青：マニューバの方向。ここへ機首を向けて噴射',
   '桃：目標・目標の反対側',
-  '縁の矢印：青や桃の印が裏側にあるとき、そちらへ回す'
+  '縁の矢印：青・桃・橙の印が裏側にあるとき、そちらへ回す'
 ].join('\n');
 const TAU = Math.PI * 2;
 /** One mark centred on x, y; `r` is the radius of its ring. A dark edge keeps it legible on sky and ground. */
@@ -156,7 +156,7 @@ export function drawHoldMark(ctx: CanvasRenderingContext2D, x: number, y: number
 /** An arrow on the rim of the ball (centre c, radius r) for a mark on its far side: turn this way. */
 export function drawRimArrow(
   ctx: CanvasRenderingContext2D,
-  kind: MarkerKind,
+  kind: MarkerKind | 'hold',
   c: number,
   r: number,
   right: number,
@@ -177,7 +177,7 @@ export function drawRimArrow(
   ctx.strokeStyle = '#0a1116d9';
   ctx.lineWidth = 3;
   ctx.stroke();
-  ctx.fillStyle = MARKER_COLORS[kind];
+  ctx.fillStyle = kind === 'hold' ? '#ffbf68' : MARKER_COLORS[kind];
   ctx.fill();
 }
 /** The marks of the SAS buttons; 姿勢保持 has none. */

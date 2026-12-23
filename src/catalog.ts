@@ -1166,7 +1166,7 @@ const BASE_PARTS = {
     surfaceEmbed: 0.05,
     stackDiameters: [1.25, 1.25],
     shroudSupport: true,
-    name: '分離リング',
+    name: '分離リング 1.25 m',
     code: 'DC-125',
     cat: '構造',
     mass: 40,

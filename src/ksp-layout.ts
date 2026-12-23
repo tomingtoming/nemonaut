@@ -10,6 +10,8 @@ import {formatDuration} from './orbit-plan.js';
 import {stagePlan, type StagePart} from './staging.js';
 import {PARTS} from './catalog.js';
 import {autopilotStatus} from './autopilot-status.js';
+import {steeringName} from './attitude-state.js';
+import {steering} from './steered-attitude.js';
 import {maneuverOverdue} from './maneuver-node.js';
 import {chuteNames, type ParachuteState} from './recovery.js';
 import {element, closest, setText, setTitle, signatureChanged} from './dom.js';
@@ -18,6 +20,7 @@ export type StackPart = ResourcePart & StagePart;
 export interface StackFlight {
   fuel: ReadonlyMap<string, number>;
   stage: number;
+  throttle?: number;
   chutes: ReadonlyMap<string, ParachuteState>;
   active: ReadonlySet<string>;
   thermal?: ReadonlyMap<string, {ablator?: number}> | null;
@@ -64,7 +67,8 @@ export function stageBurnTime(p: Pick<StagePerformance, 'thrust' | 'mass' | 'fue
 /**
  * The figures of the staging list in flight, as in the workshop but with the fuel that is left: vacuum Δv of
  * each stage and of all together, burn time at full thrust, and TWR (against 9.81 m/s²) — of the burning
- * stage in the air it is in, of the later ones in vacuum. Null Δv: no rocket engine left.
+ * stage in the air it is in, of the later ones in vacuum. While the lit stage burns, its time is that at the
+ * throttle of this moment. Null Δv: no rocket engine left.
  */
 export function flightStageFigures(
   parts: readonly StackPart[],
@@ -78,13 +82,17 @@ export function flightStageFigures(
     stages = new Map(
       stagePerformance(parts, flight.fuel, thermal).map(p => {
         const rocket = rockets.get(p.stage),
-          air = p.stage <= Math.max(0, flight.stage) ? Math.min(1, pressure / 101325) : 0;
+          lit = p.stage <= Math.max(0, flight.stage),
+          air = lit ? Math.min(1, pressure / 101325) : 0,
+          // A solid motor takes no throttle.
+          throttled = lit && !parts.some(q => PARTS[q.type].solidMotor && flight.active.has(q.id)),
+          share = (throttled && flight.throttle) || 1;
         return [
           p.stage,
           {
             dv: rocket ? rocket.dv : null,
             twr: p.twr + (p.seaTwr - p.twr) * air,
-            time: rocket ? stageBurnTime(rocket) : null
+            time: rocket ? stageBurnTime(rocket) / share : null
           }
         ] as const;
       })
@@ -232,7 +240,19 @@ export function renderStageStack(
       const tag = document.createElement('small');
       tag.className = 'stageTag';
       label.append(tag);
-      tag.textContent = slot.stage === flight.stage + 1 ? '次' : '使用中';
+      const chutes = slot.actions.map(a => (a.kind === 'chute' ? flight.chutes.get(a.id)?.status : 'stowed')),
+        waits = chutes.length > 0 && chutes.every(s => s === 'armed'),
+        used = chutes.length > 0 && !waits && chutes.every(s => s !== undefined && s !== 'stowed');
+      // A parachute armed or opened with its own key (H) has had its turn, whatever stage it stands in.
+      if (waits || used) row.classList.remove('next');
+      row.classList.toggle('chuteDone', waits || used);
+      tag.textContent = waits
+        ? '待機中'
+        : used
+          ? '使用済'
+          : slot.stage === flight.stage + 1
+            ? '次'
+            : '使用中';
     }
     const icons = document.createElement('div');
     icons.className = 'stageStackIcons';
@@ -298,7 +318,7 @@ export function renderStageStack(
           figures = {deltaV: document.createElement('span'), thrust: document.createElement('span')};
         readout.className = 'stagePerformance';
         readout.title =
-          '残りの燃料での参考値。Δvは真空・損失なし、TWRは母星地表重力9.81 m/s²基準（使用中の段はいまの気圧、先の段は真空）、時間は全推力での燃焼時間。';
+          '残りの燃料での参考値。Δvは真空・損失なし、TWRは母星地表重力9.81 m/s²基準（使用中の段はいまの気圧、先の段は真空）、時間は燃えつきるまで（使用中の段はいまの推力、ほかは全推力）。';
         readout.append(figures.deltaV, figures.thrust);
         row.append(readout);
         shownGauge.figures = figures;
@@ -406,10 +426,11 @@ export function mountKspLayout(): void {
     };
     modes.append(b);
   }
-  // MechJeb's AUTO: lit while an autopilot has the attitude, when none of the directions is the player's.
-  const auto = document.createElement('output');
+  // The door to the attitude by numbers (attitude-window.ts), and MechJeb's AUTO: lit while an autopilot has
+  // the attitude, when none of the directions is the player's.
+  const auto = document.createElement('button');
+  auto.type = 'button';
   auto.id = 'sasAuto';
-  auto.title = '自動操縦が姿勢を制御しています。向きを選ぶと自動操縦を停止します';
   modes.append(auto);
   nav.append(modes);
   readings.classList.add('altimeter');
@@ -463,7 +484,8 @@ export function updateSasDirections(f: SasDirectionFlight): void {
   const pilot = autopilotStatus();
   const aircraft =
     f.rocketAxes === false && (f.orbit?.altitude ?? 0) < (f.orbit?.body.atmosphereTop ?? 70000);
-  for (const b of document.querySelectorAll<HTMLButtonElement>('#sasDirections button')) {
+  const kept = pilot ? null : steering(f);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#sasDirections [data-mode]')) {
     const m = b.dataset.mode;
     // An aircraft keeps the three that work in the air (and whichever is on); the rest come back above the atmosphere.
     const put = aircraft && !AIRCRAFT_MODES.includes(m ?? '') && f.sasMode !== m;
@@ -476,7 +498,12 @@ export function updateSasDirections(f: SasDirectionFlight): void {
           : m === 'target' || m === 'relativeRetrograde'
             ? !f.navigationTarget
             : false;
-    b.setAttribute('aria-pressed', String(!pilot && f.sas && f.sasMode === m));
+    b.setAttribute(
+      'aria-pressed',
+      String(
+        !pilot && f.sas && (kept ? kept.mode === b.dataset.steers : f.sasMode === m && !b.dataset.steers)
+      )
+    );
     if (m === 'maneuver') {
       // A plan whose time has passed is not one to burn: the button says so instead of just lighting up.
       const overdue = String(maneuverOverdue(f.maneuver, f.universalTime ?? 0));
@@ -491,8 +518,24 @@ export function updateSasDirections(f: SasDirectionFlight): void {
     }
   }
   const auto = document.getElementById('sasAuto');
-  if (auto) {
-    setText(auto, !pilot ? '—' : pilot.manual ? '手動' : '自動');
+  if (auto instanceof HTMLButtonElement) {
+    sasLabel(
+      auto,
+      pilot
+        ? pilot.manual
+          ? '手動'
+          : '自動'
+        : kept && kept.mode !== 'surface'
+          ? steeringName(kept)
+          : '方位仰角'
+    );
     auto.classList.toggle('on', !!pilot && !pilot.manual);
+    auto.setAttribute('aria-pressed', String(!!kept));
+    setTitle(
+      auto,
+      pilot
+        ? '自動操縦が姿勢を制御しています。ほかの向きを選ぶと自動操縦を停止します'
+        : '方位・仰角・ロールを数字で決めて保つ窓を開く（MechJebのSURF）'
+    );
   }
 }

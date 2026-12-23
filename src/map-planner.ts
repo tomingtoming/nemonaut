@@ -1,4 +1,3 @@
-import {formatDuration} from './orbit-plan.js';
 // The map's planner panel, after MechJeb's Maneuver Planner: choose what the burn does (circularise,
 // change the apoapsis or periapsis, or a hand-made Δv) and when, read the result, then create the plan or
 // create and execute it. Under it the fixed plan: its result, its times and the automatic burn's state,
@@ -6,8 +5,10 @@ import {formatDuration} from './orbit-plan.js';
 // #planNormal, #planRadial), so whatever reads those works for every operation, and dragging a handle of
 // an operation's plan goes on from its numbers. orbit-map-ui.ts owns the preview and the fixed node.
 import * as T from 'three';
-import {element, setText, setTitle} from './dom.js';
+import {element, setText, setTitle, signatureChanged} from './dom.js';
 import {warpingToBurn, warpToBurn} from './auto-warp-ui.js';
+import {APPROACH_LEAD} from './auto-warp.js';
+import {notify} from './ui-common.js';
 import type {OrbitState} from './celestial.js';
 import type {Flight} from './core.js';
 import type {ManeuverPreview} from './maneuver.js';
@@ -19,7 +20,9 @@ import {
 } from './maneuver-node.js';
 import {orbitalBasis} from './orbital-basis.js';
 import {orbitInclination} from './ascent-plane.js';
-import {PARTS} from './catalog.js';
+import {slowness} from './chain-flight.js';
+import {planLabel} from './maneuver-chain.js';
+import type {DraftBase, LaterView} from './orbit-map-ui.js';
 import {captureBurnEstimate} from './lunar-capture.js';
 import {
   autopilotStatus,
@@ -39,13 +42,15 @@ import {
   PRECISION_TIP,
   PRECISIONS
 } from './burn-precision.js';
-import {nodeTiming} from './node-timing.js';
+import {flyByHand, nodeTiming} from './node-timing.js';
 import {POWERLESS, degreesTo, powerWays, turnShortage} from './autopilot-power.js';
 import {TURN_LABEL} from './autopilot-indicator.js';
 import {pushText, thrustTurn, turnLead, turnWithin} from './thrust-turn.js';
 import {attitudeReading} from './attitude-state.js';
 import {followEncounter} from './moon-encounter.js';
-import {homePeriapsis, type MoonStep} from './moon-mission.js';
+import {followLeaving, homeText} from './moon-leaving.js';
+import {homePeriapsis} from './lunar-return.js';
+import type {MoonStep, MoonStepKind} from './moon-mission.js';
 import {passText} from './moon-panel.js';
 import {plannedOrbit, type PlanForecast} from './plan-forecast.js';
 import {altitudeText, mapRows, untilText, type RowTone} from './map-rows.js';
@@ -57,6 +62,9 @@ import {
   plannerPlan,
   scheduleAvailability,
   soonLead,
+  leastLead,
+  goalPlan,
+  MIN_LEAD,
   plannerGoal,
   type PlannerGoal,
   type PlannerOperation,
@@ -64,6 +72,9 @@ import {
   type PlannerSchedule
 } from './maneuver-operations.js';
 
+const BY_HAND_TIP =
+  '打ち上げのときと同じように、飛行画面の案内（目標・いま・点火まで・切る時）を見ながら自分で噴射します。点火の60秒前まで時間を進めます';
+const HOME_TIP = '月の重力圏を出たあと、母星にいちばん近づく高さ。70 kmより下は大気の中で、降りられます';
 export interface PlannerHooks {
   getFlight(): Flight | null;
   /** The unit vector the craft's thrust points along. */
@@ -71,7 +82,7 @@ export interface PlannerHooks {
   /** Redraws the map and its panels from the fields. */
   refresh(): void;
   /** Fixes the plan in the fields; '' or why it cannot. */
-  create(executionThrottle: number): string;
+  create(executionThrottle: number, auto: boolean): string;
   /** What can be done with a plan whose time has gone by; null when it needs nothing. */
   retimeChoices(): RetimeChoices | null;
   /** Gives the fixed plan another time; '' or why it cannot. */
@@ -81,11 +92,20 @@ export interface PlannerHooks {
   /** Makes it; '' or why it cannot. */
   replan(): string;
   /** The way to the Moon and back: what comes next, and making its plan. */
-  moon: {step(): MoonStep | null; make(): string};
-  /** Puts back the plan the last one replaced; '' or why it cannot. */
-  undo(): string;
-  /** The plan the last one replaced, for the seconds in which it can be put back. */
-  undoable(): {deltaV: number; burnIn: number; seconds: number} | null;
+  moon: {
+    step(chained?: boolean): MoonStep | null;
+    home(chained?: boolean): MoonStep | null;
+    make(chained?: boolean, kind?: MoonStepKind): string;
+  };
+  /** The orbit the form computes on: the present one, or the one a plan leads to. */
+  base(): DraftBase | null;
+  /** Whether the form makes a plan after the last one or in the place of one; null without a plan to burn. */
+  placement(): {value: string; options: readonly (readonly [value: string, name: string])[]} | null;
+  place(value: string): void;
+  /** The later plan whose numbers are shown; null while it is the vessel's own. */
+  later(): LaterView | null;
+  /** Moves it by whole turns of its orbit; '' or why not. */
+  shift(turns: number): string;
 }
 /** One way on for a plan that was missed: the orbit it leads to, or why it is not to be had. */
 export interface RetimeChoice {
@@ -115,6 +135,8 @@ interface BurnTime {
   seconds: number;
 }
 export interface MapPlanner {
+  /** The orbit the form is about: what its untouched numbers show. */
+  follow(o: OrbitState, target: OrbitState | null): void;
   /** Writes the chosen operation's burn into the plan fields. */
   compute(o: OrbitState, target?: OrbitState | null): void;
   /** Shows the preview's numbers, or why there is none; true when the preview stands. */
@@ -128,6 +150,8 @@ export interface MapPlanner {
   openCreator(open: boolean): void;
   /** The fixed plan is being changed by numbers in the fields (its draft replaces it), or no longer. */
   editing(on: boolean): void;
+  /** Puts the kind and the values a plan was made with into the form, at the time it has. */
+  editGoal(goal: PlannerGoal, epoch: number): void;
   /** What the operation in the form makes its burn for; null for a hand-made one. */
   goal(): PlannerGoal | null;
   /** The thrust the automatic burn is given for a burn of `dv` m/s. */
@@ -138,17 +162,16 @@ export interface MapPlanner {
   leadFor(f: Flight, direction: T.Vector3, dv: number): number;
   reset(): void;
 }
-/** How slowly the craft turns on its reaction wheels (soonLead's measure, s). */
-function slowness(f: Flight): number {
-  const {x, y, z} = f.body.principalInertia(),
-    torque = f.reactionEnabled ? f.parts.reduce((sum, p) => sum + (PARTS[p.type].reactionTorque ?? 0), 0) : 0;
-  return torque > 0 ? Math.sqrt(Math.max(x, y, z) / torque) : 10;
-}
-const RUN_TIP = '自動噴射：計画の向きへ機体を向け、時刻に点火し、残りΔvが0で止めます';
+const RUN_TIP = '自動噴射：マニューバの向きへ機体を向け、時刻に点火し、残りΔvが0で止めます';
 const APPROACH_TIP =
   '手動で噴射するとき：点火の60秒前まで時間を進め、1倍へ戻します。倍率の操作でいつでも止まります';
+const EDIT_TIP =
+  '作ったときの種類と値で開きます（手で決めたマニューバはΔvと時刻）。地図では、噴射の印と色付きの丸をドラッグして変えられます';
+/** On a path that goes round nothing: the entries of the list that work there. */
+const ONLY_PASSING =
+  'この道すじは天体を回らないため、この種類では作れません。種類を「母星へ帰る」にすると帰る噴射を探します。自分で決めるときは「手動」、噴射地点は「今すぐ（向きがそろい次第）」です';
 export const PICK_POINT = '軌道上をクリックして噴射地点を指定してください';
-const OPERATIONS: readonly (readonly [PlannerOperation | 'manual' | 'moon', string, string])[] = [
+const OPERATIONS: readonly (readonly [PlannerOperation | 'manual' | 'moon' | 'home', string, string])[] = [
   ['circularize', '円軌道にする', '噴射地点の高度でまるい軌道にします'],
   ['apoapsis', '遠点を変更', '噴射地点の反対側の高さ（遠点 Ap）を変えます'],
   ['periapsis', '近点を変更', '噴射地点の反対側の低さ（近点 Pe）を変えます'],
@@ -156,6 +179,7 @@ const OPERATIONS: readonly (readonly [PlannerOperation | 'manual' | 'moon', stri
   ['inclination', '傾斜角を変更', '軌道の大きさと形は保ち、赤道に対する傾きだけを変えます'],
   ['plane', '目標と軌道面を合わせる', '軌道の大きさと形は保ち、軌道面を目標の軌道面に重ねます'],
   ['moon', '月へ移る', '月へ行く噴射、月を回る軌道に入る噴射、母星へ帰る噴射のうち、次に要るもの'],
+  ['home', '母星へ帰る', 'いまの道すじから、母星の大気に入る帰り道へ移るいちばん少ない噴射を探します'],
   ['manual', '手動（Δvを直接入力）', '順行・軌道面・外向きのΔvを自分で決めます']
 ];
 const SCHEDULES: readonly (readonly [PlannerSchedule, string])[] = [
@@ -167,6 +191,8 @@ const SCHEDULES: readonly (readonly [PlannerSchedule, string])[] = [
   ['ascending', '次の昇交点 AN'],
   ['descending', '次の降交点 DN']
 ];
+/** Offered while a plan is changed: its burn stays where it is. */
+const KEPT = ['keep', '今の時刻のまま'] as const;
 export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
   const panel = element(document, '#mapPlanPanel', 'details'),
     [creatorBox, planBox] = panel.querySelectorAll('fieldset'),
@@ -224,7 +250,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
   // The heading says what the numbers under it are: a draft, until one of the two buttons makes the plan.
   const creatorName = document.createElement('span'),
     creatorState = document.createElement('span');
-  creatorName.textContent = '新しい計画';
+  creatorName.textContent = '新しいマニューバ';
   creatorState.className = 'planDraft';
   creatorState.textContent = '案・未作成';
   creatorTitle.append(creatorName, ' ', creatorState);
@@ -234,10 +260,10 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
   const operation = choice('planOperation', OPERATIONS),
     apoapsis = kilometres('planApoapsis'),
     periapsis = kilometres('planPeriapsis'),
-    schedule = choice('planSchedule', SCHEDULES),
+    schedule = choice('planSchedule', [...SCHEDULES, KEPT]),
     altitude = kilometres('planAltitude'),
     inclination = kilometres('planInclination'),
-    operationField = field('計画の種類', operation),
+    operationField = field('マニューバの種類', operation),
     apoapsisField = field('新しい遠点 Ap', apoapsis, 'km'),
     periapsisField = field('新しい近点 Pe', periapsis, 'km'),
     inclinationField = field('新しい傾斜角', inclination, '°', '0°は東向きの赤道軌道、90°は極軌道'),
@@ -245,21 +271,38 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     altitudeField = field('噴射する高度', altitude, 'km'),
     manualFields = ['#planLocation', '#planDeltaV', '#planNormal', '#planRadial'].map(id => {
       const label = document.querySelector(id)?.closest('label');
-      if (!label) throw Error('計画の入力欄が見つかりません: ' + id);
+      if (!label) throw Error('マニューバの入力欄が見つかりません: ' + id);
       return label;
     }),
     result = mapRows([
-      ['time', '計画時刻まで'],
+      ['time', '予定時刻まで'],
       ['dv', 'Δv', 'この噴射で変える速度'],
-      ['burn', '噴射時間', '自動噴射の推力での所要時間。推力は「詳細」で選べます'],
+      [
+        'burn',
+        '噴射時間',
+        '自動噴射の推力での所要時間。推力は「詳細（推力・精度・帰還案・比較）」で選べます'
+      ],
       ['apoapsis', '噴射後の遠点 Ap'],
       ['periapsis', '噴射後の近点 Pe'],
       ['inclination', '噴射後の傾斜角'],
       ['relative', '噴射後の相対傾斜', '噴射後の軌道面と目標の軌道面のなす角'],
-      ['moon', '噴射後の月最接近', '噴射後の1周で、月の地表からいちばん近づく高さ']
+      ['moon', '噴射後の月最接近', '噴射後の1周で、月の地表からいちばん近づく高さ'],
+      ['home', '噴射後の母星近点', HOME_TIP]
     ]);
   inclination.max = '180';
+  // Where the plan goes, and from which orbit its numbers are.
+  const placement = choice('planPlacement', []),
+    placementField = field(
+      '作り方',
+      placement,
+      '',
+      'あとに追加：最後のマニューバの噴射後の軌道から計算します。置き換え：そのマニューバの前の軌道から計算し、あとのマニューバはついてきます'
+    ),
+    fromText = document.createElement('small');
+  fromText.className = 'planFrom';
   creatorBox.prepend(
+    placementField,
+    fromText,
     operationField,
     apoapsisField,
     periapsisField,
@@ -273,13 +316,13 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     createAndRun = button(
       'createAndExecute',
       '作成して実行',
-      '計画を作成し、続けて自動噴射を始めます（向きを合わせ、時刻を待って噴射します）',
+      'マニューバを作成し、続けて自動噴射を始めます（向きを合わせ、時刻を待って噴射します）',
       'primary'
     ),
     creatorButtons = document.createElement('div');
   creatorButtons.className = 'planButtons';
-  create.textContent = '計画を作成';
-  create.title = '計画を作成します。噴射は手動か、下の「実行開始」で行います';
+  create.textContent = 'マニューバを作成';
+  create.title = 'マニューバを作成します。噴射はあとで、自動でも手動でもできます';
   create.before(creatorButtons);
   creatorButtons.append(createAndRun, create);
   const cancelEdit = document.getElementById('cancelManeuverEdit');
@@ -331,29 +374,32 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
 
   // ── Fixed plan ──────────────────────────────────────────────────────────────────────────────
   const legend = planBox.querySelector('legend');
-  if (legend) legend.textContent = '作成した計画';
+  if (!legend) throw Error('マニューバの見出しが見つかりません');
+  legend.textContent = '作成したマニューバ';
+  const legendOf = () => legend;
   planBox.id = 'planFixed';
   panel.insertBefore(planBox, creator);
   const plan = mapRows([
       ['state', '状態'],
-      ['ignition', '点火まで', '噴射は計画時刻をはさんで前後半分ずつ行うため、計画時刻より早く始まります'],
-      ['node', '計画時刻まで'],
-      ['dv', '残りΔv / 計画Δv'],
+      ['ignition', '点火まで', '噴射は予定時刻をはさんで前後半分ずつ行うため、予定時刻より早く始まります'],
+      ['node', '予定時刻まで'],
+      ['dv', '残りΔv / 予定Δv'],
       ['burn', '噴射時間'],
       ['apoapsis', '噴射後の遠点 Ap'],
       ['periapsis', '噴射後の近点 Pe'],
       ['inclination', '噴射後の傾斜角'],
       ['relative', '噴射後の相対傾斜', '噴射後の軌道面と目標の軌道面のなす角'],
       ['moon', '噴射後の月最接近', '噴射後の1周で、月の地表からいちばん近づく高さ'],
-      [
-        'home',
-        '噴射後の母星近点',
-        '月の重力圏を出たあと、母星にいちばん近づく高さ。70 kmより下は大気の中です'
-      ],
-      ['angle', '機首の向きの差', '機体の推力の向きと、計画した噴射の向きとの角度']
+      ['home', '噴射後の母星近点', HOME_TIP],
+      ['angle', '機首の向きの差', '機体の推力の向きと、マニューバの噴射の向きとの角度']
     ]),
     run = button('executeManeuver', '実行開始', RUN_TIP, 'primary'),
-    halt = button('stopManeuver', '停止', '自動噴射を止めます。スロットルは0%、計画は残ります', 'danger'),
+    halt = button(
+      'stopManeuver',
+      '停止',
+      '自動噴射を止めます。スロットルは0%、マニューバは残ります',
+      'danger'
+    ),
     soon = button(
       'retimeSoon',
       '最も早い時刻へ移す',
@@ -362,13 +408,14 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     orbit = button(
       'retimeOrbit',
       '次の周回へ',
-      '同じ地点を次に通る時刻に移します。計画どおりの軌道になります'
+      '同じ地点を次に通る時刻に移します。予定どおりの軌道になります'
     ),
+    byHand = button('flyBurn', '自分で噴射', BY_HAND_TIP, 'primary'),
     approach = button('warpToBurn', '噴射前まで加速', APPROACH_TIP),
     again = button(
       'replanManeuver',
       '今の軌道で計算し直す',
-      '計画の目的に合わせて、今の軌道から噴射を計算し直します。手で決めた計画はΔvのままです',
+      'マニューバの目的に合わせて、今の軌道から噴射を計算し直します。手で決めたマニューバはΔvのままです',
       'primary'
     ),
     planButtons = document.createElement('div'),
@@ -387,12 +434,12 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     },
     nowName = document.createElement('span'),
     outcomes = {orbit: outcomeOf(orbit), soon: outcomeOf(soon), now: outcomeOf(nowName)},
-    undoRow = document.createElement('div'),
-    undo = button('undoManeuver', '元の計画に戻す', '置き換える前の計画に戻します'),
-    undoText = document.createElement('small');
+    laterRow = document.createElement('div'),
+    earlier = button('planTurnEarlier', '1周早く', '同じ地点を1周前に通るときに移します'),
+    afterwards = button('planTurnLater', '1周遅く', '同じ地点を次に通るときに移します');
   nowName.textContent = '「今すぐ噴射」では';
-  undoRow.className = 'planRetime';
-  undoRow.append(undo, undoText);
+  laterRow.className = 'planButtons';
+  laterRow.append(earlier, afterwards);
   const againRow = document.createElement('div'),
     againText = document.createElement('small');
   againRow.id = 'planReplan';
@@ -404,13 +451,13 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     turn = button(
       'thrustTurn',
       TURN_LABEL,
-      'SASを「噴射」にし、いちばん弱い推力で機首を計画の向きへ回して、そろったら推力を0にします'
+      'SASを「噴射」にし、いちばん弱い推力で機首をマニューバの向きへ回して、そろったら推力を0にします'
     );
   turnRow.id = 'planThrustTurn';
   turnRow.className = 'planRetime';
   turnRow.append(turn, turnText);
   // Run and stop share one place; every button keeps its own, whether it can be used now or not.
-  planButtons.append(run, halt, approach, edit, clear);
+  planButtons.append(run, byHand, halt, approach, edit, clear);
   planStatus.before(plan.element);
   planStatus.classList.add('planMessage');
   planStatus.before(planButtons);
@@ -424,7 +471,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     PRECISION_TIP
   );
   precisionRow.className = 'planPrecision';
-  planStatus.after(powerText, turnRow, precisionRow, againRow, undoRow, retimeButtons, hand);
+  planStatus.after(powerText, turnRow, precisionRow, againRow, laterRow, retimeButtons, hand);
   hand.className = 'planDetails';
   handTitle.textContent = '手動で噴射するとき';
   hand.append(handTitle, element(document, '#alignManeuver', 'button'));
@@ -439,7 +486,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         turnRow,
         precisionRow,
         againRow,
-        undoRow,
+        laterRow,
         retimeButtons,
         planButtons,
         hand
@@ -479,16 +526,22 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     shownDone = false,
     /** The fixed plan is open in the form, in the place of its own box. */
     editingPlan = false,
+    /** The goal and the time of the plan being changed, where it was made by an operation. */
+    editedGoal: {goal: PlannerGoal; epoch: number} | null = null,
     goalNow: PlannerGoal | null = null,
     wasBurning: ManeuverNodeRecord | null = null,
     current: OrbitState | null = null,
     currentTarget: OrbitState | null = null;
   const isManual = () => operation.value === 'manual',
-    isMoon = () => operation.value === 'moon';
-  let moonNow: MoonStep | null = null;
+    isHome = () => operation.value === 'home',
+    /** One of the two searches: the next step there and back, or the way home beside it. */
+    isMoon = () => operation.value === 'moon' || isHome();
+  let moonNow: MoonStep | null = null,
+    homeNow: MoonStep | null = null;
   const operationNow = (): PlannerOperation | null =>
     OPERATIONS.map(([id]) => id).find(
-      (id): id is PlannerOperation => id === operation.value && id !== 'manual' && id !== 'moon'
+      (id): id is PlannerOperation =>
+        id === operation.value && id !== 'manual' && id !== 'moon' && id !== 'home'
     ) ?? null;
   const layout = () => {
     const op = operationNow();
@@ -498,7 +551,8 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     scheduleField.hidden = !op;
     // Another operation, other moments: an apsis for the shape, a node for the plane.
     const offered = op ? operationSchedules(op) : [];
-    for (const option of schedule.options) option.hidden = !offered.some(id => id === option.value);
+    for (const option of schedule.options)
+      option.hidden = option.value === KEPT[0] ? !editedGoal : !offered.some(id => id === option.value);
     altitudeField.hidden = !op || schedule.value !== 'altitude';
     for (const label of manualFields) label.hidden = !!op || isMoon();
     result.element.hidden = isMoon();
@@ -595,6 +649,22 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
   /** Seconds to turn to `direction`, settle, and burn half of `dv`. */
   const leadFor = (f: Flight, direction: T.Vector3, dv: number) =>
     soonLead(hooks.forward(f).angleTo(direction), burnTime(f, dv)?.seconds ?? 0, slowness(f));
+  /** The same for the burn in the form: on another orbit the craft comes from the burn before it. */
+  const reach = (f: Flight, direction: T.Vector3, dv: number) => {
+    const base = hooks.base();
+    return !base?.chained
+      ? leadFor(f, direction, dv)
+      : Math.max(
+          MIN_LEAD,
+          Math.ceil(
+            ((base.heading
+              ? leastLead(base.heading.angleTo(direction), burnTime(f, dv)?.seconds ?? 0, slowness(f))
+              : leadFor(f, direction, dv)) +
+              base.halfBurn) /
+              10
+          ) * 10
+        );
+  };
   const setOperation = (value: string) => {
     if (operation.value !== value) operation.value = value;
     layout();
@@ -630,6 +700,12 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     hooks.refresh();
   };
   power.onchange = () => hooks.refresh();
+  placement.onchange = () => {
+    scheduleChosen = false;
+    enabled.checked = true;
+    typed.clear();
+    hooks.place(placement.value);
+  };
   for (const input of [apoapsis, periapsis, altitude, inclination])
     input.addEventListener('input', () => {
       typed.add(input);
@@ -652,28 +728,44 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
   };
   const make = (execute: boolean) => {
     if (isMoon()) {
-      failed = hooks.moon.make();
+      failed = hooks.moon.make(!!hooks.base()?.chained, isHome() ? 'return' : undefined);
       if (failed) hooks.refresh();
-      else outcome(execute ? startBurnExecution() : '');
+      else outcome(execute ? startBurnExecution(!!hooks.later()) : '');
       return;
     }
-    // The plan being flown gives way to the new one.
-    stopBurnExecution('計画の変更');
+    // The plan being flown gives way to the new one; one after it leaves it alone.
+    const chained = !!hooks.base()?.chained,
+      // A plan that is not the first is reached through those before it.
+      whole = chained || !!hooks.placement()?.value.startsWith('insert');
+    if (!chained) stopBurnExecution('マニューバの変更');
     const dv = Math.hypot(
       ...['#planDeltaV', '#planNormal', '#planRadial'].map(id => Number(element(document, id, 'input').value))
     );
-    const problem = hooks.create(executionThrottle(dv));
+    const problem = hooks.create(executionThrottle(dv), power.value === 'auto');
     failed = problem;
     if (problem) {
       hooks.refresh();
       return;
     }
     creator.open = false;
-    outcome(execute ? startBurnExecution() : '');
+    outcome(execute && autopilotStatus()?.id !== 'burn' ? startBurnExecution(whole) : '');
   };
   create.onclick = () => make(false);
   createAndRun.onclick = () => make(true);
   run.onclick = () => outcome(startBurnExecution());
+  // The other way to fly the plan: back in the flight view the hints name each step (burn-coach.ts).
+  byHand.onclick = () => {
+    const f = hooks.getFlight(),
+      node = f?.maneuver;
+    byHand.blur();
+    if (!f || !node || node.complete) return;
+    // From here on every clock is that of the full thrust the hints will ask for.
+    flyByHand(node);
+    if (!node.onAlignment && (nodeTiming(f)?.ignitionIn ?? 0) > APPROACH_LEAD + 5 && warpingToBurn() !== node)
+      warpToBurn(node);
+    element(document, '#closeOrbitMap', 'button').click();
+    notify('自分で噴射：画面の上の案内が、向き・点火・切る時を伝えます');
+  };
   approach.onclick = () => {
     const node = hooks.getFlight()?.maneuver;
     if (node) warpToBurn(node);
@@ -707,7 +799,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         (after && wanted && !sameOrbit(after, wanted)
           ? '時刻を移しました。噴射後の軌道は変わります：' +
             orbitText(after, tilted(after, wanted)) +
-            '（元の計画 ' +
+            '（元の予定 ' +
             orbitText(wanted, tilted(after, wanted)) +
             '）'
           : '')
@@ -720,7 +812,8 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     if (turn.getAttribute('aria-disabled') !== 'true') outcome(startThrustTurn(), 8);
   };
   again.onclick = () => outcome(hooks.replan());
-  undo.onclick = () => outcome(hooks.undo());
+  earlier.onclick = () => outcome(hooks.shift(-1), 6);
+  afterwards.onclick = () => outcome(hooks.shift(1), 6);
   /** The ways on for a plan whose time has gone by, each with the orbit it leads to before it is pressed. */
   const showRetime = (choices: RetimeChoices | null) => {
     const appears = !!choices && retimeButtons.hidden;
@@ -743,7 +836,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         c.orbit
           ? (c.time < 1 ? 'いま' : 'あと ' + untilText(c.time)) +
               ' · ' +
-              (same(c) ? '計画どおり' : c.recomputed ? '計算し直し' : 'Δvは同じ') +
+              (same(c) ? '予定どおり' : c.recomputed ? '計算し直し' : 'Δvは同じ') +
               '\n' +
               orbitText(c.orbit, tilted(c.orbit, wanted))
           : '選べません：' + c.refusal
@@ -776,13 +869,15 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
   };
   const compute = (o: OrbitState, target: OrbitState | null = null) => {
     follow(o, target);
+    const base = hooks.base(),
+      chained = !!base?.chained;
     refusal = '';
     goalNow = null;
     const f = hooks.getFlight(),
       op = operationNow();
     if (!f) return;
     if (f.landed) {
-      refusal = '着地しています。計画は飛行中に作成できます';
+      refusal = '着地しています。マニューバは飛行中に作成できます';
       return;
     }
     const plane = operation.querySelector<HTMLOptionElement>('option[value=plane]');
@@ -792,10 +887,31 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       setText(plane, currentTarget ? '目標と軌道面を合わせる' : '目標と軌道面を合わせる（要・目標）');
     }
     rendezvous.hidden = !currentTarget;
-    moonNow = hooks.moon.step();
+    moonNow = hooks.moon.step(chained);
+    homeNow = hooks.moon.home(chained);
+    // Beside the next step while that is another one; else they are the same entry.
+    const homeEntry = operation.querySelector<HTMLOptionElement>('option[value=home]');
+    if (homeEntry) homeEntry.hidden = homeEntry.disabled = !homeNow;
+    if (isHome() && !homeNow) setOperation('moon');
+    if (finite instanceof HTMLElement) finite.hidden = chained;
+    // Another plan burns before it: there is no "now" for it.
+    const nowEntry = location.querySelector<HTMLOptionElement>('option[value=now]');
+    if (nowEntry) nowEntry.hidden = nowEntry.disabled = chained;
+    if (chained && location.value === 'now') location.value = 'soon';
+    if (base?.refusal) {
+      refusal = base.refusal;
+      return;
+    }
     const moonEntry = operation.querySelector<HTMLOptionElement>('option[value=moon]');
     if (moonEntry && moonNow) setText(moonEntry, moonNow.name);
-    if (isMoon()) return;
+    if (isMoon()) {
+      if (chained && (isHome() || !moonNow?.adds))
+        refusal =
+          !isHome() && moonNow?.kind === 'departure'
+            ? '月へ移る噴射は、いま飛んでいる軌道からだけ探せます。前のマニューバを終えてから作るか、「作り方」で置き換えてください'
+            : 'このマニューバは、いま飛んでいる軌道からだけ作れます';
+      return;
+    }
     const available = scheduleAvailability(
       o,
       op === 'plane' && currentTarget ? currentTarget.normal : undefined
@@ -824,12 +940,23 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
           periapsis: wanted(periapsis, 1000, o.periapsis, kmText(o.periapsis)),
           altitude: wanted(altitude, 1000, null, ''),
           inclination: wanted(inclination, 1, inclinationNow(o), degreesText(inclinationNow(o))),
-          targetNormal: currentTarget?.normal ?? null,
+          targetNormal:
+            currentTarget?.normal ??
+            (op === 'plane' && editedGoal?.goal.normal ? new T.Vector3(...editedGoal.goal.normal) : null),
           lead
-        };
+        },
+        kept = schedule.value === KEPT[0] ? editedGoal : null;
       try {
-        const planned = plannerPlan(o, request);
-        goalNow = plannerGoal(request);
+        const goal: PlannerGoal = {
+          ...plannerGoal(request),
+          ...(kept ? {at: kept.goal.at, altitude: kept.goal.altitude} : {})
+        };
+        let planned = kept ? goalPlan(o, goal, kept.epoch - (o.universalTime ?? 0)) : plannerPlan(o, request);
+        // An apsis the burn before stands on, or too soon after it: its next pass is meant.
+        if (!kept && chained && planned.time < lead && Number.isFinite(o.period))
+          planned = goalPlan(o, goal, planned.time + o.period);
+        if (chained) planned.location = {universalTime: (o.universalTime ?? 0) + planned.time};
+        goalNow = goal;
         const {prograde, normal, radial} = planned.components,
           basis = orbitalBasis(o.r, o.relativeVelocity),
           // Along the path, or nearly so, but for what turns the plane.
@@ -839,7 +966,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
                 .addScaledVector(basis.normal, normal)
                 .addScaledVector(basis.radial, radial)
             : o.relativeVelocity.clone().multiplyScalar(prograde < 0 ? -1 : 1);
-        lead = leadFor(f, direction, Math.hypot(prograde, normal, radial));
+        lead = reach(f, direction, Math.hypot(prograde, normal, radial));
         location.value = typeof planned.location === 'string' ? planned.location : 'custom';
         if (typeof planned.location === 'object')
           location.dataset.epoch = String(planned.location.universalTime);
@@ -848,7 +975,12 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         element(document, '#planNormal', 'input').value = String(Number(normal.toFixed(4)));
         element(document, '#planRadial', 'input').value = String(Number(radial.toFixed(4)));
       } catch (error) {
-        refusal = error instanceof Error ? error.message : String(error);
+        refusal =
+          o.energy >= 0 && moonNow?.kind !== 'departure' && (homeNow || moonNow?.kind === 'return')
+            ? ONLY_PASSING
+            : error instanceof Error
+              ? error.message
+              : String(error);
       }
     } else if (location.value === 'soon') {
       const [prograde = 0, normal = 0, radial = 0] = ['#planDeltaV', '#planNormal', '#planRadial'].map(id =>
@@ -857,7 +989,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         basis = orbitalBasis(o.r, o.relativeVelocity),
         dv = Math.hypot(prograde, normal, radial);
       if (dv >= 0.5)
-        lead = leadFor(
+        lead = reach(
           f,
           basis.prograde
             .multiplyScalar(prograde)
@@ -867,7 +999,8 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         );
     } else if (location.value === 'custom') {
       // The point picked earlier has been passed: it is asked for again.
-      if (Number(location.dataset.epoch) < f.universalTime) delete location.dataset.epoch;
+      if (Number(location.dataset.epoch) < (chained ? o.universalTime : f.universalTime))
+        delete location.dataset.epoch;
       if (!location.dataset.epoch) refusal = PICK_POINT;
     }
   };
@@ -877,7 +1010,55 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
   };
   const periapsisTone = (o: OrbitState): RowTone =>
     o.periapsis < Math.max(0, o.body.atmosphereTop) ? 'danger' : airBelow(o, false) ? 'warn' : '';
+  /** A plan after the vessel's own: what is expected of it now. Its burn has no clock and no engine of its own yet. */
+  function showLater(f: Flight, o: OrbitState, target: OrbitState | null, view: LaterView): void {
+    const {plan: later, burnTime: seconds, refusal: fixed, earlier: hasEarlier} = view,
+      {node, orbit, refusal: why, estimate} = later,
+      total = Math.hypot(...node.impulse);
+    if (note && performance.now() > noteEnds) note = '';
+    plan.set(
+      'state',
+      why
+        ? 'このままではできません'
+        : estimate
+          ? '推定：月に着いたら計算し直します'
+          : '前のマニューバの噴射を待ちます',
+      why ? 'warn' : ''
+    );
+    plan.set('node', why ? '—' : untilText(Math.max(0, node.universalTime - f.universalTime)));
+    plan.set('dv', why ? '—' : total.toFixed(node.tolerance === 0.05 ? 2 : 1) + ' m/s');
+    plan.set(
+      'burn',
+      why || seconds === null
+        ? '—'
+        : untilText(seconds / (node.executionThrottle ?? 1)) +
+            '（推力' +
+            Math.round((node.executionThrottle ?? 1) * 100) +
+            '%）'
+    );
+    plan.set('apoapsis', !orbit ? '—' : orbit.energy >= 0 ? 'なし（脱出）' : altitudeText(orbit.apoapsis));
+    plan.set('periapsis', orbit ? altitudeText(orbit.periapsis) : '—', orbit ? periapsisTone(orbit) : '');
+    plan.set('inclination', orbit ? inclinationText(orbit) : '—');
+    const pass = orbit && followEncounter(orbit),
+      relative = orbit ? relativeText(orbit, target) : '';
+    plan.show('moon', !!pass);
+    if (pass) plan.set('moon', passText(pass), pass.altitude < 10000 ? 'warn' : '');
+    const way = orbit && followLeaving(orbit);
+    plan.show('home', !!way);
+    if (way) plan.set('home', homeText(way), way.periapsis < 10000 ? 'warn' : '');
+    plan.show('relative', !!relative);
+    plan.set('relative', relative || '—');
+    setText(planStatus, note || why);
+    planStatus.dataset.tone = note || why ? 'warn' : '';
+    powerText.hidden = turnRow.hidden = precisionRow.hidden = againRow.hidden = hand.hidden = true;
+    showRetime(null);
+    const moon = later.place.at === 'moon';
+    laterRow.hidden = moon || !!why;
+    earlier.disabled = !hasEarlier;
+    refuse(edit, fixed, EDIT_TIP);
+  }
   return {
+    follow,
     get lead() {
       return lead;
     },
@@ -885,8 +1066,9 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     compute,
     showCreator(preview, error) {
       if (isMoon()) {
-        const why = refusal || (moonNow?.refusal ?? '');
-        setText(message, why || failed || (moonNow?.note ?? ''));
+        const step = isHome() ? homeNow : moonNow,
+          why = refusal || (step?.refusal ?? '');
+        setText(message, why || failed || (step?.note ?? ''));
         message.dataset.tone = why || failed ? 'warn' : '';
         create.disabled = createAndRun.disabled = !!why;
         document.body.classList.remove('map-picking');
@@ -895,8 +1077,10 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       const f = hooks.getFlight(),
         problem = refusal || error,
         p = problem ? null : preview;
-      const dv = p ? p.impulse.length() : 0;
-      result.set('time', p ? untilText(p.time) : '—');
+      const dv = p ? p.impulse.length() : 0,
+        base = hooks.base(),
+        chained = !!base?.chained;
+      result.set('time', p && f ? untilText(chained ? p.universalTime - f.universalTime : p.time) : '—');
       result.set('dv', p ? dv.toFixed(1) + ' m/s' : '—');
       const burn = f && p && dv > 0 ? burnTime(f, dv) : null,
         why = f && p && dv > 0 && !burn ? burnRefusal(f, dv) : '';
@@ -919,6 +1103,9 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       const pass = after && dv >= 0.5 ? followEncounter(after) : null;
       result.show('moon', !!pass);
       if (pass) result.set('moon', passText(pass), pass.altitude < 10000 ? 'warn' : '');
+      const way = after && dv >= 0.5 ? followLeaving(after) : null;
+      result.show('home', !!way);
+      if (way) result.set('home', homeText(way), way.periapsis < 10000 ? 'warn' : '');
       const caution = !after
         ? ''
         : dv < 0.5 && isManual()
@@ -936,7 +1123,10 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         message,
         problem ||
           failed ||
-          [caution, f && p && dv >= 0.5 ? powerNote(f, p.impulse, p.time - (burn?.seconds ?? 0) / 2) : '']
+          [
+            caution,
+            f && p && dv >= 0.5 && !chained ? powerNote(f, p.impulse, p.time - (burn?.seconds ?? 0) / 2) : ''
+          ]
             .filter(Boolean)
             .join('\n')
       );
@@ -950,33 +1140,83 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       return !!p;
     },
     showPlan(o, target = null, forecast = null) {
-      follow(o, target);
       const f = hooks.getFlight(),
-        node = f?.maneuver ?? null;
+        node = f?.maneuver ?? null,
+        later = hooks.later();
       if (shownNode !== node) {
         // A plan came or went: its box is what matters now, or the way to a new one.
-        if (shownNode !== undefined || node) creator.open = !node;
+        if (shownNode !== undefined || node) creator.open = !node && !later;
         shownNode = node;
         shownDone = false;
       }
       if (node && node.complete !== shownDone) {
         shownDone = node.complete;
       }
-      if (editingPlan && !node) this.editing(false);
+      if (editingPlan && !node && !later) this.editing(false);
       // While it is changed by numbers the form stands in its place: no scrolling between the two.
-      planBox.hidden = !node || editingPlan;
-      const replacing = !!node && !node.complete && !editingPlan;
-      // One plan at a time: the draft does not start where the plan ends.
-      if (!editingPlan) setText(creatorState, replacing ? '案・未作成 · 今の軌道から計算' : '案・未作成');
-      creatorState.title = replacing
-        ? '作成した計画の噴射後の軌道からではなく、いま飛んでいる軌道から計算しています'
-        : '';
-      setText(create, editingPlan ? '変更を適用' : replacing ? '今の計画を置き換える' : '計画を作成');
-      setText(createAndRun, editingPlan ? '適用して実行' : replacing ? '置き換えて実行' : '作成して実行');
+      const where = hooks.placement();
+      // With the form of a new plan open the list over it says what is planned: one long form at a time.
+      planBox.hidden = (!node && !later) || editingPlan || (!!where && creator.open);
+      const base = hooks.base(),
+        [mode] = (where?.value ?? '').split(':');
+      placementField.hidden = !where || editingPlan;
+      if (where) {
+        if (signatureChanged(placement, JSON.stringify(where.options)))
+          placement.replaceChildren(
+            ...where.options.map(([value, name]) => {
+              const option = document.createElement('option');
+              option.value = value;
+              option.textContent = name;
+              return option;
+            })
+          );
+        if (placement.value !== where.value) placement.value = where.value;
+      }
+      // Which orbit the numbers of the draft start from is never left to be guessed.
+      fromText.hidden = !where || !base || !!base.refusal;
+      if (base && where) setText(fromText, '計算の元：' + base.from + '（' + orbitText(base.orbit) + '）');
+      if (!editingPlan) setText(creatorState, '案・未作成');
+      setText(
+        create,
+        editingPlan
+          ? '変更を適用'
+          : mode === 'append'
+            ? 'マニューバを追加'
+            : mode === 'insert'
+              ? '前に入れる'
+              : mode === 'replace'
+                ? 'マニューバを置き換える'
+                : 'マニューバを作成'
+      );
+      setText(
+        createAndRun,
+        editingPlan
+          ? base?.chained
+            ? '適用してすべて実行'
+            : '適用して実行'
+          : mode === 'append'
+            ? '追加してすべて実行'
+            : mode === 'insert'
+              ? '入れてすべて実行'
+              : mode === 'replace'
+                ? base?.chained
+                  ? '置き換えてすべて実行'
+                  : '置き換えて実行'
+                : '作成して実行'
+      );
+      // The burn that is flying goes on: a plan added behind it needs no start.
+      createAndRun.hidden = !!where && !!base?.chained && autopilotStatus()?.id === 'burn';
       // A finished plan makes way: the next one is made at the top of the panel.
-      const first = node?.complete && creator.open ? creator : planBox;
+      const first = node?.complete && !later && creator.open ? creator : planBox;
       if (creator.compareDocumentPosition(planBox) & (first === planBox ? 4 : 2))
         (first === planBox ? creator : planBox).before(first);
+      const alone = !later;
+      for (const part of [run, halt, approach]) part.classList.toggle('planGone', !alone);
+      laterRow.hidden = alone;
+      setText(legendOf(), later ? later.label : (f && planLabel(f)) || '作成したマニューバ');
+      plan.show('ignition', alone);
+      plan.show('angle', alone);
+      if (f && later) return showLater(f, o, target, later);
       if (!f || !node) return;
       if (
         note &&
@@ -999,7 +1239,8 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         seconds = automatic?.burnTime ?? timing?.burnTime ?? null,
         known = !!timing?.enough && seconds !== null && Number.isFinite(seconds),
         dt = node.universalTime - f.universalTime,
-        ignition = node.onAlignment || !known ? null : (automatic?.ignitionIn ?? timing.ignitionIn),
+        ignition =
+          node.onAlignment || timing?.partial || !known ? null : (automatic?.ignitionIn ?? timing.ignitionIn),
         late = !burning && !node.complete && untouched && ignition !== null && ignition < 0;
       // The automatic burn ended without finishing this plan: why, until something else is done with it.
       if (burning) {
@@ -1065,15 +1306,17 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         remaining.toFixed(digits) + ' / ' + total.toFixed(digits) + ' m/s',
         drift === 'thrust' ? 'warn' : '',
         drift === 'thrust'
-          ? '計画の向きではない噴射も差し引かれています。残りを噴射しても計画の軌道にはなりません'
+          ? 'マニューバの向きではない噴射も差し引かれています。残りを噴射してもマニューバの軌道にはなりません'
           : ''
       );
       const why = live && !known ? burnRefusal(f, remaining) : '';
       plan.set(
         'burn',
         known && live
-          ? untilText(seconds) +
-              (timing.slowFinish !== null && (automatic || timing.throttle === 1)
+          ? timing.slowFinish !== null && !automatic
+            ? '手動 ' + untilText(seconds) + ' · 自動 ' + untilText(timing.slowFinish)
+            : untilText(seconds) +
+              (timing.slowFinish !== null
                 ? '（100%・最後は絞る）'
                 : thrustText(f, total, automatic ? timing.planThrottle : timing.throttle))
           : why
@@ -1099,7 +1342,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
                 (compared ? '）' : '')
             : altitudeText(then) +
               (compared && Number.isFinite(wanted) && Math.abs(then - wanted) > Math.max(2000, wanted * 0.01)
-                ? '（計画 ' + altitudeText(wanted) + '）'
+                ? '（予定 ' + altitudeText(wanted) + '）'
                 : '');
       plan.set(
         'apoapsis',
@@ -1118,19 +1361,20 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
               ? '（現在 ' + inclinationText(o) + '）'
               : ''
             : Math.abs((inclinationNow(after) ?? 0) - (inclinationNow(planned) ?? 0)) > 0.2
-              ? '（計画 ' + inclinationText(planned) + '）'
+              ? '（予定 ' + inclinationText(planned) + '）'
               : '')
       );
       const pass = result ? result.pass : followEncounter(node.complete ? o : after);
       plan.show('moon', !!pass);
       if (pass) plan.set('moon', passText(pass), pass.altitude < 10000 ? 'warn' : '');
       const home =
-        node.complete && !node.returnPlan
-          ? null
-          : result
-            ? result.home
-            : homePeriapsis(node.complete ? o : after);
-      plan.show('home', home !== null);
+          node.complete && !node.returnPlan
+            ? null
+            : result
+              ? result.home
+              : homePeriapsis(node.complete ? o : after),
+        way = node.returnPlan ? null : followLeaving(node.complete ? o : after);
+      plan.show('home', home !== null || !!way);
       const aim = node.returnPlan?.targetPeriapsis,
         homeOff = home !== null && !!aim && untouched && Math.abs(home - aim) > 1000;
       if (home !== null)
@@ -1144,6 +1388,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
                 ' kmを狙って探します。実際の噴射には時間がかかるので、その間に進むぶん近点がずれます。左の値が、時間も入れて計算した近点です'
             : ''
         );
+      if (way) plan.set('home', homeText(way), way.periapsis < 10000 ? 'warn' : '');
       const relative = relativeText(after, target);
       plan.show('relative', !!relative);
       plan.set(
@@ -1170,11 +1415,11 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
               : overdue || late
                 ? '予定の時刻には間に合いません。下から選んでください（右は噴射後の軌道）'
                 : drift === 'thrust'
-                  ? '軌道が変わりました：計画の向きではない噴射がありました'
+                  ? '軌道が変わりました：マニューバの向きではない噴射がありました'
                   : drift === 'orbit'
-                    ? '軌道が変わりました：計画を作ったときの軌道ではありません'
+                    ? '軌道が変わりました：マニューバを作ったときの軌道ではありません'
                     : drift === 'late'
-                      ? '今から残りを噴射すると、計画とは違う軌道になります'
+                      ? '今から残りを噴射すると、マニューバとは違う軌道になります'
                       : homeOff
                         ? '母星近点が狙いとずれるのは、噴射に時間がかかるぶんです。計算に入っています'
                         : '')
@@ -1219,19 +1464,6 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         againText.dataset.tone = redo.orbit || redo.search ? '' : 'warn';
         if (redo.search && redo.refusal) again.disabled = true;
       }
-      const back = hooks.undoable();
-      undoRow.hidden = !back;
-      if (back)
-        setText(
-          undoText,
-          '前の計画：Δv ' +
-            back.deltaV.toFixed(1) +
-            ' m/s · ' +
-            (back.burnIn < 0 ? '予定時刻は過ぎています' : '計画時刻まで ' + formatDuration(back.burnIn)) +
-            ' · 戻せるのはあと ' +
-            Math.ceil(back.seconds) +
-            '秒'
-        );
       const press = burnStartLabel(untouched),
         done = node.complete ? '噴射は終わっています' : '';
       run.hidden = burning;
@@ -1240,6 +1472,18 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       refuse(run, done, press.note || RUN_TIP);
       // Late, the plan's own orbit is only reached at another time: that is the press offered first.
       run.classList.toggle('primary', !node.complete && !overdue && !late && !(redo && !again.disabled));
+      byHand.hidden = burning;
+      refuse(
+        byHand,
+        done ||
+          (overdue || late
+            ? '点火の時刻を過ぎています。先に別の時刻へ移してください'
+            : drift
+              ? '軌道が変わりました。先に計算し直してください'
+              : ''),
+        BY_HAND_TIP
+      );
+      byHand.classList.toggle('primary', run.classList.contains('primary'));
       setText(approach, warpingToBurn() === node ? '加速をやめる' : '噴射前まで加速');
       refuse(
         approach,
@@ -1257,7 +1501,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         edit,
         done ||
           (burning ? '自動噴射中です。停止すると編集できます' : maneuverEditRefusal(node, f.universalTime)),
-        'Δvと時刻を数値で変えます。地図では、噴射の印と色付きの丸をドラッグして変えられます'
+        EDIT_TIP
       );
       halt.hidden = !burning;
       precisionRow.hidden = burning || special || node.complete;
@@ -1268,11 +1512,16 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     goal: () => (operationNow() ? goalNow : null),
     editing(on) {
       if (cancelEdit) cancelEdit.hidden = !on;
-      setText(creatorName, on ? '計画の変更' : '新しい計画');
+      setText(creatorName, on ? 'マニューバの変更' : '新しいマニューバ');
       if (on) setText(creatorState, '未適用');
       if (editingPlan === on) return;
       editingPlan = on;
-      if (!on) return;
+      if (!on) {
+        editedGoal = null;
+        if (schedule.value === KEPT[0]) scheduleChosen = false;
+        layout();
+        return;
+      }
       creator.open = true;
       hooks.refresh();
       creatorButtons.scrollIntoView({block: 'nearest'});
@@ -1284,13 +1533,35 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       creator.open = true;
       panel.open = true;
     },
+    editGoal(goal, epoch) {
+      editedGoal = {goal, epoch};
+      setOperation(goal.operation);
+      typed.clear();
+      showPresent();
+      for (const [input, value, scale] of [
+        [apoapsis, goal.apoapsis, 1000],
+        [periapsis, goal.periapsis, 1000],
+        [inclination, goal.inclination, 1]
+      ] as const)
+        if (value !== undefined) {
+          input.value = String(Number((value / scale).toFixed(3)));
+          typed.add(input);
+        }
+      schedule.value = KEPT[0];
+      scheduleChosen = true;
+      enabled.checked = panel.open = creator.open = true;
+      layout();
+    },
     circularize(at) {
       setOperation('circularize');
       schedule.value = at;
       scheduleChosen = true;
       layout();
       panel.open = true;
-      if (current) compute(current, currentTarget);
+      // The heights the buttons name are those of the orbit being flown.
+      hooks.place(hooks.placement() ? 'replace:0' : 'append');
+      const base = hooks.base();
+      if (base) compute(base.orbit, currentTarget);
       if (refusal) {
         // Why there is no plan is said where the plan would have been.
         creator.open = enabled.checked = true;

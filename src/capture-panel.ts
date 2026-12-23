@@ -25,13 +25,15 @@ export function mountCapturePanel(
   getFlight: () => CapturePanelFlight | null | undefined,
   notify: (message: string) => void,
   /** Makes the node the vessel's plan; what is said of an unfinished one it replaces, or ''. */
-  fix: FixPlan
+  fix: FixPlan,
+  /** Why no plan was found, by what is missing (moon-mission.ts). */
+  why: (error: unknown) => string = e => (e instanceof Error ? e.message : String(e))
 ): CapturePanel {
   const panel = document.createElement('section');
   panel.id = 'capturePanel';
   panel.hidden = true;
   panel.innerHTML =
-    '<strong>月周回・手動投入ガイド</strong><p class="captureStatus" role="status"></p><p class="captureNumbers"></p><button class="capturePlan">月周回計画を固定・SAS整列</button><div><button class="captureFull">全開で噴射</button><button class="captureFine">10%で微調整</button><button class="captureStop">噴射停止 X</button></div><small>開始60秒前に高速航行を解除。SAS「予定噴射」で方向差を確認し、開始時刻に手動で全開。残り30 m/sで10%へ絞り、目標到達で停止。近点での瞬間噴射を基にした案のため、実際の遠近点で周回を確認してください。点火・推力調整は手動です。停止支援は下のチェックで選択できます。</small>';
+    '<strong>月周回・手動投入ガイド</strong><p class="captureStatus" role="status"></p><p class="captureNumbers"></p><button class="capturePlan">月周回マニューバを固定・SAS整列</button><div><button class="captureFull">全開で噴射</button><button class="captureFine">10%で微調整</button><button class="captureStop">噴射停止 X</button></div><small>開始60秒前に高速航行を解除。SASの「噴射」で方向差を確認し、開始時刻に手動で全開。残り30 m/sで10%へ絞り、目標到達で停止。近点での瞬間噴射を基にした案のため、実際の遠近点で周回を確認してください。点火・推力調整は手動です。停止支援は下のチェックで選択できます。</small>';
   host.after(panel);
   const stopAssist = mountManeuverStop(panel, getFlight, 'capture');
   const status = element(panel, '.captureStatus', 'p'),
@@ -48,9 +50,9 @@ export function mountCapturePanel(
       f.sas = true;
       f.sasMode = 'maneuver';
       message = '';
-      notify(before + '月周回計画を固定しました。60秒の整列後、点火・停止は手動です。');
+      notify(before + '月周回マニューバを固定しました。60秒の整列後、点火・停止は手動です。');
     } catch (e) {
-      message = e instanceof Error ? e.message : String(e);
+      message = why(e);
     }
     update();
   };
@@ -93,14 +95,16 @@ export function mountCapturePanel(
         o.periapsis > 1000 &&
         o.apoapsis + MOON.radius < MOON.sphereOfInfluence;
     planButton.disabled = (!!meta && !node?.complete) || !canControl(f);
-    setText(planButton, guidedPlanLabel(node, !!meta, '月周回計画を固定・SAS整列'));
+    setText(planButton, guidedPlanLabel(node, !!meta, '月周回マニューバを固定・SAS整列'));
     for (const name of ['Full', 'Fine', 'Stop'])
       element(panel, '.capture' + name, 'button').disabled =
         name === 'Stop' ? !meta || !canControl(f) : !maneuverBurnAvailable(f, 'capture');
     if (!meta || !node) {
       status.textContent =
         message ||
-        (closed ? '月周回軌道です' : '接近中に計画を固定してください。点火済み段・スロットル0が必要です。');
+        (closed
+          ? '月周回軌道です'
+          : '接近中にマニューバを固定してください。点火済み段・スロットル0が必要です。');
       numbers.textContent = '';
       return;
     }
@@ -112,7 +116,7 @@ export function mountCapturePanel(
       ? f.throttle > 0
         ? '目標Δv到達：今すぐ噴射停止'
         : closed
-          ? '月周回成立。母星へ戻る場合は帰還計画を開いてください'
+          ? '月周回成立。母星へ戻る場合は帰還マニューバを開いてください'
           : '噴射終了。実際の遠近点で確認してください'
       : until > 0
         ? '噴射開始まで ' + formatDuration(until)

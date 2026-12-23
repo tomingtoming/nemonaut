@@ -13,6 +13,9 @@ import {keplerDrift, coastDrift} from './coast-orbit.js';
 import {captureBurnEstimate, type LunarCaptureVessel, type CaptureBurnEstimate} from './lunar-capture.js';
 import {engineBurn, type FuelNetworks} from './resources.js';
 import {centerOfMass} from './center-of-mass.js';
+import {homeBurnNear, homeWindow, searchHome} from './home-pass.js';
+import {followEncounter} from './moon-encounter.js';
+import {apsisPlan} from './orbit-plan.js';
 
 // The lunar conic is followed to its actual SOI radius, then translated using
 // the ephemeris at that epoch. No parent-planet velocity is added twice.
@@ -85,6 +88,23 @@ export function lunarEscape(position: T.Vector3, velocity: T.Vector3, time: numb
   if (orbit.bodyId !== 'planet') return null;
   return {time: epoch, position: pos, velocity: vel, orbit};
 }
+
+/**
+ * The height above the planet at which an orbit that leaves the Moon passes the planet, null when it does not
+ * leave or does not come back to it.
+ */
+export function homePeriapsis(o: OrbitState): number | null {
+  if (o.bodyId !== 'moon' || o.energy <= 0) return null;
+  const exit = lunarEscape(
+    o.r.clone().add(o.center),
+    o.relativeVelocity.clone().add(o.bodyVelocity),
+    o.universalTime
+  );
+  return exit && exit.orbit.energy < 0 ? exit.orbit.periapsis : null;
+}
+/** About the Moon, but on no closed orbit: the craft leaves its sphere of influence again (or hits it first). */
+export const passesMoon = (o: OrbitState): boolean =>
+  o.bodyId === 'moon' && !(o.energy < 0 && o.apoapsis + MOON.radius < MOON.sphereOfInfluence);
 
 export function returnCandidate(
   position: T.Vector3,
@@ -211,13 +231,97 @@ export function predictReturnBurn(
     : null;
 }
 
+/** The seconds a pass keeps free before its burn starts, by default: a turn of any size and its settling. */
+const PASS_LEAD = 90;
+/** The predicted lowest point may miss the aim by this much (m) after the burn's length is allowed for. */
+const PASS_MISS = 500;
+/** Why there is no burn left on this pass. */
+export const passTooLate = (o: OrbitState): string =>
+  o.periapsis < 0 && o.vertical < 0
+    ? 'まもなく月面に当たります。母星へ帰る噴射は間に合いません。すぐに月面から離れる向き（天頂）へ噴射してください'
+    : 'まもなく月の重力圏を出ます。出たあとで、同じ「母星へ帰る」から作れます';
+/**
+ * The return from a path that only passes the Moon: the cheapest burn on it (home-pass.ts), its middle at the
+ * moment found, turned a little so that the burn as it is flown, which takes its time, comes home at the aim.
+ */
+function passReturnPlan(
+  vessel: LunarReturnVessel,
+  o: OrbitState,
+  {targetPeriapsis: aim = 35000, preparation = PASS_LEAD}: LunarReturnOptions
+): LunarReturnPlan {
+  const now = o.universalTime,
+    find = (lead: number) => {
+      const found = searchHome(o, {aim, lead, spare: 60 + lead - preparation});
+      if (!found)
+        throw Error(
+          homeWindow(o, {lead, spare: 60 + lead - preparation})
+            ? 'この道すじから母星へ帰る噴射は見つかりません'
+            : passTooLate(o)
+        );
+      return found;
+    };
+  let burnt = find(preparation),
+    burn = captureBurnEstimate(vessel, burnt.deltaV);
+  if (burnt.time - burn.duration / 2 < now + preparation) {
+    burnt = find(preparation + Math.ceil(burn.duration / 2) + 1);
+    burn = captureBurnEstimate(vessel, burnt.deltaV);
+  }
+  const plan = (): LunarReturnPlan => {
+    const {time, position, velocity, impulse} = burnt,
+      afterVelocity = velocity.clone().add(impulse),
+      exit = lunarEscape(position, afterVelocity, time);
+    if (!exit) throw Error('この道すじから母星へ帰る噴射は見つかりません');
+    return {
+      ...{time, position, velocity, impulse, afterVelocity, exit, burn},
+      deltaV: impulse.length(),
+      plannedAt: now,
+      targetPeriapsis: aim,
+      startTime: time - burn.duration / 2,
+      warnings: [],
+      finite: null,
+      ready: false
+    };
+  };
+  let made = plan();
+  if (!burn.enough) {
+    made.warnings.push('現在の点火段では推進剤が不足しています');
+    return made;
+  }
+  let to = aim;
+  for (let i = 0; ; i++) {
+    made.finite = predictReturnBurn(vessel, made);
+    const off = made.finite ? made.finite.exit.orbit.periapsis - aim : 0;
+    if (!made.finite || Math.abs(off) <= PASS_MISS || i === 4) break;
+    to = Math.max(aim - 500000, to - off);
+    const impulse = homeBurnNear(burnt, to);
+    if (!impulse || Math.abs(impulse.length() - burnt.deltaV) > 0.2 * burnt.deltaV + 5) break;
+    burnt = {...burnt, impulse};
+    burn = captureBurnEstimate(vessel, impulse.length());
+    if (!burn.enough) break;
+    made = plan();
+  }
+  const home = made.finite?.exit.orbit;
+  if (!home || home.energy >= 0 || home.periapsis < 10000 || home.periapsis >= PLANET.atmosphereTop)
+    made.warnings.push('有限時間の噴射では母星の大気へ安全に接近する範囲に入りません');
+  else {
+    const again = followEncounter(home)?.enter,
+      low = apsisPlan(home).periapsis?.time ?? 0;
+    if (again != null && again < home.universalTime + low)
+      made.warnings.push('帰り道がもう一度月の重力圏を通ります。月の重力圏を出たあとで作ってください');
+  }
+  made.ready = made.warnings.length === 0;
+  return made;
+}
+
 export function lunarReturnPlan(
   vessel: LunarReturnVessel,
   options: LunarReturnOptions = {}
 ): LunarReturnPlan {
-  if (vessel.throttle !== 0) throw Error('噴射を停止してから帰還計画を作成してください');
+  if (vessel.throttle !== 0) throw Error('噴射を停止してから帰還マニューバを作成してください');
   // Check the propulsion configuration before spending work on a search.
   captureBurnEstimate(vessel, 1);
+  const present = bodyOrbitState(centerOfMass(vessel), vessel.vel, vessel.universalTime);
+  if (passesMoon(present)) return passReturnPlan(vessel, present, options);
   const search = searchLunarReturn(centerOfMass(vessel), vessel.vel, vessel.universalTime, options),
     burn = captureBurnEstimate(vessel, search.deltaV);
   const plan: LunarReturnPlan = {

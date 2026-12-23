@@ -106,3 +106,23 @@ test('Kepler failures preserve the diagnostic for each solver stage', () => {
     assert.throws(() => keplerDrift(vec(radius, 0, 0), vec(0, 0, 0), 1, dt), {message});
   }
 });
+
+test('An escape orbit toward the Moon is drifted over days, forward and back', () => {
+  // The burn that went too far: 124.7 km up, 3186.8 m/s, eccentricity 1.08.
+  const mu = PRIMARY.mu,
+    p = vec(0, PRIMARY.radius + 124700, 0),
+    up = 160.5,
+    v = vec(0, up, Math.sqrt(3186.8 ** 2 - up * up)),
+    h = p.clone().cross(v);
+  for (const days of [0.5, 1, 2, 7, 12])
+    for (const sign of [1, -1]) {
+      const dt = sign * days * 86400,
+        whole = keplerDrift(p, v, mu, dt);
+      let at = {position: p, velocity: v};
+      for (let i = 0; i < days * 48; i++) at = keplerDrift(at.position, at.velocity, mu, sign * 1800);
+      const far = whole.position.length();
+      assert.ok(whole.position.distanceTo(at.position) / far < 1e-7, `${dt} s`);
+      assert.ok(Math.abs(energy(whole.position, whole.velocity, mu) - energy(p, v, mu)) < 0.01, `${dt} s`);
+      assert.ok(whole.position.clone().cross(whole.velocity).distanceTo(h) / h.length() < 1e-7, `${dt} s`);
+    }
+});

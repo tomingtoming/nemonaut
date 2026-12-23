@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {preserveManualControlEdit, isControlTarget} from '../dist/manual-control-edit.js';
 import {takeoverControl, takeoverKey, isAttitudeKey} from '../dist/pilot-takeover.js';
 import * as status from '../dist/autopilot-status.js';
+import * as chain from '../dist/maneuver-chain.js';
 import {formatAltitude} from '../dist/ascent-status.js';
 // A built module as a script: drop its imports and exports (dist is esbuild output from src/*.ts).
 const script = url =>
@@ -72,12 +73,15 @@ function harness(kind = 'maneuver') {
     takeoverKey,
     isAttitudeKey,
     formatAltitude,
+    onMoon: () => false,
     ...status,
+    ...chain,
     window: {addEventListener() {}},
     floatingWindow() {
       throw Error('unused');
     },
-    acceptsFlightKey: () => true
+    acceptsFlightKey: () => true,
+    storageKey: name => name
   });
   const name = kind === 'maneuver' ? 'mountManeuverPanel' : 'mountOrbitalAscent';
   const source = script(
@@ -159,6 +163,7 @@ test('aircraft return release preserves the throttle edit through stop and updat
     takeoverKey,
     isAttitudeKey,
     formatAltitude,
+    onMoon: () => false,
     ...status,
     TakeoffSession: IdleSession,
     LandingSession: IdleSession,

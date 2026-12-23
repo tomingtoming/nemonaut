@@ -8,7 +8,7 @@ export function mountFlightLayout(): void {
   header.insertBefore(name, right);
   const files = document.createElement('div');
   files.className = 'craftFiles';
-  for (const id of ['save', 'load', 'examples']) files.append(byId(id, 'button'));
+  for (const id of ['newCraft', 'save', 'load', 'examples']) files.append(byId(id, 'button'));
   header.insertBefore(files, right);
 
   const inspector = element(document, '#inspector', 'aside'),

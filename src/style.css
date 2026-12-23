@@ -1304,6 +1304,7 @@ body.touch #toolbarMore>select{max-width:none}
 html[lang=en] .flying .stageStackIcons button small{letter-spacing:-.05em}
 .stageStackRow.next .stageTag{display:block;color:var(--accent-hi)}
 .stageStackRow.engaged .stageTag{display:block;color:var(--ok)}
+.stageStackRow.chuteDone .stageTag{display:block;color:var(--muted)}
 /* The stage that burns carries the strong mark; the next one only its word and a thin outline. */
 .flying .stageStackRow.next{box-shadow:none}
 .flying .stageStackRow.spent.engaged{box-shadow:inset 3px 0 var(--ok)}
@@ -1691,3 +1692,130 @@ body.touch.sheet-open #autopilotBar.onMap[data-kind=offer]{display:none}
 .apLocked{display:block;margin:0 0 6px;color:var(--text-2);font-size:var(--t-xs);line-height:1.4}
 .apLocked[hidden]{display:none}
 #autopilotBar[data-kind=done] p{white-space:normal}
+/* ── Lane 2 (landing): the window 「自動着陸」 and the same controls among the map's panels ─────────────── */
+.landingWindow{width:328px}
+.landingPlace{margin:0 0 8px;padding:6px 8px 8px;border:1px solid var(--line);border-radius:var(--r-sm)}
+.landingPlace legend{padding:0 4px;color:var(--text-2);font-size:var(--t-xs)}
+.landingTarget{margin:0 0 6px;min-height:2.6em;line-height:1.3;font-variant-numeric:tabular-nums}
+.landingTarget b,.landingTarget span{display:block}
+.landingTarget span{color:var(--text-2);font-size:var(--t-xs)}
+.landingButtons{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.landingButtons select{order:1;flex:1 1 100%;width:100%;min-width:0}
+:is(.landingWindow,#mapLandingPanel) .apSetting input{width:92px}
+.landingLatLon{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3)}
+.landingLatLon .apSetting{margin:0}
+:is(.landingWindow,#mapLandingPanel) .landingLatLon input{width:76px}
+:is(.landingWindow,#mapLandingPanel) .apStop{margin-left:auto}
+:is(.landingWindow,#mapLandingPanel) :disabled{opacity:.45;cursor:not-allowed}
+:is(.landingWindow,#mapLandingPanel) .apReadout p{min-height:4.2em}
+:is(.landingWindow,#mapLandingPanel) output{display:block;min-height:1.4em;line-height:1.4}
+#mapLandingPanel[hidden]{display:none}
+.ground-picking #largeOrbitMap{cursor:crosshair!important}
+#groundHint{position:absolute;z-index:3;left:50%;bottom:64px;transform:translateX(-50%);display:flex;align-items:center;gap:var(--s3);width:max-content;max-width:min(520px,calc(100vw - 24px));padding:8px 12px;color:var(--text);background:var(--surface-panel);border:1px solid var(--line-strong);border-left:3px solid var(--accent);border-radius:var(--r-md)}
+#groundHint button{flex:none}
+:is(#groundHint,#groundHint button)[hidden]{display:none}
+.touch #groundHint{bottom:calc(var(--map-chips,140px) + var(--map-throttle,56px) + 12px)}
+@media(orientation:landscape){.touch #groundHint{left:auto;right:12px;transform:none;max-width:46vw;bottom:calc(var(--map-chips,64px) + 8px)}}
+.touch.sheet-open #groundHint{display:none}
+
+/* ── Several plans in sequence: their list over the planner, the numbered lines of the key ── */
+#planChain{font-size:var(--t-xs);font-variant-numeric:tabular-nums}
+#planChain [hidden]{display:none}
+#orbitOverlay #planChain p{margin:4px 0;font-size:var(--t-xs);color:var(--text-2)}
+#orbitOverlay #planChain p[data-tone=warn]{color:var(--warn)}
+#planChain ol{list-style:none;margin:4px 0;padding:0;display:grid;gap:3px}
+#planChain li{display:grid;grid-template-columns:1fr auto;border:1px solid var(--line);border-radius:var(--r-sm,6px)}
+#planChain li.selected{border-color:var(--accent-line);background:var(--accent-soft)}
+#planChain .chainPick{display:grid;grid-template-columns:20px 1fr auto;gap:1px 8px;align-items:center;margin:0;padding:4px 6px;border:0;background:none;text-align:left;font-size:var(--t-xs);font-weight:400;color:var(--text);min-width:0}
+#planChain .chainKind{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#planChain .chainPick>span:last-of-type,#planChain .chainLine>span{white-space:nowrap;text-align:right}
+#planChain .chainLine{grid-column:2/-1;display:flex;justify-content:space-between;gap:8px;color:var(--text-2)}
+#planChain .chainLine>small{flex:1;font-size:inherit}
+#planChain span[data-tone=warn],#planChain .chainLine>small[data-tone=warn]{color:var(--warn)}
+#planChain .chainMark{width:18px;height:18px;line-height:18px;border-radius:50%;text-align:center;color:#0a1116;background:#5b6b76;font-size:11px}
+#planChain .chainDrop{margin:0;padding:0 9px;border:0;border-left:1px solid var(--line);border-radius:0;background:none;color:var(--text-2);font-size:var(--t-md)}
+#planChain .chainFoot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 6px}
+#planChain .chainFoot button{margin:0;padding:4px 10px;font-size:var(--t-xs)}
+#planChain .chainNote{display:block;white-space:pre-line;color:var(--text-2)}
+#planChain .chainNote:empty{display:none}
+.planGone{display:none}
+#orbitOverlay .planFrom{display:block;margin:0 0 4px;color:var(--accent-hi);white-space:normal}
+#orbitOverlay .planFrom[hidden]{display:none}
+.mapLegend i.dash{width:42px;height:2px}
+body.touch #planChain .chainDrop{min-width:44px}
+#mapPlanPanel .maneuverControls label>select#planPlacement{max-width:216px}
+
+/* ── The attitude by numbers: its button among the SAS directions, and its window ── */
+#sasAuto.on canvas{display:none}
+.attitudeWindow{width:356px}
+.attitudeAxes{display:grid;gap:6px;font-variant-numeric:tabular-nums}
+.attitudeAxes>div{display:grid;grid-template-columns:minmax(0,1fr) 44px 36px 30px 58px 30px 36px;gap:4px;align-items:center}
+.attitudeAxes label{display:flex;justify-content:flex-start;gap:4px;margin:0;white-space:nowrap}
+.attitudeAxes label small{margin:0;color:var(--text-2)}
+.attitudeAxes b{text-align:right;padding-right:4px}
+.attitudeAxes button{margin:0;padding:4px 0;min-width:0;font-size:var(--t-xs)}
+.attitudeAxes input[type=number]{width:100%;min-width:0;text-align:right;padding:4px;appearance:textfield}
+.attitudeAxes input[type=number]::-webkit-inner-spin-button{display:none}
+.attitudeAxes .attitudeHead{color:var(--text-2)}
+.attitudeHead small{text-align:right}.attitudeHead small:nth-child(3){grid-column:3/-1;text-align:center}
+.attitudeButtons{display:flex;gap:6px;margin:10px 0 6px}
+.attitudeButtons button{flex:1 1 auto;margin:0;padding:6px 4px;font-size:var(--t-xs)}
+.attitudeButtons button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-hi);border-color:var(--accent)}
+.attitudeMore{color:var(--text-2)}.attitudeMore+.attitudeButtons{margin-top:4px}
+.attitudeWindow output{min-height:7.6em}
+body.touch .attitudeAxes>div{grid-template-columns:minmax(0,1fr) 38px 44px 40px 56px 40px 44px;gap:3px}
+body.touch :is(.attitudeAxes,.attitudeButtons) :is(button,input[type=number]){min-height:44px}
+#sasDirections #sasAuto:not(.on){background:var(--surface-raised);color:var(--text)}
+#sasDirections #sasAuto[aria-pressed=true]:not(.on){background:var(--accent-soft);color:var(--accent-hi);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+body.touch .attitudeAxes label small{display:none}
+:is(.landingWindow,#mapLandingPanel) button[hidden]{display:none}
+/* ── Round 7, lane P1: what a player who built and flew on their own ran into ── */
+#toast[data-kind=milestone]{border-left-color:var(--ok);border-color:var(--ok);font-weight:600;font-size:var(--t-md)}
+#flightAlerts span.info{background:var(--surface-panel);border-color:var(--line-strong);color:var(--text-2)}
+#newCraft::before{content:'＋';margin-right:6px;font-weight:700}
+@media(max-width:1040px){body:not(.touch) .craftFiles #newCraft{font-size:0;padding-inline:10px}body:not(.touch) .craftFiles #newCraft::before{font-size:var(--t-md);margin:0}}
+/* F2: the picture alone. What is hidden so takes no pointer either, so the view turns under the whole screen. */
+body.viewOnly *{visibility:hidden!important}
+body.viewOnly #scene,body.viewOnly #orbitOverlay:not([hidden]) #largeOrbitMap,body.viewOnly #viewOnlyNote{visibility:visible!important}
+#viewOnlyNote{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;padding:8px 16px;border-radius:var(--r-pill);background:#0a1318cc;color:var(--text);font-size:var(--t-sm);opacity:0;pointer-events:none;transition:opacity .4s}
+#viewOnlyNote.show{opacity:1}
+/* On a narrow phone the goal takes the second row of the status chips; a practice flight's notice fills the first. */
+@media(orientation:portrait){body.touch:has(#flightGoal:not([hidden])) #practiceNotice:not([hidden])~#flightStatus{display:none}}
+
+/* ── The detailed settings of the automatic ascent ── */
+.ascentDetails{margin-top:8px;border-top:1px solid var(--line);padding-top:6px;font-variant-numeric:tabular-nums}
+.ascentDetails>summary{cursor:pointer;font-weight:600;padding:4px 0}
+.ascentGroup{display:block;margin:10px 0 2px;color:var(--text-2);font-size:var(--t-xs)}
+.ascentRow{display:grid;grid-template-columns:minmax(0,1fr) 64px 28px;gap:6px;align-items:center;min-height:28px}
+.ascentRow label{justify-content:flex-start;margin:0;gap:6px}
+.ascentRow input[type=number]{width:64px;text-align:right;padding:3px 4px}
+.ascentRow small{color:var(--text-2)}
+.ascentRow.acting{color:var(--ok);background:var(--ok-soft);border-radius:var(--r-sm)}
+.ascentLoads{display:grid;grid-template-columns:auto auto;gap:3px var(--s2);margin:4px 0 0}
+.ascentLoads dt{color:var(--text-2)}.ascentLoads dd{margin:0;text-align:right;white-space:nowrap;font-weight:600}
+.ascentDetails canvas{display:block;width:100%;height:auto;margin:6px 0 2px;background:var(--surface-sunken);border-radius:var(--r-sm)}
+.ascentPlotKey{display:block;color:var(--text-2);font-size:var(--t-xs)}
+.ascentWarning{display:block;margin:8px 0;color:var(--warn)}
+.ascentWarning:empty{display:none}
+body:not(.touch) :is(.ascentWindow,.landingWindow) .floatingContent{max-height:calc(100dvh - 210px);overflow-y:auto}
+body.touch .ascentRow{min-height:44px;grid-template-columns:minmax(0,1fr) 84px 32px}
+body.touch .ascentRow input[type=number]{width:84px;min-height:40px}
+body.touch :is(.ascentRow,.ascentDetails) input[type=checkbox]{width:22px;height:22px}
+body.touch .ascentDetails>summary{min-height:44px;line-height:36px}
+.planeLaunch{margin:8px 0;display:grid;gap:4px}.planeLaunch[hidden]{display:none}
+.planeLaunch button{margin:0}.planeLaunch small{color:var(--text-2)}
+.ascentRow input:disabled{opacity:.5}
+
+/* player2: under the craft's figures, whatever height they take (workshop-place.ts measures them) */
+body:not(.touch) #placement{top:var(--under-metrics,calc(var(--bar-h) + 112px))}
+body:not(.touch):not(.flying) #placement:not([hidden])+#toast{margin-top:0;top:calc(var(--under-metrics,calc(var(--bar-h) + 112px)) + 48px)}
+#parts .noParts{grid-column:1/-1;margin:0;font-size:var(--t-sm);line-height:1.6}
+#parts p.noParts{padding:var(--s3) 2px 0;color:var(--text-2,var(--text))}
+#parts button.noParts{padding:var(--s3)}
+@media(orientation:landscape){body.touch:not(.flying) #placement{top:var(--under-metrics,calc(var(--bar-h) + 58px))}}
+
+/* Lane Q: the window of the centre of pressure (aero-panel.ts) */
+body:not(.touch) .aeroWindow{width:330px}.aeroPanel dt{white-space:nowrap}.aeroVerdict{margin:0;font-weight:700;color:var(--ok)}.aeroVerdict.warn{color:var(--warn)}
+.aeroPanel .buoyancyLegend .aeroCenter{color:#55dce8}.aeroPanel>p:last-child{margin:var(--s2) 0 0;color:var(--muted);line-height:1.5}
+/* The result of a flight lies over the windows its autopilots left open. */
+body:not(.touch) #flightResult{z-index:900}

@@ -190,7 +190,7 @@ test('Editing recovers all three components and leaves the original untouched; s
     {...node, rendezvous: {}}
   ])
     assert.throws(() => maneuverEditValues(bad, ...at(f.universalTime)));
-  assert.throws(() => maneuverEditValues(node, ...at(epoch)), /計画時刻を過ぎ/);
+  assert.throws(() => maneuverEditValues(node, ...at(epoch)), /予定時刻を過ぎ/);
   // Partly burnt: what is left of it, wherever the burn has brought the craft.
   const left = maneuverEditValues({...node, remaining: node.impulse.map(x => x / 2)}, ...at(f.universalTime));
   for (const [key, n] of Object.entries({prograde: -15, normal: 20, radial: 25}))

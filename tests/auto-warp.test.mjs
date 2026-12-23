@@ -10,7 +10,6 @@ import {
   decideAutoWarp,
   burnPhase,
   ascentPhase,
-  descentPhase,
   approachPhase,
   APPROACH_LEAD
 } from '../dist/auto-warp.js';
@@ -50,7 +49,7 @@ test('the fastest allowed level that the wait can still take, stepping down to 1
 });
 test('it selects only what the player could select at that moment', () => {
   const long = {...wait(0), coast: 1e6, physical: 1e6};
-  assert.equal(autoWarpLevel(long, {...free, railsBlocker: '推力設定のある機体'}), 50);
+  assert.equal(autoWarpLevel(long, {...free, railsBlocker: 'スロットルが入ったまま'}), 50);
   assert.equal(autoWarpLevel(long, {...free, refusal: '高度 70 km より下では 4× までです'}), 4);
   assert.equal(autoWarpLevel(long, {...free, physicalStop: '着地'}), 10000, 'fast time has its own rule');
   assert.equal(
@@ -171,7 +170,7 @@ test('an automatic burn waits until its start, on rails only at rest; burning an
   assert.equal(near.coast, 0);
   assert.equal(near.physical, 0);
 });
-test('the orbital ascent waits only in its coast; the return demonstration only after the capsule is released', () => {
+test('the orbital ascent waits only in its coast', () => {
   assert.equal(ascentPhase({done: false, insertion: 'raise', coastRemaining: 0}), null);
   assert.equal(ascentPhase({done: false, insertion: 'circularise', coastRemaining: 0}), null);
   assert.equal(ascentPhase({done: false, insertion: 'coast', coastRemaining: 0}), null);
@@ -184,15 +183,6 @@ test('the orbital ascent waits only in its coast; the return demonstration only 
   const turning = ascentPhase({done: false, insertion: 'coast', coastRemaining: 120, ignitionIn: 131});
   assert.equal(turning.eventIn, 131);
   assert.equal(turning.coast, 120);
-  assert.equal(descentPhase({done: false, released: false}, true), null);
-  assert.equal(descentPhase({done: true, released: true}, true), null);
-  assert.equal(
-    descentPhase({done: false, released: true}, false),
-    null,
-    'the launch demonstration never waits'
-  );
-  assert.equal(descentPhase(null, false), null);
-  assert.equal(descentPhase({done: false, released: true}, true).physical, Infinity);
 });
 test('switched on with nothing to do, the status says why the warp stays at 1×', () => {
   const busy = decideAutoWarp(autoWarpIdle(), input({busy: '動力飛行中'}));

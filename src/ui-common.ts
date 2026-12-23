@@ -20,11 +20,13 @@ export function dataValue(el: HTMLElement, key: string): string {
 export function disposeMaterial(material: T.Material | T.Material[]) {
   for (const m of Array.isArray(material) ? material : [material]) m.dispose();
 }
-export function notify(msg: string) {
+/** `kind` 'milestone': something achieved, in its own colour and a little longer. */
+export function notify(msg: string, kind = '') {
+  $('#toast', 'div').dataset.kind = kind;
   $('#toast', 'div').textContent = msg;
   $('#toast', 'div').classList.add('show');
   clearTimeout(state.timer);
-  state.timer = setTimeout(() => $('#toast', 'div').classList.remove('show'), 3600);
+  state.timer = setTimeout(() => $('#toast', 'div').classList.remove('show'), kind ? 6000 : 3600);
 }
 /** Reports a failure where the player can see it: the centre notice on the space-centre screen, the toast elsewhere. */
 export function reportFailure(msg: string) {

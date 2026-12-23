@@ -45,11 +45,15 @@ export function stumpff(z: number): StumpffValues {
 // Universal-variable two-body propagation. The caller must split at force,
 // atmosphere and reference-body changes; this function never crosses those
 // boundaries on behalf of the caller. Inputs and the epoch are not mutated.
+//
+// On an escape orbit the solver gives up on spans of about a day and more. Such a span is drifted in
+// halves; a span the solver does answer is passed through unchanged.
 export function keplerDrift(
   position: T.Vector3,
   velocity: T.Vector3,
   mu: number,
-  dt: number
+  dt: number,
+  splits = 12
 ): import('./celestial.js').BodyState {
   const wasm = sharedPhysics();
   if (!wasm) throw Error('Rust物理エンジンを読み込めません');
@@ -67,8 +71,12 @@ export function keplerDrift(
     case -1:
       throw Error('惰性飛行の条件が不正です');
     case -2:
-      throw Error('惰性飛行の解を囲めません');
     case -3:
+      if (splits > 0) {
+        const half = keplerDrift(position, velocity, mu, dt / 2, splits - 1);
+        return keplerDrift(half.position, half.velocity, mu, dt / 2, splits - 1);
+      }
+      if (address === -2) throw Error('惰性飛行の解を囲めません');
       throw Error('惰性飛行の計算が収束しません');
     case -4:
       throw Error('惰性飛行の結果が不正です');

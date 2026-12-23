@@ -13,6 +13,8 @@ function drawerShift(): number {
   const box = drawer.getBoundingClientRect();
   return classList.contains('inspector-closed') || !box.width ? 0 : innerWidth - box.left;
 }
+/** The buttons of the top right corner end here. */
+const UNDER_BUTTONS = 104;
 /** Windows asking for a corner this close below or above another's would lie on it. */
 const NEAR_TOP = 80;
 interface Place {
@@ -38,6 +40,11 @@ export interface FloatingWindowOptions {
   x: number;
   y: number;
   onClose: () => void;
+  /**
+   * A long window that never lies on the console, the autopilot bar or the prompt, however much of it is
+   * unfolded: it ends above them and scrolls inside. Until the player drags it.
+   */
+  above?: boolean;
 }
 export interface FloatingWindow {
   readonly element: HTMLElement;
@@ -49,7 +56,7 @@ export interface FloatingWindow {
 }
 export function floatingWindow(
   host: ParentNode,
-  {title, x, y, onClose}: FloatingWindowOptions
+  {title, x, y, onClose, above = false}: FloatingWindowOptions
 ): FloatingWindow {
   const element = document.createElement('section');
   element.className = 'floatingWindow';
@@ -85,6 +92,23 @@ export function floatingWindow(
       height = element.offsetHeight,
       x = Math.max(4, Math.min(left, innerWidth - width - 4));
     let floor = innerHeight - 4;
+    if (above && !document.body.classList.contains('touch')) {
+      if (!dragged) {
+        for (const bar of document.querySelectorAll<HTMLElement>(KEEP_CLEAR)) {
+          const r = bar.getBoundingClientRect();
+          // The prompt under the status bar is out of its way: only what lies in the lower half counts.
+          if (r.width && r.height && r.left < x + width && r.right > x && r.top > innerHeight / 2)
+            floor = Math.min(floor, r.top - 8);
+        }
+        const most = Math.round(floor - Math.min(up, UNDER_BUTTONS) - header.offsetHeight - 2) + 'px';
+        if (content.style.maxHeight !== most) content.style.maxHeight = most;
+        const tall = element.offsetHeight;
+        element.style.left = x + 'px';
+        element.style.top = Math.max(UNDER_BUTTONS, Math.min(up, floor - tall)) + 'px';
+        return;
+      }
+      content.style.maxHeight = '';
+    }
     if (clear && !document.body.classList.contains('touch'))
       for (const bar of document.querySelectorAll<HTMLElement>(KEEP_CLEAR)) {
         const r = bar.getBoundingClientRect();
@@ -176,7 +200,7 @@ export function floatingWindow(
       settle();
       return;
     }
-    position(element.offsetLeft, element.offsetTop, grown && !dragged);
+    position(element.offsetLeft, above && !dragged ? y : element.offsetTop, grown && !dragged);
   };
   window.addEventListener('resize', resize);
   const grown = new ResizeObserver(() => {

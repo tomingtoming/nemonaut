@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
-import {LaunchPilot} from '../dist/launch-pilot.js';
+import {LaunchPilot} from './fixtures/launch-pilot.mjs';
 test('Pioneer Heavy launches from surface, stages, reaches orbit and coasts without consuming fuel', () => {
   const f = new Flight(preset('launcher'), 'land'),
     pilot = new LaunchPilot();

@@ -50,7 +50,7 @@ function refreshHistory() {
   $('#worldHistoryCount', 'span').textContent = String(events.length);
   if (!events.length) {
     const empty = document.createElement('p');
-    empty.textContent = '出発・回収・運用終了の記録はまだありません。旧保存の過去の操作は記録されません。';
+    empty.textContent = '出発・回収・片づけの記録はまだありません。旧保存の過去の操作は記録されません。';
     list.append(empty);
     return;
   }
@@ -157,6 +157,7 @@ export function showCenter() {
   $('#orbitOverlay', 'section').hidden = true;
   state.atCenter = true;
   flightPanels().buoyancyPanel.update();
+  flightPanels().aeroPanel.update(null);
   document.title = 'Nemonaut · 宇宙センター';
   document.body.classList.add('at-center');
   $('#spaceCenter', 'section').hidden = false;
@@ -176,6 +177,7 @@ export function enterWorkshop(bay: string) {
   state.last = performance.now();
   resize();
   frame();
+  hooks.updateInfo();
   persistWorkspace();
 }
 export function resumeFromCenter(selection: {world: SavedWorld; observe: string | null} | null = null) {

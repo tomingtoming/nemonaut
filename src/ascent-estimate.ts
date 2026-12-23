@@ -11,7 +11,10 @@ import {
   LEAD_RANGE,
   timeToApsis
 } from './ascent-prototype.js';
-import {PLANET} from './planet.js';
+import {PLANET, atmosphere} from './planet.js';
+import {turnPitch, type AscentOptions} from './ascent-options.js';
+import type {BurnStage} from './burn-estimate.js';
+import {PRIMARY_ROTATION_RATE} from './surface-frame.js';
 export interface RaiseState {
   /** Distance from the planet's centre (m), climb rate and horizontal speed (m/s). */
   radius: number;
@@ -20,6 +23,8 @@ export interface RaiseState {
   /** Thrust acceleration at full throttle now (m/s²) and the engines' exhaust speed (m/s). */
   acceleration: number;
   exhaust: number;
+  /** The most acceleration the guidance commands (m/s²); absent: its own limit. */
+  limit?: number;
 }
 const {mu, radius: ground} = PLANET,
   RAD = Math.PI / 180,
@@ -52,7 +57,7 @@ export function raiseTime(start: RaiseState, target: number): number {
   const orbital = Math.sqrt(mu / (target + ground));
   for (let time = 0; time < LIMIT; time += STEP) {
     const full = start.acceleration * Math.exp(spent / start.exhaust),
-      cap = Math.min(full, ASCENT_ACCELERATION_LIMIT),
+      cap = Math.min(full, start.limit ?? ASCENT_ACCELERATION_LIMIT),
       gu = apoapsis(r, up + 1, along) - height,
       gt = apoapsis(r, up, along + 1) - height,
       path = Math.atan2(up, along),
@@ -82,4 +87,69 @@ export function raiseTime(start: RaiseState, target: number): number {
     if (height >= target) return time + STEP;
   }
   return NaN;
+}
+export interface AscentForecast {
+  /** Whether the thrust the settings allow lifts the craft off the pad: 'hardly' when the air may take the rest. */
+  lifts: 'yes' | 'hardly' | 'no';
+  /** Δv (m/s) missing for the orbit at the least; 0 or less: this much is left over at the most. */
+  missing: number;
+}
+/** What the thrust at sea level is of that in space, at the least of the engines there are. */
+const SEA_LEVEL = 0.88;
+/**
+ * The climb from the pad flown ahead under these settings, in a plane and without air, and then the cheapest way
+ * on to the orbit. It spends less than the real flight: what it finds missing is missing, what it finds left over
+ * may still not do.
+ */
+export function ascentForecast(
+  stages: readonly BurnStage[],
+  options: AscentOptions,
+  target: number
+): AscentForecast {
+  const {path, acceleration, throttle, dynamicPressure} = options,
+    limit = acceleration.on ? acceleration.value * 9.81 : Infinity,
+    share = throttle.on ? throttle.value / 100 : 1,
+    top = path.on ? path.end * 1000 : 35000,
+    turning = PRIMARY_ROTATION_RATE * ground,
+    dt = 0.25;
+  let r = ground,
+    up = 0,
+    along = turning,
+    index = 0,
+    spent = 0;
+  const first = stages[0],
+    weight = mu / r ** 2,
+    pad = first ? first.acceleration * share : 0,
+    lifts = Math.min(pad, limit) <= weight ? 'no' : pad * SEA_LEVEL <= weight ? 'hardly' : 'yes';
+  if (lifts === 'no') return {lifts, missing: Infinity};
+  for (let time = 0; time < LIMIT && r - ground < top && apoapsis(r, up, along) < target; time += dt) {
+    const s = stages[index];
+    if (!s) break;
+    const full = s.acceleration * Math.exp(spent / s.exhaust),
+      altitude = r - ground,
+      pressure = (atmosphere(altitude).density * (up * up + (along - turning) ** 2)) / 2000,
+      a = Math.min(
+        full * share,
+        limit,
+        dynamicPressure.on ? full * Math.max(0.02, (1 - pressure / dynamicPressure.value) / 0.05) : Infinity
+      ),
+      pitch = turnPitch(altitude, path) * RAD;
+    up += (a * Math.sin(pitch) - mu / (r * r) + (along * along) / r) * dt;
+    along += (a * Math.cos(pitch) - (up * along) / r) * dt;
+    r += up * dt;
+    spent += a * dt;
+    if (spent >= s.dv) {
+      index++;
+      spent = 0;
+    }
+    if (r < ground - 1) return {lifts, missing: Infinity};
+  }
+  const left = stages.slice(index).reduce((sum, s) => sum + s.dv, 0) - spent,
+    end = ground + target,
+    // By energy alone: to the orbit's speed at its height, or without the circularisation just up there.
+    wanted = 2 * mu * (1 / r - 1 / end) + (options.circularize ? mu / end : 0);
+  return {
+    lifts,
+    missing: Math.sqrt(Math.max(0, wanted)) - Math.hypot(up, along) - left
+  };
 }

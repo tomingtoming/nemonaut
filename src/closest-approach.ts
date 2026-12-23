@@ -143,7 +143,7 @@ function atBurn(
       !o.stable ||
       o.body.radius + o.apoapsis >= (o.body.sphereOfInfluence ?? MOON.orbitRadius - MOON.sphereOfInfluence)
     )
-      throw Error('大気・重力圏の移行を含む計画は比較できません');
+      throw Error('大気・重力圏の移行を含むマニューバは比較できません');
   }
   const future = bodyState(target.body, epoch),
     coast = keplerDrift(target.r, target.relativeVelocity, target.body.mu, delay);

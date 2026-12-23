@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight, statistics} from '../dist/core.js';
 import {part, preset, PARTS} from '../dist/catalog.js';
+import {entryHeat} from '../dist/thermal-info.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {dockVessels, undockVessel} from '../dist/docking.js';
 test('Ablator contributes actual mass and COM; hot states survive separation and save without sharing', () => {
@@ -162,6 +163,28 @@ test('Thermal geometry follows each Rapier world through separation, memory grow
     assert.ok(fleet(f).every(v => v.world.exports.thermal_part_count() === v.parts.length));
   } finally {
     restored?.dispose();
+    f.dispose();
+  }
+});
+
+test('the heat readout starts from a cool craft, whatever the limit of its weakest part, and follows the shield', () => {
+  const all = preset('returner'),
+    craft = all.filter(p => ['capsule', 'parachute', 'heatShieldSmall'].includes(p.type)),
+    pod = craft.find(p => p.type === 'capsule');
+  for (const p of craft) p.parent = p === pod ? null : pod.id;
+  const f = new Flight(craft, 'entry');
+  try {
+    f.vel.multiplyScalar(1.37);
+    f.sasMode = 'retrograde';
+    f.step(1 / 120);
+    assert.equal(entryHeat(f), null, 'a chute at rest temperature is not 58% of the way to breaking');
+    let peak = 0;
+    for (let i = 0; i < 120 * 40; i++) {
+      f.step(1 / 120);
+      peak = Math.max(peak, entryHeat(f)?.share ?? 0);
+    }
+    assert.ok(peak > 0.15 && peak < 0.7, String(peak));
+  } finally {
     f.dispose();
   }
 });

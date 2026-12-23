@@ -48,7 +48,7 @@ export function finiteBurnPreview(
   {throttle = 0.1, tolerance = 0.05, step = 0.1}: FiniteBurnOptions = {}
 ): FiniteBurnPreview {
   const deltaV = impulse?.length();
-  if (startTime < vessel.universalTime) throw Error('噴射開始が過去になります。計画地点を先へ移してください');
+  if (startTime < vessel.universalTime) throw Error('噴射開始が過去になります。噴射地点を先へ移してください');
   if (!Number.isFinite(startTime) || startTime - vessel.universalTime > 604800)
     throw Error('噴射開始は現在から7日以内にしてください');
   if (

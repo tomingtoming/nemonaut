@@ -1,5 +1,5 @@
 // Flight control handlers: the control toggles, parachutes, the
-// demonstration autopilots, navigation frame and SAS mode, stage, throttle, ballast, SAS, brake, precision
+// navigation frame and SAS mode, stage, throttle, ballast, SAS, brake, precision
 // control and the lunar transfer guide buttons. app.ts calls wireFlightControls at the original place of the
 // first of them; each handler is the only one of its element and event, so assigning them together keeps
 // behaviour. No import-time side effects.
@@ -9,17 +9,15 @@ import {cycleSpeedMode, toggleSpeedAutomatic} from './speed-frame.js';
 import {autopilotFlying} from './flight-readouts.js';
 import {TARGET_MODES} from './relative-navigation.js';
 import {canControl} from './fleet.js';
-import {ReturnPilot} from './return-pilot.js';
-import {LaunchPilot} from './launch-pilot.js';
 import {state} from './app-state.js';
 import {$, blurActive, notify} from './ui-common.js';
 import {stage} from './flight-lifecycle.js';
-import {targetDistance, updateNavigation, updateTransferGuide} from './flight-hud.js';
+import {shownSpeedMode, targetDistance, updateNavigation, updateTransferGuide} from './flight-hud.js';
+import {endSteering, steer} from './steered-attitude.js';
 import {setGear} from './landing-gear.js';
 import {flapControl, spoilerControl, armChutes} from './flight-keyboard.js';
 import {showBrakeState, updateFlightControls, nextSpoilerMode} from './flight-controls.js';
 import {metrics} from './metrics.js';
-import {demoPilotStarted, stopDemoPilot} from './demo-pilot.js';
 import {flightPanels} from './flight-panels.js';
 export function wireFlightControls() {
   for (const key of ['reactionEnabled', 'steeringEnabled', 'driveEnabled', 'rcsEnabled'] as const)
@@ -30,23 +28,6 @@ export function wireFlightControls() {
     };
   $('#' + armChutes.button, 'button').onclick = () => {
     state.flight?.armParachutes();
-    blurActive();
-  };
-  $('#autoReturn', 'button').onclick = () => {
-    if (!state.flight) return;
-    if ((state.flight.orbit?.altitude || 0) < 70000) {
-      notify('帰還実演は高度70 km以上で開始してください');
-      return;
-    }
-    for (const panel of [
-      flightPanels().maneuverPanel,
-      flightPanels().orbitalPanel,
-      flightPanels().cruisePanel
-    ])
-      panel.stop('別の自動操縦を開始');
-    state.launchPilot = new ReturnPilot();
-    metrics.autopilot('return-demo');
-    demoPilotStarted();
     blurActive();
   };
   // The speed readout: a click anywhere on it steps ground → orbit → target speed and holds it
@@ -62,6 +43,7 @@ export function wireFlightControls() {
   $('#sasMode', 'select').onchange = () => {
     const sasMode = $('#sasMode', 'select');
     if (!state.flight) return;
+    endSteering(state.flight);
     state.flight.sasMode =
       (sasMode.value === 'maneuver' && !state.flight.maneuver) ||
       (TARGET_MODES.includes(sasMode.value) && !state.flight.navigationTarget) ||
@@ -70,19 +52,16 @@ export function wireFlightControls() {
         : sasMode.value;
     state.flight.holdQ = state.flight.q.clone();
     state.flight.sas = true;
+    // Beside the ball's prograde of the speed against the target the button means that one.
+    if (
+      sasMode.value === 'prograde' &&
+      state.flight.navigationTarget &&
+      shownSpeedMode(state.flight) === 'target'
+    )
+      steer(state.flight, {mode: 'relativePrograde', heading: 0, pitch: 0, roll: null});
     $('#sas', 'button').textContent = 'SAS ON';
     $('#sas', 'button').classList.add('active');
     sasMode.blur();
-  };
-  $('#autoLaunch', 'button').onclick = () => {
-    if (!state.flight) return;
-    if (state.launchPilot) stopDemoPilot('停止ボタン');
-    else {
-      state.launchPilot = new LaunchPilot();
-      metrics.autopilot('launch-demo');
-      demoPilotStarted();
-    }
-    blurActive();
   };
   $('#stage', 'button').onclick = stage;
   $('#throttle', 'input').oninput = () => {

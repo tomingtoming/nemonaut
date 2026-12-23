@@ -23,6 +23,8 @@ export interface ManeuverSettings {
    * so a burn stopped half way is overdue by itself.
    */
   overdue?: 'refuse' | 'now';
+  /** A stage that runs dry is dropped and the next one lit where that is safe (safe-staging.ts). */
+  autostage?: boolean;
 }
 export interface ManeuverExecutionPlan {
   startTime: number;
@@ -46,7 +48,7 @@ export function maneuverExecutionPlan(
   fullDuration: number,
   {throttle, timing = 'center', overdue = 'refuse'}: ManeuverSettings = {}
 ): ManeuverExecutionPlan {
-  if (!node || node.complete) throw Error('マップで計画を作成してください');
+  if (!node || node.complete) throw Error('マップでマニューバを作成してください');
   if (
     !Number.isFinite(now) ||
     !Number.isFinite(node.universalTime) ||
@@ -65,7 +67,7 @@ export function maneuverExecutionPlan(
     power = throttle ?? (fixed ? planned : 0.1);
   if (!Number.isFinite(power) || power <= 0 || power > 1 || !['start', 'center'].includes(timing))
     throw Error('噴射設定が不正です');
-  if (fixed && power !== planned) throw Error('固定済みの計画推力を変更できません');
+  if (fixed && power !== planned) throw Error('固定済みの指定推力を変更できません');
   const duration = fullDuration / power;
   if (node.onAlignment)
     return {
@@ -87,7 +89,7 @@ export function maneuverExecutionPlan(
       late: true,
       ...(!fixed && timing === 'center' ? {centered: true} : {})
     };
-  if (startTime <= now) throw Error('噴射開始が過去になります。計画を先へ移してください');
+  if (startTime <= now) throw Error('噴射開始が過去になります。マニューバを先へ移してください');
   return {startTime, duration, throttle: power, timing: fixed ? 'start' : timing};
 }
 

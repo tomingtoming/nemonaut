@@ -6,7 +6,7 @@ import {worldFromFlight, flightFromWorld} from '../dist/world-save.js';
 import {launchWorld} from '../dist/world-operations.js';
 import {withRendezvousTarget} from '../dist/rendezvous-practice.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
-import {recordWithoutPilots, stoppedPilots} from '../dist/pilot-release.js';
+import {recordWithoutPilots, savedDemo, stoppedPilots} from '../dist/pilot-release.js';
 
 function tugNextToTarget() {
   return loadFlight(
@@ -97,4 +97,11 @@ test("a save during the automatic burn keeps the player's own choice for the pla
     f.maneuver = null;
     f.dispose();
   }
+});
+test('a save of the removed demonstrations names the autopilot that takes over; anything else names none', () => {
+  assert.equal(savedDemo({pilot: {kind: 'return', done: false, released: true}}), '自動着陸');
+  assert.equal(savedDemo({pilot: {kind: 'launch', done: false, released: false}}), '自動投入');
+  for (const pilot of [null, undefined, 7, 'return', {}, {kind: 'x'}, {kind: 'return', done: true}])
+    assert.equal(savedDemo({pilot}), '');
+  assert.equal(savedDemo(undefined), '');
 });

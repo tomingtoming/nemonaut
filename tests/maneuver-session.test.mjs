@@ -34,7 +34,7 @@ test('ordinary center and start times differ, already timed nodes are never shif
   for (const property of ['capture', 'returnPlan', 'departure']) {
     const fixed = {...n, [property]: {}};
     assert.equal(maneuverExecutionPlan(fixed, 0, 4).startTime, 100);
-    assert.throws(() => maneuverExecutionPlan(fixed, 0, 4, {throttle: 0.1}), /計画推力/);
+    assert.throws(() => maneuverExecutionPlan(fixed, 0, 4, {throttle: 0.1}), /指定推力/);
   }
   const finite = {...n, plannedThrottle: 0.1};
   assert.equal(maneuverExecutionPlan(finite, 0, 4).startTime, 100);

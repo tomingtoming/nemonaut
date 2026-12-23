@@ -26,13 +26,15 @@ export function mountDeparturePanel(
   getFlight: () => DeparturePanelFlight | null | undefined,
   changed: (message?: string) => void,
   /** Makes the node the vessel's plan; what is said of an unfinished one it replaces, or ''. */
-  fix: FixPlan
+  fix: FixPlan,
+  /** Why no plan was found, by what is missing (moon-mission.ts). */
+  why: (error: unknown) => string = e => (e instanceof Error ? e.message : String(e))
 ): DeparturePanel {
   const panel = document.createElement('details');
   panel.id = 'departurePanel';
   panel.hidden = true;
   panel.innerHTML =
-    '<summary>現在の軌道から月へ</summary><p class="departureStatus" role="status"></p><p class="departureNumbers"></p><button class="departurePlan">月遷移を計画・SAS整列</button><div><button class="departureFull">月遷移噴射100%</button><button class="departureFine">月遷移微調整10%</button><button class="departurePrecise">月遷移微調整1%</button><button class="departureStop">月遷移噴射を停止</button></div><details class="flightHelp"><summary>月往復の手順</summary><small>Luna Expeditionは発射台から開始。自動軌道投入の実演または手動操作で周回へ。点火済みの上段を停止して計画します。落下中の分離段がある間は高速航行できません。</small><small>開始60秒前に通常速度へ戻ります。SAS予定噴射で方向差を小さくし、開始時刻に100%。残り10 m/sで10%、2 m/sで1%、到達表示で停止。有限予測もこの操作が前提です。月重力圏へ入ったら「月周回計画を固定・SAS整列」を使い、周回後は帰還計画の15 kmを選択。母星接近後にSpaceで推進部を分離、SAS逆行、SpaceまたはHでパラシュート待機。</small><small>探索は現在軌道の2周分に限定します。候補が見つからない場合や燃料不足の場合は軌道・機体設計を見直してください。計画は自動噴射ではありません。</small></details>';
+    '<summary>現在の軌道から月へ</summary><p class="departureStatus" role="status"></p><p class="departureNumbers"></p><button class="departurePlan">月遷移マニューバを作成・SAS整列</button><div><button class="departureFull">月遷移噴射100%</button><button class="departureFine">月遷移微調整10%</button><button class="departurePrecise">月遷移微調整1%</button><button class="departureStop">月遷移噴射を停止</button></div><details class="flightHelp"><summary>月往復の手順</summary><small>Luna Expeditionは発射台から開始。自動投入または手動操作で周回へ。点火済みの上段を停止して計画します。落下中の分離段がある間は高速航行できません。</small><small>開始60秒前に通常速度へ戻ります。SASの「噴射」で方向差を小さくし、開始時刻に100%。残り10 m/sで10%、2 m/sで1%、到達表示で停止。有限予測もこの操作が前提です。月重力圏へ入ったら「月周回マニューバを固定・SAS整列」を使い、周回後は帰還マニューバの15 kmを選択。母星接近後にSpaceで推進部を分離、SAS逆行、SpaceまたはHでパラシュート待機。</small><small>探索は現在軌道の2周分に限定します。候補が見つからない場合や燃料不足の場合は軌道・機体設計を見直してください。マニューバは自動噴射ではありません。</small></details>';
   host.before(panel);
   const stopAssist = mountManeuverStop(panel, getFlight, 'departure');
   let message = '',
@@ -46,9 +48,9 @@ export function mountDeparturePanel(
       f.sas = true;
       f.sasMode = 'maneuver';
       message = '';
-      changed(before + '月遷移計画を固定しました。噴射と停止は手動です。');
+      changed(before + '月遷移マニューバを固定しました。噴射と停止は手動です。');
     } catch (e) {
-      message = e instanceof Error ? e.message : String(e);
+      message = why(e);
     }
     update();
   };
@@ -84,7 +86,7 @@ export function mountDeparturePanel(
     }
     const make = element(panel, '.departurePlan', 'button');
     make.disabled = !canControl(f) || (!!meta && !node?.complete);
-    setText(make, guidedPlanLabel(node, !!meta, '月遷移を計画・SAS整列'));
+    setText(make, guidedPlanLabel(node, !!meta, '月遷移マニューバを作成・SAS整列'));
     for (const name of ['Full', 'Fine', 'Precise', 'Stop'])
       element(panel, '.departure' + name, 'button').disabled =
         name === 'Stop' ? !canControl(f) || !meta : !maneuverBurnAvailable(f, 'departure');
@@ -107,7 +109,7 @@ export function mountDeparturePanel(
       ? f.throttle > 0
         ? '目標Δv到達：今すぐ噴射停止'
         : f.orbit.bodyId === 'moon'
-          ? '月重力圏へ到達。月周回の減速計画へ進んでください'
+          ? '月重力圏へ到達。月周回の減速マニューバへ進んでください'
           : '噴射終了。軌道予測で月接近を確認してください'
       : until > 0
         ? '月遷移噴射開始まで ' + formatDuration(until)

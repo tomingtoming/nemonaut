@@ -110,6 +110,8 @@ export interface NavballExtras {
   target?: T.Vector3 | null;
   /** Where the SAS holds the nose; drawn while the nose is visibly elsewhere. */
   hold?: T.Vector3 | null;
+  /** Where the SAS is told to point by numbers: the same mark, always drawn, with an arrow while it is behind. */
+  command?: T.Vector3 | null;
   /** Drawn as prograde and retrograde instead of the frame's own (the velocity against the target). */
   velocity?: T.Vector3;
   /** Fine steering is on: the nose mark turns cyan, as KSP's control indicators do. */
@@ -125,7 +127,7 @@ export function drawNavball(
   vel: T.Vector3,
   time = 0,
   frame: NavigationFrame = 'orbit',
-  {maneuver, target, hold, velocity, precision = false, scale = 1}: NavballExtras = {}
+  {maneuver, target, hold, command, velocity, precision = false, scale = 1}: NavballExtras = {}
 ): NavballReadout {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw Error('2D描画を初期化できません');
@@ -193,6 +195,8 @@ export function drawNavball(
   }
   if (hold && hold.dot(forward) >= 0 && hold.angleTo(forward) > HOLD_SHOWN)
     drawHoldMark(ctx, ...at(hold), size);
+  if (command && command.dot(forward) >= 0) drawHoldMark(ctx, ...at(command), size);
+  else if (command) drawRimArrow(ctx, 'hold', c, r, command.dot(right), command.dot(top), size * 0.8);
   if (target) {
     const ahead = target.dot(forward) >= 0;
     if (ahead) drawMarker(ctx, 'target', ...at(target), size);

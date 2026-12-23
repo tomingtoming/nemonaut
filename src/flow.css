@@ -43,3 +43,15 @@ body.touch #craftMore{min-height:44px}
 body:not(.flying) #inspector.brief :is(#workshopTime,#rcsInfo,#powerInfo,#thermalPanel,#aeroInfo,#interferencePanel,#assemblyTree,#designDiagnostics,#fuelInfo,#debrisPanel){display:none}
 .examplegrid{min-height:min(420px,52vh);align-content:start}
 .exampleIntro{margin:var(--s2) 0 0;color:var(--text-2);font-size:var(--t-sm)}
+/* The result of a recovered flight (tracking-recovery.ts): what it reached and when, and its figures. */
+#modal .recoveryDeed{font-size:var(--t-md);color:var(--ok);margin:0}
+#modal .recoveryRows{display:grid;grid-template-columns:auto auto;gap:var(--s1) var(--s5);margin:var(--s3) 0 0;padding-top:var(--s3);border-top:1px solid var(--line);font-size:var(--t-sm)}
+#modal .recoveryRows dt{color:var(--text-2)}
+#modal .recoveryRows dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+/* The next moment to be there for (flight-flow-ui.ts): the goal keeps one line, clear of
+   the box with the warp at its left; its button says what it cannot do. */
+body:not(.touch) #flightGoal{width:max-content;transform:translateX(calc(-50% + var(--goal-shift,0px)))}
+#nextMoment[aria-disabled=true]{opacity:.6}
+/* On a phone the orbit rows stand under the goal however many lines and buttons it has. */
+body.touch.flying:not(:has(#actionGroups:not([hidden]))) #flightReadouts{top:max(calc(var(--bar-h) + var(--readouts-from,112px)),calc(var(--goal-foot,0px) + 6px))}
+@media (orientation:landscape){body.touch{--readouts-from:92px}}

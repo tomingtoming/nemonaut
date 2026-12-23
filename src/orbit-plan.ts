@@ -36,7 +36,8 @@ export function apsisPlan(o: ApsisInput): ApsisPlan {
             : '二体軌道の予測（今後の噴射は含みません）'
     };
   if (body.sphereOfInfluence && body.radius + o.apoapsis >= body.sphereOfInfluence)
-    base.caution = '月の重力圏を出る軌道：圏外の軌道線は省略。遠近点・周期は月のみの参考値です';
+    base.caution =
+      '月の重力圏を出る軌道：この先は母星のまわりの道すじです（「全体」で見えます）。月の近点と遠点は月の近くだけの値です';
   if (!valid) return base;
   if (e < 1e-4 && o.energy < 0) return {...base, kind: 'circular'};
   const rp = body.radius + o.periapsis,

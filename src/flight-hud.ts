@@ -3,6 +3,7 @@
 // control and targeting, the navigation readout with the navball, and the lunar transfer guide. app.ts calls
 // mountWarpGuard and wireFlightHud at their original places (each handler of wireFlightHud is the only one of
 // its element and event). Calls up into app.ts through app-hooks. No import-time side effects.
+import {steeredDirection, steering} from './steered-attitude.js';
 import {announceWarp} from './warp-gate.js';
 import {coastAnchor} from './coast-flight.js';
 import * as T from 'three';
@@ -48,7 +49,7 @@ function inspectButton(): HTMLButtonElement {
 /** The inspect button after the warp status and the guard that returns to normal speed when a flight control is used. */
 export function mountWarpGuard() {
   const warpInspect = document.createElement('button');
-  warpInspect.textContent = '停止の原因となった機体を確認';
+  warpInspect.textContent = 'その機体を追跡施設で見る';
   warpInspect.hidden = true;
   $('#warpStatus', 'small').after(warpInspect);
   inspect = warpInspect;
@@ -69,15 +70,15 @@ export function mountWarpGuard() {
     '#flightHud,#inspector,#mapThrottle,#planFixed,#createAndExecute,.mapVesselCard .primary,#stageDock,' +
     // Stopping an autopilot hands the craft to the pilot: at the pilot's speed.
     '#autopilotBar:is([data-kind="flying"],[data-kind="manual"]) button,.apStop,' +
-    '.floatingWindow:not(.audioWindow,.deliveryWindow,.runwayWindow,.maneuverWindow,.ascentWindow,.cruiseWindow)' +
+    '.floatingWindow:not(.audioWindow,.deliveryWindow,.runwayWindow,.maneuverWindow,.ascentWindow,.cruiseWindow,.attitudeWindow)' +
     ' .floatingContent:not(.buoyancyPanel)';
   // What leaves the time warp alone wherever it stands: views, readouts and settings that command nothing.
   const viewControls =
     '#openOrbitMap,#closeOrbitMap,.mapToolbar,#flightPause,.navFrameControls,#precisionControl,' +
-    '#trackPrimary,#returnCamera,#trackingFocus,#flightResult';
+    '#sasAuto,#trackPrimary,#returnCamera,#trackingFocus,#flightResult';
   // An attitude command works while the physics is still stepped (up to 50×), as KSP allows it under physics
   // warp. Above that the craft coasts on rails and cannot turn: only there the command needs 1×.
-  const attitudeControls = '#sasDirections,#sasMode,#sas';
+  const attitudeControls = '#sasDirections [data-mode],#sasMode,#sas';
   for (const type of ['click', 'input', 'change'])
     document.addEventListener(
       type,
@@ -109,24 +110,41 @@ export function mountWarpGuard() {
       true
     );
 }
-/** Who ends the rails, and what has to happen before they carry again. */
+/** What another craft is waited for with: said after its name. */
+const HELD_UP: Readonly<Record<string, string | undefined>> = {
+  surface: '」が大気や地面に近いあいだは、50倍までです',
+  soi: '」が月の重力圏の境目を通るまでは、50倍までです',
+  maneuver: '」の噴射の予定時刻です。すむまで50倍までです',
+  thrust: '」のエンジンが止まるまでは、50倍までです',
+  thermal: '」の温度が落ち着くまでは、50倍までです'
+};
+/** A dropped piece by its number, not by the whole name of the craft it came from. */
+function shortName(name: string): string {
+  const piece = / \/ (分離 \d+)$/.exec(name)?.[1];
+  return piece ? '切り離した「' + piece : '機体「' + name;
+}
+/** Who holds up the time and until when, in one sentence that fits the line under the warp. */
 export function coastBlockerText(b: import('./coast-flight.js').CoastBlocker): string {
-  const {near} = b;
-  if (!near) return b.vesselName + '：' + b.reason;
-  const flown = state.flight && coastAnchor(state.flight),
-    other = b.vesselId === flown ? (b.otherVesselName ?? '他の機体') : b.vesselName;
+  const {near} = b,
+    flown = state.flight && coastAnchor(state.flight);
+  if (!near)
+    return b.vesselId === flown
+      ? b.reason
+      : shortName(b.vesselName) + (HELD_UP[b.code ?? ''] ?? '」が動いているあいだは、50倍までです');
   return (
-    other +
-    ' まで ' +
+    shortName(b.vesselId === flown ? (b.otherVesselName ?? '他の機体') : b.vesselName) +
+    '」まで ' +
     Math.round(near.distance) +
     ' m。' +
     Math.ceil(near.clear / 10) * 10 +
-    ' m離れるまで50倍まで'
+    ' m離れるまで50倍までです'
   );
 }
 export function showCoastBlocker(blocked: import('./coast-flight.js').CoastBlocker | null) {
   state.lastCoastBlocker = blocked;
-  inspectButton().hidden = !blocked?.vesselId;
+  // The flown craft is no matter for the tracking station.
+  inspectButton().hidden =
+    !blocked?.vesselId || blocked.vesselId === (state.flight && coastAnchor(state.flight));
   return blocked ? coastBlockerText(blocked) : '';
 }
 export function updateDebrisList() {
@@ -227,7 +245,7 @@ function steadyHeading(f: Flight, heading: number | null, pitch: number): number
   return headings.get(f) ?? null;
 }
 /** The speed the readout and the navball's prograde marks show now (speed-frame.ts). */
-function shownSpeedMode(f: Flight): SpeedMode {
+export function shownSpeedMode(f: Flight): SpeedMode {
   return speedMode(f, autopilotFlying(), targetDistance(f));
 }
 /** Metres to the navigation target, null without one. */
@@ -312,6 +330,7 @@ export function updateNavigation() {
   if ($('#clearTarget', 'button').hidden !== !relative) $('#clearTarget', 'button').hidden = !relative;
   const maneuver = updateFlightReadouts(fl),
     mode = shownSpeedMode(fl);
+  const kept = steering(fl);
   const nav = drawNavball(
     $('#navball', 'canvas'),
     fl.q.clone().multiply(fl.instrumentRotation),
@@ -323,8 +342,9 @@ export function updateNavigation() {
     {
       maneuver,
       target: relative?.direction,
+      command: kept && fl.sas ? steeredDirection(fl, kept)?.nose : null,
       hold:
-        fl.sas && fl.sasMode === 'hold' && fl.holdQ && fl.rocketAxes && !fl.landed
+        !kept && fl.sas && fl.sasMode === 'hold' && fl.holdQ && fl.rocketAxes && !fl.landed
           ? instrumentForward(fl.rocketAxes, fl.instrumentRotation).applyQuaternion(fl.holdQ)
           : null,
       ...(mode === 'target' && relative ? {velocity: relative.velocity.clone().negate()} : {}),

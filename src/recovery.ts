@@ -28,6 +28,11 @@ export function parachuteBlocker({altitude, speed, vertical, density}: Parachute
   if (!(0.5 * density * speed * speed < 35000)) return '動圧過大';
   return '';
 }
+/** A parachute carries the craft: reefed or fully open. */
+export function hangsFromChute(f: {chutes: ReadonlyMap<string, ParachuteState>}): boolean {
+  for (const {status} of f.chutes.values()) if (status === 'reefed' || status === 'open') return true;
+  return false;
+}
 export function parachuteStep(
   state: ParachuteState,
   {altitude, speed, vertical, density, landed}: ParachuteConditions & {landed: boolean},

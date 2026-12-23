@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
 import {parachuteStep} from '../dist/recovery.js';
-import {LaunchPilot} from '../dist/launch-pilot.js';
-import {ReturnPilot} from '../dist/return-pilot.js';
+import {LaunchPilot} from './fixtures/launch-pilot.mjs';
+import {CapsuleLanding} from '../dist/capsule-landing.js';
 import {surfaceSpeed} from './fixtures/surface-speed.mjs';
 test('Parachute waits in vacuum and at unsafe speed, reefs then opens and collapses after touchdown', () => {
   const state = {status: 'armed', fraction: 0};
@@ -40,16 +40,17 @@ test('Pioneer Return completes launch, orbital insertion, deorbit, capsule separ
   }
   assert.ok(launch.done, 'orbit reached');
   assert.ok(f.orbit.stable);
-  const pilot = new ReturnPilot();
+  const pilot = new CapsuleLanding();
+  pilot.start(f, {target: null, touchdown: 0.7});
   let reefed = false,
     opened = false;
-  for (let i = 0; i < 2500 * 60 && !pilot.done && !f.crashed; i++) {
-    pilot.update(f);
+  for (let i = 0; i < 6000 * 60 && pilot.owner && !f.crashed; i++) {
+    pilot.step(f, 1 / 60);
     f.step(1 / 60);
     reefed ||= [...f.chutes.values()].some(c => c.status === 'reefed');
     opened ||= [...f.chutes.values()].some(c => c.status === 'open');
   }
-  assert.ok(pilot.done);
+  assert.equal(pilot.state, 'complete', pilot.message);
   assert.ok(f.landed);
   assert.equal(f.crashed, false);
   assert.equal(f.parts.length, 3);

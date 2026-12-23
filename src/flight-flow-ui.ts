@@ -10,6 +10,7 @@ import {PARTS} from './catalog.js';
 import type {Flight} from './core.js';
 import {bodyUp} from './celestial.js';
 import {atmosphere} from './planet.js';
+import {straightUp} from './aero-stability.js';
 import {availableEngineForce} from './descent.js';
 import {solidUnspent} from './resources.js';
 import {suborbitalReason} from './ascent-readiness.js';
@@ -20,31 +21,97 @@ import {
   chuteStays,
   guidePrompt,
   flightGoal,
-  reachedSpace,
+  MOON_WARD,
   SPACE_ALTITUDE,
+  type Sight,
   type GuideInput,
   type GuidePrompt,
   type Goal
 } from './flight-guide.js';
-import {climbSteering} from './steer-key.js';
+import {
+  keepMilestone,
+  milestonesNow,
+  recallMilestones,
+  MILESTONE_NEWS,
+  MILESTONES,
+  type Milestone
+} from './flight-milestones.js';
+import {attitudeReading} from './attitude-state.js';
+import {autopilotFlying} from './flight-readouts.js';
+import {flownByHand, flyByHand, handRest, nodeTiming, noseOff} from './node-timing.js';
+import {COACH_FROM} from './burn-coach.js';
+import {maneuverUntouched, type ManeuverNodeRecord} from './maneuver-node.js';
+import {chainOf} from './maneuver-chain.js';
+import {climbAim, insertionRuns, judge, MOON_CLIMB} from './climb-coach.js';
+import {endMoonClimb, moonClimb} from './moon-climb-coach.js';
+import {climbFigures, climbSteering, nodeKey, type NamedKeys} from './steer-key.js';
 import {hasCruiseHardware} from './cruise-pilot.js';
+import {hangsFromChute} from './recovery.js';
 import {flightOutcome, type Outcome} from './flight-result.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
-import {setText} from './dom.js';
+import {setText, setTitle} from './dom.js';
 import {flightPanels} from './flight-panels.js';
 import {dockingPilot} from './docking-ui.js';
 import {lastStoppedAutopilot} from './autopilot-status.js';
-import {canRestart, requestRestart, requestLeaveFlight, launchSiteName} from './launch-ui.js';
+import {
+  canRestart,
+  requestRestart,
+  requestLeaveFlight,
+  requestRecovery,
+  launchSiteName
+} from './launch-ui.js';
 import {askChoice} from './choice-dialog.js';
+import {hasQuickSave, requestQuickLoad} from './quick-save.js';
+import {warpToBurn, warpToPoint, warpingToBurn, warpingToPoint} from './auto-warp-ui.js';
+import {nextMoment, type Moment} from './next-moment.js';
+import {turnSeconds} from './chain-flight.js';
+import {homeStep} from './moon-mission.js';
+import {flyby, strandedBy} from './way-home.js';
+import {airEntry, airLead} from './air-entry.js';
+import {followEncounter} from './moon-encounter.js';
+import {acceptsFlightKey, cameraFrameKey} from './flight-keyboard.js';
+import {landingSettings} from './lander-settings.js';
+import {placeText, touchedDown} from './landing-readout.js';
 /** What this module remembers about one flight (a vessel switch or a restored save starts afresh). */
 interface Memory {
   startAltitude: number;
   maxAltitude: number | null;
   /** Both ends of its path have been above the air. */
   orbited: boolean;
+  /** What the flight has reached, and the news of it that waits for the engine to stop. */
+  reached: Set<Milestone> | null;
+  /** Where a practice flight was put to begin with. */
+  given: ReadonlySet<Milestone> | null;
+  news: {text: string; since: number | null} | null;
+  /** The burn at the top of the climb runs (climb-coach.ts). */
+  inserting: boolean;
+  /** The nose is on its way back to where the climb wants it. */
+  correcting: boolean;
+  /** On the way up from the Moon's ground into an orbit about it. */
+  leaving: boolean;
+  /** The keys the hints have named. */
+  named: NamedKeys;
+  /** Since when (flight time) the nose stands off what the SAS holds by itself. */
+  pushedSince: number | null;
+  /** The burn by hand whose engine was cut close to its end: what is left, and since when (universal time). */
+  burnt: {node: ManeuverNodeRecord; left: number; at: number; done: boolean} | null;
   /** The map was opened in orbit. */
   mapSeen: boolean;
+  /** What is missing for the way home, and when that was last worked out. */
+  home: {
+    stranded: GuideInput['stranded'];
+    flyby: GuideInput['flyby'];
+    homeBurn: GuideInput['homeBurn'];
+    at: number;
+  } | null;
+  /** Where a path to the Moon's distance meets it, and when (performance.now()) that was last worked out. */
+  moonward: {found: GuideInput['moonward']; at: number} | null;
+  /** The plan the engine burns by hand. */
+  burning: ManeuverNodeRecord | null;
+  /** The view that is offered now, and those the pilot has looked at. */
+  offered: Sight | null;
+  viewed: Set<Sight>;
   /** Whether the automatic ascent could take over, and when (flight time) that was last worked out. */
   ascent: {ready: boolean; at: number} | null;
   flew: boolean;
@@ -64,8 +131,22 @@ function memory(f: Flight): Memory {
       startAltitude: f.orbit?.altitude ?? 0,
       maxAltitude: null,
       orbited: false,
+      inserting: false,
+      leaving: false,
+      correcting: false,
+      named: {lean: null, node: null},
+      reached: null,
+      given: null,
+      pushedSince: null,
+      news: null,
       mapSeen: false,
+      burnt: null,
       ascent: null,
+      home: null,
+      moonward: null,
+      burning: null,
+      offered: null,
+      viewed: new Set(),
       flew: false,
       chuteUsed: false,
       settledAt: null,
@@ -76,9 +157,90 @@ function memory(f: Flight): Memory {
   }
   return m;
 }
+const MOON_RECORDS: Readonly<Record<string, Milestone | undefined>> = {
+  orbit: 'orbit',
+  'moon-arrival': 'moon-arrival',
+  'moon-landing': 'moon-landing'
+};
+/** What the flight had reached when this page first saw it: kept from before a reload, and in the records. */
+function reachedBefore(f: Flight): Set<Milestone> {
+  if (state.practiceSession) return new Set();
+  const seat = f.parts.find(p => PARTS[p.type].control)?.id,
+    records = (state.parkedWorld?.history ?? []).flatMap(e =>
+      seat && e.partIds?.includes(seat) && e.universalTime <= f.universalTime
+        ? (MOON_RECORDS[e.type] ?? [])
+        : []
+    );
+  let kept: Milestone[] = [];
+  try {
+    kept = recallMilestones(f.vesselId, f.universalTime, localStorage);
+  } catch {}
+  return new Set([...records, ...kept]);
+}
+/** Adds what this moment proves; the greatest new one is told at once, or when the engine has stopped. */
+function followMilestones(f: Flight, m: Memory): void {
+  const o = f.orbit;
+  if (!o) return;
+  const first = m.reached === null,
+    reached = (m.reached ??= reachedBefore(f)),
+    fresh = milestonesNow({
+      bodyId: o.bodyId,
+      altitude: o.altitude,
+      periapsis: o.periapsis,
+      apoapsis: o.apoapsis,
+      surfaceSpeed: f.telemetry.surfaceSpeed ?? 0,
+      influence:
+        o.body.sphereOfInfluence === undefined ? undefined : o.body.sphereOfInfluence - o.body.radius,
+      landed: f.landed,
+      crashed: f.crashed
+    }).filter(k => !reached.has(k) && !m.given?.has(k));
+  // A practice flight that begins in orbit has not earned it; any other was simply first seen there.
+  if (first && state.practiceSession) {
+    m.given = new Set(fresh);
+    return;
+  }
+  for (const k of fresh) {
+    reached.add(k);
+    if (!state.practiceSession)
+      try {
+        keepMilestone(f.vesselId, f.universalTime, k, localStorage);
+      } catch {}
+  }
+  const best = MILESTONES.findLast(k => fresh.includes(k));
+  if (best && !first) m.news = {text: MILESTONE_NEWS[best], since: null};
+  if (!m.news) return;
+  // Not over a burn, and after the line that says the burn is done.
+  const now = performance.now();
+  if ((f.telemetry.engineForce?.lengthSq() ?? 0) > 1) m.news.since = null;
+  else m.news.since ??= now + (best === 'orbit' || best === 'moon-orbit' || f.throttle > 0 ? 1200 : 0);
+  if (m.news.since !== null && now >= m.news.since) {
+    notify(m.news.text, 'milestone');
+    m.news = null;
+  }
+}
+/** Seconds the nose must stay off before the air is blamed: a turn by hand needs some to settle. */
+const PUSHED_FOR = 5;
+/** How far (degrees) the air holds the nose off the attitude the SAS keeps; 0 while the pilot's own turn settles. */
+function pushedOff(f: Flight, m: Memory): number {
+  const reading = attitudeReading(f),
+    off = reading?.pushed ? (reading.error ?? 0) : 0;
+  if (off < 4) m.pushedSince = null;
+  else m.pushedSince ??= f.time;
+  return m.pushedSince !== null && f.time - m.pushedSince >= PUSHED_FOR ? off : 0;
+}
+/** The path about the Moon in one word; null outside its sphere. */
+function moonPath(f: Flight): GuideInput['moon'] {
+  const o = f.orbit;
+  if (o?.bodyId !== 'moon') return null;
+  if (f.landed || f.telemetry.groundContact) return 'landed';
+  if (o.periapsis < 0) return 'falling';
+  return o.eccentricity < 1 && o.body.radius + o.apoapsis < (o.body.sphereOfInfluence ?? Infinity)
+    ? 'orbit'
+    : 'passing';
+}
 function chuteState(f: Flight): GuideInput['chute'] {
   const states = [...f.chutes.values()].map(c => c.status);
-  if (!f.parts.some(p => PARTS[p.type].parachute)) return 'none';
+  if (!withChute(f)) return 'none';
   if (states.some(s => s === 'reefed' || s === 'open')) return 'open';
   if (states.some(s => s === 'armed')) return 'armed';
   return 'stowed';
@@ -112,10 +274,119 @@ function ascentReady(f: Flight, m: Memory): boolean {
   }
   return m.ascent.ready;
 }
+/** What is missing for the way home, and what a pass by the Moon leaves open, worked out again after a second. */
+function wayHome(f: Flight, m: Memory): Pick<GuideInput, 'stranded' | 'flyby' | 'homeBurn'> {
+  if (!f.orbit || f.crashed || !f.started) return {stranded: null, flyby: null};
+  if (!m.home || Math.abs(f.universalTime - m.home.at) >= 1)
+    m.home = {
+      at: f.universalTime,
+      stranded: strandedBy(f, f.orbit),
+      // A craft without a parachute was not made to come home: there the orbit is worth its whole fuel.
+      flyby: withChute(f) ? flyby(f, f.orbit) : null,
+      homeBurn: homeStep(f, f.orbit)?.state ?? null
+    };
+  const {stranded, flyby: pass, homeBurn} = m.home;
+  return {stranded, flyby: pass, homeBurn};
+}
+const withChute = (f: Flight): boolean => f.parts.some(p => PARTS[p.type].parachute);
+/** How long (ms) an answer about the Moon stands while the path changes under a burn. */
+const MOONWARD_FOR = 1000;
+/** Where a path that reaches the Moon's distance meets it (moon-encounter.ts remembers a coasting craft's). */
+function moonward(f: Flight, m: Memory): GuideInput['moonward'] {
+  const o = f.orbit;
+  if (o?.bodyId !== 'planet' || o.periapsis < SPACE_ALTITUDE || !(o.apoapsis > MOON_WARD)) {
+    m.moonward = null;
+    return undefined;
+  }
+  const now = performance.now();
+  if (!m.moonward || now - m.moonward.at >= MOONWARD_FOR) {
+    const pass = followEncounter(o);
+    m.moonward = {at: now, found: pass && {meets: pass.enter !== null, altitude: pass.altitude}};
+  }
+  return m.moonward.found;
+}
+/** Δv (m/s) past the end of a plan burnt by hand while the engine still runs. */
+function overrun(f: Flight, m: Memory, thrusting: boolean, pending: boolean): number | undefined {
+  const node = f.maneuver;
+  if (!thrusting || !node || autopilotFlying()) m.burning = null;
+  else if (pending) m.burning = node;
+  if (!m.burning || m.burning !== node) return undefined;
+  // What is left points backward: the engine has pushed past the end.
+  const back = node.remaining.reduce((sum, v, axis) => sum + v * node.impulse[axis], 0) < 0;
+  return node.complete || back ? Math.hypot(...node.remaining) : undefined;
+}
+/** The fall into the air that is ahead, and how the craft stands for it. */
+function entry(f: Flight): Pick<GuideInput, 'airIn' | 'airLead' | 'retroOff' | 'tail'> {
+  const ahead = f.orbit && airEntry(f.orbit);
+  if (!ahead || !f.orbit) return {};
+  const engine = f.parts.some(p => PARTS[p.type].thrust),
+    shield = f.parts.some(p => PARTS[p.type].heatShield);
+  return {
+    airIn: ahead.wait,
+    airLead: airLead(turnSeconds(f)),
+    retroOff: noseOff(f, f.orbit.relativeVelocity.clone().negate()) ?? undefined,
+    tail: engine ? (shield ? 'both' : 'engine') : shield ? 'shield' : 'base'
+  };
+}
+/** Seconds the engine rests before a burn by hand that ended close enough counts as finished: a tap more still counts. */
+const REST_TIME = 3;
+/**
+ * The clock of the plan that is burnt by hand. Once the coach takes it on, it is timed for the thrust the coach
+ * asks for; cut close enough to its end it is finished, for the map and the sequence as for the coach.
+ */
+function handTiming(f: Flight, m: Memory): ReturnType<typeof nodeTiming> {
+  const node = f.maneuver,
+    timing = node && !node.complete ? nodeTiming(f) : null;
+  if (!node || !timing || autopilotFlying()) return timing;
+  if (!flownByHand(node)) {
+    // The engine burns already, or the ignition is near and nobody else will do it.
+    if (timing.ignitionIn > COACH_FROM || timing.overdue || !$('#orbitOverlay', 'section').hidden)
+      return timing;
+    flyByHand(node);
+    return nodeTiming(f);
+  }
+  const close =
+    f.throttle === 0 &&
+    (f.telemetry.engineForce?.lengthSq() ?? 0) <= 1 &&
+    timing.remaining < handRest(timing.total) &&
+    !maneuverUntouched(node) &&
+    timing.partial;
+  if (!close) m.burnt = null;
+  else if (m.burnt?.node !== node) m.burnt = {node, left: timing.remaining, at: f.universalTime, done: false};
+  else if (f.universalTime - m.burnt.at >= REST_TIME) {
+    m.burnt = {...m.burnt, left: timing.remaining, done: true};
+    node.complete = true;
+    return null;
+  }
+  return timing;
+}
 function guideInput(f: Flight, touch: boolean): GuideInput {
-  const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels(),
+  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
     m = memory(f),
-    next = stagePlan(f.parts).find(s => s.stage === f.stage + 1);
+    next = stagePlan(f.parts).find(s => s.stage === f.stage + 1),
+    timing = handTiming(f, m),
+    push = f.telemetry.engineForce?.length() ?? 0,
+    thrusting = push > 1,
+    reachesOrbit = orbitReach(f),
+    climb = {
+      altitude: f.orbit?.altitude ?? 0,
+      vertical: f.orbit?.vertical ?? 0,
+      apoapsis: f.orbit?.apoapsis ?? 0,
+      periapsis: f.orbit?.periapsis ?? 0,
+      thrusting,
+      reachesOrbit,
+      uprightTo: straightUp(f)?.leanFrom,
+      ...climbFigures(f),
+      inserting: m.inserting,
+      ...(m.leaving && !f.landed && !f.telemetry.groundContact
+        ? {programme: MOON_CLIMB, guided: moonClimb(f, thrusting)}
+        : {})
+    };
+  const tilt = T.MathUtils.radToDeg(
+      new T.Vector3(0, 1, 0).applyQuaternion(f.q).angleTo(bodyUp(f.pos, f.universalTime))
+    ),
+    steering = climbSteering(f, climb, touch, m.named),
+    correcting = (m.correcting = judge(climbAim(climb), tilt, steering.heading, m.correcting) !== 'good');
   return {
     rocket: f.rocketAxes,
     aircraft: hasCruiseHardware(f),
@@ -125,15 +396,13 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     crashed: f.crashed,
     controllable: canControl(f),
     piloted:
-      !!state.launchPilot ||
       maneuverPanel.active ||
       orbitalPanel.active ||
+      landingPanel.active ||
       cruisePanel.active ||
       dockingPilot.active,
-    altitude: f.orbit?.altitude ?? 0,
-    vertical: f.orbit?.vertical ?? 0,
+    ...climb,
     speed: f.telemetry.surfaceSpeed ?? 0,
-    thrusting: (f.telemetry.engineForce?.lengthSq() ?? 0) > 1,
     aborted: lastStoppedAutopilot()?.done === false,
     throttled: f.throttle === 0,
     engineReady: f.parts.some(
@@ -142,25 +411,48 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
         f.active.has(p.id) &&
         !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0.001)
     ),
-    tilt: T.MathUtils.radToDeg(
-      new T.Vector3(0, 1, 0).applyQuaternion(f.q).angleTo(bodyUp(f.pos, f.universalTime))
-    ),
-    ...climbSteering(f, touch),
-    apoapsis: f.orbit?.apoapsis ?? 0,
-    periapsis: f.orbit?.periapsis ?? 0,
+    tilt,
+    correcting,
+    ...steering,
+    nodeOff: noseOff(f) ?? undefined,
+    nodeLeft: timing?.remaining,
+    nodeTotal: timing?.total,
+    nodePower: timing?.planThrottle,
+    nodeDone:
+      m.burnt?.done && m.burnt.node === f.maneuver
+        ? {left: m.burnt.left, ago: f.universalTime - m.burnt.at}
+        : null,
+    warping: Number($('#warp', 'select').value) > 4,
+    // The clock beside the navball, at the thrust that burns now.
+    nodeTime: timing && push > 1 ? (timing.burnTime ?? (timing.remaining * f.stats.mass) / push) : undefined,
+    nodeOver: overrun(f, m, thrusting, !!timing && timing.ignitionIn < COACH_FROM),
+    nodeKey: timing?.direction ? nodeKey(f, timing.direction, touch, m.named) : undefined,
     nextStage: next ? next.actions.filter(a => a.effective).map(a => a.kind) : [],
     chute: chuteState(f),
     chuteStays: chuteStays(f.parts, f.stage),
     planned: !!f.maneuver,
     pending: !!f.maneuver && !f.maneuver.complete,
+    between: !timing && chainOf(f).later.length > 0,
+    ignitionIn: timing ? (timing.onAlignment || timing.partial ? 0 : timing.ignitionIn) : undefined,
+    pushedOff: pushedOff(f, m),
+    reached: m.reached ?? undefined,
+    fromMoon: !!m.given?.has('moon-orbit') || !!m.given?.has('moon-landing'),
+    moon: moonPath(f),
+    ascending: orbitalPanel.active,
+    landing: landingPanel.active,
+    legs: f.parts.some(p => PARTS[p.type].landingLeg),
+    ...wayHome(f, m),
+    moonward: moonward(f, m),
+    capturing: !!f.maneuver?.capture && !f.maneuver.complete,
+    ...entry(f),
+    viewed: m.viewed,
     orbited: m.orbited,
     mapSeen: m.mapSeen,
     ascentReady: ascentReady(f, m),
     maxAltitude: m.maxAltitude ?? 0,
     // At rest after losing parts to a failure is not "home safely".
     backHome: m.settledAt !== null && !f.failureEvents?.length,
-    touch,
-    reachesOrbit: orbitReach(f)
+    touch
   };
 }
 /**
@@ -186,7 +478,9 @@ function atRest(f: Flight, m: Memory) {
 }
 /** The hint for the prompt above the console once the craft has left the ground (ui-chrome.ts shows it). */
 export function flightGuidePrompt(f: Flight, touch: boolean): GuidePrompt | null {
-  return guidePrompt(guideInput(f, touch));
+  const prompt = guidePrompt(guideInput(f, touch));
+  memory(f).offered = prompt?.sight ?? null;
+  return prompt;
 }
 /** The failure that began the break-up: the earliest of the last burst of failures on the controlled vessel. */
 function firstFailure(f: Flight) {
@@ -194,18 +488,32 @@ function firstFailure(f: Flight) {
     last = events.at(-1);
   return last ? (events.find(e => last.time - e.time < 5) ?? last) : null;
 }
+/** Under this width (px) the goal and its button have one line only with the shorter words. */
+const NARROW = 1400;
+const MOMENT_TIP =
+  '時間を進め、手前で1倍へ戻します。もう一度押すか、時間倍率を変えると止まります。操縦キーを押している間は1倍です';
+const firing = (f: Flight): boolean => (f.telemetry.engineForce?.lengthSq() ?? 0) > 1;
+/** How a craft hangs under its parachutes: null while none carries it. */
+function chuteFall(f: Flight): {open: boolean; falling: number} | null {
+  const states = [...f.chutes.values()].map(c => c.status);
+  return hangsFromChute(f)
+    ? {open: states.includes('open'), falling: Math.max(0, -(f.orbit?.vertical ?? 0))}
+    : null;
+}
 export function mountFlightFlow(): void {
   const hud = $('#flightHud', 'div'),
     goal = document.createElement('div'),
     goalText = document.createElement('span'),
     goalAction = document.createElement('button'),
+    momentWarp = document.createElement('button'),
     card = document.createElement('section'),
     restart = document.createElement('button');
   goal.id = 'flightGoal';
   goal.setAttribute('role', 'status');
   goal.hidden = true;
-  goalAction.hidden = true;
-  goal.append(goalText, goalAction);
+  goalAction.hidden = momentWarp.hidden = true;
+  momentWarp.id = 'nextMoment';
+  goal.append(goalText, goalAction, momentWarp);
   card.id = 'flightResult';
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', '飛行の結果');
@@ -231,6 +539,13 @@ export function mountFlightFlow(): void {
         [{label: 'やり直す', primary: true, run: restartNow}, {label: '飛行をつづける'}]
       );
   };
+  // The view was turned: the hint that offered it has done its work.
+  window.addEventListener('keydown', e => {
+    const f = state.flight;
+    if (e.code !== cameraFrameKey || !f || state.atCenter || !acceptsFlightKey(e.target, e.code)) return;
+    const {offered, viewed} = memory(f);
+    if (offered) viewed.add(offered);
+  });
   let goalRun: (() => void) | null = null;
   goalAction.onclick = () => goalRun?.();
   const showGoal = (shown: Goal | null, status: string | null) => {
@@ -238,21 +553,132 @@ export function mountFlightFlow(): void {
       offered = document.getElementById('autopilotBar'),
       // Stopped just now, the ascent offers its 再開 above the console: one way in is enough.
       action =
-        status || (shown?.action === 'ascent' && offered?.hidden === false) ? null : (shown?.action ?? null),
-      label = action === 'ascent' ? '自動で軌道へ' : action === 'landing' ? '着陸アシスト' : '';
+        status || (!!shown?.action && shown.action !== 'landing' && offered?.hidden === false)
+          ? null
+          : (shown?.action ?? null),
+      label = action
+        ? {
+            ascent: '自動で軌道へ',
+            landing: '着陸アシスト',
+            home: '自動で帰る',
+            moon: '自動で着陸',
+            stranded: document.body.classList.contains('touch') ? 'できること' : 'これからできること'
+          }[action]
+        : '';
     if (goal.hidden !== !text) goal.hidden = !text;
     setText(goalText, text);
     if (goal.classList.contains('done') !== !!shown?.done) goal.classList.toggle('done', !!shown?.done);
     if (goalAction.hidden !== !label) goalAction.hidden = !label;
     setText(goalAction, label);
-    goal.classList.toggle('short', !!label && text.length < 14);
+    goal.classList.toggle('short', !!label && (text.length < 14 || action === 'stranded'));
     // Both helpers live in the 機器 drawer; the goal line opens their windows from where the pilot looks.
     goalRun =
       action === 'ascent'
         ? () => document.querySelector<HTMLButtonElement>('#openOrbitalAscent')?.click()
         : action === 'landing'
           ? () => document.querySelector<HTMLButtonElement>('#openCruise')?.click()
-          : null;
+          : action === 'home' || action === 'moon'
+            ? () => document.querySelector<HTMLButtonElement>('#openLanding')?.click()
+            : action === 'stranded'
+              ? askStranded
+              : null;
+  };
+  /** The moment the button offers, and the one its warp is on the way to. */
+  let offered: Moment | null = null,
+    under: Moment | null = null;
+  const underway = (f: Flight): boolean =>
+    !!under && (under.point ? warpingToPoint() === under.point : warpingToBurn() === f.maneuver);
+  momentWarp.onclick = () => {
+    const f = state.flight;
+    momentWarp.blur();
+    if (!f) return;
+    if (underway(f)) {
+      if (under?.point) warpToPoint(null);
+      else if (f.maneuver) warpToBurn(f.maneuver);
+      under = null;
+    } else if (offered?.refusal) notify(offered.refusal);
+    else if (offered) {
+      under = offered;
+      if (under.point) {
+        under.point.arrived = text => notify(text);
+        warpToPoint(under.point);
+      } else if (f.maneuver) warpToBurn(f.maneuver);
+    }
+    showMoment(f);
+  };
+  const warpBox = document.getElementById('flightQuickNav');
+  let laidOut = '';
+  /** Room for the goal: right of the box with the warp; on a phone the orbit rows stand under it (flow.css). */
+  function layGoal(): void {
+    const touch = document.body.classList.contains('touch'),
+      foot = touch && !goal.hidden ? goal.offsetTop + goal.offsetHeight : 0,
+      shift = touch
+        ? 0
+        : Math.max(
+            0,
+            (warpBox?.getBoundingClientRect().right ?? 0) + 8 - (innerWidth - goal.offsetWidth) / 2
+          ),
+      next = Math.round(foot) + ' ' + Math.round(shift);
+    if (next === laidOut) return;
+    laidOut = next;
+    document.body.style.setProperty('--goal-foot', Math.round(foot) + 'px');
+    goal.style.setProperty('--goal-shift', Math.round(shift) + 'px');
+  }
+  /**
+   * The one button that takes the player to the next moment worth being there for (next-moment.ts), beside the
+   * goal. On the way it ends the warp, and the time of its goal follows the flight: a pass from the Moon's
+   * gravity into the planet's, or a parachute that opens, moves it a little.
+   */
+  function showMoment(f: Flight): void {
+    const timing = f.maneuver && !f.maneuver.complete ? nodeTiming(f) : null,
+      falling = chuteFall(f),
+      going = underway(f);
+    if (!going) under = null;
+    offered =
+      !f.orbit || f.crashed || !canControl(f) || autopilotFlying() || (!going && firing(f))
+        ? null
+        : nextMoment({
+            orbit: f.orbit,
+            landed: f.landed || !!f.telemetry.groundContact,
+            ignitionIn: timing && !timing.onAlignment && !timing.partial ? timing.ignitionIn : null,
+            orbited: memory(f).orbited,
+            turn: turnSeconds(f),
+            chute: falling
+          });
+    if (going && under?.point && offered?.point && offered.kind === under.kind)
+      under.point.universalTime = offered.point.universalTime;
+    const shown = going ? under : offered,
+      narrow = innerWidth < NARROW;
+    if (momentWarp.hidden !== !shown) momentWarp.hidden = !shown;
+    if (!shown) return;
+    setText(momentWarp, going ? '加速をやめる' : narrow ? shown.short : shown.label);
+    momentWarp.dataset.kind = shown.kind;
+    setTitle(momentWarp, going ? '1倍へ戻します' : shown.refusal || MOMENT_TIP);
+    const off = String(!going && !!shown.refusal);
+    if (momentWarp.getAttribute('aria-disabled') !== off) momentWarp.setAttribute('aria-disabled', off);
+    if (goal.hidden) goal.hidden = false;
+  }
+  /** Home is out of reach: every way on, none of them a loss. */
+  const askStranded = () => {
+    const f = state.flight;
+    if (!f) return;
+    askChoice(
+      'この機体は、母星へ帰る燃料がもうありません',
+      [
+        'このまま宇宙に残せます。飛びつづけて、あとから追跡施設で見たり、燃料を積んだ別の機体でむかえに行ったりできます。',
+        'つぎの機体は、タンクをもう1本。'
+      ],
+      [
+        {
+          label: '宇宙に残して、宇宙センターへ',
+          primary: true,
+          run: () => $('#toCenter', 'button').click()
+        },
+        ...(hasQuickSave() ? [{label: 'クイックセーブからやり直す', run: requestQuickLoad}] : []),
+        ...(canRestart(f) ? [{label: '発射前からやり直す', run: () => requestRestart(restart)}] : []),
+        {label: 'もうすこし飛ぶ'}
+      ]
+    );
   };
   const showResult = (f: Flight, outcome: Outcome) => {
     const title = document.createElement('h2'),
@@ -278,9 +704,17 @@ export function mountFlightFlow(): void {
       actions.append(b);
       return b;
     };
-    if (canRestart(f))
-      add('もう一度（' + launchSiteName(f.environment) + 'から）', () => requestRestart(restart), true);
-    add('組立棟へ', () => requestLeaveFlight($('#back', 'button')), !canRestart(f));
+    // On the Moon the flight is only half done: its way on comes first.
+    const onward = outcome.kind !== 'crashed' && f.orbit?.bodyId === 'moon';
+    // Down whole at home: only recovered does the flight stand in the operations record as one that came back.
+    const recover = outcome.kind !== 'crashed' && f.orbit?.bodyId === 'planet' && !state.practiceSession;
+    if (recover)
+      add('回収', () => requestRecovery($('#toCenter', 'button')), true).title =
+        '機体を回収して宇宙センターへ。軌道や月からの帰還は、回収すると運用記録に残ります';
+    if (onward) add('飛行をつづける', () => {}, true);
+    else if (canRestart(f))
+      add('もう一度（' + launchSiteName(f.environment) + 'から）', () => requestRestart(restart), !recover);
+    add('組立棟へ', () => requestLeaveFlight($('#back', 'button')), !onward && !recover && !canRestart(f));
     add('宇宙センターへ', () => $('#toCenter', 'button').click());
     close.className = 'resultClose';
     close.textContent = '×';
@@ -306,8 +740,7 @@ export function mountFlightFlow(): void {
     )
       m.mapSeen = true;
     if (restart.hidden !== !canRestart(f)) restart.hidden = !canRestart(f);
-    if (reachedSpace(m.maxAltitude, altitude) && f.orbit?.bodyId === 'planet' && !f.crashed)
-      notify('高度70 km：ここから宇宙です！');
+    followMilestones(f, m);
     // A flight that was saved and loaded brings its greatest height along.
     m.maxAltitude = Math.max(m.maxAltitude ?? f.maxAltitude, altitude);
     if (!f.landed && (f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE) m.orbited = true;
@@ -315,9 +748,22 @@ export function mountFlightFlow(): void {
     if (!f.landed && !f.telemetry.groundContact && Math.abs(altitude - m.startAltitude) > 15) m.flew = true;
     const chute = chuteState(f);
     if (chute === 'armed' || chute === 'open') m.chuteUsed = true;
+    if (f.orbit?.bodyId !== 'moon') m.leaving = false;
+    else if (f.landed || f.telemetry.groundContact) {
+      m.leaving = true;
+      endMoonClimb(f);
+    }
     const input = guideInput(f, touch),
       status = flightPanels().cruisePanel.progress();
+    // Round the Moon, and the engine out: from here on the map has the word.
+    if (m.leaving && !input.thrusting && input.guided?.done) {
+      m.leaving = false;
+      endMoonClimb(f);
+    }
+    m.inserting = insertionRuns(input) && (m.inserting || !m.orbited);
     showGoal(flightGoal(input), status);
+    showMoment(f);
+    layGoal();
     // The result card: a moment after the break-up, or once the craft has been at rest for two seconds.
     const now = performance.now();
     if (!f.crashed) m.crashedAt = null;
@@ -341,10 +787,15 @@ export function mountFlightFlow(): void {
                 : 'land'
               : null,
           flew: m.flew,
+          reached: m.reached ?? new Set(),
+          onMoon: f.orbit?.bodyId === 'moon',
           maxAltitude: m.maxAltitude ?? 0,
           time: f.time,
           chute: fleet(f).some(v => v.parts.some(p => PARTS[p.type].parachute)),
-          chuteUsed: m.chuteUsed
+          chuteUsed: m.chuteUsed,
+          ...(rest?.recoverable && input.rocket
+            ? {place: placeText(touchedDown(f, landingSettings(f).target))}
+            : {})
         });
       if (outcome) {
         m.resultShown = true;

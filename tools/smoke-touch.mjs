@@ -467,7 +467,14 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
       );
       await shot('workshop-gizmo');
       // Control: the same finger drag away from the gizmo rotates the camera (the observable works).
-      const free = (await canvasPoints(20)).find(([x, y]) => Math.hypot(x - gx, y - gy) > 150);
+      const innerFreeBottom = await page.evaluate(() => {
+        const r = document.querySelector('#viewport>.metrics')?.getBoundingClientRect();
+        return r && r.top > innerHeight / 2 ? r.top : innerHeight;
+      });
+      // Over it, not in the strip above the part tray: a drag there moves the tray.
+      const free = (await canvasPoints(20)).find(
+        ([x, y]) => Math.hypot(x - gx, y - gy) > 150 && y < innerFreeBottom
+      );
       if (free) {
         await touch('touchStart', free[0], free[1]);
         for (let i = 1; i <= 8; i++) await touch('touchMove', free[0] + i * 6, free[1]);

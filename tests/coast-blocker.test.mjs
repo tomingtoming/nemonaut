@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight} from '../dist/core.js';
-import {preset} from '../dist/catalog.js';
+import {PARTS, preset} from '../dist/catalog.js';
 import {advanceCoastFleet, coastBlocker} from '../dist/coast-flight.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {pendingBurns} from '../dist/burn-schedule.js';
@@ -46,6 +46,9 @@ test('An overdue retained-vessel plan identifies its owner without mutating the 
     b.maneuver.complete = true;
     assert.equal(coastBlocker(a), null);
     b.throttle = 0.2;
+    assert.equal(coastBlocker(a), null, 'an open throttle on another vessel without a lit engine');
+    b.started = true;
+    for (const p of b.parts) if (PARTS[p.type].thrust) b.active.add(p.id);
     assert.equal(coastBlocker(a).code, 'thrust');
     assert.equal(coastBlocker(a).vesselName, '月待機機');
   } finally {
@@ -141,5 +144,40 @@ test('spent uncontrolled stage coasts without clearing its throttle or weakening
     assert.equal(coastBlocker(root)?.code, 'thrust', 'active pilot still must cut throttle');
   } finally {
     root.dispose();
+  }
+});
+
+test('a vessel at rest holds up nobody: an open throttle behind a dropped engine, the last of its sliding, the sea', () => {
+  const guest = (environment, change) => {
+    const parts = preset('recovery').map(p => ({
+        ...p,
+        id: environment + p.id,
+        parent: p.parent ? environment + p.parent : null
+      })),
+      v = new Flight(parts, environment, 100);
+    v.time = 60;
+    change(v);
+    return v;
+  };
+  const resting = [
+    guest('land', v => {
+      v.landed = true;
+      v.landedTime = 5;
+      v.started = true;
+      v.throttle = 1;
+      v.vel.x += 0.3;
+    }),
+    guest('water', v => (v.throttle = 1))
+  ];
+  for (const v of resting) {
+    const pilot = new Flight(preset('orbiter'), 'orbit', 100);
+    try {
+      pilot.detached = [v];
+      assert.equal(coastBlocker(pilot), null, v.environment);
+      const result = advanceCoastFleet(pilot, 20);
+      assert.equal(result.advanced, 20, v.environment + ': ' + result.reason);
+    } finally {
+      pilot.dispose();
+    }
   }
 });

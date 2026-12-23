@@ -4,7 +4,7 @@
 // nothing. Also the door to the automatic burn for callers outside its window (the map panel).
 import {formatDuration} from './orbit-plan.js';
 export interface AutopilotStatus {
-  id: 'ascent' | 'burn' | 'turn' | 'return' | 'cruise' | 'docking' | 'launch-demo';
+  id: 'ascent' | 'burn' | 'turn' | 'landing' | 'cruise' | 'docking';
   /** As the player knows it, e.g. '自動投入'. */
   name: string;
   /** What it is doing now, e.g. '重力ターン'. */
@@ -19,6 +19,8 @@ export interface AutopilotStatus {
   released?: string;
   /** It cannot do what it is about to: `phase` and `next` say why and what helps. */
   warn?: boolean;
+  /** Seconds until the touchdown it reckons with: better than any reckoned from the path alone. */
+  touchdownIn?: number;
   /** It has a way of its own to turn a craft whose wheels have no electricity: that is no trouble. */
   steers?: boolean;
 }
@@ -67,7 +69,7 @@ type Source = () => AutopilotStatus | null;
 const sources: Source[] = [];
 let stopped: AutopilotStop | null = null,
   timing: () => BurnTiming | null = () => null,
-  execution: {start(): string; stop(reason?: string): void} | null = null;
+  execution: {start(all?: boolean): string; stop(reason?: string): void} | null = null;
 /** An autopilot's own account of itself: null while it is not flying. Asked in the order registered. */
 export function registerAutopilot(source: Source): void {
   sources.push(source);
@@ -152,12 +154,15 @@ export function registerAscentBurn(source: () => AscentBurn | null): void {
 export function ascentBurn(): AscentBurn | null {
   return ascending();
 }
-export function registerBurnExecution(door: {start(): string; stop(reason?: string): void}): void {
+export function registerBurnExecution(door: {
+  start(all?: boolean): string;
+  stop(reason?: string): void;
+}): void {
   execution = door;
 }
 /** The weak burn that points a craft without electricity along its plan, offered to a player who flies the burn by hand. */
 export interface TurnOffer {
-  /** What it does and costs: '弱い噴射（1%・約5 m/s）で計画の向きへ回せます'. */
+  /** What it does and costs: '弱い噴射（1%・約5 m/s）でマニューバの向きへ回せます'. */
   text: string;
   /** Why it would be too early or too late now; '' when it may start. */
   wait: string;
@@ -174,9 +179,12 @@ export function registerThrustTurn(door: typeof offering): void {
 export const turnOffer = (): TurnOffer | null => offering.offer();
 /** Starts it. Returns '' when it started, else why it did not. */
 export const startThrustTurn = (): string => offering.start();
-/** Starts the automatic burn of the fixed node. Returns '' when it started, else why it did not. */
-export function startBurnExecution(): string {
-  return execution ? execution.start() : '自動噴射を利用できません';
+/**
+ * Starts the automatic burn of the fixed node; `all`: it goes on with the plans after it. Returns '' when it
+ * started, else why it did not.
+ */
+export function startBurnExecution(all = false): string {
+  return execution ? execution.start(all) : '自動噴射を利用できません';
 }
 /** Stops the automatic burn (as its window's 停止 does, or for `reason`); nothing when it is not running. */
 export function stopBurnExecution(reason?: string): void {

@@ -12,6 +12,7 @@
 //  - lamps, windows, door slit: one InstancedMesh of unlit HDR boxes (they bloom on the HDR tiers).
 //  - daylight shafts: a few additive quads at the door.
 // The hall casts no shadows: the key light's shadow map is fitted to the craft alone.
+import {clearView, lookAtCraft, stepsAside} from './clear-view.js';
 import * as T from 'three';
 import {workshopLayout, workshopFrame, type WorkshopLayout} from './workshop-layout.js';
 import {state} from './app-state.js';
@@ -353,6 +354,9 @@ type Bay = {
   hallKey: string;
 };
 let built: Bay | null = null;
+/** The craft as the camera sees it, for what stands before it. */
+const clear = clearView(),
+  craftBounds = new T.Box3();
 export function buildWorkshopBay() {
   const {bay} = sceneCore();
   const room = new T.Group(),
@@ -378,8 +382,9 @@ export function buildWorkshopBay() {
   floor.renderOrder = -2;
   // The bay switch (VAB/SPH) does not pass through updateWorkshop: notice it when the floor is drawn and
   // lay the hall out again once this frame is done.
-  floor.onBeforeRender = () => {
+  floor.onBeforeRender = (_renderer, _scene, camera) => {
     if (!built || state.flight) return;
+    lookAtCraft(clear, craftBounds, camera);
     if (built.hallKey && state.bayMode !== shownBay) {
       shownBay = state.bayMode;
       queueMicrotask(updateWorkshop);
@@ -440,12 +445,15 @@ export function buildWorkshopBay() {
     boxGeometry: new T.BoxGeometry(1, 1, 1),
     roundGeometry: new T.CylinderGeometry(0.5, 0.5, 1, 14),
     shaftGeometry: new T.PlaneGeometry(1, 1),
-    structureMaterial: new T.MeshStandardMaterial({roughness: 0.62, metalness: 0.35}),
-    glowMaterial: new T.MeshBasicMaterial(),
-    shaftMaterial: shaftMaterial(uniforms.hallNoise.value),
-    openingMaterial: openingMaterial(uniforms.hallNoise.value),
+    structureMaterial: stepsAside(new T.MeshStandardMaterial({roughness: 0.62, metalness: 0.35}), clear),
+    glowMaterial: stepsAside(new T.MeshBasicMaterial(), clear),
+    shaftMaterial: stepsAside(shaftMaterial(uniforms.hallNoise.value), clear),
+    openingMaterial: stepsAside(openingMaterial(uniforms.hallNoise.value), clear),
     propGeometries: buildProps(),
-    propMaterial: new T.MeshStandardMaterial({roughness: 0.58, metalness: 0.25, vertexColors: true}),
+    propMaterial: stepsAside(
+      new T.MeshStandardMaterial({roughness: 0.58, metalness: 0.25, vertexColors: true}),
+      clear
+    ),
     fitted: [],
     hallKey: ''
   };
@@ -996,6 +1004,7 @@ export function updateWorkshop() {
   if (state.flight) return;
   const bounds = new T.Box3().setFromObject(craftRoot),
     layout = workshopLayout(bounds, camera.fov, camera.aspect);
+  craftBounds.copy(bounds);
   bay.position.fromArray(layout.origin);
   state.workshopFloor = layout.origin[1];
   uniforms.hallOrigin.value.copy(bay.position);

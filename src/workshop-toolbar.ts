@@ -175,12 +175,8 @@ export function offerAircraftSamples() {
   );
 }
 export function wireWorkshopToolbar() {
-  const {aeroMarker, comMarker} = editorMarkers();
-  const newButton = document.createElement('button');
-  newButton.className = 'wide';
-  newButton.textContent = '＋ 新規機体';
-  $('#examples', 'button').after(newButton);
-  newButton.onclick = () => {
+  const {comMarker} = editorMarkers();
+  $('#newCraft', 'button').onclick = () => {
     if (state.flight) return;
     checkpoint();
     state.parts = [];
@@ -190,15 +186,11 @@ export function wireWorkshopToolbar() {
     hooks.rebuild();
     notify(
       document.body.classList.contains('touch')
-        ? '部品を選び、床面をタップして最初の部品を置けます'
-        : '部品を選び、床面をクリックして最初の部品を置けます'
+        ? '左の一覧から最初の部品を選び、画面をタップすると中央に置けます'
+        : '左の一覧から最初の部品を選び、画面をクリックすると中央に置けます'
     );
   };
   $('#examples', 'button').onclick = () => openExamples();
-  $('#aero', 'button').onclick = () => {
-    aeroMarker.visible = !aeroMarker.visible;
-    $('#aero', 'button').classList.toggle('active', aeroMarker.visible);
-  };
   $('#trim', 'input').oninput = () => {
     const trim = $('#trim', 'input');
     if (state.flight) state.flight.trim = +trim.value / 100;
@@ -214,7 +206,7 @@ export function wireWorkshopToolbar() {
     setBay('sph');
     offerAircraftSamples();
   };
-  $('#frame', 'button').onclick = frame;
+  $('#frame', 'button').onclick = () => frame();
   $('#com', 'button').onclick = () => {
     comMarker.visible = !comMarker.visible;
     $('#com', 'button').classList.toggle('active', comMarker.visible);
@@ -271,14 +263,13 @@ export function wireWorkshopToolbar() {
   };
 }
 export function catalog() {
-  const q = $('#search', 'input').value.toLowerCase();
-  $('#parts', 'div').innerHTML = Object.entries(PARTS)
-    .filter(
-      ([k, d]) =>
-        !d.hidden &&
-        (state.category === 'すべて' || state.category === d.cat) &&
-        `${d.name} ${d.code} ${k}`.toLowerCase().includes(q)
-    )
+  const word = $('#search', 'input').value.trim(),
+    q = word.toLowerCase(),
+    found = Object.entries(PARTS).filter(
+      ([k, d]) => !d.hidden && `${d.name} ${d.code} ${k}`.toLowerCase().includes(q)
+    ),
+    shown = found.filter(([, d]) => state.category === 'すべて' || state.category === d.cat);
+  $('#parts', 'div').innerHTML = shown
     .map(
       ([k, d]) =>
         `<button class="partcard" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img src="${assetThumbnail(k)}" alt=""><strong>${d.name}</strong></button>`
@@ -292,6 +283,27 @@ export function catalog() {
         beginPlacement(type);
       })
   );
+  // Nothing to show has a reason: the word still in the search field, here or everywhere.
+  if (!shown.length) nothingFound(word, found.length);
+}
+function nothingFound(word: string, elsewhere: number): void {
+  const why = document.createElement('p'),
+    clear = document.createElement('button');
+  why.className = 'noParts';
+  why.textContent =
+    '検索「' +
+    word +
+    (elsewhere
+      ? '」に合う部品は「' + state.category + '」にはありません（ほかの分類に ' + elsewhere + ' 個）'
+      : '」に合う部品はありません');
+  clear.type = 'button';
+  clear.className = 'noParts';
+  clear.textContent = '検索をやめて「' + state.category + '」を全部見る';
+  clear.onclick = () => {
+    $('#search', 'input').value = '';
+    catalog();
+  };
+  $('#parts', 'div').replaceChildren(why, clear);
 }
 export function wireCatalog() {
   $('#categories', 'div').innerHTML = CATEGORIES.map(

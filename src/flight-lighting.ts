@@ -148,16 +148,20 @@ export function lightFlight(
 // the instruments only. While no sunlight reaches it and its engines are out, the engines' lamp (always in
 // the scene, so nothing recompiles) stands beside the camera as a faint cool fill. Only the craft and what
 // flies near it take point lights: planet, clouds and stars stay as they are, and so does every sunlit view.
-const NIGHT_FILL = 0.45,
+// The same where the camera looks into the sun above the air: the side it sees has no light at all.
+const NIGHT_FILL = 1.3,
+  BACKLIT_FILL = 0.6,
   NIGHT_FILL_COLOR = new T.Color(0.72, 0.84, 1),
   /** Below this height (m) the ground's own lamps and the plume's pool are the light. */
   NIGHT_FILL_FLOOR = 3000;
 const toCamera = new T.Vector3(),
   aside = new T.Vector3();
 function nightFill(camera: T.Camera, focus: T.Vector3, height: number): void {
-  const dark = 1 - Math.min(1, luminance(flightLight.sun) / 0.05);
-  if (!lamp || lamp.intensity > 0 || dark <= 0 || height < NIGHT_FILL_FLOOR) return;
   toCamera.copy(camera.position).sub(focus);
+  const against = -toCamera.dot(SUN_DIRECTION) / Math.max(1e-3, toCamera.length()),
+    backlit = flightLight.air < 0.01 ? Math.min(1, Math.max(0, (against - 0.15) / 0.5)) * BACKLIT_FILL : 0,
+    dark = Math.max(1 - Math.min(1, luminance(flightLight.sun) / 0.05), backlit);
+  if (!lamp || lamp.intensity > 0 || dark <= 0 || height < NIGHT_FILL_FLOOR) return;
   const reach = Math.max(5, toCamera.length());
   // Up and to the right of the camera, so that the hull keeps its shape.
   aside.set(0.5, 0.7, 0).applyQuaternion(camera.quaternion).multiplyScalar(reach);

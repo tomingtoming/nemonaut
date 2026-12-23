@@ -10,6 +10,7 @@ import {
 } from './observation.js';
 import {
   frozenSurfaceState,
+  overWater,
   surfaceRelativeVelocity,
   surfaceAngularVelocity,
   surfaceOrientation,
@@ -21,6 +22,7 @@ import {pendingBurns, type BurnScheduleVessel} from './burn-schedule.js';
 import * as T from 'three';
 import {PARTS} from './catalog.js';
 import {isParked, type ParkedVessel} from './ground-rest.js';
+import {partCenter} from './aero.js';
 export {isParked} from './ground-rest.js';
 import {fleet, type FleetNode} from './fleet.js';
 import {bodyOrbitState, bodyState, referenceBody, type BodyState, type OrbitState} from './celestial.js';
@@ -260,7 +262,7 @@ export function coastProximity(root: CoastVessel): CoastBlocker | null {
   for (let i = 0; i < vessels.length; i++)
     for (let j = i + 1; j < vessels.length; j++) {
       const [a, b] = [vessels[i], vessels[j]];
-      if (!watched(a, b, root, isParked)) continue;
+      if (!watched(a, b, root, stillFor(root))) continue;
       const {step, ...near} = separation(a, b);
       if (step < LEAST_STEP) return {...blocker('他機体への接近', a, 'proximity', b), near};
     }
@@ -280,7 +282,13 @@ export function coastFallback(b: CoastBlocker, own: string | null): 1 | 50 {
 /** The id a blocker names this vessel by. */
 export const coastAnchor = (x: CoastVessel): string | null =>
   (x.parts.find(p => PARTS[p.type].control) || x.parts[0])?.id ?? null;
-function throttleBlocksCoast(v: CoastVessel, active: CoastVessel): boolean {
+/** What tells whether a vessel's engines push (a Flight satisfies it). */
+export type DrivenVessel = Pick<
+  CoastVessel,
+  'parts' | 'started' | 'active' | 'fuel' | 'networks' | 'throttle'
+>;
+/** Whether a lit engine with propellant pushes at the present throttle: an open throttle alone does not. */
+export function enginesPush(v: DrivenVessel): boolean {
   // A lit solid motor thrusts whatever the throttle says, until it is spent.
   if (
     v.started &&
@@ -288,16 +296,6 @@ function throttleBlocksCoast(v: CoastVessel, active: CoastVessel): boolean {
   )
     return true;
   if (v.throttle === 0) return false;
-  // Keep the pilot's cutoff requirement. Only inert, uncontrolled debris may
-  // retain an inherited throttle setting; wheels and marine drives need physics.
-  if (
-    v === active ||
-    v.parts.some(
-      p =>
-        PARTS[p.type].control || PARTS[p.type].poweredWheel === true || PARTS[p.type].thrustMedium === 'water'
-    )
-  )
-    return true;
   // Sample on a copy, with sea-level air as a conservative jet bound. A jet
   // currently in vacuum must not become powered unnoticed on atmospheric entry.
   return [
@@ -311,11 +309,46 @@ function throttleBlocksCoast(v: CoastVessel, active: CoastVessel): boolean {
     ).values()
   ].some(force => force > 0);
 }
+function throttleBlocksCoast(v: CoastVessel, active: CoastVessel, still: boolean): boolean {
+  // Keep the pilot's cutoff requirement. Any other vessel may keep the throttle it was left with (a capsule
+  // that came home behind its last engine): only an engine that pushes needs physics, and, on a vessel that
+  // is not at rest, a drive that the throttle turns (wheels, water screws).
+  if (enginesPush(v)) return true;
+  if (v.throttle === 0) return false;
+  return (
+    v === active ||
+    (!still &&
+      v.parts.some(p => PARTS[p.type].poweredWheel === true || PARTS[p.type].thrustMedium === 'water'))
+  );
+}
+/** Height (m) above or below the waves within which the middle of a floating vessel lies, beside its size. */
+const AFLOAT = 1;
+/**
+ * Whether a vessel nobody flies has come to rest, on the ground or on the water, as the tracking station
+ * judges a recovery: the last of its rocking and sliding is no reason to hold up everybody's time.
+ */
+function atRest(v: CoastVessel): boolean {
+  if (isParked(v)) return true;
+  const body = referenceBody(v.pos, v.universalTime),
+    c = center(v),
+    span = v.parts.reduce((r, p) => Math.max(r, partCenter(p).distanceTo(v.stats.com)), 0),
+    height = c.distanceTo(bodyState(body, v.universalTime).position) - body.radius,
+    afloat = overWater(c, v.universalTime, body) && Math.abs(height) < span + AFLOAT;
+  return (
+    v.time > 0.5 &&
+    ((!!v.landed && v.landedTime > 0.5) || afloat) &&
+    surfaceRelativeVelocity(c, v.vel, v.universalTime, body).length() < 0.8 &&
+    v.omega.clone().sub(surfaceAngularVelocity(body)).length() < 0.15
+  );
+}
+/** Whether a vessel stands still for the coast: the flown one strictly, any other as `atRest` says. */
+const stillFor = (active: CoastVessel) => (v: CoastVessel) => (v === active ? isParked(v) : atRest(v));
 /** isParked, evaluated at most once per vessel until `clear` (a coast step reads it up to five times). */
-function parkedMemo(): {(v: CoastVessel): boolean | undefined; clear(): void} {
-  const known = new Map<CoastVessel, boolean | undefined>();
+function parkedMemo(active: CoastVessel): {(v: CoastVessel): boolean | undefined; clear(): void} {
+  const known = new Map<CoastVessel, boolean | undefined>(),
+    still = stillFor(active);
   const parked = (v: CoastVessel): boolean | undefined => {
-    if (!known.has(v)) known.set(v, isParked(v));
+    if (!known.has(v)) known.set(v, still(v));
     return known.get(v);
   };
   return Object.assign(parked, {clear: () => known.clear()});
@@ -325,13 +358,13 @@ function worldCoastBlocker(
   universalTime: number,
   active: CoastVessel,
   {input = false, passed}: CoastOptions = {},
-  parked: (v: CoastVessel) => boolean | undefined = isParked
+  parked: (v: CoastVessel) => boolean | undefined = stillFor(active)
 ): CoastBlocker | null {
   if (input) return blocker('操作中', active, 'input');
   for (const v of vessels) {
     if (v.universalTime !== universalTime) return blocker('機体の共通時刻が不一致', v, 'clock');
     if (v.crashed && !v.failureDynamics) continue;
-    if (throttleBlocksCoast(v, active)) return blocker('推力設定のある機体', v, 'thrust');
+    if (throttleBlocksCoast(v, active, !!parked(v))) return blocker('スロットルが入ったまま', v, 'thrust');
     if (
       [...v.thermal.values()].some(
         s => (s.failed && !v.failureDynamics) || !Number.isFinite(s.temperature) || s.temperature < 3
@@ -393,7 +426,7 @@ export function advanceWorldCoast(
   )
     throw Error('時間加速の要求が不正です');
   // Vessel state changes only where the updates are applied below; the memo is cleared there.
-  const parkedOf = parkedMemo();
+  const parkedOf = parkedMemo(active);
   let advanced = 0,
     steps = 0,
     blocked = worldCoastBlocker(vessels, universalTime, active, {input, passed}, parkedOf),

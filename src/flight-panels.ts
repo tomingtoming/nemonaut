@@ -6,11 +6,13 @@
 import {transit} from './transition-veil.js';
 import {mountManeuverPanel} from './maneuver-panel.js';
 import {mountOrbitalAscent} from './orbital-ascent-panel.js';
+import {mountRocketLanding} from './rocket-landing-panel.js';
 import {mountCruisePanel} from './cruise-panel.js';
 import {mountRunwayPanel} from './runway-panel.js';
 import {mountFlightPause} from './flight-pause.js';
 import {mountDockingWindow} from './docking-window.js';
 import {mountDeliveryPanel} from './delivery-panel.js';
+import {mountAeroPanel} from './aero-panel.js';
 import {mountBuoyancyPanel} from './buoyancy-panel.js';
 import {mountDesignPartWindows} from './design-part-windows.js';
 import {mountPartWindows} from './part-windows.js';
@@ -38,9 +40,9 @@ import {sceneCore, editorMarkers, selectionOverlays, objects, flightFocus} from 
 import {applySetting, applyActionGroup, select} from './workshop-select.js';
 import {applyPaint} from './workshop-paint.js';
 import {cancelPlacement} from './workshop-place.js';
+import {moonStepNode, type MoonStepKind} from './moon-mission.js';
 import {fixGuidedPlan} from './orbit-map-ui.js';
 import {keys, physicsClock} from './flight-shared.js';
-import {stopDemoPilot} from './demo-pilot.js';
 /** The reason an autopilot stops with when another one takes the vessel. */
 const OTHER_PILOT = '別の自動操縦を開始';
 export type PartWindowPanels = {
@@ -53,6 +55,7 @@ export type FlightPanels = {
   runwayPanel: ReturnType<typeof mountRunwayPanel>;
   maneuverPanel: ReturnType<typeof mountManeuverPanel>;
   orbitalPanel: ReturnType<typeof mountOrbitalAscent>;
+  landingPanel: ReturnType<typeof mountRocketLanding>;
   cruisePanel: ReturnType<typeof mountCruisePanel>;
   flightPause: ReturnType<typeof mountFlightPause>;
   dockingWindow: ReturnType<typeof mountDockingWindow>;
@@ -61,6 +64,7 @@ export type FlightPanels = {
   stageVisibility: ReturnType<typeof mountStageVisibility>;
   deliveryPanel: ReturnType<typeof mountDeliveryPanel>;
   buoyancyPanel: ReturnType<typeof mountBuoyancyPanel>;
+  aeroPanel: ReturnType<typeof mountAeroPanel>;
   designDiagnostics: ReturnType<typeof mountDesignDiagnostics>;
   returnPanel: ReturnType<typeof mountReturnPanel>;
 };
@@ -74,6 +78,17 @@ export function flightPanels(): FlightPanels {
   if (!mounted) throw Error('飛行パネルがまだ作られていません');
   return mounted;
 }
+/** Why the guide to the Moon or back found no plan, by what is missing: Δv, the orbit or the moment. */
+const noPlan = (kind: MoonStepKind) => (error: unknown) => {
+  const f = state.flight;
+  if (f?.orbit)
+    try {
+      moonStepNode(f, f.orbit, kind);
+    } catch (reason) {
+      return errorMessage(reason);
+    }
+  return errorMessage(error);
+};
 /** An operation needs normal speed; said only when the warp was faster. */
 function toNormalSpeed(why: string): void {
   const warp = $('#warp', 'select');
@@ -83,14 +98,14 @@ function toNormalSpeed(why: string): void {
 }
 /**
  * A part is about to be operated by the player (part window, action group): the automatic burn and the
- * orbital ascent stop, held keys and the launch pilot are dropped, and time returns to normal speed.
+ * orbital ascent stop, held keys are dropped, and time returns to normal speed.
  */
 export function beforePartOperation(): void {
-  const {maneuverPanel, orbitalPanel} = flightPanels();
+  const {maneuverPanel, orbitalPanel, landingPanel} = flightPanels();
   maneuverPanel.stop('部品操作');
+  landingPanel.stop('部品操作');
   orbitalPanel.stop('部品操作');
   keys.clear();
-  stopDemoPilot('部品操作');
   toNormalSpeed('通常速度へ：部品操作');
 }
 export function mountPartWindowPanels(): PartWindowPanels {
@@ -136,7 +151,8 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
       hooks.syncFlightControls();
       notify(message);
     },
-    fixGuidedPlan
+    fixGuidedPlan,
+    noPlan('capture')
   );
   const descentPanel = mountDescentPanel(
     $('#capturePanel', 'section'),
@@ -156,8 +172,8 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
       },
       claim: () => {
         orbitalPanel.stop(OTHER_PILOT);
+        landingPanel.stop(OTHER_PILOT);
         cruisePanel.stop(OTHER_PILOT);
-        stopDemoPilot(OTHER_PILOT);
         keys.clear();
         toNormalSpeed('通常速度へ：自動噴射を開始');
       }
@@ -174,12 +190,33 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
         const object = objects.get(id);
         if (object) object.visible = false;
       },
+      attention: why => toNormalSpeed('通常速度へ：' + why),
       claim: () => {
         maneuverPanel.stop(OTHER_PILOT);
+        landingPanel.stop(OTHER_PILOT);
         cruisePanel.stop(OTHER_PILOT);
-        stopDemoPilot(OTHER_PILOT);
         keys.clear();
         toNormalSpeed('通常速度へ：自動投入を開始');
+      }
+    }
+  );
+  const landingPanel = mountRocketLanding(
+    document,
+    () => ({flight: state.flight, atCenter: state.atCenter}),
+    {
+      sync: () => {
+        if (state.flight) hooks.syncFlightControls();
+      },
+      onRemoved: id => {
+        const object = objects.get(id);
+        if (object) object.visible = false;
+      },
+      claim: () => {
+        maneuverPanel.stop(OTHER_PILOT);
+        orbitalPanel.stop(OTHER_PILOT);
+        cruisePanel.stop(OTHER_PILOT);
+        keys.clear();
+        toNormalSpeed('通常速度へ：自動着陸を開始');
       }
     }
   );
@@ -189,7 +226,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     claim: () => {
       maneuverPanel.stop(OTHER_PILOT);
       orbitalPanel.stop(OTHER_PILOT);
-      stopDemoPilot(OTHER_PILOT);
+      landingPanel.stop(OTHER_PILOT);
       toNormalSpeed('通常速度へ：自動操縦を開始');
     }
   });
@@ -213,7 +250,8 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
       hooks.syncFlightControls();
       if (message) notify(message);
     },
-    fixGuidedPlan
+    fixGuidedPlan,
+    noPlan('departure')
   );
   const stageVisibility = mountStageVisibility(() => objects);
   const deliveryPanel = mountDeliveryPanel(
@@ -267,6 +305,15 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     () => ({parts: state.parts, flight: state.flight, atCenter: state.atCenter}),
     comMarker
   );
+  const {aeroMarker} = editorMarkers(),
+    showAero = (open: boolean) => {
+      aeroMarker.visible = open;
+      $('#aero', 'button').classList.toggle('active', open);
+      // One centre says nothing without the other.
+      if (open && !comMarker.visible) $('#com', 'button').click();
+    },
+    aeroPanel = mountAeroPanel(() => showAero(false));
+  $('#aero', 'button').onclick = () => showAero(aeroPanel.toggle());
   const designDiagnostics = mountDesignDiagnostics(
     $('#checks', 'div'),
     () => ({parts: state.parts, flight: state.flight}),
@@ -285,7 +332,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
       hooks.syncFlightControls();
       if (message) notify(message);
     },
-    {isPractice: () => !!state.practiceSession, fix: fixGuidedPlan}
+    {isPractice: () => !!state.practiceSession, fix: fixGuidedPlan, why: noPlan('return')}
   );
   mounted = {
     capturePanel,
@@ -293,6 +340,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     runwayPanel,
     maneuverPanel,
     orbitalPanel,
+    landingPanel,
     cruisePanel,
     flightPause,
     dockingWindow,
@@ -301,6 +349,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     stageVisibility,
     deliveryPanel,
     buoyancyPanel,
+    aeroPanel,
     designDiagnostics,
     returnPanel
   };

@@ -39,8 +39,7 @@ export function takeoverKey(
 const CONTROLS: readonly (readonly [selector: string, reason: string])[] = [
   ['#throttle,#mapCutoff,#transferIgnite,#transferFine,#transferCutoff', 'スロットル操作'],
   ['#stage', 'ステージ操作'],
-  ['#sas,#sasDirections,#sasMode,#alignManeuver', 'SAS操作'],
-  ['#autoLaunch,#autoReturn', '別の自動操縦を開始']
+  ['#sas,#sasDirections [data-mode],#sasMode,#alignManeuver', 'SAS操作']
 ];
 /** Why a click or edit of this control ends the autopilot, '' when it does not. */
 export function takeoverControl(target: {closest?(selectors: string): unknown}): string {

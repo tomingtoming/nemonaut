@@ -3,9 +3,11 @@
 // The axes are those the physics steps with (flight-input.ts attitudeCommands, core.ts). Pure.
 import * as T from 'three';
 import {instrumentForward} from './command-frame.js';
-import {bodyUp} from './celestial.js';
+import {bodyUp, type OrbitState} from './celestial.js';
+import {burnStages, stagedBurnTime, type BurnStage} from './burn-estimate.js';
+import {apsisPlan} from './orbit-plan.js';
 import {pitchKeys, yawKeys} from './flight-keyboard.js';
-import {turnTilt} from './flight-guide.js';
+import {climbAim, type ClimbState} from './climb-coach.js';
 import {compassFrame, compassHeading} from './navigation.js';
 export interface SteeredCraft {
   q: T.Quaternion;
@@ -13,8 +15,13 @@ export interface SteeredCraft {
   rocketAxes: boolean;
 }
 export type SteerKey = (typeof pitchKeys)[number] | (typeof yawKeys)[number];
-/** The key among W/S and A/D that moves the nose most directly toward `wanted`; null when it is there. */
-export function steerKey(f: SteeredCraft, wanted: T.Vector3): SteerKey | null {
+/** The key named last stays the advice while it still does at least half of what the best one would. */
+const KEEP = 0.5;
+/**
+ * The key among W/S and A/D that moves the nose most directly toward `wanted`; null when it is there.
+ * `named`: the key the pilot has been told last. Between two keys that serve alike it stays.
+ */
+export function steerKey(f: SteeredCraft, wanted: T.Vector3, named: SteerKey | null = null): SteerKey | null {
   const rotation = f.q.clone().multiply(f.instrumentRotation),
     nose = instrumentForward(f.rocketAxes, f.instrumentRotation).applyQuaternion(f.q),
     // Straight behind, every way round is as good: any side of the nose will do.
@@ -23,36 +30,107 @@ export function steerKey(f: SteeredCraft, wanted: T.Vector3): SteerKey | null {
   const moved = (axis: T.Vector3) => axis.applyQuaternion(rotation).cross(nose).dot(way),
     pitch = moved(new T.Vector3(1, 0, 0)),
     yaw = moved(f.rocketAxes ? new T.Vector3(0, 0, 1) : new T.Vector3(0, 1, 0));
+  const does: Readonly<Record<SteerKey, number>> = {KeyW: pitch, KeyS: -pitch, KeyA: yaw, KeyD: -yaw};
+  if (named && does[named] >= KEEP * Math.max(Math.abs(pitch), Math.abs(yaw))) return named;
   return Math.abs(pitch) >= Math.abs(yaw) ? pitchKeys[pitch >= 0 ? 0 : 1] : yawKeys[yaw >= 0 ? 0 : 1];
 }
+/** Which key leans the nose of an upright craft toward `east`, by its roll alone: a nose that strays a little does not change it. */
+function firstKey(f: SteeredCraft, up: T.Vector3, east: T.Vector3, named: SteerKey | null): SteerKey | null {
+  const nose = instrumentForward(f.rocketAxes, f.instrumentRotation).applyQuaternion(f.q),
+    upright = new T.Quaternion().setFromUnitVectors(nose, up).multiply(f.q);
+  return steerKey({...pick(f), q: upright}, up.clone().add(east).normalize(), named);
+}
+const pick = ({instrumentRotation, rocketAxes}: SteeredCraft) => ({instrumentRotation, rocketAxes});
 /** The key as the prompt names it; on touch the way the stick goes. */
 export function steerKeyName(key: SteerKey, touch: boolean): string {
   return touch ? '姿勢 ' + {KeyW: '↑', KeyS: '↓', KeyA: '←', KeyD: '→'}[key] : key.slice(3);
 }
-/** The lean of the nose against the climb's programme (east), and the keys that correct it now. */
+/** What the hints told the pilot of one craft to press, for as long as it serves. */
+export interface NamedKeys {
+  lean: SteerKey | null;
+  node: SteerKey | null;
+}
+export interface ClimbSteering {
+  heading?: number | null;
+  leanKey?: string;
+  headingKey?: string;
+}
+/** The heading of the nose, and the keys that bring it to where the climb wants it now (climb-coach.ts). */
 export function climbSteering(
-  f: SteeredCraft & {pos: T.Vector3; universalTime: number; orbit?: {altitude: number} | null},
-  touch: boolean
-): {eastTilt?: number; heading?: number | null; leanKey?: string; headingKey?: string} {
+  f: SteeredCraft & {pos: T.Vector3; universalTime: number},
+  climb: ClimbState,
+  touch: boolean,
+  named: NamedKeys = {lean: null, node: null}
+): ClimbSteering {
   const frame = compassFrame(f.pos, f.universalTime);
   if (!f.rocketAxes || !frame) return {};
-  const up = bodyUp(f.pos, f.universalTime),
+  const aim = climbAim(climb),
+    up = bodyUp(f.pos, f.universalTime),
+    course = T.MathUtils.degToRad(aim.course),
+    along = frame.north
+      .clone()
+      .multiplyScalar(Math.cos(course))
+      .addScaledVector(frame.east, Math.sin(course)),
     nose = instrumentForward(f.rocketAxes, f.instrumentRotation).applyQuaternion(f.q),
     lean = (degrees: number) =>
       up
         .clone()
         .multiplyScalar(Math.cos(T.MathUtils.degToRad(degrees)))
-        .addScaledVector(frame.east, Math.sin(T.MathUtils.degToRad(degrees))),
-    name = (wanted: T.Vector3) => {
-      const key = steerKey(f, wanted);
-      return key ? steerKeyName(key, touch) : '';
-    },
+        .addScaledVector(along, Math.sin(T.MathUtils.degToRad(degrees))),
+    name = (key: SteerKey | null) => (key ? steerKeyName(key, touch) : ''),
+    tilt = T.MathUtils.radToDeg(nose.angleTo(up)),
     // Before the turn starts the key is the one it will start with.
-    want = Math.max(5, turnTilt(f.orbit?.altitude ?? 0));
+    leaning =
+      aim.phase === 'up' && tilt < 10 && climb.reachesOrbit !== false
+        ? firstKey(f, up, along, named.lean)
+        : steerKey(f, lean(aim.tilt), named.lean);
+  named.lean = leaning;
   return {
-    eastTilt: T.MathUtils.radToDeg(Math.atan2(nose.dot(frame.east), nose.dot(up))),
     heading: compassHeading(nose, f.pos, f.universalTime),
-    leanKey: name(lean(want)),
-    headingKey: name(lean(T.MathUtils.radToDeg(nose.angleTo(up))))
+    leanKey: name(leaning),
+    headingKey: name(steerKey(f, lean(tilt)))
+  };
+}
+/** The key toward a planned burn. */
+export function nodeKey(
+  f: SteeredCraft,
+  direction: T.Vector3,
+  touch: boolean,
+  named: NamedKeys = {lean: null, node: null}
+): string {
+  named.node = steerKey(f, direction, named.node);
+  return named.node ? steerKeyName(named.node, touch) : '';
+}
+/** The Δv left aboard and the time a burn of it takes, worked out again when a second has passed. */
+const stores = new WeakMap<object, {at: number; stage: number; stages: BurnStage[]}>();
+type ClimbingCraft = Parameters<typeof burnStages>[0] & {
+  pos: T.Vector3;
+  time: number;
+  stage: number;
+  universalTime: number;
+  orbit?: OrbitState | null;
+};
+/** The figures of the burn at the top of a climb. */
+export function climbFigures(f: ClimbingCraft): {
+  topIn?: number;
+  insertion?: number;
+  insertionDv?: number;
+  dvLeft?: number;
+  course?: number | null;
+} {
+  const o = f.orbit;
+  if (!o || o.energy >= 0) return {};
+  let store = stores.get(f);
+  if (!store || store.stage !== f.stage || Math.abs(f.time - store.at) >= 1)
+    stores.set(f, (store = {at: f.time, stage: f.stage, stages: burnStages(f)}));
+  const top = apsisPlan(o).apoapsis,
+    need = Math.max(0, top?.deltaV ?? 0),
+    left = store.stages.reduce((sum, s) => sum + s.dv, 0);
+  return {
+    topIn: top?.time ?? undefined,
+    insertionDv: need,
+    insertion: stagedBurnTime(store.stages, Math.min(need, left)) ?? undefined,
+    dvLeft: left,
+    course: compassHeading(o.relativeVelocity, f.pos, f.universalTime)
   };
 }

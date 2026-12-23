@@ -48,7 +48,7 @@ export function mountFiniteBurn(
     button = document.createElement('button'),
     readout = document.createElement('p');
   row.className = 'finiteBurnControls';
-  timing.title = '計画時刻に噴射を始めるか、噴射の中央を合わせるか選択';
+  timing.title = '予定時刻に噴射を始めるか、噴射の中央を合わせるか選択';
   power.setAttribute('aria-label', '有限噴射の推力');
   timing.setAttribute('aria-label', '有限噴射の開始時刻');
   for (const value of [1, 10, 100]) {
@@ -59,8 +59,8 @@ export function mountFiniteBurn(
   }
   power.value = '0.1';
   for (const [value, text] of [
-    ['start', '計画時刻に噴射を始める'],
-    ['center', '計画時刻を噴射の中央にする']
+    ['start', '予定時刻に噴射を始める'],
+    ['center', '予定時刻を噴射の中央にする']
   ]) {
     const option = document.createElement('option');
     option.value = value;
@@ -69,11 +69,11 @@ export function mountFiniteBurn(
   }
   button.textContent = '噴射にかかる時間を含めて予測';
   button.title =
-    '固定姿勢・一定推力。重力・燃料減少・胴体抗力・気圧を計算。姿勢誤差・熱損傷・段切替は含まない。計画とスロットルは変更しません';
+    '固定姿勢・一定推力。重力・燃料減少・胴体抗力・気圧を計算。姿勢誤差・熱損傷・段切替は含まない。マニューバとスロットルは変更しません';
   const returnButton = document.createElement('button');
   returnButton.textContent = 'この推力で帰還案（近点25 km）';
   returnButton.title =
-    '60秒後に開始し、選択した一定推力と精密0.05m/s停止で近点25 kmを狙う案。有限噴射を計算。計画時刻に噴射を始める設定へ切替。計画の作成・点火は別操作';
+    '60秒後に開始し、選択した一定推力と精密0.05m/s停止で近点25 kmを狙う案。有限噴射を計算。予定時刻に噴射を始める設定へ切替。マニューバの作成・点火は別操作';
   readout.setAttribute('role', 'status');
   const purpose = document.createElement('small');
   purpose.textContent =
@@ -146,7 +146,7 @@ export function mountFiniteBurn(
         (result.atmospheric ? '大気中の胴体抗力を含みます。' : '') +
         '停止精度 ' +
         context.tolerance +
-        ' m/s、姿勢固定の近似。自動点火・計画時刻の変更は行いません';
+        ' m/s、姿勢固定の近似。自動点火・予定時刻の変更は行いません';
     } catch (error) {
       readout.textContent = error instanceof Error ? error.message : String(error);
     }

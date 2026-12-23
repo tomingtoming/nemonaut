@@ -112,7 +112,7 @@ test('Coast rejects thrust, input and unsafe fleet members without partial mutat
     assert.deepEqual(saveFlight(a), before);
     a.detached = [];
     a.throttle = 0.1;
-    assert.equal(coastEligibility(a), '推力設定のある機体');
+    assert.equal(coastEligibility(a), 'スロットルが入ったまま');
     a.throttle = 0;
     assert.equal(advanceCoastFleet(a, 10, {input: true}).advanced, 0);
     assert.equal(a.universalTime, 0);

@@ -28,7 +28,7 @@ export function attachmentSizeLabel(
 
 /** The attach mode a pose would be committed with, so a change of mode is never silent. */
 export function attachmentModeLabel(mode: PartAttachment['mode']): string {
-  return mode === 'node' ? '接続点' : mode === 'surface' ? '表面取付' : '自由配置';
+  return mode === 'node' ? '接続点' : mode === 'surface' ? '表面取付' : '離して置く';
 }
 /** Whether two declared profiles disagree (an unspecified end is not a mismatch). */
 export function attachmentMismatch(parent: PartType, parentNode: number, own: PartType, ownNode: number) {

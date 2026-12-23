@@ -36,13 +36,35 @@ export function ascentReadiness(f: Flight | null | undefined): string | null {
         km(o.apoapsis) +
         ' / 近点 ' +
         km(o.periapsis) +
-        '）。軌道を変えるにはマップでマニューバを計画してください'
+        '）。軌道を変えるにはマップでマニューバを作成してください'
       );
   } else if (
     new T.Vector3(0, 1, 0).applyQuaternion(f.q).dot(bodyUp(f.pos, f.universalTime)) <
     Math.cos((10 * Math.PI) / 180)
   )
     return '機体を直立させてください';
+  return ignitionReadiness(f, flying, copy => {
+    const {density, pressure} = atmosphere(bodyAltitude(copy.pos, copy.universalTime));
+    return {density, pressure, refusal: thrust => suborbitalReason(copy, thrust)};
+  });
+}
+/** What the surroundings make of the stage that would fly: the air, and why a craft in flight cannot go on. */
+interface Surroundings {
+  density: number;
+  pressure: number;
+  /** `thrust`: N at full throttle. */
+  refusal: (thrust: number) => string | null;
+}
+/**
+ * Whether the stage that is lit, or will be, lifts and steers the craft: on any body. `leaveDry`: a lit stage
+ * without fuel is left where it stands for the next one, as a landing stage is.
+ */
+export function ignitionReadiness(
+  f: Flight,
+  flying: boolean,
+  around: (copy: Flight) => Surroundings,
+  leaveDry = false
+): string | null {
   const data = saveFlight(f);
   data.detached = [];
   data.targetPartId = null;
@@ -50,7 +72,12 @@ export function ascentReadiness(f: Flight | null | undefined): string | null {
   const copy = loadFlight(data);
   try {
     const last = Math.max(-1, ...copy.parts.filter(p => PARTS[p.type].thrust).map(p => p.stage));
-    while (!copy.active.size && copy.stage < last) copy.stageNext();
+    const burns = () =>
+      !leaveDry ||
+      [...copy.active].some(id =>
+        copy.networks.network.get(id)?.tanks.some(t => (copy.fuel.get(t.id) ?? 0) > 0.001)
+      );
+    while ((!copy.active.size || !burns()) && copy.stage < last) copy.stageNext();
     if (!copy.parts.some(p => PARTS[p.type].control)) return '点火までの段分離で制御装置を失います';
     const engines = copy.parts.filter(p => copy.active.has(p.id) && PARTS[p.type].thrust);
     if (
@@ -58,7 +85,7 @@ export function ascentReadiness(f: Flight | null | undefined): string | null {
       engines.some(p => PARTS[p.type].thrustMedium === 'air' || PARTS[p.type].thrustMedium === 'water')
     )
       return 'ロケットエンジンの点火段が必要';
-    const air = atmosphere(bodyAltitude(copy.pos, copy.universalTime));
+    const air = around(copy);
     const thrust = engineBurn(copy.networks, copy.fuel, copy.active, 1, air.density, 0.01, air.pressure);
     const force = new T.Vector3();
     const up = bodyUp(copy.pos, copy.universalTime);
@@ -67,7 +94,7 @@ export function ascentReadiness(f: Flight | null | undefined): string | null {
       force.addScaledVector(direction, thrust.get(p.id) || 0);
     }
     if (flying) {
-      const reason = suborbitalReason(copy, force.length());
+      const reason = air.refusal(force.length());
       if (reason) return reason;
       // In the air the guidance stages a dry stage away itself; it needs thrust in this stage or a later one.
       if (force.lengthSq() <= 0 && !copy.parts.some(p => PARTS[p.type].thrust && p.stage > copy.stage))

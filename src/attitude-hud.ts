@@ -8,6 +8,10 @@ import {
   sasDirectionName,
   sasFails,
   sasStateText,
+  steeredStateText,
+  steeringName,
+  steeringShort,
+  STILL_TURNING,
   type AttitudeReading
 } from './attitude-state.js';
 import {powerTrouble} from './autopilot-power.js';
@@ -21,6 +25,7 @@ import {formatDistance} from './orbit-readout.js';
 import {relativeState} from './relative-navigation.js';
 import type {SpeedMode} from './speed-frame.js';
 import {sasTurnTips} from './sas-turn-tips.js';
+import {steering as steeringOf} from './steered-attitude.js';
 interface View {
   cell: HTMLElement;
   label: HTMLElement;
@@ -33,6 +38,7 @@ interface View {
   rate: HTMLElement;
   target: HTMLElement;
   distance: HTMLElement;
+  command: HTMLElement;
   switch: HTMLButtonElement;
   console: HTMLElement;
 }
@@ -81,6 +87,10 @@ export function mountAttitudeHud(): void {
       '目標',
       '目標にした機体と、そこまでの直線距離。目標は軌道マップの機体から選びます'
     );
+  const [, command] = row(
+    '指令',
+    '「方位仰角」で決めた向き（H 方位・P 仰角・R ロール）。地平線を基準に、機体が進んでも保ち続けます。決めていなければ —'
+  );
   element(document, '.navSwitches', 'div').append(rows);
   view = {
     cell,
@@ -94,6 +104,7 @@ export function mountAttitudeHud(): void {
     rate,
     target,
     distance,
+    command,
     switch: element(document, '#sas', 'button'),
     console: element(document, '.navpanel', 'div')
   };
@@ -103,12 +114,12 @@ const plainTitles = new WeakMap<HTMLElement, {written: string; plain: string}>()
 /** Says on each direction button what the turn to it takes. A tooltip being read is left alone. */
 function tellTurns(f: Flight): void {
   if (document.body.classList.contains('touch')) return;
-  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#sasDirections button')].filter(
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>('#sasDirections [data-mode]')].filter(
       b => !b.hidden && b.dataset.mode !== 'hold' && !b.matches(':hover')
     ),
     tips = sasTurnTips(
       f,
-      buttons.map(b => b.dataset.mode ?? '')
+      buttons.map(b => b.dataset.steers ?? b.dataset.mode ?? '')
     );
   for (const [i, b] of buttons.entries()) {
     const known = plainTitles.get(b),
@@ -140,17 +151,31 @@ export function updateAttitudeHud(f: Flight, shown: SpeedMode): AttitudeReading 
   }
   const aircraft = inAirAsAircraft(f);
   if (view.rows.hidden !== aircraft) view.rows.hidden = aircraft;
-  setText(view.sas, f.sas ? 'SAS ' + sasDirectionName(f.sasMode, shown, f.navigationFrame) : 'SAS');
-  setText(view.state, sasStateText(reading, autopilotStatus() !== null));
+  const kept = steeringOf(f),
+    guided = autopilotStatus() !== null;
+  setText(
+    view.sas,
+    !f.sas
+      ? 'SAS'
+      : 'SAS ' +
+          (kept?.mode === 'surface'
+            ? '数値'
+            : kept
+              ? steeringName(kept)
+              : sasDirectionName(f.sasMode, shown, f.navigationFrame))
+  );
+  setText(view.state, kept && !guided ? steeredStateText(f, reading) : sasStateText(reading, guided));
+  setText(view.command, kept ? steeringShort(kept) : '—');
   setText(view.rate, reading.rate.toFixed(1) + '°/s');
   const relative = relativeState(f, f.navigationTarget);
   setText(view.target, relative ? '目標 ' + (f.navigationTarget?.vesselName || '名称未設定') : '目標');
   setText(view.distance, relative ? formatDistance(relative.distance) : '—');
   // Pushed by the air it still holds: green within a few degrees, amber when it is losing.
   view.state.className =
-    failing || (reading.pushed && (reading.error ?? 0) > 15 && !autopilotStatus())
+    failing || reading.losing || (reading.pushed && (reading.error ?? 0) > 15 && !autopilotStatus())
       ? 'warn'
-      : reading.sas === 'holding' || (reading.pushed && (reading.error ?? 0) <= 5)
+      : reading.sas === 'holding' ||
+          (reading.pushed && (reading.error ?? 0) <= 5 && reading.noseRate < STILL_TURNING)
         ? 'ok'
         : '';
   tellTurns(f);

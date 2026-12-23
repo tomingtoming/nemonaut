@@ -16,7 +16,10 @@ test('Recovery requires stationary undamaged ground contact or water contact', (
   assert.equal(recoveryStatus(f).recoverable, false);
   f.vel.x = 0;
   f.throttle = 0.1;
-  assert.equal(recoveryStatus(f).recoverable, false);
+  assert.equal(recoveryStatus(f).recoverable, true, 'an open throttle without a lit engine moves nothing');
+  f.started = true;
+  for (const p of f.parts) if (p.type.startsWith('engine')) f.active.add(p.id);
+  assert.equal(recoveryStatus(f).recoverable, false, 'an engine that pushes');
   f.throttle = 0;
   f.crashed = true;
   assert.equal(recoveryStatus(f).recoverable, false);

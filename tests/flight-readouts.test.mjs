@@ -5,7 +5,9 @@ import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
 import {bodyOrbitState} from '../dist/celestial.js';
 import {formatAltitude, formatFixed, groundTime, orbitReadout, timeToSurface} from '../dist/orbit-readout.js';
-import {nodeTiming} from '../dist/node-timing.js';
+import {flyByAutopilot, flyByHand, handRest, nodeTiming} from '../dist/node-timing.js';
+import {burnCoach} from '../dist/burn-coach.js';
+import {flightStageFigures} from '../dist/ksp-layout.js';
 import {remainingBurnPlan} from '../dist/maneuver-session.js';
 import {lunarDepartureNode, lunarDeparturePlan} from '../dist/lunar-departure.js';
 import {captureBurnEstimate} from '../dist/lunar-capture.js';
@@ -90,6 +92,54 @@ test('the plan readout uses the burn time and ignition rule of the automatic bur
   f.throttle = 0.1;
   assert.ok(Math.abs(nodeTiming(f).burnTime - full * 10) < 1e-6, 'at the present thrust while burning');
   assert.ok(Math.abs(nodeTiming(f).ignitionIn - lit.ignitionIn) < 1e-6, 'the ignition does not move');
+  // The planner times a short burn for the automatic burn's 10%; a hand burns at full thrust, on its own clock.
+  f.throttle = 0;
+  f.maneuver.executionThrottle = 0.1;
+  assert.ok(Math.abs(nodeTiming(f).ignitionIn - (600 - full * 5)) < 1e-6);
+  flyByHand(f.maneuver);
+  assert.ok(Math.abs(nodeTiming(f).ignitionIn - (600 - full / 2)) < 1e-6);
+  assert.deepEqual([nodeTiming(f).planThrottle, nodeTiming(f).partial], [1, false]);
+  // Cut on the way: nothing to count to any more.
+  f.maneuver.remaining = f.maneuver.remaining.map(v => v * 0.3);
+  f.universalTime += 599;
+  assert.equal(nodeTiming(f).partial, true);
+  f.dispose();
+});
+test('a burn by hand that ended close enough is called done, and only for a minute', () => {
+  const plan = {
+    pending: true,
+    thrusting: false,
+    engineReady: true,
+    nextStage: [],
+    ignitionIn: 0,
+    nodeTotal: 90,
+    nodeLeft: 4.5,
+    nodeOff: 60,
+    touch: false
+  };
+  assert.deepEqual([handRest(90), handRest(1000)], [6, 30]);
+  assert.match(burnCoach(plan).text, /噴射おわり！ 残り 4\.5 m\/s/);
+  const over = {...plan, pending: false, nodeDone: {left: 4.5, ago: 5}};
+  assert.equal(burnCoach(over).text, burnCoach(plan).text);
+  assert.equal(burnCoach({...over, nodeDone: {left: 4.5, ago: 61}}), null);
+  assert.equal(burnCoach({...over, nodeDone: null}), null);
+});
+test('an engine that runs on past the end of a plan is called out until it is cut', () => {
+  const over = {pending: false, thrusting: true, engineReady: true, nextStage: [], touch: false};
+  const said = burnCoach({...over, nodeOver: 143.5});
+  assert.deepEqual([said.key, said.level], ['X', 'warn']);
+  assert.match(said.text, /推力を切る · 行きすぎ 144 m\/s/);
+  assert.equal(burnCoach({...over, touch: true, nodeOver: 3}).key, '推力0');
+  assert.equal(burnCoach({...over, thrusting: false, nodeOver: 143.5}), null);
+  assert.equal(burnCoach(over), null);
+});
+test('the burning stage counts its time at the throttle of the moment', () => {
+  const f = new Flight(preset('launcher'), 'land');
+  f.stageNext();
+  const time = throttle => flightStageFigures(f.parts, Object.assign(f, {throttle})).stages;
+  assert.ok(Math.abs(time(0.5).get(0).time - 2 * time(1).get(0).time) < 1e-9);
+  assert.equal(time(0.5).get(1).time, time(1).get(1).time, 'the next stage at full thrust');
+  assert.equal(time(0).get(0).time, time(1).get(0).time);
   f.dispose();
 });
 test('the speed readout follows height, not the frame an autopilot sets, and a click holds a choice', () => {
@@ -125,7 +175,7 @@ test('the fuel figure is that of the burning stage, and a burn time is propellan
   assert.ok(Math.abs((p.thrust * t) / p.fuel - p.dv / Math.log(p.mass / (p.mass - p.fuel))) < 1e-6);
   f.dispose();
 });
-test('the burn time of a plan to the Moon is one figure, with its slow finish, by hand and by the automatic burn', () => {
+test('a plan to the Moon has one burn time for the hand, and beside it that of the automatic burn with its slow finish', () => {
   const f = new Flight(preset('lunar-expedition'), 'orbit');
   try {
     f.stageNext();
@@ -137,8 +187,23 @@ test('the burn time of a plan to the Moon is one figure, with its slow finish, b
       f.maneuver.remaining = whole.clone().multiplyScalar(share).toArray();
       const automatic = remainingBurnPlan(f, f.maneuver, {throttle: 1}).duration,
         timing = nodeTiming(f);
-      assert.ok(Math.abs(timing.burnTime - automatic) < 0.3, `${share}: ${timing.burnTime} / ${automatic}`);
-      assert.equal(timing.slowFinish, timing.burnTime);
+      assert.ok(
+        Math.abs(timing.slowFinish - automatic) < 0.3,
+        `${share}: ${timing.slowFinish} / ${automatic}`
+      );
+      assert.ok(
+        Math.abs(timing.burnTime - captureBurnEstimate(f, whole.length() * share).duration) < 0.3,
+        'full thrust to the end'
+      );
+      // Taken over by the player, no readout names the other time any more; and back with the automatic burn.
+      flyByHand(f.maneuver);
+      const own = nodeTiming(f);
+      assert.deepEqual(
+        [own.slowFinish, own.burnTime, own.planTime],
+        [null, timing.burnTime, timing.burnTime]
+      );
+      flyByAutopilot(f.maneuver);
+      assert.equal(nodeTiming(f).slowFinish, timing.slowFinish);
       if (share === 1) assert.ok(automatic > full + 3, 'longer than at 100% to the end');
     }
   } finally {
@@ -153,4 +218,10 @@ test('in the air the time to the ground is a least time, and under an open parac
   assert.equal(groundTime(at(1226, -7.7, 175), 'open'), '約2分 39秒');
   assert.doesNotMatch(groundTime(at(8000, 50, 200)), /以上|約/, 'still climbing: the arc as it is');
   assert.doesNotMatch(groundTime(at(90000, -50, 1000)), /以上|約/, 'above the air');
+});
+test('the automatic landing says how long it is to the ground, better than the path does', () => {
+  const o = at(4000, -6, 100);
+  assert.match(groundTime(o, 'open'), /^約/);
+  assert.equal(groundTime(o, 'reefed', 203), '約3分 23秒');
+  assert.equal(orbitReadout(o, false, '', 203).toPeriapsis, '約3分 23秒');
 });

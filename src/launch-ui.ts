@@ -17,7 +17,13 @@ import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify, showModal} from './ui-common.js';
 import {currentFlight} from './current-flight.js';
 import {frame} from './scene.js';
-import {openTracking} from './tracking-recovery.js';
+import {
+  canRecoverParked,
+  openTracking,
+  recoveredFlight,
+  retireParked,
+  showRecovery
+} from './tracking-recovery.js';
 import {select} from './workshop-select.js';
 import {setBay} from './workshop-toolbar.js';
 import {keys, physicsClock} from './flight-shared.js';
@@ -190,6 +196,27 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}) {
       const blockers = e.blockers;
       if (!blockers) throw Error('出発地点を使用中の機体が分かりません');
       showModal('<h2>出発地点を使用中</h2><div id="launchBlockers"></div>');
+      // Craft that stand there whole (a rocket that never left, one that came back) can make room at once.
+      if (blockers.every(item => canRecoverParked(item.id))) {
+        const clear = document.createElement('button'),
+          about = document.createElement('p');
+        clear.className = 'primary';
+        clear.id = 'recoverAndLaunch';
+        clear.textContent = '回収して出発';
+        about.textContent =
+          'いまある機体を回収して場所をあけ、この機体で出発します。組立棟の機体と保存設計はそのままです。';
+        clear.onclick = () => {
+          try {
+            for (const item of blockers) retireParked(item.id, 'recover');
+          } catch (error) {
+            about.textContent = errorMessage(error);
+            return;
+          }
+          $('#modal', 'dialog').close();
+          void transit(departureLabel(design.environment), () => launchAdditional(design), clear);
+        };
+        $('#launchBlockers', 'div').before(about, clear);
+      }
       for (const item of blockers) {
         const row = document.createElement('article'),
           name = document.createElement('strong'),
@@ -260,6 +287,32 @@ export function requestRestart(control: Element | null = null) {
 /** leaveFlight as the player asks for it: behind the veil. */
 export function requestLeaveFlight(control: Element | null = null) {
   void transit('組立棟へ移動中…', leaveFlight, control);
+}
+/** Recovers the craft of the flight in progress, landed whole at home, as the player asks for it: behind the veil. */
+export function requestRecovery(control: Element | null = null) {
+  void transit(
+    '機体を回収しています…',
+    () => {
+      const f = state.flight;
+      if (!f) return;
+      const id = f.vesselId;
+      closeFlightMenus();
+      hooks.showCenter();
+      let text: string;
+      // Asked for while the craft is still there.
+      const result = recoveredFlight(id);
+      try {
+        text = retireParked(id, 'recover');
+        if (result) showRecovery(result);
+      } catch (e) {
+        text = errorMessage(e);
+      }
+      hooks.refreshCenter();
+      $('#centerNotice', 'p').textContent = text;
+      if (!result || !$('#modal', 'dialog').open) notify(text);
+    },
+    control
+  );
 }
 /** Leaves the flight for the workshop; the craft stays where it is in the world (a practice ends). */
 export function leaveFlight() {

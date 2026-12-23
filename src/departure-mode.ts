@@ -20,7 +20,7 @@ const environments: Readonly<Record<string, readonly [DepartureMode, string]>> =
   'moon-surface': ['practice', '月面'],
   transfer: ['practice', '月遷移用の母星80 km軌道']
 };
-const ACTION_LABELS: Readonly<Record<string, string | undefined>> = {recover: '回収', terminate: '運用終了'};
+const ACTION_LABELS: Readonly<Record<string, string | undefined>> = {recover: '回収', terminate: '片づけた'};
 export function departureMode(environment: string): {mode: DepartureMode; label: string} {
   if (!Object.hasOwn(environments, environment)) throw Error('出発環境が不正です');
   const [mode, label] = environments[environment];

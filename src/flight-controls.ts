@@ -21,9 +21,7 @@ const commands = [
   ['steeringEnabled', 'input'],
   ['driveEnabled', 'input'],
   [toggleRcs.input, 'input'],
-  [armChutes.button, 'button'],
-  ['autoReturn', 'button'],
-  ['autoLaunch', 'button']
+  [armChutes.button, 'button']
 ] as const;
 
 // Availability belongs to the current vessel, including after separation.

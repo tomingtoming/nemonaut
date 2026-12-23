@@ -7,7 +7,6 @@ import {wireTouchPartWindows} from './touch-part-windows.js';
 import {mountFailureLog} from './failure-feedback.js';
 import {mountUiChrome} from './ui-chrome.js';
 import {mountAutopilotIndicator} from './autopilot-indicator.js';
-import {mountDemoPilot} from './demo-pilot.js';
 import {mountFlightFlow} from './flight-flow-ui.js';
 import {FailureVisuals} from './failure-visuals.js';
 import './overlay-panels.js'; // import-time DOM setup (panel dock); keeps its original evaluation order
@@ -216,6 +215,7 @@ wireWorkshopToolbar();
 mountOrbitMapPanels(() => {
   maneuverPanel.stop('スロットル操作');
   orbitalPanel.stop('スロットル操作');
+  landingPanel.stop('スロットル操作');
 });
 wireOrbitMapControls();
 
@@ -316,9 +316,8 @@ $('#load', 'button').onclick = () => {
   if (!state.flight) openLaunchLibrary('workshop');
 };
 
-const {maneuverPanel, orbitalPanel} = mountFlightPanels(thrustOverlay);
+const {maneuverPanel, orbitalPanel, landingPanel} = mountFlightPanels(thrustOverlay);
 // Chrome over the finished layout: glass tier, stats bar, status line, prompts (ui-chrome.ts).
 mountUiChrome();
 mountAutopilotIndicator(document, keys);
-mountDemoPilot(keys);
 mountFlightFlow();

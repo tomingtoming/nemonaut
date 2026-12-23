@@ -10,6 +10,7 @@
 //  - a prompt above the flight console naming the next key while it matters (throttle up, ignite,
 //    release the brakes).
 // The timer writes text and classes only when they change and does nothing outside flight.
+import {onInstrumentTick} from './instrument-tick.js';
 import {state} from './app-state.js';
 import {PARTS} from './catalog.js';
 import {canControl} from './fleet.js';
@@ -26,8 +27,12 @@ import {burningStageFuel} from './stage-fuel.js';
 import {spinWarning} from './flight-prompt.js';
 import {keys} from './flight-shared.js';
 import {mountAttitudeHud} from './attitude-hud.js';
-import {attitudeHelp, attitudeReading} from './attitude-state.js';
+import {attitudeHelp, attitudeReading, steeringName} from './attitude-state.js';
+import {mountAttitudeWindow} from './attitude-window.js';
+import {steering} from './steered-attitude.js';
 import {drainText, powerReport} from './power-report.js';
+import {entryHeat} from './thermal-info.js';
+import {mountViewOnly} from './view-only.js';
 import {pitchKeys, yawKeys, rollCommand, keyAxis} from './flight-keyboard.js';
 import {airPrompt} from './periapsis-watch.js';
 import {plannedOrbit} from './plan-forecast.js';
@@ -38,12 +43,28 @@ function driftPrompt(f: Flight, touch: boolean): GuidePrompt | null {
   const text = autopilotFlying() ? '' : driftText(planDrift(f));
   return text ? {key: touch ? '軌道マップ' : 'M', text, level: 'warn'} : null;
 }
+/** An attitude kept by numbers is changed there: a key would only interrupt it. */
+const steerAdvice = (f: Flight, prompt: GuidePrompt | null): GuidePrompt | null =>
+  prompt && steering(f) && /^([WASD]|姿勢 .)$/.test(prompt.key) ? {...prompt, key: '方位仰角'} : prompt;
+/** A key interrupts an attitude kept by numbers, it does not end it. */
+function overridePrompt(f: Flight, touch: boolean): GuidePrompt | null {
+  const kept = attitudeReading(f)?.sas === 'manual' && f.sas ? steering(f) : null;
+  return (
+    kept && {
+      key: '',
+      text:
+        '手動操縦中：離すと ' + steeringName(kept) + ' へ戻します（' + (touch ? '「SAS」' : 'T') + ' で終了）'
+    }
+  );
+}
 /** Where the plan being flown wants the periapsis; null without one. */
 const plannedPeriapsis = (f: Flight): number | null =>
   f.maneuver && !f.maneuver.complete ? plannedOrbit(f.maneuver).periapsis : null;
 /** Rotation (rad/s) at which 「回転が速い」 comes up, and below which it is no longer true. */
 const SPIN_FAST = 0.45,
-  SPIN_SLOW = 0.25;
+  SPIN_SLOW = 0.25,
+  /** Faster than this no hint asks for it. */
+  SPIN_WILD = 1.2;
 const fuelTitle = (outer: number | null) =>
   outer === null
     ? 'いま使っている段の燃料の残り（点火前は次に点火する段）'
@@ -178,6 +199,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   hud.querySelector('.hudreadings.altimeter')?.append(fuelCell);
 
   mountAttitudeHud();
+  mountAttitudeWindow();
 
   // The next key.
   const prompt = document.createElement('div'),
@@ -220,18 +242,23 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       !autopilotFlying()
     )
       spunAt = performance.now();
+    // A turn the coach asks for may be quick: its angles stay in sight, the warning comes for a real spin.
+    const guide = steerAdvice(f, flightGuidePrompt(f, touch)),
+      asked = !!guide && /^([WASD]|姿勢 .)$/.test(guide.key) && f.omega.length() < SPIN_WILD;
     // After lift-off the flow owner's guide goes on (flight-guide.ts): the way up and the way home.
     const next =
       launch ??
-      (!precise && performance.now() - spunAt < 4000 && f.omega.length() > SPIN_SLOW
+      (attitudeReading(f)?.losing && !autopilotFlying() ? attitudeHelp(f, touch) : null) ??
+      (!precise && !asked && performance.now() - spunAt < 4000 && f.omega.length() > SPIN_SLOW
         ? spinWarning(touch)
         : null) ??
       // An SAS that cannot hold the craft: why, and what this craft has that helps (attitude-state.ts).
       (f.orbit && airPrompt(f, f.orbit, f.throttle > 0 && !autopilotFlying(), plannedPeriapsis(f), touch)) ??
       // With a plan and no charge the bar above the console says it, with the button (autopilot-indicator.ts).
       (autopilotFlying() || turnOffer()?.only ? null : attitudeHelp(f, touch)) ??
+      overridePrompt(f, touch) ??
       driftPrompt(f, touch) ??
-      flightGuidePrompt(f, touch);
+      guide;
     if (signatureChanged(prompt, next ? next.key + '|' + next.text : '')) {
       prompt.hidden = !next;
       if (next) {
@@ -249,6 +276,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       thrust,
       fuelRatio: f.fuelRatio,
       heat: f.heat?.state ?? 'ok',
+      entry: entryHeat(f),
       // Where the strip has room the electricity has its own cell beside the fuel.
       battery: document.getElementById('powerCell')?.offsetWidth ? null : charge,
       drain:
@@ -265,12 +293,20 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
           const chip = document.createElement('span');
           chip.className = a.level;
           chip.textContent = a.text;
+          if (a.title) chip.title = a.title;
           return chip;
         })
       );
     // A phone has one line here: a warning with its reason takes the place of the clock.
     bar.classList.toggle('reasoned', !!charge?.draining);
     if (bar.classList.contains('danger') !== f.crashed) bar.classList.toggle('danger', f.crashed);
+  }, 250);
+  // With the staging list, so that the two gauges of a stage read alike.
+  onInstrumentTick(() => {
+    const f = state.flight;
+    if (!f) return;
+    const touch = body.classList.contains('touch'),
+      thrust = f.parts.some(p => PARTS[p.type].thrust);
     const burning = thrust ? burningStageFuel(f.parts, f.fuel, f.active, f.stage) : null,
       percent = burning?.capacity ? Math.round((burning.remaining / burning.capacity) * 100) : -1;
     setText(
@@ -289,7 +325,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       fuelFill.style.transform = 'scaleX(' + Math.max(0, percent) / 100 + ')';
       fuelCell.classList.toggle('low', percent >= 0 && percent <= 10);
     }
-  }, 250);
+  });
   mountPhoneUi(body);
   mountPauseVeil(body);
   mountPartSpecs();
@@ -309,7 +345,8 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
     entries = (
       [
         ['openOrbitalAscent', '自動で軌道へ（自動投入）'],
-        ['openManeuverAutopilot', '計画を自動で噴射（自動噴射）']
+        ['openManeuverAutopilot', 'マニューバを自動で噴射（自動噴射）'],
+        ['openLanding', '自動で着陸・帰還（自動着陸）']
       ] as const
     ).map(([id, text]) => {
       const entry = document.createElement('button');
@@ -322,7 +359,8 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       };
       return {entry, id};
     });
-  document.getElementById('quickLoad')?.after(...entries.map(e => e.entry));
+  mountViewOnly(body);
+  document.getElementById('hideInterface')?.after(...entries.map(e => e.entry));
   const showEntries = () => {
     for (const {entry, id} of entries) entry.hidden = document.getElementById(id)?.hidden !== false;
   };
@@ -403,12 +441,19 @@ function mountPauseVeil(body: HTMLElement): void {
   key.textContent = 'P';
   resume.append(' ', key);
   resume.onclick = () => pause.click();
-  card.append(title, resume);
+  // The way back to before the launch, as KSP has it here: the button of the flight menu (flight-flow-ui.ts).
+  const again = document.createElement('button');
+  again.type = 'button';
+  again.id = 'pauseRestart';
+  again.textContent = '発射前からやり直す';
+  again.onclick = () => document.getElementById('restartFlight')?.click();
+  card.append(title, resume, again);
   veil.append(card);
   hud.prepend(veil);
   const sync = () => {
     const on = pause.getAttribute('aria-pressed') === 'true' && body.classList.contains('flying');
     if (veil.hidden === on) veil.hidden = !on;
+    again.hidden = document.getElementById('restartFlight')?.hidden !== false;
     if (body.classList.contains('paused') !== on) body.classList.toggle('paused', on);
   };
   new MutationObserver(sync).observe(pause, {attributes: true, attributeFilter: ['aria-pressed']});

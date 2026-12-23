@@ -8,6 +8,9 @@ import {attachmentSizeLabel, attachmentModeLabel, attachmentMismatch} from './at
 import {attachmentFit} from './attachment-profile.js';
 import {PARTS, nodes, nodePoint, nodeAxis, type PartType, type PartAttachment} from './catalog.js';
 import {occupiedNodes, nodeAvailable} from './attachment-nodes.js';
+import {endInward, endRadius, isStackEnd, pickEnd, stackHold, type EndOffer} from './node-pick.js';
+import {assemblyInterferences} from './assembly-interference.js';
+import {assetBounds} from './asset-loader.js';
 import {symmetryCopies, symmetricParts, type SymmetryAxisMode} from './symmetry-placement.js';
 import {placementStages} from './stage-defaults.js';
 import {
@@ -18,6 +21,7 @@ import {
 } from './placement-poses.js';
 import {placeBranch, moveBranch, type PartBranch} from './assembly-branch.js';
 import {state} from './app-state.js';
+import {freeView} from './workshop-free-view.js';
 import {idleWork} from './idle-work.js';
 import {PartOutline} from './part-outline.js';
 import {hooks} from './app-hooks.js';
@@ -28,7 +32,8 @@ import {
   editorMarkers,
   objects,
   partObject,
-  setEmptyPressTest
+  setEmptyPressTest,
+  frame
 } from './scene.js';
 import {workshopEmptyPress, workshopClick} from './camera-up.js';
 import {cloneModel} from './part-visuals.js';
@@ -105,6 +110,8 @@ const symmetryAxis = (): SymmetryAxisMode =>
   $('#symmetryAxis', 'button').dataset.axis === 'parent' ? 'parent' : 'vessel';
 /** The placement hint: click on the desktop, tap on touch. The Esc keycap is part of the hint box (index.html). */
 function placementHint(subject: string) {
+  const {metrics} = freeView();
+  if (metrics) $('#viewport', 'section').style.setProperty('--under-metrics', metrics + 8 + 'px');
   placementLabel().textContent = touchUi()
     ? subject + ' · 取付位置をタップ'
     : subject + ' · 取付位置をクリック ';
@@ -118,8 +125,14 @@ function clearTouchPreview() {
   touchTaps.reset();
   delete $('#placement', 'div').dataset.touchPreview;
 }
-const nodeMarkerMaterial = () =>
-  new T.MeshBasicMaterial({color: '#8ff2ea', transparent: true, opacity: 0.9, depthTest: false});
+/** The dot of a node: an end the carried part can stand on is large and bright, any other place small. */
+const nodeMarkerMaterial = (end = true) =>
+  new T.MeshBasicMaterial({
+    color: '#8ff2ea',
+    transparent: true,
+    opacity: end ? 0.95 : 0.55,
+    depthTest: false
+  });
 function disposeMarkers() {
   const {markers} = sceneCore();
   for (const c of markers.children) {
@@ -141,7 +154,8 @@ export function showNodes() {
     o.updateWorldMatrix(true, false);
     for (const [index, n] of nodes(p.type).entries()) {
       if (!nodeAvailable(used, p.id, index)) continue;
-      const m = new T.Mesh(new T.SphereGeometry(0.085, 12, 8), nodeMarkerMaterial());
+      const end = isStackEnd(p.type, index) && stackHold(state.placing, p.type, index) !== 'none',
+        m = new T.Mesh(new T.SphereGeometry(end ? 0.1 : 0.055, 12, 8), nodeMarkerMaterial(end));
       m.position.copy(o.localToWorld(new T.Vector3(...nodePoint(n))));
       markers.add(m);
     }
@@ -212,6 +226,7 @@ export function cancelPlacement() {
       const obj = objects.get(id);
       if (obj) obj.visible = true;
     }
+  refusal = '';
   state.movingBranch = null;
   state.branchDraft = null;
   $('#symmetry', 'select').disabled = false;
@@ -290,11 +305,14 @@ export function hitPart(outside = false) {
   }
   return null;
 }
-const MISMATCH_TINT = new T.Color('#ff9a2e');
-/** Tints the ghost amber while its joint joins two different declared profiles. */
-function tintGhost(ghost: T.Object3D, mismatch: boolean) {
-  if (ghost.userData.mismatch === mismatch) return;
-  ghost.userData.mismatch = mismatch;
+type GhostTone = 'fits' | 'mismatch' | 'refused';
+const GHOST_TINTS = {mismatch: new T.Color('#ff9a2e'), refused: new T.Color('#ff4a3d')};
+/** Tints the ghost amber while its joint joins two different declared profiles, red where it cannot go. */
+function tintGhost(ghost: T.Object3D, tone: GhostTone) {
+  if ((ghost.userData.tone ?? 'fits') === tone) return;
+  ghost.userData.tone = tone;
+  const tint = tone === 'fits' ? GHOST_TINTS.mismatch : GHOST_TINTS[tone],
+    off = tone === 'fits';
   ghost.traverse(o => {
     if (!(o instanceof T.Mesh)) return;
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -302,8 +320,8 @@ function tintGhost(ghost: T.Object3D, mismatch: boolean) {
       const base: unknown = m.userData.ghostColor;
       if (!(base instanceof T.Color)) m.userData.ghostColor = m.color.clone();
       const color = m.userData.ghostColor;
-      if (color instanceof T.Color) m.color.copy(color).lerp(MISMATCH_TINT, mismatch ? 0.75 : 0);
-      m.emissive.copy(MISMATCH_TINT).multiplyScalar(mismatch ? 0.35 : 0);
+      if (color instanceof T.Color) m.color.copy(color).lerp(tint, off ? 0 : 0.75);
+      m.emissive.copy(tint).multiplyScalar(off ? 0 : 0.35);
     }
   });
 }
@@ -312,11 +330,123 @@ const bayVertical = () => (state.bayMode === 'sph' ? new T.Vector3(0, 1, 0) : un
 function surfaceParent(type: string, root: T.Object3D): SurfaceParent {
   return {type, position: root.position, rotation: root.quaternion};
 }
-function rejectNodePlacement(message: string) {
+/** Why the carried part cannot go where the pointer is: said in the hint, and again when the player clicks. */
+let refusal = '';
+/** No place here: the ghost follows the pointer in red (or hides), and nothing will be attached. */
+function refusePlacement(message: string, at: T.Vector3 | null = null) {
   state.pendingPose = null;
-  if (!state.ghost) throw Error('配置中の部品がありません');
-  state.ghost.visible = false;
+  refusal = message;
+  const shape = state.ghost;
+  if (!shape) throw Error('配置中の部品がありません');
+  shape.visible = !!at;
+  if (at) {
+    shape.position.copy(at);
+    tintGhost(shape, 'refused');
+  }
+  updatePlacementCopies();
   placementLabel().textContent = touchUi() ? message : message + ' ';
+}
+/** Free height (m) under the first part of a new craft: a tank and an engine fit in the vertical bay. */
+const FIRST_HEIGHT = {vab: 3.5, sph: 1.5};
+const vector = new T.Vector3();
+/** A point of the scene in the pixels of the canvas, as the pointer events count them. */
+function onScreen(v: T.Vector3): {x: number; y: number} {
+  const {canvas, camera} = sceneCore(),
+    r = canvas.getBoundingClientRect(),
+    q = vector.copy(v).project(camera);
+  return {x: r.left + ((q.x + 1) / 2) * r.width, y: r.top + ((1 - q.y) / 2) * r.height};
+}
+/** The free stack end under the pointer that the carried part can stand on, of any part of the craft. */
+function endUnderPointer(
+  e: {clientX: number; clientY: number},
+  placing: PartType,
+  used: ReturnType<typeof occupiedNodes>,
+  hit: ReturnType<typeof hitPart>
+): {id: string; index: number} | null {
+  const {camera} = sceneCore(),
+    right = new T.Vector3(1, 0, 0).applyQuaternion(camera.quaternion),
+    offers: (EndOffer & {id: string; index: number})[] = [],
+    p = {x: e.clientX, y: e.clientY};
+  let side = Infinity;
+  for (const part of state.parts) {
+    if (state.movingBranch?.ids.has(part.id)) continue;
+    const root = partObject(part.id);
+    root.updateWorldMatrix(true, false);
+    for (const [index, n] of nodes(part.type).entries()) {
+      if (!nodeAvailable(used, part.id, index)) continue;
+      const point = root.localToWorld(new T.Vector3(...nodePoint(n))),
+        dot = onScreen(point);
+      if (vector.z > 1) continue; // behind the viewer
+      if (!isStackEnd(part.type, index)) {
+        side = Math.min(side, Math.hypot(dot.x - p.x, dot.y - p.y));
+        continue;
+      }
+      const hold = stackHold(placing, part.type, index);
+      if (hold === 'none') continue;
+      const normal = new T.Vector3(...nodeAxis(n)).transformDirection(root.matrixWorld),
+        radius = endRadius(part.type, index),
+        facing = normal.dot(camera.position.clone().sub(point).normalize()),
+        rim = onScreen(point.clone().addScaledVector(right, radius)),
+        // Another part stands in front of this end by more than the end's own depth.
+        covered =
+          !!hit &&
+          hit.id !== part.id &&
+          hit.distance < camera.position.distanceTo(point) - 1.6 * radius - endInward(hold, part.type),
+        // Over another part's body only the near half of the carried part's place counts.
+        reach = PARTS[placing].size[1] * (hit && hit.id !== part.id ? 0.4 : 0.9),
+        own = nodes(placing).findIndex(
+          (m, i) => isStackEnd(placing, i) && Math.sign(m[4]) === -Math.sign(n[4])
+        );
+      offers.push({
+        ...dot,
+        inward: onScreen(point.clone().addScaledVector(normal, -endInward(hold, part.type))),
+        outward: onScreen(point.clone().addScaledVector(normal, reach)),
+        radius: Math.hypot(rim.x - dot.x, rim.y - dot.y),
+        open: Math.abs(facing),
+        away: facing < 0,
+        covered,
+        body:
+          hit?.id === part.id
+            ? point.clone().sub(hit.point).dot(normal) / endInward(hold, part.type)
+            : undefined,
+        matched: own >= 0 && attachmentFit(part.type, index, placing, own) === 'matched',
+        id: part.id,
+        index
+      });
+    }
+  }
+  return pickEnd(offers, p, side);
+}
+/** Where a part goes on its parent, in the words of the bay: before the click, and after it. */
+const WHERE = {
+  top: ['上に付きます', ' を上に取り付けました'],
+  bottom: ['下に付きます', ' を下に取り付けました'],
+  front: ['前に付きます', ' を前に取り付けました'],
+  back: ['うしろに付きます', ' をうしろに取り付けました'],
+  end: ['端に付きます', ' を端に取り付けました'],
+  side: ['側面に付きます', ' を側面に取り付けました']
+} as const;
+function attachedWhere(pose: NonNullable<typeof state.pendingPose>): keyof typeof WHERE | null {
+  const target = state.parts.find(p => p.id === pose.parent),
+    {mode, parentNode} = pose.attachment;
+  if (!target || mode === 'free') return null;
+  if (mode !== 'node' || parentNode === undefined || !isStackEnd(target.type, parentNode)) return 'side';
+  const normal = new T.Vector3(...nodeAxis(nodes(target.type)[parentNode])).applyEuler(
+    new T.Euler(...target.r)
+  );
+  if (Math.abs(normal.y) > 0.7) return normal.y > 0 ? 'top' : 'bottom';
+  if (Math.abs(normal.z) > 0.7) return normal.z > 0 ? 'front' : 'back';
+  return 'end';
+}
+/** Whether a part placed by the shown pose stands in another part than the one it is attached to. */
+function overlapping(created: readonly (typeof state.parts)[number][]): boolean {
+  const ids = new Set(created.map(p => p.id)),
+    parents = new Set(created.map(p => p.parent)),
+    {pairs} = assemblyInterferences([...state.parts, ...created], assetBounds, {
+      tolerance: 0.05,
+      limit: 1000
+    });
+  return pairs.some(({a, b}) => ids.has(a) !== ids.has(b) && !parents.has(ids.has(a) ? b : a));
 }
 function posePlacement(e: PointerEvent) {
   if (!state.placing) return;
@@ -324,12 +454,9 @@ function posePlacement(e: PointerEvent) {
   if (!shape) throw Error('配置中の部品がありません');
   pointer(e);
   const kind = $('#attach', 'select').value,
-    hit = hitPart(kind === 'surface');
-  if (state.movingBranch && !hit && (kind === 'node' || kind === 'surface')) {
-    state.pendingPose = null;
-    shape.visible = false;
-    return;
-  }
+    used = occupiedNodes(state.parts.filter(p => !state.movingBranch?.ids.has(p.id)));
+  let hit = hitPart(kind === 'surface');
+  const end = kind === 'node' ? endUnderPointer(e, state.placing, used, hit) : null;
   let pos = new T.Vector3(),
     q = new T.Quaternion(),
     parent = hit?.id ?? null,
@@ -354,19 +481,21 @@ function posePlacement(e: PointerEvent) {
     q.copy(pose.q);
     pos.copy(pose.pos);
     attachment = {mode: 'surface'};
-  } else if (hit && kind === 'node') {
-    const used = occupiedNodes(state.parts.filter(p => !state.movingBranch?.ids.has(p.id))),
-      target = partById(state.parts, hit.id),
+  } else if (kind === 'node' && (end || hit)) {
+    const targetId = end?.id ?? hit?.id ?? '',
+      root = partObject(targetId),
+      target = partById(state.parts, targetId),
       internal = state.branchDraft ? occupiedNodes(state.branchDraft.parts) : new Map(),
       placing = state.placing,
       rootId = state.branchDraft?.rootId;
-    hit.root.updateWorldMatrix(true, false);
+    root.updateWorldMatrix(true, false);
+    parent = targetId;
     /** The pose on one free node of the target: the own node that faces it, or null when none does. */
     const onNode = (index: number) => {
       const n = nodes(target.type)[index],
-        point = hit.root.localToWorld(new T.Vector3(...nodePoint(n))),
-        normal = new T.Vector3(...nodeAxis(n)).transformDirection(hit.root.matrixWorld),
-        rotation = nodePlacementRotation(placing, normal, hit.root.quaternion),
+        point = root.localToWorld(new T.Vector3(...nodePoint(n))),
+        normal = new T.Vector3(...nodeAxis(n)).transformDirection(root.matrixWorld),
+        rotation = nodePlacementRotation(placing, normal, root.quaternion),
         anchor = new T.Vector3();
       let ownNode = -1,
         score = -Infinity;
@@ -386,16 +515,25 @@ function posePlacement(e: PointerEvent) {
         rotation,
         anchor,
         ownNode: score < 1 - 1e-6 ? -1 : ownNode,
-        distance: point.distanceTo(hit.point)
+        distance: hit ? point.distanceTo(hit.point) : 0
       };
     };
-    const free = nodes(target.type)
-      .map((_, index) => index)
-      .filter(index => nodeAvailable(used, hit.id, index))
-      .map(onNode)
-      .sort((a, b) => a.distance - b.distance);
+    const sides = nodes(target.type).some(
+        (_, index) => !isStackEnd(target.type, index) && nodeAvailable(used, targetId, index)
+      ),
+      free = nodes(target.type)
+        .map((_, index) => index)
+        .filter(index =>
+          end
+            ? index === end.index
+            : nodeAvailable(used, targetId, index) &&
+              // Away from an end the body means its side, unless it has no other place.
+              (!sides || !isStackEnd(target.type, index) || stackHold(placing, target.type, index) === 'none')
+        )
+        .map(onNode)
+        .sort((a, b) => a.distance - b.distance);
     if (!free.length) {
-      rejectNodePlacement('この部品の接続点はすべて使用済みです');
+      refusePlacement('この部品の接続点はすべて使用済みです', hit?.point);
       return;
     }
     // Among the nodes about as near as the nearest, one whose declared profile matches comes first.
@@ -411,7 +549,7 @@ function posePlacement(e: PointerEvent) {
       // A side node is a snap point on the skin: the part mounts there as it does on the surface.
       const pose = surfaceHitPose(
         placing,
-        surfaceParent(target.type, hit.root),
+        surfaceParent(target.type, root),
         best.point,
         best.normal,
         bayVertical()
@@ -421,7 +559,7 @@ function posePlacement(e: PointerEvent) {
       attachment = {mode: 'surface'};
     } else {
       if (best.ownNode < 0) {
-        rejectNodePlacement('取出した枝の取付側に空いた接続点がありません');
+        refusePlacement('この部品には、ここに合う接続点がありません', best.point);
         return;
       }
       q.copy(best.rotation);
@@ -441,6 +579,28 @@ function posePlacement(e: PointerEvent) {
     );
     q.copy(pose.q);
     pos.copy(pose.pos);
+  } else if (kind !== 'free' && state.parts.some(p => !state.movingBranch?.ids.has(p.id))) {
+    // Nothing of the craft here: the part would hang in the air. It follows the pointer, and stays in hand.
+    const {camera, controls} = sceneCore(),
+      facing = new T.Plane().setFromNormalAndCoplanarPoint(
+        camera.getWorldDirection(new T.Vector3()),
+        controls.target
+      ),
+      at = raycaster.ray.intersectPlane(facing, new T.Vector3());
+    shape.quaternion.copy(q);
+    refusePlacement(
+      kind === 'node'
+        ? 'ここには付きません · 青い丸（接続点）に近づけてください'
+        : 'ここには付きません · 機体の表面に重ねてください',
+      at
+    );
+    return;
+  } else if (kind !== 'free') {
+    // The first part hangs over the middle of the floor, with room below for the rest of the craft.
+    const d = PARTS[state.placing],
+      size = new T.Vector3(...d.size).applyQuaternion(q);
+    pos.y = state.workshopFloor + Math.abs(size.y) / 2 + (horizontal ? FIRST_HEIGHT.sph : FIRST_HEIGHT.vab);
+    parent = null;
   } else {
     const plane = new T.Plane(new T.Vector3(0, 1, 0), -state.workshopFloor);
     if (!raycaster.ray.intersectPlane(plane, pos)) return;
@@ -459,6 +619,7 @@ function posePlacement(e: PointerEvent) {
   shape.position.copy(pos);
   shape.quaternion.copy(q);
   shape.visible = true;
+  refusal = '';
   state.pendingPose = {pos, q, parent, attachment};
   const target = state.parts.find(p => p.id === parent),
     joint =
@@ -470,16 +631,25 @@ function posePlacement(e: PointerEvent) {
         : null,
     sizeLabel = joint ? attachmentSizeLabel(...joint) : '',
     mismatch = !!joint && attachmentMismatch(...joint);
-  tintGhost(shape, mismatch);
+  tintGhost(shape, mismatch ? 'mismatch' : 'fits');
   placementHint(
     placementSubject() +
       ' · ' +
-      attachmentModeLabel(attachment.mode) +
+      placementWhere(state.pendingPose) +
       (sizeLabel ? ' · ' + (mismatch ? '⚠ ' : '') + sizeLabel : '')
   );
 }
+/** Where the shown pose puts the part, for the hint. */
+function placementWhere(pose: NonNullable<typeof state.pendingPose>): string {
+  if (!state.parts.length) return '最初の部品';
+  const where = attachedWhere(pose);
+  return where ? WHERE[where][0] : attachmentModeLabel(pose.attachment.mode);
+}
 function place() {
-  if (!state.pendingPose) return;
+  if (!state.pendingPose) {
+    if (refusal) notify(refusal);
+    return;
+  }
   if (state.branchDraft) {
     try {
       if (state.movingBranch && snapshot() !== state.movingBranch.before)
@@ -523,6 +693,18 @@ function place() {
     notify(errorMessage(e));
     return;
   }
+  const first = !state.parts.length,
+    where = attachedWhere(state.pendingPose),
+    target = state.parts.find(p => p.id === state.pendingPose?.parent),
+    {parentNode, ownNode} = state.pendingPose.attachment,
+    size =
+      target &&
+      parentNode !== undefined &&
+      ownNode !== undefined &&
+      attachmentMismatch(target.type, parentNode, type, ownNode)
+        ? ' · ⚠ 太さが違います（' + attachmentSizeLabel(target.type, parentNode, type, ownNode) + '）'
+        : '',
+    clash = overlapping(created) ? ' · ⚠ 他の部品と重なっています' : '';
   const paint = newPartPaint();
   if (paint) for (const p of created) p.paint = paint;
   checkpoint();
@@ -534,7 +716,27 @@ function place() {
   state.selected = created[0].id;
   hooks.rebuild();
   showNodes();
-  notify(`${PARTS[type].name} ×${created.length} を取り付けました`);
+  notify(
+    PARTS[type].name +
+      ' ×' +
+      created.length +
+      (first ? ' を置きました' : where ? WHERE[where][1] : ' を離して置きました') +
+      size +
+      clash
+  );
+  if (first) {
+    // The first part stands: the hand is empty again, and the hint with it. A craft needs one of it.
+    cancelPlacement();
+    // The whole height from the floor stays in view: the next parts go below and above this one.
+    const [x, y, z] = created[0].p,
+      reach = Math.max(...PARTS[type].size) / 2;
+    frame(
+      new T.Box3(
+        new T.Vector3(x - reach, state.workshopFloor, z - reach),
+        new T.Vector3(x + reach, y + reach + 1.5, z + reach)
+      )
+    );
+  }
 }
 /** The attach target of the shown pose for the touch taps: undefined without a pose, null without a node. */
 function placementTarget() {

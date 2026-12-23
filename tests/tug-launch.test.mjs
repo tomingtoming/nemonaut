@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {preset} from '../dist/catalog.js';
-import {LaunchPilot} from '../dist/launch-pilot.js';
+import {LaunchPilot} from './fixtures/launch-pilot.mjs';
 import {stagePerformance} from '../dist/resources.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {launchWorld} from '../dist/world-operations.js';

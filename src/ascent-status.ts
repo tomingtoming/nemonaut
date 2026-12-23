@@ -2,7 +2,8 @@
 // pilot watches during an insertion (apoapsis against the target, time to it, the circularisation burn).
 // Pure: reads the pilot and the vessel, steers nothing.
 import * as T from 'three';
-import {INSERTION_LAW, type AscentPrototype} from './ascent-prototype.js';
+import {INSERTION_LAW, type AscentLimiter, type AscentPrototype} from './ascent-prototype.js';
+import type {AscentOptions} from './ascent-options.js';
 import {burnStages, guidedBurn} from './burn-estimate.js';
 import {centerOfMass} from './center-of-mass.js';
 import type {Flight} from './core.js';
@@ -15,6 +16,21 @@ import {PLANET, atmosphere, localUp, orbitState} from './planet.js';
 import {PARTS} from './catalog.js';
 import {availableEngineForce} from './descent.js';
 import {raiseTime} from './ascent-estimate.js';
+/** What an ascent that leaves the staging to the player asks for. */
+const WAITING = '「点火 / 次段」（Space）を押してください。押すと続けます';
+const LIMITED: Record<Exclude<AscentLimiter, 'angleOfAttack'>, string> = {
+  dynamicPressure: '動圧で推力を抑制中 ',
+  acceleration: '加速度で推力を抑制中 ',
+  throttle: '推力の上限 '
+};
+/** Which limit of the settings acts now, for the phase; '' while none does. */
+export function limiterText(limiters: readonly AscentLimiter[] | undefined, f: {throttle: number}): string {
+  return (limiters ?? [])
+    .map(l =>
+      l === 'angleOfAttack' ? '迎角の上限で機首を抑制中' : LIMITED[l] + Math.round(f.throttle * 100) + '%'
+    )
+    .join(' · ');
+}
 export interface AscentReadout {
   phase: string;
   /** What comes next and when ('' when nothing is known). */
@@ -28,8 +44,10 @@ export function formatAltitude(m: number): string {
   return Math.abs(m) >= 10000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m';
 }
 const until = (seconds: number): string => (Number.isFinite(seconds) ? formatDuration(seconds) : '—');
+/** How the flying ascent throttles, by its settings. */
+type PilotLaw = Partial<Pick<AscentPrototype, 'law' | 'thrustShare'>>;
 /** The orbit numbers of the insertion: where the apsides are, and what circularising at the apoapsis costs. */
-export function insertionNumbers(f: Flight, acceleration = 0) {
+export function insertionNumbers(f: Flight, acceleration = 0, pilot: PilotLaw | null = null) {
   const o = orbitState(centerOfMass(f), f.vel),
     bound = o.energy < 0,
     // Circularising pays off only at an apoapsis in space.
@@ -44,15 +62,20 @@ export function insertionNumbers(f: Flight, acceleration = 0) {
     // Through the stages it empties and with its easing off at the end, as the ascent flies it.
     circularBurn:
       acceleration > 0 && circularDv > 0
-        ? (guidedBurn(burnStages(f), circularDv, INSERTION_LAW)?.duration ?? circularDv / acceleration)
+        ? (guidedBurn(
+            burnStages(f).map(s => ({...s, acceleration: s.acceleration * (pilot?.thrustShare ?? 1)})),
+            circularDv,
+            pilot?.law ?? INSERTION_LAW
+          )?.duration ?? circularDv / acceleration)
         : NaN
   };
 }
 /** Seconds until the raising burn ends, from the state of the vessel and its lit stage. */
-function raiseLeft(f: Flight, target: number): number {
+function raiseLeft(f: Flight, target: number, pilot: PilotLaw): number {
   const o = orbitState(centerOfMass(f), f.vel),
     air = atmosphere(o.altitude),
-    acceleration = availableEngineForce(f, air.density, air.pressure).length() / f.stats.mass;
+    acceleration =
+      (availableEngineForce(f, air.density, air.pressure).length() / f.stats.mass) * (pilot.thrustShare ?? 1);
   let thrust = 0,
     flow = 0;
   for (const p of f.parts) {
@@ -68,7 +91,8 @@ function raiseLeft(f: Flight, target: number): number {
       vertical: o.vertical,
       horizontal: Math.sqrt(Math.max(0, f.vel.lengthSq() - o.vertical * o.vertical)),
       acceleration,
-      exhaust: thrust / flow
+      exhaust: thrust / flow,
+      limit: pilot.law?.limit
     },
     target
   );
@@ -97,7 +121,7 @@ export function stageLeft(f: Flight): number {
   return (drop && drop.remaining > 0 ? Math.min(drop.remaining, fuel) : fuel) / flow;
 }
 /** What the staging ahead does, when it comes before `phaseEnds` (seconds); '' otherwise. */
-function stagingNext(f: Flight, phaseEnds: number): string {
+function stagingNext(f: Flight, phaseEnds: number, options?: AscentOptions): string {
   const left = stageLeft(f);
   if (!(left < (Number.isFinite(phaseEnds) ? phaseEnds : Infinity))) return '';
   const lit = Math.max(
@@ -106,12 +130,22 @@ function stagingNext(f: Flight, phaseEnds: number): string {
     ),
     ahead = f.parts.filter(p => p.stage > f.stage),
     ignites = ahead.some(p => PARTS[p.type].thrust),
-    drops = ahead.some(p => PARTS[p.type].decoupler && p.stage === f.stage + 1);
+    drops = ahead.some(p => PARTS[p.type].decoupler && p.stage === f.stage + 1),
+    byHand =
+      options && (!options.autostage || (options.lastStage.on && f.stage + 1 > options.lastStage.value));
   return (
     '段 ' +
     String(lit).padStart(2, '0') +
     ' 燃え尽き → ' +
-    (ignites ? (drops ? '切り離し・次段点火' : '次段点火') : drops ? '切り離し' : '残りの段なし') +
+    (byHand && ahead.length
+      ? 'Spaceで次段へ'
+      : ignites
+        ? drops
+          ? '切り離し・次段点火'
+          : '次段点火'
+        : drops
+          ? '切り離し'
+          : '残りの段なし') +
     ' あと約 ' +
     until(left)
   );
@@ -152,13 +186,25 @@ const TURNING = (20 * Math.PI) / 180;
 export function ascentReadout(
   flying:
     | (Pick<AscentPrototype, 'phase' | 'nextIn' | 'ignitionIn' | 'burnAcceleration'> &
-        Partial<Pick<AscentPrototype, 'plane' | 'command'>>)
+        Partial<
+          Pick<
+            AscentPrototype,
+            'plane' | 'command' | 'options' | 'limiters' | 'waiting' | 'law' | 'thrustShare'
+          >
+        >)
     | null,
   f: Flight,
   target: number
 ): AscentReadout {
-  const pilot = flying ?? {phase: '—', nextIn: NaN, ignitionIn: NaN, burnAcceleration: 0, plane: null},
-    n = insertionNumbers(f, pilot.burnAcceleration),
+  const pilot: Exclude<typeof flying, null> = flying ?? {
+      phase: '—',
+      nextIn: NaN,
+      ignitionIn: NaN,
+      burnAcceleration: 0,
+      plane: null
+    },
+    path = pilot.options?.path.on ? pilot.options.path : null,
+    n = insertionNumbers(f, pilot.burnAcceleration, pilot),
     // The same rows as beside the navball.
     orbit = orbitReadout(
       bodyOrbitState(centerOfMass(f), f.vel, f.universalTime),
@@ -169,13 +215,18 @@ export function ascentReadout(
     burn = burning ? pilot.nextIn : n.circularBurn,
     raising = pilot.phase === '遠点上昇',
     powered = raising || pilot.phase === '垂直上昇' || pilot.phase === '重力ターン' || burning,
-    raise = raising ? raiseLeft(f, target) : NaN,
+    raise = raising ? raiseLeft(f, target, pilot) : NaN,
     next =
-      (powered && stagingNext(f, raising ? raise : pilot.nextIn)) ||
+      (pilot.waiting && WAITING) ||
+      (powered && stagingNext(f, raising ? raise : pilot.nextIn, pilot.options)) ||
       (pilot.phase === '垂直上昇'
-        ? '高度800 mで重力ターンへ · あと約 ' + until(pilot.nextIn)
+        ? (path
+            ? formatAltitude(path.start * 1000) + 'で重力ターンへ · あと約 '
+            : '高度800 mで重力ターンへ · あと約 ') + until(pilot.nextIn)
         : pilot.phase === '重力ターン'
-          ? '高度35 kmで遠点上昇へ · あと約 ' + until(pilot.nextIn)
+          ? (path
+              ? formatAltitude(path.end * 1000) + 'で遠点上昇へ · あと約 '
+              : '高度35 kmで遠点上昇へ · あと約 ') + until(pilot.nextIn)
           : pilot.phase === '遠点上昇'
             ? '目標遠点で噴射停止まで ' + until(raise)
             : pilot.phase === '遠点へ慣性飛行'
@@ -185,14 +236,20 @@ export function ascentReadout(
                   ? '噴射終了まで ' + until(pilot.nextIn)
                   : '点火まで ' + until(pilot.ignitionIn)
                 : '');
+  const limited =
+    limiterText(pilot.limiters, f) ||
+    // The last of the raise and of the circle is flown slowly, to stop on the target: a low thrust that means no trouble.
+    ((raising ? raise < 60 : burning && pilot.nextIn < 30) && f.throttle > 0 && f.throttle < 0.95
+      ? '目標の手前で推力を絞っています ' + Math.round(f.throttle * 100) + '%'
+      : '');
   return {
     phase:
-      ((raising || pilot.phase === '重力ターン') && headingChange(f, pilot.plane ?? null)) ||
-      (pilot.phase === '遠点へ慣性飛行' && noseOff(f, pilot.command ?? null) > TURNING
-        ? pilot.phase + '（向き合わせ中）'
-        : '') ||
-      (pilot.phase === '円軌道化' && turningPhase(f, pilot.command ?? null, burning)) ||
-      pilot.phase,
+      (((raising || pilot.phase === '重力ターン') && headingChange(f, pilot.plane ?? null)) ||
+        (pilot.phase === '遠点へ慣性飛行' && noseOff(f, pilot.command ?? null) > TURNING
+          ? pilot.phase + '（向き合わせ中）'
+          : '') ||
+        (pilot.phase === '円軌道化' && turningPhase(f, pilot.command ?? null, burning)) ||
+        pilot.phase) + (limited && ' · ' + limited),
     next,
     rows: [
       ['遠点 現在 / 目標', formatAltitude(n.apoapsis) + ' / ' + formatAltitude(target)],

@@ -39,7 +39,7 @@ Nemonautは、どう遊ばれているかを知るために匿名の利用統計
 | `launch` | 機体が出発した | kind（`world` = 通常の世界への出発、`practice` = 独立した練習）、env（出発地点：`land` `runway` `water`、練習配置の `drop` `orbit` `entry` `moon-orbit` `moon-surface` `transfer`）、parts（部品数）、example（変更していない見本機ならその識別子、それ以外は `custom`）、traits（機体の性質） |
 | `milestone` | 到達記録が世界の履歴に付いた | kind（`orbit` `moon-arrival` `moon-landing` `delivery` `survey` `precision-landing` `recover`）、body（天体：`planet` `moon`。記録に天体がなければ空） |
 | `example` | 見本機を開いた | example（見本機の識別子） |
-| `autopilot` | 自動操縦を始めた | kind（`ascent` `maneuver` `cruise` `takeoff` `landing` `return` `docking` `launch-demo` `return-demo`） |
+| `autopilot` | 自動操縦を始めた | kind（`ascent` `maneuver` `cruise` `takeoff` `landing` `return` `docking`。以前の版の `launch-demo` `return-demo` も残る） |
 | `craft-file` | 機体JSONを書き出した・読み込んだ | kind（`export` / `import`）、parts（部品数） |
 | `failure` | 部品が壊れた | kind（原因：`impact` `thermal` `structural`） |
 

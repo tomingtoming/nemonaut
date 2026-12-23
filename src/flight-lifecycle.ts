@@ -28,8 +28,7 @@ import {resetOrbitMap, updateOrbit} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio} from './flight-shared.js';
 import {flightPanels, partWindowPanels} from './flight-panels.js';
 import {dockingPilot} from './docking-ui.js';
-import {stopDemoPilot} from './demo-pilot.js';
-import {noteAutopilotStart} from './autopilot-status.js';
+import {autopilotStatus, noteAutopilotStart} from './autopilot-status.js';
 import {updateInfo} from './info-hub.js';
 import {parachuteVisuals, debrisVisuals, exhaust} from './flight-visuals.js';
 import {showCoastBlocker, updateDebrisList, updateNavigation} from './flight-hud.js';
@@ -42,13 +41,14 @@ function continueFlight(next: Flight) {
   if (precise) $('#precisionControl', 'button').click();
 }
 export function startFlight(restored: Flight | null = null) {
-  const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels(),
+  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
     {partWindows, designPartWindows} = partWindowPanels(),
     {scene, controls, bay, testWorld, craftRoot} = sceneCore(),
     {gizmo, comMarker, aeroMarker} = editorMarkers(),
     {highlight} = selectionOverlays();
   maneuverPanel.stop('');
   orbitalPanel.stop('');
+  landingPanel.stop('');
   cruisePanel.stop('');
   partWindows.clear();
   designPartWindows.clear();
@@ -80,8 +80,6 @@ export function startFlight(restored: Flight | null = null) {
   else state.worldRuntime = new WorldRuntime(state.flight);
   updateFlightControls(document, state.flight);
   if (!(restored instanceof Flight)) state.activeFlightName = $('#craftName', 'input').value;
-  stopDemoPilot();
-  $('#autoLaunch', 'button').hidden = true;
   physicsClock.reset();
   state.trackedDebris = null;
   debrisVisuals.clear();
@@ -95,11 +93,6 @@ export function startFlight(restored: Flight | null = null) {
       testWorld.add(canopy);
       parachuteVisuals.set(p.id, canopy);
     }
-  $('#autoReturn', 'button').hidden =
-    ['moon-orbit', 'moon-surface', 'transfer'].includes(state.flight.environment) ||
-    !parachuteVisuals.size ||
-    !state.flight.parts.some(p => PARTS[p.type].decoupler) ||
-    !state.flight.parts.some(p => PARTS[p.type].thrust);
   testWorld.visible = true;
   bay.visible = false;
   leaveWorkshopLighting();
@@ -176,9 +169,9 @@ export function switchVessel(target: Flight) {
     const next = selectVessel(currentFlight(), target),
       blueprint = state.parts;
     keys.clear();
-    const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels();
-    for (const panel of [maneuverPanel, orbitalPanel, cruisePanel]) panel.stop('機体の切り替え');
-    stopDemoPilot('機体の切り替え');
+    const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels();
+    for (const panel of [maneuverPanel, orbitalPanel, landingPanel, cruisePanel])
+      panel.stop('機体の切り替え');
     releaseFlightEffects();
     state.flight = next;
     state.parts = structuredClone(next.parts);
@@ -194,13 +187,15 @@ export function switchVessel(target: Flight) {
   }
 }
 export function endFlight() {
-  const {maneuverPanel, orbitalPanel, cruisePanel, flightPause, dockingWindow} = flightPanels(),
+  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, flightPause, dockingWindow} = flightPanels(),
     {partWindows, designPartWindows} = partWindowPanels(),
     {scene, controls, ambient, sun, bay, testWorld, craftRoot} = sceneCore();
   maneuverPanel.stop('');
   maneuverPanel.close();
   orbitalPanel.stop('');
   orbitalPanel.close();
+  landingPanel.stop('');
+  landingPanel.close();
   cruisePanel.stop('');
   cruisePanel.close();
   dockingPilot.clear();
@@ -218,7 +213,6 @@ export function endFlight() {
   state.trackedDebris = null;
   debrisVisuals.clear();
   $('#orbitOverlay', 'section').hidden = true;
-  stopDemoPilot();
   resetOrbitMap();
   state.flight?.dispose();
   state.flight = null;
@@ -250,7 +244,8 @@ export function stage() {
     notify('次の段はありません');
     return;
   }
-  const firstStage = !state.flight.started,
+  // An ascent that leaves the staging to the player has the throttle.
+  const firstStage = !state.flight.started && !autopilotStatus(),
     removed = state.flight.stageNext({keepBrake: true}),
     hint = ignitionHint({
       firstStage,
@@ -274,7 +269,6 @@ export function stage() {
 export function refreshDockedFlight(next: Flight) {
   const blueprint = state.parts;
   keys.clear();
-  stopDemoPilot();
   releaseFlightEffects();
   state.flight = next;
   state.parts = structuredClone(next.parts);

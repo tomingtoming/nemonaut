@@ -1,43 +1,16 @@
-import {engineMaxThrust, type FuelNetworks} from './resources.js';
-import {separationDue} from './stage-fuel.js';
+// A plain ascent to an orbit of about 90 km for tests that need a craft launched from the ground, up to
+// revision 288d655 the game's launch demonstration: throttle, staging and attitude only, solid motors too.
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
-import {localUp, orbitState} from './planet.js';
-import {centerOfMass} from './center-of-mass.js';
+import {PARTS} from '../../dist/catalog.js';
+import {centerOfMass} from '../../dist/center-of-mass.js';
+import {localUp, orbitState} from '../../dist/planet.js';
+import {engineMaxThrust} from '../../dist/resources.js';
+import {separationDue} from '../../dist/stage-fuel.js';
 const Y = new T.Vector3(0, 1, 0);
-/** The flight fields LaunchPilot reads and the actuators it commands. */
-export interface LaunchPilotVessel {
-  crashed?: boolean;
-  started: boolean;
-  stageNext(): unknown;
-  throttle: number;
-  active: ReadonlySet<string>;
-  parts: readonly Part[];
-  networks: Pick<FuelNetworks<Part>, 'network'>;
-  fuel: ReadonlyMap<string, number>;
-  stage: number;
-  stats: {com: T.Vector3; mass: number};
-  q: T.Quaternion;
-  pos: T.Vector3;
-  vel: T.Vector3;
-  holdQ: T.Quaternion | null;
-  sas: boolean;
-  sasMode: string;
-}
-// Optional demonstration pilot: commands the same throttle, staging and attitude actuators as the player.
 export class LaunchPilot {
-  declare completionMessage: string;
-  declare done: boolean;
-  declare message: string;
-  declare phase: string;
-  /** Set when a saved demo is restored (quick-save.ts) and saved by quick-save.ts and workspace-ui.ts; unused by the launch sequence. */ declare released?: boolean;
-  constructor() {
-    this.completionMessage = '周回達成。実演を終了しました。月遷移計画を作成できます。';
-    this.phase = '離昇';
-    this.done = false;
-    this.message = '自動実演：離昇';
-  }
-  update(f: LaunchPilotVessel): void {
+  phase = '離昇';
+  done = false;
+  update(f) {
     if (this.done || f.crashed) {
       f.throttle = 0;
       return;
@@ -56,8 +29,6 @@ export class LaunchPilot {
       if (!next.length) {
         this.done = true;
         this.phase = '燃料切れ';
-        this.completionMessage = '燃料切れのため自動実演を終了しました。軌道投入は未達です。';
-        this.message = this.completionMessage;
         return;
       }
       f.stageNext();
@@ -68,7 +39,7 @@ export class LaunchPilot {
       tangent = new T.Vector3(0, 0, 1).addScaledVector(up, -up.z).normalize();
     if (f.vel.clone().addScaledVector(up, -o.vertical).length() > 50)
       tangent.copy(f.vel).addScaledVector(up, -o.vertical).normalize();
-    let angle: number;
+    let angle;
     if (o.altitude < 35000) {
       angle = (T.MathUtils.clamp((o.altitude - 800) / 34200, 0, 1) * Math.PI) / 3;
       this.phase = '重力ターン';
@@ -104,6 +75,5 @@ export class LaunchPilot {
       this.done = true;
       this.phase = '周回達成';
     }
-    this.message = '自動実演：' + this.phase;
   }
 }

@@ -33,11 +33,11 @@ export function mountManeuverStop(
     input = document.createElement('input'),
     estimate = document.createElement('small');
   input.type = 'checkbox';
-  input.setAttribute('aria-label', '計画のΔvに達したら噴射を止める');
+  input.setAttribute('aria-label', 'マニューバのΔvに達したら噴射を止める');
   label.append(
     input,
     document.createTextNode(
-      kind ? '計画のΔvで噴射を止める（点火・推力調整は手動）' : '計画のΔvに達したら噴射を止める'
+      kind ? 'マニューバのΔvで噴射を止める（点火・推力調整は手動）' : 'マニューバのΔvに達したら噴射を止める'
     )
   );
   label.title = '手で点火した噴射のスロットルを、残りΔvが0になったところで0%にします';
@@ -76,16 +76,16 @@ export function mountManeuverStop(
     estimate.textContent = !a
       ? other && !kind
         ? other.departure || other.capture || other.returnPlan
-          ? '月への計画・月からの計画では選べません：±0.5 m/sで止める前提で軌道を計算しています。'
-          : 'この計画では選べません。'
-        : '計画を作成すると選べます。'
+          ? '月へのマニューバ・月からのマニューバでは選べません：±0.5 m/sで止める前提で軌道を計算しています。'
+          : 'このマニューバでは選べません。'
+        : 'マニューバを作成すると選べます。'
       : a.node.complete
         ? a.f.throttle > 0
           ? '目標到達 · 推力が残っています'
           : '目標到達 · 推力0'
         : seconds !== null
           ? `現在の推力なら残り約 ${seconds.toFixed(1)} 秒（整列時の目安）。`
-          : '噴射開始の時刻に、機首を計画の向きへ合わせて自分で点火してください。';
+          : '噴射開始の時刻に、機首をマニューバの向きへ合わせて自分で点火してください。';
   }
   return {update};
 }

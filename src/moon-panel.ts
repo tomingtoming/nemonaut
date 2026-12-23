@@ -24,8 +24,6 @@ export function searchText(e: MoonEncounter | null, orbit: OrbitState, from: str
     (e.atEnd ? '（その先でさらに近づきます）' : '')
   );
 }
-/** The next step has its plan: what is left is to burn it. */
-export const PLANNED = '計画はできています。「作成した計画」の「実行開始」で自動噴射します';
 /** The warp to the Moon's sphere of influence: its button's words, why it cannot start, and the press. */
 export interface MoonWarp {
   label: string;
@@ -34,11 +32,11 @@ export interface MoonWarp {
 }
 export const MOON_WARP = '月の重力圏まで加速';
 export interface MoonPanel {
-  /** `burn`: the draft or the vessel's plan as the map draws it. */
+  /** `burn`: the draft or the plan of the vessel that goes to the Moon, and what it is called. */
   update(
     o: OrbitState,
     burn: {orbit: OrbitState; deltaV?: number} | null,
-    draft: boolean,
+    name: string,
     warp: MoonWarp | null
   ): void;
 }
@@ -50,34 +48,42 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
       ['height', '月の軌道の高さ', '母星の地表から月の中心まで。遠点をこの高さにすると月の軌道に届きます'],
       ['free', '最接近（噴射なし）', '月の地表からの高さ。月の重力も計算に入れています'],
       ['freeTime', '最接近まで'],
-      ['burn', '最接近（噴射後）', '計画の時刻に噴射した場合の、噴射より後の最接近。月の地表からの高さ'],
+      ['burn', '最接近（噴射後）', '予定時刻に噴射した場合の、噴射より後の最接近。月の地表からの高さ'],
       ['burnTime', '噴射後の最接近まで', 'いまからの時間']
     ]),
     note = document.createElement('small'),
     reason = document.createElement('small'),
     make = document.createElement('button'),
+    home = document.createElement('button'),
+    homeWhy = document.createElement('small'),
     fast = document.createElement('button'),
     fastWhy = document.createElement('small');
   panel.id = 'mapMoonPanel';
   summary.textContent = '月への接近';
-  make.type = fast.type = 'button';
+  make.type = home.type = fast.type = 'button';
+  home.id = 'moonPanelHome';
   fast.id = 'moonPanelWarp';
   fast.hidden = true;
-  note.className = reason.className = fastWhy.className = 'mapNeed';
+  note.className = reason.className = homeWhy.className = fastWhy.className = 'mapNeed';
   let failed = '',
+    homeFailed = '',
     warpNow: MoonWarp | null = null;
-  panel.append(summary, rows.element, note, make, reason, fast, fastWhy);
+  panel.append(summary, rows.element, note, make, reason, home, homeWhy, fast, fastWhy);
   after.after(panel);
   make.onclick = () => {
     failed = door.make();
     make.blur();
+  };
+  home.onclick = () => {
+    homeFailed = door.make(true, 'return');
+    home.blur();
   };
   fast.onclick = () => {
     warpNow?.press();
     fast.blur();
   };
   return {
-    update(o, burn, draft, warp) {
+    update(o, burn, name, warp) {
       if (!panel.open) return;
       const step = door.step(),
         craft = o.r.clone().add(o.center),
@@ -99,7 +105,13 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
         about
           ? '月の重力圏の中です。月を回る軌道の高さは「軌道情報」にあります'
           : shown
-            ? (draft ? '案：' : '計画：') + searchText(planned, shown.orbit, '噴射から')
+            ? shown.orbit.bodyId === 'moon'
+              ? '月を回る軌道に入ります（遠点 ' +
+                altitudeText(shown.orbit.apoapsis) +
+                ' / 近点 ' +
+                altitudeText(shown.orbit.periapsis) +
+                '）'
+              : name + searchText(planned, shown.orbit, '噴射から')
             : searchText(free, o, 'いまから')
       );
       warpNow = warp;
@@ -109,12 +121,21 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
         fast.disabled = !!warp.refusal;
       }
       setText(fastWhy, warp?.refusal ?? '');
+      const back = door.home();
+      home.hidden = !back || back.planned;
+      homeWhy.hidden = !back;
+      if (back) {
+        setText(home, back.action);
+        home.disabled = !!back.refusal;
+        if (back.refusal || back.planned) homeFailed = '';
+        setText(homeWhy, homeFailed || (back.planned ? door.words() : back.refusal || back.note));
+      }
       if (!step) return;
       setText(make, step.action);
       make.hidden = step.planned;
       make.disabled = !!step.refusal;
       if (step.refusal || step.planned) failed = '';
-      setText(reason, failed || (step.planned ? PLANNED : step.refusal || step.note));
+      setText(reason, failed || (step.planned ? door.words() : step.refusal || step.note));
     }
   };
 }

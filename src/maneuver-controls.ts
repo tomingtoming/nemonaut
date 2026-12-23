@@ -47,7 +47,7 @@ export function recoveryGuidance(
 ): string {
   if (flight.crashed) return '機体が損傷しています。帰還装備と再突入姿勢を見直してください';
   if (flight.landed && practice)
-    return '練習の着地を確認しました。「練習終了」または宇宙センターで通常世界へ戻れます。練習は回収・実績の対象外です';
+    return '練習の着地を確認しました。「練習終了 · 組立棟へ」または宇宙センターで通常世界へ戻れます。練習は回収・実績の対象外です';
   if (flight.landed && flight.orbit?.bodyId === 'moon')
     return '月面に着地しました。母星へ帰還後、追跡施設から回収できます';
   if (flight.landed) return '着地しました。宇宙センターの追跡施設から回収できます';

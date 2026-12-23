@@ -24,8 +24,9 @@ export interface NodeTiming {
   /** Seconds of burn left at `throttle`; null without a lit rocket engine. */
   burnTime: number | null;
   /**
-   * The plans to the Moon and back end slowly, the last 10 m/s at 10% and the last 2 at 1%: then this is the
-   * whole burn with that finish, and `burnTime` at full thrust is the same. Null for every other plan.
+   * The automatic burn ends the plans to the Moon and back slowly, the last 10 m/s at 10% and the last 2 at 1%:
+   * what it takes with that finish. A hand has none: `burnTime` never counts it. Null for every other plan, and
+   * for one the player burns.
    */
   slowFinish: number | null;
   /** The thrust the burn time is for: the present one while burning, else the plan's (100% by default). */
@@ -47,7 +48,22 @@ export interface NodeTiming {
   ignitionIn: number;
   /** Fixed for "now": it starts as soon as the craft points along it. */
   onAlignment: boolean;
+  /** A good part of it is burnt: there is no ignition to count to any more, what is left follows at once. */
+  partial: boolean;
 }
+/** Plans the player burns: the clock is that of full thrust, which the hints ask for, not of the automatic burn's. */
+const byHand = new WeakSet<ManeuverNodeRecord>();
+export function flyByHand(node: ManeuverNodeRecord): void {
+  byHand.add(node);
+}
+/** The automatic burn has it after all: its own thrust and its slow finish count again. */
+export function flyByAutopilot(node: ManeuverNodeRecord): void {
+  byHand.delete(node);
+}
+export const flownByHand = (node: ManeuverNodeRecord | null | undefined): boolean =>
+  !!node && byHand.has(node);
+/** Δv (m/s) left that is as good as none in a burn by hand. */
+export const handRest = (total: number): number => Math.max(6, total * 0.03);
 interface Estimate {
   node: ManeuverNodeRecord;
   active: string;
@@ -57,6 +73,9 @@ interface Estimate {
   enough: boolean;
   staged: boolean;
 }
+/** A burn of the plan: thrust within 45° of it, from half a minute before its ignition. */
+const BURN_ANGLE = Math.PI / 4,
+  BURN_EARLY = 30;
 const estimates = new WeakMap<object, Estimate>();
 // The estimate steps the burn through; between its refreshes (each 2% of Δv) the time is scaled.
 function estimate(f: NodeFlight, node: ManeuverNodeRecord, remaining: number): Estimate {
@@ -109,11 +128,15 @@ export function nodeTiming(f: NodeFlight): NodeTiming | null {
       node.rendezvous ||
       node.plannedThrottle !== undefined
     ),
-    planned = node.rendezvous?.burnThrottle ?? node.plannedThrottle ?? node.executionThrottle ?? 1,
+    planned =
+      node.rendezvous?.burnThrottle ??
+      node.plannedThrottle ??
+      (byHand.has(node) ? 1 : node.executionThrottle) ??
+      1,
     known = node.complete || remaining <= 0 ? null : estimate(f, node, remaining),
     full = known?.duration ? (known.duration * remaining) / known.remaining : null,
     finish =
-      known?.finish && known.duration
+      known?.finish && known.duration && !byHand.has(node)
         ? Math.max(
             0,
             known.finish -
@@ -127,7 +150,7 @@ export function nodeTiming(f: NodeFlight): NodeTiming | null {
     remaining,
     complete: node.complete,
     direction: remaining > 0 || node.complete ? maneuverDirection(node) : null,
-    burnTime: full === null ? null : finish !== null && throttle === 1 ? finish : full / throttle,
+    burnTime: full === null ? null : full / throttle,
     slowFinish: finish,
     planThrottle: planned,
     planTime: full === null ? null : (finish ?? full / planned),
@@ -136,7 +159,8 @@ export function nodeTiming(f: NodeFlight): NodeTiming | null {
     staged: known?.staged ?? false,
     ignitionIn,
     overdue: ignitionIn < 0 && maneuverUntouched(node) && !node.complete && !node.onAlignment,
-    onAlignment: !!node.onAlignment
+    onAlignment: !!node.onAlignment,
+    partial: !node.complete && total - remaining > Math.max(1, total * 0.03) && ignitionIn < BURN_EARLY
   };
 }
 /** Degrees between the nose and where the fixed plan must push; null without an unfinished plan. The one figure beside the navball and in the window of the automatic burn. */
@@ -154,9 +178,6 @@ export const offAxisText = (...of: Parameters<typeof noseOff>): string => {
   const off = noseOff(...of);
   return off === null ? '—' : off.toFixed(1) + '°';
 };
-/** A burn of the plan: thrust within 45° of it, from half a minute before its ignition. */
-const BURN_ANGLE = Math.PI / 4,
-  BURN_EARLY = 30;
 /** Whether this thrust spends the plan. Long before the node, or across it, it does not: the countdown goes on. */
 export const spendsPlan = (
   node: Pick<NodeTiming, 'direction' | 'onAlignment'>,

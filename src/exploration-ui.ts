@@ -10,6 +10,7 @@ import {historyActionLabel} from './departure-mode.js';
 import {state} from './app-state.js';
 import {errorMessage, notify} from './ui-common.js';
 import {metrics} from './metrics.js';
+const TOLD_IN_FLIGHT = ['orbit', 'moon-arrival', 'moon-landing'];
 export function updateFlightChallenges() {
   if (!state.flight || !state.parkedWorld || state.practiceSession) return;
   try {
@@ -40,7 +41,10 @@ export function updateExploration() {
     if (next !== before) state.parkedWorld.history = [...next];
     metrics.milestones(next.slice(before.length));
     state.explorationError = '';
-    for (const event of next.slice(before.length)) notify(event.name + ' · ' + historyActionLabel(event));
+    for (const event of next.slice(before.length))
+      // What the flown craft reaches is told by flight-flow-ui.ts, at its own moment.
+      if (event.vesselId !== state.flight.vesselId || !TOLD_IN_FLIGHT.includes(event.type))
+        notify(event.name + ' · ' + historyActionLabel(event));
   } catch (e) {
     if (state.explorationError !== errorMessage(e)) {
       state.explorationError = errorMessage(e);

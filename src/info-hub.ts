@@ -9,7 +9,11 @@ import {formatUniversalTime} from './universal-time.js';
 import {moveStage} from './staging.js';
 import {editSymmetrySetting} from './symmetry.js';
 import {craftSummary, showCraftSummary} from './craft-summary.js';
-import {stagingHazards} from './stage-defaults.js';
+import {chuteHazard, stagingHazards} from './stage-defaults.js';
+import {climbStability, flightGrip} from './aero-stability.js';
+import {airCheck, shareText, verdictText, type AeroVerdict} from './aero-panel.js';
+import {flightStageFigures} from './ksp-layout.js';
+import {usesAxialControls} from './command-frame.js';
 import {renderStagingPanel} from './staging-panel.js';
 import {powerTotals} from './power.js';
 import type {Flight} from './core.js';
@@ -39,6 +43,7 @@ export function refreshPanels() {
   const {
       maneuverPanel,
       orbitalPanel,
+      landingPanel,
       cruisePanel,
       runwayPanel,
       dockingWindow,
@@ -55,6 +60,7 @@ export function refreshPanels() {
   if (state.flight) setText($('#throttleVal', 'b'), Math.round(state.flight.throttle * 100) + '%');
   maneuverPanel.update();
   orbitalPanel.update();
+  landingPanel.update();
   cruisePanel.update();
   runwayPanel.update();
   syncEngineShrouds(state.flight ? state.flight.parts : state.parts, objects, assets.get('engine-shroud'));
@@ -86,7 +92,7 @@ export function refreshPanels() {
 /** Design statistics of the workshop craft or of the flight in progress, the checks and the staging panel. */
 export function designStatistics() {
   const {comMarker, aeroMarker} = editorMarkers(),
-    {designDiagnostics} = flightPanels();
+    {designDiagnostics, aeroPanel} = flightPanels();
   const viewParts = state.flight ? state.flight.parts : state.parts;
   const st = state.flight ? state.flight.stats : statistics(state.parts);
   const rcsParts = viewParts.filter(p => PARTS[p.type].monoprop),
@@ -109,8 +115,12 @@ export function designStatistics() {
     state.flight?.thermal
   );
   // The workshop shows what lifts the craft off the launch site: sea-level thrust (vacuum thrust reads
-  // up to a third too high for sea-level engines). In flight the figure stays the vacuum one.
-  const liftoff = (state.flight ? plan[0]?.twr : plan[0]?.seaTwr) || 0;
+  // up to a third too high for sea-level engines). In flight it is that of the staging list: in the air the
+  // craft is in now.
+  const liftoff =
+    (state.flight && plan[0]
+      ? flightStageFigures(state.flight.parts, state.flight).stages.get(plan[0].stage)?.twr
+      : plan[0]?.seaTwr) || 0;
   setText($('#twr', 'b'), liftoff.toFixed(2));
   // Say what the two figures describe: the first burn (with everything that is still attached then) and
   // the sum over every stage.
@@ -130,7 +140,7 @@ export function designStatistics() {
   label(
     '#twr',
     '推力重量比',
-    state.flight ? '（いまの段）' : '（発射時）',
+    state.flight ? '（いまの段・気圧）' : '（発射時・地上）',
     '最初に点火する段の推力 ÷ そのときの機体全体の重さ。1より大きいと浮き上がります。その段で切り離す部品は数えません。'
   );
   label(
@@ -154,22 +164,27 @@ export function designStatistics() {
   if (!state.flight) {
     const orbit = orbitCapability(state.parts, $('#environment', 'select').value),
       cell = $('#orbitNeed', 'div'),
-      spare = orbit ? Math.round(orbit.have - orbit.need) : 0;
+      spare = orbit ? Math.round(orbit.have - orbit.need) : 0,
+      climb = orbit?.verdict === 'enough' ? climbStability(state.parts) : null,
+      tumbles = !!climb && !airCheck(state.parts, climb)[0];
     setText($('#orbitNeedValue', 'b'), orbit ? orbit.need.toLocaleString() : '—');
     setText(
       $('#orbitVerdict', 'i'),
       !orbit
         ? ''
         : orbit.verdict === 'enough'
-          ? '✓ 足りる'
+          ? '✓ 足りる' + (tumbles ? ' · ⚠ 空力的に不安定' : '')
           : orbit.verdict === 'heavy'
             ? '✗ 推力不足で離昇できない'
             : orbit.verdict === 'drag'
               ? '✗ 空気抵抗が大きすぎる'
               : '✗ あと ' + Math.max(1, -spare).toLocaleString() + ' 足りない'
     );
-    cell.dataset.verdict = orbit?.verdict ?? 'none';
+    cell.dataset.verdict = tumbles ? 'drag' : (orbit?.verdict ?? 'none');
     const about =
+      (tumbles
+        ? '空力的に不安定：上昇中に転倒します。「機体」の設計チェックと「空力中心」を見てください。\n'
+        : '') +
       '発射台から高度80 kmの円軌道へ上がるのに使うΔvの目安。母星の重力・自転から求めた値に、重力と空気抵抗の損失（自動投入の実測）を足したもの。発射台以外から始める機体や、ロケット段の無い機体では「—」。';
     if (cell.title !== about) cell.title = about;
   }
@@ -195,9 +210,13 @@ export function designStatistics() {
   updatePowerParts(state.flight ?? null);
   setText($('#count', 'b'), String((state.flight ? state.flight.parts : state.parts).length));
   comMarker.position.copy(st.com);
+  const rocket = usesAxialControls(viewParts, PARTS),
+    // Rounding leaves an upright fin a trace of a level surface: that is no wing to fly on.
+    winged = !rocket && st.aero.weight > st.aero.area * 0.01,
+    climb = rocket && !state.flight ? climbStability(state.parts) : null;
   // The body's lift and moment count with the surfaces' (gear up, as in cruise).
   let stability: ReturnType<typeof neutralPoint> = null;
-  if (st.aero.weight) {
+  if (winged) {
     const body = createBodyAerodynamics(viewParts, false);
     try {
       stability = neutralPoint(viewParts, st.com, (flow, density, soundSpeed) =>
@@ -208,18 +227,37 @@ export function designStatistics() {
     }
   }
   if (stability) aeroMarker.position.copy(stability.center);
-  else aeroMarker.position.set(0, 0, 0);
+  else if (climb) aeroMarker.position.set(st.com.x, climb.center, st.com.z);
+  // Nothing to show: it lies in the centre of mass, not somewhere in the hall.
+  else aeroMarker.position.copy(st.com);
   if (state.flight) {
     comMarker.position.applyQuaternion(state.flight.q).add(state.flight.pos);
     aeroMarker.position.applyQuaternion(state.flight.q).add(state.flight.pos);
   }
+  const verdict: AeroVerdict = climb
+    ? {kind: 'rocket', climb, ahead: climb.center - st.com.y}
+    : stability
+      ? {kind: 'aircraft', margin: stability.staticMargin, behind: st.com.z - stability.center.z}
+      : {
+          kind: 'none',
+          why: rocket
+            ? '発射台から離昇できる機体になると、上昇中の安定をここに表示します。'
+            : '翼のある飛行機か、発射台から離昇するロケットで表示します。'
+        };
+  aeroPanel.update(state.flight || state.atCenter ? null : verdict);
+  const grip = state.flight && rocket ? flightGrip(state.flight) : null,
+    area = st.aero.area ? `翼面積 ${st.aero.area.toFixed(2)} m² · ` : '';
   setText(
     $('#aeroInfo', 'p'),
-    st.aero.weight
-      ? `翼面積 ${st.aero.area.toFixed(2)} m² · 静安定余裕 ${((stability?.staticMargin ?? 0) * 100).toFixed(0)}% MAC`
-      : st.aero.area
-        ? `翼面積 ${st.aero.area.toFixed(2)} m² · 縦向きの翼：水平飛行用の静安定余裕は対象外`
-        : '空力部品なし'
+    state.flight && rocket
+      ? area + '空気の力 ÷ SASの支え ' + (grip ? shareText(grip.share) : '—')
+      : climb
+        ? area + '上昇中の空力：' + verdictText(verdict).text
+        : winged
+          ? area + `静安定余裕 ${((stability?.staticMargin ?? 0) * 100).toFixed(0)}% MAC`
+          : st.aero.area
+            ? `翼面積 ${st.aero.area.toFixed(2)} m² · 縦向きの翼：水平飛行用の静安定余裕は対象外`
+            : '空力部品なし'
   );
   const warnings: [boolean, string][] = [];
   const hasControl = viewParts.some(p => PARTS[p.type].control),
@@ -261,6 +299,22 @@ export function designStatistics() {
         String(hazard.stage).padStart(2, '0') +
         '：点火と同時に切り離される部分があります · 右下の段で「分離」をあとの段へ'
     ]);
+  // The parachute opens with an engine burning, or on the press meant for a separation. Before the first
+  // press a craft on the pad is told as well: there is still time to take it back.
+  const early =
+    !state.flight || !state.flight.started ? chuteHazard(state.flight ? viewParts : state.parts) : null;
+  if (early !== null)
+    warnings.push([
+      false,
+      '段 ' +
+        String(early).padStart(2, '0') +
+        '：パラシュートが点火・分離と同時に作動します · ' +
+        (state.flight
+          ? '飛行 →「← 組立棟に戻る」で、右下の段から「傘」をいちばんあとの段へ'
+          : '右下の段で「傘」を押して、いちばんあとの段へ')
+    ]);
+  // Whether the air turns it over on the way up (aero-stability.ts).
+  if (climb && $('#environment', 'select').value === 'land') warnings.push(airCheck(state.parts, climb));
   // Whether it can hold and turn itself once it coasts in space (attitude-authority.ts).
   const weakest = state.flight
     ? null

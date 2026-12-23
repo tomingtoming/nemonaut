@@ -4,11 +4,14 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
-import {climbSteering, steerKey, steerKeyName} from '../dist/steer-key.js';
+import {climbFigures, climbSteering, nodeKey, steerKey, steerKeyName} from '../dist/steer-key.js';
 import {instrumentForward} from '../dist/command-frame.js';
 import {compassFrame} from '../dist/navigation.js';
 import {bodyUp} from '../dist/celestial.js';
 import {guidePrompt} from '../dist/flight-guide.js';
+import {climbAim, insertionRuns, judge, MOON_CLIMB} from '../dist/climb-coach.js';
+import {moonClimb} from '../dist/moon-climb-coach.js';
+import {stagePlan} from '../dist/staging.js';
 
 const INPUT = {KeyW: {pitch: 1}, KeyS: {pitch: -1}, KeyA: {yaw: 1}, KeyD: {yaw: -1}};
 test('the named key turns the nose east at every roll, flown with the real physics', () => {
@@ -59,7 +62,6 @@ test('the ascent hint names the key, measures the lean toward the east and corre
     engineReady: true,
     aborted: false,
     tilt: 14,
-    eastTilt: 14,
     heading: 92,
     leanKey: 'W',
     headingKey: 'S',
@@ -76,15 +78,30 @@ test('the ascent hint names the key, measures the lean toward the east and corre
     ['W', true]
   );
   // The tester's flight: 19° of lean, but toward 043°.
-  const off = guidePrompt({...climb, tilt: 19, eastTilt: 13, heading: 43});
+  const off = guidePrompt({...climb, tilt: 19, heading: 43});
   assert.equal(off.key, 'S');
   assert.match(off.text, /043°.*090°/);
   assert.match(
-    guidePrompt({...climb, tilt: 3, eastTilt: 1, heading: 300}).text,
-    /目標 25°/,
+    guidePrompt({...climb, tilt: 3, heading: 300}).text,
+    /東.*へかたむける · 目標 東へ 25° · いま 北西へ 3°/,
     'upright: no heading yet'
   );
-  assert.match(guidePrompt({...climb, altitude: 1500, tilt: 1, eastTilt: 1}).text, /使うのは W/);
+  // The player's flight: 5° to the west where 3° to the east were due. Not "too far", but the other way.
+  const west = guidePrompt({...climb, altitude: 2507, vertical: 230, tilt: 5, heading: 270});
+  assert.equal(west.key, 'W');
+  assert.match(west.text, /向きが反対です。東.*へかたむける · 目標 東へ 3° · いま 西へ 5°/);
+  assert.doesNotMatch(west.text, /寝かせすぎ|-\d/);
+  for (const [tilt, heading] of [
+    [1, 270],
+    [2, 200],
+    [4, 90]
+  ])
+    assert.doesNotMatch(
+      guidePrompt({...climb, altitude: 2507, tilt, heading}).text,
+      /反対|-\d/,
+      `${tilt}° toward ${heading}°`
+    );
+  assert.match(guidePrompt({...climb, altitude: 1500, tilt: 1}).text, /使うのは W/);
 });
 test('a climb flown by the named keys alone stays on course, also after a wrong key turned it north-east', () => {
   const f = new Flight(preset('launcher'), 'land');
@@ -97,7 +114,11 @@ test('a climb flown by the named keys alone stays on course, also after a wrong 
       next = 0,
       worst = 0;
     for (let t = 0; f.orbit.altitude < 33000; t += 1 / 60) {
-      const steering = climbSteering(f, false),
+      const steering = climbSteering(
+          f,
+          {altitude: f.orbit.altitude, vertical: 1, apoapsis: 0, periapsis: 0, thrusting: true},
+          false
+        ),
         nose = new T.Vector3(0, 1, 0).applyQuaternion(f.q),
         tilt = (nose.angleTo(bodyUp(f.pos, f.universalTime)) * 180) / Math.PI,
         hint = guidePrompt({
@@ -124,10 +145,145 @@ test('a climb flown by the named keys alone stays on course, also after a wrong 
       if (t > 50) worst = Math.max(worst, Math.abs((steering.heading ?? 90) - 90));
       assert.ok(t < 200 && !f.crashed);
     }
-    const end = climbSteering(f, false);
+    const {heading} = climbSteering(
+        f,
+        {altitude: 33000, vertical: 1, apoapsis: 0, periapsis: 0, thrusting: true},
+        false
+      ),
+      lean =
+        (new T.Vector3(0, 1, 0).applyQuaternion(f.q).angleTo(bodyUp(f.pos, f.universalTime)) * 180) / Math.PI;
     assert.ok(worst > 20, `the wrong key was felt: ${worst}`);
-    assert.ok(Math.abs(end.heading - 90) < 15 && end.eastTilt > 45, JSON.stringify(end));
+    assert.ok(Math.abs(heading - 90) < 15 && lean > 45, `${heading} ${lean}`);
   } finally {
     f.dispose();
   }
 });
+/** Flies a craft by nothing but what the hint says: the key it names, for as long as a hand would hold it. */
+function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) {
+  const f = new Flight(preset(name), moon ? 'moon-surface' : 'land'),
+    named = {lean: null, node: null},
+    seen = [],
+    m = {max: 0, orbited: false, inserting: false};
+  let press = '',
+    next = 0,
+    first = '',
+    climbDone = false,
+    last = '';
+  try {
+    f.throttle = 1;
+    f.stageNext();
+    for (let t = 0; t < seconds && !f.crashed; t += 1 / 60) {
+      const o = f.orbit,
+        thrusting = (f.telemetry.engineForce?.lengthSq() ?? 0) > 1;
+      if (o && Math.round(t * 60) % 15 === 0) {
+        m.max = Math.max(m.max, o.altitude);
+        if (moon ? climbDone : o.periapsis >= 70000) {
+          m.orbited = true;
+          if (!thrusting) break;
+        }
+        const nose = new T.Vector3(0, 1, 0).applyQuaternion(f.q),
+          climb = {
+            altitude: o.altitude,
+            vertical: o.vertical,
+            apoapsis: o.apoapsis,
+            periapsis: o.periapsis,
+            thrusting,
+            reachesOrbit: true,
+            ...climbFigures(f),
+            inserting: m.inserting,
+            ...(moon ? {programme: MOON_CLIMB, guided: moonClimb(f, thrusting)} : {})
+          },
+          steering = climbSteering(f, climb, false, named),
+          tilt = (nose.angleTo(bodyUp(f.pos, f.universalTime)) * 180) / Math.PI,
+          correcting = (m.correcting =
+            judge(climbAim(climb), tilt, steering.heading, m.correcting) !== 'good'),
+          following = stagePlan(f.parts).find(s => s.stage === f.stage + 1),
+          hint = guidePrompt({
+            ...climb,
+            ...{
+              rocket: true,
+              fromHome: !moon,
+              started: true,
+              controllable: true,
+              touch: false,
+              chute: 'none'
+            },
+            ...{
+              onGround: moon ? f.landed : o.altitude < 60,
+              moon: moon ? 'falling' : null,
+              crashed: false,
+              throttled: f.throttle === 0
+            },
+            engineReady: [...f.active].some(id =>
+              f.networks.network.get(id)?.tanks.some(x => f.fuel.get(x.id) > 0.001)
+            ),
+            nextStage: following ? following.actions.filter(a => a.effective).map(a => a.kind) : [],
+            maxAltitude: m.max,
+            orbited: m.orbited,
+            tilt,
+            correcting,
+            ...steering
+          });
+        climbDone = !!climb.guided?.done;
+        m.inserting = insertionRuns(climb) && (m.inserting || !m.orbited);
+        first ||= /使うのは (.)/.exec(hint?.text ?? '')?.[1] ?? '';
+        const said = hint ? hint.key + '|' + hint.text.replace(/[-\d.]+/g, '#') : '';
+        if (said && said !== last) {
+          seen.push([Math.round(t), Math.round(o.altitude / 100) / 10, hint.key, hint.text]);
+          last = said;
+        }
+        if (hint?.key === 'X') f.throttle = 0;
+        if (hint?.key === 'Z') f.throttle = 1;
+        if (hint?.key === 'Space' && t >= next) {
+          f.stageNext();
+          next = t + 1;
+        }
+        // The key is held until the swing will carry the nose the rest of the way.
+        const want = /目標 (-?\d+)° · いま (-?\d+)°/.exec(hint?.text ?? ''),
+          off = want ? Math.abs(want[1] - want[2]) : 20;
+        press =
+          INPUT['Key' + hint?.key] && (f.omega.length() * 180) / Math.PI < off / (thrusting ? 1.5 : 6)
+            ? 'Key' + hint.key
+            : '';
+      }
+      const wrong = wrongKey && t > 60 && t < 62;
+      f.step(1 / 60, wrong ? INPUT[wrongKey] : (INPUT[press] ?? {}));
+    }
+    return {
+      orbited: m.orbited,
+      crashed: f.crashed,
+      seen,
+      first,
+      periapsis: f.orbit.periapsis,
+      apoapsis: f.orbit.apoapsis
+    };
+  } finally {
+    f.dispose();
+  }
+}
+
+for (const name of ['launcher', 'atlas', 'lunar-expedition'])
+  test(`${name} reaches orbit by the hints alone, also after a wrong key`, () => {
+    // Two seconds of a wrong key at the worst moment tumble the 100 t Atlas: no hint flies that out.
+    for (const wrongKey of name === 'atlas' ? [null] : [null, 'KeyD']) {
+      const flown = flyByHints(name, {wrongKey}),
+        told = flown.seen.map(s => s.join(' ')).join('\n');
+      if (process.env.COACH_LOG)
+        console.log(name, wrongKey, flown.first, flown.periapsis, flown.apoapsis, '\n' + told);
+      assert.ok(flown.orbited && !flown.crashed, told);
+      assert.ok(flown.periapsis >= 70000 && flown.apoapsis < 300000, told);
+    }
+  });
+
+for (const name of ['moonlander', 'lunar-expedition'])
+  test(`${name} leaves the Moon for an orbit by the hints alone`, () => {
+    const flown = flyByHints(name, {moon: true, seconds: 5000}),
+      told = flown.seen.map(s => s.join(' ')).join('\n');
+    if (process.env.COACH_LOG)
+      console.log('moon ' + name, flown.first, flown.periapsis, flown.apoapsis, '\n' + told);
+    assert.ok(flown.orbited && !flown.crashed, told);
+    assert.ok(
+      flown.periapsis >= 15000 && flown.apoapsis < 45000,
+      `${flown.periapsis} ${flown.apoapsis}\n${told}`
+    );
+  });

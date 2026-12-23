@@ -10,8 +10,6 @@ import type {SavedWorld} from './world-save.js';
 import type {PracticeSession, PracticeDesign} from './practice-session.js';
 import type {SpaceCenter} from './space-center.js';
 import type {WorldRuntime} from './world-runtime.js';
-import type {LaunchPilot} from './launch-pilot.js';
-import type {ReturnPilot} from './return-pilot.js';
 import type {FlightScenery} from './flight-scenery.js';
 import type {CoastBlocker} from './coast-flight.js';
 export type EditMode = 'select' | 'translate' | 'rotate';
@@ -45,7 +43,6 @@ export type AppState = {
   pendingPose: {pos: T.Vector3; q: T.Quaternion; parent: string | null; attachment: PartAttachment} | null;
   timer: ReturnType<typeof setTimeout> | undefined;
   chuteFramed: boolean;
-  launchPilot: LaunchPilot | ReturnPilot | null;
   trackedDebris: Flight | null;
   flightScenery: FlightScenery | undefined;
   cameraKeyTime: number | null;
@@ -87,7 +84,6 @@ export const state: AppState = {
   pendingPose: null,
   timer: undefined,
   chuteFramed: false,
-  launchPilot: null,
   trackedDebris: null,
   flightScenery: undefined,
   cameraKeyTime: null,

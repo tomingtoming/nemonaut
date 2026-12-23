@@ -37,6 +37,12 @@ export function ascentWarpRefusal(wait: AscentWait | null, level: number): strin
   if (wait === 'powered') return '自動投入の噴射中は4倍まで';
   return level > 50 ? '自動投入中は50倍まで' : '';
 }
+/**
+ * The fastest warp under an open parachute. Every step is the same 1/120 s as at 1×, so the descent is the same
+ * to the last digit; what sets the limit is only how many steps a frame has time for.
+ */
+export const CHUTE_WARP = 10;
+const KEYS = '操縦キーを押しています';
 export interface WarpInput {
   docking: boolean;
   /** Why the automatic burn refuses fast time (burnWarpRefusal), '' when it does not. */
@@ -47,6 +53,8 @@ export interface WarpInput {
   altitude: number;
   /** The lowest altitude at which coasting is allowed here (the top of the atmosphere, at least 1 km). */
   floor: number;
+  /** Hanging under an open parachute, where stepping faster is as good as stepping slowly: the level asked for. */
+  chute?: number | null;
   throttle: number;
   keys: boolean;
   crashed: boolean;
@@ -59,6 +67,9 @@ export function warpRefusal(i: WarpInput): string {
   if (i.ascent) return i.ascent;
   if (i.autopilot) return '自動操縦中です';
   if (i.burn) return i.burn;
+  // Before the throttle: a capsule without an engine left does not mind where it stands.
+  if (i.chute != null)
+    return i.keys ? KEYS : i.chute > CHUTE_WARP ? 'パラシュートで降下中は ' + CHUTE_WARP + '× までです' : '';
   if (i.throttle !== 0)
     return (
       'スロットルが ' +
@@ -67,7 +78,7 @@ export function warpRefusal(i: WarpInput): string {
       (i.touch ? '「推力0」' : 'X') +
       ' で 0% に。燃料が空でも同じです）'
     );
-  if (i.keys) return '操縦キーを押しています';
+  if (i.keys) return KEYS;
   if (!(i.altitude > i.floor))
     return (
       '高度 ' +

@@ -113,7 +113,7 @@ export function vesselControls(
   if (hasRetractableGear(parts))
     rows.push({
       action: landingGear.action,
-      how: touch ? '「ギア上げ / 下げ」ボタン' : landingGear.code.slice(3)
+      how: touch ? '「ギア上げ」「ギア下げ」ボタン' : landingGear.code.slice(3)
     });
   const air = has(d => d.thrust && d.thrustMedium !== 'water'),
     water = has(d => d.thrust && d.thrustMedium === 'water');

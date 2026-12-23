@@ -35,7 +35,7 @@ export function renderStagingPanel(
   const note = document.createElement('p');
   note.className = 'muted';
   note.textContent = flight
-    ? '現在の機体の作動段。飛行中は編集できません。'
+    ? '現在の機体の作動段。段の組みかえは「飛行」→「← 組立棟に戻る」で行います。'
     : '上から順にSpaceで作動。同じ段は同時に作動。段の移動は隣の段と交換します。';
   host.append(note);
   const plan = stagePlan(parts);

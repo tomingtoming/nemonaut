@@ -4,6 +4,13 @@ import {saveKind, isSaveKind} from './app-id.js';
 import {SAVED_PART_FRAME, convertSavedPartFrame} from './part-save-frame.js';
 import {validateFailureEvents, type FailureEvent} from './failure-events.js';
 import {orbitalAscentSettings} from './orbital-ascent-settings.js';
+import {
+  askedLunarLaunch,
+  restoreLunarLaunch,
+  savedLunarLaunch,
+  type LunarLaunchSettings
+} from './lunar-launch-settings.js';
+import {askedLanding, restoreLanding, savedLanding, type LandingSettings} from './lander-settings.js';
 import {runwayEnd} from './runway-selection.js';
 import {cruiseSettings} from './cruise-pilot.js';
 import {updateNavigationFrame, type NavigationFrame} from './navigation-frame.js';
@@ -19,6 +26,8 @@ import {createThermal, type ThermalState} from './thermal.js';
 import {resolveTargets, type DockingPortPair} from './relative-navigation.js';
 import {createCharge} from './power.js';
 import {validateManeuverNode, type ManeuverNodeRecord} from './maneuver-node.js';
+import {restoreChain, savedChain, type SavedChain} from './maneuver-chain.js';
+import {restoreSteering, savedSteering, type Steering} from './steered-attitude.js';
 import * as T from 'three';
 import {validateTransferGuide, type TransferGuide} from './lunar-transfer.js';
 import {Flight, statistics, validateCraft, type FlightPart, type WheelMotion} from './core.js';
@@ -75,15 +84,23 @@ export interface SavedFlight {
   omega: number[];
   holdQ: number[] | null;
   sasMode: string;
+  /** The heading and pitch, or the like, the SAS is kept on (absent in older saves; their readers hold `holdQ`). */
+  steeredAttitude?: Steering;
   navigationFrame?: NavigationFrame;
   navigationAuto?: boolean;
   orbitalAscentSettings?: Parameters<typeof orbitalAscentSettings>[0] | null;
   runwayEnd?: string;
+  /** What the player asked of the automatic landing (lander-settings.ts); absent: nothing. */
+  landing?: LandingSettings;
+  /** The orbit asked of the automatic ascent from the Moon (lunar-launch-settings.ts); absent: the usual one. */
+  moonAscent?: LunarLaunchSettings;
   cruiseSettings?: Parameters<typeof cruiseSettings>[0];
   targetPartId?: string | null;
   dockingPorts?: DockingPortPair | null;
   portTranslationEnabled?: boolean;
   maneuver?: ManeuverNodeRecord | null;
+  /** The plans after `maneuver`; absent where it stands alone, and in older saves (their readers skip it). */
+  maneuverChain?: SavedChain;
   transferGuide?: TransferGuide | null;
   state: SavedFlightState;
   /** Landing gear down; saves written before it load with the gear down. */
@@ -163,6 +180,8 @@ function entries<V, R>(
   return out;
 }
 export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
+  const chain = savedChain(f),
+    steeredAttitude = savedSteering(f);
   const state: SavedFlightState = {
     started: f.started,
     crashed: f.crashed,
@@ -199,15 +218,19 @@ export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
     omega: f.omega.toArray(),
     holdQ: f.holdQ?.toArray() || null,
     sasMode: f.sasMode,
+    ...(steeredAttitude ? {steeredAttitude} : {}),
     navigationFrame: f.navigationFrame ?? 'orbit',
     navigationAuto: f.navigationAuto !== false,
     orbitalAscentSettings: f.orbitalAscentSettings ? orbitalAscentSettings(f.orbitalAscentSettings) : null,
     runwayEnd: runwayEnd(f.runwayEnd),
+    ...(askedLanding(f) ? {landing: askedLanding(f) ?? undefined} : {}),
+    ...(askedLunarLaunch(f) ? {moonAscent: askedLunarLaunch(f) ?? undefined} : {}),
     cruiseSettings: f.cruiseSettings ? cruiseSettings(f.cruiseSettings) : null,
     targetPartId: f.targetPartId,
     dockingPorts: f.dockingPorts,
     portTranslationEnabled: f.portTranslationEnabled,
     maneuver: f.maneuver || null,
+    ...(chain ? {maneuverChain: chain} : {}),
     transferGuide: f.transferGuide || null,
     state,
     gearDeployed: f.gearDeployed,
@@ -464,7 +487,13 @@ export function loadFlight(
   const ascent = value.orbitalAscentSettings ? orbitalAscentSettings(value.orbitalAscentSettings) : null;
   const arrivalEnd = runwayEnd(value.runwayEnd);
   const cruise = value.cruiseSettings ? cruiseSettings(value.cruiseSettings) : null;
+  const landing = value.landing === undefined ? null : savedLanding(value.landing);
+  check(landing !== undefined);
+  const moonAscent = value.moonAscent === undefined ? null : savedLunarLaunch(value.moonAscent);
+  check(moonAscent !== undefined);
   const f = new Flight(parts, value.environment);
+  if (landing) restoreLanding(f, landing);
+  if (moonAscent) restoreLunarLaunch(f, moonAscent);
   f.failureEvents = failureEvents;
   f.failureDynamics = value.failureDynamics ?? false;
   f.orbitalAscentSettings = ascent;
@@ -487,6 +516,7 @@ export function loadFlight(
   f.targetPartId = value.targetPartId ?? null;
   f.rcsEnabled = value.rcsEnabled ?? false;
   f.maneuver = maneuver;
+  restoreChain(f, value.maneuverChain);
   f.transferGuide = transferGuide;
   const s = value.state;
   f.started = s.started;
@@ -517,6 +547,7 @@ export function loadFlight(
   f.omega.fromArray(value.omega);
   f.holdQ = value.holdQ ? new T.Quaternion().fromArray(value.holdQ).normalize() : f.q.clone();
   f.sasMode = value.sasMode;
+  restoreSteering(f, value.steeredAttitude);
   f.navigationFrame = value.navigationFrame ?? 'orbit';
   f.navigationAuto = value.navigationAuto ?? true;
   f.fuel = fuel;

@@ -3,7 +3,6 @@
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
 import * as T from 'three';
-import {stopDemoPilot} from './demo-pilot.js';
 import {transit} from './transition-veil.js';
 import {instrumentForward} from './command-frame.js';
 import {mountFiniteBurn} from './finite-burn-panel.js';
@@ -23,7 +22,7 @@ import {
 import {mountFlightMap, mountMapPanels, type MapBurn, type MapBurnChange} from './flight-map.js';
 import {attitudeReading} from './attitude-state.js';
 import {burningStageFuel} from './stage-fuel.js';
-import {autopilotStatus, stopBurnExecution} from './autopilot-status.js';
+import {autopilotStatus, startBurnExecution, stopBurnExecution} from './autopilot-status.js';
 import {nodeTiming, spendsPlan} from './node-timing.js';
 import {captureBurnEstimate} from './lunar-capture.js';
 import {burnPrecision} from './burn-precision.js';
@@ -31,20 +30,42 @@ import {airPrompt} from './periapsis-watch.js';
 import {plannedOrbit, type PlanForecast} from './plan-forecast.js';
 import {vesselForecast} from './vessel-forecast.js';
 import {followEncounter} from './moon-encounter.js';
-import {homePeriapsis, moonStep, moonStepNode} from './moon-mission.js';
+import {homeStep, moonStep, moonStepNode, type MoonStep, type MoonStepKind} from './moon-mission.js';
 import {mountMapPlanner, PICK_POINT, type RetimeChoice, type RetimeChoices} from './map-planner.js';
 import {goalPlan, replanGoal} from './maneuver-operations.js';
+import {
+  addLater,
+  captureEstimate,
+  chainOf,
+  chainSnapshot,
+  CHAIN_LIMIT,
+  clearPlans,
+  orbitPoint,
+  placedNode,
+  placeOf,
+  planCount,
+  planLabel,
+  planNumber,
+  removePlan,
+  restoreSnapshot,
+  startChain,
+  type ChainSnapshot,
+  type LaterPlan
+} from './maneuver-chain.js';
+import {advanceChain, burnSeconds, craftDeltaV, followFlight, orbitNow} from './chain-flight.js';
+import {mountChainPanel, planKind, type ChainRow} from './chain-panel.js';
 import {mountMapTimeStrip} from './map-time-strip.js';
 import {mountMapOrbitPanel} from './map-orbit-panel.js';
 import {fleet} from './fleet.js';
 import {setTarget} from './relative-navigation.js';
 import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
-import {maneuverPreview, type ManeuverComponents} from './maneuver.js';
+import {maneuverPreview, type ManeuverComponents, type ManeuverPreview} from './maneuver.js';
 import {mountMoonPanel} from './moon-panel.js';
+import {plannedWords} from './start-words.js';
 import {bodyOrbitState, type OrbitState} from './celestial.js';
 import type {Flight} from './core.js';
 import {closest, setText} from './dom.js';
-import {refreshInstruments} from './instrument-tick.js';
+import {onInstrumentTick, refreshInstruments} from './instrument-tick.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
@@ -59,6 +80,7 @@ type MapPanels = {
   moonPanel: ReturnType<typeof mountMoonPanel>;
   strip: ReturnType<typeof mountMapTimeStrip>;
   orbitPanel: ReturnType<typeof mountMapOrbitPanel>;
+  chainPanel: ReturnType<typeof mountChainPanel>;
 };
 let mounted: MapPanels | null = null;
 function mapPanels(): MapPanels {
@@ -118,7 +140,6 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
     () => state.flight,
     value => {
       stopPilots();
-      stopDemoPilot('スロットル操作');
       currentFlight().throttle = value;
       $('#throttle', 'input').value = String(value * 100);
       updateOrbit();
@@ -146,8 +167,17 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
       if (target) void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(target), control);
     },
     {
-      change: (kind, change) => (kind === 'plan' ? changePlan(change) : changeDraft(change)),
-      leaveDraft
+      change: (kind, change, index) => (kind === 'plan' ? changePlan(index, change) : changeDraft(change)),
+      leaveDraft,
+      select: selectPlan,
+      draftOn,
+      fromPresent: () => (drafting = {mode: 'replace', index: 0}),
+      base: () => {
+        const f = state.flight;
+        if (!f) return null;
+        const base = draftBase(f, orbitOf(f));
+        return base.chained ? base.orbit : null;
+      }
     },
     moonDoor
   );
@@ -162,42 +192,250 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
     retime: retimePlan,
     replanChoice,
     replan,
-    undo: undoReplacement,
-    undoable,
-    moon: moonDoor
+    moon: moonDoor,
+    base: () => {
+      const f = state.flight;
+      return f ? draftBase(f, orbitOf(f)) : null;
+    },
+    placement,
+    place: value => {
+      const [mode, index] = value.split(':');
+      drafting =
+        mode === 'replace' || mode === 'insert' ? {mode, index: Number(index)} : {mode: 'append', index: 0};
+      retarget();
+    },
+    later: () => {
+      const f = state.flight;
+      return f && selected > 0 ? laterView(f, selected) : null;
+    },
+    shift: shiftPlan
+  });
+  const chainPanel = mountChainPanel($('#mapPlanPanel', 'details'), {
+    select: selectPlan,
+    remove: dropPlan,
+    clear: dropAll,
+    run: all => {
+      leaveDraft();
+      const refused = startBurnExecution(all);
+      if (refused) notify(refused);
+      if (state.flight) updateOrbit();
+    },
+    stop: () => {
+      stopBurnExecution();
+      if (state.flight) updateOrbit();
+    },
+    add: () => {
+      drafting = {mode: 'append', index: 0};
+      planner.openCreator(true);
+      if (state.flight) updateOrbit();
+    },
+    undo: () => {
+      const refused = undoReplacement();
+      if (refused) notify(refused);
+      if (state.flight) updateOrbit();
+    }
   });
   const moonPanel = mountMoonPanel($('#mapPlanPanel', 'details'), moonDoor);
   const strip = mountMapTimeStrip($('#orbitOverlay', 'section')),
     orbitPanel = mountMapOrbitPanel($('#mapOrbitPanel', 'details'), at => planner.circularize(at));
-  mounted = {finiteBurnPanel, mapThrottle, mapStopAssist, flightMap, planner, moonPanel, strip, orbitPanel};
+  mounted = {
+    finiteBurnPanel,
+    mapThrottle,
+    mapStopAssist,
+    flightMap,
+    planner,
+    moonPanel,
+    strip,
+    orbitPanel,
+    chainPanel
+  };
   resetOrbitMap();
+  onInstrumentTick(followPlans);
 }
 /** The map and the planner as a new flight finds them: nothing chosen, nothing typed, the default view. */
 export function resetOrbitMap(): void {
   if (!mounted) return;
   mounted.planner.reset();
   mounted.flightMap.reset();
+  selected = 0;
+  drafting = {mode: 'append', index: 0};
+  replaced = null;
 }
 /** The plan whose numbers were put into the planner's fields to be changed. */
 let edited: ManeuverNodeRecord | null = null;
-/** Fixes the plan in the planner's fields as the vessel's node; '' or why it cannot. */
-function createPlan(executionThrottle: number): string {
+/** The plan whose numbers the panel shows and whose handles the map draws: 0 the vessel's own, then the later ones. */
+let selected = 0;
+/**
+ * What the planner's form makes: a plan after the last one, one in the place of plan `index`, or one before it.
+ * Without a plan to burn there is only one thing to make.
+ */
+let drafting: {mode: 'append' | 'replace' | 'insert'; index: number} = {mode: 'append', index: 0};
+export interface DraftBase {
+  /** The orbit the form computes on: the one being flown, or the one the plan before leads to. */
+  orbit: OrbitState;
+  /** It is one that a plan leads to. */
+  chained: boolean;
+  /** Which plan stands on that orbit now, or would: 0 on the one being flown. */
+  index: number;
+  /** Why nothing can be planned there; '' when it can. */
+  refusal: string;
+  /** What the form says about where it computes from. */
+  from: string;
+  /** Where the burn before points, and half the seconds it takes: the wait a burn soon after it needs. */
+  heading: T.Vector3 | null;
+  halfBurn: number;
+  /** When the burn before was centred. */
+  since: number;
+}
+const pending = (f: Flight): boolean => !!f.maneuver && !f.maneuver.complete;
+/** The orbit plan `index` stands on. */
+function standsOn(f: Flight, index: number, o: OrbitState): OrbitState | null {
+  return index === 0 ? o : (chainOf(f).later[index - 1]?.base ?? null);
+}
+/** The orbit after the last plan; the vessel's own without one. */
+function lastOrbit(f: Flight, o: OrbitState): OrbitState | null {
+  const last = chainOf(f).later.at(-1);
+  if (last) return last.orbit;
+  return f.maneuver && !f.maneuver.complete ? vesselForecast(f, f.maneuver, o).orbit : o;
+}
+function draftBase(f: Flight, o: OrbitState): DraftBase {
+  const {later, since} = chainOf(f),
+    count = planCount(f),
+    none = {heading: null, halfBurn: 0, since: o.universalTime};
+  if (!count) return {orbit: o, chained: false, index: 0, refusal: '', from: '', ...none};
+  const append = drafting.mode === 'append',
+    index = append ? later.length + 1 : Math.min(drafting.index, later.length);
+  if (index === 0) return {orbit: o, chained: false, index, refusal: '', from: '今の軌道', ...none};
+  const orbit = append ? lastOrbit(f, o) : standsOn(f, index, o),
+    before = index === 1 ? f.maneuver : later[index - 2]?.node,
+    number = before === f.maneuver ? planNumber(f).number : planNumber(f, index - 1).number,
+    // The burn before is flown already: the craft is on the orbit it led to.
+    flown = index === 1 && !pending(f),
+    dv = before ? Math.hypot(...before.impulse) : 0,
+    full = flown || !dv ? 0 : (burnSeconds(f, dv) ?? 0) / (before?.executionThrottle ?? 1);
+  return {
+    orbit: orbit ?? o,
+    chained: true,
+    index,
+    refusal: !orbit
+      ? '前のマニューバが成り立たないため計算できません。先にそのマニューバを直すか、消してください'
+      : append && planCount(f) >= CHAIN_LIMIT
+        ? 'マニューバは' + CHAIN_LIMIT + '件までです'
+        : orbit.energy >= 0
+          ? '前のマニューバのあと、軌道が天体を離れます。そこから先のマニューバは、その軌道に乗ってから作れます'
+          : '',
+    from: flown
+      ? '今の軌道'
+      : planCount(f) === 1
+        ? 'マニューバの噴射後の軌道'
+        : 'マニューバ ' + number + ' の噴射後の軌道',
+    heading: before ? new T.Vector3(...before.impulse) : null,
+    halfBurn: full / 2,
+    since: flown ? (since ?? o.universalTime) : (orbit ?? o).universalTime
+  };
+}
+/** What the form can make, for its list; null without a plan to burn. */
+function placement(): {value: string; options: readonly (readonly [value: string, name: string])[]} | null {
+  const f = state.flight;
+  if (!f || !planCount(f)) return null;
+  const single = planCount(f) === 1,
+    index = drafting.mode === 'append' ? selected : drafting.index,
+    {number} = planNumber(f, index);
+  return {
+    value: drafting.mode === 'append' ? 'append' : drafting.mode + ':' + drafting.index,
+    options: [
+      ['append', '最後のマニューバのあとに追加'],
+      ['replace:' + index, single ? 'このマニューバを置き換える' : 'マニューバ ' + number + ' を置き換える'],
+      ...(drafting.mode === 'insert'
+        ? ([
+            [
+              'insert:' + index,
+              single ? 'このマニューバの前に入れる' : 'マニューバ ' + number + ' の前に入れる'
+            ]
+          ] as const)
+        : [])
+    ]
+  };
+}
+/** Another orbit under the form: a moment chosen on the old one means nothing on it. */
+function retarget(): void {
+  const location = $('#planLocation', 'select');
+  if (location.value === 'custom') delete location.dataset.epoch;
+  delete location.dataset.tolerance;
+  if (state.flight) updateOrbit();
+}
+/** The burn in the form's fields on its orbit; throws with the reason why there is none. */
+function draftPreview(f: Flight, base: DraftBase): ManeuverPreview {
+  if (!base.chained)
+    return maneuverPreview(flightCenter(), f.vel, planLocation(), planDeltaV(), f.universalTime, 2);
+  if (base.refusal) throw Error(base.refusal);
+  const {orbit} = base,
+    {position, velocity} = orbitPoint(orbit),
+    now = orbit.universalTime,
+    at = (location: import('./maneuver.js').ManeuverLocation) =>
+      maneuverPreview(position, velocity, location, planDeltaV(), now, 3);
+  let preview = at(planLocation());
+  const least = base.halfBurn + ((burnSeconds(f, preview.deltaV) ?? 0) * (preview.deltaV >= 0.5 ? 1 : 0)) / 2;
+  if (preview.time < least) {
+    // The apsis the burn before stands on: the one that is meant comes a turn later.
+    if (typeof planLocation() === 'string' && preview.time < 1)
+      preview = at({universalTime: now + preview.time + orbit.period});
+    else throw Error('前のマニューバの噴射が終わる前になります。もっとあとの時刻にしてください');
+  }
+  const enter = followEncounter(orbit)?.enter;
+  if (enter != null && preview.universalTime >= enter)
+    throw Error('その前に月の重力圏に入ります。月の重力圏に入る前の時刻にしてください');
+  return preview;
+}
+/** Fixes the plan in the planner's fields as the vessel's node or as a later one; '' or why it cannot. */
+function createPlan(executionThrottle: number, auto: boolean): string {
   const f = state.flight,
-    {finiteBurnPanel, flightMap} = mapPanels(),
+    {finiteBurnPanel, flightMap, planner} = mapPanels(),
     location = $('#planLocation', 'select');
   if (!f) return '飛行中の機体がありません';
   try {
-    const preview = maneuverPreview(flightCenter(), f.vel, planLocation(), planDeltaV(), f.universalTime, 2),
-      options: import('./maneuver-node.js').ManeuverNodeOptions = {
-        plannedThrottle: finiteBurnPanel.plannedThrottle(preview),
-        ...flightMap.plannedOptions(preview)
-      };
+    const base = draftBase(f, orbitOf(f)),
+      preview = draftPreview(f, base),
+      goal = planner.goal();
+    if (base.chained || (drafting.mode === 'insert' && pending(f))) {
+      if (!base.chained && fixedPlan(f))
+        throw Error('専用のマニューバ（会合・月・帰還）や噴射の途中のマニューバの前には入れられません');
+      const before = chainSnapshot(f),
+        now = base.orbit.universalTime,
+        node = createManeuverNode(preview, f.time + now - f.universalTime);
+      if (goal) node.goal = goal;
+      node.executionThrottle = executionThrottle;
+      if (burnPrecision() === 0.05) node.tolerance = 0.05;
+      if (!base.chained) putBefore(f, node);
+      else {
+        const {later} = chainOf(f),
+          place = placeOf(base.orbit, node, base.since, {soon: location.value === 'soon', auto}),
+          old = later[base.index - 1];
+        if (drafting.mode === 'replace' && old) {
+          if (edited === old.node) keepBurnChoices(old.node, node);
+          Object.assign(old, {node, place, refusal: ''});
+          chainOf(f).edits++;
+          rememberReplaced(f, before, base.index);
+        } else {
+          addLater(f, base.index, node, place);
+          if (old) closeUp(old, base.orbit, node.universalTime - now);
+        }
+      }
+      followFlight(f);
+      selected = base.index;
+      edited = null;
+      planned(base.chained && drafting.mode === 'replace' ? '入れ替えました。' : '');
+      return '';
+    }
+    const options: import('./maneuver-node.js').ManeuverNodeOptions = {
+      plannedThrottle: finiteBurnPanel.plannedThrottle(preview),
+      ...flightMap.plannedOptions(preview)
+    };
     if (location.value === 'now' && options.plannedThrottle === undefined && options.rendezvous === undefined)
       options.onAlignment = true;
     const replacement = createManeuverNode(preview, f.time, options);
     // Only the same plan, edited, keeps the choice of a cut-off: carried over to a new one it would act unasked.
     if (f.maneuver && edited === f.maneuver) keepBurnChoices(f.maneuver, replacement);
-    const goal = mapPanels().planner.goal();
     if (goal && options.rendezvous === undefined) replacement.goal = goal;
     if (options.plannedThrottle === undefined && options.rendezvous === undefined)
       replacement.executionThrottle = executionThrottle;
@@ -206,60 +444,299 @@ function createPlan(executionThrottle: number): string {
       replacement.tolerance = 0.05;
       delete location.dataset.tolerance;
     }
-    const instead = fixPlan(f, replacement);
-    mapPanels().planner.editing(false);
-    $('#planEnabled', 'input').checked = false;
-    updateOrbit();
-    notify(instead ? '今までの計画と入れ替えました。' : '噴射計画を作成しました。');
+    const instead = fixPlan(f, replacement, true);
+    planned(instead ? '今までのマニューバと入れ替えました。' : '');
     return '';
   } catch (e) {
     return errorMessage(e);
   }
 }
-/** Makes `node` the vessel's plan; an unfinished one it takes the place of can be put back. True when there was one. */
-function fixPlan(f: Flight, node: ManeuverNodeRecord): boolean {
-  const before = f.maneuver;
-  replaced = before && !before.complete ? {by: node, before, until: performance.now() + UNDO * 1000} : null;
+/** The form has made its plan: it closes, and the next one goes after the last again. */
+function planned(replacement: string): void {
+  drafting = {mode: 'append', index: 0};
+  mapPanels().planner.editing(false);
+  $('#planEnabled', 'input').checked = false;
+  updateOrbit();
+  showStart();
+  notify(replacement || 'マニューバを作成しました。');
+}
+/**
+ * A new plan stands at the top of the panel, often far over the button that made it: brings its numbers and the
+ * button that burns it into view.
+ */
+function showStart(): void {
+  const panel = $('#mapPlanPanel', 'details');
+  if (!panel.open) return;
+  const shown = (id: string) => {
+      const e = document.getElementById(id);
+      return e?.offsetParent ? e : null;
+    },
+    start = shown('executeAll') ?? shown('executeNext') ?? shown('executeManeuver') ?? shown('stopManeuver');
+  panel.scrollIntoView({block: 'start'});
+  start?.scrollIntoView({block: 'nearest'});
+}
+/** The vessel's plan gives way to `node`, which burns first, and goes after it. */
+function putBefore(f: Flight, node: ManeuverNodeRecord): void {
+  const old = planOf(f, 0),
+    place = placeOf(orbitOf(f), old, node.universalTime, {auto: true});
+  stopBurnExecution('マニューバの変更');
+  // The place is told on the orbit of the new burn; what is far down the old one keeps its turn.
+  addLater(f, 1, old, place);
   f.maneuver = node;
-  return !!replaced;
+}
+/** A burn was put before `plan`, `after` seconds from the one it was counted from: it keeps its own moment. */
+function closeUp(plan: LaterPlan, base: OrbitState, after: number): void {
+  const {place} = plan;
+  if (place.turns !== undefined) place.turns = Math.max(0, place.turns - after / base.period);
+  if (place.after !== undefined) place.after = Math.max(0, place.after - after);
+}
+/** The vessel's own plan is one that no other can be put before. */
+const fixedPlan = (f: Flight): boolean => {
+  const node = planOf(f, 0);
+  return !!maneuverEditRefusal(node, f.universalTime) || !maneuverUntouched(node) || !!node.onAlignment;
+};
+function planOf(f: Flight, index: number): ManeuverNodeRecord {
+  const node = index === 0 ? f.maneuver : chainOf(f).later[index - 1]?.node;
+  if (!node) throw Error('マニューバがありません');
+  return node;
+}
+/**
+ * Makes `node` the vessel's plan; an unfinished one it takes the place of can be put back. `keep`: the plans
+ * after it stay and follow. True when there was one.
+ */
+function fixPlan(f: Flight, node: ManeuverNodeRecord, keep = false): boolean {
+  const before = planCount(f) ? chainSnapshot(f) : null;
+  if (keep && pending(f)) {
+    f.maneuver = node;
+    chainOf(f).edits++;
+    followFlight(f);
+  } else startChain(f, node);
+  selected = 0;
+  if (before) rememberReplaced(f, before, 0);
+  else replaced = null;
+  return !!before;
 }
 /** The same for the guides of the 機体 panel (the way to the Moon and back). Returns what the player is told of the plan before. */
 export function fixGuidedPlan(node: ManeuverNodeRecord): string {
   const f = currentFlight();
-  stopBurnExecution('計画の変更');
+  stopBurnExecution('マニューバの変更');
   return fixPlan(f, node)
-    ? '今までの計画と入れ替えました（' + UNDO + '秒以内なら軌道マップの「元の計画に戻す」で戻せます）。'
+    ? '今までのマニューバと入れ替えました（' +
+        UNDO +
+        '秒以内なら軌道マップの「元のマニューバに戻す」で戻せます）。'
     : '';
+}
+/** The numbers of plan `index` in the panel, and the handles on the map. */
+function selectPlan(index: number): void {
+  selected = index;
+  // A draft drawn over them, and its form, give way to the plan that is asked for.
+  leaveDraft();
+}
+/** Takes one plan out; the ones after it move up. */
+function dropPlan(index: number): void {
+  const f = state.flight;
+  if (!f) return;
+  const before = chainSnapshot(f);
+  if (index === 0) stopBurnExecution('マニューバの変更');
+  removePlan(f, index);
+  // The next one is worked out for the orbit being flown at once, where it can be.
+  if (index === 0) advanceChain(f);
+  selected = Math.max(0, Math.min(index, chainOf(f).later.length));
+  dropped(f, before, index);
+}
+function dropAll(): void {
+  const f = state.flight;
+  if (!f) return;
+  const before = chainSnapshot(f);
+  stopBurnExecution('マニューバの変更');
+  clearPlans(f);
+  selected = 0;
+  dropped(f, before, 0);
+}
+function dropped(f: Flight, before: ChainSnapshot, index: number): void {
+  if (!f.maneuver && f.sasMode === 'maneuver') {
+    f.sasMode = 'hold';
+    f.holdQ = f.q.clone();
+  }
+  if (edited) leaveDraft();
+  drafting = {mode: 'append', index: 0};
+  rememberReplaced(f, before, index);
+  updateOrbit();
+}
+/** One turn of its orbit later or earlier, for a later plan. '' or why not. */
+function shiftPlan(turns: number): string {
+  const f = state.flight,
+    plan = f && chainOf(f).later[selected - 1];
+  if (!f || !plan?.base) return 'マニューバがありません';
+  const {place} = plan,
+    kept = {...place};
+  if (place.after !== undefined) place.after += turns * plan.base.period;
+  else if (place.turns !== undefined) place.turns += turns;
+  followFlight(f);
+  if ((place.after ?? 0) >= 0 && (place.turns ?? 0) >= 0 && !plan.refusal) {
+    chainOf(f).edits++;
+    return '';
+  }
+  const why = plan.refusal || '前の噴射より前にはできません';
+  Object.assign(place, kept);
+  followFlight(f);
+  return why;
+}
+/** What the panel shows of a later plan. */
+export interface LaterView {
+  plan: LaterPlan;
+  label: string;
+  burnTime: number | null;
+  /** Why it cannot be changed by hand; '' when it can. */
+  refusal: string;
+  earlier: boolean;
+}
+const ESTIMATED = '月の重力圏に入ってから計算し直す推定のマニューバです。変えるのは入ってからにしてください';
+function laterView(f: Flight, index: number): LaterView | null {
+  const plan = chainOf(f).later[index - 1];
+  if (!plan) return null;
+  const {place} = plan;
+  return {
+    plan,
+    label: planLabel(f, index),
+    burnTime: burnSeconds(f, Math.hypot(...plan.node.impulse)),
+    refusal: place.at === 'moon' ? ESTIMATED : plan.refusal || !plan.orbit ? plan.refusal : '',
+    earlier: (place.turns ?? 0) >= 1 || (place.after ?? 0) > (plan.base?.period ?? Infinity)
+  };
+}
+/** A place was picked on a drawn orbit, the one plan `track` stands on or would: what the form makes there. */
+function draftOn(track: number, epoch: number): void {
+  const f = state.flight;
+  if (!f || !planCount(f)) return;
+  const {later} = chainOf(f),
+    index = track,
+    exists = index === 0 ? pending(f) : index <= later.length,
+    full = planCount(f) >= CHAIN_LIMIT;
+  if (!exists) drafting = {mode: 'append', index: 0};
+  else {
+    // Before the plan that stands there: one more. After it the craft is on another orbit by then.
+    const node = planOf(f, index),
+      special = index === 0 && fixedPlan(f);
+    drafting = {mode: epoch < node.universalTime && !full && !special ? 'insert' : 'replace', index};
+  }
+}
+/** With every refresh of the instruments: the next plan takes the place of a finished one. */
+let seen: {f: Flight; edits: number; count: number; done: ManeuverNodeRecord | null; since: number} | null =
+  null;
+/** How long (ms) a finished plan keeps its place before the next one takes it: its result is read first. */
+const RESULT_SHOWN = 2500;
+function followPlans(): void {
+  const f = state.flight;
+  if (!f || state.atCenter) {
+    seen = null;
+    return;
+  }
+  const lost = seen?.f === f && seen.count > 0 && !f.maneuver ? seen : null,
+    chain = chainOf(f);
+  if (lost && !chain.later.length && chain.edits === lost.edits) {
+    // The craft broke up: what broke is on the notice first.
+    const text = '機体が分かれたため、マニューバ' + lost.count + '件は消えました。';
+    setTimeout(() => state.flight === f && notify(text), 3700);
+  }
+  const done = f.maneuver?.complete && !f.throttle ? f.maneuver : null,
+    now = performance.now();
+  if (seen?.f !== f || seen.done !== done) seen = {f, edits: 0, count: 0, done, since: now};
+  seen.edits = chain.edits;
+  seen.count = planCount(f);
+  const pilot = autopilotStatus()?.id;
+  if (!chain.later.length || pending(f) || f.throttle || pilot === 'burn' || pilot === 'turn') return;
+  if (done && now - seen.since < RESULT_SHOWN) return;
+  const next = planLabel(f, f.maneuver ? 1 : 0);
+  if (advanceChain(f).kind !== 'next') return;
+  selected = Math.max(0, selected - 1);
+  if (edited || drafting.mode !== 'append') leaveDraft();
+  notify('次のマニューバ：' + next + (chain.note && ' · ' + chain.note));
 }
 /** The way to the Moon and back, for the map's card of the Moon, its panel and the planner. */
 const moonDoor = {
-  step: () => {
+  /** `chained` false: only the step from the orbit being flown, in the place of what is planned. */
+  step: (chained = true): MoonStep | null => {
     const f = state.flight;
-    return f ? moonStep(f, orbitOf(f)) : null;
+    if (!f) return null;
+    const o = orbitOf(f);
+    const step = (chained && laterMoonStep(f, o)) || moonStep(f, o);
+    // On the way there, with the burn into its orbit planned already.
+    return step.kind === 'capture' && !step.adds && chainOf(f).later.some(p => p.place.at === 'moon')
+      ? {...step, planned: true, refusal: ''}
+      : step;
   },
-  /** Makes the plan of the next step; '' or why there is none. */
-  make(): string {
+  /** The way home beside it, on a pass that also has another next step; null where there is none, or it is the next step. */
+  home(chained = true): MoonStep | null {
+    const f = state.flight;
+    if (!f || this.step(chained)?.kind === 'return') return null;
+    return homeStep(f, orbitOf(f));
+  },
+  /** That it is planned already, and how it is burnt. */
+  words: (): string =>
+    state.flight ? plannedWords(state.flight, $('#planCreator', 'details').open && !edited) : '',
+  /** Makes the plan of the next step, or the way home; '' or why there is none. */
+  make(chained = true, wanted?: MoonStepKind): string {
     const f = state.flight;
     if (!f) return '飛行中の機体がありません';
-    const {planner} = mapPanels();
+    const {planner} = mapPanels(),
+      o = orbitOf(f);
     try {
-      const node = moonStepNode(f, orbitOf(f));
-      stopBurnExecution('計画の変更');
-      const instead = fixPlan(f, node);
+      let said = 'マニューバを作成しました。';
+      if (chained && wanted !== 'return' && laterMoonStep(f, o)) {
+        const base = lastOrbit(f, o);
+        if (!base) throw Error('前のマニューバが成り立たないため計算できません');
+        const placed = captureEstimate(base),
+          node = placedNode(placed, null, f.time + base.universalTime - f.universalTime);
+        addLater(f, chainOf(f).later.length + 1, node, {at: 'moon'});
+        followFlight(f);
+        selected = chainOf(f).later.length;
+      } else {
+        const node = moonStepNode(f, o, wanted);
+        stopBurnExecution('マニューバの変更');
+        if (fixPlan(f, node)) said = '今までのマニューバと入れ替えました。';
+      }
+      drafting = {mode: 'append', index: 0};
       $('#planEnabled', 'input').checked = false;
       planner.editing(false);
       planner.openCreator(false);
       $('#mapPlanPanel', 'details').open = true;
       updateOrbit();
-      notify(instead ? '今までの計画と入れ替えました。' : '噴射計画を作成しました。');
+      showStart();
+      notify(said);
       return '';
     } catch (error) {
       return errorMessage(error);
     }
   }
 };
+/** The burn into an orbit about the Moon, after a plan that leads there; null when the last plan does not. */
+function laterMoonStep(f: Flight, o: OrbitState): MoonStep | null {
+  const {later} = chainOf(f);
+  if (!planCount(f) || (!pending(f) && !later.length) || later.some(p => p.place.at === 'moon')) return null;
+  const base = lastOrbit(f, o),
+    enter = base && followEncounter(base)?.enter;
+  if (!base || enter == null) return null;
+  let refusal = planCount(f) >= CHAIN_LIMIT ? 'マニューバは' + CHAIN_LIMIT + '件までです' : '';
+  try {
+    captureEstimate(base);
+  } catch (error) {
+    refusal ||= errorMessage(error);
+  }
+  return {
+    kind: 'capture',
+    name: '月を回る軌道に入る',
+    action: '月を回るマニューバをあとに追加',
+    refusal,
+    note: refusal
+      ? ''
+      : '月の近点で減速し、月を回る円軌道に入ります。今の値は推定で、月の重力圏に入ったところで計算し直します',
+    arrival: null,
+    planned: false,
+    adds: true
+  };
+}
 export type MoonDoor = typeof moonDoor;
-const orbitOf = (f: Flight): OrbitState => bodyOrbitState(flightCenter(), f.vel, f.universalTime);
+const orbitOf = orbitNow;
 /** The vessel's plan as the map draws it, with what its handles change. */
 function planOnMap(f: Flight, node: ManeuverNodeRecord, o: OrbitState, ahead: PlanForecast): MapBurn {
   const impulse = new T.Vector3(...node.remaining),
@@ -283,14 +760,80 @@ function planOnMap(f: Flight, node: ManeuverNodeRecord, o: OrbitState, ahead: Pl
     } catch (error) {
       refusal = errorMessage(error);
     }
-  return {kind: 'plan', preview, components, refusal};
+  return {kind: 'plan', preview, components, refusal, index: 0, number: chainNumber(f, 0)};
 }
-/** A drag on the vessel's plan: it is changed itself, and the burn flying it stops first. */
-function changePlan({components, universalTime}: MapBurnChange): string {
+/** The number of a plan on the map; 0 while it stands alone. */
+const chainNumber = (f: Flight, index: number): number => {
+  const {number, total} = planNumber(f, index);
+  return total > 1 ? number : 0;
+};
+/** The same of a later plan; null while it has no place. */
+function laterOnMap(f: Flight, index: number): MapBurn | null {
+  const plan = chainOf(f).later[index - 1];
+  if (!plan?.base || !plan.orbit) return null;
+  const {node, base, orbit, place} = plan,
+    impulse = new T.Vector3(...node.impulse),
+    afterVel = new T.Vector3(...node.velocity),
+    moon = place.at === 'moon';
+  return {
+    kind: 'plan',
+    preview: {
+      original: base,
+      orbit,
+      universalTime: node.universalTime,
+      burnPos: new T.Vector3(...node.position),
+      burnVel: afterVel.clone().sub(impulse),
+      afterVel,
+      impulse,
+      time: node.universalTime - base.universalTime,
+      deltaV: impulse.length()
+    },
+    components: moon ? null : maneuverComponents(node),
+    refusal: moon ? ESTIMATED : '',
+    index,
+    number: chainNumber(f, index),
+    base,
+    estimate: plan.estimate
+  };
+}
+/** A drag on a later plan: it goes on as a hand-shaped one, and those after it follow. */
+function changeLater(f: Flight, index: number, {components, universalTime}: MapBurnChange): string {
+  const plan = chainOf(f).later[index - 1];
+  if (!plan?.base) return 'マニューバがありません';
+  if (plan.place.at === 'moon') return ESTIMATED;
+  const {base} = plan,
+    now = base.universalTime,
+    {position, velocity} = orbitPoint(base),
+    epoch = universalTime ?? plan.node.universalTime,
+    since = index === 1 && !pending(f) ? (chainOf(f).since ?? now) : now,
+    before = Math.hypot(...plan.node.impulse),
+    preview = maneuverPreview(
+      position,
+      velocity,
+      {universalTime: epoch},
+      components,
+      now,
+      Math.ceil((epoch - now) / base.period) + 1
+    ),
+    node = createManeuverNode(preview, f.time + now - f.universalTime);
+  keepBurnChoices(plan.node, node);
+  keepThrust(plan.node, node, before, preview.impulse.length());
+  plan.node = node;
+  plan.place = placeOf(base, node, since, {auto: !!plan.place.auto});
+  chainOf(f).edits++;
+  followFlight(f);
+  updateOrbit();
+  return '';
+}
+/** A drag on a plan: it is changed itself, and the burn flying it stops first. */
+function changePlan(index: number, change: MapBurnChange): string {
   const f = state.flight,
-    node = f?.maneuver;
-  if (!f || !node) return '計画がありません';
+    node = f?.maneuver,
+    {components, universalTime} = change;
+  if (!f) return 'マニューバがありません';
   try {
+    if (index > 0) return changeLater(f, index, change);
+    if (!node) return 'マニューバがありません';
     const refusal = maneuverEditRefusal(node, f.universalTime);
     if (refusal) return refusal;
     const preview = maneuverPreview(
@@ -307,10 +850,12 @@ function changePlan({components, universalTime}: MapBurnChange): string {
         f.time,
         node.plannedThrottle === undefined ? {} : {plannedThrottle: node.plannedThrottle}
       );
-    stopBurnExecution('計画の変更');
+    stopBurnExecution('マニューバの変更');
     keepBurnChoices(node, changed);
     keepThrust(node, changed, before, preview.impulse.length());
     f.maneuver = changed;
+    chainOf(f).edits++;
+    followFlight(f);
     updateOrbit();
     return '';
   } catch (error) {
@@ -337,6 +882,7 @@ const COMPONENT_FIELDS = [
 /** Puts the draft away; the vessel's plan is shown again. */
 function leaveDraft(): void {
   edited = null;
+  drafting = {mode: 'append', index: 0};
   const {planner} = mapPanels();
   $('#planEnabled', 'input').checked = false;
   planner.editing(false);
@@ -360,21 +906,33 @@ function keepThrust(from: ManeuverNodeRecord, to: ManeuverNodeRecord, before: nu
 }
 /** For how long (s) a replaced plan can be put back. */
 const UNDO = 15;
-/** The plan the last one took the place of. */
-let replaced: {by: ManeuverNodeRecord; before: ManeuverNodeRecord; until: number} | null = null;
-function undoable(): {deltaV: number; burnIn: number; seconds: number} | null {
-  const seconds = replaced ? (replaced.until - performance.now()) / 1000 : 0;
-  if (!replaced || seconds <= 0 || state.flight?.maneuver !== replaced.by) return null;
-  return {
-    deltaV: Math.hypot(...replaced.before.remaining),
-    burnIn: replaced.before.universalTime - state.flight.universalTime,
-    seconds
-  };
+/** The plans before the last replacement or deletion, and the state of the chain it left. */
+let replaced: {f: Flight; before: ChainSnapshot; index: number; edits: number; until: number} | null = null;
+function rememberReplaced(f: Flight, before: ChainSnapshot, index: number): void {
+  replaced = {f, before, index, edits: chainOf(f).edits, until: performance.now() + UNDO * 1000};
+}
+function undoable(): {deltaV: number; burnIn: number; seconds: number; count: number} | null {
+  const f = state.flight,
+    seconds = replaced ? (replaced.until - performance.now()) / 1000 : 0;
+  if (!f || !replaced || replaced.f !== f || seconds <= 0 || chainOf(f).edits !== replaced.edits) return null;
+  const {maneuver, state: chain} = replaced.before,
+    node = (replaced.index === 0 && maneuver) || chain.later[Math.max(0, replaced.index - 1)]?.node;
+  return node
+    ? {
+        deltaV: Math.hypot(...node.remaining),
+        burnIn: node.universalTime - f.universalTime,
+        seconds,
+        count: chain.later.length + (maneuver && !maneuver.complete ? 1 : 0)
+      }
+    : null;
 }
 function undoReplacement(): string {
-  if (!state.flight || !replaced || !undoable()) return '元の計画はもう戻せません';
-  stopBurnExecution('計画の変更');
-  state.flight.maneuver = replaced.before;
+  const f = state.flight;
+  if (!f || !replaced || !undoable()) return '元のマニューバはもう戻せません';
+  stopBurnExecution('マニューバの変更');
+  restoreSnapshot(f, replaced.before);
+  selected = replaced.index;
+  followFlight(f);
   replaced = null;
   return '';
 }
@@ -468,7 +1026,7 @@ function retimeChoices(): RetimeChoices | null {
 function retimePlan(when: 'soon' | 'orbit'): string {
   const f = state.flight,
     node = f?.maneuver;
-  if (!f || !node) return '計画がありません';
+  if (!f || !node) return 'マニューバがありません';
   try {
     const base = retimed?.node === node ? retimed.base : node,
       {preview} = retimePreview(f, base, when),
@@ -478,6 +1036,8 @@ function retimePlan(when: 'soon' | 'orbit'): string {
     keepThrust(node, replacement, Math.hypot(...node.impulse), preview.impulse.length());
     f.maneuver = replacement;
     retimed = {node: replacement, base, chosen: when};
+    chainOf(f).edits++;
+    followFlight(f);
     return '';
   } catch (e) {
     return errorMessage(e);
@@ -507,17 +1067,20 @@ function replanPreview(f: Flight, node: ManeuverNodeRecord, ahead: PlanForecast)
   const components = maneuverComponents(ahead.drift === 'thrust' ? node : {...node, impulse: node.remaining});
   return {preview: at({universalTime}, components), recomputed: false};
 }
+const moonKind = (node: ManeuverNodeRecord): MoonStepKind =>
+  node.departure ? 'departure' : node.capture ? 'capture' : 'return';
 function replanChoice(ahead: PlanForecast): RetimeChoice | null {
   const f = state.flight,
     node = f?.maneuver;
   if (!f || !node || node.complete || !ahead.drift) return null;
   const none = {orbit: null, time: 0, recomputed: true};
   if (node.rendezvous)
-    return {...none, refusal: '目標への計画です。左の「目標 / 接近」で案を作り直してください'};
+    return {...none, refusal: '目標へのマニューバです。左の「目標 / 接近」で案を作り直してください'};
   // The way to the Moon and back is a search: it is made on the press.
   if (node.departure || node.capture || node.returnPlan) {
-    const step = moonStep(f, orbitOf(f)),
-      kind = node.departure ? 'departure' : node.capture ? 'capture' : 'return';
+    const o = orbitOf(f),
+      kind = moonKind(node),
+      step = (kind === 'return' && homeStep(f, o)) || moonStep(f, o);
     return {...none, refusal: step.kind === kind ? step.refusal : '今の軌道では作り直せません', search: true};
   }
   try {
@@ -530,20 +1093,25 @@ function replanChoice(ahead: PlanForecast): RetimeChoice | null {
 function replan(): string {
   const f = state.flight,
     node = f?.maneuver;
-  if (!f || !node) return '計画がありません';
+  if (!f || !node) return 'マニューバがありません';
   try {
-    if (node.departure || node.capture || node.returnPlan) return moonDoor.make();
+    if (node.departure || node.capture || node.returnPlan) {
+      const again = moonStepNode(f, orbitOf(f), moonKind(node));
+      stopBurnExecution('マニューバの変更');
+      fixPlan(f, again, true);
+      return '';
+    }
     const {preview} = replanPreview(f, node, vesselForecast(f, node, orbitOf(f))),
       replacement = createManeuverNode(
         preview,
         f.time,
         node.plannedThrottle === undefined ? {} : {plannedThrottle: node.plannedThrottle}
       );
-    stopBurnExecution('計画の変更');
+    stopBurnExecution('マニューバの変更');
     keepBurnChoices(node, replacement);
     if (node.goal) replacement.goal = node.goal;
     keepThrust(node, replacement, Math.hypot(...node.impulse), preview.impulse.length());
-    fixPlan(f, replacement);
+    fixPlan(f, replacement, true);
     return '';
   } catch (e) {
     return errorMessage(e);
@@ -563,8 +1131,10 @@ export function planLocation() {
     if (!select.dataset.epoch) throw Error(PICK_POINT);
     return {universalTime: Number(select.dataset.epoch)};
   }
+  const f = currentFlight(),
+    base = draftBase(f, orbitOf(f));
   return select.value === 'soon'
-    ? {universalTime: currentFlight().universalTime + mapPanels().planner.lead}
+    ? {universalTime: (base.chained ? base.orbit.universalTime : f.universalTime) + mapPanels().planner.lead}
     : select.value;
 }
 /** The orbit map covers the flight view. */
@@ -587,7 +1157,11 @@ export function toggleOrbitMap() {
     flip = () => {
       if (!state.flight) return;
       overlay.hidden = !overlay.hidden;
-      if (!overlay.hidden) updateOrbit();
+      if (overlay.hidden) return;
+      // The open list of 飛行 lies over everything, the map's own panels included.
+      const menu = document.getElementById('flightMenu');
+      if (menu instanceof HTMLDetailsElement) menu.open = false;
+      updateOrbit();
     };
   if (!overlay.hidden || mapOpened) flip();
   else {
@@ -614,7 +1188,12 @@ export function wireOrbitMapControls() {
   $('#planDeorbit', 'button').onclick = () => {
     if (!state.flight) return;
     try {
-      const plan = deorbitPlan(flightCenter(), state.flight.vel, state.flight.universalTime);
+      const base = draftBase(state.flight, orbitOf(state.flight)),
+        {position, velocity} = orbitPoint(base.orbit);
+      if (base.refusal) throw Error(base.refusal);
+      const plan = base.chained
+        ? deorbitPlan(position, velocity, base.orbit.universalTime)
+        : deorbitPlan(flightCenter(), state.flight.vel, state.flight.universalTime);
       $('#planLocation', 'select').value = 'custom';
       $('#planLocation', 'select').dataset.epoch = String(plan.location.universalTime);
       delete $('#planLocation', 'select').dataset.tolerance;
@@ -630,14 +1209,21 @@ export function wireOrbitMapControls() {
   $('#editManeuver', 'button').onclick = () => {
     if (!state.flight) return;
     try {
-      const node = state.flight.maneuver;
+      const later = chainOf(state.flight).later[selected - 1],
+        node = later?.node ?? state.flight.maneuver;
       if (!node) return;
-      const values = maneuverEditValues(node, flightCenter(), state.flight.vel, state.flight.universalTime);
+      if (later && (later.place.at === 'moon' || !later.orbit)) throw Error(later.refusal || ESTIMATED);
+      const values = later
+        ? maneuverComponents(node)
+        : maneuverEditValues(node, flightCenter(), state.flight.vel, state.flight.universalTime);
+      drafting = {mode: 'replace', index: later ? selected : 0};
       $('#planLocation', 'select').value = 'custom';
       $('#planLocation', 'select').dataset.epoch = String(node.universalTime);
       for (const [id, key] of COMPONENT_FIELDS)
         $('#' + id, 'input').value = String(Number(values[key].toFixed(6)));
-      planner.manual();
+      // Made by an operation it opens as that, with its value; the bare Δv is one choice in the list.
+      if (node.goal && maneuverUntouched(node)) planner.editGoal(node.goal, node.universalTime);
+      else planner.manual();
       planner.editing(true);
       edited = node;
       updateOrbit();
@@ -648,24 +1234,16 @@ export function wireOrbitMapControls() {
   $('#cancelManeuverEdit', 'button').onclick = leaveDraft;
   $('#alignManeuver', 'button').onclick = () => {
     if (!state.flight?.maneuver) return;
-    stopDemoPilot('SAS操作');
     state.flight.sas = true;
     state.flight.sasMode = 'maneuver';
     $('#sas', 'button').textContent = 'SAS ON';
     $('#sas', 'button').classList.add('active');
   };
   $('#clearManeuver', 'button').onclick = () => {
-    if (!state.flight) return;
-    state.flight.maneuver = null;
-    if (state.flight.sasMode === 'maneuver') {
-      state.flight.sasMode = 'hold';
-      state.flight.holdQ = state.flight.q.clone();
-    }
-    updateOrbit();
+    dropPlan(selected);
   };
   $('#mapCutoff', 'button').onclick = () => {
     if (state.flight) {
-      stopDemoPilot('スロットル操作');
       state.flight.throttle = 0;
       $('#throttle', 'input').value = '0';
       updateOrbit();
@@ -674,8 +1252,17 @@ export function wireOrbitMapControls() {
 }
 function updateOrbitPlan(o: import('./celestial.js').OrbitState) {
   const fl = currentFlight(),
-    {finiteBurnPanel, mapThrottle, mapStopAssist, flightMap, planner, moonPanel, strip, orbitPanel} =
-      mapPanels(),
+    {
+      finiteBurnPanel,
+      mapThrottle,
+      mapStopAssist,
+      flightMap,
+      planner,
+      moonPanel,
+      strip,
+      orbitPanel,
+      chainPanel
+    } = mapPanels(),
     drawn = $('#planEnabled', 'input').checked,
     // The planner computes while it shows its numbers or draws its orbit.
     planning = drawn || ($('#mapPlanPanel', 'details').open && $('#planCreator', 'details').open);
@@ -691,33 +1278,62 @@ function updateOrbitPlan(o: import('./celestial.js').OrbitState) {
   const node = fl.maneuver,
     others = mapVessels(fl),
     target = others.find(v => v.target && !v.stopped)?.orbit ?? null;
-  const ahead = node ? vesselForecast(fl, node, o) : null;
+  const ahead = node ? vesselForecast(fl, node, o) : null,
+    chain = chainOf(fl);
+  followFlight(fl, node && ahead && !node.complete ? ahead.orbit : null);
+  if (selected > chain.later.length || (selected === 0 && !node))
+    selected = node || !chain.later.length ? 0 : 1;
+  const base = draftBase(fl, o);
+  planner.follow(base.orbit, target);
   planner.showPlan(o, target, ahead);
+  chainPanel.update(fl, chainRows(fl, o, ahead), undoable(), autopilotStatus()?.id === 'burn');
   let draft: import('./maneuver.js').ManeuverPreview | null = null;
   if (planning) {
-    planner.compute(o, target);
+    planner.compute(base.orbit, target);
     let error = '',
       planned: import('./maneuver.js').ManeuverPreview | null = null;
     try {
-      planned = maneuverPreview(flightCenter(), fl.vel, planLocation(), planDeltaV(), fl.universalTime, 2);
+      planned = draftPreview(fl, base);
     } catch (e) {
       error = errorMessage(e);
     }
     if (planner.showCreator(planned, error) && drawn) draft = planned;
   }
   // A finished plan is not drawn any more: the orbit it led to is the one being flown.
-  const plan = node && ahead && !node.complete ? planOnMap(fl, node, o, ahead) : null;
-  $('#alignManeuver', 'button').disabled = $('#clearManeuver', 'button').disabled = !node;
+  const plan = node && ahead && !node.complete ? planOnMap(fl, node, o, ahead) : null,
+    plans = [plan, ...chain.later.map((_, i) => laterOnMap(fl, i + 1))].filter(p => p !== null),
+    shown = plans.find(p => p.index === selected) ?? null;
+  $('#alignManeuver', 'button').disabled = !node;
+  $('#clearManeuver', 'button').disabled = !node && !chain.later.length;
   // The plan that exists is the one these buttons burn; the draft's times are for a craft without one.
-  mapThrottle.update(
-    plan && node ? Math.hypot(...node.remaining) : (draft?.impulse.length() ?? null),
-    plan && node ? (nodeTiming(fl)?.slowFinish ?? null) : null
-  );
-  const finite = finiteBurnPanel.update(draft, node),
-    withFinite = (burn: MapBurn): MapBurn => (finite ? {...burn, preview: {...burn.preview, finite}} : burn);
+  mapThrottle.update(plan && node ? Math.hypot(...node.remaining) : (draft?.impulse.length() ?? null));
+  // It flies the craft as it is now: for a burn after another one it has nothing to say.
+  const finite = base.chained ? finiteBurnPanel.update(null, null) : finiteBurnPanel.update(draft, node),
+    withFinite = (burn: MapBurn): MapBurn =>
+      finite && (burn.kind === 'draft' || burn.index === 0)
+        ? {...burn, preview: {...burn.preview, finite}}
+        : burn;
   if (draft)
-    flightMap.update(o, withFinite({kind: 'draft', preview: draft, components: planDeltaV()}), others, plan);
-  else flightMap.update(o, plan && withFinite(plan), others);
+    flightMap.update(
+      o,
+      withFinite({
+        kind: 'draft',
+        preview: draft,
+        components: planDeltaV(),
+        index: base.index,
+        number: 0,
+        ...(base.chained ? {base: base.orbit} : {})
+      }),
+      others,
+      plans
+    );
+  else
+    flightMap.update(
+      o,
+      shown && withFinite(shown),
+      others,
+      plans.filter(p => p !== shown)
+    );
   setText($('#mapFlightState', 'p'), 'スロットル ' + Math.round(fl.throttle * 100) + '%');
   const apsides = apsisPlan(o),
     impact = surfaceImpactTime(o);
@@ -734,7 +1350,51 @@ function updateOrbitPlan(o: import('./celestial.js').OrbitState) {
         : apsides.caution
   );
   orbitPanel.update(o, apsides, impact, !!fl.landed);
-  moonPanel.update(o, draft ?? plan?.preview ?? null, !!draft, flightMap.moonWarp());
+  // Of several plans the one that goes to the Moon, whichever is selected.
+  const there = plans.find(p => followEncounter(p.preview.orbit)?.enter != null) ?? shown;
+  moonPanel.update(
+    o,
+    draft ?? there?.preview ?? null,
+    draft ? '案：' : there?.number ? 'マニューバ ' + there.number + '：' : 'マニューバ：',
+    flightMap.moonWarp()
+  );
+}
+/** The list of the plans for the panel: null while there is only one. */
+function chainRows(f: Flight, o: OrbitState, ahead: PlanForecast | null): ChainRow[] | null {
+  const chain = chainOf(f),
+    {total} = planNumber(f),
+    // Over the form of a new plan the ones there are stand as a list, also a single one.
+    forming = planCount(f) > 0 && !edited && $('#planCreator', 'details').open;
+  if (!planCount(f) || (total < 2 && !forming)) return null;
+  const row = (
+    node: ManeuverNodeRecord,
+    index: number,
+    orbit: OrbitState | null,
+    more: Partial<ChainRow>
+  ) => ({
+    index,
+    number: planNumber(f, index).number,
+    kind: planKind(node),
+    burnIn: node.universalTime - o.universalTime,
+    deltaV: Math.hypot(...node.remaining),
+    orbit,
+    refusal: '',
+    estimate: false,
+    done: node.complete,
+    begun: !maneuverUntouched(node),
+    selected: index === selected,
+    ...more
+  });
+  return [
+    ...(f.maneuver ? [row(f.maneuver, 0, f.maneuver.complete ? o : (ahead?.orbit ?? null), {})] : []),
+    ...chain.later.map((p, i) =>
+      row(p.node, i + 1, p.orbit, {
+        refusal: p.refusal,
+        estimate: p.estimate,
+        ...(p.place.at === 'moon' ? {kind: '月周回に入る'} : {})
+      })
+    )
+  ];
 }
 const leavesInfluence = (o: import('./celestial.js').OrbitState) =>
   o.body.sphereOfInfluence !== undefined && o.body.radius + o.apoapsis >= o.body.sphereOfInfluence;

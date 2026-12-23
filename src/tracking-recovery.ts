@@ -9,6 +9,7 @@ import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {metrics} from './metrics.js';
 import {$, errorMessage, showModal} from './ui-common.js';
+import {recoveryResult, type RecoveryResult} from './recovery-result.js';
 function hasMapOrbit<R extends {position?: unknown; segments?: unknown}>(
   row: R
 ): row is R & {position: NonNullable<R['position']>; segments: NonNullable<R['segments']>} {
@@ -134,7 +135,7 @@ function appendRecoveryUndo(list: HTMLElement) {
   const text = document.createElement('p'),
     button = document.createElement('button');
   text.textContent = state.recoveryUndo.message + '。再開・追加出発・再読込するまでは取り消せます。';
-  button.textContent = '直前の回収・運用終了を取り消す';
+  button.textContent = '直前の回収・片づけを取り消す';
   button.onclick = () => {
     if (!state.recoveryUndo || JSON.stringify(state.parkedWorld) !== state.recoveryUndo.after) return;
     const after = state.parkedWorld;
@@ -153,32 +154,99 @@ function confirmRecovery(item: import('./world-operations.js').WorldTrackingRow)
   showModal(
     '<div class="eyebrow">MISSION OPERATIONS</div><h2 id="retireTitle"></h2><p id="retireSummary"></p><p>この機体だけを飛行一覧から外します。保存設計と他の機体は保持します。直後に取り消せますが、再開・追加出発・再読込後は取り消せません。</p><button id="confirmRetire">実行</button><button id="cancelRetire">戻る</button>'
   );
-  $('#retireTitle', 'h2').textContent = item.recovery.action + 'の確認';
+  $('#retireTitle', 'h2').textContent = item.recovery.recoverable ? '回収しますか？' : '片づけますか？';
   $('#retireSummary', 'p').textContent = item.name + ' · ' + item.parts + '部品 · ' + item.recovery.reason;
   $('#cancelRetire', 'button').onclick = () => openTracking();
   $('#confirmRetire', 'button').onclick = () => {
     try {
-      const world = state.parkedWorld,
-        id = item.id;
-      if (!world) throw Error('保存された世界がありません');
-      if (id === undefined) throw Error('機体の識別子がありません');
-      const before = structuredClone(world),
-        result = retireWorldVessel(world, id, item.recovery.recoverable ? 'recover' : 'terminate');
-      state.parkedWorld = result.world;
-      if (!hooks.persistWorkspace()) {
-        state.parkedWorld = before;
-        throw Error('保存できなかったため機体を保持しました');
-      }
-      metrics.milestones(result.world.history.slice(-1));
-      state.recoveryUndo = {
-        before,
-        after: JSON.stringify(state.parkedWorld),
-        message: result.removed.name + 'を' + result.removed.action + 'しました'
-      };
+      if (item.id === undefined) throw Error('機体の識別子がありません');
+      const result = item.recovery.recoverable ? recoveredFlight(item.id) : null;
+      retireParked(item.id, item.recovery.recoverable ? 'recover' : 'terminate');
       hooks.refreshCenter();
-      openTracking();
+      if (result) showRecovery(result, true);
+      else openTracking();
     } catch (e) {
       $('#retireSummary', 'p').textContent = errorMessage(e);
     }
   };
 }
+/**
+ * Takes a craft out of the parked world, with its entry in the operations record, saves the world and keeps
+ * what undoes it. Returns what was done, for a message; throws and leaves everything as it was when it cannot.
+ */
+export function retireParked(id: string, mode: 'recover' | 'terminate'): string {
+  const world = state.parkedWorld;
+  if (!world) throw Error('保存された世界がありません');
+  const before = structuredClone(world),
+    result = retireWorldVessel(world, id, mode);
+  state.parkedWorld = result.world;
+  if (!hooks.persistWorkspace()) {
+    state.parkedWorld = before;
+    throw Error('保存できなかったため機体を保持しました');
+  }
+  metrics.milestones(result.world.history.slice(-1));
+  const message = result.removed.name + (mode === 'recover' ? ' を回収しました' : ' を片づけました');
+  state.recoveryUndo = {before, after: JSON.stringify(state.parkedWorld), message};
+  return message;
+}
+/** What a craft of the parked world brings home when it is recovered now; null when that is no more than a line. */
+export function recoveredFlight(id: string): RecoveryResult | null {
+  const world = state.parkedWorld,
+    vessel = world?.vessels.find(v => v.vesselId === id);
+  if (!world || !vessel) return null;
+  try {
+    return recoveryResult(vessel, world.universalTime, world.history, localStorage);
+  } catch {
+    // The result is a word of thanks: whatever is wrong with it must not hold up the recovery.
+    return null;
+  }
+}
+/** The result of a flight whose craft has just been recovered. `tracking`: asked for in the tracking station. */
+export function showRecovery(result: RecoveryResult, tracking = false): void {
+  showModal('');
+  const body = $('#modalBody', 'div'),
+    band = document.createElement('div'),
+    title = document.createElement('h2'),
+    deed = document.createElement('p'),
+    actions = document.createElement('div'),
+    close = document.createElement('button'),
+    table = (rows: RecoveryResult['steps']) => {
+      const list = document.createElement('dl');
+      list.className = 'recoveryRows';
+      for (const [label, value] of rows) {
+        const term = document.createElement('dt'),
+          data = document.createElement('dd');
+        term.textContent = label;
+        data.textContent = value;
+        list.append(term, data);
+      }
+      return list;
+    };
+  band.className = 'eyebrow';
+  band.textContent = '回収完了';
+  // The player's own name stays as it is in every language.
+  title.translate = false;
+  title.textContent = result.name;
+  deed.className = 'recoveryDeed';
+  deed.textContent = result.deed;
+  actions.className = 'choiceActions';
+  close.className = 'primary';
+  close.textContent = 'とじる';
+  close.onclick = () => $('#modal', 'dialog').close();
+  actions.append(close);
+  if (tracking) {
+    const back = document.createElement('button');
+    back.textContent = '追跡施設へもどる';
+    back.onclick = () => {
+      $('#modal', 'dialog').close();
+      openTracking();
+    };
+    actions.append(back);
+  }
+  body.append(band, title, deed, table(result.steps), table(result.figures), actions);
+  // The name comes first: on a low screen the button lies under it.
+  close.focus({preventScroll: true});
+}
+/** Whether this craft of the parked world stands or floats still and whole, so that it can be recovered. */
+export const canRecoverParked = (id: string): boolean =>
+  worldTrackingList(state.parkedWorld).some(row => row.id === id && row.recovery.recoverable);

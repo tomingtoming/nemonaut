@@ -64,13 +64,13 @@ export function createManeuverNode(
   {plannedThrottle, rendezvous, onAlignment}: ManeuverNodeOptions = {}
 ): ManeuverNodeRecord {
   if (onAlignment && (rendezvous !== undefined || plannedThrottle !== undefined))
-    throw Error('今すぐの計画には推力契約を付けられません');
+    throw Error('今すぐのマニューバには推力契約を付けられません');
   if (rendezvous !== undefined) {
     validateRendezvousBurn(rendezvous);
     if (plannedThrottle !== undefined) throw Error('噴射契約が重複しています');
   }
   if (plannedThrottle !== undefined && ![0.01, 0.1, 1].includes(plannedThrottle))
-    throw Error('計画推力が不正です');
+    throw Error('指定推力が不正です');
   if (Math.abs(preview.deltaV) < 0.5) throw Error('固定するΔvは0.5 m/s以上にしてください');
   return {
     universalTime: preview.universalTime,
@@ -104,13 +104,13 @@ export const guidedPlanLabel = (
   node: ManeuverNodeRecord | null | undefined,
   own: boolean,
   text: string
-): string => (node && !node.complete && !own ? '今の計画を置き換える（' + text + '）' : text);
+): string => (node && !node.complete && !own ? '今のマニューバを置き換える（' + text + '）' : text);
 /** Why the burn of this plan cannot be changed on the map ('' when it can). */
 export function maneuverEditRefusal(node: ManeuverNodeRecord, now: number): string {
-  if (node.complete) return '噴射済みの計画です';
+  if (node.complete) return '噴射済みのマニューバです';
   if (node.capture || node.returnPlan || node.departure || node.rendezvous)
-    return '専用の計画（会合・月・帰還）は、作った欄で作り直してください';
-  if (!(node.universalTime > now)) return '計画時刻を過ぎています。先に新しい時刻を選んでください';
+    return '専用のマニューバ（会合・月・帰還）は、作った欄で作り直してください';
+  if (!(node.universalTime > now)) return '予定時刻を過ぎています。先に新しい時刻を選んでください';
   return '';
 }
 /** The prograde / normal / radial parts of a node's burn, for giving the same burn another time. */
@@ -156,12 +156,13 @@ export function validateManeuverNode(
       throw Error('会合噴射契約が不正です');
   }
   if (value.plannedThrottle !== undefined && ![0.01, 0.1, 1].includes(value.plannedThrottle))
-    throw Error('計画推力の保存値が不正です');
+    throw Error('指定推力の保存値が不正です');
   if (value.executionThrottle !== undefined && ![0.01, 0.1, 1].includes(value.executionThrottle))
-    throw Error('計画推力の保存値が不正です');
+    throw Error('指定推力の保存値が不正です');
   if (value.tolerance !== undefined && ![0.5, 0.05].includes(value.tolerance))
     throw Error('噴射精度の保存値が不正です');
-  if (value.goal !== undefined && !validPlannerGoal(value.goal)) throw Error('計画の目的の保存値が不正です');
+  if (value.goal !== undefined && !validPlannerGoal(value.goal))
+    throw Error('マニューバの目的の保存値が不正です');
   if (value.stopAtTarget !== undefined && typeof value.stopAtTarget !== 'boolean')
     throw Error('噴射停止支援の保存値が不正です');
   if (
@@ -173,7 +174,7 @@ export function validateManeuverNode(
       value.returnPlan !== undefined ||
       value.departure !== undefined)
   )
-    throw Error('今すぐの噴射計画の保存値が不正です');
+    throw Error('今すぐのマニューバの保存値が不正です');
   if (
     value.universalTime !== undefined &&
     (!Number.isFinite(value.universalTime) || value.universalTime < 0 || value.universalTime > 1e12)
@@ -194,7 +195,7 @@ export function validateManeuverNode(
     new T.Vector3(...value.impulse).length() > 10000.001 ||
     (!value.complete && new T.Vector3(...value.remaining).length() < (value.tolerance ?? 0.5))
   )
-    throw Error('マニューバ計画の保存値が不正です');
+    throw Error('マニューバの保存値が不正です');
   if (value.capture !== undefined) {
     const c = value.capture;
     if (
@@ -210,7 +211,7 @@ export function validateManeuverNode(
       Math.abs(c.midTime - value.universalTime - c.duration / 2) > 0.001 ||
       Math.abs(c.deltaV - new T.Vector3(...value.impulse).length()) > 0.001
     )
-      throw Error('月周回計画の保存値が不正です');
+      throw Error('月周回マニューバの保存値が不正です');
   }
   if (value.returnPlan !== undefined) {
     const r = value.returnPlan;
@@ -239,7 +240,7 @@ export function validateManeuverNode(
       Math.abs(r.midTime - value.universalTime - r.duration / 2) > 0.001 ||
       Math.abs(r.deltaV - new T.Vector3(...value.impulse).length()) > 0.001
     )
-      throw Error('母星帰還計画の保存値が不正です');
+      throw Error('母星帰還マニューバの保存値が不正です');
   }
   if (value.departure !== undefined) {
     const d = value.departure;
@@ -258,7 +259,7 @@ export function validateManeuverNode(
       Math.abs(d.midTime - value.universalTime - d.duration / 2) > 0.001 ||
       Math.abs(d.deltaV - new T.Vector3(...value.impulse).length()) > 0.001
     )
-      throw Error('月遷移計画の保存値が不正です');
+      throw Error('月遷移マニューバの保存値が不正です');
   }
   return structuredClone(value);
 }

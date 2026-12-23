@@ -8,6 +8,7 @@ import {selectDockingPorts} from './relative-navigation.js';
 import {drawPortScope} from './port-scope.js';
 import {formatDistance} from './orbit-readout.js';
 import {portGuidance} from './port-navigation.js';
+import {lostPlans} from './maneuver-chain.js';
 import {dockingStatus, dockVessels, undockVessel} from './docking.js';
 import {canControl} from './fleet.js';
 import {PARTS} from './catalog.js';
@@ -138,9 +139,10 @@ export function updateDocking() {
         button.textContent = '結合ポートを分離';
         button.onclick = () => {
           try {
+            const lost = lostPlans(currentFlight());
             hooks.refreshDockedFlight(undockVessel(currentFlight(), id));
             uses().gameAudio().play('stage');
-            notify('再分離しました。相手機体を目標に指定できます。');
+            notify('再分離しました。相手機体を目標に指定できます。' + lost);
           } catch (e) {
             notify(errorMessage(e));
           }
@@ -190,9 +192,10 @@ export function updateDocking() {
     try {
       const live = currentFlight();
       if (!target) throw Error('目標の機体がありません');
+      const lost = lostPlans(live);
       hooks.refreshDockedFlight(dockVessels(live, target, ownId, targetId));
       uses().gameAudio().play('dock');
-      notify('ドッキング完了。1機として操縦できます。');
+      notify('ドッキング完了。1機として操縦できます。' + lost);
     } catch (e) {
       notify(errorMessage(e));
     }

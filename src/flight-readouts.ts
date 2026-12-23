@@ -15,9 +15,11 @@ import {flightPanels} from './flight-panels.js';
 import {maneuverCountdown} from './map-throttle.js';
 import {drawMarker, SAS_MARKERS, type MarkerKind} from './navball-markers.js';
 import {notify} from './ui-common.js';
+import {formatDuration} from './orbit-plan.js';
 import {nodeTiming, noseOff, offAxisText, spendsPlan} from './node-timing.js';
 import {orbitReadout} from './orbit-readout.js';
 import {airBelow} from './periapsis-watch.js';
+import {planNumber} from './maneuver-chain.js';
 import {driftText, planDrift} from './vessel-forecast.js';
 import {state} from './app-state.js';
 import type {Flight} from './core.js';
@@ -67,7 +69,7 @@ export function mountFlightReadouts(): void {
     };
   host.id = 'flightReadouts';
   const orbit = section('orbitReadout', '軌道の計器'),
-    plan = section('nodeReadout', '噴射計画の計器'),
+    plan = section('nodeReadout', 'マニューバの計器'),
     two = '現在の速度から求めた二体軌道の値。今後の噴射・空気抵抗は含みません。',
     bar = document.createElement('i'),
     fill = document.createElement('i');
@@ -92,7 +94,7 @@ export function mountFlightReadouts(): void {
     period: add(orbit, '周期', '軌道を1周する時間', 'extra'),
     eccentricity: add(orbit, '離心率', '0で真円、1以上で脱出軌道', 'extra'),
     plan,
-    deltaV: add(plan, '噴射 Δv', '噴射計画の残りΔv。棒は計画全体のうちの残り', 'main'),
+    deltaV: add(plan, '噴射 Δv', 'マニューバの残りΔv。棒はマニューバ全体のうちの残り', 'main'),
     bar,
     fill,
     ignition: add(plan, '点火まで', ''),
@@ -129,7 +131,7 @@ function drawButtonMark(mark: HTMLCanvasElement, kind: MarkerKind | undefined, d
 }
 /** The navball's mark on each SAS button: the buttons are the legend of the ball. */
 function markSasButtons(): void {
-  for (const button of document.querySelectorAll<HTMLButtonElement>('#sasDirections button')) {
+  for (const button of document.querySelectorAll<HTMLButtonElement>('#sasDirections [data-mode]')) {
     const mark = document.createElement('canvas');
     mark.setAttribute('aria-hidden', 'true');
     drawButtonMark(mark, SAS_MARKERS[button.dataset.mode ?? '']);
@@ -138,21 +140,35 @@ function markSasButtons(): void {
 }
 let targetFrame = '';
 /**
- * While the readout and the ball show the velocity against the target, the ball's yellow marks are no
- * longer where SAS 順行 and 逆行 steer (the flight's ground or orbit frame): those two buttons name their
- * frame and turn their mark grey, and 相対逆行 takes the mark of the retrograde it follows.
+ * While the readout and the ball show the velocity against the target, 順行 follows that velocity as the
+ * ball's yellow mark does (steered-attitude.ts) and says so; the retrograde of it is 相対逆行, which takes
+ * its mark. 逆行 stays the flight's ground or orbit frame's: it names that frame and turns its mark grey.
  */
 export function markTargetFrame(f: Flight, target: boolean): void {
   const key = target ? f.navigationFrame : '';
   if (key === targetFrame) return;
   targetFrame = key;
-  for (const button of document.querySelectorAll<HTMLButtonElement>('#sasDirections button')) {
+  for (const button of document.querySelectorAll<HTMLButtonElement>('#sasDirections [data-mode]')) {
     const mode = button.dataset.mode ?? '',
       mark = button.querySelector('canvas');
     if (!mark || !['prograde', 'retrograde', 'relativeRetrograde'].includes(mode)) continue;
     const relative = mode === 'relativeRetrograde';
-    drawButtonMark(mark, relative && target ? 'retrograde' : SAS_MARKERS[mode], target && !relative);
+    drawButtonMark(
+      mark,
+      relative && target ? 'retrograde' : SAS_MARKERS[mode],
+      target && mode === 'retrograde'
+    );
     if (relative) continue;
+    if (mode === 'prograde') {
+      if (target) button.dataset.steers = 'relativePrograde';
+      else delete button.dataset.steers;
+      sasLabel(button, target ? '相対順行' : sasDirectionName(mode, 'orbit'));
+      button.title = target
+        ? '相対順行：目標に対する速度の向き。軌道や地面に対する順行は、速度の表示を切り替えてから'
+        : '順行';
+      button.setAttribute('aria-label', 'SAS ' + (target ? '相対順行' : '順行'));
+      continue;
+    }
     const name = sasDirectionName(mode, target ? 'target' : 'orbit', f.navigationFrame);
     sasLabel(button, name);
     button.title = target
@@ -170,7 +186,8 @@ let pending: {node: object; flown: boolean} | null = null;
 function noteCut(f: Flight, node: ReturnType<typeof nodeTiming>): void {
   const plan = f.maneuver;
   if (pending && pending.node === plan && node?.complete && !pending.flown)
-    if (plan.stopAtTarget && f.throttle === 0) notify('計画のΔvに達したので推力を切りました');
+    if (plan.stopAtTarget && f.throttle === 0 && node.remaining < 1)
+      notify('マニューバのΔvに達したので推力を切りました');
   pending = plan && node && !node.complete ? {node: plan, flown: burnFlying()} : null;
 }
 /** The plan being burnt, until the engine rests: past its end the row asks for the throttle to go to 0. */
@@ -197,11 +214,11 @@ function showAscentBurn(rows: Readouts, burn: AscentBurn, f: Flight): T.Vector3 
 }
 /** An autopilot holds the attitude and the navigation frame of the piloted vessel. */
 export function autopilotFlying(): boolean {
-  const {maneuverPanel, orbitalPanel, cruisePanel} = flightPanels();
+  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels();
   return (
-    !!state.launchPilot ||
     maneuverPanel.active ||
     orbitalPanel.active ||
+    landingPanel.active ||
     cruisePanel.active ||
     dockingPilot.active ||
     autopilotStatus() !== null
@@ -216,7 +233,12 @@ export function chuteOut(f: Pick<Flight, 'chutes'>): 'open' | 'reefed' | '' {
 export function updateFlightReadouts(f: Flight): T.Vector3 | null {
   if (!rows) return null;
   const o = f.orbit ?? bodyOrbitState(flightCenter(), f.vel, f.universalTime),
-    orbit = orbitReadout(o, f.landed || !!f.telemetry.groundContact, chuteOut(f));
+    orbit = orbitReadout(
+      o,
+      f.landed || !!f.telemetry.groundContact,
+      chuteOut(f),
+      autopilotStatus()?.touchdownIn
+    );
   setText(rows.apoapsis.value, orbit.apoapsis);
   setText(rows.toApoapsis.value, orbit.toApoapsis);
   setText(rows.periapsis.value, orbit.periapsis);
@@ -261,25 +283,28 @@ export function updateFlightReadouts(f: Flight): T.Vector3 | null {
     spending = burning && !clock?.turning && spendsPlan(node, thrust, ignitionIn),
     overdue = !automatic && !spending && node.overdue,
     // Cut off by hand on the way: there is no ignition to count to, as on the map.
-    cut = !automatic && !spending && !node.overdue && !node.onAlignment && ignitionIn < 0;
+    cut = !automatic && !spending && !node.overdue && (node.partial || (!node.onAlignment && ignitionIn < 0));
   if (!burning) ranOn = null;
   // The burn that finished the plan goes on past it; a later one has nothing to do with it.
   if (burning && !node.complete) ranOn = f.maneuver ?? null;
   const past = burning && node.complete && ranOn === f.maneuver;
   const armed = !automatic && f.maneuver?.stopAtTarget === true;
+  const {number, total} = planNumber(f);
   // Δv spent another way than the plan's shortens what is left without bringing its orbit nearer.
   const drift = automatic ? '' : planDrift(f);
   rows.deltaV.row.classList.toggle('warn', !!drift);
   setText(
     rows.deltaV.label,
-    drift && drift !== 'late' ? '軌道変化 Δv' : armed && !node.complete ? 'Δv 自動停止' : '噴射 Δv'
+    (drift && drift !== 'late' ? '軌道変化 Δv' : armed && !node.complete ? 'Δv 自動停止' : '噴射 Δv') +
+      // Which of several plans it is: '噴射 Δv 1/3'.
+      (total > 1 ? ' ' + number + '/' + total : '')
   );
   setTitle(
     rows.deltaV.row,
     driftText(drift) ||
       (armed
-        ? '噴射計画の残りΔv。「計画のΔvに達したら噴射を止める」が入っています：残りが0になると推力を0%にします（軌道マップの計画で切れます）'
-        : '噴射計画の残りΔv。棒は計画全体のうちの残り')
+        ? 'マニューバの残りΔv。「マニューバのΔvに達したら噴射を止める」が入っています：残りが0になると推力を0%にします（軌道マップのマニューバで切れます）'
+        : 'マニューバの残りΔv。棒はマニューバ全体のうちの残り')
   );
   // A finished plan counts nothing more: what a later burn adds is not its Δv.
   const counted = !node.complete || past || node.remaining < 1;
@@ -307,7 +332,7 @@ export function updateFlightReadouts(f: Flight): T.Vector3 | null {
   );
   setTitle(
     rows.ignition.row,
-    '噴射を始める時刻まで。噴射時間の半分だけ計画地点より前に始めます（開始時刻つきの計画はその時刻）'
+    '噴射を始める時刻まで。噴射時間の半分だけ噴射地点より前に始めます（開始時刻つきのマニューバはその時刻）'
   );
   rows.ignition.row.classList.toggle('warn', overdue || past);
   rows.ignition.row.classList.toggle(
@@ -336,9 +361,11 @@ export function updateFlightReadouts(f: Flight): T.Vector3 | null {
       ? '点火済みのロケットエンジンがあると表示します'
       : node.staged
         ? '今の段だけではΔvが足りません。燃え尽きたら次の段へ進めて続ける場合の、合計の噴射時間（各段の推力と重さで計算）'
-        : node.slowFinish !== null
-          ? '残りΔvの噴射にかかる時間。この計画は最後の10 m/sを10%、2 m/sを1%に絞って終える時間を含みます'
-          : '残りΔvの噴射にかかる時間。待機中は計画の推力（指定がなければ100%）、噴射中はいまの推力で計算'
+        : node.slowFinish !== null && !automatic
+          ? '残りΔvを自分で噴射するときの時間（100%のまま）。自動噴射は最後を絞るので ' +
+            formatDuration(node.slowFinish) +
+            ' かかります'
+          : '残りΔvの噴射にかかる時間。待機中はマニューバの推力（指定がなければ100%）、噴射中はいまの推力で計算'
   );
   rows.burn.row.classList.toggle('warn', !node.enough && !node.complete);
   const angle = noseOff(f);

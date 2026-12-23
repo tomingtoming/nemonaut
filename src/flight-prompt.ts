@@ -43,6 +43,8 @@ export interface AlertInput {
   thrust: boolean;
   fuelRatio: number;
   heat: 'ok' | 'warning' | 'over';
+  /** The hottest part's share of its limit while the air heats the craft (thermal-info.ts); null otherwise. */
+  entry?: {share: number; name: string} | null;
   /** The store of electricity (attitude-state.ts); null without one. */
   battery?: {empty: boolean; low: boolean; stored: number; capacity: number} | null;
   /** Why the charge falls (power-report.ts), '' while it lasts. */
@@ -51,14 +53,26 @@ export interface AlertInput {
   stalled: boolean;
 }
 export interface Alert {
-  level: 'warn' | 'danger';
+  level: 'info' | 'warn' | 'danger';
   text: string;
+  title?: string;
 }
 /** Warnings a pilot must not miss; most severe first. */
 export function flightAlerts(i: AlertInput): Alert[] {
   const alerts: Alert[] = [];
   if (i.crashed) return alerts;
   if (i.heat === 'over') alerts.push({level: 'danger', text: '機内温度 限界'});
+  if (i.entry) {
+    const share = Math.round(i.entry.share * 100);
+    alerts.push({
+      level: share >= 90 ? 'danger' : share >= 70 ? 'warn' : 'info',
+      text: '空気の熱 ' + share + '%',
+      title:
+        'いちばん熱い部品（' +
+        i.entry.name +
+        '）が、こわれる温度までどこまで熱くなったか。100%でこわれます。熱シールドの面を進む方へ'
+    });
+  }
   if (i.stalled) alerts.push({level: 'danger', text: '失速'});
   if (i.thrust && i.started && i.fuelRatio <= 0) alerts.push({level: 'danger', text: '燃料切れ'});
   else if (i.thrust && i.started && i.fuelRatio < 0.1)

@@ -48,7 +48,7 @@ test('retractable gear is a part property: aircraft gear and its large variants,
 test('the controls panel lists G (touch: the gear button) only for craft with retractable gear', () => {
   const row = rows => rows.find(r => r.action === 'ギアの出し入れ');
   assert.equal(row(vesselControls(preset('plane'))).how, 'G');
-  assert.match(row(vesselControls(preset('plane'), {touch: true})).how, /「ギア上げ \/ 下げ」/);
+  assert.match(row(vesselControls(preset('plane'), {touch: true})).how, /「ギア上げ」「ギア下げ」/);
   for (const kind of ['rover', 'rocket', 'sub'])
     assert.equal(row(vesselControls(preset(kind))), undefined, kind);
   const camera = vesselControls(preset('rocket')).find(r => r.action === 'カメラを機体に合わせる');
