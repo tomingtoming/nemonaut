@@ -1,6 +1,6 @@
 import type {SpoilerMode} from './wing-section.js';
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 import {normalizeSymmetry} from './symmetry.js';
 import {fuelNetworks, type FuelMap, type FuelNetworks} from './resources.js';
 import {bodyOrbitState, type OrbitState} from './celestial.js';
@@ -143,7 +143,7 @@ export function fractureVessel(
   if (f.failureDynamics || !failedIds.length) return;
   const components = fractureComponents(f.parts, failedIds);
   const priority = (c: FractureComponent): number =>
-    c.parts.some(p => PARTS[p.type].control) ? (c.wreck ? 1 : 2) : c.wreck ? -1 : 0;
+    c.parts.some(p => spec(p).control) ? (c.wreck ? 1 : 2) : c.wreck ? -1 : 0;
   components.sort((a, b) => priority(b) - priority(a) || b.parts.length - a.parts.length);
   const before = {
     ...f,

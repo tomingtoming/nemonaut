@@ -7,7 +7,20 @@ import {mountFlightPause} from '../dist/flight-pause.js';
 test('help covers the autopilots, SAS, the navball marks, warp and the map; touch rows name no key', () => {
   assert.deepEqual(
     HELP_TOPICS.map(t => t.id),
-    ['ascent', 'burn', 'landing', 'aircraft', 'marine', 'sas', 'marks', 'target', 'moon', 'warp', 'map']
+    [
+      'ascent',
+      'burn',
+      'landing',
+      'aircraft',
+      'marine',
+      'sas',
+      'marks',
+      'target',
+      'moon',
+      'icemoon',
+      'warp',
+      'map'
+    ]
   );
   for (const topic of HELP_TOPICS)
     for (const touch of [false, true]) {

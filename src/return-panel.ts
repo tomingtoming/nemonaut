@@ -1,3 +1,5 @@
+import {satelliteById} from './bodies.js';
+import {bodyTexts, named} from './body-names.js';
 import {mountManeuverStop, type StopFlight} from './maneuver-stop.js';
 import {
   maneuverBurnAvailable,
@@ -43,8 +45,9 @@ export function mountReturnPanel(
   panel.id = 'returnPanel';
   panel.hidden = true;
   panel.innerHTML =
-    '<summary>月から母星へ帰るマニューバ</summary><p class="returnStatus" role="status"></p><p class="returnNumbers"></p><label>瞬間噴射で狙う母星近点<select class="returnTarget" aria-label="帰還目標近点"><option value="" disabled>旧マニューバ · 目標高度の保存なし</option><option value="35000" selected>35 km · 大気接近</option><option value="15000">15 km · 帰還カプセル向け</option></select></label><small>有限噴射後の予測近点はこの値からずれます。固定後の予測を確認してください。15 kmはLuna Returnで検証した条件です。</small><button class="returnPlan">帰還マニューバを固定・SAS整列</button><div><button class="returnFull">帰還噴射100%</button><button class="returnFine">帰還微調整10%</button><button class="returnPrecise">帰還微調整1%</button><button class="returnStop">帰還噴射を停止</button></div><details class="flightHelp"><summary>帰還の手順と予測の範囲</summary><small>点火済み段・スロットル0でマニューバを固定。開始60秒前に高速航行を解除し、SAS予定噴射で方向差を小さくします。開始時刻に100%、残り10 m/sで10%、残り2 m/sで1%へ。目標到達の表示で即座に停止してください。点火・推力調整は手動です。停止支援は下のチェックで選択できます。</small><small>月脱出時の母星軌道から大気接近を計画します。有限噴射の予測も理想整列と指定操作が前提です。手動操作の遅れで近点は変わるため、月脱出後の実際の母星近点を確認してください。SOI境界では通常速度で境界を通過してから再加速。大気手前で高速航行を解除します。Luna Returnは15 kmを選んで作成し、母星接近後にSpaceで推進部を分離、SAS逆行、再度SpaceまたはHでパラシュートを待機。既存のSeleneには耐熱帰還装備がなく、このマニューバだけで安全着地はできません。</small></details>';
+    '<summary>モナカから母星へ帰るマニューバ</summary><p class="returnStatus" role="status"></p><p class="returnNumbers"></p><label>瞬間噴射で狙う母星近点<select class="returnTarget" aria-label="帰還目標近点"><option value="" disabled>旧マニューバ · 目標高度の保存なし</option><option value="35000" selected>35 km · 大気接近</option><option value="15000">15 km · 帰還カプセル向け</option></select></label><small>有限噴射後の予測近点はこの値からずれます。固定後の予測を確認してください。15 kmはMeridian Returnで検証した条件です。</small><button class="returnPlan">帰還マニューバを固定・SAS整列</button><div><button class="returnFull">帰還噴射100%</button><button class="returnFine">帰還微調整10%</button><button class="returnPrecise">帰還微調整1%</button><button class="returnStop">帰還噴射を停止</button></div><details class="flightHelp"><summary>帰還の手順と予測の範囲</summary><small>点火済み段・スロットル0でマニューバを固定。開始60秒前に高速航行を解除し、SAS予定噴射で方向差を小さくします。開始時刻に100%、残り10 m/sで10%、残り2 m/sで1%へ。目標到達の表示で即座に停止してください。点火・推力調整は手動です。停止支援は下のチェックで選択できます。</small><small>モナカ脱出時の母星軌道から大気接近を計画します。有限噴射の予測も理想整列と指定操作が前提です。手動操作の遅れで近点は変わるため、モナカ脱出後の実際の母星近点を確認してください。SOI境界では通常速度で境界を通過してから再加速。大気手前で高速航行を解除します。Meridian Returnは15 kmを選んで作成し、母星接近後にSpaceで推進部を分離、SAS逆行、再度SpaceまたはHでパラシュートを待機。熱シールドとパラシュートのない機体は、このマニューバだけでは安全に降りられません。</small></details>';
   host.before(panel);
+  const words = bodyTexts(panel);
   const stopAssist = mountManeuverStop(panel, getFlight, 'returnPlan');
   let message = '',
     vessel: ReturnPanelFlight | null | undefined = null;
@@ -88,8 +91,10 @@ export function mountReturnPanel(
     const f = getFlight(),
       node = f?.maneuver,
       meta = node?.returnPlan;
-    panel.hidden = !f || (f.orbit?.bodyId !== 'moon' && !meta);
+    panel.hidden = !f || (!satelliteById(f.orbit?.bodyId) && !meta);
     if (panel.hidden || !f) return;
+    if (satelliteById(f.orbit?.bodyId)) words(f.orbit && {id: f.orbit.bodyId});
+    const about = (text: string) => named(text, f.orbit?.bodyId);
     if (vessel !== f) {
       vessel = f;
       message = '';
@@ -106,7 +111,7 @@ export function mountReturnPanel(
     const status = element(panel, '.returnStatus', 'p'),
       numbers = element(panel, '.returnNumbers', 'p');
     if (!meta || !node) {
-      status.textContent = message || '月周回・点火済み段・噴射停止から計画します。';
+      status.textContent = message || about('モナカ周回・点火済み段・噴射停止から計画します。');
       numbers.textContent = '';
       return;
     }
@@ -130,8 +135,8 @@ export function mountReturnPanel(
               ? f.throttle > 0
                 ? '目標Δv到達：今すぐ噴射停止'
                 : o.bodyId === 'moon'
-                  ? '噴射終了。月を脱出した後の母星軌道を確認'
-                  : '月脱出済み。母星への接近を確認してください'
+                  ? about('噴射終了。モナカを脱出した後の母星軌道を確認')
+                  : '衛星を脱出済み。母星への接近を確認してください'
               : until > 0
                 ? '帰還噴射開始まで ' + formatDuration(until)
                 : f.throttle > 0

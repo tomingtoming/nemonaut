@@ -1,5 +1,14 @@
 import * as T from 'three';
-import {MOON, bodyState, relativeMotion, referenceBody, advanceCelestialOrbit} from './celestial.js';
+import {
+  MOON,
+  bodyState,
+  type Satellite,
+  relativeMotion,
+  referenceBody,
+  advanceCelestialOrbit
+} from './celestial.js';
+import {orbitingById} from './bodies.js';
+import {nearEdges} from './coast-orbit.js';
 
 export interface TrajectoryBurn {
   time: number;
@@ -13,6 +22,8 @@ export interface TrajectoryOptions {
   samples?: number;
   chunk?: number;
   burn?: TrajectoryBurn | null;
+  /** The moon whose place is recorded with the path and whose nearest point is looked for. */
+  moon?: Satellite;
 }
 export interface TrajectoryAsyncOptions extends TrajectoryOptions {
   signal?: AbortSignal | null;
@@ -25,7 +36,14 @@ export interface TrajectoryPoint {
   bodyId: import('./celestial.js').CelestialBodyId;
 }
 export type TrajectoryEvent =
-  {type: 'burn'; time: number} | {type: 'enter-moon' | 'leave-moon'; time: number; position: number[]};
+  | {type: 'burn'; time: number}
+  | {
+      type: 'enter-moon' | 'leave-moon';
+      /** Of the moon whose sphere of influence it is. */
+      bodyId: import('./celestial.js').CelestialBodyId;
+      time: number;
+      position: number[];
+    };
 export interface TrajectoryClosest {
   time: number;
   distance: number;
@@ -65,7 +83,8 @@ export function* trajectorySteps(
     maxSteps = 100000,
     samples = 800,
     chunk = 256,
-    burn = null
+    burn = null,
+    moon: goal = MOON
   }: TrajectoryOptions = {}
 ): Generator<TrajectoryProgress, TrajectoryResult, void> {
   if (
@@ -115,18 +134,18 @@ export function* trajectorySteps(
   const sample = (): TrajectoryPoint => ({
     time: now,
     position: pos.toArray(),
-    moon: bodyState(MOON, now).position.toArray(),
+    moon: bodyState(goal, now).position.toArray(),
     bodyId: body.id
   });
   const remember = () => {
     const point = sample();
     if (points.at(-1)?.time !== now) points.push(point);
   };
-  // The closer of best and the current moon distance (best stays when not beaten).
+  // The closer of best and the current distance of that moon (best stays when not beaten).
   const closer = (best: TrajectoryClosest | null): TrajectoryClosest => {
-    const distance = pos.distanceTo(bodyState(MOON, now).position);
+    const distance = pos.distanceTo(bodyState(goal, now).position);
     return !best || distance < best.distance
-      ? {time: now, distance, altitude: distance - MOON.radius, position: pos.toArray()}
+      ? {time: now, distance, altitude: distance - goal.radius, position: pos.toArray()}
       : best;
   };
   remember();
@@ -151,11 +170,14 @@ export function* trajectorySteps(
     }
     // Limit angular advance and approach to the SOI. A small crossing step
     // bounds the discontinuity error of the same patched-conic flight model.
-    const moon = bodyState(MOON, now),
-      moonRange = pos.distanceTo(moon.position),
-      moonSpeed = vel.clone().sub(moon.velocity).length();
-    const boundary = Math.abs(moonRange - MOON.sphereOfInfluence),
-      crossingStep = Math.max(0.02, (boundary / Math.max(1, moonSpeed)) * 0.5);
+    let crossingStep = Infinity;
+    for (const edge of nearEdges(body)) {
+      const moon = bodyState(edge, now),
+        moonRange = pos.distanceTo(moon.position),
+        moonSpeed = vel.clone().sub(moon.velocity).length(),
+        boundary = Math.abs(moonRange - edge.sphereOfInfluence);
+      crossingStep = Math.min(crossingStep, Math.max(0.02, (boundary / Math.max(1, moonSpeed)) * 0.5));
+    }
     const clearance = altitude - body.atmosphereTop,
       surfaceStep = Math.max(0.02, (clearance / Math.max(1, local.velocity.length())) * 0.5);
     let dt = Math.min(
@@ -178,7 +200,9 @@ export function* trajectorySteps(
     const nextBody = referenceBody(pos, now);
     if (nextBody.id !== body.id) {
       events.push({
-        type: nextBody.id === 'moon' ? 'enter-moon' : 'leave-moon',
+        ...(orbitingById(nextBody.id)?.parent === body.id
+          ? {type: 'enter-moon', bodyId: nextBody.id}
+          : {type: 'leave-moon', bodyId: body.id}),
         time: now,
         position: pos.toArray()
       });
@@ -228,7 +252,8 @@ export function predictTrajectory(
 // analytical ephemeris; do not compare nearest samples at different times.
 export function trajectoryAt(
   result: Pick<TrajectoryResult, 'startTime' | 'endTime' | 'points'>,
-  time: number
+  time: number,
+  moon: Satellite = MOON
 ): {time: number; position: number[]; moon: number[]; clamped: boolean} {
   const t = Math.max(result.startTime, Math.min(result.endTime, time)),
     points = result.points;
@@ -245,7 +270,7 @@ export function trajectoryAt(
   return {
     time: t,
     position: a.position.map((n, i) => n + (b.position[i] - n) * fraction),
-    moon: bodyState(MOON, t).position.toArray(),
+    moon: bodyState(moon, t).position.toArray(),
     clamped: t !== time
   };
 }

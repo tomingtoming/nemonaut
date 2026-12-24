@@ -1,7 +1,8 @@
 import {setTarget, selectDockingPorts} from './relative-navigation.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {fleet, canControl} from './fleet.js';
 import {dockingStatus, dockVessels, undockVessel, type DockingStatus} from './docking.js';
+import {playerName} from './player-name.js';
 type Flight = import('./core.js').Flight;
 export interface PortTarget {
   id: string;
@@ -19,7 +20,7 @@ export interface PortWindowState {
 }
 export function portWindowState(f: Flight, id: string, targetId: string): PortWindowState | null {
   const part = f?.parts.find(p => p.id === id);
-  if (!part || !PARTS[part.type].docking) return null;
+  if (!part || !spec(part).docking) return null;
   const partner = f.parts.find(p => p.id === part.dockPartner),
     targets = partner
       ? []
@@ -27,10 +28,11 @@ export function portWindowState(f: Flight, id: string, targetId: string): PortWi
           .filter(v => v !== f && !v.crashed)
           .flatMap(v =>
             v.parts
-              .filter(p => PARTS[p.type].docking && !p.dockPartner)
+              .filter(p => spec(p).docking && !p.dockPartner)
               .map(p => ({
                 id: p.id,
-                name: (v.vesselName || '名称未設定の機体') + ' · ポート ' + (v.parts.indexOf(p) + 1),
+                name:
+                  (playerName(v.vesselName) || '名称未設定の機体') + ' · ポート ' + (v.parts.indexOf(p) + 1),
                 vessel: v
               }))
           );

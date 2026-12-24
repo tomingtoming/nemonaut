@@ -8,6 +8,7 @@ type PartVector = import('./catalog.js').PartVector;
 export interface AssemblyRow {
   id: string;
   type: FlightPart['type'];
+  shape: FlightPart['shape'];
   stage: number;
   depth: number;
   count: number;
@@ -51,7 +52,7 @@ export function assemblyTree(parts: FlightPart[]): AssemblyRow[] {
     list.push(p);
   }
   function visit(p: FlightPart, depth: number): number {
-    const row: AssemblyRow = {id: p.id, type: p.type, stage: p.stage, depth, count: 1};
+    const row: AssemblyRow = {id: p.id, type: p.type, shape: p.shape, stage: p.stage, depth, count: 1};
     rows.push(row);
     for (const child of children.get(p.id) || []) row.count += visit(child, depth + 1);
     return row.count;

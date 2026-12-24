@@ -11,7 +11,7 @@ import {seedSasTrim} from './sas-trim.js';
 import {runwayApproach, RUNWAY} from './runway-navigation.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {flapSetting, partRotation} from './aero.js';
 import {wingSections} from './wing-section.js';
 import {takeoffStabilizer} from './landing-trim.js';
@@ -32,11 +32,11 @@ export function rotationSpeed(f: Flight): number {
   return 0.95 * Math.sqrt(weight / (density * liftingArea(f) * (4.5 * 12 * rad + flapLift(f))));
 }
 function flapLift(f: Flight): number {
-  const sections = wingSections(f.parts, p => flapSetting(p.type, f.flapPosition));
+  const sections = wingSections(f.parts, p => flapSetting(p, f.flapPosition));
   let area = 0,
     lift = 0;
   for (const p of f.parts) {
-    const wing = PARTS[p.type].wing;
+    const wing = spec(p).wing;
     if (!wing) continue;
     area += wing;
     lift += wing * Math.abs(sections.get(p.id)?.camber ?? 0);
@@ -172,7 +172,7 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
       density = atmosphere(height).density;
     // Before the roll the take-off flaps and the stabilizer's take-off setting are set (at once while the
     // craft stands, as during the taxi); the flaps come up in the climb once it flies fast enough clean.
-    const flapped = f.parts.some(p => PARTS[p.type].fowler);
+    const flapped = f.parts.some(p => spec(p).fowler);
     if (this.phase === 'roll' && f.telemetry.contacts) {
       if (flapped) {
         f.flapStage = TAKEOFF_FLAP_STAGE;
@@ -403,7 +403,7 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
           {
             aspects: f.wingAspect,
             surfaces: f.wingSurface,
-            sections: wingSections(f.parts, p => flapSetting(p.type, f.flapPosition))
+            sections: wingSections(f.parts, p => flapSetting(p, f.flapPosition))
           }
         );
     }
@@ -413,12 +413,15 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
 }
 /** The level area that lifts the weight (aero.ts aeroAnalysis), less a trimmed tail's. */
 function liftingArea(f: Flight): number {
-  const byId = new Map(f.parts.map(p => [p.id, p]));
+  const byId = new Map(f.parts.map(p => [p.id, p])),
+    sections = wingSections(f.parts, () => 0, 0, f.wingAspect);
   let tail = 0;
   for (const p of f.parts) {
-    const wing = PARTS[p.type].wing;
-    if (wing && trimmedBy(p, byId))
-      tail += wing * new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2;
+    const wing = spec(p).wing;
+    if (!wing) continue;
+    // A stubby or swept wing counts for what it lifts.
+    const idle = trimmedBy(p, byId) ? 1 : 1 - (sections.get(p.id)?.liftShare ?? 1);
+    tail += idle * wing * new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2;
   }
   return Math.max(f.stats.aero.weight - tail, 1e-6);
 }

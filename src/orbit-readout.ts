@@ -8,6 +8,8 @@ import type {OrbitState} from './celestial.js';
 export function formatAltitude(metres: number): readonly [value: string, unit: string] {
   if (!Number.isFinite(metres)) return [metres > 0 ? '∞' : '—', ''];
   if (Math.abs(metres) < 9999.5) return [String(Math.round(metres) || 0), 'm'];
+  // Between the planets: millions of kilometres.
+  if (Math.abs(metres) >= 1e9) return [(metres / 1e9).toFixed(Math.abs(metres) < 1e10 ? 3 : 2), 'Gm'];
   return [(metres / 1000).toFixed(1), 'km'];
 }
 /** A distance between craft, everywhere it is read: tenths of a metre up to 1 km, metres up to 10 km, then km. */

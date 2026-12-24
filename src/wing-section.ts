@@ -4,8 +4,10 @@
 // section it belongs to: itself over its whole span and the wing panel it hangs on over the span it covers.
 // Spoilers are a property of the wing panel (`spoilers`): deployed, they spoil part of its lift and add drag.
 import * as T from 'three';
-import {PARTS, type PartVector} from './catalog.js';
+import type {Shaped} from './shape.js';
+import {spec, type PartVector} from './catalog.js';
 import {partRotation} from './part-frame.js';
+import {liftSlopeShare, panelAspect, wingAspects, type AspectPart} from './wing-aspect.js';
 import type {WingSectionState} from './wing-loads.js';
 
 const DEGREE = Math.PI / 180;
@@ -13,12 +15,16 @@ const DEGREE = Math.PI / 180;
 export const SPOILER_LIFT_DUMP = 0.7;
 export const SPOILER_DRAG = 0.1;
 
-export interface SectionPart {
-  id: string;
-  type: string;
-  parent?: string | null;
-  r: PartVector;
-}
+export type SectionPart = AspectPart;
+/** Angle of attack at which every section stalls (engine/src/wing.rs), and the most a stubby wing adds to it. */
+const SURFACE_STALL = 15 * DEGREE,
+  /** Lift slope of every section, per radian. */
+  SURFACE_SLOPE = 4.5,
+  /** Load (Pa) a shaped surface's jack holds by the deflection alone: full travel to about 180 m/s at sea level. */
+  JACK_LOAD = 40000,
+  /** The same for the cables of a light aircraft (shape.ts light). */
+  CABLE_LOAD = 5300,
+  LATER_STALL = 12 * DEGREE;
 const CLEAN: WingSectionState = {camber: 0, stallShift: 0, extraDrag: 0, liftShare: 1};
 
 /** A flap's effect at `angle` degrees down: linear between its settings, from none when retracted. */
@@ -35,10 +41,10 @@ function interpolate(angles: readonly number[], values: readonly number[], angle
 }
 /** The flap's section increments (camber, stall shift in rad, extra drag) at `angle` degrees down. */
 export function fowlerIncrement(
-  type: string,
+  part: Shaped,
   angle: number
 ): {camber: number; stallShift: number; extraDrag: number} {
-  const d = PARTS[type],
+  const d = spec(part),
     fowler = d.fowler,
     angles = d.flapAngles;
   if (!fowler || !angles || !(angle > 0)) return {camber: 0, stallShift: 0, extraDrag: 0};
@@ -50,12 +56,14 @@ export function fowlerIncrement(
 }
 /**
  * The section state of every lifting part. `flapAngle(p)` is how far (degrees, positive down) a flap part
- * stands; `spoilers` (0 to 1) how far the spoilers are out. Parts left clean are not listed.
+ * stands; `spoilers` (0 to 1) how far the spoilers are out; `aspects` the parts' aspect ratios (wing-aspect.ts)
+ * where the caller keeps them. Stock parts left clean are not listed.
  */
 export function wingSections(
   parts: readonly SectionPart[],
   flapAngle: (p: SectionPart) => number,
-  spoilers = 0
+  spoilers = 0,
+  aspects?: ReadonlyMap<string, number>
 ): Map<string, WingSectionState> {
   const sections = new Map<string, WingSectionState>();
   const byId = new Map(parts.map(p => [p.id, p]));
@@ -69,19 +77,42 @@ export function wingSections(
     sections.set(p.id, s);
   };
   for (const p of parts) {
-    const d = PARTS[p.type];
+    const d = spec(p);
     if (!d.fowler || !d.wing) continue;
-    const i = fowlerIncrement(p.type, flapAngle(p));
+    const i = fowlerIncrement(p, flapAngle(p));
     if (!i.camber && !i.stallShift && !i.extraDrag) continue;
     add(p, 1, i);
     const wing = p.parent ? byId.get(p.parent) : undefined;
-    if (wing && PARTS[wing.type].wing) add(wing, Math.min(1, d.size[0] / PARTS[wing.type].size[0]), i);
+    if (wing && spec(wing).wing) add(wing, Math.min(1, d.size[0] / spec(wing).size[0]), i);
+  }
+  // A cambered wing lifts at no angle of attack, as a flap set for good.
+  for (const p of parts) {
+    const {camberLift} = spec(p);
+    if (!camberLift) continue;
+    const s = sections.get(p.id) ?? {...CLEAN};
+    s.camber += camberLift;
+    sections.set(p.id, s);
+  }
+  // A stubby or swept wing lifts less for its angle, and stalls the later.
+  const shaped = parts.filter(p => spec(p).wing && p.shape);
+  if (shaped.length) {
+    const own = aspects ?? wingAspects(parts);
+    for (const p of shaped) {
+      const share = liftSlopeShare(p, own.get(p.id) ?? panelAspect(p));
+      if (share === 1) continue;
+      const s = sections.get(p.id) ?? {...CLEAN};
+      s.liftShare *= share;
+      s.stallShift += Math.min(LATER_STALL, SURFACE_STALL * (1 / share - 1));
+      // The engine moves the stall on the side the camber lifts to: that of a wing turned over is below.
+      s.camber ||= side(p) * 1e-9;
+      sections.set(p.id, s);
+    }
   }
   if (spoilers > 0)
     for (const p of parts) {
-      if (!PARTS[p.type].spoilers) continue;
+      if (!spec(p).spoilers) continue;
       const s = sections.get(p.id) ?? {...CLEAN};
-      s.liftShare = 1 - SPOILER_LIFT_DUMP * spoilers;
+      s.liftShare *= 1 - SPOILER_LIFT_DUMP * spoilers;
       s.extraDrag += SPOILER_DRAG * spoilers;
       sections.set(p.id, s);
     }
@@ -110,6 +141,29 @@ export function sectionCamberLift(
   return lift
     .normalize()
     .multiplyScalar(section.camber * section.liftShare * 0.5 * density * speed * speed * area);
+}
+/**
+ * How a shaped control surface at `angle` (rad) meets the flow: not as a panel turned on its own, which would stall
+ * at a third of its travel behind a wing at a high angle of attack, but as the camber of the section it is cut from.
+ * It lifts as much for its angle, about mid-chord (sectionCamberLift), and lets go when the section does. Every other
+ * surface is turned. `pressure`: the dynamic pressure (Pa) it works against, none known when absent.
+ */
+export function deflected(
+  p: Shaped,
+  angle: number,
+  section: WingSectionState | undefined,
+  pressure = 0
+): {angle: number; section: WingSectionState | undefined} {
+  if (!angle || !p.shape || p.shape.kind === 'body') return {angle, section};
+  const moved = p.shape.kind === 'cut' || (p.shape.kind === 'wing' && p.shape.moves === 'all');
+  if (!moved) return {angle, section};
+  // The jack gives way where the air presses harder than it can: at speed the surface moves less.
+  const light = p.shape.kind === 'cut' ? p.shape.panel.light : p.shape.kind === 'wing' && p.shape.light,
+    most = pressure > 0 ? (light ? CABLE_LOAD : JACK_LOAD) / (pressure * SURFACE_SLOPE) : Infinity,
+    turn = Math.max(-most, Math.min(most, angle));
+  if (p.shape.kind !== 'cut') return {angle: turn, section};
+  const s = section ?? CLEAN;
+  return {angle: 0, section: {...s, camber: s.camber + SURFACE_SLOPE * turn}};
 }
 export type SpoilerMode = 'retracted' | 'armed' | 'extended';
 /** Throttle at or below which the ground spoilers deploy: the thrust levers at idle. */

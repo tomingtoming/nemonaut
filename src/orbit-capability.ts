@@ -3,7 +3,7 @@
 // real one. No scene, no DOM; needs the loaded physics engine for the drag of the body.
 import {PLANET} from './planet.js';
 import {PRIMARY_ROTATION_RATE} from './surface-frame.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import * as T from 'three';
 import {stagePerformance} from './resources.js';
 import {createBodyAerodynamics, bodyDrag} from './body-drag.js';
@@ -62,7 +62,7 @@ export interface OrbitCapability {
  * pad, or has no control part or no rocket stage.
  */
 export function orbitCapability(parts: readonly FlightPart[], environment: string): OrbitCapability | null {
-  if (environment !== 'land' || !parts.some(p => PARTS[p.type].control)) return null;
+  if (environment !== 'land' || !parts.some(p => spec(p).control)) return null;
   const stages = stagePerformance(parts, undefined, null, {rocketOnly: true});
   if (!stages.length) return null;
   const need = orbitDeltaV(),

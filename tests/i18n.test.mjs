@@ -7,16 +7,16 @@ import {extract} from '../tools/i18n-extract.mjs';
 const JA = /[぀-ヿ㐀-鿿！-｠]/;
 test('longest keys win and concatenated text translates piece by piece', () => {
   const t = makeTranslator({
-    月: 'Moon',
-    月周回: 'lunar orbit',
+    モナカ: 'Monaka',
+    モナカ周回: 'Monaka orbit',
     '残り ': 'Remaining ',
     ' · 開始まで ': ' · starts in ',
     秒: ' s'
   });
-  assert.equal(t('月周回へ'), 'lunar orbitへ', 'longest key at the same position');
+  assert.equal(t('モナカ周回へ'), 'Monaka orbitへ', 'longest key at the same position');
   assert.equal(t('残り 4.25 m/s · 開始まで 50.6秒'), 'Remaining 4.25 m/s · starts in 50.6 s');
   assert.equal(t('Pioneer / 01'), 'Pioneer / 01', 'text without Japanese is untouched');
-  assert.equal(makeTranslator({})('月'), '月');
+  assert.equal(makeTranslator({})('モナカ'), 'モナカ');
 });
 test('language comes from the saved choice, else the browser language', () => {
   const store = v => ({getItem: () => v});

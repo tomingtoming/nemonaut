@@ -4,9 +4,10 @@
 // menu. The texts and decisions come from flight-guide.ts and flight-result.ts; this module samples the
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
+import {MOON, moonsOf, satelliteById, type Satellite} from './bodies.js';
 import * as T from 'three';
 import {orbitCapability} from './orbit-capability.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {bodyUp} from './celestial.js';
 import {atmosphere} from './planet.js';
@@ -18,7 +19,9 @@ import {canControl, fleet} from './fleet.js';
 import {VESSEL_COLLISION} from './vessel-collision.js';
 import {obstacleText, runwayObstacle} from './runway-sight.js';
 import {mountRunwaySign, showRunwaySign} from './runway-sign.js';
-import {rotationSpeed} from './takeoff-prototype.js';
+import {bodyDrag} from './body-drag.js';
+import {liftOffOf, weightOf} from './craft-figures.js';
+import {engineSubmersion} from './engine-medium.js';
 import {stagePlan} from './staging.js';
 import {recoveryStatus} from './vessel-recovery.js';
 import {
@@ -36,7 +39,10 @@ import {
   keepMilestone,
   milestonesNow,
   recallMilestones,
-  MILESTONE_NEWS,
+  atMoon,
+  greatest,
+  milestoneNews,
+  recordedMilestone,
   MILESTONES,
   type Milestone
 } from './flight-milestones.js';
@@ -70,7 +76,7 @@ import {hasQuickSave, requestQuickLoad} from './quick-save.js';
 import {warpToBurn, warpToPoint, warpingToBurn, warpingToPoint} from './auto-warp-ui.js';
 import {nextMoment, type Moment} from './next-moment.js';
 import {turnSeconds} from './chain-flight.js';
-import {homeStep} from './moon-mission.js';
+import {homeStep, moonStep} from './moon-mission.js';
 import {flyby, strandedBy} from './way-home.js';
 import {airEntry, airLead} from './air-entry.js';
 import {followEncounter} from './moon-encounter.js';
@@ -113,7 +119,7 @@ interface Memory {
     at: number;
   } | null;
   /** Where a path to the Moon's distance meets it, and when (performance.now()) that was last worked out. */
-  moonward: {found: GuideInput['moonward']; at: number} | null;
+  moonward: {found: GuideInput['moonward']; body: Satellite | null; at: number} | null;
   /** The plan the engine burns by hand. */
   burning: ManeuverNodeRecord | null;
   /** The view that is offered now, and those the pilot has looked at. */
@@ -176,18 +182,13 @@ function memory(f: Flight): Memory {
   }
   return m;
 }
-const MOON_RECORDS: Readonly<Record<string, Milestone | undefined>> = {
-  orbit: 'orbit',
-  'moon-arrival': 'moon-arrival',
-  'moon-landing': 'moon-landing'
-};
 /** What the flight had reached when this page first saw it: kept from before a reload, and in the records. */
 function reachedBefore(f: Flight): Set<Milestone> {
   if (state.practiceSession) return new Set();
-  const seat = f.parts.find(p => PARTS[p.type].control)?.id,
+  const seat = f.parts.find(p => spec(p).control)?.id,
     records = (state.parkedWorld?.history ?? []).flatMap(e =>
       seat && e.partIds?.includes(seat) && e.universalTime <= f.universalTime
-        ? (MOON_RECORDS[e.type] ?? [])
+        ? (recordedMilestone(e) ?? [])
         : []
     );
   let kept: Milestone[] = [];
@@ -226,12 +227,13 @@ function followMilestones(f: Flight, m: Memory): void {
       } catch {}
   }
   const best = MILESTONES.findLast(k => fresh.includes(k));
-  if (best && !first) m.news = {text: MILESTONE_NEWS[best], since: null};
+  if (best && !first) m.news = {text: milestoneNews(best), since: null};
   if (!m.news) return;
   // Not over a burn, and after the line that says the burn is done.
   const now = performance.now();
   if ((f.telemetry.engineForce?.lengthSq() ?? 0) > 1) m.news.since = null;
-  else m.news.since ??= now + (best === 'orbit' || best === 'moon-orbit' || f.throttle > 0 ? 1200 : 0);
+  else
+    m.news.since ??= now + (best === 'orbit' || atMoon(best)?.deed === 'orbit' || f.throttle > 0 ? 1200 : 0);
   if (m.news.since !== null && now >= m.news.since) {
     notify(m.news.text, 'milestone');
     m.news = null;
@@ -250,7 +252,7 @@ function pushedOff(f: Flight, m: Memory): number {
 /** The path about the Moon in one word; null outside its sphere. */
 function moonPath(f: Flight): GuideInput['moon'] {
   const o = f.orbit;
-  if (o?.bodyId !== 'moon') return null;
+  if (!o || !satelliteById(o.bodyId)) return null;
   if (f.landed || f.telemetry.groundContact) return 'landed';
   if (o.periapsis < 0) return 'falling';
   return o.eccentricity < 1 && o.body.radius + o.apoapsis < (o.body.sphereOfInfluence ?? Infinity)
@@ -307,22 +309,47 @@ function wayHome(f: Flight, m: Memory): Pick<GuideInput, 'stranded' | 'flyby' | 
   const {stranded, flyby: pass, homeBurn} = m.home;
   return {stranded, flyby: pass, homeBurn};
 }
-const withChute = (f: Flight): boolean => f.parts.some(p => PARTS[p.type].parachute);
+const withChute = (f: Flight): boolean => f.parts.some(p => spec(p).parachute);
 /** How long (ms) an answer about the Moon stands while the path changes under a burn. */
 const MOONWARD_FOR = 1000;
 /** Where a path that reaches the Moon's distance meets it (moon-encounter.ts remembers a coasting craft's). */
 function moonward(f: Flight, m: Memory): GuideInput['moonward'] {
   const o = f.orbit;
-  if (o?.bodyId !== 'planet' || o.periapsis < SPACE_ALTITUDE || !(o.apoapsis > MOON_WARD)) {
+  if (!o || !moonsOf(o.body).length || o.periapsis < SPACE_ALTITUDE || !(o.apoapsis > MOON_WARD)) {
     m.moonward = null;
     return undefined;
   }
   const now = performance.now();
   if (!m.moonward || now - m.moonward.at >= MOONWARD_FOR) {
     const pass = followEncounter(o);
-    m.moonward = {at: now, found: pass && {meets: pass.enter !== null, altitude: pass.altitude}};
+    m.moonward = {
+      at: now,
+      found: pass && {
+        meets: pass.enter !== null,
+        altitude: pass.altitude,
+        // What the map would put right (moon-mission.ts); under a burn nothing is decided yet.
+        mend: f.throttle === 0 && moonStep(f, o, pass.body).kind === 'correction'
+      },
+      body: pass?.body ?? null
+    };
   }
   return m.moonward.found;
+}
+/**
+ * The moon the flight is about: the one it is at, the one its plan or its path leads to, the one it comes from,
+ * or the first.
+ */
+function aboutMoon(f: Flight, m: Memory): Satellite {
+  const met = m.moonward,
+    node = f.maneuver;
+  return (
+    satelliteById(f.orbit?.bodyId) ??
+    (node?.departure && !node.complete ? satelliteById(node.departure.body) : null) ??
+    (met?.body && (met.found?.meets || !m.reached?.size) ? met.body : null) ??
+    atMoon(greatest(m.reached ?? new Set()))?.moon ??
+    met?.body ??
+    MOON
+  );
 }
 /** Δv (m/s) past the end of a plan burnt by hand while the engine still runs. */
 function overrun(f: Flight, m: Memory, thrusting: boolean, pending: boolean): number | undefined {
@@ -338,8 +365,8 @@ function overrun(f: Flight, m: Memory, thrusting: boolean, pending: boolean): nu
 function entry(f: Flight): Pick<GuideInput, 'airIn' | 'airLead' | 'retroOff' | 'tail'> {
   const ahead = f.orbit && airEntry(f.orbit);
   if (!ahead || !f.orbit) return {};
-  const engine = f.parts.some(p => PARTS[p.type].thrust),
-    shield = f.parts.some(p => PARTS[p.type].heatShield);
+  const engine = f.parts.some(p => spec(p).thrust),
+    shield = f.parts.some(p => spec(p).heatShield);
   return {
     airIn: ahead.wait,
     airLead: airLead(turnSeconds(f)),
@@ -379,16 +406,32 @@ function handTiming(f: Flight, m: Memory): ReturnType<typeof nodeTiming> {
   }
   return timing;
 }
-/** A wing that lifts its craft only above this speed (m/s) is none to take off with. */
-const SLOW_LIFT = 150;
+/** The take-off speed of each flown craft, worked out once for its parts: some milliseconds. */
+const takeOffs = new WeakMap<readonly object[], number>();
+/**
+ * The speed at which the stick is to be pulled: the workshop's own figure (craft-figures.ts), which knows whether the
+ * tail can raise the nose. NaN for a craft that does not take off by itself.
+ */
+function takeOffSpeed(f: Flight): number {
+  let speed = takeOffs.get(f.parts);
+  if (speed === undefined) {
+    const weight = weightOf(f.parts),
+      off = liftOffOf(f.parts, weight, (flow, density, sound) =>
+        bodyDrag(f.bodyAerodynamics, new T.Quaternion(), flow, density, sound, weight.com)
+      );
+    speed = off && off !== 'none' ? off.speed : NaN;
+    takeOffs.set(f.parts, speed);
+  }
+  return speed;
+}
 /** What an aircraft on its wheels has to know: its brake, when the wing carries it, what stands in the way. */
 function groundRun(f: Flight): Pick<GuideInput, 'braked' | 'liftSpeed' | 'runwayBlocked'> {
-  const wheels = f.parts.some(p => PARTS[p.type].wheel),
+  const wheels = f.parts.some(p => spec(p).wheel),
     obstacle = runwayObstacle(f, fleet(f)),
-    lift = wheels ? rotationSpeed(f) : NaN;
+    lift = wheels ? takeOffSpeed(f) : NaN;
   return {
     braked: wheels ? f.brake : null,
-    ...(lift < SLOW_LIFT ? {liftSpeed: lift} : {}),
+    ...(Number.isFinite(lift) ? {liftSpeed: lift} : {}),
     ...(obstacle ? {runwayBlocked: obstacleText(obstacle)} : {})
   };
 }
@@ -425,11 +468,20 @@ function watchCollisions(): void {
       name: other.vesselName,
       speed: e.speed,
       parked: other.landed,
-      own: !!f.vesselName && other.vesselName.startsWith(f.vesselName + ' / '),
+      // By its name, or, when one of them was renamed since, by the departure they share.
+      own:
+        (!!f.vesselName && other.vesselName.startsWith(f.vesselName + ' / ')) ||
+        [f, other].every(v => v.parts.some(p => state.launchPartOrigins.has(p.id))),
       at: f.universalTime
     };
   };
 }
+/** The screws are told to turn, and none of them is in the water the craft floats on. */
+const screwsDry = (f: Flight): boolean => {
+  if (!f.afloat || !f.started || !(f.throttle > 0.05)) return false;
+  const screws = f.parts.filter(p => spec(p).thrustMedium === 'water' && f.active.has(p.id));
+  return screws.length > 0 && screws.every(p => engineSubmersion(f, p) < 0.2);
+};
 function guideInput(f: Flight, touch: boolean): GuideInput {
   const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
     m = memory(f),
@@ -467,6 +519,8 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     rollingOut: m.rolling,
     ...(hasCruiseHardware(f) && (f.landed || f.telemetry.groundContact) ? groundRun(f) : {}),
     controllable: canControl(f),
+    ...(solidUnspent(f) && {boosters: true}),
+    ...(screwsDry(f) && {screwsDry: true}),
     piloted:
       maneuverPanel.active ||
       orbitalPanel.active ||
@@ -479,7 +533,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     throttled: f.throttle === 0,
     engineReady: f.parts.some(
       p =>
-        PARTS[p.type].thrust &&
+        spec(p).thrust &&
         f.active.has(p.id) &&
         !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0.001)
     ),
@@ -508,13 +562,14 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     ignitionIn: timing ? (timing.onAlignment || timing.partial ? 0 : timing.ignitionIn) : undefined,
     pushedOff: pushedOff(f, m),
     reached: m.reached ?? undefined,
-    fromMoon: !!m.given?.has('moon-orbit') || !!m.given?.has('moon-landing'),
+    fromMoon: [...(m.given ?? [])].some(k => ['orbit', 'landing'].includes(atMoon(k)?.deed ?? '')),
     moon: moonPath(f),
     ascending: orbitalPanel.active,
     landing: landingPanel.active,
-    legs: f.parts.some(p => PARTS[p.type].landingLeg),
+    legs: f.parts.some(p => spec(p).landingLeg),
     ...wayHome(f, m),
     moonward: moonward(f, m),
+    about: aboutMoon(f, m),
     capturing: !!f.maneuver?.capture && !f.maneuver.complete,
     ...entry(f),
     viewed: m.viewed,
@@ -790,12 +845,12 @@ export function mountFlightFlow(): void {
       return b;
     };
     // On the Moon the flight is only half done: its way on comes first.
-    const onward = outcome.kind !== 'crashed' && f.orbit?.bodyId === 'moon';
+    const onward = outcome.kind !== 'crashed' && !!satelliteById(f.orbit?.bodyId);
     // Down whole at home: only recovered does the flight stand in the operations record as one that came back.
     const recover = outcome.kind !== 'crashed' && f.orbit?.bodyId === 'planet' && !state.practiceSession;
     if (recover)
       add('回収', () => requestRecovery($('#toCenter', 'button')), true).title =
-        '機体を回収して宇宙センターへ。軌道や月からの帰還は、回収すると運用記録に残ります';
+        '機体を回収して宇宙センターへ。軌道や衛星からの帰還は、回収すると運用記録に残ります';
     if (onward) add('飛行をつづける', () => {}, true);
     else if (canRestart(f))
       add('もう一度（' + launchSiteName(f.environment) + 'から）', () => requestRestart(restart), !recover);
@@ -836,7 +891,7 @@ export function mountFlightFlow(): void {
     followRoll(f, m);
     const chute = chuteState(f);
     if (chute === 'armed' || chute === 'open') m.chuteUsed = true;
-    if (f.orbit?.bodyId !== 'moon') m.leaving = false;
+    if (!satelliteById(f.orbit?.bodyId)) m.leaving = false;
     else if (f.landed || f.telemetry.groundContact) {
       m.leaving = true;
       endMoonClimb(f);
@@ -884,11 +939,11 @@ export function mountFlightFlow(): void {
               : null,
           flew: m.flew,
           reached: m.reached ?? new Set(),
-          onMoon: f.orbit?.bodyId === 'moon',
+          onMoon: satelliteById(f.orbit?.bodyId),
           maxAltitude: m.maxAltitude ?? 0,
           maxDepth: greatestDepth(f),
           time: f.time,
-          chute: fleet(f).some(v => v.parts.some(p => PARTS[p.type].parachute)),
+          chute: fleet(f).some(v => v.parts.some(p => spec(p).parachute)),
           chuteUsed: m.chuteUsed,
           ...(rest?.recoverable && input.rocket
             ? {place: placeText(touchedDown(f, landingSettings(f).target))}

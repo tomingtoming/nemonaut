@@ -6,7 +6,7 @@ import * as T from 'three';
 import {bodyAltitude, bodyGravity, bodyUp} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import type {Flight} from './core.js';
-import {PLANET, atmosphere} from './planet.js';
+import {PLANET, bodyAir} from './planet.js';
 import {PRIMARY_ROTATION_RATE, surfaceRelativeVelocity} from './surface-frame.js';
 export interface TrackPoint {
   downrange: number;
@@ -56,7 +56,7 @@ export class AscentRecord {
 /** What the limits are about, now: dynamic pressure (kPa), angle to the flow (degrees, null where there is none), thrust acceleration (G). */
 export function ascentLoads(f: Flight): {pressure: number; angle: number | null; acceleration: number} {
   const flow = surfaceRelativeVelocity(centerOfMass(f), f.vel, f.universalTime),
-    air = f.orbit?.bodyId === 'planet' ? atmosphere(f.orbit.altitude).density : 0,
+    air = f.orbit ? bodyAir(f.orbit.body, f.orbit.altitude).density : 0,
     pressure = (air * flow.lengthSq()) / 2000;
   return {
     pressure,

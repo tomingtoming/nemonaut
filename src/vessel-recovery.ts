@@ -3,11 +3,12 @@ import * as T from 'three';
 import {loadFlight, saveFlight, type SavedFlight} from './flight-save.js';
 import {fleet, canControl} from './fleet.js';
 import {resolveTargets} from './relative-navigation.js';
-import {partCenter, partRotation} from './aero.js';
+import {boxCenter, partCenter, partRotation} from './aero.js';
 import {bodyAltitude, bodyUp, relativeMotion} from './celestial.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {centerOfMass} from './center-of-mass.js';
 import {enginesPush, type DrivenVessel} from './coast-flight.js';
+import {playerName} from './player-name.js';
 
 export type RecoveryVessel = Pick<
   import('./core.js').Flight,
@@ -31,7 +32,7 @@ function idle(v: RecoveryVessel): boolean {
   const {parts, throttle, started, active, fuel, networks} = v;
   if (started === undefined || !active || !fuel || !networks) return false;
   return (
-    !parts.some(p => PARTS[p.type].poweredWheel || PARTS[p.type].thrustMedium === 'water') &&
+    !parts.some(p => spec(p).poweredWheel || spec(p).thrustMedium === 'water') &&
     !enginesPush({parts, throttle, started, active, fuel, networks})
   );
 }
@@ -50,10 +51,10 @@ export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
   const afloat =
     motion.body.id === 'planet' &&
     v.parts.some(p => {
-      const center = partCenter(p).applyQuaternion(v.q).add(v.pos),
+      const center = boxCenter(p).applyQuaternion(v.q).add(v.pos),
         normal = bodyUp(center, v.universalTime),
         q = v.q.clone().multiply(partRotation(p)),
-        size = PARTS[p.type].size;
+        size = spec(p).size;
       const extent = [
         [1, 0, 0],
         [0, 1, 0],
@@ -114,7 +115,7 @@ export function retireVessel(record: SavedFlight, partId: string, mode: string):
     return {
       record: result,
       removed: {
-        name: target.vesselName || '機体',
+        name: playerName(target.vesselName) || '機体',
         parts: target.parts.length,
         bodyId: status.bodyId,
         action: mode === 'recover' ? '回収' : '片づける'

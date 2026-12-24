@@ -2,7 +2,7 @@ import {Quaternion, Vector3} from 'three';
 import {partRotation, type AeroPart} from './aero.js';
 import {partPointToVessel} from './part-frame.js';
 import {displacedVolume} from './buoyancy.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {sharedPhysics} from './physics.js';
 
 interface WaterFrame {
@@ -18,23 +18,48 @@ interface WaterFrame {
   inverseEffectiveMass(point: Vector3, direction: Vector3): number;
 }
 
-const stride = 15;
+const stride = 15,
+  /** Where the water is felt along a part, in shares of its width and its length. */
+  SLENDER = [
+    [0, -0.32],
+    [0, 0.32]
+  ] as const,
+  /** A ship's hull feels it on both sides as well: as far out as makes its breadth right it when it heels. */
+  BROAD = [-0.289, 0.289].flatMap(across => SLENDER.map(([, side]) => [across, side] as const));
 
-function waterPart(part: AeroPart) {
-  const d = PARTS[part.type];
-  const rotation = partRotation(part);
+/** Where a part's water acts, in the craft's axes: the middle of its volume. */
+function waterCenter(part: AeroPart): Vector3 {
+  const d = spec(part);
   // Water acts on the hull's volume, about the part's own origin: a mass centre set below it (fixed
   // ballast) then gives a righting moment, as in a real hull.
-  const center = partPointToVessel(part, [0, 0, 0]);
+  // A shaped body tapers: its volume lies where its figures say, off the middle of its box.
+  return partPointToVessel(
+    part,
+    d.shape?.kind === 'body' ? (d.volumeCenter ?? d.massCenter ?? [0, 0, 0]) : [0, 0, 0]
+  );
+}
+/** The points of a part, in the craft's axes, at which it feels the water: each has an equal share of its volume. */
+export function waterPoints(part: AeroPart): Vector3[] {
+  const d = spec(part),
+    rotation = partRotation(part),
+    center = waterCenter(part),
+    places = d.shape?.kind === 'body' && d.shape.use === 'hull' ? BROAD : SLENDER;
+  return places.map(([across, along]) =>
+    new Vector3(across * d.size[0], along * d.size[1], 0).applyQuaternion(rotation).add(center)
+  );
+}
+function waterPart(part: AeroPart) {
+  const d = spec(part);
+  const rotation = partRotation(part);
   return {
     definition: d,
     rotation,
-    center,
+    center: waterCenter(part),
     volume: displacedVolume(part),
     orientation: new Quaternion(),
     worldCenter: new Vector3(),
-    samples: [-0.32, 0.32].map(side => ({
-      localPoint: new Vector3(0, side * d.size[1], 0).applyQuaternion(rotation).add(center),
+    samples: waterPoints(part).map(localPoint => ({
+      localPoint,
       point: new Vector3(),
       wet: false,
       buoyancy: new Vector3(),
@@ -49,16 +74,24 @@ export class WaterGeometry {
   private readonly parts;
   private readonly inputs;
   private readonly planingSamples;
+  private readonly count;
   constructor(parts: readonly AeroPart[]) {
     this.parts = parts.map(waterPart);
-    this.inputs = new Float64Array(this.parts.length * 2 * stride);
-    this.planingSamples = this.parts.filter(p => p.definition.planingArea).length * 2;
-    for (const [i, p] of this.parts.entries()) {
-      for (let k = 0; k < 2; k++) {
-        const j = (2 * i + k) * stride;
-        this.inputs[j + 2] = p.volume;
+    this.count = this.parts.reduce((n, p) => n + p.samples.length, 0);
+    this.inputs = new Float64Array(this.count * stride);
+    this.planingSamples = this.parts.reduce(
+      (n, p) => n + (p.definition.planingArea ? p.samples.length : 0),
+      0
+    );
+    let j = -stride;
+    for (const p of this.parts) {
+      // The engine takes half a part's water at each sample.
+      const share = 2 / p.samples.length;
+      for (const _ of p.samples) {
+        j += stride;
+        this.inputs[j + 2] = p.volume * share;
         this.inputs.set(p.definition.waterResistance ?? [1, 1, 1], j + 10);
-        this.inputs[j + 13] = p.definition.planingArea ?? 0;
+        this.inputs[j + 13] = (p.definition.planingArea ?? 0) * share;
       }
     }
   }
@@ -101,6 +134,9 @@ export class WaterGeometry {
           .add(frame.relativeVelocity)
           .applyQuaternion(inverse)
           .toArray(inputs, j + 4);
+        const growth = p.definition.waterDrag;
+        if (growth)
+          inputs[j + 11] = (p.definition.waterResistance?.[1] ?? 1) + growth * Math.abs(inputs[j + 5]);
         up.toArray(inputs, j + 7);
         inputs[j + 14] = p.definition.planingArea ? frame.inverseEffectiveMass(point, normal) : 0;
       }
@@ -108,7 +144,7 @@ export class WaterGeometry {
     if (!anyWet) return this.parts;
     const wasm = sharedPhysics();
     if (!wasm) throw Error('水力エンジンが未初期化です');
-    const ptr = wasm.water_prepare(this.parts.length * 2);
+    const ptr = wasm.water_prepare(this.count);
     const rows = new Float64Array(wasm.memory.buffer, ptr, inputs.length);
     rows.set(inputs);
     wasm.water_step(dt, this.planingSamples);

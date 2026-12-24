@@ -34,6 +34,30 @@ test('the ladder lowers resolution first, then bloom levels, then bloom; AO leav
   assert.ok(renderLadder(6).every(l => !l.ao));
 });
 
+test('on the phone the skin of the craft goes plain after the first step in resolution, and only there', () => {
+  const ladder = renderLadder(4, 0.6, false, true);
+  assert.deepEqual(
+    ladder.map(l => [l.scale, l.bloomLevels, !!l.plainSkin]),
+    [
+      [1, 4, false],
+      [0.85, 4, false],
+      [0.85, 4, true],
+      [0.72, 4, true],
+      [0.6, 4, true],
+      [0.6, 3, true],
+      [0.6, 0, true]
+    ]
+  );
+  assert.ok(renderLadder(4, 0.6, false).every(l => !l.plainSkin));
+  // The rung may bring nothing (a small craft): the governor still gets to the steps below it.
+  const cost = [40, 36, 36, 30, 24, 23, 21],
+    governor = new RenderGovernor(ladder.length);
+  for (let t = 0, i = 0; i < 4000; i++) governor.frame((t += cost[governor.level]));
+  assert.equal(governor.level, 6);
+  governor.restart(1e6);
+  assert.equal(governor.level, 0);
+});
+
 test('a device where AO is a small part of the frame still reaches the floor', () => {
   // 40 ms at rung 0, of which AO is 1.2 ms (3%): had AO a rung of its own, dropping it would look
   // useless and freeze the ladder. Each rung here takes 4 ms off; the device is in budget at rung 5.

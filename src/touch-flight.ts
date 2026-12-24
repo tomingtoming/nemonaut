@@ -6,6 +6,7 @@ import {
   leftKeys,
   upKeys,
   landingGear,
+  solarWings,
   cameraFrameKey,
   pitchKeys,
   yawKeys
@@ -18,7 +19,8 @@ import {
 // are display:none unless body.touch (style.css), so a mouse never reaches them; the periodic sync and the
 // release handlers do nothing while nothing is held and body.touch is off.
 import {state} from './app-state.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
+import {wingsState} from './solar-wings.js';
 import {hasRetractableGear} from './landing-gear.js';
 
 /** The stick deflection as a vector in the unit disc; x to the right, y up (screen y points down). */
@@ -88,6 +90,8 @@ const BUTTONS: readonly (readonly [
   [throttleKeys[1], '推力0', 'スロットル停止', 'main'],
   [stageKey, '次段', '点火 / 次段', 'main'],
   // Landing gear: shown only on a vessel with retractable gear; the label follows the gear.
+  // Solar wings: shown only on a vessel that has some; the label says what a press does.
+  [solarWings.code, '翼ひらく', '太陽翼をひらく / たたむ', 'main'],
   [landingGear.code, 'ギア上げ', 'ランディングギアの出し入れ', 'main'],
   [upKeys[0], '上へ', 'RCS 上へ並進', 'rcs'],
   [forwardKeys[0], '前へ', 'RCS 前へ並進', 'rcs'],
@@ -174,6 +178,8 @@ export function mountTouchFlight(hud: HTMLElement, body: HTMLElement = document.
   }
   const gearButton = groups.main.querySelector(`[data-code="${landingGear.code}"]`);
   if (gearButton instanceof HTMLButtonElement) gearButton.hidden = true;
+  const solarButton = groups.main.querySelector(`[data-code="${solarWings.code}"]`);
+  if (solarButton instanceof HTMLButtonElement) solarButton.hidden = true;
   let stickPointer: number | null = null;
   const moveStick = (e: PointerEvent) => {
     const box = stick.getBoundingClientRect(),
@@ -230,9 +236,14 @@ export function mountTouchFlight(hud: HTMLElement, body: HTMLElement = document.
     }
     touchKeys.repeat();
     rcs.hidden = !(flight.rcsEnabled || flight.portTranslationEnabled);
-    const rover = flight.parts.some(p => PARTS[p.type].poweredWheel === true);
+    const rover = flight.parts.some(p => spec(p).poweredWheel === true);
     caption.textContent = rover ? '走行' : '姿勢';
     stick.setAttribute('aria-label', rover ? '走行スティック' : '姿勢スティック');
+    if (solarButton instanceof HTMLButtonElement) {
+      const wings = wingsState(flight.parts);
+      solarButton.hidden = !wings;
+      solarButton.textContent = wings === 'open' ? '翼たたむ' : '翼ひらく';
+    }
     if (gearButton instanceof HTMLButtonElement) {
       gearButton.hidden = !hasRetractableGear(flight.parts);
       gearButton.textContent = flight.gearDeployed ? 'ギア上げ' : 'ギア下げ';

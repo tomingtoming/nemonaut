@@ -5,8 +5,10 @@ import type * as T from 'three';
 import {bodyOrbitState} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import type {Flight} from './core.js';
+import {targetMoonOrbit} from './moon-target.js';
 import {isParked} from './ground-rest.js';
 import {launchPlaneGuide} from './launch-plane.js';
+import {playerName} from './player-name.js';
 export interface PlaneLaunch {
   /** The target's name, its inclination (degrees) and the normal of its orbit. */
   target: string;
@@ -29,10 +31,12 @@ const CLOSE = 0.1,
 /** The next launch into the target's plane; a reason when there is none; '' without a target or off the pad. */
 export function planeLaunch(f: Flight): PlaneLaunch | string {
   const {navigationTarget: target} = f;
-  if (!onPad(f) || !target) return '';
+  if (!onPad(f)) return '';
   const own = bodyOrbitState(centerOfMass(f), f.vel, f.universalTime),
-    orbit = bodyOrbitState(centerOfMass(target), target.vel, f.universalTime),
-    guide = launchPlaneGuide(own, orbit);
+    moon = target ? null : targetMoonOrbit(own),
+    orbit = target ? bodyOrbitState(centerOfMass(target), target.vel, f.universalTime) : moon;
+  if (!orbit) return '';
+  const guide = launchPlaneGuide(own, orbit);
   if (!guide) return '目標が母星の安定した周回軌道にいないため、軌道面へ発射できません';
   const inclination =
     (Math.acos(Math.min(1, Math.max(-1, orbit.normal.clone().normalize().x))) * 180) / Math.PI;
@@ -44,7 +48,7 @@ export function planeLaunch(f: Flight): PlaneLaunch | string {
     );
   const wait = guide.error < CLOSE && inclination < 1 ? 0 : Math.max(0, guide.wait - EARLY);
   return {
-    target: target.vesselName || '目標',
+    target: moon ? moon.moon.name : playerName(target?.vesselName) || '目標',
     inclination,
     normal: orbit.normal.clone().normalize(),
     epoch: f.universalTime + wait,

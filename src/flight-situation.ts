@@ -1,13 +1,14 @@
 // Where the craft is and what it does there, in one word for the clock's line (T+ …): a rover drives and a
 // submarine dives, they do not fly. Pure: no DOM.
-import {PARTS, type PartType} from './catalog.js';
+import type {Shaped} from './shape.js';
+import {spec, type PartType} from './catalog.js';
 import {greatestDepth, SUBMERGED, waterDepth} from './dive-record.js';
 import {bodyAltitude} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import {overWater} from './surface-frame.js';
 import type {Flight} from './core.js';
 type Situated = Pick<Flight, 'pos' | 'q' | 'stats' | 'universalTime' | 'landed' | 'environment'> & {
-  parts: readonly {type: PartType}[];
+  parts: readonly Shaped[];
   telemetry: {groundContact?: boolean; surfaceSpeed?: number};
 };
 /** Metres over the water at which the middle of a craft that floats may stand. */
@@ -30,7 +31,7 @@ export function situation(f: Situated): string {
   const water = inWater(f);
   if (water) return water === 'under' ? '潜航中' : '水上';
   return f.telemetry.groundContact &&
-    f.parts.some(p => PARTS[p.type].wheel) &&
+    f.parts.some(p => spec(p).wheel) &&
     (f.telemetry.surfaceSpeed ?? 0) > 0.5
     ? '走行中'
     : '';

@@ -2,8 +2,9 @@
 // surface ahead of the trailing edge, hinged at their leading edges. All the panels of a wing are one mesh
 // turning about one hinge line (one draw call per wing); their shape follows the wing's own surface, found by
 // casting rays at its model once per part type. No import-time side effects.
+import type {Shaped} from './shape.js';
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {PARTS, spec} from './catalog.js';
 import {assetModel} from './asset-loader.js';
 import {bakeAddedDetail} from './part-materials.js';
 
@@ -151,7 +152,12 @@ function skinMaterial(visual: T.Object3D): T.Material | null {
  * part's local +Z points up; otherwise its -Z face, mirrored). Returns the mesh to turn (`rotation.x`, see
  * setSpoilers), or null for a part without spoilers.
  */
-export function addSpoilers(visual: T.Object3D, type: string, upward: boolean): T.Mesh | null {
+export function addSpoilers(visual: T.Object3D, {type, shape: own}: Shaped, upward: boolean): T.Mesh | null {
+  // A shaped wing brings its own, in a frame along their hinge (part-visuals.ts shapeModel).
+  if (own) {
+    const plates = visual.getObjectByName('Spoilers')?.children[0];
+    return plates instanceof T.Mesh ? plates : null;
+  }
   if (!PARTS[type].spoilers) return null;
   if (!shapes.has(type)) shapes.set(type, buildShape(type));
   const shape = shapes.get(type),
@@ -182,7 +188,7 @@ const FOWLER_AFT = 0.3,
   FOWLER_DROP = 0.08;
 interface FlapTrack {
   hinge: T.Object3D;
-  type: string;
+  part: Shaped;
   restY: number;
   restZ: number;
   /** Metres per degree of flap setting. */
@@ -196,14 +202,14 @@ const tracks = new WeakMap<T.Object3D, FlapTrack>(),
  * and down on its tracks as it deploys, opening the slot behind the wing; a flaperon, hinged rather than
  * tracked, moves half as far. `upward`: the part's local +Z points up in the craft.
  */
-export function trackFlap(o: T.Object3D, hinge: T.Object3D, type: string, upward: boolean) {
-  const d = PARTS[type];
+export function trackFlap(o: T.Object3D, hinge: T.Object3D, part: Shaped, upward: boolean) {
+  const d = spec(part);
   if (!d.flapAngles || !d.fowler) return;
   const share = d.controlAxis ? 0.5 : 1,
     full = d.flapAngles[d.flapAngles.length - 1];
   tracks.set(o, {
     hinge,
-    type,
+    part: {type: part.type, shape: part.shape},
     restY: hinge.position.y,
     restZ: hinge.position.z,
     aft: (FOWLER_AFT * share * d.size[1]) / full,
@@ -211,8 +217,8 @@ export function trackFlap(o: T.Object3D, hinge: T.Object3D, type: string, upward
   });
 }
 /** Adds a wing's spoiler panels (addSpoilers) to the part object `o` holding its model. */
-export function fitSpoilers(o: T.Object3D, visual: T.Object3D, type: string, upward: boolean) {
-  const mesh = addSpoilers(visual, type, upward);
+export function fitSpoilers(o: T.Object3D, visual: T.Object3D, part: Shaped, upward: boolean) {
+  const mesh = addSpoilers(visual, part, upward);
   if (mesh) spoilerMeshes.set(o, mesh);
 }
 /**
@@ -223,13 +229,13 @@ export function fitSpoilers(o: T.Object3D, visual: T.Object3D, type: string, upw
 export function updateWingVisual(
   o: T.Object3D,
   flight: {spoilers: number; flapPosition: number},
-  setting: (type: string, position: number) => number
+  setting: (part: Shaped, position: number) => number
 ) {
   const spoiler = spoilerMeshes.get(o);
   if (spoiler) setSpoilers(spoiler, flight.spoilers);
   const track = tracks.get(o);
   if (track) {
-    const degrees = setting(track.type, flight.flapPosition);
+    const degrees = setting(track.part, flight.flapPosition);
     track.hinge.position.y = track.restY - track.aft * degrees;
     track.hinge.position.z = track.restZ + track.drop * degrees;
   }

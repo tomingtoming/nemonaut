@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {floatingWindow} from './floating-window.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {buoyancyBalance, type BuoyantPart} from './buoyancy.js';
 import {element, closest} from './dom.js';
 
@@ -60,11 +60,19 @@ export function mountBuoyancyPanel(
   function update() {
     const {parts, flight, atCenter} = getState(),
       visible = open && !flight && !atCenter;
+    if (visible && window.element.hidden) {
+      // Made at start-up, when the page had no width yet: it takes its place when it is first wanted.
+      window.element.hidden = false;
+      const docked = document.querySelector('#designPartWindows .docked')?.getBoundingClientRect(),
+        right = docked?.left ?? document.documentElement.clientWidth;
+      if (!window.element.dataset.placed) window.element.style.left = Math.max(330, right - 290) + 'px';
+      window.element.dataset.placed = '1';
+    }
     window.element.hidden = !visible;
     group.visible = visible;
     baseComMarker.material.visible = !visible;
     if (!visible) return;
-    const hasBallast = parts.some(p => PARTS[p.type].ballast);
+    const hasBallast = parts.some(p => spec(p).ballast);
     closest(input, 'label', 'label').hidden = !hasBallast;
     const ballast = hasBallast ? Number(input.value) / 100 : 0,
       b = buoyancyBalance(parts, ballast);

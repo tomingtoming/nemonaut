@@ -31,6 +31,19 @@ export function screwRotor(
   bladeMaterial: string,
   pivot: readonly number[]
 ): T.Group | null {
+  // A model that has its blades as a node of their own, about the shaft.
+  const own = model.getObjectByName('ScrewBlades');
+  if (own instanceof T.Group) return own;
+  if (own?.parent) {
+    // (Of one material it is a mesh itself.)
+    const about = new T.Group();
+    about.name = 'ScrewRotor';
+    about.position.copy(own.position);
+    own.parent.add(about);
+    own.position.set(0, 0, 0);
+    about.add(own);
+    return about;
+  }
   const meshes: T.Mesh[] = [];
   model.traverse(node => {
     if (node instanceof T.Mesh && node.material.name === bladeMaterial) meshes.push(node);

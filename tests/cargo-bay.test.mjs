@@ -127,13 +127,17 @@ test('broad-phase radius follows cargo geometry and separation, and only reads u
   function check(v) {
     const original = v.world.exports;
     let reads = 0;
-    v.world.exports = {
-      ...original,
-      shape_get(...args) {
-        reads++;
-        return original.shape_get(...args);
+    // Stands before the getter of the class, which selects this vessel in the shared engine.
+    Object.defineProperty(v.world, 'exports', {
+      configurable: true,
+      value: {
+        ...original,
+        shape_get(...args) {
+          reads++;
+          return original.shape_get(...args);
+        }
       }
-    };
+    });
     try {
       let expected = 0;
       for (let i = 0; i < v.body.numColliders(); i++) {
@@ -152,7 +156,7 @@ test('broad-phase radius follows cargo geometry and separation, and only reads u
       assert.equal(v.world.collisionRadius(), expected);
       assert.equal(reads, 0);
     } finally {
-      v.world.exports = original;
+      delete v.world.exports;
     }
   }
   try {

@@ -1,8 +1,8 @@
 import * as T from 'three';
+import {bodyById} from './bodies.js';
 import {PRIMARY, bodyState, referenceBody} from './celestial.js';
 import {coastField, coastWater} from './coast.js';
 
-// Stock Kerbin sidereal rotation, KittopiaTech Configs/Kerbin.cfg.
 // Our orbital plane is YZ: +X is north, and east at the UT=0 launch
 // meridian (+Y) is +Z. This is an axis convention, not a copied KSP frame.
 export type SurfaceBody = Pick<import('./celestial.js').CelestialBody, 'id'>;
@@ -18,16 +18,18 @@ export interface FrozenSurfaceState {
   omega: T.Vector3;
   turn: T.Quaternion;
 }
-export const PRIMARY_ROTATION_PERIOD = 21549.4251830898;
+export const PRIMARY_ROTATION_PERIOD = PRIMARY.rotationPeriod;
 export const PRIMARY_ROTATION_RATE = (2 * Math.PI) / PRIMARY_ROTATION_PERIOD;
 
 export function surfaceAngularVelocity(body: SurfaceBody = PRIMARY): T.Vector3 {
-  return new T.Vector3(body.id === 'planet' ? PRIMARY_ROTATION_RATE : 0, 0, 0);
+  const period = bodyById(body.id).rotationPeriod;
+  return new T.Vector3(period ? (2 * Math.PI) / period : 0, 0, 0);
 }
 export function surfaceOrientation(time = 0, body: SurfaceBody = PRIMARY): T.Quaternion {
+  const period = bodyById(body.id).rotationPeriod;
   return new T.Quaternion().setFromAxisAngle(
     new T.Vector3(1, 0, 0),
-    body.id === 'planet' ? (time % PRIMARY_ROTATION_PERIOD) * PRIMARY_ROTATION_RATE : 0
+    period ? (time % period) * ((2 * Math.PI) / period) : 0
   );
 }
 // Planet-fixed departures: runway 2 km north, sea launch 4 km south of the pad.

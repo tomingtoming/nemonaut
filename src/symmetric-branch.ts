@@ -10,7 +10,7 @@ import {
   type BranchResult,
   type PartBranch
 } from './assembly-branch.js';
-import {PARTS} from './catalog.js';
+import {mirrorShape, sameShape} from './shape.js';
 import {descendants, validateCraft, type FlightPart} from './core.js';
 import {randomId} from './random-id.js';
 import {editSymmetryPose} from './symmetry-geometry.js';
@@ -50,7 +50,7 @@ export function symmetricBranchParts(
 ): {rootId: string; parts: FlightPart[]}[] {
   const root = branch.parts.find(p => p.id === branch.rootId);
   if (!root) throw Error('部品のまとまりが不正です');
-  const copies = symmetryCopies(parts, source, mode, bay, root.type, axis),
+  const copies = symmetryCopies(parts, source, mode, bay, root, axis),
     first = placeBranch([], branch, {position: source.pos.toArray(), rotation: eulerOf(source.q)}, makeId),
     // One symmetry group per part that has none of its own inside the sub-assembly.
     groups = new Map(copies.length > 1 ? first.parts.map(p => [p.id, makeId()]) : []);
@@ -63,7 +63,7 @@ export function symmetricBranchParts(
         const {pos, q} = framePose(
             frame,
             {pos: new T.Vector3(...p.p), q: new T.Quaternion().setFromEuler(new T.Euler(...p.r))},
-            p.type
+            p
           ),
           next: FlightPart = {
             ...structuredClone(p),
@@ -72,6 +72,7 @@ export function symmetricBranchParts(
             r: eulerOf(q),
             parent: p.parent === null ? copy.parent : (ids.get(p.parent) ?? null)
           };
+        if (reflects && p.shape) next.shape = mirrorShape(p.shape);
         if (p.dockPartner) next.dockPartner = ids.get(p.dockPartner);
         if (p.symmetryGroup && p.symmetryFrame) {
           const group = own.get(p.symmetryGroup) ?? makeId();
@@ -142,12 +143,14 @@ function mappedParent(
   mapping: T.Matrix4,
   moving: ReadonlySet<string>
 ): FlightPart | null {
-  const at = new T.Vector3(...parent.p).applyMatrix4(mapping);
+  const at = new T.Vector3(...parent.p).applyMatrix4(mapping),
+    shape = parent.shape && mapping.determinant() < 0 ? mirrorShape(parent.shape) : parent.shape;
   if (at.distanceTo(new T.Vector3(...parent.p)) < SAME_SPOT) return parent;
   return (
     parts.find(
       p =>
-        PARTS[p.type] === PARTS[parent.type] &&
+        p.type === parent.type &&
+        sameShape(p.shape, shape) &&
         !moving.has(p.id) &&
         at.distanceTo(new T.Vector3(...p.p)) < SAME_SPOT
     ) ?? null

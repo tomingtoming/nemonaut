@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {FlightScenery, surfaceMaterial} from '../dist/flight-scenery.js';
+import {ICE_MOON, MOON} from '../dist/bodies.js';
+import {sunward} from '../dist/celestial.js';
+import {FlightScenery, moonMaterial, surfaceMaterial} from '../dist/flight-scenery.js';
+import {planetGLSL, skyFragmentGLSL} from '../dist/surface-shaders.js';
+import {iceGLSL} from '../dist/ice-ground.js';
 import {center, PLANET} from '../dist/planet.js';
-import {SUN_DIRECTION} from '../dist/power.js';
+const SUN_DIRECTION = sunward();
 test('Sky follows the camera, fades with altitude and keeps stars on the night side', () => {
   const group = new T.Group(),
     view = new FlightScenery(group),
@@ -36,4 +40,33 @@ test('Sky follows the camera, fades with altitude and keeps stars on the night s
     });
     material.dispose();
   }
+});
+test('The ice moon has a ground of its own, and the Moon keeps hers', () => {
+  const key = new Set();
+  for (const tier of ['low', 'medium', 'high'])
+    for (const moon of [MOON, ICE_MOON]) {
+      const material = moonMaterial({tier, moon, relief: true}),
+        shader = {
+          uniforms: {},
+          vertexShader: T.ShaderLib.standard.vertexShader,
+          fragmentShader: T.ShaderLib.standard.fragmentShader
+        };
+      material.onBeforeCompile(shader, null);
+      key.add(material.customProgramCacheKey());
+      const ice = moon === ICE_MOON;
+      assert.equal(shader.fragmentShader.includes('vec3 seams=vec3(0.)'), ice);
+      assert.equal(shader.vertexShader.includes('float iceRidge('), ice);
+      // The fine relief comes from the tiles wherever the tier has them.
+      assert.equal(shader.fragmentShader.includes('#define GROUND_DETAIL'), tier !== 'low');
+      assert.equal(!!shader.uniforms.earthMap, tier !== 'low');
+      material.dispose();
+    }
+  assert.equal(key.size, 6, 'no two of them share a program');
+});
+test('No shader raises less than zero to a power', () => {
+  // The product of two unit vectors may round to more than 1: straight up, 1 - |dot| was a hair below zero and the
+  // zenith's pixel not a number, which blackened whatever mirrored the sky.
+  assert.match(skyFragmentGLSL, /float low=max\(1\.-abs\(dot\(d,normalize\(o\)\)\),0\.\);/);
+  for (const source of [planetGLSL, skyFragmentGLSL, iceGLSL])
+    assert.doesNotMatch(source, /pow\(1\.-(max|abs)\(dot/);
 });

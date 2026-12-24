@@ -53,7 +53,7 @@ test('Capture rejects wrong body, passed encounter and incompatible propulsion; 
   const f = arrival(),
     outside = new Flight(preset('orbiter'), 'orbit');
   try {
-    assert.throws(() => lunarCapturePlan(outside), /月重力圏/);
+    assert.throws(() => lunarCapturePlan(outside), /衛星の重力圏/);
     f.throttle = 0.1;
     assert.throws(() => lunarCapturePlan(f), /スロットル/);
     f.throttle = 0;

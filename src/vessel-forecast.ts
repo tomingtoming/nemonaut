@@ -6,6 +6,8 @@ import {bodyOrbitState, type OrbitState} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import {captureBurnEstimate} from './lunar-capture.js';
 import {maneuverUntouched, type ManeuverNodeRecord} from './maneuver-node.js';
+import {MOON, satelliteById} from './bodies.js';
+import {followCorrection} from './moon-correction.js';
 import {followEncounter} from './moon-encounter.js';
 import {homePeriapsis} from './lunar-return.js';
 import {nodeTiming, spendsPlan} from './node-timing.js';
@@ -14,6 +16,11 @@ import {planForecast, type BurnStrength, type PlanDrift, type PlanForecast} from
 function stillArrives(node: ManeuverNodeRecord, after: OrbitState): boolean {
   if (node.departure) {
     const pass = followEncounter(after);
+    if (node.departure.mend !== undefined) {
+      const moon = satelliteById(node.departure.body) ?? MOON,
+        second = followCorrection(after, moon, 3600);
+      return !!second && second.deltaV < 1.3 * node.departure.mend + 20;
+    }
     return !!pass && pass.enter !== null && pass.altitude > 3000 && pass.altitude < 1.2e6;
   }
   const home = homePeriapsis(after);

@@ -3,7 +3,7 @@
 // speed it survives. The player's vessel is not touched.
 import * as T from 'three';
 import {dragTable, type Capsule} from './capsule-forecast.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {loadFlight, saveFlight} from './flight-save.js';
 import {atmosphere} from './planet.js';
@@ -19,7 +19,7 @@ export interface ReturnStages {
 const BREAKS = 8.7;
 /** The plan of the separations, or why this craft cannot come down under a parachute. */
 export function returnStages(f: Flight): ReturnStages | string {
-  if (!f.parts.some(p => PARTS[p.type].parachute)) return 'パラシュートがありません';
+  if (!f.parts.some(p => spec(p).parachute)) return 'パラシュートがありません';
   if ([...f.chutes.values()].every(c => c.status === 'cut' || c.status === 'landed'))
     return 'パラシュートは使い終わっています';
   const data = saveFlight(f);
@@ -29,20 +29,20 @@ export function returnStages(f: Flight): ReturnStages | string {
   const copy = loadFlight(data);
   try {
     const keeps = () =>
-        copy.parts.some(p => PARTS[p.type].control) &&
-        copy.parts.some(p => PARTS[p.type].parachute && copy.chutes.get(p.id)?.status !== 'cut'),
-      last = Math.max(-1, ...copy.parts.filter(p => p.parent && PARTS[p.type].decoupler).map(p => p.stage));
+        copy.parts.some(p => spec(p).control) &&
+        copy.parts.some(p => spec(p).parachute && copy.chutes.get(p.id)?.status !== 'cut'),
+      last = Math.max(-1, ...copy.parts.filter(p => p.parent && spec(p).decoupler).map(p => p.stage));
     let presses = 0,
       kick = 0;
     const weigh = (): ReturnStages => {
-      const chute = copy.parts.reduce((s, p) => s + (PARTS[p.type].parachute ?? 0), 0),
+      const chute = copy.parts.reduce((s, p) => s + (spec(p).parachute ?? 0), 0),
         {mass} = copy.stats,
         speed = Math.sqrt((2 * mass * 9.81) / (atmosphere(0).density * chute * 1.5));
       return {
         presses,
         capsule: {mass, drag: dragTable(copy.bodyAerodynamics), chute, kick},
         speed,
-        shield: copy.parts.some(p => !!PARTS[p.type].ablator)
+        shield: copy.parts.some(p => !!spec(p).ablator)
       };
     };
     if (!keeps()) return 'パラシュートと操縦席が同じ機体に残っていません';

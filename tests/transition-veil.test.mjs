@@ -35,7 +35,10 @@ globalThis.requestAnimationFrame = fn => setTimeout(fn, 1);
 globalThis.addEventListener = (type, fn) => type === 'keydown' && keyListeners.push(fn);
 globalThis.reportError = e => reported.push(e);
 
-const {transit, transitPending} = await import('../dist/transition-veil.js');
+const {transit, transitPending} = await import('../dist/transition-veil.js'),
+  {pictureShown} = await import('../dist/shader-gate.js');
+// The frame loop.
+setInterval(pictureShown, 1).unref();
 const veil = () => body.children[0];
 /** Work that keeps the thread for `ms`, as building a screen does. */
 const block = ms => {

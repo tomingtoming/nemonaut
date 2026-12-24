@@ -12,7 +12,7 @@ test('Descent warnings distinguish orbital, outbound, inbound and landed motion 
   try {
     f.stageNext();
     let d = descentTelemetry(f);
-    assert.match(descentGuidance(d), /月周回中/);
+    assert.match(descentGuidance(d), /モナカ周回中/);
     const moon = bodyState(MOON, f.universalTime);
     f.pos.copy(moon.position).add(new T.Vector3(0, MOON.radius + 22000, 0));
     f.vel.copy(moon.velocity).add(new T.Vector3(0, 84, 805));

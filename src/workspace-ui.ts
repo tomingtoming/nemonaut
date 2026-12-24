@@ -72,7 +72,7 @@ export function parkFlight() {
   physicsClock.reset();
 }
 const SAVE_FAILED =
-  'ブラウザへの保存に失敗しました。ページを閉じず、機体JSON出力・飛行保存を確認してください。';
+  'ブラウザへの保存に失敗しました。ページを閉じず、機体を「書き出す」でファイルに残してください。';
 // A later save that succeeds (space freed, storage back) withdraws the failure warning it no longer applies to.
 // The warning is recognised by its text node, not its text: English display rewrites that node's text in place,
 // and any other message written to the notice replaces the node.
@@ -145,11 +145,14 @@ function autosaveLook(duringTransit = false): {signature: string; events: string
     return null;
   const f = state.flight;
   // In flight the clock tells every change (it stands still while paused); the draft cannot change then.
-  if (f)
+  // Except a craft renamed (craft-rename.ts), which can be done while it stands still.
+  if (f) {
+    const names = fleet(f).map(v => v.vesselName);
     return {
-      signature: 'flight:' + f.vesselId + ':' + f.universalTime,
-      events: [f.vesselId, f.stage, f.parts.length, f.landed, f.crashed, fleet(f).length].join(':')
+      signature: 'flight:' + f.vesselId + ':' + f.universalTime + ':' + JSON.stringify(names),
+      events: [f.vesselId, f.stage, f.parts.length, f.landed, f.crashed, JSON.stringify(names)].join(':')
     };
+  }
   return {signature: 'workshop:' + JSON.stringify(draft()), events: ''};
 }
 /** Any save was written: of the state as it is now, also in the middle of a screen change. */

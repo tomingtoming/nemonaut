@@ -114,6 +114,7 @@ test('support capability preserves existing mounts and accepts new structural pa
     'decouplerXL',
     'decouplerXXL',
     'tank',
+    'capsuleRing',
     'decoupler',
     'transportFuselage',
     'fuselageLarge'

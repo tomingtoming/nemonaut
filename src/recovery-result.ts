@@ -1,8 +1,17 @@
 // What a recovered craft brought home: its name, the greatest thing it did, when it reached what, and the
 // figures its flight kept. Shown once at the space centre (tracking-recovery.ts). A craft that has reached
 // nothing gets no result: its one line stays enough. Pure: no DOM.
+import {named} from './body-names.js';
 import {historyActionLabel} from './departure-mode.js';
-import {deedText, greatest, MILESTONES, milestoneTimes, type Milestone} from './flight-milestones.js';
+import {
+  atMoon,
+  deedText,
+  greatest,
+  MILESTONES,
+  milestoneTimes,
+  recordedMilestone,
+  type Milestone
+} from './flight-milestones.js';
 import {depthText, duration, height} from './flight-result.js';
 import {altitudeText} from './map-rows.js';
 import {referenceBody} from './celestial.js';
@@ -10,6 +19,7 @@ import {pointBelow, pointDistance, pointText, type SurfacePoint} from './surface
 import {Vector3} from 'three';
 import type {WorldHistoryEvent} from './world-history.js';
 import type {WorldVessel} from './world-save.js';
+import {playerName} from './player-name.js';
 export interface RecoveryResult {
   name: string;
   /** What it did, in one sentence. */
@@ -18,19 +28,11 @@ export interface RecoveryResult {
   steps: [string, string][];
   figures: [string, string][];
 }
-const STEP: Readonly<Record<Milestone, string>> = {
-  space: '宇宙に到達',
-  orbit: '母星を回る軌道',
-  'moon-arrival': '月の重力圏',
-  'moon-orbit': '月を回る軌道',
-  'moon-landing': '月面に着陸'
-};
-/** The records of the space centre that say the same as a milestone. */
-const RECORDED: Readonly<Record<string, Milestone | undefined>> = {
-  orbit: 'orbit',
-  'moon-arrival': 'moon-arrival',
-  'moon-landing': 'moon-landing'
-};
+const MOON_STEP = {arrival: 'モナカの重力圏', orbit: 'モナカを回る軌道', landing: 'モナカに着陸'} as const;
+function stepName(m: Milestone): string {
+  const at = atMoon(m);
+  return at ? named(MOON_STEP[at.deed], at.moon) : m === 'space' ? '宇宙に到達' : '母星を回る軌道';
+}
 /** The launch pad (surface-point.ts counts from it). */
 const PAD: SurfacePoint = {body: 'planet', latitude: 0, longitude: 0};
 /** Records that are deeds of their own. */
@@ -55,7 +57,7 @@ export function recoveryResult(
     e => e.universalTime >= since - 1 && e.partIds?.some(id => v.parts.some(p => p.id === id))
   );
   for (const e of mine) {
-    const same = RECORDED[e.type];
+    const same = recordedMilestone(e);
     if (same && !times.has(same)) times.set(same, e.missionTime);
   }
   const reached = new Set(times.keys()),
@@ -70,7 +72,7 @@ export function recoveryResult(
   figures.push(['飛行時間', duration(v.state.time)], ['着地点', pointText(place)]);
   if (v.environment === 'land') figures.push(['発射台からの距離', altitudeText(pointDistance(place, PAD))]);
   return {
-    name: v.vesselName || '機体',
+    name: playerName(v.vesselName) || '機体',
     deed: greatest(reached)
       ? deedText(reached)
       : depth
@@ -79,7 +81,7 @@ export function recoveryResult(
     steps: [
       ...MILESTONES.flatMap((m): [string, string][] => {
         const t = times.get(m);
-        return t === undefined ? [] : [[STEP[m], at(t)]];
+        return t === undefined ? [] : [[stepName(m), at(t)]];
       }),
       ...deeds.map((e): [string, string] => [historyActionLabel(e) ?? '', at(e.missionTime)])
     ],

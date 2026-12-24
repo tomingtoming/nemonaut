@@ -5,11 +5,12 @@ import {
   type SeparationFuelLevel
 } from './stage-fuel.js';
 import {stagePerformance, type ResourcePart, type StagePerformance} from './resources.js';
-import {atmosphere} from './planet.js';
+import {bodyAir} from './planet.js';
 import {formatDuration} from './orbit-plan.js';
 import {stageIcons, stagePlan, type StagePart} from './staging.js';
 import {wireStageIcon} from './stage-drag.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
+import {partName} from './shape-names.js';
 import {autopilotStatus} from './autopilot-status.js';
 import {steeringName} from './attitude-state.js';
 import {steering} from './steered-attitude.js';
@@ -25,17 +26,16 @@ export interface StackFlight {
   chutes: ReadonlyMap<string, ParachuteState>;
   active: ReadonlySet<string>;
   thermal?: ReadonlyMap<string, {ablator?: number}> | null;
-  orbit?: {altitude: number; bodyId: string} | null;
+  orbit?: {altitude: number; body: {atmosphereTop: number}} | null;
 }
 export interface StageStackOptions {
   flight?: StackFlight | null;
   onSelect: (id: string) => void;
-  onMove: (stage: number, direction: number) => void;
   onPreview?: ((stage: number) => void) | null;
   previewStage?: number | null;
   /** Workshop: the selected part; its row offers to move it (with its symmetric copies) one stage. */
   selected?: string | null;
-  onStagePart?: ((id: string, stage: number) => void) | null;
+  onStagePart?: ((ids: readonly string[], stage: number) => void) | null;
   /** Workshop: an icon dropped between two stages: its parts get a new stage of that number. */
   onStageInsert?: ((ids: readonly string[], at: number) => void) | null;
 }
@@ -81,14 +81,14 @@ export function flightStageFigures(
     rockets = new Map(
       stagePerformance(parts, flight.fuel, thermal, {rocketOnly: true}).map(p => [p.stage, p])
     ),
-    pressure = flight.orbit?.bodyId === 'planet' ? atmosphere(flight.orbit.altitude).pressure : 0,
+    pressure = flight.orbit ? bodyAir(flight.orbit.body, flight.orbit.altitude).pressure : 0,
     stages = new Map(
       stagePerformance(parts, flight.fuel, thermal).map(p => {
         const rocket = rockets.get(p.stage),
           lit = p.stage <= Math.max(0, flight.stage),
           air = lit ? Math.min(1, pressure / 101325) : 0,
           // A solid motor takes no throttle.
-          throttled = lit && !parts.some(q => PARTS[q.type].solidMotor && flight.active.has(q.id)),
+          throttled = lit && !parts.some(q => spec(q).solidMotor && flight.active.has(q.id)),
           share = (throttled && flight.throttle) || 1;
         return [
           p.stage,
@@ -136,7 +136,7 @@ export function stagingSignature(parts: readonly StackPart[], flight: StackFligh
       p.stage,
       !!p.parent,
       flight.chutes.get(p.id)?.status ?? '',
-      p.fuelCrossfeed === true && !!PARTS[p.type].decoupler,
+      p.fuelCrossfeed === true && !!spec(p).decoupler,
       p.fuelEnabled !== false
     ])
   ]);
@@ -192,7 +192,6 @@ export function renderStageStack(
   {
     flight,
     onSelect,
-    onMove,
     onPreview,
     previewStage = null,
     selected = null,
@@ -238,6 +237,15 @@ export function renderStageStack(
       label.setAttribute('aria-label', label.title);
       label.setAttribute('aria-pressed', String(previewStage === slot.stage));
       label.onclick = () => onPreview(slot.stage);
+      // Its number is the handle of the whole stage.
+      const all = slot.actions.map(action => action.id);
+      if (all.length && host instanceof HTMLElement && onStageInsert && onStagePart) {
+        label.title += ' · ドラッグで段ごと動かす';
+        wireStageIcon(label, host, at => {
+          if ('between' in at) onStageInsert(all, at.between);
+          else if (at.into !== slot.stage) onStagePart(all, at.into);
+        });
+      }
     }
     row.append(label);
     if (flight) {
@@ -281,7 +289,7 @@ export function renderStageStack(
         ' · ' +
         (parts.indexOf(p) + 1) +
         '. ' +
-        PARTS[p.type].name +
+        partName(p) +
         (ids.length > 1 ? ' ×' + ids.length : '');
       button.title = flight ? name : name + ' · ドラッグでほかの段へ';
       button.setAttribute('aria-label', name);
@@ -303,7 +311,7 @@ export function renderStageStack(
       if (!flight && host instanceof HTMLElement && onStagePart && onStageInsert)
         wireStageIcon(button, host, at => {
           if ('between' in at) onStageInsert(ids, at.between);
-          else if (at.into !== slot.stage) onStagePart(p.id, at.into);
+          else if (at.into !== slot.stage) onStagePart([p.id], at.into);
         });
       if (!flight && selected !== null && ids.includes(selected)) button.setAttribute('aria-pressed', 'true');
       button.onclick = () => onSelect(p.id);
@@ -367,25 +375,6 @@ export function renderStageStack(
     const picked = !flight && onStagePart ? slot.actions.find(a => a.id === selected) : undefined;
     if (picked && onStagePart)
       row.append(stagePartEditor(parts, picked.id, slot.stage, onStagePart, onStageInsert));
-    if (!flight) {
-      const moves = document.createElement('div');
-      moves.className = 'stackMoves';
-      for (const direction of [-1, 1]) {
-        const b = document.createElement('button');
-        b.textContent = direction < 0 ? '段 ↓' : '段 ↑';
-        b.title =
-          '段 ' +
-          slot.stage +
-          (direction < 0
-            ? '：この段をまるごと、先に作動する下の段と入れかえる'
-            : '：この段をまるごと、あとで作動する上の段と入れかえる');
-        b.setAttribute('aria-label', b.title);
-        b.disabled = !slot.actions.length || slot.stage + direction < 0 || slot.stage + direction > 9;
-        b.onclick = () => onMove(slot.stage, direction);
-        moves.append(b);
-      }
-      row.append(moves);
-    }
     host.append(row);
   }
   if (flight) showFlightFigures(parts, flight, gauges);

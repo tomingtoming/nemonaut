@@ -3,7 +3,7 @@
 // its static margin (aero.ts neutralPoint). Also the words of the design check. The marker is the workshop's own.
 import {DESIGN_LIMIT, type ClimbStability} from './aero-stability.js';
 import {orbitCapability} from './orbit-capability.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {FlightPart} from './core.js';
 import {setText} from './dom.js';
 import {floatingWindow, type FloatingWindow} from './floating-window.js';
@@ -42,7 +42,7 @@ export function airCheck(parts: readonly FlightPart[], climb: ClimbStability): [
   const {worst, loses} = climb;
   if (worst.share <= DESIGN_LIMIT || !loses) return [true, '大気の中で姿勢をたもてる'];
   const from = '約' + about(loses.speed, 10) + ' m/s（高度 約' + about(loses.altitude, 100) + ' m）';
-  return parts.some(p => PARTS[p.type].landingLeg) && orbitCapability(parts, 'land')?.verdict !== 'enough'
+  return parts.some(p => spec(p).landingLeg) && orbitCapability(parts, 'land')?.verdict !== 'enough'
     ? [true, '低速の飛行向き：' + from + 'より速いと空気に負けて転倒します']
     : [
         false,
@@ -50,6 +50,14 @@ export function airCheck(parts: readonly FlightPart[], climb: ClimbStability): [
           from +
           'から空気に負けて転倒します · 尾部（いちばん下）にフィンを4枚'
       ];
+}
+let latest: AeroVerdict | null = null;
+/** The craft's stability as one figure, for the read-out of a wing that is being shaped; null when it has none. */
+export function stabilityFigure(): {name: string; value: string} | null {
+  if (!latest || latest.kind === 'none') return null;
+  return latest.kind === 'rocket'
+    ? {name: '空気の力 ÷ SASの支え', value: Math.round(Math.max(0, latest.climb.worst.share) * 100) + '%'}
+    : {name: '静安定余裕', value: (Math.round(latest.margin * 100) || 0) + '%'};
 }
 export interface AeroPanel {
   /** Shows the figures of the craft in the workshop; null hides the window (in flight, in the centre). */
@@ -163,7 +171,7 @@ export function mountAeroPanel(onClose: () => void): AeroPanel {
   }
   return {
     update(v) {
-      shown = v;
+      shown = latest = v;
       paint();
     },
     toggle() {

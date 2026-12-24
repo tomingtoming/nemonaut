@@ -13,7 +13,7 @@ import {orbitReadout} from './orbit-readout.js';
 import {compassHeading} from './navigation.js';
 import {separationFuelLevels} from './stage-fuel.js';
 import {PLANET, atmosphere, localUp, orbitState} from './planet.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {availableEngineForce} from './descent.js';
 import {raiseTime} from './ascent-estimate.js';
 /** What an ascent that leaves the staging to the player asks for. */
@@ -79,7 +79,7 @@ function raiseLeft(f: Flight, target: number, pilot: PilotLaw): number {
   let thrust = 0,
     flow = 0;
   for (const p of f.parts) {
-    const d = PARTS[p.type];
+    const d = spec(p);
     if (!f.active.has(p.id) || !d.thrust || !d.isp) continue;
     thrust += d.thrust;
     flow += d.thrust / (d.isp * 9.81);
@@ -107,7 +107,7 @@ export function stageLeft(f: Flight): number {
   let fuel = 0,
     flow = 0;
   for (const p of f.parts) {
-    const d = PARTS[p.type],
+    const d = spec(p),
       network = f.active.has(p.id) && d.thrust && d.isp ? f.networks.network.get(p.id) : null;
     if (!network || !d.thrust || !d.isp || !network.tanks.some(t => (f.fuel.get(t.id) || 0) > 0)) continue;
     flow += ((d.thrust * (p.thrustLimit ?? 1)) / (d.isp * 9.81)) * (f.throttle || 1);
@@ -124,13 +124,10 @@ export function stageLeft(f: Flight): number {
 function stagingNext(f: Flight, phaseEnds: number, options?: AscentOptions): string {
   const left = stageLeft(f);
   if (!(left < (Number.isFinite(phaseEnds) ? phaseEnds : Infinity))) return '';
-  const lit = Math.max(
-      0,
-      ...f.parts.filter(p => f.active.has(p.id) && PARTS[p.type].thrust).map(p => p.stage)
-    ),
+  const lit = Math.max(0, ...f.parts.filter(p => f.active.has(p.id) && spec(p).thrust).map(p => p.stage)),
     ahead = f.parts.filter(p => p.stage > f.stage),
-    ignites = ahead.some(p => PARTS[p.type].thrust),
-    drops = ahead.some(p => PARTS[p.type].decoupler && p.stage === f.stage + 1),
+    ignites = ahead.some(p => spec(p).thrust),
+    drops = ahead.some(p => spec(p).decoupler && p.stage === f.stage + 1),
     byHand =
       options && (!options.autostage || (options.lastStage.on && f.stage + 1 > options.lastStage.value));
   return (

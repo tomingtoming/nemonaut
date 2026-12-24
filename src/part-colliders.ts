@@ -1,7 +1,9 @@
+import {foldedBox, isFolded} from './solar-wings.js';
+import type {CargoBox} from './cargo-geometry.js';
 import {cargoCollisionBoxes, hasCargoBay} from './cargo-geometry.js';
 import * as T from 'three';
 import RAPIER from './physics.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {partCenter, partRotation, type AeroPart} from './aero.js';
 import {foldedWheelRadius} from './landing-gear.js';
 
@@ -27,6 +29,8 @@ interface ColliderPiece {
   localRotation?: T.Quaternion;
   weight: number;
 }
+/** What a box weighs beside the others of its part: its volume, unless it says otherwise (the ballast of a hull). */
+const boxWeight = ({size, weight}: CargoBox): number => weight ?? size.reduce((a, b) => a * b, 1);
 export function createPartColliders(
   world: import('./physics.js').World,
   body: import('./physics.js').RigidBody,
@@ -34,7 +38,7 @@ export function createPartColliders(
   mass: number,
   {folded}: {folded?: T.Vector3} = {}
 ): PartCollider[] {
-  const d = PARTS[part.type],
+  const d = spec(part),
     rotation = partRotation(part),
     // Folded gear: its mass centre and collider move with the folded visual (landing-gear.ts).
     retracted = folded !== undefined,
@@ -55,7 +59,7 @@ export function createPartColliders(
         !box.size.every(n => Number.isFinite(n) && n > 0)
       )
         throw Error('Invalid collision box');
-      const v = box.size.reduce((a, b) => a * b, 1);
+      const v = boxWeight(box);
       volume += v;
       centroid.addScaledVector(new T.Vector3(...box.center), v);
     }
@@ -65,7 +69,7 @@ export function createPartColliders(
       shape: cuboid(box.size.map(n => n / 2)),
       offset: new T.Vector3(...box.center),
       localRotation: new T.Quaternion().setFromEuler(new T.Euler(...(box.rotation || [0, 0, 0]))),
-      weight: box.size.reduce((a, b) => a * b, 1) / volume
+      weight: boxWeight(box) / volume
     }));
   } else
     pieces = [
@@ -74,7 +78,7 @@ export function createPartColliders(
         // into the body the belly meets the ground first; where it folds outside, it scrapes instead of rolling.
         shape: d.wheel
           ? RAPIER.ColliderDesc.ball(retracted ? foldedWheelRadius(part.type) : d.size[1] / 2)
-          : cuboid(d.size.map(n => Math.max(0.02, n / 2))),
+          : cuboid((isFolded(part) ? foldedBox(part.type).size : d.size).map(n => Math.max(0.02, n / 2))),
         offset: new T.Vector3(),
         weight: 1
       }

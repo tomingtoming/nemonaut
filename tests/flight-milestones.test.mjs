@@ -1,3 +1,4 @@
+import {MOON} from '../dist/bodies.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
@@ -8,7 +9,7 @@ import {
   keepMilestone,
   recallMilestones,
   MILESTONES,
-  MILESTONE_NEWS
+  milestoneNews
 } from '../dist/flight-milestones.js';
 import {flightGoal, guidePrompt} from '../dist/flight-guide.js';
 import {flightOutcome} from '../dist/flight-result.js';
@@ -37,7 +38,7 @@ test('each milestone is proven by the path of the moment', () => {
     'moon-landing'
   );
   assert.deepEqual(milestonesNow({...moon, crashed: true}), []);
-  for (const m of MILESTONES) assert.ok(MILESTONE_NEWS[m]);
+  for (const m of MILESTONES) assert.ok(milestoneNews(m));
 });
 test('a flight keeps its list over a reload, but not over a return to an earlier save', () => {
   const data = new Map(),
@@ -71,11 +72,11 @@ test('the card and the goal name the greatest thing done, not the same line for 
       maxAltitude: 11824000
     });
   assert.equal(hop.title, '着陸成功！');
-  assert.equal(trip.title, '月から帰ってきました！');
-  assert.match(trip.lines.join(' '), /月を回って、ぶじに帰ってきました！/);
+  assert.equal(trip.title, 'モナカから帰ってきました！');
+  assert.match(trip.lines.join(' '), /モナカを回って、ぶじに帰ってきました！/);
   assert.match(trip.lines.join(' '), /11,824 km · 飛行時間 17時間 43分 19秒/);
-  const there = flightOutcome({...base, reached: new Set(MILESTONES), onMoon: true});
-  assert.equal(there.title, '月に着陸しました！');
+  const there = flightOutcome({...base, reached: new Set(MILESTONES), onMoon: MOON});
+  assert.equal(there.title, 'モナカに着陸しました！');
   assert.doesNotMatch(there.lines.join(' '), /帰ってきました/);
   assert.notEqual(deedText(new Set(['orbit'])), deedText(new Set(['space'])));
 });
@@ -137,7 +138,7 @@ test('about the Moon the goal line always has something to say', () => {
   assert.equal(flightGoal({...away, moon: 'orbit'}).action, null, 'no legs, no invitation');
   assert.equal(
     flightGoal({...away, moon: 'orbit', piloted: true, landing: true}).text,
-    '目標：月面に着陸する'
+    '目標：モナカに着陸する'
   );
   const homeward = {...flying, reached: new Set(['moon-arrival', 'moon-orbit']), orbited: true};
   for (const periapsis of [22000, 120000])

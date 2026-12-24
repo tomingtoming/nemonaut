@@ -37,6 +37,23 @@ thread_local! {
     static PARTS:RefCell<Vec<Part>>=const{RefCell::new(Vec::new())};
     static STATES:RefCell<Vec<State>>=const{RefCell::new(Vec::new())};
 }
+/// The rows of a vessel that is not selected (see craft.rs). The heap blocks stay where they are, so
+/// addresses given out by `thermal_states` stay valid.
+#[derive(Default)]
+pub struct Rows {
+    parts: Vec<Part>,
+    states: Vec<State>,
+}
+pub fn take() -> Rows {
+    Rows {
+        parts: PARTS.take(),
+        states: STATES.take(),
+    }
+}
+pub fn put(rows: Rows) {
+    PARTS.set(rows.parts);
+    STATES.set(rows.states);
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn thermal_register(count: usize) -> usize {
     STATES.with_borrow_mut(|s| s.resize(count, State::default()));

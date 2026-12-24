@@ -17,9 +17,13 @@ export interface TakeoffRequestMessage {
   epoch: number;
   payload: TakeoffRequest;
 }
-/** What the worker posts: {type: 'ready'} once after loading, then one reply with a result or an error. */
+/**
+ * What the worker posts: {type: 'ready'} once after loading, {type: 'progress'} for every second of the departure it
+ * has flown, then one reply with a result or an error.
+ */
 export interface TakeoffReplyMessage {
   type?: string;
+  second?: number;
   id?: number;
   vesselId?: string;
   epoch?: number;
@@ -32,6 +36,8 @@ export interface TakeoffForecast extends Partial<Omit<TakeoffPreview, 'status'>>
   vesselId?: string;
   epoch?: number;
 }
+/** Game time (s) for which a forecast of a craft standing still holds. */
+export const FORECAST_AGE = 120;
 interface PendingForecast {
   worker: Worker;
   resolve(result: TakeoffForecast | undefined): void;
@@ -48,9 +54,15 @@ export class TakeoffPreviewClient {
   declare maxAge: number;
   declare sequence: number;
   declare pending: PendingForecast | null;
+  /**
+   * `timeoutMs`: the longest silence of a worker that is taken for work (a slow phone needs a minute for a departure
+   * that a desktop flies in five seconds, but it tells of every second flown). `maxAge` (s of game time): the craft
+   * stands on its brakes meanwhile, and takeoff-session.ts compares its pose, fuel and settings with those of the
+   * forecast, so the age itself says little; it only ends a forecast that was left behind by time warp.
+   */
   constructor(
     makeWorker: WorkerFactory,
-    {timeoutMs = 15000, maxAge = 5}: {timeoutMs?: number; maxAge?: number} = {}
+    {timeoutMs = 15000, maxAge = FORECAST_AGE}: {timeoutMs?: number; maxAge?: number} = {}
   ) {
     this.makeWorker = makeWorker;
     this.timeoutMs = timeoutMs;
@@ -71,7 +83,8 @@ export class TakeoffPreviewClient {
   request(
     f: Flight,
     p: TakeoffPrototype,
-    options: TakeoffPreviewOptions = {}
+    options: TakeoffPreviewOptions = {},
+    onSecond?: (second: number) => void
   ): Promise<TakeoffForecast | undefined> {
     const payload = createTakeoffRequest(f, p, options);
     this.cancel();
@@ -95,7 +108,11 @@ export class TakeoffPreviewClient {
         worker.terminate();
         error ? reject(error) : resolve(result);
       };
-      pending.timer = setTimeout(() => finish(Error('Takeoff forecast timed out')), this.timeoutMs);
+      const wait = () => {
+        clearTimeout(pending.timer);
+        pending.timer = setTimeout(() => finish(Error('Takeoff forecast timed out')), this.timeoutMs);
+      };
+      wait();
       worker.onmessage = ({data}: MessageEvent<TakeoffReplyMessage>) => {
         if (this.pending !== pending) return;
         if (data.type === 'ready' && !pending.sent) {
@@ -108,6 +125,12 @@ export class TakeoffPreviewClient {
           return;
         }
         if (!pending.sent) return;
+        if (data.type === 'progress') {
+          if (data.id !== id || !Number.isFinite(data.second)) return;
+          wait();
+          onSecond?.(data.second ?? 0);
+          return;
+        }
         if (this.pending !== pending || data.id !== id || data.vesselId !== vesselId || data.epoch !== epoch)
           return;
         if (f.vesselId !== vesselId || f.universalTime < epoch || f.universalTime - epoch > this.maxAge) {

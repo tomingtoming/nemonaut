@@ -4,7 +4,7 @@
 // body-view.ts. No scene, no DOM.
 import {Vector3, type Quaternion} from 'three';
 import {partRotation} from './aero.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {instrumentForward} from './command-frame.js';
 import {bodyUp} from './celestial.js';
 import {surfaceOrientation, surfaceRelativeVelocity} from './surface-frame.js';
@@ -24,7 +24,7 @@ export function wayAhead(f: Chased): Vector3 | null {
     level = (v: Vector3) => v.addScaledVector(up, -v.dot(up));
   if (f.rocketAxes) {
     // A rover flown from a capsule: its instruments look up, its wheels say where W drives it.
-    const wheel = f.driveEnabled ? f.parts.find(p => PARTS[p.type].poweredWheel) : undefined;
+    const wheel = f.driveEnabled ? f.parts.find(p => spec(p).poweredWheel) : undefined;
     if (!wheel || !onGround(f)) return null;
     const ahead = new Vector3(1, 0, 0).applyQuaternion(partRotation(wheel)).applyQuaternion(f.q).cross(up);
     return ahead.lengthSq() > 0.1 ? ahead.normalize() : null;

@@ -731,7 +731,7 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
             DirectionalLightShadow grassLight = directionalLightShadows[0];
             grassShadow = getShadow(directionalShadowMap[0], grassLight.shadowMapSize, grassLight.shadowIntensity, grassLight.shadowBias, grassLight.shadowRadius, vDirectionalShadowCoord[0]);
           #endif
-          outgoingLight = vGrassSun * grassShadow + vGrassSky;
+          outgoingLight = max(vGrassSun * grassShadow + vGrassSky, 0.);
           #include <opaque_fragment>`
         );
     };

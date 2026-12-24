@@ -18,6 +18,10 @@ export interface EnginePlumeDefinition {
   isp?: number;
   ispSeaLevel?: number;
   solidMotor?: boolean;
+  /** Exits of an engine with several chambers: [x, z, radius] in the part's frame. */
+  nozzles?: readonly (readonly [number, number, number])[];
+  /** Exits that stand anywhere and lean outwards: [x, y, z, radius, angle from the axis (rad)]. */
+  cantedNozzles?: readonly (readonly [number, number, number, number, number])[];
 }
 export type PlumeKind = 'kerosene' | 'hydrogen' | 'solid' | 'jet' | 'rcs';
 interface PlumeLook {
@@ -452,11 +456,56 @@ export function plumeLight(mesh: T.Object3D): readonly [number, number, number] 
     ? LOOKS[kind].light
     : LOOKS.kerosene.light;
 }
+/** One plume per canted exit, of an escape tower's motor: the others ride on the first, each in its own direction. */
+function cantedPlume(
+  definition: EnginePlumeDefinition,
+  exits: readonly (readonly [number, number, number, number, number])[]
+): PlumeMesh {
+  const kind = enginePlumeKind(definition),
+    [[, , , exit]] = exits,
+    radius = exit * 0.87,
+    mesh = createPlume(kind, radius, LOOKS[kind].length * exit * 2.4),
+    placed = exits.map(([x, y, z, , angle]) =>
+      new T.Matrix4().compose(
+        new T.Vector3(x, y, z),
+        new T.Quaternion().setFromAxisAngle(new T.Vector3(-z, 0, x).normalize(), angle),
+        mesh.scale
+      )
+    ),
+    back = placed[0].clone().invert();
+  placed[0].decompose(mesh.position, mesh.quaternion, mesh.scale);
+  for (const place of placed.slice(1)) {
+    const twin = new T.Mesh(mesh.geometry, mesh.material);
+    twin.onBeforeRender = placeGround;
+    twin.userData.plume = kind;
+    twin.frustumCulled = false;
+    twin.renderOrder = 5;
+    twin.matrixAutoUpdate = false;
+    twin.matrix.multiplyMatrices(back, place);
+    mesh.add(twin);
+  }
+  mesh.userData.nominalThrust = definition.thrust;
+  return mesh;
+}
 // Keep the nozzle exit fixed while scaling the plume along its exhaust axis.
 export function createEnginePlume(definition: EnginePlumeDefinition, gimballed = false): PlumeMesh {
+  if (definition.cantedNozzles) return cantedPlume(definition, definition.cantedNozzles);
   const diameter = definition.size[0] / 1.25,
     kind = enginePlumeKind(definition),
-    mesh = createPlume(kind, (kind === 'solid' ? 0.46 : 0.36) * diameter, LOOKS[kind].length * diameter);
+    [first, ...others] = definition.nozzles ?? [],
+    radius = first ? first[2] * 0.87 : (kind === 'solid' ? 0.46 : 0.36) * diameter,
+    mesh = createPlume(kind, radius, LOOKS[kind].length * diameter);
+  if (first) mesh.position.set(first[0], 0, first[1]);
+  for (const [x, z] of others) {
+    // The other chambers burn as the first does: its material, its size, beside it (in units of its radius).
+    const twin = new T.Mesh(mesh.geometry, mesh.material);
+    twin.onBeforeRender = placeGround;
+    twin.userData.plume = kind;
+    twin.frustumCulled = false;
+    twin.renderOrder = 5;
+    twin.position.set((x - first[0]) / radius, 0, (z - first[1]) / radius);
+    mesh.add(twin);
+  }
   mesh.position.y = -definition.size[1] / 2 - (gimballed ? gimbalPivotY(definition) : 0);
   mesh.userData.nominalThrust = definition.thrust;
   return mesh;

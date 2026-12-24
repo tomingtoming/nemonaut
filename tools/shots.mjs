@@ -88,19 +88,19 @@ const SCENES = [
   {
     name: 'workshop-sph',
     at: 'workshop',
-    example: ['vehicle', 'plane'],
+    example: ['vehicle', 'sport-jet'],
     camera: {fixed: true, distance: 17, elevation: 14, azimuth: -40}
   },
   {
     name: 'workshop-big',
     at: 'workshop',
-    example: ['vehicle', 'transport'],
+    example: ['vehicle', 'heavy-lifter'],
     camera: {fixed: true, distance: 78, elevation: 14, azimuth: 35}
   },
   {
     name: 'workshop-tall',
     at: 'workshop',
-    example: ['rocket', 'asparagus'],
+    example: ['rocket', 'moon-expedition'],
     camera: {fixed: true, distance: 30, elevation: 6, azimuth: 125}
   },
   // Part line-ups: `parts` replaces the craft by loose parts, [type, position, rotation (radians)].
@@ -452,7 +452,7 @@ const SCENES = [
   },
   {
     name: 'jet-takeoff',
-    example: ['vehicle', 'plane'],
+    example: ['vehicle', 'sport-jet'],
     environment: 'runway',
     keys: ['Space', 'z'],
     wait: 3,
@@ -516,7 +516,7 @@ const SCENES = [
   },
   {
     name: 'atlas-liftoff',
-    example: ['rocket', 'atlas'],
+    example: ['rocket', 'crew-launcher'],
     environment: 'land',
     keys: ['Space', 'z'],
     wait: 3.5,
@@ -644,8 +644,8 @@ const SCENES = [
   },
   // The camera the game itself chooses when a flight starts (no `camera`): the player's first frame.
   {name: 'pad-default', environment: 'land'},
-  {name: 'atlas-default', example: ['rocket', 'atlas'], environment: 'land'},
-  {name: 'runway-default', example: ['vehicle', 'plane'], environment: 'runway'},
+  {name: 'meridian-default', example: ['rocket', 'crew-launcher'], environment: 'land'},
+  {name: 'runway-default', example: ['vehicle', 'sport-jet'], environment: 'runway'},
   {
     name: 'pad-default-dusk',
     environment: 'land',
@@ -685,7 +685,16 @@ const SCENES = [
     keys: ['Space', 'z'],
     wait: 5,
     camera: {distance: 110, elevation: 4, azimuth: 70}
-  }
+  },
+  // The second moon (bodies.ts): on its ground, over it, and from between it and home.
+  {
+    name: 'icemoon-surface',
+    environment: 'icemoon-surface',
+    camera: {distance: 24, elevation: 6, azimuth: 130}
+  },
+  {name: 'icemoon-low', environment: 'icemoon-surface', camera: {distance: 12, elevation: 1.5, azimuth: 20}},
+  {name: 'icemoon-orbit', environment: 'icemoon-orbit', camera: {distance: 18, elevation: 20, azimuth: 40}},
+  {name: 'icemoon-far', environment: 'icemoon-orbit', camera: {distance: 160000, elevation: 35, azimuth: 60}}
 ];
 
 if (!args.includes('--no-build')) {
@@ -877,10 +886,10 @@ try {
               let t = time;
               if (typeof time === 'object') {
                 const {surfaceOrientation} = await import('./surface-frame.js');
-                const {SUN_DIRECTION} = await import('./power.js');
+                const {sunward} = await import('./celestial.js');
                 const elevation = s =>
                   (Math.asin(
-                    SUN_DIRECTION.clone().applyQuaternion(surfaceOrientation(s).invert()).normalize().y
+                    sunward(undefined, s).applyQuaternion(surfaceOrientation(s).invert()).normalize().y
                   ) *
                     180) /
                   Math.PI;
@@ -930,7 +939,7 @@ try {
         page.evaluate(async camera => {
           if (!camera) return;
           const {sceneCore} = await import('./scene.js');
-          const {SUN_DIRECTION} = await import('./power.js');
+          const {SUNLIGHT} = await import('./sunlight.js');
           const {center} = await import('./planet.js');
           const T = await import('three');
           const {camera: eye, controls} = sceneCore();
@@ -948,7 +957,7 @@ try {
             );
           }
           const toward =
-            camera.toward === 'planet' ? center.clone().sub(controls.target).normalize() : SUN_DIRECTION;
+            camera.toward === 'planet' ? center.clone().sub(controls.target).normalize() : SUNLIGHT;
           let ahead = toward.clone().addScaledVector(up, -toward.dot(up));
           if (camera.fixed || ahead.lengthSq() < 1e-6)
             ahead = new T.Vector3(1, 0, 0).addScaledVector(up, -up.x);
@@ -990,9 +999,9 @@ try {
         scene.environment &&
         (await page.evaluate(async () => {
           const {sceneCore} = await import('./scene.js');
-          const {SUN_DIRECTION} = await import('./power.js');
+          const {SUNLIGHT} = await import('./sunlight.js');
           return +(
-            (Math.asin(sceneCore().camera.up.clone().normalize().dot(SUN_DIRECTION)) * 180) /
+            (Math.asin(sceneCore().camera.up.clone().normalize().dot(SUNLIGHT)) * 180) /
             Math.PI
           ).toFixed(1);
         }));

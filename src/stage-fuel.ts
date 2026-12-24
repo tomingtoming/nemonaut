@@ -1,4 +1,4 @@
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {createFuel, usesTankPropellant, fuelNetworks, type ResourcePart} from './resources.js';
 /** One stage's engines and the propellant currently connected to them (kg). */
 export interface StageFuelLevel {
@@ -9,7 +9,7 @@ export interface StageFuelLevel {
 }
 // Fuel networks list only parts with a fuel capacity as tanks.
 function tankCapacity(t: ResourcePart): number {
-  const fuel = PARTS[t.type].fuel;
+  const fuel = spec(t).fuel;
   if (fuel === undefined) throw Error('燃料タンクの容量が定義されていません');
   return fuel;
 }
@@ -58,7 +58,7 @@ export function separationFuelLevels(
   fuel: ReadonlyMap<string, number> = createFuel(parts)
 ): Map<number, SeparationFuelLevel> {
   const levels = new Map<number, Map<string, ResourcePart>>();
-  if (!parts.some(p => PARTS[p.type].decoupler && p.fuelCrossfeed === true)) return new Map();
+  if (!parts.some(p => spec(p).decoupler && p.fuelCrossfeed === true)) return new Map();
   const networks = fuelNetworks(parts),
     byId = new Map(parts.map(p => [p.id, p]));
   for (const tank of networks.groups.flatMap(g => (g.tiers ? g.tanks : []))) {
@@ -68,7 +68,7 @@ export function separationFuelLevels(
       p?.parent && networks.network.get(p.parent) === supply;
       p = byId.get(p.parent)
     ) {
-      if (!PARTS[p.type].decoupler) continue;
+      if (!spec(p).decoupler) continue;
       let level = levels.get(p.stage);
       if (!level) {
         level = new Map<string, ResourcePart>();
@@ -106,7 +106,7 @@ export function spentSolidsDue(
   stage: number
 ): boolean {
   const dropped = new Set<string | null | undefined>(
-    parts.filter(p => p.parent && PARTS[p.type].decoupler && p.stage === stage + 1).map(p => p.id)
+    parts.filter(p => p.parent && spec(p).decoupler && p.stage === stage + 1).map(p => p.id)
   );
   if (!dropped.size) return false;
   for (let more = true; more;) {
@@ -117,7 +117,7 @@ export function spentSolidsDue(
         more = true;
       }
   }
-  const solids = parts.filter(p => dropped.has(p.id) && PARTS[p.type].solidMotor);
+  const solids = parts.filter(p => dropped.has(p.id) && spec(p).solidMotor);
   return solids.length > 0 && solids.every(p => (fuel.get(p.id) || 0) < 0.001);
 }
 /**

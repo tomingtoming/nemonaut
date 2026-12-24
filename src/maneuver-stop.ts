@@ -76,7 +76,7 @@ export function mountManeuverStop(
     estimate.textContent = !a
       ? other && !kind
         ? other.departure || other.capture || other.returnPlan
-          ? '月へのマニューバ・月からのマニューバでは選べません：±0.5 m/sで止める前提で軌道を計算しています。'
+          ? '衛星へのマニューバ・衛星からのマニューバでは選べません：±0.5 m/sで止める前提で軌道を計算しています。'
           : 'このマニューバでは選べません。'
         : 'マニューバを作成すると選べます。'
       : a.node.complete

@@ -1,9 +1,11 @@
 // Symmetric placement: the poses, parents and saved frames of the copies placed with one click, and the
 // parts made from them. The copies are arranged either around the bay's central axis ('vessel') or around
 // the part being attached to ('parent'). Pure; workshop-place.ts shows the copies as ghosts and commits them.
+import {foldsUp} from './solar-wings.js';
 import {randomId} from './random-id.js';
 import * as T from 'three';
-import {PARTS, nodes, nodeAxis, type PartType, type PartAttachment} from './catalog.js';
+import {mirrorShape, type PartShape, type Shaped} from './shape.js';
+import {spec, nodes, nodeAxis, type PartType, type PartAttachment, typeOnly, withShape} from './catalog.js';
 import type {FlightPart} from './core.js';
 import {bindMatchingNode, assertNodeAttachments} from './attachment-nodes.js';
 import {symmetryPlacementPoses, skinRadius, type PlacementPose} from './placement-poses.js';
@@ -15,7 +17,16 @@ export const PART_LIMIT = 400;
 export interface SymmetryCopy extends PlacementPose {
   parent: string | null;
   frame: T.Matrix4Tuple;
+  /** The part's shape in this copy: mirrored where the frame reflects. */
+  shape: PartShape | undefined;
 }
+/** What is being placed: a type and, for a shaped one, its shape. */
+export interface PlacedPart {
+  type: PartType;
+  shape: PartShape | undefined;
+}
+const shapeIn = (frame: T.Matrix4Tuple, {shape}: Shaped) =>
+  shape && new T.Matrix4().fromArray(frame).determinant() < 0 ? mirrorShape(shape) : shape;
 export interface SymmetryAxis {
   origin: T.Vector3;
   direction: T.Vector3;
@@ -25,7 +36,7 @@ export interface PlacementSource extends PlacementPose {
   parent: string | null;
   attachment: PartAttachment;
 }
-type PosedPart = Pick<FlightPart, 'type' | 'p' | 'r'>;
+type PosedPart = Pick<FlightPart, 'type' | 'shape' | 'p' | 'r'>;
 const POSITION_TOLERANCE = 1e-5,
   ANGLE_TOLERANCE = 1e-4;
 const partQuaternion = (p: Pick<FlightPart, 'r'>): T.Quaternion =>
@@ -38,7 +49,7 @@ const partQuaternion = (p: Pick<FlightPart, 'r'>): T.Quaternion =>
  * whose declared nodes are at the root and the tip. A part without nodes uses local +Y.
  */
 export function parentSymmetryAxis(parent: PosedPart): SymmetryAxis {
-  const first = nodes(parent.type)[0],
+  const first = nodes(parent)[0],
     local = first ? new T.Vector3(...nodeAxis(first)) : new T.Vector3(0, 1, 0);
   if (local.lengthSq() < 1e-12) local.set(0, 1, 0);
   return {
@@ -101,13 +112,13 @@ export function parentSymmetryFrames(parent: PosedPart, mode: string, bay: strin
   );
 }
 /** A pose carried by a symmetry frame. A reflecting frame keeps the part right-handed, as mirror placement does. */
-export function framePose(frame: T.Matrix4, pose: PlacementPose, type: string): PlacementPose {
+export function framePose(frame: T.Matrix4, pose: PlacementPose, part: Shaped): PlacementPose {
   const pos = pose.pos.clone().applyMatrix4(frame),
     rotation = frame.clone().multiply(new T.Matrix4().makeRotationFromQuaternion(pose.q)),
     q = new T.Quaternion();
   if (frame.determinant() < 0) {
     q.setFromRotationMatrix(rotation.multiply(new T.Matrix4().makeScale(-1, 1, 1)));
-    const mirror = PARTS[type]?.mirrorRotation;
+    const mirror = spec(part)?.mirrorRotation;
     if (mirror) q.multiply(new T.Quaternion().setFromEuler(new T.Euler(...mirror)));
   } else q.setFromRotationMatrix(rotation);
   return {pos, q};
@@ -130,7 +141,7 @@ export function symmetryCounterparts(
   for (const member of symmetryTargets(parts, id)) {
     if (member.id === id || !member.symmetryFrame) continue;
     const mapping = new T.Matrix4().fromArray(member.symmetryFrame).multiply(inverse),
-      expected = framePose(mapping, pose, part.type);
+      expected = framePose(mapping, pose, part);
     if (
       expected.pos.distanceTo(new T.Vector3(...member.p)) < POSITION_TOLERANCE &&
       expected.q.angleTo(partQuaternion(member)) < ANGLE_TOLERANCE
@@ -154,7 +165,7 @@ export function symmetryCopies(
   source: Pick<PlacementSource, 'pos' | 'q' | 'parent'>,
   mode: string,
   bay: string,
-  type: string,
+  part: Shaped,
   axis: SymmetryAxisMode = 'vessel'
 ): SymmetryCopy[] {
   const count = mode === 'mirror' ? 2 : Number(mode),
@@ -168,26 +179,34 @@ export function symmetryCopies(
         count > 1 && picked?.symmetryFrame
           ? symmetryCounterparts(parts, picked.id)
               .slice(1)
-              .map(c => ({id: c.id, pos: framePose(c.mapping, {pos: source.pos, q: source.q}, type).pos}))
+              .map(c => ({id: c.id, pos: framePose(c.mapping, {pos: source.pos, q: source.q}, part).pos}))
           : [];
     return distinctCopies(
-      symmetryPlacementPoses(source.pos, source.q, mode, bay, type).map((pose, i, all) => ({
-        ...pose,
-        parent: counterparts.find(c => i > 0 && c.pos.distanceTo(pose.pos) < SAME_SPOT)?.id ?? source.parent,
-        frame: placementSymmetryFrame(mode, bay, i, all.length)
-      }))
+      symmetryPlacementPoses(source.pos, source.q, mode, bay, part).map((pose, i, all) => {
+        const frame = placementSymmetryFrame(mode, bay, i, all.length);
+        return {
+          ...pose,
+          parent:
+            counterparts.find(c => i > 0 && c.pos.distanceTo(pose.pos) < SAME_SPOT)?.id ?? source.parent,
+          frame,
+          shape: shapeIn(frame, part)
+        };
+      })
     );
   }
   const frames = parentSymmetryFrames(parent, mode, bay),
     first = {pos: source.pos, q: source.q},
     copies: SymmetryCopy[] = [];
   for (const target of symmetryCounterparts(parts, parent.id))
-    for (const frame of frames)
+    for (const turn of frames) {
+      const frame = target.mapping.clone().multiply(turn).toArray();
       copies.push({
-        ...framePose(target.mapping, framePose(frame, first, type), type),
+        ...framePose(target.mapping, framePose(turn, first, part), part),
         parent: target.id,
-        frame: target.mapping.clone().multiply(frame).toArray()
+        frame,
+        shape: shapeIn(frame, part)
       });
+    }
   return distinctCopies(copies);
 }
 /**
@@ -208,26 +227,39 @@ function distinctCopies(copies: SymmetryCopy[]): SymmetryCopy[] {
  */
 export function symmetricParts(
   parts: readonly FlightPart[],
-  type: PartType,
+  part: PlacedPart,
+  source: PlacementSource,
+  mode: string,
+  bay: string,
+  axis?: SymmetryAxisMode,
+  makeId?: () => string
+): FlightPart[];
+export function symmetricParts(
+  parts: readonly FlightPart[],
+  part: PlacedPart | PartType,
   source: PlacementSource,
   mode: string,
   bay: string,
   axis: SymmetryAxisMode = 'vessel',
   makeId: () => string = () => randomId()
 ): FlightPart[] {
-  const copies = symmetryCopies(parts, source, mode, bay, type, axis);
+  const placed = typeof part === 'string' ? typeOnly(part) : part,
+    copies = symmetryCopies(parts, source, mode, bay, placed, axis);
   if (parts.length + copies.length > PART_LIMIT) throw Error('部品上限は400です');
-  let created: FlightPart[] = copies.map(({pos, q, parent}) => {
+  let created: FlightPart[] = copies.map(({pos, q, parent, shape}) => {
     const e = new T.Euler().setFromQuaternion(q);
-    return {
+    return withShape({
       id: makeId(),
-      type,
+      type: placed.type,
       p: pos.toArray(),
       r: [e.x, e.y, e.z],
       parent,
       stage: 0,
-      attachment: structuredClone(source.attachment)
-    };
+      // On a rocket a solar wing starts folded; what is built lying down has it open.
+      ...(bay === 'vab' && foldsUp(placed.type) && {solarOpen: false}),
+      attachment: structuredClone(source.attachment),
+      shape
+    });
   });
   if (source.attachment.mode === 'node') {
     const own = axis === 'parent' && copies.length > 1,
@@ -240,8 +272,8 @@ export function symmetricParts(
       target &&
       index !== undefined &&
       index > 1 &&
-      !PARTS[target.type].attachmentNodes &&
-      skinRadius(target.type, 0) !== null
+      !spec(target).attachmentNodes &&
+      skinRadius(target, 0) !== null
     )
       for (const p of created) p.attachment = {mode: 'surface'};
     else {

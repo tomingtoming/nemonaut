@@ -5,7 +5,8 @@ import * as T from 'three';
 import {createFuelOverlay, type FuelOverlay} from './fuel-overlay.js';
 import {partInterferenceBounds, assemblyInterferences} from './assembly-interference.js';
 import {assemblyTree} from './assembly-branch.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
+import {partName} from './shape-names.js';
 import {descendants} from './core.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -47,9 +48,9 @@ export function renderAssemblyTree() {
       index +
       1 +
       '. ' +
-      PARTS[item.type].code +
+      spec(item).code +
       ' ' +
-      PARTS[item.type].name +
+      partName(item) +
       (item.count > 1 ? ' · ' + item.count + '部品' : '') +
       ' · 段' +
       item.stage;
@@ -111,14 +112,19 @@ export function renderInterferences() {
   const list = $('#interferenceRows', 'div');
   list.replaceChildren();
   if (state.flight) return;
-  const result = assemblyInterferences(state.parts, assetBounds);
+  // A box says nothing about a part whose shape was pulled: a fin's root lies inside its body by design.
+  const result = assemblyInterferences(
+    state.parts.filter(p => !p.shape),
+    assetBounds
+  );
+  $('#interferencePanel', 'details').hidden = !result.total;
   $('#interferenceCount', 'b').textContent = String(result.total);
   $('#interferenceSummary', 'p').textContent = result.total
     ? result.total +
       ' 組。' +
       (result.total > result.pairs.length ? '先頭 ' + result.pairs.length + ' 組を表示。' : '') +
-      '部品名を選ぶと橙・水色の箱で表示します。'
-    : '箱同士の明確な重なりはありません。';
+      '名前を押すと、機体の上に橙と水色の箱で示します。'
+    : '重なっている部品はありません。';
   const indices = new Map(state.parts.map((p, i) => [p.id, i + 1]));
   for (const pair of result.pairs) {
     const row = document.createElement('article');
@@ -127,13 +133,7 @@ export function renderInterferences() {
       const p = partById(state.parts, id),
         button = document.createElement('button');
       button.textContent =
-        (index ? '水色' : '橙') +
-        ' ' +
-        indices.get(id) +
-        '. ' +
-        PARTS[p.type].code +
-        ' ' +
-        PARTS[p.type].name;
+        (index ? '水色' : '橙') + ' ' + indices.get(id) + '. ' + spec(p).code + ' ' + partName(p);
       button.onclick = () => showInterferencePair(pair, id, row);
       row.append(button);
     }

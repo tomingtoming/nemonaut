@@ -3,10 +3,20 @@
 // app.ts calls wirePlacement at the original place. Calls up into app.ts through app-hooks. The raycaster
 // and pointer vector are plain values; no import-time side effects.
 import * as T from 'three';
-import {paintClick, painting, newPartPaint} from './workshop-paint.js';
+import {paintClick, painting} from './workshop-paint.js';
 import {attachmentSizeLabel, attachmentMismatch} from './attachment-label.js';
 import {attachmentFit} from './attachment-profile.js';
-import {PARTS, nodes, nodePoint, nodeAxis, type PartType, type PartAttachment} from './catalog.js';
+import {
+  PARTS,
+  spec,
+  withShape,
+  nodes,
+  nodePoint,
+  nodeAxis,
+  type PartType,
+  type PartAttachment
+} from './catalog.js';
+import {partName} from './shape-names.js';
 import {occupiedNodes, nodeAvailable, nodePose} from './attachment-nodes.js';
 import {
   endInward,
@@ -30,16 +40,26 @@ import {
   trailingEdge,
   turnStep,
   type SkinBody,
-  type SnapMark
+  type SkinPoint,
+  type SnapMark,
+  standing
 } from './smart-snap.js';
 import {hideGuides, showGuides} from './placement-guide.js';
-import {handOnView, keepInView, lookAtPart} from './workshop-view.js';
+import {followHand, handOnView, keepInView, lookAtPart} from './workshop-view.js';
 import {assemblyInterferences} from './assembly-interference.js';
 import {assetBounds} from './asset-loader.js';
-import {symmetryCopies, symmetricParts, type SymmetryAxisMode} from './symmetry-placement.js';
+import {
+  symmetryCopies,
+  symmetricParts,
+  type PlacedPart,
+  type SymmetryAxisMode
+} from './symmetry-placement.js';
 import {placementStages} from './stage-defaults.js';
 import {nodePlacementRotation} from './placement-poses.js';
-import {bodyTarget} from './surface-mount.js';
+import {bodyTarget, definitionMount} from './surface-mount.js';
+import {chooseStation, stationWay, stationsOf} from './stations.js';
+import {partPointToVessel, vesselPointToPart} from './part-frame.js';
+import {bodySkin, wingSkin} from './shape-skin.js';
 import type {FlightPart} from './core.js';
 import {extractBranch, placeBranch, type PartBranch} from './assembly-branch.js';
 import {
@@ -48,8 +68,9 @@ import {
   placeSymmetricBranch,
   symmetricBranchParts
 } from './symmetric-branch.js';
-import {branchModel, disposeGhost, ghostOf, partModels} from './part-ghost.js';
+import {branchModel, carriedModel, disposeGhost, ghostOf, partModels} from './part-ghost.js';
 import {hitAside} from './workshop-aside.js';
+import {onShapeHandle} from './shape-handles.js';
 import {descendants} from './core.js';
 import {normalizeSymmetry} from './symmetry.js';
 import {state} from './app-state.js';
@@ -68,6 +89,10 @@ import {
 } from './scene.js';
 import {workshopEmptyPress, workshopClick} from './camera-up.js';
 import {cloneModel} from './part-visuals.js';
+import {shapeKey, type PartShape, type Section, type Shaped, type ShellShape} from './shape.js';
+import {closedEnd, fitBody, fitShell, sectionAt, withEnd, wrapEngine} from './shape-fit.js';
+import {neighbourAt, sameSection} from './shape-neighbours.js';
+import {completeShapes, reshape, uprightShape} from './reshape.js';
 import {snapshot, checkpoint} from './workshop-undo.js';
 import {partById, clearInterferenceHighlight} from './workshop-panels.js';
 import {bayRotation} from './bay-pose.js';
@@ -120,6 +145,11 @@ export function warmPlacement(): void {
     return types.length === 0;
   });
 }
+/** How many copies: the toolbar's choice; the halves of a fairing always come as two, face to face. */
+const symmetryMode = (): string =>
+  state.placingShape?.kind === 'shell' && state.placingShape.form === 'fairing' && !state.branchDraft
+    ? '2'
+    : $('#symmetry', 'select').value;
 /** The toolbar's symmetry-axis choice: around the vessel's axis or around the part attached to. */
 const symmetryAxis = (): SymmetryAxisMode =>
   $('#symmetryAxis', 'button').dataset.axis === 'parent' ? 'parent' : 'vessel';
@@ -130,20 +160,49 @@ function placementHint(subject: string) {
   placementLabel().textContent = touchUi()
     ? subject + ' · 取付位置をタップ'
     : subject + ' · 取付位置をクリック ';
+  clearHint(metrics + 8);
+}
+/** The hint stands under the figures, or over the tool bar when a free end or the pointer is where it would be. */
+function clearHint(top: number) {
+  const hint = $('#placement', 'div'),
+    {canvas, markers} = sceneCore(),
+    view = canvas.getBoundingClientRect(),
+    middle = view.left + view.width / 2,
+    half = hint.offsetWidth / 2 + 30,
+    covers = ({x, y}: {x: number; y: number}) =>
+      Math.abs(x - middle) < half && y > view.top + top - 40 && y < view.top + top + hint.offsetHeight + 70;
+  hint.classList.toggle(
+    'low',
+    !touchUi() &&
+      ((!!aim && covers({x: aim.clientX, y: aim.clientY})) ||
+        markers.children.some(m => covers(onScreen(m.position)) && vector.z < 1))
+  );
+}
+/** Where the pointer holds a part, for the view that slides along with it (workshop-view.ts). */
+const heldAt = (): {x: number; y: number} | null =>
+  state.placing && aim && !touchUi() && sceneCore().canvas.matches(':hover')
+    ? {x: aim.clientX, y: aim.clientY}
+    : null;
+/** The view has moved under a pointer that stands still. */
+function placeAgain(): void {
+  if (state.placing && aim) posePlacement(aim);
 }
 function placementSubject() {
   if (state.branchDraft) {
     const root = partById(state.branchDraft.parts, state.branchDraft.rootId),
       more = state.branchDraft.parts.length - 1;
-    return PARTS[root.type].name + (more ? ' と付いている ' + more + ' 部品' : '');
+    return partName(root) + (more ? ' と付いている ' + more + ' 部品' : '');
   }
   if (!state.placing) throw Error('配置中の部品がありません');
-  return PARTS[state.placing].name;
+  return partName(heldPart());
 }
 function clearTouchPreview() {
   touchTaps.reset();
   delete $('#placement', 'div').dataset.touchPreview;
 }
+/** The radius (m) of a node's dot, and how near (px) to its middle a press is one on the dot. */
+const DOT = 0.1,
+  DOT_PRESS = 10;
 /** The dot of a node the carried part can stand on. */
 const nodeMarkerMaterial = () =>
   new T.MeshBasicMaterial({
@@ -173,8 +232,8 @@ export function showNodes() {
     if (state.movingBranch?.ids.has(p.id)) continue;
     const o = partObject(p.id);
     o.updateWorldMatrix(true, false);
-    for (const [index, n] of nodes(p.type).entries()) {
-      if (!nodeAvailable(used, p.id, index)) continue;
+    for (const [index, n] of nodes(p).entries()) {
+      if (!nodeAvailable(used, p.id, index) || closedEnd(p, index)) continue;
       const end = isStackEnd(p, index);
       // Only what the carried part can stand on: the ends of a stack, and the free face of a separator.
       if (
@@ -183,7 +242,7 @@ export function showNodes() {
           : !ends || !isSeat(p) || facesParent(p, index)
       )
         continue;
-      const m = new T.Mesh(new T.SphereGeometry(0.1, 12, 8), nodeMarkerMaterial());
+      const m = new T.Mesh(new T.SphereGeometry(DOT, 12, 8), nodeMarkerMaterial());
       m.position.copy(o.localToWorld(new T.Vector3(...nodePoint(n))));
       markers.add(m);
     }
@@ -243,7 +302,7 @@ export function updatePlacementCopies() {
     }
     return;
   }
-  const mode = $('#symmetry', 'select').value,
+  const mode = symmetryMode(),
     key = [mode, symmetryAxis(), pose.parent, ...pose.pos.toArray(), ...pose.q.toArray()].join();
   if (state.branchDraft) {
     if (key === copiesDrawn) return;
@@ -268,21 +327,29 @@ export function updatePlacementCopies() {
     }
     return;
   }
-  if (!state.placing) throw Error('配置中の部品がありません');
-  const poses = symmetryCopies(state.parts, pose, mode, state.bayMode, state.placing, symmetryAxis());
-  for (
-    let extra = placementCopies.children.at(-1);
-    placementCopies.children.length > poses.length - 1 && extra;
-    extra = placementCopies.children.at(-1)
-  )
-    placementCopies.remove(extra);
-  while (placementCopies.children.length < poses.length - 1) placementCopies.add(shape.clone(true));
-  for (let i = 1; i < poses.length; i++) {
-    const copy = placementCopies.children[i - 1];
-    copy.position.copy(poses[i].pos);
-    copy.quaternion.copy(poses[i].q);
-    copy.visible = true;
+  const held = heldPart(),
+    poses = symmetryCopies(state.parts, pose, mode, state.bayMode, held, symmetryAxis()).slice(1),
+    // A shaped part's copies may be mirrored in shape: models of their own, made anew when the shape changes.
+    worn = held.shape ? poses.map(p => (p.shape ? shapeKey(p.shape) : '')).join('|') : '';
+  if (worn !== copiesDrawn) for (const copy of [...placementCopies.children]) dropCopy(copy);
+  copiesDrawn = worn;
+  while (placementCopies.children.length > poses.length)
+    dropCopy(placementCopies.children[placementCopies.children.length - 1]);
+  for (const [i, copy] of poses.entries()) {
+    let model = placementCopies.children[i];
+    if (!model) {
+      model = held.shape ? heldGhost({type: held.type, shape: copy.shape}) : shape.clone(true);
+      placementCopies.add(model);
+    }
+    model.position.copy(copy.pos);
+    model.quaternion.copy(copy.q);
+    model.visible = true;
   }
+}
+/** Takes a copy off the view: a shaped part's has materials of its own, a stock part's shares the ghost's. */
+function dropCopy(copy: T.Object3D) {
+  if (state.branchDraft || state.placingShape) disposeGhost(copy);
+  else copy.removeFromParent();
 }
 function setFreeHand(on: boolean) {
   freeHand = on;
@@ -290,8 +357,7 @@ function setFreeHand(on: boolean) {
 }
 export function cancelPlacement() {
   const {placementCopies} = selectionOverlays();
-  // Copies of a single part share the ghost's materials; those of a sub-assembly have their own.
-  if (state.branchDraft) for (const copy of [...placementCopies.children]) disposeGhost(copy);
+  for (const copy of [...placementCopies.children]) dropCopy(copy);
   placementCopies.clear();
   followers = [];
   copiesDrawn = '';
@@ -313,6 +379,7 @@ export function cancelPlacement() {
   state.branchDraft = null;
   $('#symmetry', 'select').disabled = false;
   state.placing = null;
+  state.placingShape = undefined;
   state.pendingPose = null;
   if (state.ghost) {
     disposeGhost(state.ghost);
@@ -332,7 +399,37 @@ function setCarrying(on: boolean) {
 /** Which piece laid aside is in the hand (-1: none). */
 let heldAside = -1;
 export const asideInHand = (): number => heldAside;
-export function beginPlacement(type: PartType, branch: PartBranch | null = null, moving = false) {
+/** The shape the part in the hand was taken with, before it was made to fit what it is held to. */
+let chosenShape: PartShape | undefined;
+/** The shaped body that closes in on the part when it is put down. */
+let hostShape: Placed['host'] | null = null;
+/** A single part as it is carried: a wing with the control surfaces cut from it. */
+function heldGhost({type, shape}: PlacedPart): T.Object3D {
+  if (shape?.kind !== 'wing' || !shape.cuts.length) return ghostOf(carriedModel({type, shape}));
+  const alone: FlightPart = {id: '·held', type, p: [0, 0, 0], r: [0, 0, 0], parent: null, stage: 0, shape};
+  return ghostOf(partModels(completeShapes([alone])));
+}
+/** Gives the part in the hand the shape it takes where it is held; returns its ghost. */
+function wear(shape: PartShape | undefined): T.Object3D {
+  const {ghost, placing, placingShape} = state;
+  if (!ghost || !placing) throw Error('配置中の部品がありません');
+  if (shape === placingShape || !shape || (placingShape && shapeKey(shape) === shapeKey(placingShape)))
+    return ghost;
+  state.placingShape = shape;
+  const fresh = heldGhost({type: placing, shape});
+  sceneCore().scene.add(fresh);
+  disposeGhost(ghost);
+  state.ghost = fresh;
+  return fresh;
+}
+/** Puts a part into the hand: a new one of a type (and shape), or a sub-assembly by its root. */
+export function beginPlacement(
+  {type, shape}: PlacedPart,
+  branch: PartBranch | null = null,
+  moving = false,
+  /** The catalogue card it was taken from (shape-cards.ts); a stock part's is its type. */
+  card: string = type
+) {
   const {scene} = sceneCore();
   const {gizmo} = editorMarkers();
   const {highlight, placementCopies} = selectionOverlays();
@@ -363,12 +460,15 @@ export function beginPlacement(type: PartType, branch: PartBranch | null = null,
   $('#symmetry', 'select').disabled = moving;
   gizmo.detach();
   state.placing = type;
-  state.ghost = ghostOf(branch ? branchModel(branch) : cloneModel(type));
+  state.placingShape = chosenShape = shape;
+  state.ghost = branch ? ghostOf(branchModel(branch)) : heldGhost({type, shape});
   scene.add(state.ghost);
   state.ghost.visible = false;
   $('#placement', 'div').hidden = false;
   placementHint(placementSubject());
-  $$('.partcard', 'button').forEach(b => b.classList.toggle('active', !branch && b.dataset.type === type));
+  $$('.partcard', 'button').forEach(b =>
+    b.classList.toggle('active', !branch && (b.dataset.card ?? b.dataset.type) === card)
+  );
   showNodes();
 }
 /** Takes a part of the craft into the hand with everything on it, or a copy of them. */
@@ -377,14 +477,16 @@ export function pickUp(id: string, copy: boolean): void {
     const branch = extractBranch(state.parts, id);
     if (!copy && !partById(state.parts, id).parent)
       throw Error('最初の部品は、ほかの部品を支えているため動かせません');
-    beginPlacement(partById(state.parts, id).type, branch, !copy);
+    const {type, shape} = partById(state.parts, id);
+    beginPlacement({type, shape}, branch, !copy);
   } catch (e) {
     notify(errorMessage(e));
   }
 }
 /** Takes a sub-assembly that is on no craft: from the shelf, or a piece laid aside (`aside` its number). */
 export function carryBranch(branch: PartBranch, aside = -1): void {
-  beginPlacement(partById(branch.parts, branch.rootId).type, branch);
+  const {type, shape} = partById(branch.parts, branch.rootId);
+  beginPlacement({type, shape}, branch);
   heldAside = aside;
 }
 /** What is in the hand as a sub-assembly of its own; null for a part from the catalogue. */
@@ -458,6 +560,7 @@ export function hitPart(outside = false) {
   return null;
 }
 type GhostTone = 'fits' | 'mismatch' | 'refused';
+/** Orange: it goes on, but something is odd (another size, it stands in a neighbour). Red: it cannot go there. */
 const GHOST_TINTS = {mismatch: new T.Color('#ff9a2e'), refused: new T.Color('#ff4a3d')};
 /** Tints the ghost amber while its joint joins two different declared profiles, red where it cannot go. */
 function tintGhost(ghost: T.Object3D, tone: GhostTone) {
@@ -477,6 +580,24 @@ function tintGhost(ghost: T.Object3D, tone: GhostTone) {
     }
   });
 }
+/** Draws the ghost and its copies over everything, or as they stand among the parts. */
+function seeThrough(ghost: T.Object3D, on: boolean) {
+  for (const root of [ghost, selectionOverlays().placementCopies])
+    root.traverse(o => {
+      if (!(o instanceof T.Mesh)) return;
+      o.renderOrder = on ? 19 : 0;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material])
+        if (m instanceof T.Material) m.depthTest = !on;
+    });
+}
+/** Whether a part on a skin stands on the side of its body that is turned away from the viewer. */
+function facesAway(placed: Placed | null, q: T.Quaternion): boolean {
+  if (placed?.attachment.mode !== 'surface' || !placed.marks?.some(m => m.faint)) return false;
+  const {camera} = sceneCore(),
+    mount = definitionMount(spec(heldPart())),
+    into = mount.normal.applyQuaternion(q);
+  return into.dot(placed.pos.clone().sub(camera.position)) < 0;
+}
 /** The horizontal bay's up axis, along which running gear hangs; a rocket in the vertical bay has none. */
 const bayVertical = () => (state.bayMode === 'sph' ? new T.Vector3(0, 1, 0) : undefined);
 /** Why the carried part cannot go where the pointer is: said in the hint, and again when the player clicks. */
@@ -495,6 +616,7 @@ function refusePlacement(message: string, at: T.Vector3 | null = null) {
   showClash(null);
   updatePlacementCopies();
   placementLabel().textContent = touchUi() ? message : message + ' ';
+  clearHint(freeView().metrics + 8);
 }
 /** Free height (m) under the first part of a new craft: a tank and an engine fit in the vertical bay. */
 const FIRST_HEIGHT = {vab: 3.5, sph: 1.5};
@@ -509,7 +631,7 @@ function onScreen(v: T.Vector3): {x: number; y: number} {
 /** The free stack end under the pointer that the carried part can stand on, of any part of the craft. */
 function endUnderPointer(
   e: {clientX: number; clientY: number},
-  held: Pick<FlightPart, 'type'>,
+  held: Shaped,
   used: ReturnType<typeof occupiedNodes>,
   hit: ReturnType<typeof hitPart>,
   /** Also an end some way off, for a part that goes nowhere else. */
@@ -523,8 +645,9 @@ function endUnderPointer(
     if (state.movingBranch?.ids.has(part.id) || isSkinRing(part)) continue;
     const root = partObject(part.id);
     root.updateWorldMatrix(true, false);
-    for (const [index, n] of nodes(part.type).entries()) {
-      if (!isStackEnd(part, index) || !nodeAvailable(used, part.id, index)) continue;
+    for (const [index, n] of nodes(part).entries()) {
+      if (!isStackEnd(part, index) || closedEnd(part, index) || !nodeAvailable(used, part.id, index))
+        continue;
       const point = root.localToWorld(new T.Vector3(...nodePoint(n))),
         dot = onScreen(point);
       if (vector.z > 1) continue; // behind the viewer
@@ -540,10 +663,8 @@ function endUnderPointer(
           hit.id !== part.id &&
           hit.distance < camera.position.distanceTo(point) - 1.6 * radius - endInward(hold, part),
         // Over another part's body only the near half of the carried part's place counts.
-        reach = PARTS[held.type].size[1] * (hit && hit.id !== part.id ? 0.4 : 0.9),
-        own = nodes(held.type).findIndex(
-          (m, i) => isStackEnd(held, i) && Math.sign(m[4]) === -Math.sign(n[4])
-        );
+        reach = spec(held).size[1] * (hit && hit.id !== part.id ? 0.4 : 0.9),
+        own = nodes(held).findIndex((m, i) => isStackEnd(held, i) && Math.sign(m[4]) === -Math.sign(n[4]));
       offers.push({
         ...dot,
         inward: onScreen(point.clone().addScaledVector(normal, -endInward(hold, part))),
@@ -554,7 +675,7 @@ function endUnderPointer(
         covered,
         body:
           hit?.id === part.id ? point.clone().sub(hit.point).dot(normal) / endInward(hold, part) : undefined,
-        matched: own >= 0 && attachmentFit(part.type, index, held.type, own) === 'matched',
+        matched: own >= 0 && attachmentFit(part, index, held, own) === 'matched',
         id: part.id,
         index
       });
@@ -575,13 +696,31 @@ function attachedWhere(pose: NonNullable<typeof state.pendingPose>): keyof typeo
   const target = state.parts.find(p => p.id === pose.parent),
     {mode, parentNode} = pose.attachment;
   if (!target || mode === 'free') return null;
-  if (mode !== 'node' || parentNode === undefined || !isStackEnd(target, parentNode)) return 'side';
-  const normal = new T.Vector3(...nodeAxis(nodes(target.type)[parentNode])).applyEuler(
-    new T.Euler(...target.r)
-  );
+  // A fairing stands on the end face without a node.
+  const around = !!state.placing && !!spec(heldPart()).surfaceCentred;
+  if (!around && (mode !== 'node' || parentNode === undefined || !isStackEnd(target, parentNode))) {
+    // On a deck it stands on top, under a belly or a thrust plate it hangs below.
+    const d = spec(heldPart()),
+      out =
+        d.thrustMedium === 'independent'
+          ? new T.Vector3(0, -1, 0).applyQuaternion(pose.q)
+          : definitionMount(d).normal.applyQuaternion(pose.q).negate();
+    return mode === 'surface' && Math.abs(out.y) > 0.8 ? (out.y > 0 ? 'top' : 'bottom') : 'side';
+  }
+  const normal =
+    around || parentNode === undefined
+      ? new T.Vector3(0, 1, 0).applyQuaternion(pose.q)
+      : new T.Vector3(...nodeAxis(nodes(target)[parentNode])).applyEuler(new T.Euler(...target.r));
   if (Math.abs(normal.y) > 0.7) return normal.y > 0 ? 'top' : 'bottom';
   if (Math.abs(normal.z) > 0.7) return normal.z > 0 ? 'front' : 'back';
   return 'end';
+}
+/** A wing that only runs through a trunk or a pod beside its root, out to a tip in the open: that is how they join. */
+function runsThrough(a: FlightPart | undefined, b: FlightPart | undefined): boolean {
+  const [wing, body] = a?.shape?.kind === 'wing' ? [a, b] : [b, a];
+  if (wing?.shape?.kind !== 'wing' || body?.shape?.kind !== 'body') return false;
+  const tip = partPointToVessel(wing, wingSkin(wing.shape).point(1, 0.5).toArray());
+  return bodySkin(body.shape).implicit(vesselPointToPart(body, tip)) > 0;
 }
 /** Whether a part placed by the shown pose stands in others than the one it is attached to: those others. */
 function overlapping(created: readonly FlightPart[]): FlightPart[] {
@@ -597,17 +736,15 @@ function overlapping(created: readonly FlightPart[]): FlightPart[] {
     met = new Map<string, number>();
   for (const {a, b, depth} of pairs) {
     const other = ids.has(a) ? b : a;
-    if (!parents.has(other)) met.set(other, Math.max(met.get(other) ?? 0, depth));
+    const [one, two] = [a, b].map(id => [...rest, ...created].find(p => p.id === id));
+    if (!parents.has(other) && !runsThrough(one, two)) met.set(other, Math.max(met.get(other) ?? 0, depth));
   }
   return [...met].sort((a, b) => b[1] - a[1]).flatMap(([id]) => rest.find(p => p.id === id) ?? []);
 }
 /** 「中型タンク」 or 「中型タンク ほか2」: what the part stands in, for the hint and the message. */
 const overlapWords = (met: readonly FlightPart[]): string =>
   met.length
-    ? ' · ⚠ ' +
-      PARTS[met[0].type].name +
-      (met.length > 1 ? ' ほか' + (met.length - 1) : '') +
-      ' と重なっています'
+    ? ' · ⚠ ' + partName(met[0]) + (met.length > 1 ? ' ほか' + (met.length - 1) : '') + ' と重なっています'
     : '';
 /** Outlines the part that is stood in, in red; null puts the outline away. */
 function showClash(part: FlightPart | null) {
@@ -642,10 +779,10 @@ function pixel(at: T.Vector3): number {
   );
 }
 /** The part whose joint the carried thing hangs by: the picked type, or the root of the carried branch. */
-function heldPart(): Pick<FlightPart, 'type'> {
+function heldPart(): PlacedPart {
   if (state.branchDraft) return partById(state.branchDraft.parts, state.branchDraft.rootId);
   if (!state.placing) throw Error('配置中の部品がありません');
-  return {type: state.placing};
+  return {type: state.placing, shape: state.placingShape};
 }
 const skinBody = (p: FlightPart): SkinBody => {
   const root = partObject(p.id);
@@ -654,7 +791,7 @@ const skinBody = (p: FlightPart): SkinBody => {
 };
 /** A side separator made of a ring that lies in a skin: a body put on it lies alongside. */
 const isSkinRing = (p: FlightPart): boolean =>
-  !!PARTS[p.type].decoupler && !!PARTS[p.type].stackDiameters && p.attachment?.mode === 'surface';
+  !!spec(p).decoupler && !!spec(p).stackDiameters && p.attachment?.mode === 'surface';
 type Hit = NonNullable<ReturnType<typeof hitPart>>;
 interface Placed {
   pos: T.Vector3;
@@ -662,6 +799,10 @@ interface Placed {
   parent: string;
   attachment: PartAttachment;
   marks?: SnapMark[];
+  /** The shape it takes there: a body the section it joins, a wing its upper side up. */
+  shape?: PartShape;
+  /** The shaped body it joins closes in on it: that part and its new shape. */
+  host?: {id: string; shape: PartShape};
 }
 /** A pose turned by the player about the point it touches. */
 function turnAbout(at: T.Vector3, pose: {pos: T.Vector3; q: T.Quaternion}) {
@@ -693,32 +834,123 @@ function hitSkin(at: Aim): Hit | null {
   pointer(at);
   return null;
 }
+/** A wheel put on in the aircraft's hall rolls straight along it, however the skin or the strut above it is turned. */
+function rollStraight(held: Shaped, at: T.Vector3, pose: {pos: T.Vector3; q: T.Quaternion}) {
+  if (state.bayMode !== 'sph' || !spec(held).wheel || spec(held).arm) return;
+  const way = new T.Vector3(0, 0, 1).applyQuaternion(pose.q);
+  let angle = Math.atan2(way.x, way.z);
+  if (Math.abs(angle) > Math.PI / 2) angle -= Math.sign(angle) * Math.PI;
+  if (Math.hypot(way.x, way.z) < 0.5 || Math.abs(angle) > Math.PI / 5) return;
+  const turn = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), -angle);
+  pose.pos.sub(at).applyQuaternion(turn).add(at);
+  pose.q.premultiply(turn);
+}
+/** How deep a body mounted on a side stands in the hull, as a share of its smallest side. */
+const SUNK = 0.16;
+const isRudderFin = ({shape}: Shaped): boolean =>
+  shape?.kind === 'wing' && shape.cuts.some(c => c.role === 'rudder');
+/** Pixels within which the places where a part belongs attract it, and a pair merges on the centre line. */
+const STATION_ATTRACT = 25,
+  MERGE = 10,
+  /** A body narrower than this (m) is a strut or a boom, not a hull. */
+  HULL = 0.55;
+/** The place round a body where the carried part belongs, for a pointer on that body; null where it has none. */
+function atStation(held: Shaped, hit: Hit, body: SkinBody): (SkinPoint & {marks: SnapMark[]}) | null {
+  const d = spec(body.part);
+  if (d.wing || Math.min(d.size[0], d.size[2]) < HULL) return null;
+  const own = new T.Vector3(0, 1, 0).applyQuaternion(body.rotation),
+    // (The parts of a ship's hull lie without being turned.)
+    axis = state.bayMode === 'sph' && Math.abs(own.y) > 0.5 ? new T.Vector3(0, 0, 1) : own,
+    stations = stationsOf(held, Math.abs(axis.y) < 0.5);
+  if (!stations) return null;
+  const middle = body.position.clone().addScaledVector(axis, hit.point.clone().sub(body.position).dot(axis)),
+    out = hit.point.clone().sub(middle),
+    radius = Math.max(0.05, out.length()),
+    degrees = (px: number) => T.MathUtils.radToDeg((px * pixel(hit.point)) / radius),
+    station = chooseStation(stations, out, axis, degrees(STATION_ATTRACT), degrees(MERGE));
+  if (!station) return null;
+  const skinAt = (angle: number): SkinPoint | null => {
+      const way = stationWay(angle, axis),
+        // A millimetre beside the line: right on it runs an edge between two triangles, which a ray can miss.
+        beside = axis.clone().cross(way).multiplyScalar(1e-3),
+        far = d.size[0] + d.size[1] + d.size[2],
+        met = new T.Raycaster(
+          middle.clone().addScaledVector(way, far).add(beside),
+          way.clone().negate()
+        ).intersectObject(hit.root, true)[0],
+        local = met?.normal ?? met?.face?.normal;
+      if (!met || !local) return null;
+      const normal = local.clone().transformDirection(met.object.matrixWorld);
+      // On the centre line the skin looks straight up or down.
+      if (angle % 180 === 0) normal.projectOnPlane(axis.clone().cross(way)).normalize();
+      return {point: met.point.sub(beside), normal};
+    },
+    place = skinAt(station.angle);
+  if (!place) return null;
+  const marks: SnapMark[] = [],
+    half = d.size[1] / 2 + 0.6;
+  marks.push({
+    label: station.label,
+    from: place.point.clone().addScaledVector(axis, -half),
+    to: place.point.clone().addScaledVector(axis, half)
+  });
+  // The other places, as short marks, and a dotted line from the pointer when the part goes somewhere else.
+  for (const other of stations.places) {
+    const there = other === station ? null : skinAt(other.angle);
+    if (there)
+      marks.push({
+        label: '',
+        faint: true,
+        from: there.point.clone().addScaledVector(axis, -0.3),
+        to: there.point.clone().addScaledVector(axis, 0.3)
+      });
+  }
+  const drop = hit.point.distanceTo(place.point),
+    dots = Math.min(16, Math.floor(drop / 0.12));
+  if (drop > 0.3)
+    for (let i = 0; i < dots; i++)
+      marks.push({
+        label: '',
+        faint: true,
+        from: hit.point.clone().lerp(place.point, i / dots),
+        to: hit.point.clone().lerp(place.point, (i + 0.5) / dots)
+      });
+  return {...place, marks};
+}
 /** The carried part on the skin under a hit; `snaps` off puts it exactly where the pointer is. */
-function onSkin(held: Pick<FlightPart, 'type'>, hit: Hit, snaps: boolean): Placed {
+function onSkin(held: Shaped, hit: Hit, snaps: boolean): Placed {
   const parent = partById(state.parts, hit.id),
     body = skinBody(parent),
-    reach = ATTRACT * pixel(hit.point),
+    // A fin with a rudder belongs on the centre line: twin fins stand clearly off it.
+    reach = ATTRACT * pixel(hit.point) * (isRudderFin(held) ? 3.5 : 1),
     ringed = isSkinRing(parent),
-    contact =
-      ringed || !snaps
+    station = snaps && !ringed ? atStation(held, hit, body) : null,
+    contact = station
+      ? {point: station.point, normal: station.normal}
+      : ringed || !snaps
         ? {point: hit.point.clone(), normal: hitNormal(hit)}
         : skinContact(held, body, {point: hit.point, normal: hitNormal(hit)}, raycaster.ray.direction),
     target = bodyTarget(
-      {definition: PARTS[parent.type], position: body.position, rotation: body.rotation},
+      {definition: spec(parent), position: body.position, rotation: body.rotation},
       contact.point,
       contact.normal
     );
   let marks: SnapMark[] = [],
     pose = skinPose(held, body, target, bayVertical());
   if (snaps && !ringed) {
-    const snapped = snapSkin(body, target, reach, state.bayMode, p => {
-      const cast = new T.Raycaster(p.point.clone().addScaledVector(p.normal, 0.5), p.normal.clone().negate()),
-        met = cast.intersectObject(hit.root, true)[0],
-        local = met?.normal ?? met?.face?.normal;
-      return met && local && met.distance < 1
-        ? {point: met.point, normal: local.clone().transformDirection(met.object.matrixWorld)}
-        : null;
-    });
+    const snapped = station
+      ? {point: target.point, normal: target.normal, marks: station.marks}
+      : snapSkin(body, target, reach, state.bayMode, p => {
+          const cast = new T.Raycaster(
+              p.point.clone().addScaledVector(p.normal, 0.5),
+              p.normal.clone().negate()
+            ),
+            met = cast.intersectObject(hit.root, true)[0],
+            local = met?.normal ?? met?.face?.normal;
+          return met && local && met.distance < 1
+            ? {point: met.point, normal: local.clone().transformDirection(met.object.matrixWorld)}
+            : null;
+        });
     target.point = snapped.point;
     target.normal = snapped.normal;
     marks = snapped.marks;
@@ -739,11 +971,35 @@ function onSkin(held: Pick<FlightPart, 'type'>, hit: Hit, snaps: boolean): Place
       ];
     }
   }
+  const stand =
+    isRudderFin(held) && snaps
+      ? standing(target.normal, new T.Vector3(0, 1, 0).applyQuaternion(body.rotation), !!spec(parent).wing)
+      : null;
+  if (stand) {
+    // Square to the skin first: the bay would lay any wing level there.
+    pose = skinPose(held, body, target);
+    pose.pos.sub(target.point).applyQuaternion(stand).add(target.point);
+    pose.q.premultiply(stand);
+  }
+  // A trunk or a pod sinks into the hull a little, so that the two grow together (skin-weld.ts).
+  if (snaps && held.shape?.kind === 'body' && spec(parent).shape?.kind === 'body') {
+    const {front, rear} = held.shape;
+    pose.pos.addScaledVector(target.normal, -SUNK * Math.min(front.w, front.h, rear.w, rear.h));
+  }
+  if (snaps) rollStraight(held, target.point, pose);
   turnAbout(target.point, pose);
-  return {...pose, parent: hit.id, attachment: {mode: 'surface'}, marks};
+  // A cambered wing's upper side looks up; on a fin, which has none, it does not matter.
+  const shape =
+    held.shape &&
+    uprightShape(
+      held.shape,
+      pose.q,
+      Math.abs(target.normal.y) > 0.7 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0)
+    );
+  return {...pose, parent: hit.id, attachment: {mode: 'surface'}, marks, shape};
 }
 /** A control surface on the trailing edge of the wing under the pointer, or of one just before it. */
-function onEdge(held: Pick<FlightPart, 'type'>, at: Aim, hit: Hit | null): Placed | null {
+function onEdge(held: Shaped, at: Aim, hit: Hit | null): Placed | null {
   let best: {wing: FlightPart; x: number; away: number} | null = null;
   const wings = state.parts.filter(p => carriesHinges(p) && !state.movingBranch?.ids.has(p.id)),
     on = wings.find(p => p.id === hit?.id);
@@ -751,7 +1007,7 @@ function onEdge(held: Pick<FlightPart, 'type'>, at: Aim, hit: Hit | null): Place
   else
     for (const wing of wings) {
       const root = partObject(wing.id),
-        [span, chord] = PARTS[wing.type].size;
+        [span, chord] = spec(wing).size;
       root.updateWorldMatrix(true, false);
       const [a, b] = [-span / 2, span / 2].map(x =>
           onScreen(root.localToWorld(new T.Vector3(x, -chord / 2, 0)))
@@ -770,7 +1026,7 @@ function onEdge(held: Pick<FlightPart, 'type'>, at: Aim, hit: Hit | null): Place
   const {wing} = best,
     root = partObject(wing.id),
     body = skinBody(wing),
-    chord = PARTS[wing.type].size[1],
+    chord = spec(wing).size[1],
     edge = trailingEdge(wing, held, best.x, ATTRACT * pixel(root.position)),
     start = root.localToWorld(new T.Vector3(edge.x, -chord / 2 - 0.5, 0)),
     ahead = new T.Vector3(0, 1, 0).applyQuaternion(body.rotation),
@@ -786,8 +1042,8 @@ function onEdge(held: Pick<FlightPart, 'type'>, at: Aim, hit: Hit | null): Place
     marks: [
       {
         label: edge.label,
-        from: point.clone().addScaledVector(across, -PARTS[held.type].size[0] / 2),
-        to: point.clone().addScaledVector(across, PARTS[held.type].size[0] / 2)
+        from: point.clone().addScaledVector(across, -spec(held).size[0] / 2),
+        to: point.clone().addScaledVector(across, spec(held).size[0] / 2)
       }
     ]
   };
@@ -801,25 +1057,25 @@ function facesParent(p: FlightPart, index: number): boolean {
 }
 /** The free seat under the pointer that is no stack end: a side separator's outer face, a pylon's foot. */
 function seatUnderPointer(
-  held: Pick<FlightPart, 'type'>,
+  held: Shaped,
   at: Aim,
   used: ReturnType<typeof occupiedNodes>,
   hit: Hit | null,
   /** Only with the pointer right on the separator or the pylon. */
   touching: boolean
 ): {id: string; index: number} | null {
-  const seated = seatOf(held) === 'ends' || PARTS[held.type].placementNode !== undefined || isHinged(held);
+  const seated = seatOf(held) === 'ends' || spec(held).placementNode !== undefined || isHinged(held);
   if (!seated) return null;
   let best: {id: string; index: number} | null = null,
     least = Infinity;
   for (const p of state.parts) {
-    if (state.movingBranch?.ids.has(p.id) || !PARTS[p.type].attachmentNodes) continue;
+    if (state.movingBranch?.ids.has(p.id) || !spec(p).attachmentNodes) continue;
     const root = partObject(p.id),
       // Of a separator or a pylon the whole body means its free face.
       whole = isSeat(p) && hit?.id === p.id;
     if (touching && !whole) continue;
     root.updateWorldMatrix(true, false);
-    for (const [index, n] of nodes(p.type).entries()) {
+    for (const [index, n] of nodes(p).entries()) {
       if (isStackEnd(p, index) || !nodeAvailable(used, p.id, index)) continue;
       if (isSeat(p) && facesParent(p, index)) continue;
       const dot = onScreen(root.localToWorld(new T.Vector3(...nodePoint(n))));
@@ -833,38 +1089,172 @@ function seatUnderPointer(
   }
   return best;
 }
-/** The carried part joined to one node of a part: by its own node that faces it, else standing on the point. */
-function onNode(held: Pick<FlightPart, 'type'>, {id, index}: {id: string; index: number}): Placed {
+/** The own node that faces a joint in a rotation, and how squarely (1: exactly). */
+function facingNode(held: Shaped, q: T.Quaternion, normal: T.Vector3): {own: number; score: number} {
+  const draft = state.branchDraft,
+    internal = draft ? occupiedNodes(draft.parts) : new Map<string, string[]>();
+  let own = -1,
+    score = -Infinity;
+  for (const [i, m] of nodes(held).entries()) {
+    if (draft && !nodeAvailable(internal, draft.rootId, i)) continue;
+    const value = -new T.Vector3(...nodeAxis(m)).applyQuaternion(q).dot(normal);
+    if (value > score + 1e-9) {
+      score = value;
+      own = i;
+    }
+  }
+  return {own, score};
+}
+/**
+ * A shaped body's free end runs out to what is put on it: a jet, a ring, a cabin of another width. A rocket engine
+ * stands on the flat base of its stage as it is, and what is far narrower or wider too.
+ */
+function closesOn(target: FlightPart, index: number, held: Shaped, own: number): PartShape | null {
+  const {shape} = target,
+    d = spec(held),
+    end = index === 0 ? 'front' : 'rear';
+  if (shape?.kind !== 'body' || held.shape || index > 1 || own > 1 || shape.caps?.[end]) return null;
+  if (d.thrust && d.thrustMedium !== 'air') return null;
+  const section = sectionAt(held, own),
+    ratio = section && Math.sqrt((section.w * section.h) / (shape[end].w * shape[end].h));
+  if (!section || !ratio || ratio < 0.6 || ratio > 1.5 || sameSection(section, shape[end])) return null;
+  return withEnd(shape, end, section);
+}
+/**
+ * A shell as it goes on an end: under an engine an interstage wraps it, up to the stage above; elsewhere it takes the
+ * section it meets.
+ */
+function shellFor(shape: ShellShape, target: FlightPart, index: number, own: number): ShellShape {
+  const above =
+    shape.form === 'interstage' && own === 0 && spec(target).thrust
+      ? neighbourAt(state.parts, target, index === 0 ? 'rear' : 'front')
+      : null;
+  if (above?.section) return wrapEngine(shape, above.section, spec(target).size[1]);
+  const section = sectionAt(target, index);
+  return section ? fitShell(shape, own === 0 ? 'front' : 'rear', section) : shape;
+}
+/** Half a turn that swaps a body's ends and leaves its top up. */
+const END_FOR_END = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI);
+/**
+ * The carried part joined to one node of a part: by its own node that faces it, else standing on the point. A
+ * shaped body turns its open end to the joint and takes the section there.
+ */
+function onNode(held: Shaped, {id, index}: {id: string; index: number}): Placed {
   const root = partObject(id),
     target = partById(state.parts, id),
-    draft = state.branchDraft,
-    internal = draft ? occupiedNodes(draft.parts) : new Map<string, string[]>(),
-    n = nodes(target.type)[index];
+    n = nodes(target)[index];
   root.updateWorldMatrix(true, false);
   const point = root.localToWorld(new T.Vector3(...nodePoint(n))),
     normal = new T.Vector3(...nodeAxis(n)).transformDirection(root.matrixWorld),
-    q = nodePlacementRotation(held.type, normal, root.quaternion).premultiply(turned),
-    anchor = new T.Vector3();
-  let ownNode = -1,
-    score = -Infinity;
-  for (const [own, m] of nodes(held.type).entries()) {
-    if (draft && !nodeAvailable(internal, draft.rootId, own)) continue;
-    const value = new T.Vector3(...nodeAxis(m)).applyQuaternion(q).dot(normal.clone().negate());
-    if (value > score + 1e-9) {
-      score = value;
-      ownNode = own;
-      anchor.fromArray(m);
+    q = nodePlacementRotation(held, normal, root.quaternion),
+    // A fin put on the tip of a wing is a winglet.
+    stand =
+      isRudderFin(held) && spec(target).wing
+        ? standing(normal, new T.Vector3(0, 1, 0).applyQuaternion(root.quaternion), true)
+        : null;
+  if (stand) q.premultiply(stand);
+  // (A wheel on the foot of a strut too.)
+  const straight = {pos: point.clone(), q};
+  rollStraight(held, point, straight);
+  q.premultiply(turned);
+  let {own, score} = facingNode(held, q, normal),
+    worn: Shaped = held;
+  if (held.shape?.kind === 'body' && !state.branchDraft && own < 2) {
+    if (closedEnd(held, own) && !closedEnd(held, 1 - own)) {
+      q.multiply(END_FOR_END);
+      ({own, score} = facingNode(held, q, normal));
     }
+    const section = sectionAt(target, index);
+    if (section && !closedEnd(held, own))
+      worn = {type: held.type, shape: fitBody(held.shape, own === 0 ? 'front' : 'rear', section)};
   }
+  if (held.shape?.kind === 'shell' && !state.branchDraft && own < 2)
+    worn = {type: held.type, shape: shellFor(held.shape, target, index, own)};
+  const anchor = new T.Vector3(...nodePoint(nodes(worn)[own])),
+    host = closesOn(target, index, worn, own);
   return {
+    ...(host && {host: {id, shape: host}}),
     pos: point.sub(anchor.applyQuaternion(q)),
     q,
     parent: id,
-    attachment: score < 1 - 1e-6 ? {mode: 'surface'} : {mode: 'node', parentNode: index, ownNode}
+    attachment: score < 1 - 1e-6 ? {mode: 'surface'} : {mode: 'node', parentNode: index, ownNode: own},
+    ...(worn.shape && {shape: worn.shape})
   };
 }
+/** A cluster's engine is at most this wide against the end it stands on, and the middle one is meant within a share. */
+const CLUSTER = {wide: 0.48, middle: 0.35, turn: Math.PI / 12};
+/**
+ * A rocket engine beside the middle of a wide end: one of a cluster. It takes its place round the middle, as far out as
+ * the wall lets it, at every fifteenth degree; symmetry makes the ring of it.
+ */
+function inCluster(held: Shaped, used: ReturnType<typeof occupiedNodes>, hit: Hit | null): Placed | null {
+  const d = spec(held),
+    wide = d.stackDiameters?.[0] ?? null;
+  if (d.thrustMedium !== 'independent' || wide === null) return null;
+  let best: {part: FlightPart; index: number; point: T.Vector3; share: number; reach: number} | null = null;
+  for (const part of state.parts) {
+    if (state.movingBranch?.ids.has(part.id) || spec(part).thrust) continue;
+    const index = nodes(part).findIndex((n, i) => isStackEnd(part, i) && n[4] < 0),
+      section = index >= 0 && !closedEnd(part, index) ? (sectionAt(part, index) ?? plateOf(part)) : null;
+    if (!section || wide > CLUSTER.wide * Math.min(section.w, section.h)) continue;
+    // The end carries something else than engines: a ring, a tank.
+    const below = state.parts.find(
+      q => q.parent === part.id && q.attachment?.mode === 'node' && q.attachment.parentNode === index
+    );
+    if (below ? !spec(below).thrust : !nodeAvailable(used, part.id, index)) continue;
+    const {position, normal} = nodePose(part, index),
+      met = raycaster.ray.intersectPlane(
+        new T.Plane().setFromNormalAndCoplanarPoint(normal, position),
+        new T.Vector3()
+      );
+    if (!met) continue;
+    // Another part hides this end: the engine would vanish behind it (an upper stage's inside its interstage).
+    if (
+      hit &&
+      hit.id !== part.id &&
+      hit.id !== below?.id &&
+      partById(state.parts, hit.id).parent !== part.id &&
+      hit.distance < raycaster.ray.origin.distanceTo(met) - 0.1
+    )
+      continue;
+    const radius = Math.min(section.w, section.h) / 2,
+      share = met.distanceTo(position) / radius;
+    if (share > 1.3 || (!below && share < CLUSTER.middle) || share >= (best?.share ?? Infinity)) continue;
+    const inner = below ? (spec(below).stackDiameters?.[0] ?? 0) / 2 + wide / 2 : 0,
+      outer = 0.97 * radius - 0.54 * wide;
+    best = {part, index, point: met, share, reach: Math.max(outer, Math.min(inner, radius))};
+  }
+  if (!best) return null;
+  const {part, index, point, reach} = best,
+    {position, normal} = nodePose(part, index),
+    body = skinBody(part),
+    ahead = new T.Vector3(1, 0, 0).applyQuaternion(body.rotation),
+    across = normal.clone().cross(ahead),
+    way = point.sub(position),
+    angle = Math.round(Math.atan2(way.dot(across), way.dot(ahead)) / CLUSTER.turn) * CLUSTER.turn,
+    at = position
+      .clone()
+      .addScaledVector(ahead, reach * Math.cos(angle))
+      .addScaledVector(across, reach * Math.sin(angle)),
+    q = nodePlacementRotation(held, normal, body.rotation).premultiply(turned),
+    {own} = facingNode(held, q, normal);
+  return {
+    pos: at.sub(new T.Vector3(...nodePoint(nodes(held)[own])).applyQuaternion(q)),
+    q,
+    parent: part.id,
+    attachment: {mode: 'surface'}
+  };
+}
+/** The plate inside a skirt, as wide as its rear end. */
+const plateOf = ({shape}: Shaped): Section | null => (shape?.kind === 'shell' ? shape.rear : null);
+/** Whether the pointer is on the dot that marks an end (showNodes), or right beside it. */
+function onDot({id, index}: {id: string; index: number}, at: Aim): boolean {
+  const {position} = nodePose(partById(state.parts, id), index),
+    seen = onScreen(position);
+  return Math.hypot(seen.x - at.clientX, seen.y - at.clientY) <= Math.max(DOT_PRESS, DOT / pixel(position));
+}
 /** Where the carried part goes for a pointer over the craft; null: nowhere here. */
-function placeOn(held: Pick<FlightPart, 'type'>, at: Aim, free: boolean): Placed | null {
+function placeOn(held: Shaped, at: Aim, free: boolean): Placed | null {
   const used = occupiedNodes(state.parts.filter(p => !state.movingBranch?.ids.has(p.id))),
     seat = seatOf(held);
   if (free) {
@@ -872,7 +1262,7 @@ function placeOn(held: Pick<FlightPart, 'type'>, at: Aim, free: boolean): Placed
     return hit && onSkin(held, hit, false);
   }
   const hit = hitPart();
-  if (PARTS[held.type].surfaceCentred) {
+  if (spec(held).surfaceCentred) {
     if (!hit) return null;
     // A fairing half goes on the end face of the part under the payload, whatever stands on its node:
     // the nearer end of the part hit, facing the side of the axis that was hit.
@@ -880,11 +1270,31 @@ function placeOn(held: Pick<FlightPart, 'type'>, at: Aim, free: boolean): Placed
       body = skinBody(parent),
       axis = new T.Vector3(0, 1, 0).applyQuaternion(body.rotation),
       end = Math.sign(hit.point.clone().sub(body.position).dot(axis)) || 1,
-      pose = skinPose(held, body, {point: hit.point, normal: axis.multiplyScalar(end)}, bayVertical());
-    return {...pose, parent: hit.id, attachment: {mode: 'surface'}};
+      // The halves of a shaped fairing part to the left and the right of the hall.
+      point =
+        held.shape && Math.abs(axis.x) < 0.5
+          ? body.position
+              .clone()
+              .addScaledVector(axis, hit.point.clone().sub(body.position).dot(axis))
+              .add(new T.Vector3(hit.point.x < body.position.x ? -0.5 : 0.5, 0, 0))
+          : hit.point,
+      section = sectionAt(parent, end > 0 ? 0 : 1),
+      shape = held.shape?.kind === 'shell' && section ? fitShell(held.shape, 'rear', section) : held.shape,
+      pose = skinPose(
+        {type: held.type, shape},
+        body,
+        {point, normal: axis.multiplyScalar(end)},
+        bayVertical()
+      );
+    return {...pose, parent: hit.id, attachment: {mode: 'surface'}, ...(shape && {shape})};
   }
   const edge = isHinged(held) ? onEdge(held, at, hit) : null;
   if (edge) return edge;
+  // A dot that is clicked is meant, whatever else could be here.
+  const dot = endUnderPointer(at, held, used, hit, false);
+  if (dot && onDot(dot, at)) return onNode(held, dot);
+  const engine = state.branchDraft ? null : inCluster(held, used, hit);
+  if (engine) return engine;
   const node =
     seatUnderPointer(held, at, used, hit, true) ??
     endUnderPointer(at, held, used, hit, false) ??
@@ -897,9 +1307,9 @@ function placeOn(held: Pick<FlightPart, 'type'>, at: Aim, free: boolean): Placed
   if (!skin) return null;
   const parent = partById(state.parts, skin.id);
   // Frames join frames face to face, in one grid.
-  if (PARTS[held.type].stackRectangles && PARTS[parent.type].stackRectangles) {
+  if (spec(held).stackRectangles && spec(parent).stackRectangles) {
     const normal = hitNormal(skin).applyQuaternion(partObject(skin.id).quaternion.clone().invert()),
-      side = nodes(parent.type)
+      side = nodes(parent)
         .map((n, index) => ({index, facing: new T.Vector3(...nodeAxis(n)).dot(normal)}))
         .filter(({index}) => nodeAvailable(used, parent.id, index))
         .sort((a, b) => b.facing - a.facing)[0];
@@ -908,8 +1318,8 @@ function placeOn(held: Pick<FlightPart, 'type'>, at: Aim, free: boolean): Placed
   return onSkin(held, skin, true);
 }
 /** Where a part that hangs on nothing is: over the turntable (the first), or on the floor under the pointer. */
-function placeLoose(held: Pick<FlightPart, 'type'>, q: T.Quaternion): T.Vector3 | null {
-  const size = new T.Vector3(...PARTS[held.type].size).applyQuaternion(q),
+function placeLoose(held: Shaped, q: T.Quaternion): T.Vector3 | null {
+  const size = new T.Vector3(...spec(held).size).applyQuaternion(q),
     pos = new T.Vector3();
   if (!state.parts.length && !state.branchDraft) {
     // The first part hangs over the middle of the floor, with room below for the rest of the craft.
@@ -942,15 +1352,15 @@ function placeLoose(held: Pick<FlightPart, 'type'>, q: T.Quaternion): T.Vector3 
 }
 function posePlacement(e: Aim) {
   if (!state.placing) return;
-  const shape = state.ghost;
-  if (!shape) throw Error('配置中の部品がありません');
   aim = {clientX: e.clientX, clientY: e.clientY, altKey: e.altKey};
   pointer(e);
-  const held = heldPart(),
-    draft = state.branchDraft,
+  const draft = state.branchDraft,
+    // Asked with the shape it was taken with; what it wears depends on where it is held.
+    held = draft ? heldPart() : {type: state.placing, shape: chosenShape},
     free = e.altKey || freeHand,
     craft = state.parts.some(p => !state.movingBranch?.ids.has(p.id)),
-    placed = craft ? placeOn(held, e, free) : null;
+    placed = craft ? placeOn(held, e, free) : null,
+    shape = draft ? wear(undefined) : wear(placed?.shape ?? chosenShape);
   let pos: T.Vector3, q: T.Quaternion, parent: string | null, attachment: PartAttachment;
   if (placed) ({pos, q, parent, attachment} = placed);
   else {
@@ -998,8 +1408,11 @@ function posePlacement(e: Aim) {
   shape.position.copy(pos);
   shape.quaternion.copy(q);
   shape.visible = true;
+  // What goes on the far side of the hull shows through it.
+  seeThrough(shape, facesAway(placed, q));
   refusal = '';
   state.pendingPose = {pos, q, parent, attachment};
+  hostShape = placed?.host ?? null;
   showGuides(placed?.marks ?? [], e);
   const target = state.parts.find(p => p.id === parent),
     joint =
@@ -1007,33 +1420,44 @@ function posePlacement(e: Aim) {
       attachment.mode === 'node' &&
       attachment.parentNode !== undefined &&
       attachment.ownNode !== undefined
-        ? ([target.type, attachment.parentNode, held.type, attachment.ownNode] as const)
+        ? ([target, attachment.parentNode, heldPart(), attachment.ownNode] as const)
         : null,
     sizeLabel = joint ? attachmentSizeLabel(...joint) : '',
-    mismatch = !!joint && attachmentMismatch(...joint),
+    mismatch = !!joint && !hostShape && attachmentMismatch(...joint),
     met = overlapping(posedParts(state.pendingPose));
-  tintGhost(shape, met.length ? 'refused' : mismatch ? 'mismatch' : 'fits');
+  tintGhost(shape, met.length || mismatch ? 'mismatch' : 'fits');
   showClash(met[0] ?? null);
   placementHint(
     placementSubject() +
       ' · ' +
       placementWhere(state.pendingPose) +
+      (merged(state.pendingPose) ? ' · 中央に1つ' : '') +
       (sizeLabel ? ' · ' + (mismatch ? '⚠ ' : '') + sizeLabel : '') +
       overlapWords(met)
+  );
+}
+/** Whether symmetry is on and the pose stands where its copies fall together: one part comes of it. */
+function merged(pose: NonNullable<typeof state.pendingPose>): boolean {
+  const mode = symmetryMode();
+  return (
+    !state.branchDraft &&
+    mode !== '1' &&
+    symmetryCopies(state.parts, pose, mode, state.bayMode, heldPart(), symmetryAxis()).length === 1
   );
 }
 /** The carried parts as the shown pose stands them, for comparing with the craft. */
 function posedParts(pose: NonNullable<typeof state.pendingPose>): FlightPart[] {
   const e = new T.Euler().setFromQuaternion(pose.q),
     held = heldPart(),
-    root: FlightPart = {
+    root: FlightPart = withShape({
       id: '·held',
       type: held.type,
       p: pose.pos.toArray(),
       r: [e.x, e.y, e.z],
       parent: pose.parent,
-      stage: 0
-    };
+      stage: 0,
+      shape: held.shape
+    });
   if (!state.branchDraft) return [root];
   const {rootId, parts} = placeBranch([], state.branchDraft, {position: root.p, rotation: root.r});
   return parts.map(p => (p.id === rootId ? {...p, parent: pose.parent} : p));
@@ -1089,7 +1513,7 @@ function place(keep = false) {
               state.parts,
               state.branchDraft,
               pose,
-              $('#symmetry', 'select').value,
+              symmetryMode(),
               state.bayMode,
               symmetryAxis()
             ),
@@ -1114,15 +1538,14 @@ function place(keep = false) {
     }
     return;
   }
-  const type = state.placing;
-  if (!type) throw Error('配置中の部品がありません');
+  const held = heldPart();
   let created;
   try {
     created = symmetricParts(
       state.parts,
-      type,
+      held,
       state.pendingPose,
-      $('#symmetry', 'select').value,
+      symmetryMode(),
       state.bayMode,
       symmetryAxis()
     );
@@ -1138,18 +1561,18 @@ function place(keep = false) {
       target &&
       parentNode !== undefined &&
       ownNode !== undefined &&
-      attachmentMismatch(target.type, parentNode, type, ownNode)
-        ? ' · ⚠ 太さが違います（' + attachmentSizeLabel(target.type, parentNode, type, ownNode) + '）'
+      !hostShape &&
+      attachmentMismatch(target, parentNode, held, ownNode)
+        ? ' · ⚠ 太さが違います（' + attachmentSizeLabel(target, parentNode, held, ownNode) + '）'
         : '',
     met = overlapping(created);
-  const paint = newPartPaint();
-  if (paint) for (const p of created) p.paint = paint;
   checkpoint();
   // Engines, separators and parachutes get a stage that flies (stage-defaults.ts), not stage 0 for all.
   const stages = placementStages(state.parts, created);
   for (const [i, p] of stages.parts.entries()) state.parts[i].stage = p.stage;
   created = stages.created;
   state.parts.push(...created);
+  if (hostShape) state.parts = reshape(state.parts, hostShape.id, hostShape.shape);
   state.selected = created[0].id;
   hooks.rebuild();
   if (keep && !first) showNodes();
@@ -1157,7 +1580,7 @@ function place(keep = false) {
   else cancelPlacement();
   showClash(met[0] ?? null);
   notify(
-    PARTS[type].name +
+    partName(held) +
       ' ×' +
       created.length +
       (first ? ' を置きました' : where ? WHERE[where][1] : ' を離して置きました') +
@@ -1193,6 +1616,13 @@ function touchPlace(e: PointerEvent) {
 /** What the button went down on, until it is dragged off its place or let go. */
 let grip: {part: string} | {aside: number} | null = null,
   gripCopies = false;
+/** A control surface is moved with the wing it is cut from. */
+function gripped(thing: ReturnType<typeof hitThing>): ReturnType<typeof hitThing> {
+  if (!thing || !('part' in thing)) return thing;
+  const p = partById(state.parts, thing.part),
+    wing = p.shape?.kind === 'cut' ? state.parts.find(q => q.id === p.parent) : undefined;
+  return wing?.shape?.kind === 'wing' ? {part: wing.id} : thing;
+}
 /** Pixels a press moves before it takes the part along. */
 const GRIP = 6;
 /** The part or the piece laid aside under the pointer, whichever is in front. */
@@ -1279,6 +1709,7 @@ export function dragOut(card: HTMLElement, begin: () => void): void {
   });
 }
 export function wirePlacement() {
+  followHand({at: heldAt, again: placeAgain});
   const {canvas} = sceneCore();
   const {gizmo} = editorMarkers();
   canvas.addEventListener('pointerdown', e => {
@@ -1295,14 +1726,14 @@ export function wirePlacement() {
     )
       return;
     pointer(e);
-    const thing = hitThing();
+    const thing = gripped(hitThing());
     if (isCraftRoot(thing) && !e.altKey) return;
     grip = thing;
     gripCopies = copyAlt = e.altKey;
   });
   // A left drag that starts on empty space turns the view (scene.ts asks as the button goes down).
   setEmptyPressTest(e => {
-    if (e.pointerType === 'touch' || state.atCenter) return false;
+    if (e.pointerType === 'touch' || state.atCenter || onShapeHandle(e)) return false;
     pointer(e);
     return workshopEmptyPress({
       button: e.button,

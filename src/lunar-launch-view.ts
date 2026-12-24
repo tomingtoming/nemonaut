@@ -5,7 +5,9 @@ import type {AscentSession} from './ascent-session.js';
 import {autoWarpToggle} from './auto-warp-ui.js';
 import {readoutRows} from './autopilot-rows.js';
 import {RELEASED, autopilotStatus} from './autopilot-status.js';
-import {MOON, bodyUp} from './celestial.js';
+import {MOON} from './bodies.js';
+import {named} from './body-names.js';
+import {bodyUp} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import type {Flight} from './core.js';
 import {setText} from './dom.js';
@@ -13,6 +15,7 @@ import {headingPlane} from './homeward-window.js';
 import {
   fromGround,
   meantOrbit,
+  onMoon,
   planLunarLaunch,
   wayHome,
   type PlannedLaunch,
@@ -20,12 +23,7 @@ import {
 } from './lunar-launch.js';
 import {LunarLaunchPilot} from './lunar-launch-pilot.js';
 import {launchReadout, launchWarning, plannedRows, startNote} from './lunar-launch-readout.js';
-import {
-  LAUNCH_ALTITUDE,
-  lunarLaunchSettings,
-  setLunarLaunch,
-  type LunarLaunchSettings
-} from './lunar-launch-settings.js';
+import {lunarLaunchSettings, setLunarLaunch, type LunarLaunchSettings} from './lunar-launch-settings.js';
 export interface LunarLaunchView {
   update(): void;
 }
@@ -47,7 +45,7 @@ interface Look {
   refusal: string;
 }
 const AUTOMATIC =
-    '母星へ帰る噴射が小さくなる軌道面を選びます：赤道に近く、月が進む向きをなるべく含む面。赤道の近くからなら東向きの赤道軌道です',
+    '母星へ帰る噴射が小さくなる軌道面を選びます：赤道に近く、モナカが進む向きをなるべく含む面。赤道の近くからなら東向きの赤道軌道です',
   APPLIED =
     'いまの傾斜角は、帰りやすい傾きを自動で選んだ値です。軌道傾斜角か発射方位を変えると、このボタンで元に戻せます';
 const NOTHING: Look = {plan: null, home: null, refusal: ''};
@@ -58,6 +56,8 @@ export function lunarLaunchView(
   f: Flight,
   {session, locked, start, stop, message, clear}: LunarLaunchDoor
 ): LunarLaunchView {
+  const moon = onMoon(f) ?? MOON,
+    about = (text: string) => named(text, moon);
   let looked = {at: -Infinity, key: '', look: NOTHING},
     /** A number that makes no sense, until it is corrected. */
     wrong = '',
@@ -80,14 +80,15 @@ export function lunarLaunchView(
     },
     body = root.createElement('small');
   body.className = 'apBody';
-  body.textContent = '天体：' + MOON.name + ' · 月の地上から月を回る円軌道へ';
-  body.title =
-    '母星の窓にある「詳しい設定」（動圧・加速度・迎角の上限、旋回の道すじ、段の切り離しなど）は、月では使いません';
+  body.textContent = '天体：' + moon.name + about(' · モナカの地上からモナカを回る円軌道へ');
+  body.title = about(
+    '母星の窓にある「詳しい設定」（動圧・加速度・迎角の上限、旋回の道すじ、段の切り離しなど）は、衛星では使いません'
+  );
   content.replaceChildren(body);
-  const {least, most} = LAUNCH_ALTITUDE,
+  const {least, most} = moon.guide.ascent,
     altitude = field(
       '軌道高度 km',
-      '円軌道の高さ。10 kmより低い軌道は、描かれている山（最大約1.6 km）との余裕のため選べません',
+      '円軌道の高さ。' + least / 1000 + ' kmより低い軌道は、描かれている山との余裕のため選べません',
       least / 1000,
       most / 1000,
       '1'
@@ -113,7 +114,7 @@ export function lunarLaunchView(
     halt = root.createElement('button'),
     output = root.createElement('output'),
     readout = readoutRows(root),
-    settings = () => lunarLaunchSettings(f);
+    settings = () => lunarLaunchSettings(f, moon);
   automaticRow.className = 'landingButtons';
   automatic.type = 'button';
   automatic.textContent = '帰りやすい傾きにする';
@@ -146,7 +147,7 @@ export function lunarLaunchView(
       update();
       return;
     }
-    change(headingPlane(bodyUp(centerOfMass(f), f.universalTime, MOON), at));
+    change(headingPlane(bodyUp(centerOfMass(f), f.universalTime, moon), at));
   };
   automatic.onclick = () => {
     change({inclination: null, south: false});
@@ -181,7 +182,11 @@ export function lunarLaunchView(
     let found: Look;
     try {
       const plan = planLunarLaunch(f, settings());
-      found = {plan, home: wayHome(plan.orbit.normal, plan.orbit.altitude, f.universalTime), refusal: ''};
+      found = {
+        plan,
+        home: wayHome(plan.orbit.normal, plan.orbit.altitude, f.universalTime, moon),
+        refusal: ''
+      };
     } catch (e) {
       found = {plan: null, home: null, refusal: words(e)};
     }
@@ -219,7 +224,7 @@ export function lunarLaunchView(
     }
     automatic.disabled = !!own || asked.inclination === null;
     setText(automatic, asked.inclination === null ? '帰りやすい傾き：適用中' : '帰りやすい傾きにする');
-    automatic.title = own ? locked : asked.inclination === null ? APPLIED : AUTOMATIC;
+    automatic.title = own ? locked : asked.inclination === null ? APPLIED : about(AUTOMATIC);
     setText(note, own ? locked : '');
     note.hidden = !own;
     go.disabled = !!own;
@@ -233,7 +238,7 @@ export function lunarLaunchView(
             ? told.phase
             : (shown?.phase ?? '')
         : ground
-          ? '月面にいます'
+          ? about('モナカにいます')
           : '待機',
       own
         ? session.manual

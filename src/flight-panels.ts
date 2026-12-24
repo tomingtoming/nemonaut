@@ -38,8 +38,9 @@ import {$, errorMessage, notify} from './ui-common.js';
 import {vesselCenter} from './current-flight.js';
 import {sceneCore, editorMarkers, selectionOverlays, objects, flightFocus} from './scene.js';
 import {applySetting, applyActionGroup, deleteSelected, select, shelvePart} from './workshop-select.js';
-import {applyPaint} from './workshop-paint.js';
+import {openPaint} from './workshop-paint.js';
 import {cancelPlacement, pickUp} from './workshop-place.js';
+import {mountShapePanel} from './shape-panel.js';
 import {moonStepNode, type MoonStepKind} from './moon-mission.js';
 import {fixGuidedPlan} from './orbit-map-ui.js';
 import {keys, physicsClock} from './flight-shared.js';
@@ -132,10 +133,7 @@ export function mountPartWindowPanels(): PartWindowPanels {
       if (object) partHover.setFromObject(object);
     },
     (id, operation, group, linked) => applyActionGroup(id, operation, group, linked),
-    {
-      current: id => state.parts.find(p => p.id === id)?.paint,
-      apply: (id, scheme, linked) => applyPaint(id, scheme, linked ? 'symmetry' : 'part')
-    },
+    openPaint,
     [
       {
         label: '動かす',
@@ -157,7 +155,14 @@ export function mountPartWindowPanels(): PartWindowPanels {
           deleteSelected();
         }
       }
-    ]
+    ],
+    (id, linked) =>
+      mountShapePanel(
+        id,
+        () => state.parts.find(p => p.id === id),
+        () => state.parts,
+        linked
+      )
   );
   windows = {partWindows, designPartWindows};
   return windows;

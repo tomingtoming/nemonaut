@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight, validateCraft} from '../dist/core.js';
-import {preset, PARTS} from '../dist/catalog.js';
+import {preset, PARTS, spec as specOf} from '../dist/catalog.js';
 import {examples} from '../dist/examples.js';
 import {
   ACTION_GROUPS,
@@ -54,6 +54,7 @@ test('Operations offered follow the part type, and ids are unique and stable', (
       'steeringEnabled',
       'driveEnabled',
       'cargoOpen',
+      'solarOpen',
       'observation',
       'chuteArm',
       'chuteDisarm',
@@ -294,13 +295,14 @@ test('Each two-state operation flips, and kinds in one group are aligned indepen
     ['rover', 'steeringEnabled'],
     ['rover', 'driveEnabled'],
     ['transport-cargo', 'cargoOpen'],
+    ['cargo-lab', 'solarOpen'],
     ['asparagus', 'observation']
   ];
   const covered = new Set(['engine']);
   for (const [kind, operation] of cases) {
     const parts = preset(kind),
       spec = OPERATIONS.find(o => o.id === operation),
-      targets = parts.filter(p => spec.applies(PARTS[p.type]));
+      targets = parts.filter(p => spec.applies(specOf(p)));
     assert.ok(targets.length, kind + ' has no part for ' + operation);
     for (const p of targets) setOperationGroups(p, operation, [4]);
     const f = new Flight(parts, kind === 'rover' ? 'land' : 'orbit');
@@ -448,7 +450,7 @@ test('Parachute operations run where offered and are skipped elsewhere', () => {
 
 test('Undocking splits the vessel, each half keeps its assignments, docking merges them again', () => {
   const parts = preset('docking'),
-    ports = parts.filter(p => PARTS[p.type].docking),
+    ports = parts.filter(p => PARTS[p.type]?.docking),
     probes = parts.filter(p => p.type === 'probe');
   assert.equal(ports.length, 2);
   setOperationGroups(ports[0], 'undock', [9]);
@@ -480,8 +482,8 @@ test('Undocking splits the vessel, each half keeps its assignments, docking merg
     // After undocking, a group acts on the piloted half only.
     assert.deepEqual(fireActionGroup(f, 6).ran, [{operation: 'reactionEnabled', on: true, count: 1}]);
     assert.equal(other.parts.find(p => p.type === 'probe').reactionEnabled, false);
-    const own = f.parts.find(p => PARTS[p.type].docking),
-      theirs = other.parts.find(p => PARTS[p.type].docking);
+    const own = f.parts.find(p => PARTS[p.type]?.docking),
+      theirs = other.parts.find(p => PARTS[p.type]?.docking);
     other.vel.copy(f.vel);
     f.omega.set(0, 0, 0);
     other.omega.set(0, 0, 0);
@@ -515,7 +517,12 @@ test('Firing on a vessel that cannot be controlled does nothing', () => {
 });
 
 test('An example with groups added is still that example for the play statistics', () => {
-  const {parts} = boosters();
-  assert.equal(exampleId(preset('asparagus'), examples.asparagus[3]), 'asparagus');
-  assert.equal(exampleId(parts, examples.asparagus[3]), 'asparagus');
+  const parts = preset('crew-launcher');
+  assert.equal(exampleId(parts, 'land'), 'crew-launcher');
+  setOperationGroups(
+    parts.find(p => p.type === 'capsuleRing'),
+    'decouple',
+    [3]
+  );
+  assert.equal(exampleId(parts, 'land'), 'crew-launcher');
 });

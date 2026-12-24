@@ -70,7 +70,7 @@ test('a return that is not found says what is missing: fuel, or the moment', () 
     };
   const rich = why(1);
   assert.ok(rich.have > 400, String(rich.have));
-  assert.match(rich.said, /今の月の位置では、傾斜角.*で作れます.*燃料は足りています/);
+  assert.match(rich.said, /今のモナカの位置では、傾斜角.*で作れます.*燃料は足りています/);
   let share = 1;
   while (why(share).have > 244) share *= 0.93;
   const poor = why(share);
@@ -101,7 +101,7 @@ test('the goal line stops offering the way home once no fuel can take the craft 
     assert.equal(flightGoal({...goal, stranded: null}).action, 'home');
     const said = flightGoal({...goal, stranded});
     assert.equal(said.action, 'stranded');
-    assert.match(said.text, /月に降りた機体です。.*燃料はもうありません/);
+    assert.match(said.text, /モナカに降りた機体です。.*燃料はもうありません/);
     assert.equal(homeNeed({...f.orbit, periapsis: 50000}), 0, 'falling home already');
   } finally {
     f.dispose();

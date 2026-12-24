@@ -365,7 +365,10 @@ export function mountCruisePanel(
       try {
         const next = settingsNow();
         f.cruiseSettings = next;
-        const result = await departure.prepare(f, next);
+        const result = await departure.prepare(f, next, second => {
+          message = `予測中 · 離陸から ${second} 秒`;
+          update();
+        });
         if (getState().flight !== f) return;
         if (result.status === 'cancelled') return;
         message =

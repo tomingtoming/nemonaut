@@ -1,5 +1,6 @@
 import {keplerDrift} from './coast-orbit.js';
-import {MOON, bodyState, bodyOrbitState} from './celestial.js';
+import {circlingBodies, orbitShape} from './bodies.js';
+import {bodyState, bodyOrbitState} from './celestial.js';
 type OrbitState = import('./celestial.js').OrbitState;
 export interface ClosestApproach {
   epoch: number;
@@ -48,6 +49,12 @@ export function nextApproach(a: OrbitState, b: OrbitState | null | undefined): N
   if (pass) return {kind: 'pass', approach: pass};
   return {kind: nearest.time > 0 ? 'closing' : 'parting', approach: nearest};
 }
+/** How far from its centre an orbit about a body stays its own: to the edge, or to the spheres of what goes round it. */
+export const openTo = (body: OrbitState['body']): number =>
+  Math.min(
+    body.sphereOfInfluence ?? Infinity,
+    ...circlingBodies(body).map(moon => orbitShape(moon).nearest - moon.sphereOfInfluence)
+  );
 function search(
   a: OrbitState,
   b: OrbitState | null | undefined,
@@ -59,8 +66,7 @@ function search(
     if (!Number.isFinite(o.period) || o.periapsis <= o.body.atmosphereTop || o.normal.lengthSq() < 0.5)
       throw Error('大気・地表を横切らない周回軌道が必要です');
     const max = o.body.radius + o.apoapsis;
-    if (max >= (o.body.sphereOfInfluence ?? MOON.orbitRadius - MOON.sphereOfInfluence))
-      throw Error('重力圏の移行を含む接近予測は未対応です');
+    if (max >= openTo(o.body)) throw Error('重力圏の移行を含む接近予測は未対応です');
   }
   const horizon = searchHorizon ?? approachHorizon(a, b);
   if (!Number.isFinite(horizon) || horizon <= 0 || horizon > 21600) throw Error('探索期間は6時間以内です');
@@ -139,10 +145,7 @@ function atBurn(
     throw Error('同じ天体で6時間以内の将来噴射を選んでください');
   // Validate the pre-burn coast as well as both post-burn alternatives.
   for (const o of [original, target]) {
-    if (
-      !o.stable ||
-      o.body.radius + o.apoapsis >= (o.body.sphereOfInfluence ?? MOON.orbitRadius - MOON.sphereOfInfluence)
-    )
+    if (!o.stable || o.body.radius + o.apoapsis >= openTo(o.body))
       throw Error('大気・重力圏の移行を含むマニューバは比較できません');
   }
   const future = bodyState(target.body, epoch),

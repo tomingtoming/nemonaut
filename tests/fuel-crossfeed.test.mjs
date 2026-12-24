@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PARTS, preset} from '../dist/catalog.js';
+import {PARTS, preset, spec} from '../dist/catalog.js';
 import {examples} from '../dist/examples.js';
 import {Flight, validateCraft} from '../dist/core.js';
 import {saveCraft, loadCraft} from '../dist/craft-save.js';
@@ -23,7 +23,6 @@ import {editSymmetrySetting} from '../dist/symmetry.js';
 import {transferTargets, transferFuel} from '../dist/fuel-transfer.js';
 import {stageThrustDiagnostics} from '../dist/design-diagnostics.js';
 import {LaunchPilot} from './fixtures/launch-pilot.mjs';
-import {exampleId} from '../dist/metrics.js';
 
 const G = 9.81;
 // A bare tree of tanks, engines and separators: [id, type, parent, stage, extra fields].
@@ -68,16 +67,16 @@ function referenceNetworks(parts) {
     for (
       let parent = root.parent ? byId.get(root.parent) : undefined;
       parent &&
-      !PARTS[root.type].decoupler &&
-      !(PARTS[root.type].docking && root.fuelCrossfeed === false) &&
-      !(PARTS[parent.type].docking && parent.fuelCrossfeed === false);
+      !spec(root).decoupler &&
+      !(spec(root).docking && root.fuelCrossfeed === false) &&
+      !(spec(parent).docking && parent.fuelCrossfeed === false);
       parent = root.parent ? byId.get(root.parent) : undefined
     )
       root = parent;
     let group = groups.get(root.id);
     if (!group) groups.set(root.id, (group = {parts: [], tanks: [], engines: []}));
     group.parts.push(p);
-    if (PARTS[p.type].fuel && p.fuelEnabled !== false) group.tanks.push(p);
+    if (spec(p).fuel && p.fuelEnabled !== false) group.tanks.push(p);
     if (usesTankPropellant(p)) group.engines.push(p);
     network.set(p.id, group);
   }
@@ -91,7 +90,7 @@ function referencePerformance(parts) {
     plan = [];
   for (const stage of [...new Set(parts.map(p => p.stage))].sort((a, b) => a - b)) {
     const removed = new Set(
-      remaining.filter(p => p.parent && PARTS[p.type].decoupler && p.stage === stage).map(p => p.id)
+      remaining.filter(p => p.parent && spec(p).decoupler && p.stage === stage).map(p => p.id)
     );
     for (let more = true; more;) {
       more = false;
@@ -112,7 +111,7 @@ function referencePerformance(parts) {
       thrust = engines.reduce((s, p) => s + engineMaxThrust(p), 0);
     if (!thrust) continue;
     const before = remaining.reduce(
-        (s, p) => s + PARTS[p.type].mass + (propellant.get(p.id) || 0) + (PARTS[p.type].ablator ?? 0),
+        (s, p) => s + spec(p).mass + (propellant.get(p.id) || 0) + (spec(p).ablator ?? 0),
         0
       ),
       fuel = burning.reduce((s, g) => s + g.tanks.reduce((n, p) => n + (propellant.get(p.id) || 0), 0), 0),
@@ -266,11 +265,11 @@ test('With crossfeed absent or off every example keeps its supplies, burn and st
       const parts = preset(id);
       if (mode !== 'as built')
         for (const p of parts)
-          if (PARTS[p.type].decoupler) {
+          if (spec(p).decoupler) {
             if (mode === 'off') p.fuelCrossfeed = false;
             else delete p.fuelCrossfeed;
           }
-      if (mode === 'as built' && parts.some(p => PARTS[p.type].decoupler && p.fuelCrossfeed)) continue;
+      if (mode === 'as built' && parts.some(p => spec(p).decoupler && p.fuelCrossfeed)) continue;
       const networks = fuelNetworks(parts),
         reference = referenceNetworks(parts),
         label = id + ' ' + mode;
@@ -283,7 +282,7 @@ test('With crossfeed absent or off every example keeps its supplies, burn and st
       assert.equal(separationFuelLevels(parts).size, 0, label);
       for (const g of networks.groups) assert.equal(stageDrain(g, parts, createFuel(parts), 0), g.tanks);
       // Burn every engine for a while on both groupings: identical thrust and tank contents.
-      const active = new Set(parts.filter(p => PARTS[p.type].thrust).map(p => p.id)),
+      const active = new Set(parts.filter(p => spec(p).thrust).map(p => p.id)),
         fuel = createFuel(parts),
         expected = createFuel(parts);
       for (const [density, dt] of [
@@ -417,8 +416,6 @@ test('The crossfeed switch is a separator setting: default off, symmetry-linked,
     ]
   );
   assert.equal(fuelNetworks(loaded).groups.length, 1);
-  assert.equal(exampleId(loaded, 'land'), 'asparagus');
-  assert.equal(exampleId(off, 'land'), 'custom');
   for (const value of ['true', 1, null]) {
     const bad = preset('asparagus');
     bad.find(p => p.type === 'radialDecoupler').fuelCrossfeed = value;
@@ -436,7 +433,7 @@ test('In flight the switch regroups the supply, transfers cross the separator, a
     const ring = f.parts.find(p => p.type === 'radialDecoupler'),
       coreTank = f.parts.find(p => p.type === 'tank'),
       boosterTank = f.parts.find(p => p.parent === ring.id),
-      boosterEngine = f.parts.find(p => p.parent === boosterTank.id && PARTS[p.type].thrust);
+      boosterEngine = f.parts.find(p => p.parent === boosterTank.id && spec(p).thrust);
     assert.equal(f.networks.groups.length, 1);
     assert.ok(partActions(f, ring.id).some(a => a.key === 'fuelCrossfeed' && a.on));
     assert.ok(transferTargets(f, coreTank.id).some(p => p.id === boosterTank.id));
@@ -528,7 +525,7 @@ test('The asparagus example flies to orbit, staged when the booster tanks are em
       const stage = f.stage,
         lit = new Set([...f.active].filter(id => f.parts.some(p => p.id === id))),
         need = f.started ? demand(f.parts, lit, 1 / 120, f.throttle) : 0,
-        held = f.parts.reduce((s, p) => s + (PARTS[p.type].fuel ? f.fuel.get(p.id) : 0), 0);
+        held = f.parts.reduce((s, p) => s + (spec(p).fuel ? f.fuel.get(p.id) : 0), 0);
       if (stage === 1 && stagedAt === null) {
         // The pilot dropped the boosters on the signal: their tanks were empty, the core untouched.
         stagedAt = i;
@@ -540,12 +537,11 @@ test('The asparagus example flies to orbit, staged when the booster tanks are em
         previous = new Map(f.fuel);
       }
       f.step(1 / 120);
-      const now = f.parts.reduce((s, p) => s + (PARTS[p.type].fuel ? f.fuel.get(p.id) : 0), 0);
+      const now = f.parts.reduce((s, p) => s + (spec(p).fuel ? f.fuel.get(p.id) : 0), 0);
       // Each step the tanks lose what the lit engines consume: nothing created, nothing lost.
       assert.ok(Math.abs(held - now - Math.min(need, held)) < 1e-9, 'step ' + i);
       burned += held - now;
-      for (const p of f.parts)
-        if (PARTS[p.type].fuel) assert.ok(f.fuel.get(p.id) <= previous.get(p.id) + 1e-12);
+      for (const p of f.parts) if (spec(p).fuel) assert.ok(f.fuel.get(p.id) <= previous.get(p.id) + 1e-12);
       if (stage === 0 && boosterTanks.some(id => f.fuel.get(id) > 0))
         for (const id of coreTanks) assert.equal(f.fuel.get(id), 1800);
       previous = new Map(f.fuel);

@@ -6,6 +6,7 @@ export const flapControl = {
   capability: 'flapAngles'
 } as const;
 export const landingGear = {code: 'KeyG', button: 'gear', action: 'ギアの出し入れ'} as const;
+export const solarWings = {code: 'KeyY', button: 'solarWings', action: '太陽翼をひらく / たたむ'} as const;
 export const spoilerControl = {
   code: 'KeyN',
   button: 'spoilers',

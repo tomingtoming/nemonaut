@@ -1,9 +1,13 @@
 // How a flight ended, in plain words, for the result card (flight-flow-ui.ts): what broke and why, or
 // that the craft is down safe, with the height and time of the flight. Pure: no DOM, no state.
-import {PARTS, type PartType} from './catalog.js';
+import {PLANET} from './planet.js';
+import {MOON, type Satellite} from './bodies.js';
+import {named} from './body-names.js';
+import {spec, typeOnly, type PartType} from './catalog.js';
 import {formatDuration} from './orbit-plan.js';
 import type {FailureCause} from './failure-events.js';
-import {deedText, greatest, type Milestone} from './flight-milestones.js';
+import {atMoon, deedText, greatest, type Milestone, type MoonDeed} from './flight-milestones.js';
+import {playerName} from './player-name.js';
 /** The other vessel the craft hit. */
 export interface Struck {
   name: string;
@@ -29,8 +33,8 @@ export interface OutcomeInput {
   flew: boolean;
   /** What the flight has reached (flight-milestones.ts). */
   reached: ReadonlySet<Milestone>;
-  /** At rest on the Moon, not at home. */
-  onMoon?: boolean;
+  /** The moon it is at rest on, not at home. */
+  onMoon?: Satellite | null;
   /** Highest point (m above sea level) and flight time (s). */
   maxAltitude: number;
   /** Greatest depth under water (m), 0 or left out when it has not dived. */
@@ -57,15 +61,30 @@ export function duration(s: number): string {
   if (minutes >= 60) return formatDuration(s);
   return minutes ? minutes + '分' + Math.round(s - minutes * 60) + '秒' : Math.round(s) + '秒';
 }
-/** What to try after it, in one line; nothing after the Moon's surface. */
-const NEXT_STEP: Readonly<Record<Milestone | 'air', readonly string[]>> = {
+/** What to try after it, in one line; nothing after a moon's surface. */
+const NEXT_STEP: Readonly<Record<'air' | 'space' | 'orbit' | `moon-${MoonDeed}`, readonly string[]>> = {
   air: [],
   space: ['つぎは、軌道に乗って母星をひと回り。'],
-  orbit: ['つぎは、軌道から月へ。'],
-  'moon-arrival': ['つぎは、月を回る軌道へ。'],
-  'moon-orbit': ['つぎは、月面に着陸。'],
+  orbit: ['つぎは、軌道からモナカへ。'],
+  'moon-arrival': ['つぎは、モナカを回る軌道へ。'],
+  'moon-orbit': ['つぎは、モナカに着陸。'],
   'moon-landing': []
 };
+function nextStep(best: Milestone | null): string[] {
+  const at = atMoon(best),
+    lines = at
+      ? NEXT_STEP[`moon-${at.deed}` as const]
+      : NEXT_STEP[best === 'space' || best === 'orbit' ? best : 'air'];
+  return lines.map(line => named(line, at?.moon));
+}
+/** Where a craft that stands on a moon is. */
+const standing = (moon: Satellite): string =>
+  moon.id === MOON.id
+    ? '母星から1万1400 km、モナカの上に立っています。飛び立って、母星へ帰りましょう。'
+    : '母星までの距離 ' +
+      (Math.round((moon.orbitRadius - PLANET.radius) / 1e5) * 100).toLocaleString('en-US') +
+      ' km' +
+      named('。モナカの上に立っています。飛び立って、母星へ帰りましょう。', moon);
 /** What to try after breaking a craft that does not launch upright. */
 function groundAdvice(i: OutcomeInput): string {
   if (i.craft !== 'aircraft') return '段差や岸の手前では、速度を落としましょう。';
@@ -96,10 +115,10 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
       duration(i.time);
   // Down and at rest, but after losing parts to a failure: that is a break-up, not a landing.
   if (i.crashed || (i.settled && i.failure)) {
-    const name = i.failure ? PARTS[i.failure.type].name : '機体',
+    const name = i.failure ? spec(typeOnly(i.failure.type)).name : '機体',
       speed = i.failure ? Math.round(i.failure.speed) : 0;
     const struck = i.failure?.cause === 'impact' ? i.struck : null,
-      whom = struck && '「' + (struck.name || '名称未設定の機体') + '」';
+      whom = struck && '「' + (playerName(struck.name) || '名称未設定の機体') + '」';
     const what = struck
       ? (struck.own ? '切り離した' : struck.parked ? '止めてあった' : '飛んでいた機体') +
         whom +
@@ -141,29 +160,24 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
     };
   }
   if (!i.settled || !i.flew) return null;
-  const loss = i.lost ? [PARTS[i.lost.type].name + LOST_BY[i.lost.cause]] : [];
+  const loss = i.lost ? [spec(typeOnly(i.lost.type)).name + LOST_BY[i.lost.cause]] : [];
   const where = i.place ? ['着地点 ' + i.place] : [];
   if (i.onMoon)
     return {
       kind: 'landed',
-      title: '月に着陸しました！',
-      lines: [
-        '母星から1万1400 km、月の上に立っています。飛び立って、母星へ帰りましょう。',
-        ...loss,
-        ...where,
-        record
-      ]
+      title: named('モナカに着陸しました！', i.onMoon),
+      lines: [standing(i.onMoon), ...loss, ...where, record]
     };
   const best = greatest(i.reached),
     down = i.settled === 'water' ? (dived && i.maxAltitude < 10 ? '浮上成功！' : '着水成功！') : '着陸成功！';
   return {
     kind: i.settled === 'water' ? 'splashed' : 'landed',
     // The greatest thing of the flight is its headline; the landing alone is that of a hop.
-    title: best?.startsWith('moon')
-      ? '月から帰ってきました！'
+    title: atMoon(best)
+      ? named('モナカから帰ってきました！', atMoon(best)?.moon)
       : best === 'orbit'
         ? '軌道から帰ってきました！'
         : down,
-    lines: [...(best ? [deedText(i.reached)] : []), ...NEXT_STEP[best ?? 'air'], ...loss, ...where, record]
+    lines: [...(best ? [deedText(i.reached)] : []), ...nextStep(best), ...loss, ...where, record]
   };
 }

@@ -12,6 +12,8 @@
 // shows it. While one transition is pending, further ones and all key presses are ignored. A failure in
 // the work takes the veil away at once and is reported as an uncaught error, as it was without the veil.
 // The look is the loading screen's (index.html: .bootSky, .bootLimb, .bootBar). No import-time side effects.
+import {awaitShaders, pictureDrawn} from './shader-gate.js';
+
 let pending = false,
   veil: HTMLDivElement | null = null,
   text: HTMLParagraphElement | null = null,
@@ -170,7 +172,10 @@ export function transit(label: string, work: () => void, control: Element | null
       failure = e;
     }
     // The destination's first frame compiles its shaders; the veil goes when it has been handed over.
+    // (All of them at once and beside the page: shader-gate.ts.)
     if (!failed) {
+      awaitShaders();
+      await Promise.race([pictureDrawn(), pause(document.hidden ? 0 : 8000)]);
       await frames(1);
       await pause(0);
     }

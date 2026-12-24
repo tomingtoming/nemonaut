@@ -1,14 +1,15 @@
 // What the automatic ascent from the Moon shows of itself: the phase, what comes next and when, and the numbers
 // of its window, before the start and in flight. Pure: reads the pilot and the vessel, steers nothing.
 import {formatAltitude, stageLeft, type AscentReadout} from './ascent-status.js';
-import {MOON, bodyOrbitState} from './celestial.js';
+import {named} from './body-names.js';
+import {bodyOrbitState} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import type {Flight} from './core.js';
 import type {PlannedLaunch, WayHome} from './lunar-launch.js';
 import type {LunarLaunchPilot} from './lunar-launch-pilot.js';
 import {formatDuration} from './orbit-plan.js';
 import {orbitReadout} from './orbit-readout.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {deltaVLeft} from './way-home.js';
 type Row = readonly [label: string, value: string];
 const until = (seconds: number): string => (Number.isFinite(seconds) ? formatDuration(seconds) : '—'),
@@ -38,7 +39,7 @@ function phaseText(p: LunarLaunchPilot): string {
 function stagingText(f: Flight, ends: number): string {
   const left = stageLeft(f);
   if (!(left < (Number.isFinite(ends) ? ends : Infinity))) return '';
-  const next = f.parts.some(p => p.stage > f.stage && PARTS[p.type].thrust);
+  const next = f.parts.some(p => p.stage > f.stage && spec(p).thrust);
   return '今の段が燃え尽き → ' + (next ? '次の段に点火' : '残りの段なし') + ' あと約 ' + until(left);
 }
 function nextText(p: LunarLaunchPilot, f: Flight): string {
@@ -50,7 +51,7 @@ function nextText(p: LunarLaunchPilot, f: Flight): string {
 }
 /** The readout of a flying ascent. */
 export function launchReadout(p: LunarLaunchPilot, f: Flight): AscentReadout {
-  const o = bodyOrbitState(centerOfMass(f), f.vel, f.universalTime, MOON),
+  const o = bodyOrbitState(centerOfMass(f), f.vel, f.universalTime),
     orbit = orbitReadout(o, f.landed || !!f.telemetry.groundContact),
     dv = Number.isFinite(p.circleDv) ? p.circleDv : (p.forecast?.circle ?? NaN),
     burning = p.leg === 'circle';
@@ -108,7 +109,7 @@ export function launchWarning(plan: PlannedLaunch, home: WayHome | null): string
   if (Number.isFinite(home.deltaV) && plan.available - plan.need < home.deltaV)
     return '軌道には乗れますが、そのあと母星へ帰るΔv（約 ' + speed(home.deltaV) + '）が残らない見込みです';
   return home.wait > 0
-    ? 'この傾斜角の軌道からは、月の位置が合う約 ' +
+    ? named('この傾斜角の軌道からは、モナカの位置が合う約 ', plan.pilot.body) +
         until(Math.ceil(home.wait / 600) * 600) +
         ' 後まで母星へ帰る噴射を作れません'
     : '';

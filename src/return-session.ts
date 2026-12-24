@@ -118,6 +118,11 @@ export class ReturnSession {
     if (!pilot) throw TypeError('No return in progress');
     const commands = pilot.update(f, dt);
     this.telemetry = pilot.telemetry;
+    if (!pilot.running && pilot.reason === 'landed') {
+      this.stop('landed');
+      this.message = '着地しました';
+      return {};
+    }
     if (!pilot.running) {
       this.message = pilot.faultMessage;
       this.stop('fault');

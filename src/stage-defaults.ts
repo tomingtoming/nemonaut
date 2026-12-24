@@ -2,12 +2,14 @@
 // craft at ignition. Every new part used to get stage 0, so side boosters on new decouplers lit and
 // separated on the same press. Applies to placement only: loaded designs and the example craft keep
 // the stages they were saved with. Pure: no DOM, no state.
+import type {PartShape} from './shape.js';
 import * as T from 'three';
-import {PARTS, type PartType} from './catalog.js';
+import {spec, type PartType} from './catalog.js';
 /** The part fields the stage defaults read (a design part satisfies it). */
 export interface StagedPart {
   id: string;
   type: PartType;
+  shape: PartShape | undefined;
   p: readonly number[];
   r: readonly number[];
   parent: string | null;
@@ -15,13 +17,13 @@ export interface StagedPart {
 }
 const LAST_STAGE = 9;
 const staged = (p: StagedPart) => {
-  const d = PARTS[p.type];
+  const d = spec(p);
   return !!(d.thrust || d.decoupler || d.parachute);
 };
 /** The separator whose firing takes `id` away: the nearest one on the way to the root, the part itself included. */
 function cutOf(byId: ReadonlyMap<string, StagedPart>, id: string | null): StagedPart | null {
   for (let p = id === null ? undefined : byId.get(id), n = 0; p && n < 1000; n++) {
-    if (PARTS[p.type].decoupler && p.parent) return p;
+    if (spec(p).decoupler && p.parent) return p;
     p = p.parent === null ? undefined : byId.get(p.parent);
   }
   return null;
@@ -42,6 +44,7 @@ function behindNozzle(engine: StagedPart, other: StagedPart): boolean {
  *    there holds only separators hanging beside the same engines.
  *  - An engine lights with the engines of its own section. The first engine under a separator lights one
  *    stage before that separator fires; one above it lights as it fires.
+ *  - An escape tower, a separator with a motor of its own, leaves on the press after the first ignition.
  *  - A parachute goes after everything else, and stays there: the parts placed after it come before it, unless
  *    the player has given it a place among them.
  */
@@ -49,7 +52,7 @@ export function placementStages<P extends StagedPart>(
   parts: readonly P[],
   created: readonly P[]
 ): {parts: P[]; created: P[]} {
-  const chute = (p: StagedPart) => !!PARTS[p.type].parachute,
+  const chute = (p: StagedPart) => !!spec(p).parachute,
     others = parts.filter(p => staged(p) && !chute(p)).map(p => p.stage),
     closing = parts.filter(p => chute(p) && p.stage > Math.max(-1, ...others));
   if (!closing.length || !created[0] || !staged(created[0]) || chute(created[0]))
@@ -71,12 +74,12 @@ function stagesFor<P extends StagedPart>(
   created: readonly P[]
 ): {parts: P[]; created: P[]} {
   const first = created[0];
-  const definition = first ? PARTS[first.type] : null;
+  const definition = first ? spec(first) : null;
   if (!first || !definition || !staged(first)) return {parts: [...parts], created: [...created]};
   const byId = new Map<string, StagedPart>(parts.map(p => [p.id, p])),
     parent = first.parent === null ? undefined : byId.get(first.parent),
     section = cutOf(byId, first.parent),
-    sectionEngines = parts.filter(p => PARTS[p.type].thrust && cutOf(byId, p.id) === section),
+    sectionEngines = parts.filter(p => spec(p).thrust && cutOf(byId, p.id) === section),
     used = parts.filter(staged).map(p => p.stage),
     lastUsed = used.length ? Math.max(...used) : -1;
   let shiftFrom: number | null = null,
@@ -91,11 +94,16 @@ function stagesFor<P extends StagedPart>(
     const there = parts.filter(p => staged(p) && p.stage === stage),
       joins =
         !!definition.decoupler &&
-        there.every(p => PARTS[p.type].decoupler && cutOf(byId, p.parent) === section && p.parent);
+        !definition.thrust &&
+        there.every(
+          p => spec(p).decoupler && !spec(p).thrust && cutOf(byId, p.parent) === section && p.parent
+        );
     if (there.length && !joins && Math.max(-1, ...parts.map(p => p.stage)) < LAST_STAGE) shiftFrom = stage;
   };
   if (definition.decoupler) {
-    if (parent && PARTS[parent.type].thrust && behindNozzle(parent, first)) stage = parent.stage;
+    const lit = parts.filter(p => spec(p).thrust && !spec(p).decoupler).map(p => p.stage);
+    if (definition.thrust) open(lit.length ? Math.min(...lit) + 1 : 1);
+    else if (parent && spec(parent).thrust && behindNozzle(parent, first)) stage = parent.stage;
     else if (sectionEngines.length) open(Math.max(...sectionEngines.map(p => p.stage)) + 1);
     else if (section) open(section.stage);
     else stage = Math.min(Math.max(1, lastUsed + 1), LAST_STAGE);
@@ -127,10 +135,11 @@ export function stagingHazards(parts: readonly StagedPart[]): StagingHazard[] {
   const byId = new Map<string, StagedPart>(parts.map(p => [p.id, p])),
     hazards = new Map<number, StagingHazard>();
   for (const engine of parts) {
-    if (!PARTS[engine.type].thrust) continue;
+    if (!spec(engine).thrust) continue;
     // Every separator between the engine and the root; the one firing with the engine is the hazard.
     for (let cut = cutOf(byId, engine.id); cut; cut = cutOf(byId, cut.parent)) {
-      if (cut.stage !== engine.stage) continue;
+      // An escape tower is its own separator: it lights to fly off.
+      if (cut.stage !== engine.stage || cut.id === engine.id) continue;
       const hazard = hazards.get(cut.stage) ?? {stage: cut.stage, separators: [], engines: []};
       if (!hazard.separators.includes(cut.id)) hazard.separators.push(cut.id);
       if (!hazard.engines.includes(engine.id)) hazard.engines.push(engine.id);
@@ -167,10 +176,8 @@ export function chuteHazard(parts: readonly StagedPart[]): number | null {
   const early = parts
     .filter(
       p =>
-        PARTS[p.type].parachute &&
-        parts.some(
-          o => o.stage === p.stage && (PARTS[o.type].thrust || (PARTS[o.type].decoupler && o.parent))
-        )
+        spec(p).parachute &&
+        parts.some(o => o.stage === p.stage && (spec(o).thrust || (spec(o).decoupler && o.parent)))
     )
     .map(p => p.stage);
   return early.length ? Math.min(...early) : null;

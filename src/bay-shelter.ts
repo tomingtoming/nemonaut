@@ -14,7 +14,7 @@
 // Forces of the air alone: water, ground, heating and the opening of parachutes are as they were. The carrier
 // is left as it is as well. No DOM.
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 import {hasCargoBay} from './cargo-geometry.js';
 import {bodyDragBoxes, type BodyDragBox, type BodyDragPart} from './body-drag.js';
 import {containingCargoBay} from './cargo-access.js';
@@ -60,12 +60,12 @@ function meets(box: BodyDragBox, start: T.Vector3, direction: T.Vector3): boolea
   return true;
 }
 export function cargoHolds(parts: readonly Part[]): Hold[] {
-  const bays = parts.filter(p => PARTS[p.type].cargoBay);
+  const bays = parts.filter(p => spec(p).cargoBay);
   if (!bays.length) return [];
   // Cargo closes no end.
   const boxes = bodyDragBoxes(parts.filter(p => !containingCargoBay(parts, p)).map((p): BodyDragPart => p));
   return bays.flatMap(p => {
-    const d = PARTS[p.type];
+    const d = spec(p);
     if (!hasCargoBay(d)) return [];
     const rotation = partRotation(p),
       center = new T.Vector3(...p.p),
@@ -102,7 +102,7 @@ function holdsOf(f: Flight): Hold[] {
 }
 /** Sample points of a part's box, in its craft's axes: x, y, z, x, … */
 export function partSamples(p: Part): Float64Array {
-  const {size} = PARTS[p.type],
+  const {size} = spec(p),
     rotation = partRotation(p),
     center = new T.Vector3(...p.p),
     points = new Float64Array(3 * SAMPLES ** 3),
@@ -137,7 +137,7 @@ export function holdShares(points: Float64Array, holds: readonly Hold[], offset?
 }
 /** The body drag's share of a part: the faces of its box. Wings carry their own. */
 export function facesOf(p: Part): number {
-  const d = PARTS[p.type],
+  const d = spec(p),
     [x, y, z] = d.size;
   return d.wing ? 0 : x * y + y * z + z * x;
 }
@@ -183,7 +183,7 @@ export function bayShelter(v: Flight, carrier: Flight): BayShelter | null {
     faces += face;
     // Parts out of reach of every hold need no samples.
     point.set(...p.p).applyMatrix4(pose);
-    const size = Math.hypot(...PARTS[p.type].size) / 2;
+    const size = Math.hypot(...spec(p).size) / 2;
     if (!holds.some(h => h.center.distanceTo(point) < size + Math.hypot(h.radius, h.half))) continue;
     const points = partSamples(p);
     for (let n = 0; n < points.length; n += 3)

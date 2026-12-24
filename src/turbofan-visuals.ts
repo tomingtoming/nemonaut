@@ -4,8 +4,8 @@
 // effects.
 import * as T from 'three';
 
-/** The pylon whose underside the fairing completes. */
-const PYLON = 'pylonFaired';
+/** The pylons whose foot the fairing carries down into the cowl. */
+const PYLONS: ReadonlySet<string> = new Set(['pylonFaired', 'pylonSwept', 'pylonSweptSmall']);
 /** Spool (N1, 0 to 1) at idle with the engine running, and its time constants (s) spooling up and down. */
 const IDLE = 0.22,
   SPOOL_UP = 2.2,
@@ -15,7 +15,7 @@ const IDLE = 0.22,
   WINDMILL_MAX = 0.12;
 /**
  * The fan as drawn. A real fan turns 80-90 rev/s: its blades pass several times per frame and seem to stand
- * or turn backwards. Here the fan turns at most 0.7 rev/s at full spool (17 blade passes a second with 24
+ * or turn backwards. Here the fan turns at most 0.7 rev/s at full spool (17 blade passes a second with 20 to 22
  * blades, under a third of 60 fps), and never more than a third of a blade pitch in one frame whatever the
  * frame rate or time warp: the blades always read as turning forwards.
  */
@@ -63,7 +63,8 @@ export function fitPylonFairings(
       fairing = o && fairings.get(o);
     if (!fairing) continue;
     const parent = p.parent ? byId.get(p.parent) : undefined,
-      pylon = parent?.type === PYLON ? parent : parts.find(c => c.parent === p.id && c.type === PYLON),
+      pylon =
+        parent && PYLONS.has(parent.type) ? parent : parts.find(c => c.parent === p.id && PYLONS.has(c.type)),
       toPylon = pylon
         ? new T.Vector3(pylon.p[0] - p.p[0], pylon.p[1] - p.p[1], pylon.p[2] - p.p[2]).applyQuaternion(
             new T.Quaternion().setFromEuler(new T.Euler(p.r[0], p.r[1], p.r[2])).invert()
@@ -71,7 +72,7 @@ export function fitPylonFairings(
         : null;
     // Only a pylon beside the nacelle, not one ahead of or behind it.
     const across = toPylon ? Math.hypot(toPylon.x, toPylon.z) : 0;
-    fairing.visible = !!toPylon && across > 2 * Math.abs(toPylon.y);
+    fairing.visible = !!toPylon && across > Math.abs(toPylon.y);
     if (toPylon && fairing.visible) fairing.rotation.y = Math.atan2(toPylon.x, toPylon.z);
   }
 }

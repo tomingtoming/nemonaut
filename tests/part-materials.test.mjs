@@ -64,8 +64,8 @@ test('material names survive tuning for the code that finds meshes by them', asy
 });
 
 test('detail coordinates are in the model space, not each node’s own', async () => {
-  // The heat shield is built of many tile nodes at different places: their baked positions must spread
-  // over the whole shield.
-  const xs = meshes(await tuned('heatShield')).map(mesh => mesh.geometry.getAttribute('partPos').getX(0));
-  assert.ok(Math.max(...xs) - Math.min(...xs) > 0.5);
+  // The wheels of a six-wheel leg are nodes of their own, one row behind the other: their baked positions must
+  // spread over the whole leg.
+  const zs = meshes(await tuned('gearBogie')).map(mesh => mesh.geometry.getAttribute('partPos').getZ(0));
+  assert.ok(Math.max(...zs) - Math.min(...zs) > 1.5);
 });

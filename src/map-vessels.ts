@@ -2,6 +2,7 @@ import {fleet, canControl} from './fleet.js';
 import {relativeState, type NavigationVessel} from './relative-navigation.js';
 import {centerOfMass} from './center-of-mass.js';
 import {bodyOrbitState, type OrbitState} from './celestial.js';
+import {playerName} from './player-name.js';
 export interface MapVessel extends NavigationVessel {
   detached: MapVessel[];
   navigationTarget?: MapVessel | null;
@@ -34,7 +35,7 @@ export function mapVessels(root: MapVessel): MapVesselEntry[] {
       if (!relative) throw Error('機体の相対位置を計算できません');
       return {
         id: v.vesselId,
-        name: v.vesselName || '機体 ' + (i + 1),
+        name: playerName(v.vesselName) || '機体 ' + (i + 1),
         position,
         orbit: bodyOrbitState(position, v.vel, v.universalTime),
         stopped: v.landed || v.crashed,

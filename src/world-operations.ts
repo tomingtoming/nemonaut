@@ -11,6 +11,7 @@ import {saveFlight} from './flight-save.js';
 import {trackingList, type TrackingOptions, type TrackingRow} from './tracking.js';
 import {retireVessel} from './vessel-recovery.js';
 import {canControl} from './fleet.js';
+import {renameCraft} from './craft-name.js';
 
 function vessel(world: SavedWorld, id: string): WorldVessel {
   const found = world.vessels.find(v => v.vesselId === id);
@@ -49,6 +50,13 @@ export function selectWorldVessel(
   world.activeVesselId = id;
   world.flightMeta = {...world.flightMeta, name: target.vesselName, pilot: null};
   return {world, observe: null};
+}
+/** The same world with another name for one vessel; its history keeps the names of its time. */
+export function renameWorldVessel(value: SavedWorld, id: string, name: string): SavedWorld {
+  const world = structuredClone(validateWorld(value));
+  renameCraft(vessel(world, id), name);
+  if (world.activeVesselId === id) world.flightMeta = {...world.flightMeta, name};
+  return validateWorld(world);
 }
 export type WorldTrackingRow = Omit<TrackingRow, 'id'> & {anchorPartId: string; id: string | undefined};
 export function worldTrackingList(

@@ -1,4 +1,5 @@
-import {PARTS} from './catalog.js';
+import type {Shaped} from './shape.js';
+import {spec} from './catalog.js';
 /** A vessel tree node: the separated vessels still flown alongside it. */
 export interface FleetNode<V> {
   detached: V[];
@@ -6,7 +7,7 @@ export interface FleetNode<V> {
 /** The vessel fields canControl reads. */
 export interface ControllableVessel {
   crashed?: boolean;
-  parts: readonly {type: string}[];
+  parts: readonly Shaped[];
 }
 export function fleet<V extends FleetNode<V>>(root: V): V[] {
   return [root, ...root.detached.flatMap(fleet)];
@@ -14,7 +15,7 @@ export function fleet<V extends FleetNode<V>>(root: V): V[] {
 /** Why a vessel cannot be piloted (selectVessel's refusal, also shown where the switch is offered). */
 export const CONTROL_REFUSAL = '制御装置のない機体・損傷した機体は操縦できません';
 export function canControl(vessel: ControllableVessel): boolean {
-  return !vessel.crashed && vessel.parts.some(p => PARTS[p.type].control);
+  return !vessel.crashed && vessel.parts.some(p => spec(p).control);
 }
 export function selectVessel<V extends FleetNode<V> & ControllableVessel>(root: V, target: V): V {
   const vessels = fleet(root);

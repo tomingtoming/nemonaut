@@ -12,7 +12,7 @@
 // The timer writes text and classes only when they change and does nothing outside flight.
 import {onInstrumentTick} from './instrument-tick.js';
 import {state} from './app-state.js';
-import {PARTS} from './catalog.js';
+import {PARTS, spec} from './catalog.js';
 import {canControl} from './fleet.js';
 import type {Flight} from './core.js';
 import type {GuidePrompt} from './flight-guide.js';
@@ -30,6 +30,7 @@ import {mountAttitudeHud} from './attitude-hud.js';
 import {attitudeHelp, attitudeReading, steeringName} from './attitude-state.js';
 import {mountAttitudeWindow} from './attitude-window.js';
 import {steering} from './steered-attitude.js';
+import {windTooStrong} from './solar-wings.js';
 import {drainText, powerReport} from './power-report.js';
 import {entryHeat} from './thermal-info.js';
 import {mountViewOnly} from './view-only.js';
@@ -225,7 +226,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       if (!prompt.hidden) prompt.hidden = true;
       return;
     }
-    const thrust = f.parts.some(p => PARTS[p.type].thrust),
+    const thrust = f.parts.some(p => spec(p).thrust),
       launch = flightPrompt({
         started: f.started,
         // On its wheels counts as landed for the prompt (`landed` clears once the engines run).
@@ -234,7 +235,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         controllable: canControl(f),
         throttle: f.throttle,
         thrust,
-        braked: f.brake && f.parts.some(p => PARTS[p.type].wheel),
+        braked: f.brake && f.parts.some(p => spec(p).wheel),
         touch: body.classList.contains('touch')
       }),
       touch = body.classList.contains('touch'),
@@ -290,6 +291,10 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         charge?.draining && !f.landed && !f.telemetry.groundContact
           ? drainText(powerReport(f), f.telemetry.power?.generation ?? 0, touch)
           : '',
+      wind: windTooStrong(
+        f.parts,
+        0.5 * (f.telemetry.atmosphere?.density ?? 0) * (f.telemetry.surfaceSpeed ?? 0) ** 2
+      ),
       stalled: !f.rocketAxes && !f.landed && !f.telemetry.groundContact && (f.telemetry.stallCount ?? 0) > 0
     });
     // A paused flight says so beside the status (the pause button alone was easy to miss).
@@ -313,7 +318,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
     const f = state.flight;
     if (!f) return;
     const touch = body.classList.contains('touch'),
-      thrust = f.parts.some(p => PARTS[p.type].thrust);
+      thrust = f.parts.some(p => spec(p).thrust);
     const burning = thrust ? burningStageFuel(f.parts, f.fuel, f.active, f.stage) : null,
       percent = burning?.capacity ? Math.round((burning.remaining / burning.capacity) * 100) : -1;
     setText(
@@ -407,7 +412,7 @@ function mountPartSpecs(): void {
       const short = [weight(d.mass)],
         long = ['質量 ' + weight(d.mass)];
       if (d.fuel) {
-        short.push('燃料 ' + weight(d.fuel));
+        if (!d.thrust) short.push('燃料 ' + weight(d.fuel));
         long.push('燃料 ' + weight(d.fuel));
       }
       if (d.thrust) {

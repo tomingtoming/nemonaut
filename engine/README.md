@@ -4,7 +4,7 @@
 
 - Rapierはgitのリビジョンで固定しています：<https://github.com/dimforge/rapier/tree/b716d375efc0201003f0cd9ef7168eee0b62c177>（クレートの版は0.36.0。npmの `@dimforge/rapier3d-compat` 0.21.0 と同じソース）。推移的な依存は `Cargo.lock` で固定しています。
 - Wasmはimportを持ちません。JavaScriptからは数値の引数と戻り値、および線形メモリ上の配列でやり取りします。
-- 1つのWasmインスタンスが1機体分のRapierの世界を持ちます。機体ごとにインスタンスを作ります。
+- ページ（またはWorker）ごとに1つのWasmインスタンスが、全機体のRapierの世界を持ちます。機体は `craft_open` で番号を受け取り、`craft_select` で選んだ機体に対して以後の関数が働きます。ブラウザが1ページに許すインスタンスは百個あまりで、破片も1機体と数えるため、機体ごとには作りません。
 - ソルバーは反復8回、CCD有効、スリープ無効です。ソルバー内の座標は機体近傍の局所座標（f32）で、天体規模の位置と速度はf64で別に扱います。
 - 接触の再利用（Rapierの `contact_recycling`）は無効で、接触は毎ステップ、その時点の姿勢から求めます。ゲームは自転する天体の地表に合わせて、地面と機体を毎ステップ、ソルバーの座標の中で一緒に移動させます。再利用を有効にすると、地面側の接触点と法線が前回求めた座標のまま残り、この移動をめり込みと読み違えます。
 
@@ -35,7 +35,7 @@
 
 | 目的 | 関数 |
 |---|---|
-| 世界の作成と破棄 | `craft_reset`、`craft_dispose` |
+| 世界の作成、選択、破棄 | `craft_open`、`craft_select`、`craft_close`、`craft_open_count` |
 | コライダー | `craft_shape`（直方体・球の追加）、`craft_clear_shapes`、`craft_mass`、`shape_get` |
 | 剛体の状態 | `body_set_translation`、`body_set_rotation`、`body_set_velocity`、`body_get`（位置、速度、姿勢、角速度、質量、質量中心、主慣性モーメントとその座標系、蓄積した力とトルク）、`body_recompute_mass` |
 | 力 | `body_reset_forces`、`body_add_force_at_point`、`body_add_torque` |

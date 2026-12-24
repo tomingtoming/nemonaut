@@ -1,4 +1,5 @@
-import {PARTS} from './catalog.js';
+import {partName} from './shape-names.js';
+import {spec} from './catalog.js';
 import {element} from './dom.js';
 import {
   stageThrustDiagnostics,
@@ -59,7 +60,7 @@ export function mountDesignDiagnostics(
     const p = parts.find(p => p.id === id),
       b = document.createElement('button');
     if (!p) throw Error('部品が見つかりません: ' + id);
-    b.textContent = parts.indexOf(p) + 1 + '. ' + PARTS[p.type].name;
+    b.textContent = parts.indexOf(p) + 1 + '. ' + partName(p);
     b.onclick = () => onSelect(id);
     return b;
   }
@@ -88,13 +89,13 @@ export function mountDesignDiagnostics(
     }
     const selected = reference.value;
     reference.replaceChildren();
-    for (const p of parts.filter(p => PARTS[p.type].control)) {
+    for (const p of parts.filter(p => spec(p).control)) {
       const o = document.createElement('option');
       o.value = p.id;
-      o.textContent = parts.indexOf(p) + 1 + '. ' + PARTS[p.type].name;
+      o.textContent = parts.indexOf(p) + 1 + '. ' + partName(p);
       reference.append(o);
     }
-    if (parts.some(p => p.id === selected && PARTS[p.type].control)) reference.value = selected;
+    if (parts.some(p => p.id === selected && spec(p).control)) reference.value = selected;
     reference.disabled = !reference.options.length;
     const result = stageThrustDiagnostics(parts, reference.value, {
         density: Number(density.value),
@@ -169,7 +170,7 @@ export function mountDesignDiagnostics(
       const p = document.createElement('p');
       p.textContent = !result.referenceId
         ? '制御部品を追加すると段ごとの推力配置を確認できます。'
-        : parts.some(p => PARTS[p.type].thrust && PARTS[p.type].thrustMedium !== 'water')
+        : parts.some(p => spec(p).thrust && spec(p).thrustMedium !== 'water')
           ? 'この条件で有効なエンジン推力がありません。点火段・燃料・大気条件を確認してください。ジェットは真空で推力を出せません。'
           : 'ロケット・ジェットエンジンは搭載されていません。車輪・スクリューはこの推力配置診断の対象外です。';
       rows.append(p);

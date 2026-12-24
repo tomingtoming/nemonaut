@@ -5,7 +5,7 @@
 // bay and the boxes of the craft around it, over the second or two the fall takes; the
 // payload's turning in the wind is left out. Checked against flown drops in tests/cargo-drop.test.mjs. No DOM.
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 import {gearRetracted} from './landing-gear.js';
 import {ShapeType, type Collider} from './physics.js';
 import {bodyAltitude, bodyGravity, referenceBody} from './celestial.js';
@@ -49,7 +49,7 @@ export interface CargoDrop {
 /** The decouplers that would let cargo go out of an open bay now. */
 export function releasableCargo(f: Pick<Flight, 'parts' | 'canDecouplePart'>): string[] {
   return f.parts
-    .filter(p => PARTS[p.type].decoupler && !!containingCargoBay(f.parts, p) && f.canDecouplePart(p.id))
+    .filter(p => spec(p).decoupler && !!containingCargoBay(f.parts, p) && f.canDecouplePart(p.id))
     .map(p => p.id);
 }
 function box(c: Collider): T.Box3 {
@@ -143,7 +143,7 @@ export function cargoDrop(f: Flight, ringId: string): CargoDrop | null {
     const m = partMass(p, f.fuel, f.ballast, f.thermal),
       at = partCenter(p).sub(heart),
       size = new T.Box3()
-        .setFromPoints(boxCorners(PARTS[p.type].size).map(c => c.applyQuaternion(partRotation(p))))
+        .setFromPoints(boxCorners(spec(p).size).map(c => c.applyQuaternion(partRotation(p))))
         .getSize(new T.Vector3());
     inertia.x += m * ((size.y ** 2 + size.z ** 2) / 12 + at.y ** 2 + at.z ** 2);
     inertia.y += m * ((size.z ** 2 + size.x ** 2) / 12 + at.z ** 2 + at.x ** 2);
@@ -151,7 +151,7 @@ export function cargoDrop(f: Flight, ringId: string): CargoDrop | null {
   }
   let touched: Part | null = null,
     exposed = false;
-  const winged = branch.some(p => PARTS[p.type].wing);
+  const winged = branch.some(p => spec(p).wing);
   /** The part the payload breaks on at this speed; what it only knocks against first is left in `touched`. */
   const meets = (initial: number): Part | null => {
     touched = null;
@@ -206,7 +206,7 @@ export function cargoDrop(f: Flight, ringId: string): CargoDrop | null {
   };
   const hit = meets(speed),
     met = hit ?? touched,
-    name = (p: Part | null) => p && PARTS[p.type].name,
+    name = (p: Part | null) => p && spec(p).name,
     answer = (clearUpTo: number | null): CargoDrop => ({
       hits: name(hit),
       touches: hit ? null : name(met),

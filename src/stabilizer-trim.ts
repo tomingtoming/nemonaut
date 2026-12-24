@@ -3,8 +3,9 @@
 // the elevators hinged on it work on top of it. Its incidence is in degrees, the leading edge up positive
 // (more tail lift: nose down), from +2° to -12° as on the A320 and 737 class (about 13° of travel, at about
 // half a degree a second; from memory).
+import type {Shaped} from './shape.js';
 import * as T from 'three';
-import {PARTS, type PartVector} from './catalog.js';
+import {spec, type PartVector} from './catalog.js';
 import {
   partRotation,
   controlDeflection,
@@ -32,22 +33,21 @@ const AUTO_DEADBAND = 0.02;
 const AUTO_TIME = 2;
 const DEGREE = Math.PI / 180;
 
-export interface TailPart {
+export interface TailPart extends Shaped {
   id: string;
-  type: string;
   parent?: string | null;
   r: PartVector;
 }
 const normalUp = (p: TailPart) => new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y;
 /** A trimmable stabilizer lying level: the horizontal tail. A fin of the same part does not trim. */
 export function trimmableStabilizer(p: TailPart): boolean {
-  return !!PARTS[p.type].trimmable && Math.abs(normalUp(p)) > 0.7;
+  return !!spec(p).trimmable && Math.abs(normalUp(p)) > 0.7;
 }
 /** The trimmable stabilizer a part turns with: the stabilizer itself, or the one an elevator hangs on. */
 export function trimmedBy(p: TailPart, byId: ReadonlyMap<string, TailPart>): TailPart | null {
   if (trimmableStabilizer(p)) return p;
   const parent = p.parent ? byId.get(p.parent) : undefined;
-  return PARTS[p.type].controlAxis && parent && trimmableStabilizer(parent) ? parent : null;
+  return spec(p).controlAxis && parent && trimmableStabilizer(parent) ? parent : null;
 }
 export function hasStabilizerTrim(parts: readonly TailPart[]): boolean {
   return parts.some(trimmableStabilizer);
@@ -83,8 +83,8 @@ export function stabilizerEquivalent(
     if (!stabilizer || stabilizer === p) continue;
     const deflection = controlDeflection(p, com, {pitch});
     if (!deflection) continue;
-    const elevator = PARTS[p.type].wing ?? 0,
-      share = elevator / (elevator + (PARTS[stabilizer.type].wing ?? 0) || 1);
+    const elevator = spec(p).wing ?? 0,
+      share = elevator / (elevator + (spec(stabilizer).wing ?? 0) || 1);
     sum += ((normalUp(p) < 0 ? -deflection : deflection) * share) / DEGREE;
     count++;
   }
@@ -170,8 +170,10 @@ export function tailAngleOfAttack(
   let highest = 0;
   for (const p of parts) {
     if (!trimmedBy(p, byId)) continue;
+    // A shaped elevator cambers its tail and does not meet the flow at its own angle (wing-section.ts deflected).
     const deflection =
-      controlDeflection(p, com, {pitch: pitchCommand}) + stabilizerDeflection(p, byId, stabilizer);
+      (p.shape?.kind === 'cut' ? 0 : controlDeflection(p, com, {pitch: pitchCommand})) +
+      stabilizerDeflection(p, byId, stabilizer);
     highest = Math.max(
       highest,
       Math.abs(
@@ -226,7 +228,8 @@ export function protectTail(
       down = Math.min(down, T.MathUtils.clamp((TAIL_LIMIT + predicted) / TAIL_BAND, -1, 1));
     }
     const per = sign * controlDeflection(p, com, {pitch: 1});
-    if (!per) continue;
+    // A shaped elevator does not stall by its own travel: nothing to hold back.
+    if (!per || p.shape?.kind === 'cut') continue;
     const rest = attack + sign * controlDeflection(p, com, {...commands, pitch: 0});
     // A tail stalled by the craft's own angle of attack is the stabilizer's protection's to recover.
     if (Math.abs(rest) >= elevatorLimit) continue;

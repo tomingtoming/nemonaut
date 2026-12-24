@@ -2,7 +2,7 @@ import * as T from 'three';
 import {nodes, nodePoint, nodeAxis, type Part, type PartAttachment} from './catalog.js';
 import {partPointToVessel, partDirectionToVessel} from './part-frame.js';
 /** The part fields node attachment reads (a catalog Part satisfies it). */
-export type NodePart = Pick<Part, 'id' | 'type' | 'p' | 'r' | 'parent' | 'attachment'>;
+export type NodePart = Pick<Part, 'id' | 'type' | 'shape' | 'p' | 'r' | 'parent' | 'attachment'>;
 /** A node-to-node joint: parent part id and the node index used on each side. */
 export interface NodeConnection {
   parent: string;
@@ -18,8 +18,8 @@ export interface NodePose {
 export type OccupiedNodes = Map<string, string[]>;
 
 const key = (id: string, node: number): string => JSON.stringify([id, node]);
-export function nodePose(part: Pick<Part, 'type' | 'p' | 'r'>, index: number): NodePose {
-  const n = nodes(part.type)[index];
+export function nodePose(part: Pick<Part, 'type' | 'shape' | 'p' | 'r'>, index: number): NodePose {
+  const n = nodes(part)[index];
   if (!n) throw Error('接続点が見つかりません');
   return {
     position: partPointToVessel(part, nodePoint(n)),
@@ -43,11 +43,11 @@ export function validateAttachments(parts: readonly NodePart[]): void {
       if (
         typeof ownNode !== 'number' ||
         !Number.isInteger(ownNode) ||
-        !nodes(p.type)[ownNode] ||
+        !nodes(p)[ownNode] ||
         typeof parentNode !== 'number' ||
         !Number.isInteger(parentNode) ||
         parentNode < 0 ||
-        (parent && !nodes(parent.type)[parentNode])
+        (parent && !nodes(parent)[parentNode])
       )
         throw Error('接続点の番号が不正です');
     }
@@ -66,8 +66,8 @@ export function nodeConnection(parts: readonly NodePart[], child: NodePart): Nod
   }
   // Legacy designs have no attachment mode. Infer only one exact, opposing pair.
   const matches: NodeConnection[] = [];
-  for (let i = 0; i < nodes(parent.type).length; i++)
-    for (let j = 0; j < nodes(child.type).length; j++)
+  for (let i = 0; i < nodes(parent).length; i++)
+    for (let j = 0; j < nodes(child).length; j++)
       if (aligned(parent, i, child, j)) matches.push({parent: parent.id, parentNode: i, ownNode: j});
   return matches.length === 1 ? matches[0] : null;
 }

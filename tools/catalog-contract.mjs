@@ -117,8 +117,16 @@ export function catalogContractErrors(parts) {
         part.stackDiameters.some(d => d !== null && (!Number.isFinite(d) || d <= 0))
       )
         fail('stackDiameters');
-      // This initial contract describes the two standard axial nodes only.
-      if (part.attachmentNodes) fail('stackDiameters requires standard axial nodes');
+      // Nodes 0 and 1 are the two ends: the standard ones, or declared anywhere on the axis (a ring whose lip
+      // reaches round what stands on it).
+      if (
+        part.attachmentNodes &&
+        [0, 1].some(i => {
+          const n = part.attachmentNodes[i];
+          return !n || n[0] || n[2] || n[3] || n[5] || Math.sign(n[4]) !== (i ? -1 : 1);
+        })
+      )
+        fail('stackDiameters requires axial nodes');
     }
     if ('rootWing' in part) fail('rootWing is retired');
     if (

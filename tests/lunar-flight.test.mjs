@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
-import {bodyState, bodyOrbitState, MOON} from '../dist/celestial.js';
+import {bodyState, bodyOrbitState, MOON, sunward} from '../dist/celestial.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {launchIntoFleet} from '../dist/launch-fleet.js';
-import {inEclipse, SUN_DIRECTION} from '../dist/power.js';
+import {inEclipse} from '../dist/power.js';
 const com = f => f.pos.clone().add(f.stats.com.clone().applyQuaternion(f.q));
 
 test('Lunar launch and saved fleet restoration use the same nonzero ephemeris', () => {
@@ -39,8 +39,8 @@ test('Lunar launch and saved fleet restoration use the same nonzero ephemeris', 
 test('Lunar eclipse follows the moving moon and leaves the sunward side illuminated', () => {
   for (const time of [0, 40000, 90000]) {
     const center = bodyState(MOON, time).position;
-    assert.equal(inEclipse(center.clone().addScaledVector(SUN_DIRECTION, -220000), time), true);
-    assert.equal(inEclipse(center.clone().addScaledVector(SUN_DIRECTION, 220000), time), false);
+    assert.equal(inEclipse(center.clone().addScaledVector(sunward(center, time), -220000), time), true);
+    assert.equal(inEclipse(center.clone().addScaledVector(sunward(center, time), 220000), time), false);
   }
 });
 

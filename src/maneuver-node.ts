@@ -1,3 +1,4 @@
+import {MOON, satelliteById} from './bodies.js';
 import {validateRendezvousBurn} from './rendezvous-burn.js';
 import {relativeMotion} from './celestial.js';
 import * as T from 'three';
@@ -12,6 +13,10 @@ export interface ManeuverBurnWindow {
 }
 export interface ManeuverOrbitBurn extends ManeuverBurnWindow {
   periapsis: number;
+  /** Of a departure: the moon it goes to; absent for the first one. */
+  body?: string;
+  /** Of a departure that needs a second burn on the way, into the plane of the moon's orbit: its Δv (m/s). */
+  mend?: number;
 }
 export interface ManeuverReturnPlan extends ManeuverBurnWindow {
   predictedPeriapsis: number;
@@ -109,7 +114,7 @@ export const guidedPlanLabel = (
 export function maneuverEditRefusal(node: ManeuverNodeRecord, now: number): string {
   if (node.complete) return '噴射済みのマニューバです';
   if (node.capture || node.returnPlan || node.departure || node.rendezvous)
-    return '専用のマニューバ（会合・月・帰還）は、作った欄で作り直してください';
+    return '専用のマニューバ（会合・衛星・帰還）は、作った欄で作り直してください';
   if (!(node.universalTime > now)) return '予定時刻を過ぎています。先に新しい時刻を選んでください';
   return '';
 }
@@ -187,7 +192,7 @@ export function validateManeuverNode(
     value.time < 0 ||
     value.time > 1e12 ||
     typeof value.complete !== 'boolean' ||
-    !validArray(value.position, 1e10) ||
+    !validArray(value.position, 1e12) ||
     !validArray(value.velocity, 1e6) ||
     !validArray(value.impulse, 10000) ||
     !validArray(value.remaining, 1e6) ||
@@ -211,7 +216,7 @@ export function validateManeuverNode(
       Math.abs(c.midTime - value.universalTime - c.duration / 2) > 0.001 ||
       Math.abs(c.deltaV - new T.Vector3(...value.impulse).length()) > 0.001
     )
-      throw Error('月周回マニューバの保存値が不正です');
+      throw Error('衛星周回マニューバの保存値が不正です');
   }
   if (value.returnPlan !== undefined) {
     const r = value.returnPlan;
@@ -243,7 +248,9 @@ export function validateManeuverNode(
       throw Error('母星帰還マニューバの保存値が不正です');
   }
   if (value.departure !== undefined) {
-    const d = value.departure;
+    const d = value.departure,
+      moon = d?.body === undefined ? MOON : satelliteById(d.body),
+      [lowest, highest] = moon?.guide.pass ?? [NaN, NaN];
     if (
       value.capture !== undefined ||
       value.returnPlan !== undefined ||
@@ -254,12 +261,13 @@ export function validateManeuverNode(
       d.duration > 1200 ||
       d.deltaV < 0.5 ||
       d.deltaV > 1500 ||
-      d.periapsis < 10000 ||
-      d.periapsis > 1000000 ||
+      (d.mend !== undefined && !(d.mend >= 0 && d.mend <= 1000)) ||
+      !(d.periapsis >= lowest) ||
+      !(d.periapsis <= highest) ||
       Math.abs(d.midTime - value.universalTime - d.duration / 2) > 0.001 ||
       Math.abs(d.deltaV - new T.Vector3(...value.impulse).length()) > 0.001
     )
-      throw Error('月遷移マニューバの保存値が不正です');
+      throw Error('衛星遷移マニューバの保存値が不正です');
   }
   return structuredClone(value);
 }

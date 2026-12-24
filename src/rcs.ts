@@ -114,6 +114,8 @@ export function rcsThrusters(
   definitions: Readonly<Record<string, RcsDefinition>>
 ): RcsThruster[] {
   return parts.flatMap(p => {
+    // A shaped part is not in the catalogue and has no thrusters.
+    if (!definitions[p.type]) return [];
     const d = definitions[p.type],
       thrust = d.rcsThrust,
       isp = d.rcsIsp;
@@ -155,7 +157,7 @@ export function rcsLayout(
     let k = 0,
       same = true;
     for (const p of parts) {
-      if (!definitions[p.type].rcsThrust || p.fuelEnabled === false) continue;
+      if (!definitions[p.type]?.rcsThrust || p.fuelEnabled === false) continue;
       const s = previous.sources[k++];
       if (
         !s ||
@@ -173,7 +175,7 @@ export function rcsLayout(
   }
   return {
     sources: parts
-      .filter(p => definitions[p.type].rcsThrust && p.fuelEnabled !== false)
+      .filter(p => definitions[p.type]?.rcsThrust && p.fuelEnabled !== false)
       .map(p => ({part: p, id: p.id, type: p.type, p: [...p.p], r: [...p.r]})),
     thrusters: rcsThrusters(parts, definitions)
   };

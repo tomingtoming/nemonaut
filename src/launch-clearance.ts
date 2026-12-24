@@ -1,9 +1,10 @@
 import * as T from 'three';
-import {PARTS} from './catalog.js';
-import {partCenter, partRotation, type AeroPart} from './aero.js';
+import {spec} from './catalog.js';
+import {boxCenter, partCenter, partRotation, type AeroPart} from './aero.js';
 import {boxCorners} from './part-frame.js';
 import {PRIMARY, bodyAltitude, bodyGravity, bodyOrbitState, bodyUp, referenceBody} from './celestial.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
+import {playerName} from './player-name.js';
 /** The vessel fields the launch clearance check reads. */
 export interface ClearanceVessel {
   parts: readonly AeroPart[];
@@ -30,9 +31,9 @@ export interface LaunchSiteError extends Error {
 function corners(v: ClearanceVessel): T.Vector3[] {
   const out: T.Vector3[] = [];
   for (const p of v.parts) {
-    const center = partCenter(p),
+    const center = boxCenter(p),
       q = partRotation(p);
-    for (const corner of boxCorners(PARTS[p.type].size))
+    for (const corner of boxCorners(spec(p).size))
       out.push(corner.applyQuaternion(q).add(center).applyQuaternion(v.q).add(v.pos));
   }
   return out;
@@ -98,7 +99,7 @@ export function launchObstructions(
     time = candidate.universalTime ?? 0,
     blockers: LaunchBlocker[] = [];
   for (const v of others) {
-    const name = v.vesselName || '名称未設定の機体';
+    const name = playerName(v.vesselName) || '名称未設定の機体';
     if (envelope.intersectsBox(bounds(v))) blockers.push({id: v.vesselId, name});
     else if (fallsOnSite(candidate, v, time)) blockers.push({id: v.vesselId, name, airborne: true});
   }

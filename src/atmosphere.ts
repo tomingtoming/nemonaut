@@ -81,8 +81,10 @@ vec3 scatter(vec3 o,vec3 d,float tmax,vec3 sun,out vec3 trans){
   float c=dot(d,sun),phaseR=.0596831*(1.+c*c),phaseM=miePhase(c);
   vec3 sumR=vec3(0.),sumM=vec3(0.),sumA=vec3(0.);vec2 column=vec2(0.);
   float u0=0.;
-  for(int i=1;i<=ATMO_STEPS;i++){
-    float a=float(i)/float(ATMO_STEPS);
+  // Over a dozen kilometres of ground the light hardly changes: half the samples come within half a level of 255.
+  int steps=len<12000.?(ATMO_STEPS+1)/2:ATMO_STEPS;
+  for(int i=1;i<=steps;i++){
+    float a=float(i)/float(steps);
     float u1=mode<.5?a:mode<1.5?a*a:1.-(1.-a)*(1.-a);
     float dt=(u1-u0)*len;
     vec3 p=o+d*(t0+.5*(u0+u1)*len);float r=length(p);

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {fleet} from './fleet.js';
 import {bodyUp} from './celestial.js';
-import {PARTS} from './catalog.js';
+import {spec, typeOnly} from './catalog.js';
 type FailureEvent = import('./failure-events.js').FailureEvent;
 /** Age-dependent size and fade of one failure effect. */
 export interface FailureEnvelope {
@@ -170,7 +170,8 @@ export class FailureVisuals {
         const life = smoke ? env.smoke : Math.max(0, 1 - age / (e.effect === 'fuel-burst' ? 1.6 : 1.1));
         mesh.visible = life > 0;
         mesh.material.opacity = life * (smoke ? 0.45 : 0.9);
-        const shell = e.effect === 'fragments' ? Math.max(...(PARTS[e.type]?.size ?? [1])) * 0.55 : 0;
+        const shell =
+          e.effect === 'fragments' ? Math.max(...(spec(typeOnly(e.type))?.size ?? [1])) * 0.55 : 0;
         mesh.position
           .copy(direction)
           .multiplyScalar(shell + (smoke ? 0.45 : 4) * env.radius * age)

@@ -11,8 +11,8 @@ import {bodyAltitude, referenceBody} from '../dist/celestial.js';
 // The eight liquid engines of the family, a sea-level and a vacuum engine per stack diameter
 // (solid motors also carry a sea-level Isp).
 const types = Object.keys(PARTS).filter(k => PARTS[k].ispSeaLevel && !PARTS[k].solidMotor);
-test('eight sized engines trade sea-level thrust for vacuum Isp without changing mass flow', () => {
-  assert.equal(types.length, 8);
+test('nine sized engines trade sea-level thrust for vacuum Isp without changing mass flow', () => {
+  assert.equal(types.length, 9);
   for (const type of types) {
     const tank = part('tankLarge'),
       engine = part(type, [0, -3, 0], [0, 0, 0], tank.id),

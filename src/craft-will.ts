@@ -1,0 +1,349 @@
+// 「折れる速さ」「離陸」「喫水」 beside the figures of the workshop: what the design will do in the air, on the runway and
+// in the water (craft-figures.ts), each a button that shows on the craft what it speaks of. Worked out in a pause of
+// the building, not at every step of a drag. No import-time side effects.
+import * as T from 'three';
+import {spec, PARTS} from './catalog.js';
+import {usesAxialControls} from './command-frame.js';
+import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
+import {
+  crookedWheels,
+  fouledScrews,
+  liftOffOf,
+  rudderStrengthOf,
+  strengthOf,
+  waterlineOf,
+  weightOf,
+  yawHoldOf,
+  type Waterline
+} from './craft-figures.js';
+import {checkpoint} from './workshop-undo.js';
+import {hooks} from './app-hooks.js';
+import {followStart} from './start-place.js';
+import {editorMarkers, objects, sceneCore, selectionOverlays} from './scene.js';
+import {partName} from './shape-names.js';
+import {state} from './app-state.js';
+import {$, notify} from './ui-common.js';
+
+/** Quiet time (ms) after the last change before the figures are worked out. */
+const PAUSE = 220,
+  /**
+   * Below STEADY (craft-figures.ts yawHoldOf) a slip of 5 degrees grows slowly instead of dying away; below ROUND the
+   * craft goes round within seconds. Flown free with the samples (1.07 and more), with their fins cut down step by step
+   * (0.99 to 0.87: the slip grows to some 15 degrees) and without fins (0.2 to 0.4: round in 2 to 4 s).
+   */
+  STEADY = 1,
+  ROUND = 0.8,
+  /** No wing breaks and no jet pulls on beyond this (m/s): not worth a warning. */
+  STRONG = 400,
+  /** No ship goes faster than this (m/s). */
+  SHIP = 30;
+type Line = 'strength' | 'runway' | 'yaw' | 'water' | 'rudder';
+interface Told {
+  value: string;
+  note: string;
+  bad: boolean;
+}
+let cell: HTMLElement | null = null,
+  timer = 0,
+  weakest = '',
+  /** The rudder or fin that the line 「舵」 speaks of, and whether it stands in a screw. */
+  rudder = '',
+  fouled = false,
+  floating: Waterline | null = null,
+  surface: T.Mesh | null = null,
+  wantsWater = false;
+const lines = new Map<Line, {button: HTMLButtonElement; now: string; before: string}>();
+const degrees = (rad: number) => Math.round((rad * 180) / Math.PI) + '°';
+
+function mount(): HTMLElement {
+  if (cell) return cell;
+  const made = document.createElement('div');
+  made.id = 'craftWill';
+  made.hidden = true;
+  for (const [line, name, title, show] of [
+    [
+      'strength',
+      '折れる速さ',
+      '海面の空気の中で、これより速いときに操縦桿をいっぱいに引くと翼が折れる速さ。押すと、いちばん先に折れる翼を示します。',
+      showWeakest
+    ],
+    [
+      'runway',
+      '離陸',
+      '操縦桿を引いて滑走路を離れるおよその速さ（フラップなし）。押すと、重心と空力中心を示します。',
+      () => {
+        if (straighten()) return;
+        const {comMarker, aeroMarker} = editorMarkers(),
+          on = !(comMarker.visible && aeroMarker.visible);
+        comMarker.visible = aeroMarker.visible = on;
+      }
+    ],
+    [
+      'yaw',
+      '向き',
+      '機首が風のほうへ戻る力と、横へ振れる力をくらべます。負けると、滑走でも空でも機体が回ります。押すと、垂直尾翼を示します。',
+      showFin
+    ],
+    [
+      'water',
+      '喫水',
+      '静かな水に浮かべたときの水面と傾き。押すと、水面を機体に重ねて示します。',
+      () => {
+        wantsWater = !wantsWater;
+        drawSurface();
+      }
+    ],
+    [
+      'rudder',
+      '舵',
+      '水中でこれより速いときに舵をいっぱいに切ると、舵かひれが折れる速さ。スクリューに当たる舵も知らせます。押すと、その部品を示します。',
+      showRudder
+    ]
+  ] as const) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.title = title;
+    button.innerHTML = '<span></span><b></b><small></small>';
+    const label = button.querySelector('span');
+    if (label) label.textContent = name;
+    button.onclick = show;
+    made.append(button);
+    lines.set(line, {button, now: '', before: ''});
+  }
+  $('#viewport>.metrics', 'div').append(made);
+  return (cell = made);
+}
+/** "Before → now" speaks of the last edit alone, and for a few seconds. */
+const TOLD = 6000;
+let seen = '',
+  forget = 0;
+function tell(line: Line, told: Told | null, edited: boolean) {
+  const own = lines.get(line);
+  if (!own) return;
+  own.button.hidden = !told;
+  if (edited) own.before = '';
+  if (told?.value !== own.now) {
+    if (edited && told) own.before = own.now;
+    own.now = told?.value ?? '';
+  }
+  if (!told) return;
+  const [value, note] = [own.button.querySelector('b'), own.button.querySelector('small')];
+  if (value) value.textContent = (own.before ? own.before + ' → ' : '') + told.value;
+  if (note) note.textContent = told.note;
+  own.button.classList.toggle('warn', told.bad);
+}
+/** Turns the wheels straight that stand crooked; false: none does. */
+function straighten(): boolean {
+  const crooked = new Map(crookedWheels(state.parts).map(w => [w.id, w.angle]));
+  if (!crooked.size) return false;
+  checkpoint();
+  state.parts = state.parts.map(p => {
+    const angle = crooked.get(p.id);
+    if (angle === undefined) return p;
+    const e = new T.Euler().setFromQuaternion(
+      new T.Quaternion()
+        .setFromAxisAngle(new T.Vector3(0, 1, 0), -angle)
+        .multiply(new T.Quaternion().setFromEuler(new T.Euler(...p.r)))
+    );
+    return {...p, r: [e.x, e.y, e.z]};
+  });
+  hooks.rebuild();
+  notify('車輪をまっすぐにしました（Ctrl+Z で戻せます）');
+  return true;
+}
+/** The fin that holds the nose into the wind, or word that there is none. */
+function showFin() {
+  const up = (p: (typeof state.parts)[number]) =>
+      Math.abs(new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y),
+    fin = state.parts
+      .filter(p => spec(p).wing && up(p) < 0.6 && p.shape?.kind !== 'cut')
+      .sort((a, b) => (spec(b).wing ?? 0) - (spec(a).wing ?? 0))[0];
+  if (!fin) {
+    notify('垂直尾翼がありません。胴体のうしろの上に「垂直尾翼」を付けてください');
+    return;
+  }
+  hooks.select(fin.id);
+  notify('この垂直尾翼を大きくするか、うしろへ離すと、向きが安定します');
+}
+function showRudder() {
+  const p = state.parts.find(p => p.id === rudder);
+  if (!p) return;
+  hooks.select(p.id);
+  notify(
+    fouled
+      ? '「' + partName(p) + '」がスクリューの回る所に入っています。後ろへ離してください'
+      : 'いちばん先に折れるのは「' + partName(p) + '」。速い船には「吊り下げ舵」が丈夫です'
+  );
+}
+function showWeakest() {
+  const {camera} = sceneCore(),
+    first = state.parts.find(p => p.id === weakest),
+    // Of a pair the one nearer to the viewer.
+    [part] = state.parts
+      .filter(p => p === first || (first?.symmetryGroup && p.symmetryGroup === first.symmetryGroup))
+      .sort(
+        (a, b) =>
+          camera.position.distanceTo(new T.Vector3(...a.p)) -
+          camera.position.distanceTo(new T.Vector3(...b.p))
+      ),
+    object = part && objects.get(part.id),
+    {clash} = selectionOverlays();
+  if (!object || !part) return;
+  clash.visible = true;
+  clash.setFromObject(object);
+  notify('いちばん先に折れるのは「' + partName(part) + '」。厚くするか、短くすると強くなります');
+  setTimeout(() => {
+    if (!state.placing) clash.visible = false;
+  }, 4000);
+}
+/** The water as the craft lies in it. */
+function drawSurface() {
+  const {scene, craftRoot} = sceneCore(),
+    on = wantsWater && !!floating && !state.flight && !state.atCenter;
+  lines.get('water')?.button.setAttribute('aria-pressed', String(on));
+  if (!on || !floating) {
+    if (surface) surface.visible = false;
+    return;
+  }
+  if (!surface) {
+    surface = new T.Mesh(
+      new T.PlaneGeometry(1, 1),
+      new T.MeshBasicMaterial({
+        color: '#37a3d8',
+        transparent: true,
+        opacity: 0.32,
+        side: T.DoubleSide,
+        depthWrite: false
+      })
+    );
+    surface.name = 'design-waterline';
+    surface.renderOrder = 18;
+    scene.add(surface);
+  }
+  const box = new T.Box3().setFromObject(craftRoot),
+    size = box.getSize(new T.Vector3()),
+    middle = box.getCenter(new T.Vector3());
+  surface.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), floating.up);
+  surface.position.copy(middle).addScaledVector(floating.up, floating.level - middle.dot(floating.up));
+  surface.scale.set(size.x + 3, size.z + 3, 1);
+  surface.visible = true;
+}
+function work() {
+  const parts = state.parts,
+    host = mount();
+  if (state.flight || state.atCenter) return;
+  followStart();
+  const rocket = usesAxialControls(parts, PARTS),
+    winged = !rocket && parts.some(p => spec(p).wing && !spec(p).controlAxis),
+    afloat = parts.some(p => spec(p).cat === '船舶') || $('#environment', 'select').value === 'water';
+  host.hidden = !parts.length || (!winged && !afloat);
+  if (host.hidden) {
+    floating = null;
+    drawSurface();
+    return;
+  }
+  const weight = weightOf(parts),
+    craft = JSON.stringify(parts.map(p => [p.id, p.p, p.r, p.shape])),
+    edited = craft !== seen;
+  seen = craft;
+  let strength: Told | null = null,
+    runway: Told | null = null,
+    yaw: Told | null = null,
+    water: Told | null = null,
+    steering: Told | null = null;
+  if (winged) {
+    const s = strengthOf(parts, weight),
+      body = createBodyAerodynamics(parts, true);
+    if (s) {
+      weakest = s.weakest;
+      strength =
+        s.speed > STRONG
+          ? {value: 'じょうぶ', note: '', bad: false}
+          : {value: Math.round(s.speed) + ' m/s', note: s.load.toFixed(0) + ' g', bad: s.speed < 220};
+    }
+    try {
+      const crooked = Math.max(0, ...crookedWheels(parts).map(w => Math.abs(w.angle))),
+        hold = yawHoldOf(parts, weight, (flow, density, sound) =>
+          bodyDrag(body, new T.Quaternion(), flow, density, sound, weight.com)
+        );
+      if (hold !== null && hold < STEADY)
+        yaw = {
+          value: hold < ROUND ? '回ってしまう' : '安定が弱い',
+          note: '垂直尾翼が小さい',
+          bad: true
+        };
+      const off = liftOffOf(parts, weight, (flow, density, sound) =>
+        bodyDrag(body, new T.Quaternion(), flow, density, sound, weight.com)
+      );
+      runway =
+        off === 'none'
+          ? {value: 'できない', note: '翼か尾翼の力が足りない', bad: true}
+          : off && {
+              value: '約' + Math.round(off.speed / 5) * 5 + ' m/s',
+              note: off.speed > 110 && off.limit === 'nose' ? '機首が上がりにくい' : '',
+              bad: off.speed > 110
+            };
+      if (runway && crooked)
+        runway = {
+          value: 'まっすぐ走れない',
+          note: '車輪が ' + (crooked / (Math.PI / 180)).toFixed(1) + '° 横を向いている · 押すと直す',
+          bad: true
+        };
+    } finally {
+      body.dispose();
+    }
+  }
+  floating = null;
+  if (afloat) {
+    const w = waterlineOf(parts, weight);
+    if (w === 'sinks') water = {value: '沈む', note: '重すぎます', bad: true};
+    else if (w) {
+      floating = w;
+      const over = w.heel > 0.6;
+      water = {
+        value: over ? 'ひっくり返る' : '浮く',
+        note: w.dry.length
+          ? 'スクリューが水の上'
+          : over
+            ? '重心を下げるか、幅を広げる'
+            : '横 ' + degrees(w.heel) + ' · 前後 ' + degrees(w.trim),
+        bad: over || w.dry.length > 0 || w.heel > 0.09
+      };
+      const r = rudderStrengthOf(parts, weight, w),
+        [clash] = fouledScrews(parts);
+      rudder = clash?.part ?? r?.weakest ?? '';
+      fouled = !!clash;
+      if (clash) steering = {value: 'スクリューに当たる', note: '舵を後ろへ離す', bad: true};
+      else if (r)
+        steering =
+          r.speed > SHIP
+            ? {value: 'じょうぶ', note: '', bad: false}
+            : {value: Math.round(r.speed) + ' m/s', note: 'いっぱいに切ると折れる', bad: r.speed < 15};
+    }
+  }
+  tell('strength', strength, edited);
+  tell('runway', runway, edited);
+  tell('yaw', yaw, edited);
+  tell('water', water, edited);
+  tell('rudder', steering, edited);
+  if (edited) {
+    clearTimeout(forget);
+    forget = window.setTimeout(() => {
+      for (const {button, now} of lines.values()) {
+        const value = button.querySelector('b');
+        if (value) value.textContent = now;
+      }
+    }, TOLD);
+  }
+  drawSurface();
+}
+/** The craft has changed, or its stand: the figures follow when the building pauses. */
+export function updateCraftWill(): void {
+  clearTimeout(timer);
+  if (state.flight || state.atCenter) {
+    if (cell) cell.hidden = true;
+    if (surface) surface.visible = false;
+    return;
+  }
+  timer = window.setTimeout(work, PAUSE);
+}

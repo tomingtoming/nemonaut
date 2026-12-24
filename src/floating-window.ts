@@ -163,6 +163,8 @@ export function floatingWindow(
   header.addEventListener('pointerdown', e => {
     if (e.button !== 0 || (e.target instanceof Element && e.target.closest('button'))) return;
     drag = {x: e.clientX, y: e.clientY, left: element.offsetLeft, top: element.offsetTop};
+    // A window docked at the edge comes loose.
+    element.classList.remove('docked');
     dragged = true;
     homes.delete(element);
     header.setPointerCapture(e.pointerId);

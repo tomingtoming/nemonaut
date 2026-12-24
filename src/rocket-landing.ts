@@ -6,13 +6,14 @@
 // gear and the attitude the SAS holds. While the player holds an attitude key the core steers by it; the
 // throttle goes on and the attitude is taken back afterwards (see `manual` in step()).
 import * as T from 'three';
-import {PARTS} from './catalog.js';
-import {partCenter, partRotation} from './aero.js';
+import {spec} from './catalog.js';
+import {boxCenter, partCenter, partRotation} from './aero.js';
 import {boxCorners} from './part-frame.js';
 import {angularAcceleration, attitudeAuthority, turnTimeLeft} from './attitude-authority.js';
 import {holdAttitude} from './attitude-hold.js';
 import {wheelsFallShort} from './autopilot-power.js';
 import {burnStages} from './burn-estimate.js';
+import {hasAir} from './bodies.js';
 import {bodyState, referenceBody, type CelestialBody} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import {descendants, type Flight} from './core.js';
@@ -81,8 +82,8 @@ export function standHeight(f: Pick<Flight, 'parts' | 'stats'>): number {
   let lowest = Infinity;
   for (const p of f.parts) {
     const rotation = partRotation(p),
-      center = partCenter(p);
-    for (const corner of boxCorners(PARTS[p.type].size))
+      center = boxCenter(p);
+    for (const corner of boxCorners(spec(p).size))
       lowest = Math.min(lowest, corner.applyQuaternion(rotation).add(center).y);
   }
   return f.stats.com.y - lowest;
@@ -92,8 +93,8 @@ function standsOnLegs(parts: Flight['parts']): boolean {
   let legs = Infinity,
     rest = Infinity;
   for (const p of parts) {
-    const low = partCenter(p).y - PARTS[p.type].size[1] / 2;
-    if (PARTS[p.type].landingLeg) legs = Math.min(legs, low);
+    const low = boxCenter(p).y - spec(p).size[1] / 2;
+    if (spec(p).landingLeg) legs = Math.min(legs, low);
     else rest = Math.min(rest, low);
   }
   return legs < rest + 0.05;
@@ -101,13 +102,11 @@ function standsOnLegs(parts: Flight['parts']): boolean {
 /** The parts that stay when the lit stage is dropped for the next one with an engine. */
 function withoutStage(f: Flight): Flight['parts'] {
   const next = Math.min(
-      ...f.parts
-        .filter(p => p.stage > f.stage && PARTS[p.type].thrustMedium === 'independent')
-        .map(p => p.stage)
+      ...f.parts.filter(p => p.stage > f.stage && spec(p).thrustMedium === 'independent').map(p => p.stage)
     ),
     gone = new Set(
       f.parts
-        .filter(p => p.parent && PARTS[p.type].decoupler && p.stage > f.stage && p.stage <= next)
+        .filter(p => p.parent && spec(p).decoupler && p.stage > f.stage && p.stage <= next)
         .flatMap(p => [...descendants(f.parts, p.id)])
     );
   return f.parts.filter(p => !gone.has(p.id));
@@ -138,7 +137,7 @@ function windHold(f: Flight): LanderCraft['hold'] {
     {moment, normal} = f.bodyAerodynamics.forceArea(new T.Vector3(0, -Math.cos(tail), Math.sin(tail)), 0.3),
     arm = moment.sub(f.stats.com.clone().cross(normal)).length() / tail,
     thrust = new Map(
-      f.parts.filter(p => f.active.has(p.id) && PARTS[p.type].thrust).map(p => [p.id, engineMaxThrust(p) / 2])
+      f.parts.filter(p => f.active.has(p.id) && spec(p).thrust).map(p => [p.id, engineMaxThrust(p) / 2])
     ),
     a = attitudeAuthority(f.parts, {fuel: f.fuel, thrust, wheels: f.reactionEnabled ? 1 : 0}),
     torque = (a.wheels + Math.min(a.gimbal.x, a.gimbal.z)) / 2;
@@ -160,7 +159,7 @@ function turnSeconds(f: Flight, angle: number): number {
 const TOO_SLOW = 15;
 /** Seconds of a turn by 60° as the SAS makes it while the engine carries the weight: how fast the last metres can steer. */
 export function swingSeconds(f: Flight, body: CelestialBody): number {
-  const engines = f.parts.filter(p => f.active.has(p.id) && PARTS[p.type].thrustMedium === 'independent'),
+  const engines = f.parts.filter(p => f.active.has(p.id) && spec(p).thrustMedium === 'independent'),
     weight = (f.stats.mass * body.mu) / body.radius ** 2,
     a = angularAcceleration(
       attitudeAuthority(f.parts, {
@@ -178,13 +177,11 @@ const needsIgnition = (f: Flight): boolean =>
   !f.parts.some(
     p =>
       f.active.has(p.id) &&
-      PARTS[p.type].thrustMedium === 'independent' &&
+      spec(p).thrustMedium === 'independent' &&
       !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) ?? 0) > 0.001)
   );
 const thrustAhead = (f: Flight): boolean =>
-  f.parts.some(
-    p => PARTS[p.type].thrust && PARTS[p.type].thrustMedium === 'independent' && p.stage > f.stage
-  );
+  f.parts.some(p => spec(p).thrust && spec(p).thrustMedium === 'independent' && p.stage > f.stage);
 /** Why a powered landing cannot be flown with this craft wherever it is; '' when it can. */
 export function landingCraftRefusal(f: Flight): string {
   if (!canControl(f)) return '操縦できる機体が必要です';
@@ -619,7 +616,7 @@ export class RocketLanding {
   }
   /** One correction half way down when the path has come out some hundred metres off. */
   private correct(m: Motion, g: Goal, left: number): boolean {
-    if (this.corrected || !(this.passing > m.t) || left < 3 * this.lead || g.body.id !== 'moon') return false;
+    if (this.corrected || !(this.passing > m.t) || left < 3 * this.lead || hasAir(g.body)) return false;
     const low = g.body.radius + (this.forecast ? 2000 : 0),
       at = fall(m, this.passing - m.t, g.body),
       miss = at.r.clone().normalize().angleTo(goalUnit(g, this.passing)) * low;

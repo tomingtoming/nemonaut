@@ -1,20 +1,28 @@
+import type {Shaped} from './shape.js';
 import {fleet} from './fleet.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {failureCaption, type FailureEvent} from './failure-events.js';
 /** A vessel tree carrying recorded failure events (the root also carries the clock). */
 export interface FailureFleet {
   detached: FailureFleet[];
   failureEvents?: readonly FailureEvent[];
   universalTime: number;
-  parts?: readonly {type: string}[];
+  parts?: readonly Shaped[];
 }
 /** An event with whose damage it is: '' for the craft being flown. */
 export interface FailureRecord extends FailureEvent {
   owner?: string;
 }
+/** The vessels that were in the world when the flown craft set out (or was taken over), by craft. */
+const strangers = new WeakMap<FailureFleet, WeakSet<FailureFleet>>();
+/** Marks who is there before the flight begins: wreckage of an earlier one does not belong to this craft. */
+export function meetFleet(f: FailureFleet): void {
+  if (!strangers.has(f)) strangers.set(f, new WeakSet(fleet(f).filter(v => v !== f)));
+}
+export const isStranger = (v: FailureFleet, f: FailureFleet): boolean => !!strangers.get(f)?.has(v);
 /** What the vessel `v` of the fleet of `f` is called beside its damage. */
 export const failureOwner = (v: FailureFleet, f: FailureFleet): string =>
-  v === f ? '' : v.parts?.some(p => PARTS[p.type]?.control) ? 'ほかの機体' : '切り離した段';
+  v === f ? '' : isStranger(v, f) || v.parts?.some(p => spec(p)?.control) ? 'ほかの機体' : '切り離した段';
 export function failureHistory(f: FailureFleet | null | undefined): FailureRecord[] {
   return f
     ? [

@@ -2,9 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {MOON, PRIMARY, bodyState, bodyUp} from '../dist/celestial.js';
-import {SUN_DIRECTION} from '../dist/power.js';
+import {MOON, PRIMARY, bodyState, bodyUp, sunward} from '../dist/celestial.js';
 import {BodyView, bodyInView, bodyViewOffset, highOver} from '../dist/body-view.js';
+const SUN_DIRECTION = sunward();
 
 const time = 1000;
 function setup(body, altitude, way) {

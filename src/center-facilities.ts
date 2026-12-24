@@ -1,3 +1,5 @@
+import {MOON} from './bodies.js';
+import {playerName} from './player-name.js';
 export const CENTER_FACILITIES = {
   vab: {
     name: 'VAB · ロケット組立棟',
@@ -26,7 +28,9 @@ export const CENTER_FACILITIES = {
   }
 };
 export interface CenterHistoryEvent {
+  id?: string;
   type: string;
+  bodyId?: string;
   name: string;
   universalTime: number;
   environment?: string;
@@ -54,7 +58,10 @@ export interface CenterGuidanceItem {
   completed: boolean;
   text: string;
 }
+/** The exploration plan is about the first moon; what was reached at another one is in the record alone. */
+const ofFirstMoon = (e: CenterHistoryEvent | undefined): boolean => (e?.bodyId ?? MOON.id) === MOON.id;
 export function explorationProgress(history: readonly CenterHistoryEvent[] = []): ExplorationProgress {
+  const first = (type: string) => history.find(e => e.type === type && ofFirstMoon(e));
   return {
     departure:
       history.find(
@@ -65,9 +72,12 @@ export function explorationProgress(history: readonly CenterHistoryEvent[] = [])
       ) ?? null,
     orbit: history.find(e => e.type === 'orbit') ?? null,
     returned: history.find(e => e.type === 'recover' && e.orbitEventIds?.length) ?? null,
-    moonArrival: history.find(e => e.type === 'moon-arrival') ?? null,
-    moonLanding: history.find(e => e.type === 'moon-landing') ?? null,
-    moonReturn: history.find(e => e.type === 'recover' && e.moonEventIds?.length) ?? null
+    moonArrival: first('moon-arrival') ?? null,
+    moonLanding: first('moon-landing') ?? null,
+    moonReturn:
+      history.find(
+        e => e.type === 'recover' && e.moonEventIds?.some(id => ofFirstMoon(history.find(a => a.id === id)))
+      ) ?? null
   };
 }
 export function centerGuidance({
@@ -88,7 +98,7 @@ export function centerGuidance({
   const title = (name: string, event: CenterHistoryEvent | null) =>
     name + (event ? ' · 記録済み' : ' · 記録なし');
   const evidence = (event: CenterHistoryEvent) =>
-    event.name + ' · UT ' + event.universalTime.toFixed(1) + ' s';
+    playerName(event.name) + ' · UT ' + event.universalTime.toFixed(1) + ' s';
   const apsides = (event: CenterHistoryEvent) => {
     const orbit = event.orbit;
     if (!orbit) throw Error('軌道投入の記録に近点・遠点がありません');
@@ -111,32 +121,32 @@ export function centerGuidance({
       title: title('軌道から帰還・回収', progress.returned),
       completed: !!progress.returned,
       text: progress.returned
-        ? evidence(progress.returned) + '。次は衛星の運用や月への探査へ。'
+        ? evidence(progress.returned) + '。次は衛星の運用やモナカへの探査へ。'
         : (vesselCount
             ? `保持中 ${vesselCount} 機は追跡施設で確認できます。`
             : '帰還装備を備えた機体を設計しましょう。') +
           '軌道から逆噴射して無損傷で着地した機体を、着地後の「回収」（追跡施設でもできます）で回収すると記録します。着地しただけではまだ記録になりません。'
     },
     {
-      title: title('月到達', progress.moonArrival),
+      title: title('モナカ到達', progress.moonArrival),
       completed: !!progress.moonArrival,
       text: progress.moonArrival
         ? evidence(progress.moonArrival)
-        : '地表から出発した機体で月の重力圏へ。周回後、月遷移マニューバで接近を準備します。'
+        : '地表から出発した機体でモナカの重力圏へ。周回後、モナカ遷移マニューバで接近を準備します。'
     },
     {
-      title: title('月面着陸', progress.moonLanding),
+      title: title('モナカ着陸', progress.moonLanding),
       completed: !!progress.moonLanding,
       text: progress.moonLanding
         ? evidence(progress.moonLanding)
-        : '月で減速し、無損傷で接地・静止します。着陸脚と離陸用の燃料を用意しましょう。'
+        : 'モナカで減速し、無損傷で接地・静止します。着陸脚と離陸用の燃料を用意しましょう。'
     },
     {
-      title: title('月探査から帰還・回収', progress.moonReturn),
+      title: title('モナカ探査から帰還・回収', progress.moonReturn),
       completed: !!progress.moonReturn,
       text: progress.moonReturn
         ? evidence(progress.moonReturn)
-        : '月へ到達した機体を母星へ戻し、着地後に回収します。フライバイ・周回からの帰還も記録します。'
+        : 'モナカへ到達した機体を母星へ戻し、着地後に回収します。フライバイ・周回からの帰還も記録します。'
     }
   ];
 }

@@ -1,8 +1,10 @@
+import {PRACTICE_TARGETS} from './player-name.js';
 import * as T from 'three';
 import {portPose} from './port-navigation.js';
 import {partRotation} from './aero.js';
 import {Flight} from './core.js';
-import {PARTS, preset} from './catalog.js';
+import {spec, preset} from './catalog.js';
+import './sample-craft.js';
 import {center} from './planet.js';
 import {setTarget} from './relative-navigation.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -17,7 +19,7 @@ export function withRendezvousTarget(world: SavedWorld, {close = false}: {close?
   try {
     if (own.environment !== 'orbit' || own.detached.length)
       throw Error('移送練習は単独機の母星円軌道から開始してください');
-    const target = new Flight(preset('orbital-tug'), 'orbit', own.universalTime);
+    const target = new Flight(preset('space-tug'), 'orbit', own.universalTime);
     own.detached.push(target);
     const radius = centerOfMass(own).sub(center);
     const rotation = new T.Quaternion().setFromAxisAngle(radius.clone().cross(own.vel).normalize(), 0.03);
@@ -25,11 +27,11 @@ export function withRendezvousTarget(world: SavedWorld, {close = false}: {close?
       radius.applyQuaternion(rotation).add(center).sub(target.stats.com.clone().applyQuaternion(target.q))
     );
     target.vel.copy(own.vel).applyQuaternion(rotation);
-    target.vesselName = close ? '接続先 · Orbital Tug' : '移送先 · Orbital Tug';
+    target.vesselName = PRACTICE_TARGETS[close ? 'docking' : 'transfer'];
     setTarget(own, own, target);
     if (close) {
-      const a = own.parts.find(p => PARTS[p.type].docking && !p.dockPartner),
-        b = target.parts.find(p => PARTS[p.type].docking && !p.dockPartner);
+      const a = own.parts.find(p => spec(p).docking && !p.dockPartner),
+        b = target.parts.find(p => spec(p).docking && !p.dockPartner);
       if (!a || !b) throw Error('空いているドッキングポートが必要です');
       const pose = portPose(own, a.id);
       if (!pose) throw Error('ドッキングポートが見つかりません');

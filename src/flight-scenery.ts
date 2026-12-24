@@ -5,8 +5,10 @@
 import {mainDepthEncoding} from './scene-depth.js';
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
-import {MOON, bodyState} from './celestial.js';
-import {SUN_DIRECTION, inEclipse} from './power.js';
+import {MOON, type Satellite} from './bodies.js';
+import {bodyState, nearestMoon} from './celestial.js';
+import {inEclipse} from './power.js';
+import {SUNLIGHT} from './sunlight.js';
 import {overWater, seaCenter, seaRadius, surfaceOrientation} from './surface-frame.js';
 import {
   atmosphereGLSL,
@@ -18,6 +20,8 @@ import {
   skyRadiance,
   sunTransmittance
 } from './atmosphere.js';
+import {MIRRORED_LAYER, PlaceEnvironment, type PlaceView} from './place-environment.js';
+import {iceGLSL, iceParsGLSL} from './ice-ground.js';
 import {currentEnvironment} from './hangar-environment.js';
 import {craterTable, noiseTextures} from './sky-noise.js';
 import {coastGLSL} from './coast.js';
@@ -27,11 +31,9 @@ import {
   bodyParsGLSL,
   cloudGLSL,
   craterGLSL,
-  moonGLSL,
+  airlessGLSL,
   noiseGLSL,
   planetGLSL,
-  MOON_HIGHLAND,
-  MOON_HILL_MEAN,
   moonGroundCutGLSL,
   moonGroundParsGLSL,
   moonReliefSlopeGLSL,
@@ -140,9 +142,12 @@ export interface BodyMaterialOptions {
   relief?: boolean;
   /** The Moon's ground as a mesh that stands still on it (body-ground.ts), which gives way to the cap. */
   ground?: boolean;
+  /** Which body without air (moonMaterial); the first moon when left out. */
+  moon?: Satellite;
 }
 interface BodyUniforms {
   kind: BodyKind;
+  moon: Satellite;
   surfaceRotation: T.IUniform<T.Matrix3>;
   cloudFrame: T.IUniform<T.Matrix3>;
   planetRel: T.IUniform<T.Vector3>;
@@ -175,11 +180,30 @@ interface BodyUniforms {
  */
 const GROUND_LOD = -4,
   GROUND_THIN_FROM = 12000;
+/** The numbers of a body without air for its shader: one program draws them all. */
+const airlessUniforms = ({radius, surface: s}: Satellite) => ({
+  bodyR: {value: radius},
+  bodyHills: {value: new T.Vector3(...s.hills)},
+  bodySwells: {value: new T.Vector3(...s.swells)},
+  bodyPlains: {value: new T.Vector3(...s.plains, s.level)},
+  bodyAlbedo: {value: new T.Vector2(...s.albedo)},
+  bodyLoose: {value: new T.Vector2(s.craters, s.rocks)},
+  bodyTintA: {value: new T.Vector3(...s.tint[0])},
+  bodyTintB: {value: new T.Vector3(...s.tint[1])},
+  bodyTintC: {value: new T.Vector4(...s.plainTint)}
+});
 const bodyUniforms = new WeakMap<T.Material, BodyUniforms>();
 
 function bodyMaterial(
   kind: BodyKind,
-  {tier = 'high', globe = false, clouds = true, relief = false, ground = false}: BodyMaterialOptions
+  {
+    tier = 'high',
+    globe = false,
+    clouds = true,
+    relief = false,
+    ground = false,
+    moon = MOON
+  }: BodyMaterialOptions
 ): T.MeshStandardMaterial {
   const material = new T.MeshStandardMaterial({
     color: 0xffffff,
@@ -191,10 +215,11 @@ function bodyMaterial(
   const noise = noiseTextures(),
     uniforms: BodyUniforms = {
       kind,
+      moon,
       surfaceRotation: {value: new T.Matrix3()},
       cloudFrame: {value: new T.Matrix3()},
       planetRel: {value: center.clone()},
-      moonRel: {value: bodyState(MOON, 0).position},
+      moonRel: {value: bodyState(moon, 0).position},
       camDetail: {value: new T.Vector3()},
       patchDir: {value: new T.Vector3(0, 1, 0)},
       patchCos: {value: 2},
@@ -218,9 +243,11 @@ function bodyMaterial(
     };
   bodyUniforms.set(material, uniforms);
   const planet = kind === 'planet',
+    ice = !planet && moon.surface.look === 'ice',
     cloudy = planet && clouds,
     // The globes are only seen from far above: the tiles' mipmaps would have faded to nothing there.
-    detail = globe ? 0 : GROUND_DETAIL[tier],
+    // (Ice has no loose ground to lay the tiles on.)
+    detail = globe ? 0 : Math.min(GROUND_DETAIL[tier], ice ? 1 : 2),
     // The shade of the woods around the launch site (scenery-vegetation.ts): not on `low`, which draws few trees.
     canopied = planet && !globe && tier !== 'low';
   material.onBeforeCompile = shader => {
@@ -251,7 +278,7 @@ function bodyMaterial(
       siteEye: uniforms.siteEye,
       lookGain: terrainView.look,
       ...cloudView,
-      sunDir: {value: SUN_DIRECTION},
+      sunDir: {value: SUNLIGHT},
       seaCenter: {value: SEA},
       north: {value: NORTH},
       noiseToFixed: {
@@ -262,7 +289,7 @@ function bodyMaterial(
       seaChord: {value: 2 * Math.sin(seaRadius / (2 * PLANET.radius))},
       noiseA: {value: noise.gradient},
       noiseB: {value: noise.cell},
-      ...(planet ? {} : {craterMap: {value: craterTable()}}),
+      ...(planet ? {} : {craterMap: {value: craterTable()}, ...airlessUniforms(moon)}),
       skyAmbientMap: {value: skyAmbientTexture()}
     });
     if (canopied) shader.uniforms.canopyMap = {value: canopyTexture()};
@@ -274,8 +301,10 @@ function bodyMaterial(
     shader.fragmentShader =
       defines(DETAIL[tier].surface, tier, cloudy) +
       (globe ? '#define BODY_GLOBE\n' : '') +
+      (planet && tier === 'medium' ? '#define NOISE_SOFT\n' : '') +
       (planet && CITY_LIGHTS ? '#define CITY_LIGHTS\n' : '') +
       (detail ? `#define GROUND_DETAIL ${detail}\n` : '') +
+      (ice ? '#define ICE_GROUND\n' : '') +
       (canopied ? '#define CANOPY_SHADE\n' : '') +
       ((relief || ground) && tier !== 'low' ? '#define BODY_RELIEF\n' : '') +
       // The rims' shadows in the Moon's craters; `low` keeps its old cost there.
@@ -285,12 +314,14 @@ function bodyMaterial(
       groundDetailGLSL +
       atmosphereGLSL +
       skyAmbientGLSL +
-      (planet ? cloudGLSL + waterGLSL + coastGLSL + siteGroundGLSL + meadowGLSL : craterGLSL) +
+      (planet
+        ? cloudGLSL + waterGLSL + coastGLSL + siteGroundGLSL + meadowGLSL
+        : craterGLSL + (ice ? iceParsGLSL : '')) +
       (canopied ? canopyGLSL : '') +
       ((relief || ground) && tier !== 'low' ? (planet ? planetReliefSlopeGLSL : moonReliefSlopeGLSL) : '') +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
-        (planet ? planetGLSL : moonGLSL) + '#include <opaque_fragment>'
+        (planet ? planetGLSL : ice ? iceGLSL : airlessGLSL) + '#include <opaque_fragment>'
       );
     if (ground && mainDepthEncoding() !== 'reversed')
       shader.fragmentShader =
@@ -298,7 +329,7 @@ function bodyMaterial(
         shader.fragmentShader.replace('void main() {', 'void main() {' + moonGroundCutGLSL);
     if (relief || ground)
       shader.vertexShader =
-        reliefParsGLSL(planet, tier !== 'low') +
+        reliefParsGLSL(planet, tier !== 'low', ice) +
         (planet ? coastGLSL : '') +
         (ground ? moonGroundParsGLSL(tier !== 'low') : '') +
         shader.vertexShader
@@ -314,7 +345,7 @@ function bodyMaterial(
           );
   };
   material.customProgramCacheKey = () =>
-    ['body', kind, tier, globe, cloudy, relief, ground, CITY_LIGHTS].join('-');
+    ['body', kind, ice ? 'ice' : '', tier, globe, cloudy, relief, ground, CITY_LIGHTS].join('-');
   return material;
 }
 /** The planet's surface: land, sea and (unless switched off) the cloud layer seen from above. */
@@ -341,22 +372,31 @@ export function setMoonCap(material: T.Material, up: T.Vector3 | null, reach: nu
 const highlandAt = new T.Vector3(),
   highlandSide = new T.Vector3(),
   highlandOver = new T.Vector3();
+/** How much a place (noise frame) belongs to the broad plains of the ground, 0 to 1, as the shader has it. */
+function plainAt(p: T.Vector3, {plains}: Satellite['surface']): number {
+  const broad = noiseAt(1.1 * p.x + 0.2, 1.1 * p.y + 0.6, 1.1 * p.z + 0.4)[0],
+    fine = noiseAt(9 * p.x + 4.4, 9 * p.y + 1.2, 9 * p.z + 7.7)[0];
+  return T.MathUtils.smoothstep(broad + (fine - 0.5) * 0.18, plains[0], plains[1]);
+}
+/** The same for a direction from a moon's centre: 1 is the middle of a basin, level ground where one lands. */
+export const plainShare = (moon: Satellite, up: T.Vector3): number =>
+  plainAt(up.clone().applyMatrix3(MOON_NOISE_FRAME).normalize(), moon.surface);
 /** Mean height (metres) of the Moon's broad highlands about a direction from its centre: see reliefHeight. */
-function moonHighland(up: T.Vector3): number {
+function moonHighland(up: T.Vector3, {radius, surface}: Satellite): number {
   highlandAt.copy(up).applyMatrix3(MOON_NOISE_FRAME).normalize();
   highlandSide.set(highlandAt.z, highlandAt.x, highlandAt.y).cross(highlandAt).normalize();
   highlandOver.crossVectors(highlandAt, highlandSide);
   let sum = 0;
   // The place itself and six round it, five kilometres off.
   for (let k = 0; k < 7; k++) {
-    const r = k && 5000 / MOON.radius,
+    const r = k && 5000 / radius,
       c = r * Math.cos((k * Math.PI) / 3),
       s = r * Math.sin((k * Math.PI) / 3),
       at = (axis: 'x' | 'y' | 'z') =>
         9 * (highlandAt[axis] + c * highlandSide[axis] + s * highlandOver[axis]);
     sum += T.MathUtils.smoothstep(noiseAt(at('x') + 4.4, at('y') + 1.2, at('z') + 7.7)[0], 0.4, 0.8);
   }
-  return (MOON_HIGHLAND * sum) / 7;
+  return ((surface.hills[0] * sum) / 7) * (1 - surface.level * plainAt(highlandAt, surface));
 }
 /**
  * Tells the materials that draw the Moon's hills where the eye is: its direction from the Moon's centre and
@@ -377,13 +417,16 @@ export function setMoonRelief(
     stand = Math.min(1, Math.max(0, h - 100) / 2900) ** 2,
     // From here down the highland below counts as level ground.
     level = 1 - step(h, 2500, 7000),
-    highland = level > 0 ? level * moonHighland(up) : 0;
+    [first] = materials,
+    moon = bodyUniforms.get(first)?.moon ?? MOON,
+    highland = level > 0 ? level * moonHighland(up, moon) : 0;
   for (const material of materials) {
     const u = bodyUniforms.get(material);
     if (!u) continue;
-    u.reliefLod.value = GROUND_LOD + Math.log2(Math.max(1, eye / GROUND_THIN_FROM));
+    u.reliefLod.value =
+      GROUND_LOD + Math.log2(Math.max(1, eye / ((GROUND_THIN_FROM * moon.radius) / MOON.radius)));
     u.groundFold.value = fold;
-    u.reliefNear.value.set(stand, highland, stand * MOON_HILL_MEAN, step(h, 300, 1200));
+    u.reliefNear.value.set(stand, highland, stand * moon.surface.hillMean, step(h, 300, 1200));
     u.reliefShade.value.set(step(h, 100, 900), 1 - step(h, 3000, 7000), highland * step(h, 100, 1500));
   }
 }
@@ -422,7 +465,7 @@ export function viewBody(
 ): void {
   const uniforms = bodyUniforms.get(material);
   if (!uniforms) return;
-  const moon = bodyState(MOON, time).position;
+  const moon = bodyState(uniforms.moon, time).position;
   uniforms.planetRel.value.copy(center).sub(eye);
   uniforms.skyGain.value = skyGain(eye.distanceTo(center) - PLANET.radius);
   uniforms.moonRel.value.copy(moon).sub(eye);
@@ -435,10 +478,9 @@ export function viewBody(
   }
   uniforms.hazeDensity.value = water?.hazeDensity ?? 0;
   uniforms.moonLight.value = water?.moonLight ?? 0;
-  // The Moon does not turn in this frame; the planet does.
   const body = uniforms.kind === 'moon' ? moon : center,
     inverse = NOISE_FRAME.clone().multiply(
-      uniforms.kind === 'moon' ? new T.Quaternion() : surfaceOrientation(time).invert()
+      surfaceOrientation(time, uniforms.kind === 'moon' ? uniforms.moon : undefined).invert()
     ),
     fixed = eye.clone().sub(body).applyQuaternion(inverse);
   uniforms.surfaceRotation.value.setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(inverse));
@@ -455,7 +497,11 @@ export function viewBody(
     wrap(own.y, DETAIL_PERIOD),
     wrap(own.z, DETAIL_PERIOD)
   );
-  uniforms.siteEye.value.set(own.x, own.y - (uniforms.kind === 'moon' ? MOON.radius : PLANET.radius), own.z);
+  uniforms.siteEye.value.set(
+    own.x,
+    own.y - (uniforms.kind === 'moon' ? uniforms.moon.radius : PLANET.radius),
+    own.z
+  );
   if (uniforms.kind === 'moon') return;
   uniforms.surfaceTime.value = wrap(time, WAVE_PERIOD);
   const clouds = cloudClock(time);
@@ -562,6 +608,8 @@ export interface SkyUniforms {
   day: T.IUniform<number>;
   planetRel: T.IUniform<T.Vector3>;
   moonRel: T.IUniform<T.Vector3>;
+  /** What the lit ground of that moon sends back (linear RGB), and its radius squared. */
+  moonGlow: T.IUniform<T.Vector4>;
   skyGain: T.IUniform<number>;
   hazeColor: T.IUniform<T.Color>;
   hazeDensity: T.IUniform<number>;
@@ -650,9 +698,24 @@ export interface SkyView {
   renderer: T.WebGLRenderer;
   scene: T.Scene;
 }
+/** Where and under what light an environment map was made, and when. */
+interface PlaceState {
+  mu: number;
+  air: number;
+  up: T.Vector3;
+  depth: number;
+  eye: T.Vector3;
+  alt: number;
+  at: number;
+}
+const WORLD_UP = new T.Vector3(0, 1, 0);
 const WORKSHOP_SUN = new T.Color('#fff0d8');
 const idle = (): void => {};
 
+function disposeUnder(mesh: T.Mesh | null): void {
+  mesh?.geometry.dispose();
+  if (mesh?.material instanceof T.Material) mesh.material.dispose();
+}
 export class FlightScenery {
   declare sky: T.Mesh<T.SphereGeometry, T.ShaderMaterial>;
   declare stars: T.Points<T.BufferGeometry, T.PointsMaterial>;
@@ -661,6 +724,8 @@ export class FlightScenery {
   /** The low haze over the ground, for every material that takes three.js fog. */
   declare airFog: T.FogExp2;
   declare moonlight: T.DirectionalLight;
+  /** The radius of the moon that `moonRel` points at: the nearest one. */
+  nearRadius = MOON.radius;
   declare tier: RenderTier;
   /** The cloud layer marched as a volume before each frame; null on tiers that draw the shell only. */
   declare clouds: CloudPass | null;
@@ -670,6 +735,14 @@ export class FlightScenery {
   declare tracked: T.Material[];
   /** Body-fixed place the biome of terrainView was last read at. */
   declare biomeAt: T.Vector3 | null;
+  /** Draws the environment map from the place itself; null on `low`, which mirrors the sky model alone. */
+  declare place: PlaceEnvironment | null;
+  /** A map that is wanted, with the state it is for. */
+  declare due: PlaceState | null;
+  /** Frames drawn before the first map; frames too late to work on the next; when the last one began. */
+  declare settling: number;
+  declare waited: number;
+  declare lastFrame: number;
   declare environment: {
     scene: T.Scene | null;
     generator: T.PMREMGenerator | null;
@@ -677,7 +750,7 @@ export class FlightScenery {
     /** What the scene had before the flight, restored by leave(). */
     saved: {map: T.Texture | null} | null;
     /** State the current map was rendered for: sun height, air, up and depth. */
-    key: {mu: number; air: number; up: T.Vector3; depth: number; at: number} | null;
+    key: PlaceState | null;
     /** The canvas listened to for a restored WebGL context, and the listener; removed by leave(). */
     restored: {canvas: HTMLCanvasElement; listener: () => void} | null;
   };
@@ -685,13 +758,15 @@ export class FlightScenery {
     this.tier = tier;
     this.tracked = [];
     this.biomeAt = null;
+    this.place = this.due = null;
+    this.settling = this.waited = this.lastFrame = 0;
     this.environment = {scene: null, generator: null, target: null, saved: null, key: null, restored: null};
     // The planet and the Moon shade themselves. What is left on layer 1 is the night's fill light for
     // everything: three.js selects lights by the camera's layers, so these reach the craft as well.
     const moonlight = new T.DirectionalLight(0x8ca5cc, 0.03);
     this.moonlight = moonlight;
     moonlight.layers.set(1);
-    moonlight.position.copy(center).addScaledVector(SUN_DIRECTION, 1000000);
+    moonlight.position.copy(center).addScaledVector(SUNLIGHT, 1000000);
     moonlight.target.position.copy(center);
     group.add(moonlight, moonlight.target);
     const starlight = new T.AmbientLight(0x8ca5cc, 0.1);
@@ -702,12 +777,13 @@ export class FlightScenery {
     const noise = noiseTextures(),
       uniforms: SkyUniforms = {
         waterDepth: {value: 0},
-        sunDir: {value: SUN_DIRECTION.clone()},
+        sunDir: {value: SUNLIGHT},
         up: {value: new T.Vector3(0, 1, 0)},
         air: {value: 1},
         day: {value: 1},
         planetRel: {value: center.clone()},
         moonRel: {value: bodyState(MOON, 0).position},
+        moonGlow: {value: new T.Vector4(...MOON.surface.glow, MOON.radius ** 2)},
         skyGain: {value: skyGain(0)},
         hazeColor: {value: new T.Color(0, 0, 0)},
         hazeDensity: {value: 0},
@@ -790,7 +866,7 @@ export class FlightScenery {
       alt = radial.length() - PLANET.radius,
       up = radial.normalize();
     const depth = alt < 0 && overWater(camera.position, time) ? -alt : 0;
-    const mu = up.dot(SUN_DIRECTION),
+    const mu = up.dot(SUNLIGHT),
       day = T.MathUtils.smoothstep(mu, -0.16, 0.18),
       air = Math.exp(-Math.max(0, alt) / 16000);
     const u = this.uniforms;
@@ -799,7 +875,11 @@ export class FlightScenery {
     u.air.value = air;
     u.day.value = day;
     u.planetRel.value.copy(center).sub(camera.position);
-    u.moonRel.value.copy(bodyState(MOON, time).position).sub(camera.position);
+    const near = nearestMoon(camera.position, time),
+      {radius: nearRadius, surface: nearGround} = near.moon;
+    this.nearRadius = nearRadius;
+    u.moonRel.value.copy(near.center).sub(camera.position);
+    u.moonGlow.value.set(...nearGround.glow, nearRadius ** 2);
     u.skyGain.value = skyGain(alt);
     u.skyTime.value = wrap(time, WAVE_PERIOD);
     const clouds = cloudClock(time);
@@ -842,7 +922,7 @@ export class FlightScenery {
     u.hazeDensity.value = this.airFog.density;
     // Moonlight: from where the Moon is, by its phase; no shadows. A trace stays when it is down.
     const moonDir = bodyState(MOON, time).position.sub(center).normalize(),
-      phase = 0.5 * (1 - moonDir.dot(SUN_DIRECTION)),
+      phase = 0.5 * (1 - moonDir.dot(SUNLIGHT)),
       moonUp = T.MathUtils.smoothstep(up.dot(moonDir), -0.05, 0.2);
     this.moonlight.position.copy(camera.position).addScaledVector(moonDir, 1000000);
     this.moonlight.target.position.copy(camera.position);
@@ -881,13 +961,13 @@ export class FlightScenery {
     if (ambient instanceof T.HemisphereLight)
       ambient.groundColor.setRGB(0.42 * through[0] ** 0.6, 0.38 * through[1] ** 0.6, 0.3 * through[2] ** 0.6);
     // On and near the Moon the sunlit regolith is the only fill there is.
-    const moonHeight = u.moonRel.value.length() - MOON.radius;
-    if (moonHeight < MOON.radius) {
-      ambient.intensity = 0.35 * (1 - moonHeight / MOON.radius);
+    const moonHeight = u.moonRel.value.length() - nearRadius;
+    if (moonHeight < nearRadius) {
+      ambient.intensity = 0.35 * (1 - moonHeight / nearRadius);
       ambient.color.setRGB(0.05, 0.06, 0.08);
       if (ambient instanceof T.HemisphereLight) ambient.groundColor.setRGB(1, 0.97, 0.93);
     }
-    if (view) this.syncEnvironment(view, {mu, air, up, depth});
+    if (view) this.syncEnvironment(view, {mu, air, up, depth, eye: camera.position, alt});
     if (view && this.clouds) {
       // Marched inside the frame's own render call (as its scene's onBeforeRender), so that whatever
       // times the frame times the clouds too.
@@ -934,7 +1014,7 @@ export class FlightScenery {
     const turn = surfaceOrientation(time).invert(),
       own = eye.clone().sub(center).applyQuaternion(turn),
       fixed = own.clone().applyQuaternion(NOISE_FRAME);
-    v.sunDir.value.copy(SUN_DIRECTION).applyQuaternion(turn);
+    v.sunDir.value.copy(SUNLIGHT).applyQuaternion(turn);
     v.camDetail.value.set(
       wrap(fixed.x, DETAIL_PERIOD),
       wrap(fixed.y, DETAIL_PERIOD),
@@ -956,18 +1036,22 @@ export class FlightScenery {
    */
   syncEnvironment(
     {renderer, scene}: SkyView,
-    state: {mu: number; air: number; up: T.Vector3; depth: number}
+    state: {mu: number; air: number; up: T.Vector3; depth: number; eye: T.Vector3; alt: number}
   ): void {
     // Near the Moon the planet's direction hardly matters; the Moon's own does.
-    if (this.uniforms.moonRel.value.length() < 2 * MOON.radius)
+    if (this.uniforms.moonRel.value.length() < 2 * this.nearRadius)
       state = {...state, up: this.uniforms.moonRel.value.clone().normalize().negate()};
     const e = this.environment,
       now = performance.now();
-    e.saved ??= {map: scene.environment};
+    if (!e.saved) {
+      e.saved = {map: scene.environment};
+      this.place = this.tier === 'low' ? null : new PlaceEnvironment(renderer);
+    }
     // A lost context empties the map and the generator's targets: both are made again at the next frame.
     if (!e.restored) {
       const listener = () => {
         e.generator = e.target = e.key = null;
+        this.place = this.tier === 'low' ? null : new PlaceEnvironment(renderer);
       };
       e.restored = {canvas: renderer.domElement, listener};
       renderer.domElement.addEventListener('webglcontextrestored', listener);
@@ -975,14 +1059,20 @@ export class FlightScenery {
     const key = e.key;
     if (
       key &&
-      (now - key.at < 4000 ||
+      (now - key.at < (this.tier === 'high' ? 4000 : 8000) ||
         (Math.abs(key.mu - state.mu) < 0.03 &&
           Math.abs(key.air - state.air) < 0.08 &&
           key.up.dot(state.up) > 0.9992 &&
           key.depth > 0 === state.depth > 0 &&
-          Math.abs(key.depth - state.depth) < 5))
+          Math.abs(key.depth - state.depth) < 5 &&
+          (!this.place || key.eye.distanceTo(state.eye) < 60 + 0.2 * Math.abs(state.alt))))
     )
       return;
+    // Where the place itself is drawn (not on `low`), it is drawn at the end of the frame's preparations.
+    if (this.place) {
+      this.due ??= {...state, up: state.up.clone(), eye: state.eye.clone(), at: now};
+      return;
+    }
     if (!e.scene) {
       e.scene = new T.Scene();
       // The copy shares the dome's uniform objects, so it always shows the current sky.
@@ -993,7 +1083,66 @@ export class FlightScenery {
     scene.environment = target.texture;
     e.target?.dispose();
     e.target = target;
-    e.key = {...state, up: state.up.clone(), at: now};
+    e.key = {...state, up: state.up.clone(), eye: state.eye.clone(), at: now};
+  }
+  /**
+   * Draws the surroundings for the craft to mirror, a face a frame (all at once for a flight that begins).
+   * Call when the frame's light is set, before it is drawn.
+   */
+  mirrorPlace(view: Omit<PlaceView, 'shown'>, world: T.Object3D, now = performance.now()): void {
+    const late = now - this.lastFrame > 19;
+    this.lastFrame = now;
+    const {place, due, environment: e} = this;
+    if (!place || (!due && !place.busy)) return;
+    // On `medium` it waits for frames with time to spare (a machine that never has any gets a turn now and then).
+    const spread = this.tier !== 'high' && e.key ? world : undefined;
+    if (spread && late && ++this.waited % 12) return;
+    // (the sun's shadow map of this flight has to be there first)
+    if (!e.key && this.settling++ < 3) return;
+    // Close to the ground most of what lies under a craft is its own shadow, and its lower half mirrors its
+    // upper one: a dark patch straight below stands for both.
+    const shade = this.underShade();
+    shade.position.copy(view.camera.position).addScaledVector(this.uniforms.up.value, -1);
+    shade.quaternion.setFromUnitVectors(WORLD_UP, this.uniforms.up.value);
+    shade.visible = (due ?? e.key)?.alt !== undefined && Math.abs((due ?? e.key)?.alt ?? 1e9) < 120;
+    if (!shade.parent) view.scene.add(shade);
+    const shown = [world, shade],
+      {cloudPass, cloudMapK, cloudNearK} = cloudView,
+      clouds = [cloudPass.value, cloudMapK.value, cloudNearK.value];
+    // The marched clouds are a picture of the main view: the faces draw the layer itself.
+    cloudPass.value = cloudMapK.value = cloudNearK.value = 0;
+    let map: T.Texture | null = null;
+    if (due) {
+      const first = !e.key;
+      e.key = due;
+      this.due = null;
+      if (first) map = place.now({...view, shown});
+      else place.start();
+    }
+    if (place.busy) map = place.step({...view, shown}, undefined, spread);
+    if (map) view.scene.environment = map;
+    shade.removeFromParent();
+    [cloudPass.value, cloudMapK.value, cloudNearK.value] = clouds;
+  }
+  private under: T.Mesh | null = null;
+  private underShade(): T.Mesh {
+    if (this.under) return this.under;
+    const mesh = new T.Mesh(
+      new T.CircleGeometry(1.6, 40).rotateX(-Math.PI / 2),
+      new T.ShaderMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        side: T.DoubleSide,
+        vertexShader:
+          'varying vec2 vAt;void main(){vAt=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+        fragmentShader:
+          'varying vec2 vAt;void main(){gl_FragColor=vec4(0.,0.,0.,.72*(1.-smoothstep(.35,1.55,length(vAt))));}'
+      })
+    );
+    mesh.layers.set(MIRRORED_LAYER);
+    mesh.renderOrder = 1000;
+    return (this.under = mesh);
   }
   /** Ends a flight: the workshop's environment map and light colours come back. */
   leave(scene: T.Scene, light: T.Light, ambient: T.Light): void {
@@ -1002,6 +1151,10 @@ export class FlightScenery {
     if (this.cloudScene) this.cloudScene.onBeforeRender = idle;
     this.cloudScene = null;
     if (e.saved) scene.environment = currentEnvironment(e.saved.map);
+    this.place?.dispose();
+    this.place = this.due = null;
+    disposeUnder(this.under);
+    this.under = null;
     e.target?.dispose();
     e.generator?.dispose();
     e.restored?.canvas.removeEventListener('webglcontextrestored', e.restored.listener);

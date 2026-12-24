@@ -1,5 +1,7 @@
 import * as T from 'three';
-import {PARTS, SKIN_RATIO, type Part} from './catalog.js';
+import type {Shaped} from './shape.js';
+import {foldedBox, isFolded} from './solar-wings.js';
+import {spec, SKIN_RATIO, type Part} from './catalog.js';
 export interface OrientedBounds {
   center: T.Vector3;
   half: T.Vector3;
@@ -18,8 +20,21 @@ export interface AssemblyInterferences {
 }
 import {cargoShellBoxes, hasCargoBay} from './cargo-geometry.js';
 
+/** A shaped part's box in its own axes (a loaded model's is in assetBounds, asset-loader.ts). */
+export function boundsOf(p: Shaped): T.Box3 {
+  const half = new T.Vector3(...spec(p).size).multiplyScalar(0.5);
+  return new T.Box3(half.clone().negate(), half);
+}
 export function partInterferenceBounds(p: Part, bounds: ReadonlyMap<string, T.Box3>): OrientedBounds[] {
-  const d = PARTS[p.type];
+  const d = spec(p);
+  // A leg's own model reaches into the body it folds into: its wheels alone count.
+  if (d?.shape || d?.leg || d?.arm) return [orientedBounds(p, boundsOf(p))];
+  if (isFolded(p)) {
+    const {center, size} = foldedBox(p.type);
+    return [
+      orientedBounds(p, new T.Box3().setFromCenterAndSize(new T.Vector3(...center), new T.Vector3(...size)))
+    ];
+  }
   if (!d || !hasCargoBay(d)) return [orientedBounds(p, bounds.get(p.type))];
   const q = new T.Quaternion().setFromEuler(new T.Euler(...p.r));
   return cargoShellBoxes(d, p.cargoOpen).map(b => {
@@ -71,7 +86,7 @@ export function orientedBounds(
  * prisms inscribed in it, an eighth of a turn apart, and any other part's box a little smaller.
  */
 export function coreBounds(p: Part, bounds: ReadonlyMap<string, T.Box3>): OrientedBounds[] {
-  const d = PARTS[p.type];
+  const d = spec(p);
   // A fairing half is a shell round what stands in it.
   if (d.surfaceCentred) return [];
   const whole = partInterferenceBounds(p, bounds);
@@ -113,8 +128,8 @@ export function overlapDepth(a: OrientedBounds, b: OrientedBounds, tolerance = 0
   return depth;
 }
 /** How far a mounted joint may reach into this part's envelope: its skin standoff and its embed depth. */
-function seatDepth(type: string): number {
-  const d = PARTS[type],
+function seatDepth(part: Shaped): number {
+  const d = spec(part),
     diameter = Math.max(d.stackDiameters?.[0] ?? 0, d.stackDiameters?.[1] ?? 0);
   return ((1 - SKIN_RATIO) * diameter) / 2 + (d.surfaceEmbed ?? 0);
 }
@@ -140,7 +155,7 @@ export function assemblyInterferences(
         const shapes = core ? coreBounds(p, bounds) : partInterferenceBounds(p, bounds),
           aabb = new T.Box3();
         for (const s of shapes) aabb.union(s.aabb);
-        return {id: p.id, parent: p.parent, type: p.type, shapes, aabb};
+        return {id: p.id, parent: p.parent, type: p.type, shape: p.shape, shapes, aabb};
       })
       .sort((a, b) => a.aabb.min.x - b.aabb.min.x),
     pairs: InterferencePair[] = [];
@@ -153,7 +168,7 @@ export function assemblyInterferences(
       if (focus && focus.has(a.id) === focus.has(b.id)) continue;
       // A part standing on its parent reaches into the parent's envelope by design: the skin of a round
       // body lies inside its box, and mounts are buried by their embed depth.
-      const seated = a.parent === b.id || b.parent === a.id ? seatDepth(a.type) + seatDepth(b.type) : 0;
+      const seated = a.parent === b.id || b.parent === a.id ? seatDepth(a) + seatDepth(b) : 0;
       let depth = 0;
       for (const x of a.shapes)
         for (const y of b.shapes) depth = Math.max(depth, overlapDepth(x, y, tolerance + seated));

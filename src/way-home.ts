@@ -1,6 +1,8 @@
 // What the way home takes and whether the craft still has it: for the plan that was not found, which says
 // what is missing, and for the goal line, which does not recommend what cannot be done. Pure.
-import {MOON, PRIMARY, type OrbitState} from './celestial.js';
+import {MOON, satelliteById, type Satellite} from './bodies.js';
+import {named} from './body-names.js';
+import {PRIMARY, type OrbitState} from './celestial.js';
 import {burnStages} from './burn-estimate.js';
 import {orbitInclination} from './ascent-plane.js';
 import {homewardIn} from './homeward-window.js';
@@ -11,11 +13,6 @@ import {altitudeText, untilText} from './map-rows.js';
 
 /** A path whose lowest point is under this (m) ends at home after some passes through the air. */
 const HOME_PERIAPSIS = 60000;
-/**
- * The speed (m/s) left far from the Moon that is enough to fall home from there, at the best moment and in the
- * best direction. The cheapest returns the search finds from circles of 10 to 500 km keep 251 to 262.
- */
-const LEAVING = 250;
 /** Shares of the least Δv: below the first the craft surely cannot do it, whatever the moment. */
 const SURE = 0.95;
 /** The Δv (m/s) of every stage the craft still carries. */
@@ -23,8 +20,9 @@ export const deltaVLeft = (f: Parameters<typeof burnStages>[0]): number =>
   burnStages(f).reduce((sum, s) => sum + s.dv, 0);
 /** The least Δv (m/s) that brings the craft home from this path; null where there is no simple answer. */
 export function homeNeed(o: OrbitState): number | null {
-  const {mu, radius} = o.body;
-  if (o.bodyId === 'moon') {
+  const {mu, radius} = o.body,
+    moon = satelliteById(o.bodyId);
+  if (moon) {
     if (o.energy >= 0) {
       const exit = lunarEscape(
         o.r.clone().add(o.center),
@@ -40,9 +38,11 @@ export function homeNeed(o: OrbitState): number | null {
     }
     // At the lowest point, where a burn does most; from the ground the climb comes before it.
     const low = Math.max(o.periapsis, 0) + radius,
-      escape = Math.sqrt(LEAVING ** 2 + (2 * mu) / low);
+      escape = Math.sqrt(moon.guide.homeSpeed ** 2 + (2 * mu) / low);
     return o.periapsis < 0 ? null : escape - Math.sqrt(2 * (o.energy + mu / low));
   }
+  // About the Sun home is a planet to fly to, not a matter of coming down.
+  if (o.bodyId !== PRIMARY.id) return null;
   if (o.periapsis <= PRIMARY.atmosphereTop) return 0;
   // At the highest point, where the least brings the lowest one down.
   if (o.energy >= 0) return null;
@@ -51,8 +51,9 @@ export function homeNeed(o: OrbitState): number | null {
     speed = (r: number) => Math.sqrt((2 * mu * r) / (high * (high + r)));
   return speed(radius + o.periapsis) - speed(low);
 }
-/** The least Δv (m/s) from the Moon's ground to an orbit about it and home: together the speed that leaves from there. */
-export const groundNeed = (): number => Math.sqrt(LEAVING ** 2 + (2 * MOON.mu) / MOON.radius);
+/** The least Δv (m/s) from a moon's ground to an orbit about it and home: together the speed that leaves from there. */
+export const groundNeed = (moon: Satellite = MOON): number =>
+  Math.sqrt(moon.guide.homeSpeed ** 2 + (2 * moon.mu) / moon.radius);
 export interface Shortfall {
   need: number;
   have: number;
@@ -62,7 +63,8 @@ export function strandedBy(
   f: Parameters<typeof burnStages>[0] & {landed?: boolean},
   o: OrbitState
 ): Shortfall | null {
-  const need = f.landed && o.bodyId === 'moon' ? groundNeed() : homeNeed(o);
+  const moon = f.landed ? satelliteById(o.bodyId) : null,
+    need = moon ? groundNeed(moon) : homeNeed(o);
   if (!need || need < 1) return null;
   const have = deltaVLeft(f);
   return have < need * SURE ? {need, have} : null;
@@ -75,12 +77,13 @@ export interface Flyby {
   home: number | null;
 }
 export function flyby(f: Parameters<typeof burnStages>[0], o: OrbitState): Flyby | null {
-  if (o.bodyId !== 'moon' || o.energy <= 0) return null;
-  const {mu, radius} = o.body,
+  const moon = satelliteById(o.bodyId);
+  if (!moon || o.energy <= 0) return null;
+  const {mu, radius} = moon,
     low = Math.max(o.periapsis, 0) + radius,
     round = Math.sqrt(mu / low),
     capture = Math.sqrt(2 * (o.energy + mu / low)) - round,
-    back = Math.sqrt(LEAVING ** 2 + (2 * mu) / low) - round,
+    back = Math.sqrt(moon.guide.homeSpeed ** 2 + (2 * mu) / low) - round,
     way = followLeaving(o);
   return {
     affords: deltaVLeft(f) >= (capture + back) * SURE,
@@ -119,11 +122,11 @@ export function returnMissing(
     least = need ?? homeNeed(o);
   if (least !== null && have < least) return shortText(least, have, need ? '約' : '少なくとも') + REFUEL;
   if (need !== null && lit < need) return nextStageText(need, lit);
-  const wait = homewardIn(o.normal, o.universalTime),
+  const wait = homewardIn(o.normal, o.universalTime, satelliteById(o.bodyId) ?? MOON),
     tilt = (orbitInclination(o.r, o.relativeVelocity) ?? 0).toFixed(1);
   if (wait > 0 && Number.isFinite(wait))
     return (
-      '今の月の位置では、傾斜角 ' +
+      named('今のモナカの位置では、傾斜角 ', o.body) +
       tilt +
       '° のこの軌道から母星へ帰る噴射がありません。あと約 ' +
       untilText(Math.ceil(wait / 600) * 600) +

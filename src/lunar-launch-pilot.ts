@@ -31,7 +31,7 @@ import {
   type LaunchForecast
 } from './lunar-launch-law.js';
 import {attitudeTarget} from './navigation.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {standHeight, swingSeconds} from './rocket-landing.js';
 import {separationDue} from './stage-fuel.js';
 import {noseRate, thrustTurn, turnLead} from './thrust-turn.js';
@@ -244,11 +244,11 @@ export class LunarLaunchPilot {
       const lit = f.parts.some(
         p =>
           f.active.has(p.id) &&
-          PARTS[p.type].thrustMedium === 'independent' &&
+          spec(p).thrustMedium === 'independent' &&
           !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) ?? 0) > 0.001)
       );
       if (f.started && lit) break;
-      if (!f.parts.some(p => PARTS[p.type].thrustMedium === 'independent' && p.stage > f.stage)) return false;
+      if (!f.parts.some(p => spec(p).thrustMedium === 'independent' && p.stage > f.stage)) return false;
       f.throttle = 0;
       f.stageNext();
     }

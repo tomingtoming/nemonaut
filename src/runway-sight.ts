@@ -6,6 +6,7 @@ import {bodyUp} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import {RUNWAY, runwayApproach, runwayThreshold} from './runway-navigation.js';
 import type {Flight} from './core.js';
+import {playerName} from './player-name.js';
 
 export interface RunwaySight {
   /** Metres to the runway's near end for the chosen direction. */
@@ -70,7 +71,7 @@ export function runwayObstacle(
     if (!there || !onRunway(there)) continue;
     const ahead = (here.remaining - there.remaining) * (eastward ? 1 : -1);
     if (ahead > 0 && (!nearest || ahead < nearest.ahead))
-      nearest = {name: v.vesselName || '名称未設定の機体', ahead};
+      nearest = {name: playerName(v.vesselName) || '名称未設定の機体', ahead};
   }
   return nearest;
 }

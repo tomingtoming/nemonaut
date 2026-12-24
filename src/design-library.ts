@@ -84,7 +84,8 @@ export function appendDesign(
   savedAt: number = Date.now()
 ): DesignLibrary {
   const valid = readDesignLibrary(library);
-  if (valid.designs.length >= 100) throw Error('設計一覧は100件までです。JSON出力で機体を保管してください。');
+  if (valid.designs.length >= 100)
+    throw Error('設計一覧は100件までです。「書き出す」で機体をファイルに残せます。');
   return readDesignLibrary({
     ...valid,
     designs: [

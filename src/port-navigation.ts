@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {partRotation} from './aero.js';
 import type {MovingVessel, NavigationPart} from './relative-navigation.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -41,9 +41,9 @@ export function portPose<P extends NavigationPart>(
   id: string | null | undefined
 ): PortPose<P> | null {
   const p = v.parts.find(p => p.id === id);
-  if (!p || !PARTS[p.type].docking) return null;
+  if (!p || !spec(p).docking) return null;
   const q = v.q.clone().multiply(partRotation(p)),
-    position = new T.Vector3(0, PARTS[p.type].dockFace, 0)
+    position = new T.Vector3(0, spec(p).dockFace, 0)
       .applyQuaternion(q)
       .add(new T.Vector3(...p.p).applyQuaternion(v.q))
       .add(v.pos),

@@ -33,7 +33,7 @@ import * as T from 'three';
 import {validateTransferGuide, type TransferGuide} from './lunar-transfer.js';
 import {Flight, statistics, validateCraft, type FlightPart, type WheelMotion} from './core.js';
 import {suspensionTravel} from './landing-gear.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {bodyOrbitState} from './celestial.js';
 import {SAS_MODES} from './navigation.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -57,7 +57,7 @@ const numbers: Readonly<Record<NumberKey, readonly [number, number]>> = {
   throttle: [0, 1],
   ballast: [0, 1],
   trim: [-0.6, 0.6],
-  maxAltitude: [0, 1e10],
+  maxAltitude: [0, 1e12],
   landedTime: [0, 1e12]
 };
 /** Saved flight flags and numbers (validated against flags/numbers on load). */
@@ -295,7 +295,7 @@ export function loadFlight(
   const children = value.detached ?? [];
   check(Array.isArray(children) && children.length <= 400);
   check(FLIGHT_ENVIRONMENTS.includes(value.environment));
-  vector(value.pos, 3, 1e10);
+  vector(value.pos, 3, 1e12);
   vector(value.vel, 3, 1e6);
   vector(value.omega, 3, 1e4);
   quaternion(value.q);
@@ -332,9 +332,9 @@ export function loadFlight(
   }
   check(Number.isInteger(value.state.stage));
   const ids = new Set(byId.keys()),
-    tankIds = new Set(parts.filter(p => PARTS[p.type].fuel || PARTS[p.type].monoprop).map(p => p.id));
+    tankIds = new Set(parts.filter(p => spec(p).fuel || spec(p).monoprop).map(p => p.id));
   const fuel = entries(value.fuel, tankIds, (v, id) => {
-    const d = PARTS[savedPart(byId, id).type],
+    const d = spec(savedPart(byId, id)),
       capacity = d.fuel || d.monoprop;
     check(capacity !== undefined && Number.isFinite(v) && v >= 0 && v <= capacity);
     return v;
@@ -346,7 +346,7 @@ export function loadFlight(
       new Set(value.active).size === value.active.length &&
       value.active.every(id => {
         const p = byId.get(id);
-        return p !== undefined && !!PARTS[p.type].thrust;
+        return p !== undefined && !!spec(p).thrust;
       })
   );
   const deflections = entries(value.deflections, ids, v => {
@@ -356,14 +356,14 @@ export function loadFlight(
     gimbals = entries(value.gimbals, ids, v => new T.Vector3(...vector(v, 3, Math.PI))),
     wheelMotion = entries(
       value.wheelMotion,
-      new Set(parts.filter(p => PARTS[p.type].wheel).map(p => p.id)),
+      new Set(parts.filter(p => spec(p).wheel).map(p => p.id)),
       (v, id) => {
         check(
           v &&
             (['angle', 'speed', 'steer'] as const).every(k => Number.isFinite(v[k]) && Math.abs(v[k]) < 1e6)
         );
         const savedTravel = v.travel === undefined ? 0.18 : v.travel, // All legacy wheels used 0.18 m.
-          anchor = v.anchor === undefined ? undefined : vector(v.anchor, 3, 1e9);
+          anchor = v.anchor === undefined ? undefined : vector(v.anchor, 3, 1e12);
         check(Number.isFinite(savedTravel) && savedTravel > 0);
         const travel = suspensionTravel(savedPart(byId, id).type);
         check(
@@ -381,7 +381,7 @@ export function loadFlight(
         };
       }
     ),
-    chuteIds = new Set(parts.filter(p => PARTS[p.type].parachute).map(p => p.id)),
+    chuteIds = new Set(parts.filter(p => spec(p).parachute).map(p => p.id)),
     chutes = entries(value.chutes, chuteIds, v => {
       check(
         v &&
@@ -393,7 +393,7 @@ export function loadFlight(
       return {status: v.status, fraction: v.fraction};
     });
   check(chutes.size === chuteIds.size);
-  const observationIds = new Set(parts.filter(p => PARTS[p.type].surfaceObservation === true).map(p => p.id)),
+  const observationIds = new Set(parts.filter(p => spec(p).surfaceObservation === true).map(p => p.id)),
     observations =
       value.observations === undefined
         ? createObservations(parts)
@@ -427,12 +427,12 @@ export function loadFlight(
             };
           });
   check(observations.size === observationIds.size);
-  const batteryIds = new Set(parts.filter(p => PARTS[p.type].battery).map(p => p.id)),
+  const batteryIds = new Set(parts.filter(p => spec(p).battery).map(p => p.id)),
     charge =
       value.charge === undefined
         ? createCharge(parts)
         : entries(value.charge, batteryIds, (v, id) => {
-            const battery = PARTS[savedPart(byId, id).type].battery;
+            const battery = spec(savedPart(byId, id)).battery;
             check(battery !== undefined && Number.isFinite(v) && v >= 0 && v <= battery);
             return v;
           });
@@ -460,7 +460,7 @@ export function loadFlight(
     value.thermal === undefined
       ? createThermal(parts)
       : entries(value.thermal, ids, (v, id) => {
-          const d = PARTS[savedPart(byId, id).type];
+          const d = spec(savedPart(byId, id));
           check(
             v &&
               Number.isFinite(v.temperature) &&

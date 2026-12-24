@@ -1,9 +1,10 @@
+import {frozenLivery} from './craft-livery.js';
 import {randomId} from './random-id.js';
 import {assertLaunchClear} from './launch-clearance.js';
 import {validUniversalTime, setUniversalTime} from './universal-time.js';
 import {normalizeSymmetry} from './symmetry.js';
 import {Flight, validateCraft, type FlightPart} from './core.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {loadFlight, type SavedFlight} from './flight-save.js';
 import {fleet} from './fleet.js';
 import {FLIGHT_ENVIRONMENTS} from './flight-environments.js';
@@ -49,7 +50,7 @@ export function launchIntoFleet(
   if (!FLIGHT_ENVIRONMENTS.includes(environment) || typeof name !== 'string')
     throw Error('出発条件が不正です');
   const checked = validateCraft({version: 1, parts});
-  if (checked.filter(p => !p.parent).length !== 1 || !checked.some(p => PARTS[p.type].control))
+  if (checked.filter(p => !p.parent).length !== 1 || !checked.some(p => spec(p).control))
     throw Error('出発には接続済みの機体と制御装置が必要です');
   let previous: Flight | null = null,
     launched: Flight | null = null;
@@ -62,7 +63,7 @@ export function launchIntoFleet(
     const time = validUniversalTime(universalTime ?? previous?.universalTime ?? 0);
     if (previous && time !== previous.universalTime) throw Error('出発時の共通時刻が保存と一致しません');
     const fresh = freshLaunchParts(checked, used);
-    launched = new Flight(fresh, environment, time);
+    launched = new Flight(frozenLivery(fresh, name), environment, time);
     turnToEast(launched);
     const base = name.trim().slice(0, 70) || '新しい機体',
       names = new Set(others.map(v => v.vesselName));

@@ -22,8 +22,8 @@ export async function extract(root = new URL('../dist/', import.meta.url)) {
     found.get(s).add(where);
   };
   // Every string literal and template piece (head, middle, tail) of each shipped module. Comments are
-  // not strings, and templates nested inside ${...} are visited as nodes of their own.
-  for (const f of (await readdir(root)).filter(f => f.endsWith('.js'))) {
+  // not strings (nor are the search words of part-search.js shown), and templates nested inside ${...} are visited as nodes of their own.
+  for (const f of (await readdir(root)).filter(f => f.endsWith('.js') && f !== 'part-search.js')) {
     const source = ts.createSourceFile(
       f,
       await readFile(new URL(f, root), 'utf8'),

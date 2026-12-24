@@ -3,7 +3,8 @@
 // side effects.
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
-import {MOON, bodyState, bodyUp, bodyOrbitState} from './celestial.js';
+import {SATELLITES, type Satellite} from './bodies.js';
+import {bodyState, bodyUp, bodyOrbitState} from './celestial.js';
 import {
   FlightScenery,
   MOON_NOISE_FRAME,
@@ -30,9 +31,26 @@ import {currentFlight, flightCenter} from './current-flight.js';
 import {sceneCore, mat, mainRenderQuality} from './scene.js';
 import {assets} from './asset-loader.js';
 import {disposeVisuals} from './part-visuals.js';
-let surfacePatch: T.Mesh, moonPatch: T.Mesh;
-let planetGlobe: T.Mesh, moonGlobe: T.Mesh, groundFacilities: T.Group, runwaySite: T.Group;
-let moonGround: BodyGround, moonGlobeMaterial: T.Material, moonPatchMaterial: T.Material;
+let surfacePatch: T.Mesh, planetGlobe: T.Mesh, groundFacilities: T.Group, runwaySite: T.Group;
+/** What is drawn of a moon: its standing ground, and the cap under a craft that is close to it. */
+interface MoonView {
+  moon: Satellite;
+  ground: BodyGround;
+  globe: T.Mesh;
+  globeMaterial: T.Material;
+  patch: T.Mesh;
+  patchMaterial: T.Material;
+  /** What the cap covers of the standing ground now. */
+  cap: {up: T.Vector3; reach: number} | null;
+}
+const moonViews: MoonView[] = [];
+/** Brings the moons to where they are now, turned as they are. */
+function placeMoons(time: number): void {
+  for (const {moon, globe} of moonViews) {
+    globe.position.copy(bodyState(moon, time).position);
+    globe.quaternion.copy(surfaceOrientation(time, moon));
+  }
+}
 let rocks: MoonRocks | null = null;
 const rockEye = new T.Vector3(),
   rockCraft = new T.Vector3();
@@ -133,7 +151,7 @@ export function buildTestWorld(time: number) {
         disposeVisuals(o);
         testWorld.remove(o);
       }
-    moonGlobe.position.copy(bodyState(MOON, time).position);
+    placeMoons(time);
     addCampus();
     return;
   }
@@ -141,7 +159,7 @@ export function buildTestWorld(time: number) {
   building ??= worldStages(time);
   while (!building.next().done);
   building = undefined;
-  moonGlobe.position.copy(bodyState(MOON, time).position);
+  placeMoons(time);
 }
 /** The stages of the build, between two of which the background build lets frames through. */
 let building: Generator<void, void, void> | undefined;
@@ -169,30 +187,37 @@ function* worldStages(time: number): Generator<void, void, void> {
   planetGlobe.position.copy(center);
   testWorld.add(planetGlobe);
   yield;
-  moonGlobeMaterial = moonMaterial({tier, ground: true});
-  moonGround = bodyGround(MOON.radius, moonGlobeMaterial);
-  moonGlobe = moonGround.mesh;
-  moonGlobe.layers.set(1);
-  moonGlobe.position.copy(bodyState(MOON, time).position);
-  testWorld.add(moonGlobe);
-  yield;
   patchMaterial = surfaceMaterial({tier, relief: true});
   surfacePatch = new T.Mesh(surfaceCap(PLANET.radius, PATCH_EXTENT * PLANET.radius), patchMaterial);
   yield;
   const scenery = new FlightScenery(testWorld, tier);
-  moonPatchMaterial = moonMaterial({tier, relief: true});
   state.flightScenery = scenery;
-  scenery.track(moonGlobeMaterial, moonPatchMaterial);
-  yield;
-  moonPatch = new T.Mesh(surfaceCap(MOON.radius, MOON_CAP), moonPatchMaterial);
-  surfacePatch.receiveShadow = moonPatch.receiveShadow = true;
-  surfacePatch.frustumCulled = moonPatch.frustumCulled = false;
+  moonViews.length = 0;
+  for (const moon of SATELLITES) {
+    const globeMaterial = moonMaterial({tier, ground: true, moon}),
+      patchMaterial = moonMaterial({tier, relief: true, moon}),
+      ground = bodyGround(moon.radius, globeMaterial, moon.surface.highest),
+      globe = ground.mesh,
+      patch = new T.Mesh(surfaceCap(moon.radius, MOON_CAP), patchMaterial);
+    globe.layers.set(1);
+    globe.renderOrder = 6;
+    patch.receiveShadow = true;
+    patch.frustumCulled = false;
+    patch.visible = false;
+    patch.renderOrder = 5;
+    scenery.track(globeMaterial, patchMaterial);
+    moonViews.push({moon, ground, globe, globeMaterial, patch, patchMaterial, cap: null});
+    testWorld.add(globe, patch);
+    yield;
+  }
+  placeMoons(time);
+  surfacePatch.receiveShadow = true;
+  surfacePatch.frustumCulled = false;
   // The ground under the camera is drawn after the scenery that stands on it: three.js sorts opaque
   // objects by the distance of their origin, and these would otherwise be shaded under the whole pad
   // (1 ms on the pad with the reversed depth buffer; see scene-depth.ts).
-  surfacePatch.renderOrder = moonPatch.renderOrder = planetGlobe.renderOrder = 5;
-  moonGlobe.renderOrder = 6;
-  testWorld.add(surfacePatch, moonPatch);
+  surfacePatch.renderOrder = planetGlobe.renderOrder = 5;
+  testWorld.add(surfacePatch);
   yield;
   rocks = moonRocks(tier, MOON_NOISE_FRAME);
   if (rocks) testWorld.add(rocks.mesh);
@@ -232,7 +257,7 @@ export const warmFlightWorld = (): void => {
 export function updateWorldGeometry() {
   const fl = currentFlight(),
     o = fl.orbit || bodyOrbitState(flightCenter(), fl.vel, fl.universalTime);
-  moonGlobe.position.copy(bodyState(MOON, fl.universalTime).position);
+  placeMoons(fl.universalTime);
   groundFacilities.quaternion.copy(surfaceOrientation(fl.universalTime));
   groundFacilities.position.copy(center);
   const up = bodyUp(fl.pos, fl.universalTime);
@@ -253,23 +278,34 @@ export function updateWorldGeometry() {
         0.8 * PATCH_EXTENT * o.body.radius
     );
   }
-  updateMoonGround(own ? null : up, fl.pos, camera);
+  if (rocks) rocks.mesh.visible = false;
+  for (const view of moonViews) updateMoonGround(view, view.moon.id === o.bodyId ? up : null, fl.pos, camera);
 }
 function placeCap(cap: T.Mesh, up: T.Vector3, radius: number, center: T.Vector3) {
   cap.position.copy(up).multiplyScalar(radius).add(center);
   cap.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), up);
 }
+/** Picks the moons' ground anew for another eye at the camera's place (place-environment.ts). */
+export function viewMoonGround(eye: T.PerspectiveCamera): void {
+  for (const {ground, globe, cap} of moonViews) if (globe.visible) ground.view(eye, globe.position, cap);
+}
 const moonEye = new T.Vector3();
 const moonRings = capRings(MOON_CAP);
 /**
- * The Moon: its standing ground (body-ground.ts) and, near it, the cap under the craft (`up` is null while the
+ * A moon: its standing ground (body-ground.ts) and, near it, the cap under the craft (`up` is null while the
  * craft belongs to the planet). The cap is exact where the craft stands and carries the fine shapes, but what
  * it draws far off slides; so it draws in from a hundred metres up, and from two kilometres it is gone.
  */
-function updateMoonGround(up: T.Vector3 | null, craft: T.Vector3, camera: T.PerspectiveCamera) {
-  const center = moonGlobe.position,
-    height = craft.distanceTo(center) - MOON.radius,
-    eyeHeight = camera.position.distanceTo(center) - MOON.radius;
+function updateMoonGround(
+  view: MoonView,
+  up: T.Vector3 | null,
+  craft: T.Vector3,
+  camera: T.PerspectiveCamera
+) {
+  const {moon, ground, globe, globeMaterial, patch, patchMaterial} = view,
+    center = globe.position,
+    height = craft.distanceTo(center) - moon.radius,
+    eyeHeight = camera.position.distanceTo(center) - moon.radius;
   let ring = -1;
   if (up) {
     const reach = MOON_CAP * Math.max(0, 1 - Math.max(0, height - 100) / 2400) ** 2.5;
@@ -277,26 +313,27 @@ function updateMoonGround(up: T.Vector3 | null, craft: T.Vector3, camera: T.Pers
     if (moonRings[Math.max(ring, 0)] < 300) ring = -1;
   }
   const edge = ring < 0 ? 0 : moonRings[ring];
-  moonPatch.visible = ring >= 0;
+  view.cap = up && edge ? {up, reach: edge - 1400} : null;
+  patch.visible = ring >= 0;
   if (up && ring >= 0) {
-    placeCap(moonPatch, up, MOON.radius, center);
+    placeCap(patch, up, moon.radius, center);
     // A fan of three indices a spoke, then six to each ring.
-    moonPatch.geometry.setDrawRange(0, CAP_SPOKES * (3 + 6 * ring));
+    patch.geometry.setDrawRange(0, CAP_SPOKES * (3 + 6 * ring));
   }
-  if (rocks) {
-    rocks.mesh.visible = !!up;
-    if (up) rocks.view(rockEye.copy(camera.position).sub(center), rockCraft.copy(flightCenter()).sub(center));
+  if (rocks && up) {
+    rocks.mesh.visible = true;
+    rocks.view(rockEye.copy(camera.position).sub(center), rockCraft.copy(flightCenter()).sub(center), moon);
   }
   setMoonRelief(
-    [moonGlobeMaterial, moonPatchMaterial],
+    [globeMaterial, patchMaterial],
     moonEye.copy(camera.position).sub(center).normalize(),
     eyeHeight,
     height,
     // (what lies well under the cap is not drawn at all)
-    moonGround.view(camera, center, up && edge ? {up, reach: edge - 1400} : null)
+    ground.view(camera, center, view.cap)
   );
-  setMoonCap(moonGlobeMaterial, up, edge);
+  setMoonCap(globeMaterial, up, edge);
   // From the ground itself the cap holds all there is to see, the tops of hills beyond the horizon included.
-  if (edge && Math.sqrt(2 * MOON.radius * Math.max(eyeHeight, 0)) + 26000 < edge - 1400)
-    moonGlobe.visible = false;
+  if (edge && Math.sqrt(2 * moon.radius * Math.max(eyeHeight, 0)) + 26000 < edge - 1400)
+    globe.visible = false;
 }

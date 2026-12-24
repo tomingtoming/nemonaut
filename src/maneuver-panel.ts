@@ -1,5 +1,7 @@
+import {satelliteById} from './bodies.js';
+import {named as aboutMoon} from './body-names.js';
 import {HELD} from './attitude-hold.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {canControl} from './fleet.js';
 import {storageKey} from './app-id.js';
 import {ManeuverSession, remainingBurnPlan} from './maneuver-session.js';
@@ -247,7 +249,7 @@ export function mountManeuverPanel(
         if (!on) claim();
       }
       transit = f;
-      message = '月の重力圏に入ると、次のマニューバを計算し直して続けます';
+      message = aboutMoon('モナカの重力圏に入ると、次のマニューバを計算し直して続けます', moonAhead(f));
       return '';
     }
     transit = null;
@@ -486,7 +488,7 @@ export function mountManeuverPanel(
       if (ui) configure(ui);
     }
     button.hidden =
-      !f || atCenter || !canControl(f) || !f.parts.some(p => PARTS[p.type].thrustMedium === 'independent');
+      !f || atCenter || !canControl(f) || !f.parts.some(p => spec(p).thrustMedium === 'independent');
     if (button.hidden || !f) {
       close();
       return;
@@ -648,7 +650,7 @@ export function mountManeuverPanel(
   function step(f: ManeuverPanelFlight, dt: number, manual = false) {
     if (transit) {
       if (transit !== f) stop('機体の切り替え');
-      else if (f.orbit?.bodyId === 'moon' || !encounterAhead(f)) goOn(f);
+      else if (satelliteById(f.orbit?.bodyId) || !encounterAhead(f)) goOn(f);
       return;
     }
     const was = session.owner;
@@ -665,6 +667,7 @@ export function mountManeuverPanel(
     const enter = f.orbit && followEncounter(f.orbit)?.enter;
     return enter == null ? null : enter - f.universalTime;
   }
+  const moonAhead = (f: ManeuverPanelFlight) => f.orbit && followEncounter(f.orbit)?.body;
   /** Starts from the buttons: the plan of the vessel, or the next one where that is done or was taken out. */
   function begin(all: boolean): string {
     const f = getState().flight;
@@ -676,7 +679,10 @@ export function mountManeuverPanel(
       }
       const way = advanceChain(f);
       if (way.kind === 'wait')
-        return '月の重力圏に入ると計算し直します。入るまで待つ間も続けるのは「すべて実行」です';
+        return aboutMoon(
+          'モナカの重力圏に入ると計算し直します。入るまで待つ間も続けるのは「すべて実行」です',
+          moonAhead(f)
+        );
       if (way.kind !== 'next') return way.reason;
     }
     return engage(false, all);
@@ -685,14 +691,15 @@ export function mountManeuverPanel(
     if (transit) {
       const f = transit,
         wait = encounterAhead(f),
+        moon = moonAhead(f),
         {number, total} = planNumber(f);
       return {
         id: 'burn',
         name: '自動噴射 マニューバ ' + (number + 1) + '/' + total,
-        phase: '月の重力圏に入るのを待っています',
+        phase: aboutMoon('モナカの重力圏に入るのを待っています', moon),
         next:
-          (wait === null ? '' : '月の重力圏まで ' + formatDuration(wait) + ' · ') +
-          '入ったら月を回る噴射を計算し直します',
+          (wait === null ? '' : aboutMoon('モナカの重力圏まで ', moon) + formatDuration(wait) + ' · ') +
+          aboutMoon('入ったらモナカを回る噴射を計算し直します', moon),
         steers: true,
         stop: () => {
           stop();
@@ -800,7 +807,7 @@ export function mountManeuverPanel(
         ? null
         : {
             key: 'moon',
-            event: '月の重力圏まで',
+            event: aboutMoon('モナカの重力圏まで', moonAhead(f)),
             eventIn: wait,
             // Past its edge, so that the last stretch before it is not flown at 1×.
             coast: wait + 5,

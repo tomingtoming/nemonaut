@@ -1,0 +1,140 @@
+// What the parts of a craft wear: its livery, measured and laid out on it as it stands, or frozen as it took off.
+// Pure (vector maths of three.js only).
+import type {Part} from './catalog.js';
+import {lettersOf, liveryCode, readLivery, type Livery, type LiveryFrame} from './livery-plan.js';
+import {lettered} from './livery-schemes.js';
+import {craftLivery, measureCraft, unpainted} from './livery-frame.js';
+import {CraftSurfaces, layingMarks, layoutMarks, type Terrain} from './livery-layout.js';
+import {fitting, layoutDetails, type CraftDetails} from './livery-details.js';
+import type {DetailStyle, SkinDetailPatch} from './skin-details.js';
+
+/**
+ * What was found out about the last few craft, by what they are made of: a craft is laid out once, not again when it
+ * is drawn anew, painted, undone, or taken to the runway, where its parts get new names.
+ */
+interface Known {
+  /** Goes by the parts' names, and holds for a craft with the same ones. */
+  ids: string;
+  terrain: Terrain;
+  marks: Map<string, LiveryFrame>;
+  /** The fittings of each part, in the order of the parts. */
+  details: Map<string, (readonly SkinDetailPatch[] | undefined)[]>;
+}
+const known = new Map<string, Known>();
+/** Keeps what `make` gives under `key`, and the last `most` of them. */
+function kept<V>(store: Map<string, V>, key: string, most: number, make: () => V): V {
+  const value = store.get(key) ?? make();
+  store.delete(key);
+  store.set(key, value);
+  for (const oldest of store.keys()) {
+    if (store.size <= most) break;
+    store.delete(oldest);
+  }
+  return value;
+}
+function about(parts: readonly Part[]): Known {
+  const at = new Map(parts.map((p, i) => [p.id, i])),
+    ids = parts.map(p => p.id).join(' '),
+    craft = kept(
+      known,
+      JSON.stringify(
+        parts.map(p => [p.type, p.p, p.r, at.get(p.parent ?? '') ?? -1, p.attachment?.mode, p.shape])
+      ),
+      6,
+      (): Known => ({ids, terrain: {taken: new Map()}, marks: new Map(), details: new Map()})
+    );
+  if (craft.ids !== ids) Object.assign(craft, {ids, terrain: {taken: new Map()}});
+  return craft;
+}
+const surfaces = (parts: readonly Part[], livery: Livery, {terrain}: Known) =>
+  new CraftSurfaces(parts, livery, (terrain.measured ??= measureCraft(parts)), terrain);
+/** The frame of a craft with the marks of a livery in their places. */
+export function laidOut(parts: readonly Part[], livery: Livery): LiveryFrame {
+  const craft = about(parts);
+  return kept(craft.marks, liveryCode(livery), 8, () => {
+    const hull = surfaces(parts, livery, craft);
+    return {...hull.measured.frame, marks: layoutMarks(hull)};
+  });
+}
+/** Its frame with the marks of what it looked like before, while the new ones have not been laid out; else null. */
+export function provisional(parts: readonly Part[], livery: Livery, before: LiveryFrame): LiveryFrame | null {
+  const craft = about(parts);
+  return craft.marks.has(liveryCode(livery))
+    ? null
+    : {...(craft.terrain.measured ??= measureCraft(parts)).frame, marks: before.marks};
+}
+/** Lays a craft out a step at a time and remembers it, so that laidOut() and fitted() have it at hand. */
+export function* layingOut(
+  parts: readonly Part[],
+  livery: Livery,
+  style: DetailStyle
+): Generator<void, void> {
+  const craft = about(parts),
+    hull = surfaces(parts, livery, craft);
+  yield;
+  const marks = yield* layingMarks(hull),
+    frame = {...hull.measured.frame, marks};
+  kept(craft.marks, liveryCode(livery), 8, () => frame);
+  const details = yield* fitting(hull, marks, style);
+  kept(craft.details, style + liveryCode(livery, false, frame), 4, () => parts.map(p => details.get(p.id)));
+}
+/** The fittings of a craft in a livery whose marks have been laid out. */
+export function fitted(
+  parts: readonly Part[],
+  {livery, frame}: CraftDress,
+  style: DetailStyle
+): CraftDetails {
+  const craft = about(parts),
+    lists = kept(craft.details, style + liveryCode(livery, false, frame), 4, () => {
+      const details = layoutDetails(surfaces(parts, livery, craft), frame.marks ?? [], style);
+      return parts.map(p => details.get(p.id));
+    });
+  return new Map(
+    parts.flatMap((p, i): [string, readonly SkinDetailPatch[]][] => {
+      const list = lists[i];
+      return list ? [[p.id, list]] : [];
+    })
+  );
+}
+/**
+ * What each part of a craft wears: the code of its livery and the frame it hangs in. `measured`: a craft in the
+ * workshop, measured as it stands; in flight the frame that was frozen at take-off counts.
+ */
+export interface CraftDress {
+  livery: Livery;
+  frame: LiveryFrame;
+  of(p: {paint?: string}): {livery: Livery; frame: LiveryFrame};
+}
+export function craftDress(
+  parts: readonly Part[],
+  measured: boolean,
+  craftName = '',
+  layOut: (parts: readonly Part[], livery: Livery) => LiveryFrame = laidOut
+): CraftDress {
+  const common = craftLivery(parts),
+    letters = lettersOf(craftName),
+    named = (l: Livery): Livery => lettered(l, letters),
+    livery = named(common?.livery ?? unpainted(parts)),
+    own = (!measured && parts.map(p => readLivery(p.paint)?.frame).find(f => f)) || layOut(parts, livery);
+  return {
+    livery,
+    frame: own,
+    of(p) {
+      const worn = readLivery(p.paint);
+      return {
+        livery: worn && (worn.own || !measured) ? named(worn.livery) : livery,
+        // Lane F: a part of a ship within the craft may bring the frame of that ship along with paint of its own.
+        frame: ((!measured || worn?.own) && worn?.frame) || own
+      };
+    }
+  };
+}
+/** The parts of a craft that takes off: every one carries its livery and the frame, whatever becomes of it. */
+export function frozenLivery<P extends Part>(parts: readonly P[], craftName: string): P[] {
+  if (!parts.length) return [];
+  const dress = craftDress(parts, true, craftName);
+  return parts.map(p => {
+    const {livery, frame} = dress.of(p);
+    return {...p, paint: liveryCode(livery, readLivery(p.paint)?.own ?? false, frame)};
+  });
+}

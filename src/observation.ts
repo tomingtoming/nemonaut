@@ -1,4 +1,4 @@
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import * as T from 'three';
 import {DELIVERY_SITE, DELIVERY_SITES, deliveryDistance, type DeliverySite} from './delivery-sites.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
@@ -51,11 +51,11 @@ type LiveObservationVessel = ObservationStatusVessel &
     telemetry: {power?: Pick<import('./power.js').PowerReading, 'ratio' | 'eclipse'> | null};
   };
 export function createObservations(
-  parts: readonly Pick<import('./catalog.js').Part, 'id' | 'type'>[]
+  parts: readonly Pick<import('./catalog.js').Part, 'id' | 'type' | 'shape'>[]
 ): ObservationMap {
   return new Map<string, ObservationState>(
     parts
-      .filter(p => PARTS[p.type].surfaceObservation === true)
+      .filter(p => spec(p).surfaceObservation === true)
       .map(p => [p.id, {enabled: false, day: 0, night: 0}])
   );
 }

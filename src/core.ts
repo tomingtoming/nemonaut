@@ -1,3 +1,5 @@
+import {startAtMoon} from './flight-environments.js';
+import {validateShape, validateCuts} from './shape-check.js';
 import {randomId} from './random-id.js';
 import {withinLegacyPositionLimit} from './part-save-frame.js';
 import {instrumentForward, instrumentRotation, usesAxialControls} from './command-frame.js';
@@ -63,14 +65,23 @@ import {createCharge, powerStep, type ChargeMap, type PowerReading} from './powe
 import {maneuverDirection, advanceManeuver, type ManeuverNodeRecord} from './maneuver-node.js';
 import {validateSymmetry} from './symmetry.js';
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
+import {isPartType, PARTS, spec, type Part} from './catalog.js';
 import {shroudedEngines} from './engine-shrouds.js';
 import RAPIER from './physics.js';
 import {wingLoads} from './wing-loads.js';
 import {AOA_LIMIT, mainWings, protectPitch, wingAngleOfAttack} from './aoa-protection.js';
-import {wingSections, sectionCamberLift, spoilerTarget, type SpoilerMode} from './wing-section.js';
-import {wingAspects, wingSurfaces, panelAspect, wingThickness, type WingSurface} from './wing-aspect.js';
+import {loadLimit} from './load-limit.js';
+import {wingSections, deflected, sectionCamberLift, spoilerTarget, type SpoilerMode} from './wing-section.js';
 import {
+  sectionSound,
+  wingAspects,
+  wingSurfaces,
+  panelAspect,
+  wingThickness,
+  type WingSurface
+} from './wing-aspect.js';
+import {
+  boxCenter,
   partRotation,
   partMass,
   partCenter,
@@ -84,9 +95,8 @@ import {
   type MassPart,
   type AeroAnalysis
 } from './aero.js';
-import {PLANET, VACUUM, atmosphere} from './planet.js';
+import {PLANET, bodyAir, type atmosphere} from './planet.js';
 import {
-  MOON,
   referenceBody,
   bodyState,
   bodyAltitude,
@@ -94,7 +104,7 @@ import {
   bodyGravity,
   bodyOrbitState,
   advanceCelestialOrbit,
-  lunarTrial,
+  moonTrial,
   type OrbitState
 } from './celestial.js';
 import {parachuteStep, parachuteDrag, type ParachuteState} from './recovery.js';
@@ -257,7 +267,7 @@ export function validateCraft<A extends FlightPart[] = FlightPart[]>(
   const ids = new Set();
   for (const p of value.parts) {
     if (
-      !Object.hasOwn(PARTS, p.type) ||
+      !isPartType(p.type) ||
       typeof p.id !== 'string' ||
       ids.has(p.id) ||
       !(['p', 'r'] as const).every(
@@ -272,9 +282,10 @@ export function validateCraft<A extends FlightPart[] = FlightPart[]>(
       p.stage > 9
     )
       throw Error('部品データが不正です。');
+    validateShape(p);
     if (
       p.referenceDirection !== undefined &&
-      (!PARTS[p.type].commandFrame ||
+      (!spec(p).commandFrame ||
         !Number.isInteger(p.referenceDirection) ||
         p.referenceDirection < 0 ||
         p.referenceDirection > 3)
@@ -282,8 +293,10 @@ export function validateCraft<A extends FlightPart[] = FlightPart[]>(
       throw Error('操縦基準が不正です');
     for (const key of [
       'cargoOpen',
+      'solarOpen',
       'reactionEnabled',
       'steeringEnabled',
+      'steeringReverse',
       'driveEnabled',
       'controlEnabled',
       'gimbalEnabled',
@@ -294,14 +307,18 @@ export function validateCraft<A extends FlightPart[] = FlightPart[]>(
       'fuelEnabled'
     ] as const)
       if (p[key] !== undefined && typeof p[key] !== 'boolean') throw Error('部品の操作設定が不正です。');
-    if (p.cargoOpen !== undefined && !PARTS[p.type].cargoBay) throw Error('貨物扉は貨物胴体の設定です。');
-    if (p.fuelEnabled !== undefined && !PARTS[p.type].fuel && !PARTS[p.type].monoprop)
+    if (p.solarOpen !== undefined && !spec(p).solarPanels)
+      throw Error('太陽翼の開閉は折りたたみ式の太陽翼の設定です。');
+    if (p.steeringReverse !== undefined && !spec(p).steer)
+      throw Error('逆向き操舵は操舵する車輪の設定です。');
+    if (p.cargoOpen !== undefined && !spec(p).cargoBay) throw Error('貨物扉は貨物胴体の設定です。');
+    if (p.fuelEnabled !== undefined && !spec(p).fuel && !spec(p).monoprop)
       throw Error('燃料使用は推進剤を持つ部品の設定です。');
-    if (p.fuelCrossfeed !== undefined && !PARTS[p.type].docking && !PARTS[p.type].decoupler)
+    if (p.fuelCrossfeed !== undefined && !spec(p).docking && !spec(p).decoupler)
       throw Error('燃料通過はポートと分離リングの設定です。');
     if (
       p.fuelLoad !== undefined &&
-      (!(PARTS[p.type].fuel || PARTS[p.type].monoprop) ||
+      (!(spec(p).fuel || spec(p).monoprop) ||
         !Number.isFinite(p.fuelLoad) ||
         p.fuelLoad < 0 ||
         p.fuelLoad > 1)
@@ -309,15 +326,12 @@ export function validateCraft<A extends FlightPart[] = FlightPart[]>(
       throw Error('燃料搭載量は0〜100%です。');
     if (
       p.thrustLimit !== undefined &&
-      (!PARTS[p.type].thrust || !Number.isFinite(p.thrustLimit) || p.thrustLimit < 0 || p.thrustLimit > 1)
+      (!spec(p).thrust || !Number.isFinite(p.thrustLimit) || p.thrustLimit < 0 || p.thrustLimit > 1)
     )
       throw Error('推力上限は0〜100%です。');
     if (
       p.controlLimit !== undefined &&
-      (!PARTS[p.type].controlAxis ||
-        !Number.isFinite(p.controlLimit) ||
-        p.controlLimit < 0 ||
-        p.controlLimit > 1)
+      (!spec(p).controlAxis || !Number.isFinite(p.controlLimit) || p.controlLimit < 0 || p.controlLimit > 1)
     )
       throw Error('舵角上限が不正です。');
     if (p.paint !== undefined && !isPaintId(p.paint)) throw Error('塗装の指定が不正です。');
@@ -352,16 +366,17 @@ export function validateCraft<A extends FlightPart[] = FlightPart[]>(
       const partner = value.parts.find(x => x.id === p.dockPartner);
       if (
         typeof p.dockPartner !== 'string' ||
-        !PARTS[p.type].docking ||
+        !spec(p).docking ||
         !partner ||
         partner === p ||
-        !PARTS[partner.type].docking ||
+        !spec(partner).docking ||
         partner.dockPartner !== p.id ||
         (p.parent !== partner.id && partner.parent !== p.id)
       )
         throw Error('ドッキング接続が不正です。');
     }
   validateSymmetry(value.parts);
+  validateCuts(value.parts);
   validateAttachments(value.parts);
   return structuredClone(value.parts);
 }
@@ -392,7 +407,7 @@ export function statistics(
     weightedIsp = 0;
   const com = new T.Vector3();
   for (const p of parts) {
-    const d = PARTS[p.type],
+    const d = spec(p),
       m = partMass(p, fuelRatio, ballast, thermal);
     mass += m;
     dry +=
@@ -419,9 +434,7 @@ export function statistics(
     com,
     twr: thrust / (mass * 9.81),
     dv: fuel
-      ? isp *
-        9.81 *
-        Math.log(mass / (dry + ballast * parts.reduce((s, p) => s + (PARTS[p.type].ballast || 0), 0)))
+      ? isp * 9.81 * Math.log(mass / (dry + ballast * parts.reduce((s, p) => s + (spec(p).ballast || 0), 0)))
       : 0,
     aero: aeroAnalysis(parts)
   };
@@ -432,7 +445,7 @@ const UNIT_COMMANDS = {pitch: {pitch: 1}, yaw: {yaw: 1}, roll: {roll: 1}} as con
 const touchAxes = new T.Matrix4(),
   touchRotation = new T.Quaternion();
 function extentY(p: AeroPart, q = new T.Quaternion()) {
-  const d = PARTS[p.type],
+  const d = spec(p),
     e = new T.Matrix4().makeRotationFromQuaternion(q.clone().multiply(partRotation(p))).elements;
   return (Math.abs(e[1]) * d.size[0] + Math.abs(e[5]) * d.size[1] + Math.abs(e[9]) * d.size[2]) / 2;
 }
@@ -442,7 +455,7 @@ export class Flight {
   declare body: import('./physics.js').RigidBody;
   private waterGeometry?: WaterGeometry;
   /** Whether any water sample was wet on the last step: SAS velocity modes read it before this step's loads. */
-  private afloat = false;
+  afloat = false;
   /** The pose a held (parked and quiet) step left the vessel in, once a solve has run from that rest. */
   private solvedRest?: {pos: T.Vector3; q: T.Quaternion};
   /** Whether solves have been skipped since the solver last ran. */
@@ -603,7 +616,7 @@ export class Flight {
     this.started = false;
     this.maxAltitude = 0;
     this.stats = statistics(parts);
-    this.floor = -Math.min(...parts.map(p => partCenter(p).y - extentY(p)));
+    this.floor = -Math.min(...parts.map(p => boxCenter(p).y - extentY(p)));
     this.pos.y = environment === 'water' ? -0.35 : this.floor + 0.1;
     this.active = new Set<string>();
     this.lastThrust = 0;
@@ -613,7 +626,7 @@ export class Flight {
     this.gimbals = new Map<string, T.Vector3>();
     this.telemetry = {contacts: 0};
     this.chutes = new Map<string, ParachuteState>(
-      this.parts.filter(p => PARTS[p.type].parachute).map(p => [p.id, {status: 'stowed', fraction: 0}])
+      this.parts.filter(p => spec(p).parachute).map(p => [p.id, {status: 'stowed', fraction: 0}])
     );
     this.landed = false;
     this.landedTime = 0;
@@ -661,7 +674,7 @@ export class Flight {
     }
     if (environment === 'transfer') {
       const engines = parts.filter(
-          p => PARTS[p.type].thrust && PARTS[p.type].thrustMedium === 'independent' && p.stage === 0
+          p => spec(p).thrust && spec(p).thrustMedium === 'independent' && p.stage === 0
         ),
         thrust = engines.reduce((s, p) => s + engineMaxThrust(p), 0),
         isp = thrust / engines.reduce((s, p) => s + engineMaxThrust(p) / vacuumIsp(p), 0);
@@ -677,14 +690,16 @@ export class Flight {
       this.sasMode = 'prograde';
       this.transferGuide = createTransferGuide(seed);
     }
-    if (environment === 'moon-surface') {
-      const moon = bodyState(MOON, universalTime);
-      this.pos.copy(moon.position).add(new T.Vector3(0, MOON.radius + this.floor + 0.1, 0));
-      this.vel.copy(moon.velocity);
+    const start = startAtMoon(environment);
+    if (start?.place === 'surface') {
+      const moon = bodyState(start.moon, universalTime);
+      this.pos.copy(moon.position).add(new T.Vector3(0, start.moon.radius + this.floor + 0.1, 0));
+      this.vel.copy(surfaceVelocity(centerOfMass(this), universalTime, start.moon));
+      this.omega.copy(surfaceAngularVelocity(start.moon));
       this.sasMode = 'radial';
     }
-    if (environment === 'moon-orbit') {
-      const trial = lunarTrial(universalTime);
+    if (start?.place === 'orbit') {
+      const trial = moonTrial(start.moon, universalTime, start.moon.guide.start);
       this.q.setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2);
       this.pos.copy(trial.pos).sub(this.stats.com.clone().applyQuaternion(this.q));
       this.vel.copy(trial.vel);
@@ -700,14 +715,14 @@ export class Flight {
     updateNavigationFrame(this, {reset: true});
   }
   get fuelRatio(): number {
-    const capacity = this.parts.reduce((s, p) => s + (PARTS[p.type].fuel || 0), 0);
+    const capacity = this.parts.reduce((s, p) => s + (spec(p).fuel || 0), 0);
     return capacity
-      ? this.parts.reduce((s, p) => s + (PARTS[p.type].fuel ? this.fuel.get(p.id) || 0 : 0), 0) / capacity
+      ? this.parts.reduce((s, p) => s + (spec(p).fuel ? this.fuel.get(p.id) || 0 : 0), 0) / capacity
       : 1;
   }
   set fuelRatio(value: number) {
     for (const p of this.parts) {
-      const fuel = PARTS[p.type].fuel;
+      const fuel = spec(p).fuel;
       if (fuel) this.fuel.set(p.id, fuel * Math.max(0, Math.min(1, value)));
     }
   }
@@ -789,13 +804,13 @@ export class Flight {
     if (!stagePressRuns(this.parts, this.stage)) return new Set<string>();
     this.stage++;
     for (const p of this.parts)
-      if (PARTS[p.type].parachute && p.stage === this.stage) {
+      if (spec(p).parachute && p.stage === this.stage) {
         const chute = this.chutes.get(p.id);
         if (chute?.status === 'stowed') chute.status = 'armed';
       }
-    for (const p of this.parts) if (p.stage === this.stage && PARTS[p.type].thrust) this.active.add(p.id);
+    for (const p of this.parts) if (p.stage === this.stage && spec(p).thrust) this.active.add(p.id);
     return this.separateRoots(
-      this.parts.filter(p => p.parent && PARTS[p.type].decoupler && p.stage === this.stage)
+      this.parts.filter(p => p.parent && spec(p).decoupler && p.stage === this.stage)
     );
   }
   canDecouplePart(id: string): boolean {
@@ -803,7 +818,7 @@ export class Flight {
     return !!(
       canControl(this) &&
       p?.parent &&
-      PARTS[p.type].decoupler &&
+      spec(p).decoupler &&
       cargoReleaseAllowed(this.parts, p) &&
       !this.thermal.get(id)?.failed
     );
@@ -817,7 +832,7 @@ export class Flight {
   separateRoots(roots: FlightPart[]): Set<string> {
     roots = roots.filter(p => cargoReleaseAllowed(this.parts, p));
     // A declared separation (fairing halves part sideways) replaces the line between the mass centres.
-    const declared = roots.map(p => PARTS[p.type].separation),
+    const declared = roots.map(p => spec(p).separation),
       releaseDirections = roots.map(
         (p, i) =>
           cargoReleaseDirection(this.parts, p) ??
@@ -864,7 +879,7 @@ export class Flight {
         child.spoilers = this.spoilers;
         child.stabilizer = this.stabilizer;
         child.stabilizerTarget = this.stabilizerTarget;
-        child.sas = branch.some(p => PARTS[p.type].control) && this.sas;
+        child.sas = branch.some(p => spec(p).control) && this.sas;
         child.holdQ = this.q.clone();
         for (const key of ['reactionEnabled', 'driveEnabled', 'steeringEnabled', 'rcsEnabled'] as const)
           child[key] = this[key];
@@ -938,7 +953,7 @@ export class Flight {
     /** The air of the cargo bay this vessel stands in (bay-shelter.ts); undefined out in the wind. */
     shelter?: import('./bay-shelter.js').BayShelter
   ): void {
-    if (!this.parts.some(p => PARTS[p.type].control)) input = {};
+    if (!this.parts.some(p => spec(p).control)) input = {};
     updateNavigationFrame(this, {time: this.universalTime - dt});
     const startTime = this.universalTime - dt,
       reference = referenceBody(this.pos, startTime),
@@ -969,7 +984,7 @@ export class Flight {
       relativeVelocity = surfaceRelativeVelocity(startCOM, this.vel, startTime, reference);
     let craftRadius = 0;
     for (const p of this.parts) {
-      const size = PARTS[p.type].size;
+      const size = spec(p).size;
       craftRadius = Math.max(
         craftRadius,
         Math.sqrt(p.p[0] * p.p[0] + p.p[1] * p.p[1] + p.p[2] * p.p[2]) + Math.max(size[0], size[1], size[2])
@@ -1043,7 +1058,7 @@ export class Flight {
     this.stats = st;
     const mass = st.mass,
       com = st.com.clone().applyQuaternion(this.q).add(this.pos),
-      air = reference.id === 'planet' ? atmosphere(height) : VACUUM,
+      air = bodyAir(reference, height),
       density = air.density;
     this.body.resetForces(true);
     this.body.resetTorques(true);
@@ -1094,7 +1109,7 @@ export class Flight {
           com: st.com,
           wheels: this.reactionEnabled
             ? this.parts.reduce(
-                (s, p) => s + (p.reactionEnabled === false ? 0 : PARTS[p.type].reactionTorque || 0),
+                (s, p) => s + (p.reactionEnabled === false ? 0 : spec(p).reactionTorque || 0),
                 0
               ) * (this.telemetry.power?.ratio ?? 1)
             : 0,
@@ -1226,7 +1241,7 @@ export class Flight {
         !this.rocketAxes &&
         Math.abs(steering[axis]) < 0.01 &&
         this.parts.some(
-          p => PARTS[p.type].controlAxis && Math.abs(controlDeflection(p, st.com, UNIT_COMMANDS[name])) > 1e-6
+          p => spec(p).controlAxis && Math.abs(controlDeflection(p, st.com, UNIT_COMMANDS[name])) > 1e-6
         );
       const axes: SasTrimAxes = {x: trimmed('pitch', 'x'), y: trimmed('yaw', 'y'), z: trimmed('roll', 'z')};
       if (banking) axes.y = false;
@@ -1262,10 +1277,11 @@ export class Flight {
     const sections = wingSections(
       this.parts,
       p =>
-        PARTS[p.type].controlAxis
-          ? flapSetting(p.type, this.flapPosition)
+        spec(p).controlAxis
+          ? flapSetting(p, this.flapPosition)
           : T.MathUtils.radToDeg(Math.abs(this.deflections.get(p.id) ?? 0)),
-      this.spoilers
+      this.spoilers,
+      this.wingAspect
     );
     // Angle-of-attack protection while SAS or an autopilot flies a winged craft through the air: the pitch
     // command eases off before the main wing stalls (aoa-protection.ts). With SAS off the stick is raw.
@@ -1283,7 +1299,10 @@ export class Flight {
           wingAngleOfAttack(wings, relativeVelocity.clone().applyQuaternion(inverse)),
           -relativeOmega.clone().applyQuaternion(inverse).x,
           // Flaps stall the wing earlier: the limit keeps its margin under the flapped stall.
-          AOA_LIMIT + Math.min(0, ...wings.map(p => sections.get(p.id)?.stallShift ?? 0))
+          Math.min(
+            AOA_LIMIT + Math.min(0, ...wings.map(p => sections.get(p.id)?.stallShift ?? 0)),
+            loadLimit(wings, (density * relativeVelocity.lengthSq()) / 2, sections)
+          )
         );
       // A trimmed tail keeps its elevators under their stall (stabilizer-trim.ts).
       if (hasStabilizerTrim(this.parts))
@@ -1344,6 +1363,7 @@ export class Flight {
       anchor = new T.Vector3();
     let surfaceTurn: {toInertial: T.Quaternion; toFixed: T.Quaternion} | undefined;
 
+    const shapedCraft = this.parts.some(p => p.shape);
     let stallCount = 0,
       contacts = 0,
       wheelImpactSpeed = 0,
@@ -1360,13 +1380,13 @@ export class Flight {
       return submergedFraction(altitude(point), extentY(p, level));
     };
     // Retracted gear neither touches the ground nor shares the load.
-    const onWheels = (p: FlightPart) => !!PARTS[p.type].wheel && !gearRetracted(p, this.gearDeployed),
+    const onWheels = (p: FlightPart) => !!spec(p).wheel && !gearRetracted(p, this.gearDeployed),
       wheelCount = this.parts.filter(onWheels).length,
       partsById = new Map(this.parts.map(p => [p.id, p])),
       surfaces = this.parts
-        .filter(p => PARTS[p.type].wing)
+        .filter(p => spec(p).wing)
         .map(p => {
-          const d = PARTS[p.type];
+          const d = spec(p);
           // A flaperon rolls about its drooped setting; its droop cambers the section instead of
           // turning its panel (wing-section.ts), as does a slotted flap's.
           const droop = d.fowler ? flapDeflection(p, this.flapPosition) : 0;
@@ -1397,12 +1417,16 @@ export class Flight {
             sub,
             medium: mediumDensity(density, sub),
             // A surface in water feels no compressibility.
-            soundSpeed: sub > 0 ? Infinity : air.soundSpeed,
-            angle: d.fowler ? (d.controlAxis ? angle - droop : 0) : angle,
+            soundSpeed: sub > 0 ? Infinity : sectionSound(p, air.soundSpeed),
+            ...deflected(
+              p,
+              d.fowler ? (d.controlAxis ? angle - droop : 0) : angle,
+              sections.get(p.id),
+              (mediumDensity(density, sub) * velocity.lengthSq()) / 2
+            ),
             area: d.wing ?? 0,
-            aspect: this.wingAspect.get(p.id) ?? panelAspect(p.type),
-            thickness: wingThickness(p.type),
-            section: sections.get(p.id),
+            aspect: this.wingAspect.get(p.id) ?? panelAspect(p),
+            thickness: wingThickness(p),
             surface: wake && {
               index: wake.index,
               point,
@@ -1458,7 +1482,7 @@ export class Flight {
     let waterIndex = 0;
     for (const p of this.parts) {
       const waterPart = water?.[waterIndex++],
-        d = PARTS[p.type],
+        d = spec(p),
         orientation =
           waterPart?.orientation ??
           (d.wing ? surfaces[surfaceIndex].orientation : this.q.clone().multiply(partRotation(p))),
@@ -1581,7 +1605,9 @@ export class Flight {
           braked = this.brake && !d.unbraked,
           steer =
             d.steer && this.steeringEnabled && p.steeringEnabled !== false
-              ? T.MathUtils.clamp(input.yaw || 0, -1, 1) * d.steer * steerScale
+              ? T.MathUtils.clamp(input.yaw || 0, -1, 1) *
+                (p.steeringReverse ? -d.steer : d.steer) *
+                steerScale
               : 0;
         // The visual steers about part-local Y and rolls about the steered local X axle.
         const axle = new T.Vector3(Math.cos(steer), 0, -Math.sin(steer)).applyQuaternion(orientation);
@@ -1608,6 +1634,9 @@ export class Flight {
           const side = normal.clone().cross(forward),
             load = Math.max(spring, share * gravity(wp).length() * 0.25),
             limit = load * 0.8,
+            // A tyre holds the craft sideways by the load on it. Were every wheel to hold alike, a lightly loaded nose
+            // wheel far ahead would swing the craft round at speed. (Stock craft keep equal shares until they retire.)
+            sideShare = shapedCraft ? load / gravity(wp).length() : share,
             point = wp.clone().addScaledVector(normal, -radius),
             sideSpeed = pv.dot(side),
             forwardSpeed = pv.dot(forward),
@@ -1623,7 +1652,7 @@ export class Flight {
           // The hold ends with the brake, and where the sliding tyre's own resistance reaches the grip limit.
           if (
             !braked ||
-            Math.abs(sideSpeed) * share * 6 >= limit ||
+            Math.abs(sideSpeed) * sideShare * 6 >= limit ||
             Math.abs(forwardSpeed) * share * rolling >= limit
           )
             delete motion.anchor;
@@ -1655,24 +1684,19 @@ export class Flight {
             } else motion.anchor = place.toArray();
           }
           const gripped = !!motion.anchor,
-            tyreForce = (speed: number, stretch: number, rate: number) =>
+            tyreForce = (speed: number, stretch: number, rate: number, held = share) =>
               T.MathUtils.clamp(
                 gripped
                   ? -share * (speed * TYRE_GRIP_DAMPING + stretch * TYRE_GRIP_STIFFNESS)
-                  : -speed * share * rate,
+                  : -speed * held * rate,
                 -limit,
                 limit
               );
-          apply(side.multiplyScalar(tyreForce(sideSpeed, sideStretch, 6)), point);
+          apply(side.multiplyScalar(tyreForce(sideSpeed, sideStretch, 6, sideShare)), point);
           apply(forward.clone().multiplyScalar(tyreForce(forwardSpeed, forwardStretch, rolling)), point);
           // Powered wheels drive whenever the brake is off, without the Space start;
           // without a drive input they follow the throttle only once started, as engines do.
-          if (
-            PARTS[p.type].poweredWheel === true &&
-            this.driveEnabled &&
-            p.driveEnabled !== false &&
-            !this.brake
-          ) {
+          if (spec(p).poweredWheel === true && this.driveEnabled && p.driveEnabled !== false && !this.brake) {
             const drive = T.MathUtils.clamp(input.drive ?? (this.started ? this.throttle : 0), -1, 1);
             apply(
               forward.multiplyScalar(drive * share * 3 * Math.max(0, 1 - Math.abs(pv.dot(forward)) / 18)),
@@ -1732,7 +1756,7 @@ export class Flight {
       this.body.addTorque(bodyMoment, true);
     }
     const reaction = this.parts.reduce(
-      (s, p) => s + (p.reactionEnabled === false ? 0 : PARTS[p.type].reactionTorque || 0),
+      (s, p) => s + (p.reactionEnabled === false ? 0 : spec(p).reactionTorque || 0),
       0
     );
     const power = powerStep(
@@ -1879,10 +1903,10 @@ export class Flight {
     ) {
       this.crashed = true;
       const candidates = this.parts.map(p => {
-        const point = partCenter(p).applyQuaternion(this.q).add(this.pos),
+        const point = boxCenter(p).applyQuaternion(this.q).add(this.pos),
           rotation = this.q.clone().multiply(partRotation(p)),
           localNormal = normal.clone().applyQuaternion(rotation.invert()),
-          size = PARTS[p.type].size;
+          size = spec(p).size;
         const clearance =
           bodyAltitude(point, this.universalTime, reference) -
           (Math.abs(localNormal.x) * size[0] +
@@ -1911,7 +1935,7 @@ export class Flight {
         endOmega = this.omega.clone().sub(spin),
         scraping: ScrapeContact[] = [];
       for (const p of this.parts) {
-        if (!scrapes(p.type) || failedParts.has(p.id)) continue;
+        if (!scrapes(p) || failedParts.has(p.id)) continue;
         let impulse = 0;
         for (const {collider} of this.colliderGroups.get(p.id) ?? missing('部品のコライダー', p.id))
           this.world.contactPair(collider, this.ground, m => {
@@ -1941,11 +1965,11 @@ export class Flight {
       !freeFlight &&
       !supported &&
       this.parts.some(p => {
-        const point = partCenter(p).applyQuaternion(this.q).add(this.pos),
+        const point = boxCenter(p).applyQuaternion(this.q).add(this.pos),
           axes = touchAxes.makeRotationFromQuaternion(
             touchRotation.copy(this.q).multiply(partRotation(p))
           ).elements,
-          d = PARTS[p.type],
+          d = spec(p),
           extent =
             (Math.abs(normal.x * axes[0] + normal.y * axes[1] + normal.z * axes[2]) * d.size[0] +
               Math.abs(normal.x * axes[4] + normal.y * axes[5] + normal.z * axes[6]) * d.size[1] +

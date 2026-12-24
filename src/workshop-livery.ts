@@ -1,0 +1,107 @@
+// The livery of the craft on the workshop's stand, and of every vessel in flight, as something to dress parts in.
+// The workshop's craft keeps one look that is repainted in place: a slider or a colour picker writes uniforms and
+// the picture follows at once, without a new material or a rebuilt part. No import-time side effects.
+import {craftDress, laidOut, layingOut, provisional} from './craft-livery.js';
+import {idleWork} from './idle-work.js';
+import {lettersOf, type Livery} from './livery-plan.js';
+import {lettered} from './livery-schemes.js';
+import {$} from './ui-common.js';
+import {LiveryLook} from './livery-look.js';
+import {craftDresser, refit, restyle, type Dresser} from './dress.js';
+import {mainRenderQuality, objects} from './scene.js';
+import type {Part} from './catalog.js';
+
+let own: LiveryLook | null = null,
+  shown: Dresser | null = null,
+  standing: readonly Part[] = [],
+  /** The livery to be shown at the next frame: a slider sends more of them than there are pictures. */
+  waiting: Livery | null = null;
+const craftName = () => $('#craftName', 'input').value;
+/** The dresser of state.parts: measured as it stands in the workshop (`design`), or as it took off. */
+export function workshopDresser(parts: readonly Part[], design: boolean): Dresser | null {
+  if (!parts.length) return (shown = null);
+  if (!design) return flightDresser(parts);
+  // (A dresser that was prepared for another list of parts is of no use to this one.)
+  const prepared = ready?.parts === parts && ready.name === craftName() ? ready : null,
+    {dress, later} = prepared ?? dressNow(parts),
+    made = prepared?.dresser;
+  ready = null;
+  standing = parts;
+  waiting = null;
+  if (own) own.set(dress.livery, dress.frame);
+  else own = new LiveryLook(dress.livery, dress.frame);
+  restyle(own);
+  shown = made ?? craftDresser(parts, dress, mainRenderQuality().tier, own, later);
+  if (later) settle(parts, shown);
+  return shown;
+}
+/**
+ * A craft that was changed is shown with its lettering and its fittings where they were; where they belong now
+ * is worked out between the next frames (`later`). Another craft altogether is laid out at once.
+ */
+function dressNow(parts: readonly Part[]) {
+  const known = new Set(standing.map(p => p.id)),
+    before = parts.filter(p => known.has(p.id)).length > parts.length / 2 ? shown?.dress.frame : undefined;
+  let later = false;
+  const dress = craftDress(parts, true, craftName(), (all, livery) => {
+    const now = before && provisional(all, livery, before);
+    later = !!now;
+    return now || laidOut(all, livery);
+  });
+  return {dress, later};
+}
+/** Lane D: a dresser worked out ahead of the rebuild that asks for it, in two pieces, for one list of parts. */
+let ready: (ReturnType<typeof dressNow> & {parts: readonly Part[]; name: string; dresser?: Dresser}) | null =
+  null;
+export function prepareDress(parts: readonly Part[]) {
+  return (ready = {parts, name: craftName(), ...dressNow(parts)});
+}
+export function prepareDresser(parts: readonly Part[]): void {
+  if (ready?.parts === parts && own)
+    ready.dresser = craftDresser(parts, ready.dress, mainRenderQuality().tier, own, ready.later);
+}
+/** Lays the craft out in the background and puts everything in its place, unless it has been changed again. */
+function settle(parts: readonly Part[], as: Dresser) {
+  const work = layingOut(parts, as.dress.livery, as.style);
+  idleWork(left => {
+    if (shown !== as || !own) return true;
+    do if (work.next().done) return place(parts);
+    while (left() > 0);
+    return false;
+  }, true);
+}
+function place(parts: readonly Part[]): true {
+  if (!own) return true;
+  const dress = craftDress(parts, true, craftName());
+  own.set(dress.livery, dress.frame);
+  shown = craftDresser(parts, dress, mainRenderQuality().tier, own);
+  for (const p of parts) {
+    const o = objects.get(p.id);
+    if (o && shown.details.has(p.id)) refit(o, p, shown);
+  }
+  return true;
+}
+/** The dresser of the craft on the stand, for parts that are off it for the moment; null without a craft. */
+export const standingDresser = (): Dresser | null => shown;
+/** The dresser of a part that no craft stands for yet: the livery the craft that begins with it will have. */
+export const lonelyDresser = (p: Part): Dresser =>
+  craftDresser([p], craftDress([p], true, craftName()), mainRenderQuality().tier);
+/** Lane D: the dresser of a saved design, for its picture in the list. */
+export const designDresser = (parts: readonly Part[], name: string): Dresser =>
+  craftDresser(parts, craftDress(parts, true, name), mainRenderQuality().tier);
+/** The dresser of a vessel in flight. */
+export function flightDresser(parts: readonly Part[]): Dresser | null {
+  return parts.length ? craftDresser(parts, craftDress(parts, false), mainRenderQuality().tier) : null;
+}
+/** Shows a livery on the workshop's craft without changing the design (a slider on the move). */
+export function previewLivery(livery: Livery) {
+  if (!waiting) requestAnimationFrame(showWaiting);
+  waiting = livery;
+}
+function showWaiting() {
+  if (!waiting || !own || !shown) return;
+  const named = lettered(waiting, lettersOf(craftName()));
+  waiting = null;
+  own.set(named, laidOut(standing, named));
+  restyle(own);
+}

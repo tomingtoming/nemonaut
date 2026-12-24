@@ -156,3 +156,12 @@ export function planReturnRoute(
   if (!candidates.length) throw new RangeError('Degenerate circle geometry');
   return candidates.sort((a, b) => a.length - b.length)[0];
 }
+/** The same way with a straight run of `lead` metres before it, from a pose that far back. */
+export const withLead = (route: ReturnRoute, from: RoutePose, lead: number): ReturnRoute => ({
+  ...route,
+  length: route.length + lead,
+  segments: [
+    {type: 'line', start: {x: from.x, y: from.y}, heading: from.heading, length: lead},
+    ...route.segments
+  ]
+});

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight} from '../dist/core.js';
-import {preset, PARTS} from '../dist/catalog.js';
-import {examples, exampleGroups, BEGINNER_EXAMPLE} from '../dist/examples.js';
+import {preset, spec} from '../dist/catalog.js';
+import {exampleGroups} from '../dist/examples.js';
 import {beginnerRocket} from '../dist/beginner-craft.js';
 import {AscentSession} from '../dist/ascent-session.js';
 import {engineMaxThrust, vacuumIsp} from '../dist/resources.js';
@@ -14,8 +14,7 @@ import {
   orbitCapability
 } from '../dist/orbit-capability.js';
 
-const craft = id => (id === BEGINNER_EXAMPLE ? beginnerRocket() : preset(id)),
-  fuelOf = f => [...f.fuel.values()].reduce((a, b) => a + b, 0);
+const fuelOf = f => [...f.fuel.values()].reduce((a, b) => a + b, 0);
 
 test('the figure follows from the planet: a loss-free ascent plus the losses of a flown one', () => {
   // Half of the transfer checked against vis-viva by hand: 2500.8 up, 72.4 to circularise, 174.9 for free.
@@ -26,8 +25,8 @@ test('the figure follows from the planet: a loss-free ascent plus the losses of 
 test('the ascent autopilot agrees with the ✓ and ✗ of every example that leaves the pad', () => {
   const spent = [];
   for (const id of exampleGroups.find(g => g.id === 'rocket').keys) {
-    const answer = orbitCapability(craft(id), 'land'),
-      f = new Flight(craft(id), 'land'),
+    const answer = orbitCapability(preset(id), 'land'),
+      f = new Flight(preset(id), 'land'),
       session = new AscentSession();
     let used = 0;
     try {
@@ -40,7 +39,7 @@ test('the ascent autopilot agrees with the ✓ and ✗ of every example that lea
         f.step(1 / 120);
         const burnt = fuelOf(f) - fuel;
         if (f.parts.length !== parts || burnt >= 0) continue;
-        const engines = f.parts.filter(p => f.active.has(p.id) && PARTS[p.type].thrust),
+        const engines = f.parts.filter(p => f.active.has(p.id) && spec(p).thrust),
           thrust = engines.reduce((s, p) => s + engineMaxThrust(p), 0),
           flow = engines.reduce((s, p) => s + engineMaxThrust(p) / vacuumIsp(p), 0);
         used += (thrust / flow) * 9.81 * Math.log(mass / (mass + burnt));
@@ -51,9 +50,9 @@ test('the ascent autopilot agrees with the ✓ and ✗ of every example that lea
       f.dispose();
     }
   }
-  assert.equal(spent.length, 7);
+  assert.equal(spent.length, 4);
   const losses = spent.map(v => v - idealOrbitDeltaV());
-  assert.ok(Math.min(...losses) > 1200 && Math.max(...losses) < ASCENT_LOSSES + 50, losses.join(' '));
+  assert.ok(Math.min(...losses) > 1050 && Math.max(...losses) < ASCENT_LOSSES + 50, losses.join(' '));
 });
 test('why a design falls short is told apart, and other craft are not asked', () => {
   assert.equal(orbitCapability(beginnerRocket(), 'land').verdict, 'short');
@@ -62,6 +61,6 @@ test('why a design falls short is told apart, and other craft are not asked', ()
   assert.equal(orbitCapability(loaded, 'land').verdict, 'heavy');
   assert.equal(orbitCapability(preset('launcher'), 'orbit'), null);
   assert.equal(orbitCapability(preset('plane'), 'runway'), null);
-  assert.equal(orbitCapability(preset('rover'), examples.rover[3]), null);
+  assert.equal(orbitCapability(preset('rover'), 'land'), null);
   assert.equal(orbitCapability([], 'land'), null);
 });

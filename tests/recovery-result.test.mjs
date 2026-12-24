@@ -32,11 +32,11 @@ test('the player’s flight round the Moon comes home with its steps and its fig
   keepMilestone('other', start + 50, 'moon-landing', storage);
   const result = recoveryResult(capsule, now, [], storage);
   assert.equal(result.name, 'ながいやつ1号');
-  assert.equal(result.deed, '月のそばまで行って、ぶじに帰ってきました！');
+  assert.equal(result.deed, 'モナカのそばまで行って、ぶじに帰ってきました！');
   assert.deepEqual(result.steps, [
     ['宇宙に到達', 'T+ 2分0秒'],
     ['母星を回る軌道', 'T+ 6分20秒'],
-    ['月の重力圏', 'T+ 7時間 5分 0秒']
+    ['モナカの重力圏', 'T+ 7時間 5分 0秒']
   ]);
   assert.deepEqual(result.figures.slice(0, 3), [
     ['最高高度', '12,591 km'],

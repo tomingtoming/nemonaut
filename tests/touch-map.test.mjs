@@ -20,7 +20,7 @@ test('pinching apart zooms in by the distance ratio, together zooms out', () => 
   assert.equal(pinchExtent(4e6, 200, 100), 8e6);
   assert.equal(pinchExtent(4e6, 100, 100), 4e6);
   assert.equal(pinchExtent(2e4, 100, 1000), MAP_EXTENT_MIN, 'zoom in stops at the wheel limit');
-  assert.equal(pinchExtent(4e7, 100, 10), MAP_EXTENT_MAX, 'zoom out stops at the wheel limit');
+  assert.equal(pinchExtent(4e9, 100, 1), MAP_EXTENT_MAX, 'zoom out stops at the wheel limit');
   assert.equal(pinchExtent(4e6, 0, 100), 4e6, 'fingers starting on one point do not divide by zero');
   assert.equal(pinchExtent(4e6, 100, 0), 4e6);
 });

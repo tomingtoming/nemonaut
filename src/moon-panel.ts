@@ -1,26 +1,34 @@
-// The map's panel for the Moon: how far it is, how near the present orbit and the planned one come to it and
+// The map's panel for a moon: how far it is, how near the present orbit and the planned one come to it and
 // when, and one press for the plan that comes next on the way there and back (moon-mission.ts). The card of
 // the Moon on the map says the same (flight-map.ts). The numbers follow the flight with every refresh.
 import {setText} from './dom.js';
-import {MOON, PRIMARY, bodyState, type OrbitState} from './celestial.js';
+import {MOON, PRIMARY, satelliteById, type Satellite} from './bodies.js';
+import {named} from './body-names.js';
+import {bodyState, type OrbitState} from './celestial.js';
+import {targetMoon} from './moon-target.js';
 import {followEncounter, type MoonEncounter} from './moon-encounter.js';
 import {altitudeText, mapRows, untilText} from './map-rows.js';
 import type {MoonDoor} from './orbit-map-ui.js';
 
 /** What a pass of the Moon is called: how high above its ground, or that it ends there. */
 export const passText = (e: MoonEncounter): string =>
-  e.altitude < 0 ? '月面に衝突' : altitudeText(e.altitude);
+  e.altitude < 0 ? named('モナカに衝突', e.body) : altitudeText(e.altitude);
 /** The span that was searched, and what was not found in it. */
-export function searchText(e: MoonEncounter | null, orbit: OrbitState, from: string): string {
+export function searchText(
+  e: MoonEncounter | null,
+  orbit: OrbitState,
+  from: string,
+  moon: Satellite = MOON
+): string {
   if (!e)
     return orbit.energy < 0
-      ? 'この軌道は月に届きません（遠点 ' + altitudeText(orbit.apoapsis) + '）'
+      ? named('この軌道はモナカに届きません（遠点 ', moon) + altitudeText(orbit.apoapsis) + '）'
       : 'この軌道の予測はありません';
   return (
     from +
     (orbit.energy < 0 ? '1周（' + untilText(e.horizon) + '）' : untilText(e.horizon)) +
     ' の範囲で計算' +
-    (e.enter === null ? '：月の重力圏には入りません' : '') +
+    (e.enter === null ? named('：モナカの重力圏には入りません', e.body) : '') +
     (e.atEnd ? '（その先でさらに近づきます）' : '')
   );
 }
@@ -30,7 +38,7 @@ export interface MoonWarp {
   refusal: string;
   press(): void;
 }
-export const MOON_WARP = '月の重力圏まで加速';
+export const MOON_WARP = 'モナカの重力圏まで加速';
 export interface MoonPanel {
   /** `burn`: the draft or the plan of the vessel that goes to the Moon, and what it is called. */
   update(
@@ -44,11 +52,15 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
   const panel = document.createElement('details'),
     summary = document.createElement('summary'),
     rows = mapRows([
-      ['distance', '月までの距離', '機体から月の地表まで'],
-      ['height', '月の軌道の高さ', '母星の地表から月の中心まで。遠点をこの高さにすると月の軌道に届きます'],
-      ['free', '最接近（噴射なし）', '月の地表からの高さ。月の重力も計算に入れています'],
+      ['distance', 'モナカまでの距離', '機体からモナカの地表まで'],
+      [
+        'height',
+        'モナカの軌道の高さ',
+        '母星の地表からモナカの中心まで。遠点をこの高さにするとモナカの軌道に届きます'
+      ],
+      ['free', '最接近（噴射なし）', 'モナカの地表からの高さ。モナカの重力も計算に入れています'],
       ['freeTime', '最接近まで'],
-      ['burn', '最接近（噴射後）', '予定時刻に噴射した場合の、噴射より後の最接近。月の地表からの高さ'],
+      ['burn', '最接近（噴射後）', '予定時刻に噴射した場合の、噴射より後の最接近。モナカの地表からの高さ'],
       ['burnTime', '噴射後の最接近まで', 'いまからの時間']
     ]),
     note = document.createElement('small'),
@@ -59,13 +71,14 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
     fast = document.createElement('button'),
     fastWhy = document.createElement('small');
   panel.id = 'mapMoonPanel';
-  summary.textContent = '月への接近';
+  summary.textContent = 'モナカへの接近';
   make.type = home.type = fast.type = 'button';
   home.id = 'moonPanelHome';
   fast.id = 'moonPanelWarp';
   fast.hidden = true;
   note.className = reason.className = homeWhy.className = fastWhy.className = 'mapNeed';
-  let failed = '',
+  let titled: string | null = null,
+    failed = '',
     homeFailed = '',
     warpNow: MoonWarp | null = null;
   panel.append(summary, rows.element, note, make, reason, home, homeWhy, fast, fastWhy);
@@ -84,18 +97,32 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
   };
   return {
     update(o, burn, name, warp) {
-      if (!panel.open) return;
+      // Closed it only names its moon.
+      if (!panel.open) {
+        const moon = satelliteById(o.bodyId) ?? followEncounter(o)?.body ?? targetMoon() ?? MOON;
+        setText(summary, named('モナカへの接近', moon));
+        titled = null;
+        return;
+      }
       const step = door.step(),
         craft = o.r.clone().add(o.center),
-        about = o.bodyId === 'moon',
+        moon = step?.moon ?? satelliteById(o.bodyId) ?? MOON,
+        about = !!satelliteById(o.bodyId),
         shown = burn && (burn.deltaV ?? 0) >= 0.5 ? burn : null,
         free = followEncounter(o),
         planned = shown ? followEncounter(shown.orbit) : null;
+      // The words of the panel are about the moon it is about.
+      if (titled !== moon.id) {
+        titled = moon.id;
+        setText(summary, named('モナカへの接近', moon));
+        rows.label('distance', named('モナカまでの距離', moon));
+        rows.label('height', named('モナカの軌道の高さ', moon));
+      }
       rows.set(
         'distance',
-        altitudeText(craft.distanceTo(bodyState(MOON, o.universalTime).position) - MOON.radius)
+        altitudeText(craft.distanceTo(bodyState(moon, o.universalTime).position) - moon.radius)
       );
-      rows.set('height', altitudeText(MOON.orbitRadius - PRIMARY.radius));
+      rows.set('height', altitudeText(moon.orbitRadius - PRIMARY.radius));
       rows.set('free', free ? passText(free) : '—', free && free.altitude < 10000 ? 'warn' : '');
       rows.set('freeTime', free ? untilText(free.time - o.universalTime) : '—');
       rows.set('burn', planned ? passText(planned) : '—', planned && planned.altitude < 10000 ? 'warn' : '');
@@ -103,16 +130,16 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
       setText(
         note,
         about
-          ? '月の重力圏の中です。月を回る軌道の高さは「軌道情報」にあります'
+          ? named('モナカの重力圏の中です。モナカを回る軌道の高さは「軌道情報」にあります', moon)
           : shown
-            ? shown.orbit.bodyId === 'moon'
-              ? '月を回る軌道に入ります（遠点 ' +
+            ? satelliteById(shown.orbit.bodyId)
+              ? named('モナカを回る軌道に入ります（遠点 ', shown.orbit.body) +
                 altitudeText(shown.orbit.apoapsis) +
                 ' / 近点 ' +
                 altitudeText(shown.orbit.periapsis) +
                 '）'
-              : name + searchText(planned, shown.orbit, '噴射から')
-            : searchText(free, o, 'いまから')
+              : name + searchText(planned, shown.orbit, '噴射から', moon)
+            : searchText(free, o, 'いまから', moon)
       );
       warpNow = warp;
       fast.hidden = !warp;

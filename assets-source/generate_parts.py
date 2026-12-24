@@ -73,11 +73,6 @@ def capsule():
     return p
 
 
-@part('engine')
-def engine():
-    return build_engine('engine', 1.25, 1.2, .85, False, .16)
-
-
 @part('nose')
 def nose():
     p = Part('nose', (1.25, 1, 1.25))
@@ -194,48 +189,6 @@ def cockpit():
     return p
 
 
-@part('jet')
-def jet():
-    p = Part('jet', (1.25, 1.2, 1.25))
-    n = 48
-    # Variable exhaust nozzle of sixteen flat petals, turbine exit and plug.
-    p.lathe([(-.6, .335), (-.6, .36), (-.38, .465)], dark, 16, (False, False), flat=True)
-    p.lathe([(-.38, .44), (-.6, .335)], dark, 16, (False, False), flat=True)
-    p.lathe([(-.42, 0), (-.42, .45)], black, 16, (False, False))
-    p.lathe([(-.585, 0), (-.57, .04, .01), (-.42, .17)], silver, 16, (False, False))
-    for a in angles(8):
-        c, s = math.cos(a), math.sin(a)
-        p.box((0, -.44, 0), (.012, .05, .26), silver, 0, at=polar(a, .3, 0))
-    # Nacelle: boat-tail, barrel, the band, and a rounded intake lip in bare metal.
-    p.lathe([(-.42, .44), (-.38, .478, .012), (-.3, .505), (-.2, .545)], white, n, (False, False))
-    p.lathe([(-.2, .545), (-.195, .551), (-.125, .573), (-.12, .569)], orange, n, (False, False))
-    p.lathe([(-.12, .569), (.1, .606), (.32, .622), (.42, .625), (.5, .625), (.545, .617)], white, n, (False, False))
-    p.lathe([(.545, .617), (.545, .621), (.58, .605, .012), (.6, .585), (.6, .565), (.585, .545, .012), (.54, .528)], silver, n,
-            (False, False))
-    p.lathe([(.54, .528), (.3, .5), (.25, .5, .01), (.25, 0)], black, n, (False, False))
-    # Fan: eighteen twisted blades and a spinner.
-    for a in angles(18):
-        stations_ = []
-        for r, pitch, chord in [(.12, 62, .075), (.31, 42, .1), (.497, 28, .085)]:
-            q = math.radians(pitch)
-            dy, ds = chord * math.sin(q), chord * math.cos(q)
-            t = .012
-            ring = []
-            for u, w in [(-1, 0), (0, 1), (1, 0), (0, -1)]:
-                y_ = .345 + u * dy / 2 + w * t / 2 * math.cos(q)
-                s_ = u * ds / 2 - w * t / 2 * math.sin(q)
-                ring.append((r * math.cos(a + s_ / r), y_, r * math.sin(a + s_ / r)))
-            stations_.append(ring)
-        p.loft(stations_, silver)
-    p.lathe([(.27, .135), (.36, .13, .02), (.47, .06, .02), (.5, 0)], dark, 20, (False, False))
-    # Accessory fairing and access doors.
-    barrel = Rev([(-.12, .569), (.1, .606), (.32, .622), (.46, .625)])
-    p.pad(barrel, math.pi / 2, .08, .2, .26, dark, lift=.006, corner=.03)
-    for a in (0, math.pi):
-        p.pad(Rev([(-.42, .478), (-.2, .545)]), a, -.31, .16, .1, dark, lift=.006, corner=.02)
-    return p
-
-
 @part('wing')
 def wing():
     # Aircraft wing: swept leading edge, but a straight, blunt trailing edge along the hinge line, so that
@@ -346,35 +299,6 @@ def intake():
     # Splitter plate between the mouth and the skin, and the boundary-layer diverter under it.
     p.box((0, .49, -.225 + .035), (.74, .6, .014), silver, .004)
     p.prism([(-.1, 0), (.1, 0), (0, .3)], .05, dark, at=move(0, .3, -.2) @ turn('X', 0))
-    return p
-
-
-@part('jetAfterburner')
-def jet_afterburner():
-    """Afterburning turbojet, 2.4 m: stack flange forward, a long burner can, a convergent-divergent nozzle
-    of long petals."""
-    p = Part('jetAfterburner', (1.25, 2.4, 1.25))
-    n, rs = 48, skin_radius(1.25)
-    neck = stack_flanges(p, 1.25, 2.4, bottom=False)
-    y1 = 1.2 - neck
-    p.lathe([(-.35, .56), (-.2, rs, .03), (.9, rs)], white, n, (False, False))
-    p.lathe([(.9, rs), (.905, rs + .004), (.99, rs + .004), (.995, rs), (y1, rs)], orange, n, (False, False))
-    for y in (.0, .45):
-        p.lathe([(y - .03, rs), (y - .02, rs + .018), (y + .02, rs + .018), (y + .03, rs)], silver, n, (False, False))
-    # Burner can and nozzle: two rows of petals, the inner row seen through the outer one's gaps.
-    p.lathe([(-1.2, .44), (-1.2, .47), (-.75, .575), (-.35, .575)], dark, 20, (False, False), flat=True)
-    p.lathe([(-.35, .56), (-.75, .52), (-1.2, .44)], dark, 20, (False, False), flat=True)
-    p.lathe([(-.6, 0), (-.6, .52)], black, 20, (False, False))
-    for i in range(3):
-        p.torus(.14 + .14 * i, .012, -.58, silver, 20, 4)
-    for a in angles(8):
-        p.box((0, -.58, 0), (.012, .03, .44), silver, 0, at=polar(a, .3, 0))
-    p.lathe([(-.75, 0), (-.74, .03, .01), (-.6, .12)], silver, 12, (False, False))
-    for a in angles(20, math.pi / 20):
-        p.box((0, -.55, 0), (.05, .34, .014), silver, .004, at=polar(a, .583, 0))
-    barrel = Rev([(-.2, rs), (.9, rs)])
-    for a in (math.pi / 2, -math.pi / 2):
-        p.pad(barrel, a, .25, .24, .3, dark, lift=.008, corner=.03)
     return p
 
 

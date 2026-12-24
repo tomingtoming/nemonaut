@@ -3,7 +3,7 @@
 import * as T from 'three';
 import {angularAcceleration, attitudeAuthority, turnCharge, turnTimeLeft} from './attitude-authority.js';
 import {inAirAsAircraft} from './attitude-state.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {centerOfMass} from './center-of-mass.js';
 import {instrumentForward} from './command-frame.js';
 import type {Flight} from './core.js';
@@ -26,10 +26,7 @@ function direction(f: Flight, mode: string): T.Vector3 | null {
 /** The turn to every mode asked for, as a line each; '' where there is nothing to say (no wheels, in the air as an aircraft, on the ground). */
 export function sasTurnTips(f: Flight, modes: readonly string[]): string[] {
   const torque = f.reactionEnabled
-    ? f.parts.reduce(
-        (sum, p) => sum + (p.reactionEnabled === false ? 0 : (PARTS[p.type].reactionTorque ?? 0)),
-        0
-      )
+    ? f.parts.reduce((sum, p) => sum + (p.reactionEnabled === false ? 0 : (spec(p).reactionTorque ?? 0)), 0)
     : 0;
   if (!torque || f.landed || f.telemetry.groundContact || inAirAsAircraft(f)) return modes.map(() => '');
   const a = angularAcceleration(attitudeAuthority(f.parts, {fuel: f.fuel, rcs: f.rcsEnabled})),

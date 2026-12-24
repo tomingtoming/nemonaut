@@ -1,6 +1,14 @@
-import {flapControl, spoilerControl, stabilizerTrimControl, armChutes, toggleRcs} from './flight-keyboard.js';
+import {wingsState} from './solar-wings.js';
+import {
+  flapControl,
+  solarWings,
+  spoilerControl,
+  stabilizerTrimControl,
+  armChutes,
+  toggleRcs
+} from './flight-keyboard.js';
 import {equipmentSwitches} from './part-settings.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {sasCaption} from './attitude-state.js';
 import {canControl, type ControllableVessel} from './fleet.js';
 import {element, setText} from './dom.js';
@@ -68,17 +76,14 @@ export function updateFlightControls(
     element(root, '#stage', 'button').disabled = true;
   // The wheel brake shows on craft with wheels only ("BRAKE ON" on a rocket meant nothing).
   const brake = element(root, '#brake', 'button');
-  if (brake.hidden !== !parts.some(p => PARTS[p.type].wheel))
-    brake.hidden = !parts.some(p => PARTS[p.type].wheel);
+  if (brake.hidden !== !parts.some(p => spec(p).wheel)) brake.hidden = !parts.some(p => spec(p).wheel);
   // A wreck loses its SAS in the physics step (fracture), where no button is pressed.
   const sas = element(root, '#sas', 'button');
   setText(sas, sasCaption(flight));
   sas.classList.toggle('active', flight.sas);
   for (const [key, available] of [
-    [toggleRcs.input, parts.some(p => PARTS[p.type][toggleRcs.capability])],
-    ...equipmentSwitches.map(
-      ({key, capability}) => [key, parts.some(p => PARTS[p.type][capability])] as const
-    )
+    [toggleRcs.input, parts.some(p => spec(p)[toggleRcs.capability])],
+    ...equipmentSwitches.map(({key, capability}) => [key, parts.some(p => spec(p)[capability])] as const)
   ] as const) {
     const input = element(root, '#' + key, 'input');
     input.checked = flight[key];
@@ -88,21 +93,21 @@ export function updateFlightControls(
     label.hidden = !available;
   }
   const chute = element(root, '#' + armChutes.button, 'button');
-  chute.hidden = !parts.some(p => PARTS[p.type][armChutes.capability]);
+  chute.hidden = !parts.some(p => spec(p)[armChutes.capability]);
   chute.disabled = !controllable || chute.hidden;
-  element(root, '#ballastControl', 'label').hidden = !parts.some(p => PARTS[p.type].ballast);
+  element(root, '#ballastControl', 'label').hidden = !parts.some(p => spec(p).ballast);
   const flaps = element(root, '#' + flapControl.button, 'button');
-  flaps.hidden = !parts.some(p => PARTS[p.type][flapControl.capability]);
+  flaps.hidden = !parts.some(p => spec(p)[flapControl.capability]);
   flaps.disabled = !controllable || flaps.hidden;
   setText(flaps, 'FLAP ' + flight.flapStage);
   const spoilers = element(root, '#' + spoilerControl.button, 'button');
-  spoilers.hidden = !parts.some(p => PARTS[p.type][spoilerControl.capability]);
+  spoilers.hidden = !parts.some(p => spec(p)[spoilerControl.capability]);
   spoilers.disabled = !controllable || spoilers.hidden;
   setText(spoilers, SPOILER_LABELS[flight.spoilerMode]);
   spoilers.className = flight.spoilerMode === 'retracted' ? '' : 'active';
   // The trimmable stabilizer's incidence, leading edge up positive (nose-down trim).
   const trim = element(root, '#' + stabilizerTrimControl.readout, 'output');
-  trim.hidden = !parts.some(p => PARTS[p.type][stabilizerTrimControl.capability]);
+  trim.hidden = !parts.some(p => spec(p)[stabilizerTrimControl.capability]);
   setText(trim, 'THS ' + (flight.stabilizer < 0 ? '−' : '+') + Math.abs(flight.stabilizer).toFixed(1) + '°');
   // The gear switch shows only on a vessel with retractable gear, lit while the gear is down.
   const gear = element(root, '#gear', 'button');
@@ -110,4 +115,11 @@ export function updateFlightControls(
   gear.disabled = !controllable || gear.hidden;
   gear.className = flight.gearDeployed ? 'active' : '';
   setText(gear, flight.gearDeployed ? 'GEAR DOWN' : 'GEAR UP');
+  // Solar wings that fold: lit while they are open.
+  const wings = element(root, '#' + solarWings.button, 'button'),
+    spread = wingsState(parts);
+  wings.hidden = !spread;
+  wings.disabled = !controllable || !spread;
+  wings.className = spread === 'open' ? 'active' : '';
+  setText(wings, spread === 'open' ? 'SOLAR OPEN' : spread === 'mixed' ? 'SOLAR MIXED' : 'SOLAR FOLDED');
 }

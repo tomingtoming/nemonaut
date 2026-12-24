@@ -109,7 +109,7 @@ test('Every thrust part burns and gauges fuel as its family did before thrustMed
       'airscrewPod',
       'airscrewLarge'
     ].includes(type);
-    const water = ['propeller', 'propellerLarge'].includes(type);
+    const water = ['propeller', 'propellerLarge', 'screwLarge', 'screwShrouded'].includes(type);
     const parts = [
       {id: 'supply', type: 'tank', stage: 0},
       {id: 'motor', type, parent: 'supply', stage: 0}

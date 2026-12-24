@@ -7,12 +7,12 @@ import {wireNumberFields} from './number-fields.js';
 import {wireTouchPartWindows} from './touch-part-windows.js';
 import {mountFailureLog} from './failure-feedback.js';
 import {mountUiChrome} from './ui-chrome.js';
+import {mountCraftNames} from './craft-rename.js';
 import {mountAutopilotIndicator} from './autopilot-indicator.js';
 import {mountFlightFlow} from './flight-flow-ui.js';
 import {FailureVisuals} from './failure-visuals.js';
 import './overlay-panels.js'; // import-time DOM setup (panel dock); keeps its original evaluation order
 import {mountThrustOverlay} from './thrust-overlay.js';
-import {PARTS} from './catalog.js';
 import {beginnerRocket} from './beginner-craft.js';
 import {loadPhysics} from './physics.js';
 import {bootDone, bootError, bootStage} from './boot-screen.js';
@@ -33,13 +33,20 @@ import {
 import {buildWorkshopBay, updateWorkshop} from './workshop-bay.js';
 import {loadAssets, renderThumbnails} from './asset-loader.js';
 import {holdIdleWork, idleWork} from './idle-work.js';
+import {warmShaders} from './warm-shaders.js';
 import {transitPending} from './transition-veil.js';
-import {rebuildCraft} from './part-visuals.js';
+import {rebuildCraft, skinsToMake} from './part-visuals.js';
+import {prepareDress, prepareDresser} from './workshop-livery.js';
+import {dropSettling} from './shape-edit.js';
+import {updatePaint} from './workshop-paint.js';
 import {renderAside} from './workshop-aside.js';
+import {settleShapes} from './shape-settle.js';
+import {wireShapeHandles} from './shape-handles.js';
 import {mountShelf, shelve} from './part-shelf.js';
+import {lookAtPart} from './workshop-view.js';
 import {updateExploration} from './exploration-ui.js';
 import {openTracking} from './tracking-recovery.js';
-import {saveDesign, openLaunchLibrary} from './design-library-ui.js';
+import {requestSave, openLaunchLibrary} from './design-library-ui.js';
 import {checkpoint} from './workshop-undo.js';
 import {createWorkshopOverlays, renderInterferences} from './workshop-panels.js';
 import {
@@ -71,6 +78,7 @@ import {persistWorkspace, restoreWorkspace, wireWorkspacePersistence} from './wo
 import {wireGameData, showImportNotice} from './game-file-ui.js';
 import {wireQuickSave} from './quick-save.js';
 import {launchAdditional, wireLaunchButtons} from './launch-ui.js';
+import {addMoonStarts} from './departure-mode.js';
 import {
   refreshCenter,
   showCenter,
@@ -105,6 +113,7 @@ wireHooks({
   persistWorkspace,
   launchAdditional,
   rebuild,
+  settle,
   select,
   cancelPlacement,
   checkpoint,
@@ -113,7 +122,8 @@ wireHooks({
   frame,
   updateWorkshop,
   renderInterferences,
-  shelve
+  shelve,
+  partWindow: id => openDesignWindow(id, innerWidth / 2, innerHeight / 2)
 });
 // Touch devices get body.touch (touch controls and layout); a mouse keeps the desktop layout.
 watchTouchDevice();
@@ -124,6 +134,7 @@ wireNumberFields(document, () => !!state.flight);
 wireHelp($('#help', 'button'), on => flightPanels().flightPause.hold(on));
 // English display rewrites text through dist/i18n/en.json; Japanese changes nothing.
 await installTranslation();
+addMoonStarts($('#environment', 'select'));
 for (const id of ['language', 'centerLanguage']) {
   const b = document.getElementById(id);
   if (!b) continue;
@@ -171,10 +182,16 @@ const {gizmo} = createEditorMarkers();
 state.parts = beginnerRocket();
 createWorkshopOverlays();
 function rebuild() {
+  dropSettling();
+  settleShapes();
   // A rebuild in the middle of a gizmo drag (Ctrl+Z or Delete with the button held) replaces the dragged
   // object and the design: the drag is dropped, so that its release does not commit the copy taken when it began.
   state.saveDrag = null;
   rebuildCraft();
+  followCraft();
+}
+/** What stands round the craft, after its objects were made anew. */
+function followCraft() {
   renderAside();
   if (state.selected && !objects.has(state.selected)) state.selected = null;
   select(state.selected);
@@ -182,18 +199,45 @@ function rebuild() {
   renderInterferences();
   updateWorkshop();
   refreshPlacement();
+  updatePaint();
+}
+function* settle() {
+  settleShapes();
+  state.saveDrag = null;
+  const {parts} = state;
+  yield;
+  for (const make of skinsToMake(parts)) {
+    make();
+    yield;
+  }
+  prepareDress(parts);
+  yield;
+  prepareDresser(parts);
+  yield;
+  // The pulled meshes give way to the new ones within one frame.
+  dropSettling();
+  rebuildCraft();
+  yield;
+  followCraft();
 }
 createSelectionOverlays();
 wireSelection();
+wireShapeHandles();
 wirePlacement();
 const {partWindows, designPartWindows} = mountPartWindowPanels();
 const canOpenPartWindow = () => !state.atCenter && !state.placing && !state.movingBranch && !gizmo.dragging;
+function openDesignWindow(id: string, x: number, y: number) {
+  select(id);
+  designPartWindows.open(id, x, y);
+  // On a small screen the window takes half the picture: the part comes into the other half.
+  if (document.body.classList.contains('touch')) lookAtPart(id);
+}
 function openPartWindow(x: number, y: number) {
   pointer({clientX: x, clientY: y});
   const hit = hitPart();
   if (!hit) return;
-  if (!state.flight) select(hit.id);
-  (state.flight ? partWindows : designPartWindows).open(hit.id, x, y);
+  if (state.flight) partWindows.open(hit.id, x, y);
+  else openDesignWindow(hit.id, x, y);
 }
 canvas.addEventListener('pointerup', e => {
   if (
@@ -254,6 +298,7 @@ async function afterBoot() {
     // Then the flight world itself (terrain caps, launch sites, vegetation), a stage a turn; a launch
     // before that builds the rest itself, as it always did.
     idleWork(() => buildTestWorldStep(state.universalTime));
+    warmShaders();
     await renderThumbnails(
       (type, url) => {
         const image = document.querySelector(`#parts .partcard[data-type="${CSS.escape(type)}"] img`);
@@ -278,7 +323,6 @@ async function afterBoot() {
 }
 async function boot() {
   try {
-    $('#catalogCount', 'span').textContent = String(Object.values(PARTS).filter(d => !d.hidden).length);
     bootStage('parts');
     await loadAssets((done, total) => bootStage('parts', done / total, `${done} / ${total}`));
     bootStage('workshop');
@@ -318,7 +362,7 @@ wireCenterButtons();
 wireWorkspacePersistence();
 wireGameData();
 
-$('#save', 'button').onclick = saveDesign;
+$('#save', 'button').onclick = () => requestSave();
 wireCenterFacilities();
 
 $('#load', 'button').onclick = () => {
@@ -328,5 +372,6 @@ $('#load', 'button').onclick = () => {
 const {maneuverPanel, orbitalPanel, landingPanel} = mountFlightPanels(thrustOverlay);
 // Chrome over the finished layout: glass tier, stats bar, status line, prompts (ui-chrome.ts).
 mountUiChrome();
+mountCraftNames();
 mountAutopilotIndicator(document, keys);
 mountFlightFlow();

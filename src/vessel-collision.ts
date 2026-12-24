@@ -1,6 +1,6 @@
 import * as T from 'three';
 import RAPIER, {sharedPhysics, type Collider} from './physics.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {partMass, partRotation} from './aero.js';
 import {inertiaAbout} from './vessel-inertia.js';
 import {DOCK_LIMITS} from './docking-limits.js';
@@ -111,7 +111,7 @@ let loaded: {
 } | null = null;
 // Facing docking ports belong to the docking capture, not to collision.
 function dockingFaces(a: Flight, pa: FlightPart | undefined, b: Flight, pb: FlightPart | undefined): boolean {
-  if (!pa || !pb || !PARTS[pa.type]?.docking || !PARTS[pb.type]?.docking) return false;
+  if (!pa || !pb || !spec(pa)?.docking || !spec(pb)?.docking) return false;
   const up = (v: Flight, p: FlightPart) =>
     new T.Vector3(0, 1, 0).applyQuaternion(v.q.clone().multiply(partRotation(p)));
   return Math.acos(T.MathUtils.clamp(-up(a, pa).dot(up(b, pb)), -1, 1)) <= 2 * DOCK_LIMITS.angle;

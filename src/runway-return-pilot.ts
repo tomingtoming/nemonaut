@@ -3,6 +3,7 @@
 // (The way home from orbit is capsule-landing.ts, a different pilot.)
 import * as T from 'three';
 import {PRIMARY, bodyAltitude} from './celestial.js';
+import {atmosphere} from './planet.js';
 import {
   fixedToInertial,
   inertialToFixed,
@@ -23,7 +24,7 @@ import {
 } from './cruise-pilot.js';
 import {TakeoffPrototype, type AutopilotCommands} from './takeoff-prototype.js';
 import {LANDING_CORRIDOR, landingReadiness} from './landing-session.js';
-import {planReturnRoute, routePoint, type ReturnRoute} from './return-route.js';
+import {planReturnRoute, routePoint, withLead, type ReturnRoute} from './return-route.js';
 import {rollServo} from './roll-servo.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -63,7 +64,17 @@ const finalLeg = (speed: number) => 8850 + 46 * speed;
  * the wide one at both ends a fast craft that asked 3 km from the runway went 21 km away first.
  */
 const SLOWING = 0.4,
-  SHORTEST_ROUTE = 6000;
+  SHORTEST_ROUTE = 6000,
+  /** Metres by which a straight run ahead before the first turn is tried longer. */
+  LEAD = 500;
+/** Deceleration (m/s²) with the engines idle halfway between two speeds: what the body alone brakes, at least SLOWING. */
+function slowing(f: Flight, fast: number, slow: number): number {
+  const speed = (fast + slow) / 2,
+    air = atmosphere(bodyAltitude(f.pos, f.universalTime)),
+    area = f.bodyAerodynamics.dragArea(FORWARD, speed / air.soundSpeed);
+  return Math.max(SLOWING, (air.density * speed ** 2 * area) / 2 / f.stats.mass);
+}
+const FORWARD = new T.Vector3(0, 0, 1);
 // The driver's cruise pilot is installed by the constructor and never removed.
 function cruisePilot(driver: TakeoffPrototype): CruisePilot {
   if (!driver.cruise) throw TypeError('The return guidance has no cruise pilot');
@@ -130,14 +141,13 @@ export class ReturnPilot {
     const v = surfaceRelativeVelocity(center, f.vel, f.universalTime)
       .applyQuaternion(surfaceOrientation(f.universalTime).invert())
       .applyQuaternion(this.inverse);
-    const turn = (v: number) => Math.max(2500, v ** 2 / (9.81 * Math.tan((15 * Math.PI) / 180))),
-      radius = turn(Math.max(speed, v.length()));
+    const turn = (v: number) => Math.max(2500, v ** 2 / (9.81 * Math.tan((15 * Math.PI) / 180)));
     // Room to lose the speed and the height before the final approach, and to settle on it: at least 5 m/s of
     // descent, and SLOWING with the engines idle.
     const minLength = Math.max(
       SHORTEST_ROUTE,
       (Math.max(0, bodyAltitude(center, f.universalTime) - 350) / 5 + 30) * speed,
-      (v.lengthSq() - speed ** 2) / (2 * SLOWING)
+      (v.lengthSq() - speed ** 2) / (2 * slowing(f, v.length(), speed))
     );
     const from = {x: local.x, y: local.z, heading: Math.atan2(v.z, v.x)},
       to = {
@@ -146,10 +156,29 @@ export class ReturnPilot {
         heading: end === '27' ? -Math.PI / 2 : Math.PI / 2
       };
     // Where the tight circle lies inside the wide one no straight joins them: there the way with two wide turns
-    // can be the shorter one.
-    this.route = [turn(speed), radius]
-      .map(goalRadius => planReturnRoute(from, to, {radius, goalRadius, minLength}))
-      .reduce((best, route) => (route.length < best.length ? route : best));
+    // can be the shorter one. A fast craft turns wide, a jet at 240 m/s on 22 km: it can be shorter to slow down
+    // straight ahead first and to turn when the turn has become tight.
+    const brakes = 0.7 * slowing(f, v.length(), speed),
+      straight = Math.max(0, (v.lengthSq() - speed ** 2) / (2 * brakes));
+    let best: ReturnRoute | null = null;
+    for (let lead = 0; lead === 0 || lead < straight + LEAD; lead += LEAD) {
+      const then = Math.sqrt(Math.max(speed ** 2, v.lengthSq() - 2 * brakes * lead)),
+        ahead = {
+          ...from,
+          x: from.x + lead * Math.cos(from.heading),
+          y: from.y + lead * Math.sin(from.heading)
+        };
+      for (const goalRadius of [turn(speed), turn(then)]) {
+        const way = planReturnRoute(ahead, to, {
+          radius: turn(then),
+          goalRadius,
+          minLength: Math.max(0, minLength - lead)
+        });
+        if (!best || way.length + lead < best.length) best = lead ? withLead(way, from, lead) : way;
+      }
+    }
+    if (!best) throw TypeError('No way back');
+    this.route = best;
     this.progress = 0;
     this.maxRouteError = 0;
     this.elapsed = 0;
@@ -258,16 +287,23 @@ export class ReturnPilot {
     if (!nearEnd) this.maxRouteError = Math.max(this.maxRouteError, error);
     // After capture, distance to the finished route grows during normal final
     // approach. Measure centreline deviation instead of distance to its endpoint.
-    if (
-      !r ||
-      !Number.isFinite(error) ||
-      (nearEnd ? Math.abs(r.crossTrack) > 2000 : error > 2000) ||
-      this.elapsed > 1200 ||
-      f.telemetry.contacts
-    ) {
+    if (f.telemetry.contacts) {
+      // Down before the runway: the flight is over, and nothing is left to steer.
+      this.stop('landed');
+      return {};
+    }
+    if (!r || !Number.isFinite(error)) {
       this.faultMessage = '帰投経路を維持できません';
       this.stop('fault');
       return {};
+    }
+    // Off the way, or far longer under way than it takes: it climbs, holds and plans the way anew.
+    if (
+      (nearEnd ? Math.abs(r.crossTrack) : error) > 2000 ||
+      this.elapsed > 300 + (1.5 * this.route.length) / this.speed
+    ) {
+      this.recover('帰投経路から外れました');
+      return this.drive(f, dt);
     }
     const aim = routePoint(this.route, Math.min(this.route.length, this.progress + 800));
     const target = fixedToInertial(

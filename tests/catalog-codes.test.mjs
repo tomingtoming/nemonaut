@@ -16,11 +16,12 @@ test('model numbers use the same catalog quantity throughout each variant family
   const families = [
     [['FT', 'AF'], part => part.fuel], // kg
     [['RE', 'SL', 'VX', 'TJ', 'TF', 'MP', 'AP', 'AN', 'SR'], part => part.thrust / 1000], // kN
-    [['AD', 'DC'], part => Math.max(...part.stackDiameters) * 100], // larger mating diameter, cm
+    [['AD', 'DC', 'CN', 'CR'], part => Math.max(...part.stackDiameters) * 100], // larger mating diameter, cm
     [['NA'], part => Math.min(...part.stackDiameters) * 100], // nacelle adapter: engine diameter, cm
     [['SW', 'RF', 'ST', 'TP', 'EL', 'FP', 'FR', 'AL', 'RD', 'WI', 'TW', 'TS', 'TE'], part => part.size[0]], // span, m
-    [['NG', 'MG', 'RW'], part => part.size[1]], // wheel diameter, m
+    [['NG', 'MG', 'RW', 'NL', 'ML', 'MB'], part => part.size[1]], // wheel diameter, m
     [['FC', 'MC'], part => part.size[1]], // cabin length, m
+    [['ET'], part => part.size[1]], // tower height, m
     [['BT'], part => part.ballast / 1000], // ballast capacity, tonnes
     [['HS'], part => part.size[0] * 10], // shield diameter, dm
     [['DA'], part => part.size[0]], // dish diameter, m
@@ -29,7 +30,17 @@ test('model numbers use the same catalog quantity throughout each variant family
     [['SP', 'RP'], part => Math.max(part.size[0], part.size[1])], // longer side, m
     [['DP'], part => Math.floor(part.size[0] * 10)], // port diameter, dm
     [['NC', 'BM', 'TR', 'TL'], part => part.size[1]], // length, m
-    [['PY'], part => part.size[1] * 10] // pylon length, dm
+    [['PY'], part => part.size[1] * 10], // pylon length, dm
+    [['RS'], part => part.size[0]], // span of a ship's rudder, m
+    [['BW', 'CT', 'WA'], part => part.size[1]], // bow, sail length or aerial height, m
+    [
+      ['LM'],
+      part =>
+        ['navLightRed', 'navLightGreen', 'navLightWhite', 'strobe', 'searchlight'].findIndex(
+          id => PARTS[id] === part
+        ) + 1
+    ], // lamps in order
+    [['LL'], part => part.size[1] * 10] // landing leg height, dm
   ];
   const quantities = new Map(
     families.flatMap(([prefixes, quantity]) => prefixes.map(prefix => [prefix, quantity]))

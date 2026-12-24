@@ -245,7 +245,7 @@ const cladding = `
   scRough = .8 + .35 * scMid;
   // Night: ground floods wash the walls, in pools along the base.
   scGlow += scC * vec3(1., .8, .55) * scNight * scWall * exp(-max(scP.y, 0.) / 11.) *
-    (.3 + .7 * pow(.5 + .5 * cos(scUv.x * .7), 2.)) * 1.5;
+    (.3 + .7 * pow(max(.5 + .5 * cos(scUv.x * .7), 0.), 2.)) * 1.5;
 `;
 // Windows with a room behind them: the room's back wall is found along the view ray (interior mapping,
 // one cell per window), so it slides against the frame as the eye moves. By day the pane is a tinted

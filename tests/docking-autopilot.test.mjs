@@ -11,6 +11,7 @@ import {WorldRuntime} from '../dist/world-runtime.js';
 import {portGuidance} from '../dist/port-navigation.js';
 import {dockingStatus, dockVessels, DOCK_LIMITS} from '../dist/docking.js';
 import {VESSEL_COLLISION} from '../dist/vessel-collision.js';
+import '../dist/practice-craft.js';
 
 // Orbital tug next to its target; the own port is moved to (axial, horizontal, vertical) in the
 // target port frame, keeping the tug's attitude.
@@ -19,7 +20,7 @@ function fixture(axial, horizontal, vertical = 0) {
     flightFromWorld(
       withRendezvousTarget(
         launchWorld(worldFromFlight(null), {
-          parts: preset('orbital-tug'),
+          parts: preset('space-tug'),
           environment: 'orbit',
           name: 'Auto dock'
         }),
@@ -94,7 +95,7 @@ for (const [name, axial, horizontal, vertical] of [
         })
       );
       const docked = dockVessels(f, r.target, r.ports.own, r.ports.target);
-      assert.equal(docked.parts.length, 20);
+      assert.equal(docked.parts.length, 32);
       docked.dispose();
     } catch (e) {
       f.dispose();

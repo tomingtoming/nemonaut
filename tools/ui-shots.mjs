@@ -183,7 +183,7 @@ const SCENES = [
       await h.open();
       await h.workshop();
       if (h.touch) await h.panel('inspector', false);
-      await h.click('#parts .partcard[data-type="tankSmall"]');
+      await h.click('#parts .partcard[data-card="tank"]');
       await h.page.waitForTimeout(400);
       await h.expect(() => !document.getElementById('placement').hidden, null, 'placing did not start');
       const at = await h.ghostOnNode();
@@ -214,7 +214,7 @@ const SCENES = [
       await h.expect(
         () => {
           const panel = document.getElementById('paintPanel');
-          return !panel.hidden && panel.querySelectorAll('.paintPalette button').length > 1;
+          return !panel.hidden && panel.querySelectorAll('.paintScheme:not([hidden])').length > 1;
         },
         null,
         'the paint panel is not open'
@@ -241,7 +241,7 @@ const SCENES = [
       await h.open();
       await h.workshop();
       await h.click('#save');
-      await h.example('rocket', 'launcher');
+      await h.example('rocket', 'crew-launcher');
       await h.click('#save');
       await h.click('#load');
       await h.expect(
@@ -258,7 +258,7 @@ const SCENES = [
     async run(h) {
       await h.open();
       await h.workshop();
-      await h.example('rocket', 'launcher');
+      await h.example('rocket', 'crew-launcher');
       await h.panel('inspector', true);
       await h.page.evaluate(() => {
         // The panel opens with its short form; the diagnostics are in the long one (くわしく見る).
@@ -294,7 +294,7 @@ const SCENES = [
     async run(h) {
       await h.open();
       await h.workshop('sph');
-      await h.example('vehicle', 'plane');
+      await h.example('vehicle', 'sport-jet');
       await h.expect(() => document.getElementById('sph').classList.contains('active'), null, 'not the SPH');
     }
   },
@@ -321,7 +321,7 @@ const SCENES = [
     async run(h) {
       await h.open();
       await h.workshop();
-      await h.example('rocket', 'launcher');
+      await h.example('rocket', 'crew-launcher');
       await h.launch('land');
       await h.page.evaluate(() => {
         const button = [...document.querySelectorAll('#flightSystems > button')].find(
@@ -401,7 +401,7 @@ const SCENES = [
     async run(h) {
       await h.open();
       await h.workshop();
-      await h.example('rocket', 'lunar-expedition');
+      await h.example('rocket', 'moon-expedition');
       await h.launch('land');
       await h.page.keyboard.press('z');
       await h.page.keyboard.press('Space');
@@ -630,7 +630,7 @@ const SCENES = [
     async run(h) {
       await h.open();
       await h.workshop('sph');
-      await h.example('vehicle', 'plane');
+      await h.example('vehicle', 'sport-jet');
       await h.launch('drop');
       await h.click('#openCruise');
       await h.page.waitForTimeout(800);

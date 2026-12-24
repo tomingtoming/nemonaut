@@ -58,20 +58,31 @@ export const GOVERNOR_DEFAULTS: GovernorOptions = {
   maxWaitMs: 600000
 };
 /** One rung of the pipeline's ladder. */
-export type RenderLevel = {scale: number; bloomLevels: number; ao: boolean};
+export type RenderLevel = {
+  scale: number;
+  bloomLevels: number;
+  ao: boolean;
+  /** The craft's skin is drawn by its plain shader (skin-economy.ts), where it fills enough of the picture. */
+  plainSkin?: true;
+};
 /**
  * The ladder for a pipeline: resolution scale from 1 down to `minScale` first, then fewer bloom levels,
  * then no bloom. Rung 0 is always full quality. Ambient occlusion is only on rung 0: it goes together with
  * the first resolution step, not on a rung of its own, because its small gain alone would read as "this
- * step bought nothing" and freeze the ladder above the steps that do help.
+ * step bought nothing" and freeze the ladder above the steps that do help. With `skin` the craft gives up the fine
+ * work of its skin after the first resolution step, before the picture gets blurred any further.
  */
-export function renderLadder(bloomLevels: number, minScale = 0.6, ao = false): RenderLevel[] {
+export function renderLadder(bloomLevels: number, minScale = 0.6, ao = false, skin = false): RenderLevel[] {
   const ladder: RenderLevel[] = [];
   for (const scale of [1, 0.85, 0.72, 0.6])
     if (scale >= minScale) ladder.push({scale, bloomLevels, ao: ao && ladder.length === 0});
   const floor = ladder[ladder.length - 1].scale;
   if (bloomLevels > 3) ladder.push({scale: floor, bloomLevels: 3, ao: false});
   if (bloomLevels > 0) ladder.push({scale: floor, bloomLevels: 0, ao: false});
+  if (skin && ladder.length > 1) {
+    ladder.splice(2, 0, {...ladder[1]});
+    for (const level of ladder.slice(2)) level.plainSkin = true;
+  }
   return ladder;
 }
 export class RenderGovernor {
@@ -98,6 +109,16 @@ export class RenderGovernor {
     this.options = {...GOVERNOR_DEFAULTS, ...options};
     this.freezeMs = this.options.freezeMs;
     this.upAfterMs = this.options.upAfterMs;
+  }
+  /** Begins again at full quality, knowing nothing: a measurement of its own (perf-course.ts). */
+  restart(now: number): void {
+    this.level = 0;
+    this.descent = null;
+    this.probing = false;
+    this.frozenUntil = 0;
+    this.freezeMs = this.options.freezeMs;
+    this.upAfterMs = this.options.upAfterMs;
+    this.settle(now);
   }
   /** Discards the running window and holds: call on a scene change or a resize. */
   settle(now: number, holdMs = this.options.settleMs): void {

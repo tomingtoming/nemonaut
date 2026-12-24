@@ -113,7 +113,7 @@ for (const [launchTime, returns] of [
       // Keep every stage and integrate it normally until its warp blocker clears.
       for (let attempt = 0; attempt < 120; attempt++) {
         arrivalCoast = advanceCoastFleet(f, 50000, {maxSteps: 10000});
-        if (arrivalCoast.reason === '月重力圏の境界') break;
+        if (arrivalCoast.reason === 'モナカ重力圏の境界') break;
         assert.equal(arrivalCoast.blocker?.code, 'surface', JSON.stringify(arrivalCoast.blocker));
         assert.ok(
           !f.parts.some(p => p.id === arrivalCoast.blocker.vesselId),
@@ -121,7 +121,7 @@ for (const [launchTime, returns] of [
         );
         for (let i = 0; i < 1200; i++) f.step(1 / 120);
       }
-      assert.equal(arrivalCoast.reason, '月重力圏の境界');
+      assert.equal(arrivalCoast.reason, 'モナカ重力圏の境界');
       for (let i = 0; i < 120 && f.orbit.bodyId !== 'moon'; i++) f.step(1);
       assert.equal(f.orbit.bodyId, 'moon');
       assert.ok(Math.abs(f.orbit.periapsis - p.finite.closest.altitude) < 1000);
@@ -223,7 +223,7 @@ for (const [launchTime, returns] of [
       assert.ok(ret.startTime - f.universalTime <= 61 && ret.startTime - f.universalTime >= 59);
       burn(ret.startTime);
       report('return-burn');
-      assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, '月重力圏の境界');
+      assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, 'モナカ重力圏の境界');
       for (let i = 0; i < 120 && f.orbit.bodyId === 'moon'; i++) f.step(1);
       for (let i = 0; i < 120; i++) f.step(0.25);
       assert.equal(advanceCoastFleet(f, 60000, {maxSteps: 10000}).reason, '大気・地表への接近');

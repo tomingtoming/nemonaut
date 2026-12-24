@@ -31,6 +31,18 @@ for (const [id, part] of Object.entries(PARTS)) {
   if (part.thrustMedium === 'water' && part.thrust) {
     test(`${id}: actual screw export yields a rotor with the catalog radius`, async () => {
       const scene = await model(id, part);
+      // A screw modelled with its blades as a node of their own: about the shaft, inside the box (a shroud
+      // may be wider).
+      const own = scene.getObjectByName('ScrewBlades');
+      if (own) {
+        const box = new Box3().setFromObject(own);
+        const centre = box.getCenter(new Vector3()).sub(own.position);
+        assert.ok(Math.hypot(own.position.x, own.position.z) < 1e-6, 'the rotor stands on the spin axis');
+        assert.ok(Math.hypot(centre.x, centre.z) < 0.08, 'the blades lie round the shaft');
+        const width = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+        assert.ok(width > part.size[0] * 0.75 && width <= part.size[0] + 0.002, `${id}: blades ${width}`);
+        return;
+      }
       let shaftMesh;
       scene.traverse(node => {
         if (node.isMesh && node.material.name.startsWith('Machined titanium')) shaftMesh = node;
@@ -50,9 +62,13 @@ for (const [id, part] of Object.entries(PARTS)) {
   if (part.wheel) {
     test(`${id}: wheel rolling plane matches its catalog radius`, async () => {
       const scene = await model(id, part);
-      const size = new Box3().setFromObject(scene).getSize(new Vector3());
-      assert.ok(Math.abs(size.y - part.size[1]) < 0.002);
-      assert.ok(Math.abs(size.z - size.y) < 0.002, 'wheel rolls around local X');
+      // A leg or an arm has its wheels as nodes of their own: each rolls about its own axle.
+      const wheels = scene.children.filter(o => /Wheel\d$/.test(o.name));
+      for (const wheel of wheels.length ? wheels : [scene]) {
+        const size = new Box3().setFromObject(wheel).getSize(new Vector3());
+        assert.ok(Math.abs(size.y - part.size[1]) < 0.002);
+        assert.ok(Math.abs(size.z - size.y) < 0.002, 'wheel rolls around local X');
+      }
     });
   }
 }

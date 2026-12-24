@@ -5,8 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chuteStays, guidePrompt, returning, turnTilt} from '../dist/flight-guide.js';
 import {examples} from '../dist/examples.js';
-import {beginnerRocket} from '../dist/beginner-craft.js';
-import {PARTS, preset} from '../dist/catalog.js';
+import {preset, spec} from '../dist/catalog.js';
 import {stagePlan} from '../dist/staging.js';
 import {apart, climbAim, tolerance} from '../dist/climb-coach.js';
 import {removeFor} from './fixtures/stages.mjs';
@@ -101,9 +100,18 @@ const km = 1000,
   },
   crafts = Object.keys(examples)
     .filter(kind => examples[kind][3] === 'land')
+    .concat([
+      'rocket',
+      'launcher',
+      'returner',
+      'atlas',
+      'asparagus',
+      'tug-launcher',
+      'lunar-expedition',
+      'lunar-surface-expedition'
+    ])
     .map(kind => [kind, preset(kind)])
-    .concat([['beginner', beginnerRocket()]])
-    .filter(([, parts]) => parts.some(p => PARTS[p.type].thrustMedium === 'independent'));
+    .filter(([, parts]) => parts.some(p => spec(p).thrustMedium === 'independent'));
 
 /** The craft at each stage it can be flown in: what is left of it and what Space does next. */
 function* states(parts) {
@@ -111,8 +119,8 @@ function* states(parts) {
   for (let stage = 0; stage <= last; stage++) {
     const kept = removeFor(parts, stage),
       next = stagePlan(kept).find(s => s.stage === stage + 1),
-      chute = kept.some(p => PARTS[p.type].parachute) ? 'stowed' : 'none',
-      engine = kept.some(p => PARTS[p.type].thrust && p.stage <= stage);
+      chute = kept.some(p => spec(p).parachute) ? 'stowed' : 'none',
+      engine = kept.some(p => spec(p).thrust && p.stage <= stage);
     for (const engineReady of engine ? [true, false] : [false])
       yield {
         stage,

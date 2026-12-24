@@ -7,8 +7,8 @@ import {surfaceRelativeVelocity, surfaceAngularVelocity} from './surface-frame.j
 import {compassFrame, compassHeading} from './navigation.js';
 import {runwayApproach, RUNWAY} from './runway-navigation.js';
 import {atmosphere} from './planet.js';
-import {PARTS} from './catalog.js';
-import {partCenter} from './aero.js';
+import {spec} from './catalog.js';
+import {boxCenter, partCenter} from './aero.js';
 import {TakeoffPrototype, type AutopilotCommands} from './takeoff-prototype.js';
 import {extendWheelTrack, type WheelTrack} from './runway-wheel-track.js';
 import {RolloutControl} from './rollout-control.js';
@@ -21,8 +21,8 @@ import {hasStabilizerTrim, stabilizerCommand} from './stabilizer-trim.js';
 
 /** The section lift the craft's flaps add at `stage` (0 when up). */
 function flapCamber(parts: Flight['parts'], stage: number): number {
-  const flap = parts.find(p => PARTS[p.type].fowler);
-  return (flap && PARTS[flap.type].fowler?.camber[stage - 1]) || 0;
+  const flap = parts.find(p => spec(p).fowler);
+  return (flap && spec(flap).fowler?.camber[stage - 1]) || 0;
 }
 const rad = Math.PI / 180,
   clamp = T.MathUtils.clamp;
@@ -176,15 +176,13 @@ export class LandingPrototype {
     const headingError = ((this.heading - compass + 540) % 360) - 180;
     const groundHeight =
       Math.max(
-        ...f.parts
-          .filter(p => PARTS[p.type].wheel)
-          .map(p => PARTS[p.type].size[1] / 2 - partCenter(p).y + f.stats.com.y)
+        ...f.parts.filter(p => spec(p).wheel).map(p => spec(p).size[1] / 2 - partCenter(p).y + f.stats.com.y)
       ) + 0.12;
     const agl = h - groundHeight;
     const wheelHalfSpan = Math.max(
       ...f.parts
-        .filter(p => PARTS[p.type].wheel)
-        .map(p => Math.abs(partCenter(p).x - f.stats.com.x) + PARTS[p.type].size[0] / 2)
+        .filter(p => spec(p).wheel)
+        .map(p => Math.abs(boxCenter(p).x - f.stats.com.x) + spec(p).size[0] / 2)
     );
     this.track = extendWheelTrack(this.track, f.telemetry.wheelContacts || []);
     // The approach flies the flap setting its trim was planned with, the spoilers armed to dump the lift on
@@ -240,7 +238,7 @@ export class LandingPrototype {
           speed,
           pitchRate: -angular.x / rad,
           remaining: RUNWAY.length + r.remaining,
-          allWheels: f.telemetry.contacts >= f.parts.filter(p => PARTS[p.type].wheel).length
+          allWheels: f.telemetry.contacts >= f.parts.filter(p => spec(p).wheel).length
         },
         dt
       );

@@ -1,4 +1,4 @@
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {fleet, type FleetNode} from './fleet.js';
 import {surfaceClearance, type DescentVessel} from './descent.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
@@ -66,7 +66,7 @@ export function recordFlightChallenges(
   if (practice || !root) return history;
   let next = history;
   for (const v of fleet(root)) {
-    if (v.time <= 0 || !v.parts.some(p => PARTS[p.type].control)) continue;
+    if (v.time <= 0 || !v.parts.some(p => spec(p).control)) continue;
     const ids = v.parts.map(p => p.id),
       {origins, phases} = evidence(next),
       sources = surfaceOrigins(ids, origins);

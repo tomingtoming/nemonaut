@@ -66,7 +66,7 @@ test('ground ascent, automatic lunar orbit and return end in a retained capsule 
     assert.ok(departure.ready, departure.warnings.join(','));
     f.maneuver = lunarDepartureNode(departure, f);
     execute(f, departure, t);
-    assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, '月重力圏の境界');
+    assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, 'モナカ重力圏の境界');
     for (let i = 0; i < 120 && f.orbit.bodyId !== 'moon'; i++) f.step(1);
     assert.equal(f.orbit.bodyId, 'moon');
     assert.ok(Math.abs(f.orbit.periapsis - departure.finite.closest.altitude) < 1000);
@@ -89,7 +89,7 @@ test('ground ascent, automatic lunar orbit and return end in a retained capsule 
     f.maneuver = lunarReturnNode(ret, f);
     execute(f, ret, t);
     assert.ok(f.fuelRatio > 0);
-    assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, '月重力圏の境界');
+    assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, 'モナカ重力圏の境界');
     for (let i = 0; i < 120 && f.orbit.bodyId === 'moon'; i++) f.step(1);
     assert.equal(f.orbit.bodyId, 'planet');
     for (let i = 0; i < 120; i++) f.step(0.25);

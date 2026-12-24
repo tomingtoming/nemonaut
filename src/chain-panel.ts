@@ -2,6 +2,9 @@
 // does, when, its Δv and the orbit it leads to; a press selects it (its numbers below, its handles on the map),
 // × takes it out. Under it what all of them take against what the craft has, and the two ways to fly them, as
 // MechJeb's "Execute next node" and "Execute all nodes". It is there while there is more than one plan.
+import {Vector3} from 'three';
+import {referenceBody, type CelestialBody} from './celestial.js';
+import {named} from './body-names.js';
 import {element, setText, setTitle, signatureChanged} from './dom.js';
 import type {OrbitState} from './celestial.js';
 import type {Flight} from './core.js';
@@ -24,12 +27,15 @@ const KINDS: Record<PlannerOperation, string> = {
   inclination: '傾斜角を変更',
   plane: '目標と軌道面を合わせる'
 };
+/** The moon about which a capture is burnt. */
+export const moonOfCapture = (node: Pick<ManeuverNodeRecord, 'position' | 'capture'>): CelestialBody =>
+  referenceBody(new Vector3(...node.position), node.capture?.midTime ?? 0);
 /** What a plan does, as the planner's list calls it. */
 export const planKind = (node: ManeuverNodeRecord): string =>
   node.departure
-    ? '月へ移る'
+    ? named('モナカへ移る', node.departure.body)
     : node.capture
-      ? '月周回に入る'
+      ? named('モナカ周回に入る', moonOfCapture(node))
       : node.returnPlan
         ? '母星へ帰る'
         : node.rendezvous
@@ -74,7 +80,7 @@ export interface ChainPanel {
 /** Where a plan leads, in a line. */
 function leadsTo(o: OrbitState): string {
   const pass = followEncounter(o);
-  if (pass?.enter != null) return '月最接近 ' + passText(pass);
+  if (pass?.enter != null) return named('モナカ最接近 ', pass.body) + passText(pass);
   return o.energy >= 0 ? '脱出軌道' : 'Ap ' + altitudeText(o.apoapsis) + ' / Pe ' + altitudeText(o.periapsis);
 }
 export function mountChainPanel(panel: HTMLElement, hooks: ChainPanelHooks): ChainPanel {
@@ -239,7 +245,10 @@ export function mountChainPanel(panel: HTMLElement, hooks: ChainPanelHooks): Cha
         setTitle(
           r.pick,
           p.estimate
-            ? '月の重力圏に入るまでは推定です。入ったところで、実際の軌道から計算し直します'
+            ? named(
+                'モナカの重力圏に入るまでは推定です。入ったところで、実際の軌道から計算し直します',
+                p.orbit?.body
+              )
             : '選ぶと、下にこのマニューバの数字、地図に調整の丸を出します'
         );
         const tip = 'マニューバ ' + p.number + ' を消す';

@@ -9,16 +9,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {timedRendezvousTransfer, timedRelativeStopPlan, transferThrottle} from '../dist/timed-rendezvous.js';
 import * as T from 'three';
-import {preset} from '../dist/catalog.js';
+import {preset, spec} from '../dist/catalog.js';
 import {bodyOrbitState} from '../dist/celestial.js';
 import {centerOfVessel, relativeState} from '../dist/relative-navigation.js';
 import {maneuverPreview} from '../dist/maneuver.js';
 import {createManeuverNode, maneuverDirection} from '../dist/maneuver-node.js';
 import {advanceCoastFleet} from '../dist/coast-flight.js';
+import '../dist/practice-craft.js';
 for (const burnThrottle of [null, 0.1])
   test(`Orbital tug transfers 20 km and docks with ${burnThrottle ?? 'tapered'} burn throttle`, () => {
     const world = withRendezvousTarget(
-      launchWorld(worldFromFlight(null), {parts: preset('orbital-tug'), environment: 'orbit', name: 'Tug'})
+      launchWorld(worldFromFlight(null), {parts: preset('space-tug'), environment: 'orbit', name: 'Tug'})
     );
     let f = loadFlight(flightFromWorld(world)),
       g = f.detached[0];
@@ -96,14 +97,15 @@ for (const burnThrottle of [null, 0.1])
       assert.ok(dockingStatus(f, ai, g, bi).ready);
       assert.ok(dockingStatus(f, ai, g, bi).speed < 0.03);
       const monoprop = f.parts.filter(p => p.type === 'rcs').reduce((sum, p) => sum + f.fuel.get(p.id), 0);
-      assert.ok(monoprop > 20 && monoprop < 48, 'actual RCS fuel is consumed');
+      assert.ok(monoprop > 48 && monoprop < 96, 'actual RCS fuel is consumed');
       assert.ok(
-        f.fuel.get(f.parts.find(p => p.type === 'tank').id) < 1800,
+        f.fuel.get(f.parts.find(p => spec(p).fuel && p.type !== 'rcs').id) <
+          spec(f.parts.find(p => spec(p).fuel && p.type !== 'rcs')).fuel,
         'both main-engine burns consume fuel'
       );
       const fuelBefore = [...f.fuel.values(), ...g.fuel.values()].reduce((a, b) => a + b, 0);
       f = dockVessels(f, g, ai, bi);
-      assert.equal(f.parts.length, 20);
+      assert.equal(f.parts.length, 32);
       assert.equal(f.detached.length, 0);
       assert.ok(Math.abs([...f.fuel.values()].reduce((a, b) => a + b, 0) - fuelBefore) < 1e-6);
     } finally {

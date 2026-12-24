@@ -174,7 +174,7 @@ test('a part lost on the Moon does not make the landing at home a break-up', () 
     chuteUsed: true
   });
   assert.equal(home.kind, 'landed');
-  assert.equal(home.title, '月から帰ってきました！');
+  assert.equal(home.title, 'モナカから帰ってきました！');
   assert.ok(
     home.lines.includes('構造フレーム は、途中で地面にこすって、なくしました。'),
     home.lines.join(' / ')
@@ -205,9 +205,9 @@ test('a refused warp gives the one reason that applies', () => {
   assert.doesNotMatch(warpRefusal({...free, throttle: 0.5, altitude: 100}), /高度/, 'one reason, not a list');
 });
 test('a changed sample is saved under its own name', () => {
-  assert.equal(ownDesignName('Pioneer / 01', preset('rocket'), 'land'), 'Pioneer / 01');
-  const changed = preset('rocket').slice(0, -1);
-  assert.equal(ownDesignName('Pioneer / 01', changed, 'land'), 'Pioneer / 01 Mk2');
+  assert.equal(ownDesignName('Meridian / 41', preset('crew-launcher'), 'land'), 'Meridian / 41');
+  const changed = preset('crew-launcher').slice(0, -1);
+  assert.equal(ownDesignName('Meridian / 41', changed, 'land'), 'Meridian / 41 Mk2');
   assert.equal(ownDesignName('わたしのロケット', changed, 'land'), 'わたしのロケット');
   assert.equal(ownDesignName(BEGINNER_NAME, beginnerRocket(), 'land'), BEGINNER_NAME);
   assert.equal(ownDesignName(BEGINNER_NAME, beginnerRocket().slice(0, -1), 'land'), BEGINNER_NAME + ' Mk2');
@@ -238,7 +238,7 @@ test('the craft panel sums its checks up in one line', () => {
 test('the beginner rocket reaches space and brings its capsule home under the parachute', () => {
   const parts = beginnerRocket();
   assert.equal(isStarterCraft(parts), true);
-  assert.equal(isStarterCraft(preset('rocket')), true, 'the untouched default counts as the starter too');
+  assert.equal(isStarterCraft([{...parts[0], paint: 'plain'}, ...parts.slice(1)]), false, 'painted over');
   assert.equal(isStarterCraft(preset('plane')), false);
   assert.deepEqual(stagingHazards(parts), []);
   const f = new Flight(parts, 'land');
@@ -267,7 +267,7 @@ test('the beginner rocket reaches space and brings its capsule home under the pa
     assert.equal(f.crashed, false);
     assert.equal(f.landed, true);
     assert.deepEqual(f.failureEvents, []);
-    assert.ok(f.parts.some(p => p.type === 'capsule') && !f.parts.some(p => p.type === 'engine'));
+    assert.ok(f.parts.some(p => p.type === 'capsule') && !f.parts.some(p => p.type.startsWith('engine')));
   } finally {
     f.dispose();
   }

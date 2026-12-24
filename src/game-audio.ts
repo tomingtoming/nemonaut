@@ -1,6 +1,7 @@
+import type {Shaped} from './shape.js';
 import {storageKey} from './app-id.js';
 import {FailureAudioCursor, type FailureFleet} from './failure-feedback.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {floatingWindow} from './floating-window.js';
 import {element} from './dom.js';
 
@@ -34,7 +35,7 @@ export interface SoundFlight {
   crashed?: boolean;
   lastThrust?: number;
   telemetry?: {contacts?: number} | null;
-  parts: readonly {id: string; type: string}[];
+  parts: readonly (Shaped & {id: string})[];
   wheelMotion?: ReadonlyMap<string, {speed?: number}> | null;
   rcsJets?: readonly {level: number}[] | null;
 }
@@ -80,8 +81,8 @@ export function soundState(flight?: SoundFlight | null, center = false, paused =
             Math.max(
               0,
               ...flight.parts
-                .filter(p => PARTS[p.type].wheel)
-                .map(p => (Math.abs(flight.wheelMotion?.get(p.id)?.speed || 0) * PARTS[p.type].size[1]) / 2)
+                .filter(p => spec(p).wheel)
+                .map(p => (Math.abs(flight.wheelMotion?.get(p.id)?.speed || 0) * spec(p).size[1]) / 2)
             ) / 18
           )
         : 0,

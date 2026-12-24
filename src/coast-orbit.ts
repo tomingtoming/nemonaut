@@ -1,6 +1,7 @@
 import RAPIER, {sharedPhysics} from './physics.js';
 import * as T from 'three';
-import {MOON, MOON_RATE, bodyState, relativeMotion} from './celestial.js';
+import {circlingBodies, orbitShape, orbitingById, type OrbitingBody} from './bodies.js';
+import {bodyState, relativeMotion} from './celestial.js';
 
 await RAPIER.init();
 
@@ -103,6 +104,13 @@ export function coastDrift(
 function travelTime(clearance: number, speed: number, acceleration: number): number {
   return (2 * clearance) / (speed + Math.sqrt(speed * speed + 2 * acceleration * clearance));
 }
+/** The edges a craft may cross from the body that holds it: its own, and those of what goes round it. */
+export function nearEdges(body: {
+  readonly id: import('./bodies.js').CelestialBodyId;
+}): readonly OrbitingBody[] {
+  const own = orbitingById(body.id);
+  return own ? [own, ...circlingBodies(own)] : circlingBodies(body);
+}
 export function coastStepLimit(
   position: T.Vector3,
   velocity: T.Vector3,
@@ -125,16 +133,20 @@ export function coastStepLimit(
     clearance = local.r.length() - surface - surfaceMargin;
   if (clearance <= 0) return {dt: 0, reason: 'surface'};
   if (deadline - time <= 15) return {dt: 0, reason: 'maneuver'};
-  const moon = bodyState(MOON, time),
-    moonDistance = position.distanceTo(moon.position),
-    soiClearance = Math.abs(moonDistance - MOON.sphereOfInfluence) - margin;
-  if (soiClearance <= 0) return {dt: 0, reason: 'soi'};
   const gravityBound = local.body.mu / (surface * surface),
-    moonAcceleration = MOON.orbitRadius * MOON_RATE ** 2;
-  const surfaceTime = travelTime(clearance, local.velocity.length(), gravityBound) * 0.5;
-  const soiTime =
-    travelTime(soiClearance, velocity.clone().sub(moon.velocity).length(), gravityBound + moonAcceleration) *
-    0.5;
+    surfaceTime = travelTime(clearance, local.velocity.length(), gravityBound) * 0.5;
+  let soiTime = Infinity;
+  for (const body of nearEdges(local.body)) {
+    const moon = bodyState(body, time),
+      soiClearance = Math.abs(position.distanceTo(moon.position) - body.sphereOfInfluence) - margin;
+    if (soiClearance <= 0) return {dt: 0, reason: 'soi'};
+    // The strongest pull that bends the body's own path.
+    const turning = (body.orbitRadius * orbitShape(body).rate ** 2) / (1 - body.orbit.eccentricity) ** 2;
+    soiTime = Math.min(
+      soiTime,
+      travelTime(soiClearance, velocity.clone().sub(moon.velocity).length(), gravityBound + turning) * 0.5
+    );
+  }
   const bounds: CoastStepLimit[] = [
     {dt: requested, reason: null},
     {dt: 30, reason: null},

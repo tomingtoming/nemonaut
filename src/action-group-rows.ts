@@ -1,5 +1,6 @@
 // The action group selectors of a part window (workshop settings window and flight operation window):
 // one row per operation the part offers, each with a selector 「なし, 1…9, 0」. No import-time side effects.
+import type {Shaped} from './shape.js';
 import {ACTION_GROUPS, partOperations} from './action-groups.js';
 
 export interface GroupRowControl {
@@ -11,11 +12,11 @@ const SEVERAL = 'several';
 /** Appends the section; returns the selector of each operation (empty for a part without operations). */
 export function mountGroupRows(
   content: HTMLElement,
-  type: string,
+  part: Shaped,
   change: GroupRowChange
 ): Map<string, GroupRowControl> {
   const rows = new Map<string, GroupRowControl>(),
-    operations = partOperations(type);
+    operations = partOperations(part);
   if (!operations.length) return rows;
   const box = document.createElement('div'),
     heading = document.createElement('small');

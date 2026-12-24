@@ -7,7 +7,7 @@ import * as T from 'three';
 import {runwayApproach, RUNWAY} from './runway-navigation.js';
 import {bodyAltitude} from './celestial.js';
 import {TakeoffPrototype} from './takeoff-prototype.js';
-import type {TakeoffPreviewClient, TakeoffForecast} from './takeoff-preview-client.js';
+import {FORECAST_AGE, type TakeoffPreviewClient, type TakeoffForecast} from './takeoff-preview-client.js';
 import type {CruiseSettings, CruiseSettingsInput} from './cruise-pilot.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -91,7 +91,12 @@ export class TakeoffSession {
     this.prepared = null;
     this.state = 'idle';
   }
-  async prepare(f: Flight, settings: Partial<CruiseSettingsInput>): Promise<TakeoffPrepareResult> {
+  /** `onSecond` hears how many seconds of the departure the forecast has flown. */
+  async prepare(
+    f: Flight,
+    settings: Partial<CruiseSettingsInput>,
+    onSecond?: (second: number) => void
+  ): Promise<TakeoffPrepareResult> {
     this.cancel();
     const generation = this.generation,
       target = cruiseSettings(settings),
@@ -103,7 +108,9 @@ export class TakeoffSession {
       initialPose = pose(f);
     this.state = 'predicting';
     try {
-      const result = await this.client.request(f, pilot, {seconds: 40});
+      const result = await this.client.request(f, pilot, {seconds: 40}, second => {
+        if (generation === this.generation) onSecond?.(second);
+      });
       if (generation !== this.generation) return {status: 'cancelled'};
       if (!result) throw TypeError('The forecast request ended without a result');
       if (
@@ -147,7 +154,7 @@ export class TakeoffSession {
       matchesPose(f, ready.initialPose) &&
       JSON.stringify(cruiseSettings(settings)) === JSON.stringify(ready.target) &&
       f.universalTime >= ready.epoch &&
-      f.universalTime - ready.epoch <= 5 &&
+      f.universalTime - ready.epoch <= FORECAST_AGE &&
       !departureReadiness(f, ready.target);
     if (!valid) this.cancel();
     return valid;

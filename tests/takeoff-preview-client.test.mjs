@@ -42,7 +42,7 @@ test('superseded, cancelled and stale replies cannot become a current forecast',
     assert.equal((await second).status, 'airborne');
     const stale = c.request(f, p);
     workers[2].onmessage({data: {type: 'ready'}});
-    f.universalTime += 6;
+    f.universalTime += 121;
     workers[2].onmessage({data: {...workers[2].sent, result: good}});
     assert.equal((await stale).status, 'stale');
     const cancelled = c.request(f, p);
@@ -75,6 +75,36 @@ test('failed and timed out workers release resources', async () => {
     worker.onerror();
     await assert.rejects(failed, /worker failed/);
     assert.ok(worker.closed);
+  } finally {
+    c.cancel();
+    f.dispose();
+  }
+});
+test('a slow worker that tells of its progress is waited for', async () => {
+  const {f, p} = setup(),
+    seconds = [];
+  let worker;
+  const c = new TakeoffPreviewClient(
+    () =>
+      (worker = {
+        postMessage(v) {
+          this.sent = v;
+        },
+        terminate() {}
+      }),
+    {timeoutMs: 60}
+  );
+  try {
+    const answer = c.request(f, p, {}, s => seconds.push(s));
+    worker.onmessage({data: {type: 'ready'}});
+    for (let i = 1; i <= 6; i++) {
+      await new Promise(r => setTimeout(r, 30));
+      worker.onmessage({data: {type: 'progress', id: worker.sent.id, second: i}});
+    }
+    f.universalTime += 40;
+    worker.onmessage({data: {...worker.sent, result: good}});
+    assert.equal((await answer).status, 'airborne');
+    assert.deepEqual(seconds, [1, 2, 3, 4, 5, 6]);
   } finally {
     c.cancel();
     f.dispose();

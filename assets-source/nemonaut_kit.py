@@ -427,7 +427,7 @@ class Part:
         centred on Z = 0; the far face is scaled by `taper`. For lugs, gussets, brackets and fins."""
         n = len(outline)
         verts = [(x, y, -depth / 2) for x, y in outline] + [(x * taper, y * taper, depth / 2) for x, y in outline]
-        faces = [tuple(range(n)), tuple(range(n, 2 * n))]
+        faces = [tuple(reversed(range(n))), tuple(range(n, 2 * n))]
         faces += [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
         self.add(verts, faces, m, at, node, solid=True)
 

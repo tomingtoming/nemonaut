@@ -1,5 +1,6 @@
 import {PLANET, center} from './planet.js';
-import {MOON, bodyState} from './celestial.js';
+import {SATELLITES} from './bodies.js';
+import {bodyState} from './celestial.js';
 import {projectTrackingPoint} from './tracking-orbits.js';
 import {element} from './dom.js';
 export interface TrackingMapRow<Id = string> {
@@ -27,11 +28,11 @@ export function mountTrackingMap<Id>(
   host: Element,
   rows: readonly TrackingMapRow<Id>[],
   onSelect: (id: Id) => void
-): {select: (id: Id) => void} {
+): {select: (id: Id) => void; refresh: () => void} {
   const wrap = document.createElement('section');
   wrap.className = 'trackingMap';
   wrap.innerHTML =
-    '<canvas width="900" height="490" aria-label="全機体の軌道と位置。下の機体一覧で選択できます。"></canvas><div class="trackingMapControls"><label>方位 <input aria-label="軌道図の方位" type="range" min="-180" max="180" value="35"></label><label>傾き <input aria-label="軌道図の傾き" type="range" min="-90" max="90" value="25"></label><button type="button" class="trackingReset">視点を戻す</button><button type="button" class="trackingFit" aria-pressed="false">選択軌道</button><button type="button" class="trackingAll" aria-pressed="true">全体</button></div><p class="trackingMapLegend"></p><small>現在の位置・速度から求めた二体軌道。月軌道は現在の月位置に描画し、重力圏外は省略。大気抵抗と噴射は含みません。惑星の裏側の機体は白い破線で表示。表示範囲外の軌道は省略します。</small>';
+    '<canvas width="900" height="490" aria-label="全機体の軌道と位置。下の機体一覧で選択できます。"></canvas><div class="trackingMapControls"><label>方位 <input aria-label="軌道図の方位" type="range" min="-180" max="180" value="35"></label><label>傾き <input aria-label="軌道図の傾き" type="range" min="-90" max="90" value="25"></label><button type="button" class="trackingReset">視点を戻す</button><button type="button" class="trackingFit" aria-pressed="false">選択軌道</button><button type="button" class="trackingAll" aria-pressed="true">全体</button></div><p class="trackingMapLegend"></p><small>現在の位置・速度から求めた二体軌道。衛星を回る軌道は現在の衛星の位置に描画し、重力圏外は省略。大気抵抗と噴射は含みません。惑星の裏側の機体は白い破線で表示。表示範囲外の軌道は省略します。</small>';
   host.append(wrap);
   const canvas = element(wrap, 'canvas', 'canvas'),
     context = canvas.getContext('2d'),
@@ -39,9 +40,12 @@ export function mountTrackingMap<Id>(
     legend = element(wrap, 'p', 'p');
   if (!context) throw Error('2D描画を初期化できません');
   const ctx = context;
-  const moonPosition = bodyState(MOON, rows[0]?.universalTime ?? 0)
-    .position.sub(center)
-    .toArray();
+  const moons = SATELLITES.map(moon => ({
+    moon,
+    at: bodyState(moon, rows[0]?.universalTime ?? 0)
+      .position.sub(center)
+      .toArray()
+  }));
   let selected: Id | undefined = rows[0]?.id,
     markers: {x: number; y: number; id: Id}[] = [];
   let focused = false;
@@ -105,12 +109,14 @@ export function mountTrackingMap<Id>(
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    const [mx, my] = project(moonPosition);
-    ctx.fillStyle = '#95928b';
-    ctx.beginPath();
-    ctx.arc(mx, my, Math.max(2, MOON.radius * scale), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillText('月', mx + 8, my - 8);
+    for (const {moon, at} of moons) {
+      const [mx, my] = project(at);
+      ctx.fillStyle = moon.surface.mark;
+      ctx.beginPath();
+      ctx.arc(mx, my, Math.max(2, moon.radius * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillText(moon.name, mx + 8, my - 8);
+    }
     markers = [];
     for (const [index, row] of rows.entries()) {
       const [x, y, z] = project(row.position);
@@ -180,5 +186,9 @@ export function mountTrackingMap<Id>(
     }
   };
   draw();
-  return {select};
+  return {
+    select,
+    /** Draws again: a name was changed. */
+    refresh: draw
+  };
 }

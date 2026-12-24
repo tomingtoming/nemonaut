@@ -1,4 +1,5 @@
-import type {PartType, PartAttachment} from './catalog.js';
+import type {Shaped} from './shape.js';
+import type {PartAttachment} from './catalog.js';
 import {attachmentProfile, attachmentFit, type AttachmentProfile} from './attachment-profile.js';
 
 export function attachmentProfileLabel(p: AttachmentProfile): string {
@@ -8,9 +9,9 @@ export function attachmentProfileLabel(p: AttachmentProfile): string {
 
 /** Compact workshop text; an unspecified end is never presented as a mismatch. */
 export function attachmentSizeLabel(
-  parent: PartType,
+  parent: Shaped,
   parentNode: number,
-  own: PartType,
+  own: Shaped,
   ownNode: number
 ): string {
   const a = attachmentProfile(parent, parentNode),
@@ -27,7 +28,7 @@ export function attachmentSizeLabel(
 }
 
 /** Whether two declared profiles disagree (an unspecified end is not a mismatch). */
-export function attachmentMismatch(parent: PartType, parentNode: number, own: PartType, ownNode: number) {
+export function attachmentMismatch(parent: Shaped, parentNode: number, own: Shaped, ownNode: number) {
   const fit = attachmentFit(parent, parentNode, own, ownNode);
   return fit === 'different-size' || fit === 'different-shape';
 }

@@ -1,0 +1,626 @@
+// What stands on a skin beyond its panels: louvres, service plates, handholds, hatches, stencils, and (until the
+// skin itself cuts them) cabin windows, doors and the flight deck. Each is a small patch of the same surface, a
+// millimetre and a half proud, that the skin's own material draws by its `feature` (eval note a2-attributes.md).
+// They are placed by rule and by chance with a seed: near the ends and the lower third where hands and hoses
+// reach, in one cluster and not all over, and never the same on neighbouring parts.
+import * as T from 'three';
+import type {BodyShape, PartShape, WingShape} from './shape.js';
+import {bodySkin, wingSkin, type BodySkin} from './shape-skin.js';
+import {STENCILS, stencilAspect} from './livery-atlas.js';
+
+/** Zone ids of the patches (a2-attributes.md). */
+export const DETAIL = {
+  window: 30,
+  door: 31,
+  hatch: 32,
+  deck: 33,
+  louvre: 34,
+  plate: 35,
+  hold: 36,
+  slots: 37,
+  roundHatch: 38,
+  /** Things that stand on the skin, by what they are made of: black composite, bare metal, a red lamp. */
+  black: 39,
+  bare: 72,
+  lamp: 73,
+  stencil: 40
+} as const;
+export interface SkinDetailPatch {
+  zone: number;
+  /** Middle: height on the part, and direction round the section (0 the top line, a quarter turn toward +X). */
+  y: number;
+  theta: number;
+  /** Half size across (along the girth) and along Y (m). */
+  half: readonly [across: number, along: number];
+  /** Length (m) of the traces it leaves on the skin behind it. */
+  trace?: number;
+  /** On the flat front (1) or rear (-1) end instead of the skin: then `half` is up and across, this its middle. */
+  end?: {way: 1 | -1; x: number; z: number};
+  /** A thing that stands on the skin instead of a patch in it: `half` is half its width and its length. */
+  stands?: 'blade' | 'pitot' | 'beacon' | 'vane' | 'camera';
+}
+/** A steady random number of a seed, 0…1. */
+function dice(seed: number) {
+  let s = Math.imul(seed + 1, 2654435761) >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+/** The -Y way is aft unless the part stands the other way round. */
+export type DetailStyle = 'rocket' | 'aircraft' | 'ship' | 'submarine' | 'rover' | 'lander' | 'none';
+export interface DetailOptions {
+  style: DetailStyle;
+  seed: number;
+}
+/** Where the details of a body go. Pure: the same shape and seed give the same list. */
+export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): SkinDetailPatch[] {
+  const skin = bodySkin(shape),
+    roll = dice(seed),
+    from = skin.y0,
+    to = skin.y1,
+    run = to - from,
+    middle = skin.at((from + to) / 2),
+    size = Math.min(middle.w, middle.h),
+    list: SkinDetailPatch[] = [],
+    add = (zone: number, y: number, theta: number, across: number, along: number) =>
+      list.push({zone, y, theta, half: [across, along]}),
+    stencil = (text: string, y: number, theta: number, height: number, round = false) => {
+      const i = STENCILS.indexOf(text),
+        long = height * stencilAspect(i);
+      if (i >= 0) add(DETAIL.stencil + i, y, theta, round ? long : height, round ? height : long);
+    },
+    radians = (metres: number) => metres / (size / 2);
+  if (size < 0.5 || run < 0.6) return list;
+  if (style === 'rocket') {
+    // Clear of the lettering (front and back), the raceway and the feed line (skin-body.ts, 114° and -66°) and B's
+    // hatch (77°): low on the one side, high on the other.
+    const low = (-0.6 - 0.06 * roll()) * Math.PI,
+      high = (0.24 + 0.06 * roll()) * Math.PI,
+      big = Math.min(1, size / 2),
+      large = size > 1.1 && run > 1.6,
+      y = from + Math.min(1.1, run * 0.22);
+    if (large || roll() < 0.6) {
+      // The umbilical: a plate with its couplings, a smaller one beside it, what they are for, a drain below.
+      const half = [0.13 * big + 0.05, 0.2 * big + 0.06] as const,
+        lox = roll() < 0.5;
+      add(DETAIL.plate, y, low, half[0], half[1]);
+      stencil(lox ? 'LOX FILL/DRAIN' : 'FUEL FILL/DRAIN', y + half[1] + 0.13, low, 0.036 * big + 0.012, true);
+      if (large) {
+        add(DETAIL.plate, y - 0.08, low - radians(0.34 + half[0]), 0.07, 0.1);
+        stencil('N2 PURGE', y - 0.27, low - radians(0.34 + half[0]), 0.02, true);
+        stencil('EXT POWER/28 V DC', y + 0.12, low - radians(0.34 + half[0]), 0.026, true);
+      }
+    }
+    if (large) {
+      // The vent under the upper dome, a hatch to its valves, and the cameras' targets.
+      const top = to - Math.min(0.75, run * 0.2);
+      add(DETAIL.louvre, top, high, 0.12, 0.16);
+      stencil('VENT/KEEP CLEAR', top - 0.3, high, 0.034, true);
+      if (roll() < 0.7) {
+        add(DETAIL.hatch, top - 0.05, high + radians(0.62), 0.2, 0.26);
+        for (const dy of [-0.12, 0.12]) add(DETAIL.hold, top - 0.05 + dy, high + radians(1.02), 0.07, 0.03);
+        stencil('ACCESS 2L-14/TORQUE 9 NM', top - 0.44, high + radians(0.62), 0.026, true);
+      }
+      for (const theta of [0.8, -0.8]) stencil('@', to - 0.62, theta * Math.PI, 0.11 * big + 0.02, true);
+      if (run > 4)
+        for (const theta of [0.8, -0.8]) stencil('@', from + 0.62, theta * Math.PI, 0.11 * big + 0.02, true);
+      stencil('Q1', to - 0.45, 0.14 * Math.PI, 0.05, true);
+      stencil('Q3', to - 0.45, -0.86 * Math.PI, 0.05, true);
+    }
+    stencil('^TIE DOWN', from + 0.22, 0.7 * Math.PI, 0.03, true);
+  } else if (style === 'submarine') {
+    // Flood slots in two ordered rows along the casing, round hatches on the crown.
+    const slots = Math.min(3, 0.5 * run - 0.4);
+    if (size > 1.2 && slots > 0.5)
+      for (const side of [1, -1]) add(DETAIL.slots, (from + to) / 2, side * 0.21 * Math.PI, 0.035, slots);
+    if (size > 1.8 && run > 3) {
+      add(DETAIL.roundHatch, from + run * 0.72, 0, 0.42, 0.42);
+      stencil('>RESCUE', from + run * 0.72 - 0.75, 0.1 * Math.PI, 0.05, true);
+    }
+    for (const side of [1, -1])
+      if (roll() < 0.6) {
+        const at = from + run * (0.2 + 0.4 * roll());
+        add(DETAIL.louvre, at, side * 0.72 * Math.PI, 0.1, 0.24);
+        stencil('SEA CHEST', at - 0.42, side * 0.72 * Math.PI, 0.03);
+      }
+  } else if (style === 'ship') {
+    // Sea chests low, doors to the lockers, draught marks at both ends, upright on the side.
+    for (const side of [1, -1]) {
+      for (const at of [from + 0.12 * run, to - 0.12 * run])
+        if (run > 3) stencil('#86420', at, side * 0.62 * Math.PI, 0.11, true);
+      const at = from + run * (0.3 + 0.4 * roll());
+      add(DETAIL.louvre, at, side * 0.42 * Math.PI, 0.12, 0.3);
+      if (roll() < 0.5) add(DETAIL.plate, at - 0.8, side * 0.45 * Math.PI, 0.07, 0.1);
+    }
+  } else if (style === 'rover') {
+    // Lids of the battery and the electronics, tied down at their corners; what to grip and what to leave alone.
+    const side = roll() < 0.5 ? 1 : -1;
+    add(DETAIL.hatch, from + run * 0.3, side * 0.5 * Math.PI, Math.min(0.12, 0.2 * size), 0.2);
+    stencil('BATTERY/ISOLATE HERE', from + run * 0.3 - 0.36, side * 0.5 * Math.PI, 0.02);
+    add(DETAIL.louvre, from + run * 0.62, -side * 0.5 * Math.PI, Math.min(0.1, 0.18 * size), 0.16);
+    stencil('NO STEP', from + run * 0.82, 0.02 * Math.PI, 0.025, true);
+  } else {
+    // Labels sewn to the blankets.
+    stencil(
+      'MLI/DO NOT TOUCH',
+      from + run * (0.3 + 0.3 * roll()),
+      (0.2 + 0.1 * roll()) * Math.PI,
+      0.03,
+      true
+    );
+    stencil('^TIE DOWN', from + 0.2, -0.3 * Math.PI, 0.025, true);
+  }
+  // Nothing hangs over an end.
+  return list.filter(
+    d => d.zone === DETAIL.deck || (d.y - d.half[1] > from + 0.07 && d.y + d.half[1] < to - 0.07)
+  );
+}
+/** A patch on the upper skin of a wing: middle at a share of the span and of the chord, half size along the span and along Y. */
+export interface WingDetailPatch {
+  zone: number;
+  s: number;
+  x: number;
+  half: readonly [span: number, along: number];
+}
+/** Where no one may step, where the fuel goes in. */
+export function wingDetails(shape: WingShape, seed: number): WingDetailPatch[] {
+  const chord = (shape.root + shape.tip) / 2,
+    roll = dice(seed),
+    list: WingDetailPatch[] = [];
+  if (shape.span < 1.5 || chord < 0.9) return list;
+  const aft = shape.cuts.length ? 1 - Math.max(...shape.cuts.map(c => c.chord)) : 0.85,
+    height = Math.min(0.045, 0.03 * chord),
+    step = STENCILS.indexOf('NO STEP');
+  for (const at of shape.span > 4 ? [0.2, 0.48, 0.78] : [0.45])
+    list.push({
+      zone: DETAIL.stencil + step,
+      s: at,
+      x: aft - 0.09,
+      half: [height * stencilAspect(step), height]
+    });
+  if (shape.span > 3) list.push({zone: DETAIL.plate, s: 0.3 + 0.2 * roll(), x: 0.34, half: [0.08, 0.1]});
+  return list;
+}
+/** The patches of a wing as one geometry, like detailGeometry(). */
+export function wingDetailGeometry(
+  shape: WingShape,
+  details: readonly WingDetailPatch[]
+): T.BufferGeometry | null {
+  if (!details.length) return null;
+  const skin = wingSkin(shape),
+    side = shape.hand,
+    data = new PatchData(),
+    p = new T.Vector3(),
+    at = (s: number, x: number) => skin.point(s, Math.max(1e-4, Math.min(1, x)), 1);
+  for (const {zone, s, x, half} of details) {
+    const wide = half[0] + MARGIN,
+      long = half[1] + MARGIN,
+      nx = 6,
+      ny = 6,
+      middle = skin.point(s, x, 0);
+    data.sheet(
+      nx,
+      ny,
+      (i, j) => {
+        const u = spread(j, nx, wide),
+          v = spread(i, ny, long),
+          place = skin.locate(p.set(middle.x + u, middle.y + v, 0)),
+          point = at(place.s, place.x),
+          n = at(place.s + 0.002, place.x)
+            .sub(at(place.s - 0.002, place.x))
+            .cross(at(place.s, place.x - 0.005).sub(at(place.s, place.x + 0.005)))
+            .normalize()
+            .multiplyScalar(side),
+          rim = i === 0 || i === ny || j === 0 || j === nx,
+          chord = skin.chord(place.s);
+        // Upward is the part's +Z on one hand, -Z on the other.
+        if (n.z * side < 0) n.negate();
+        return {
+          point: point.addScaledVector(n, rim ? SUNK : PROUD),
+          normal: n,
+          skin: [place.s * shape.span, point.y],
+          seam: [place.x * chord, (1 - place.x) * chord],
+          feature: [u, v, half[0], half[1]],
+          girth: chord,
+          zone
+        };
+      },
+      side
+    );
+  }
+  return data.geometry();
+}
+/** Collects patches with the attributes the skin's material reads. */
+class PatchData {
+  private readonly data: Record<(typeof PATCH_ATTRIBUTES)[number][0], number[]> = {
+    position: [],
+    normal: [],
+    skin: [],
+    seam: [],
+    tone: [],
+    feature: [],
+    girth: []
+  };
+  private readonly index: number[] = [];
+  /** A grid of nx by ny cells: rows run along Y, columns across; `hand` -1 where across x along looks inward. */
+  sheet(
+    nx: number,
+    ny: number,
+    at: (
+      i: number,
+      j: number
+    ) => {
+      point: T.Vector3;
+      normal: T.Vector3;
+      skin: readonly number[];
+      seam: readonly number[];
+      feature: readonly number[];
+      girth: number;
+      zone: number;
+    },
+    hand: 1 | -1 = 1
+  ) {
+    const {data, index} = this,
+      base = data.position.length / 3,
+      w = nx + 1;
+    for (let i = 0; i <= ny; i++)
+      for (let j = 0; j <= nx; j++) {
+        const v = at(i, j);
+        data.position.push(...v.point.toArray());
+        data.normal.push(...v.normal.toArray());
+        data.skin.push(...v.skin);
+        data.seam.push(...v.seam);
+        data.tone.push(v.zone, 1);
+        data.feature.push(...v.feature);
+        data.girth.push(v.girth);
+      }
+    for (let i = 0; i < ny; i++)
+      for (let j = 0; j < nx; j++) {
+        const a = base + i * w + j;
+        if (hand === 1) index.push(a, a + 1, a + w + 1, a, a + w + 1, a + w);
+        else index.push(a, a + w + 1, a + 1, a, a + w, a + w + 1);
+      }
+  }
+  /** A closed solid from rings of points, smooth along and round, its creases where rings lie close together. */
+  solid(rings: readonly (readonly T.Vector3[])[], zone: number) {
+    const {data, index} = this,
+      middle = new T.Vector3();
+    for (const p of rings.flat()) middle.add(p);
+    middle.divideScalar(rings.length * rings[0].length);
+    for (let i = 0; i + 1 < rings.length; i++) {
+      const base = data.position.length / 3,
+        count = rings[i].length;
+      for (const [k, ring] of [rings[i], rings[i + 1]].entries())
+        for (let j = 0; j < count; j++) {
+          const p = ring[j],
+            round = ring[(j + 1) % (count - 1)].clone().sub(ring[(j + count - 2) % (count - 1)]),
+            along = rings[i + 1][j].clone().sub(rings[i][j]),
+            n = along.cross(round);
+          if (n.lengthSq() < 1e-14) n.copy(p).sub(middle);
+          n.normalize();
+          data.position.push(...p.toArray());
+          data.normal.push(...n.toArray());
+          data.skin.push(j * 0.01, k * 0.01);
+          data.seam.push(9, 9);
+          data.tone.push(zone, 1);
+          data.feature.push(0, 0, 0, 1);
+          data.girth.push(0);
+        }
+      for (let j = 0; j + 1 < count; j++) {
+        const a = base + j,
+          b = base + count + j;
+        index.push(a, b + 1, a + 1, a, b, b + 1);
+      }
+    }
+  }
+  geometry(): T.BufferGeometry {
+    const g = new T.BufferGeometry();
+    for (const [name, size] of PATCH_ATTRIBUTES)
+      g.setAttribute(name, new T.Float32BufferAttribute(this.data[name], size));
+    g.setIndex(this.index);
+    return g;
+  }
+}
+const PATCH_ATTRIBUTES = [
+  ['position', 3],
+  ['normal', 3],
+  ['skin', 2],
+  ['seam', 2],
+  ['tone', 2],
+  ['feature', 4],
+  ['girth', 1]
+] as const;
+/** Girth from the top line at each of `around` + 1 directions from -π to π of a section. */
+function girths(skin: BodySkin, y: number, around: number): Float64Array {
+  const out = new Float64Array(around + 1),
+    a = new T.Vector3(),
+    b = new T.Vector3(),
+    half = around / 2;
+  for (const way of [1, -1]) {
+    skin.point(y, 0, a);
+    for (let j = 1; j <= half; j++) {
+      skin.point(y, (way * j * 2 * Math.PI) / around, b);
+      out[half + way * j] = out[half + way * (j - 1)] + way * a.distanceTo(b);
+      a.copy(b);
+    }
+  }
+  return out;
+}
+const AROUND = 96,
+  MARGIN = 0.06,
+  PROUD = 0.0012,
+  /** The rim of a patch dips under the skin it lies on: no step for a shadow or an occlusion pass to find. */
+  RIM = 0.045,
+  SUNK = -0.0026;
+/** Reads a table of rising values backwards: the place of a value, as an index with a fraction. */
+function placeOf(table: Float64Array, value: number): number {
+  let low = 0,
+    high = table.length - 1;
+  if (value <= table[0]) return 0;
+  if (value >= table[high]) return high;
+  while (high - low > 1) {
+    const mid = (low + high) >> 1;
+    if (table[mid] <= value) low = mid;
+    else high = mid;
+  }
+  return low + (value - table[low]) / (table[high] - table[low]);
+}
+/** The i-th of n + 1 places from -half to half, the outermost two close together. */
+const spread = (i: number, n: number, half: number) =>
+  i === 0 ? -half : i === n ? half : (half - RIM) * ((2 * (i - 1)) / (n - 2) - 1);
+const directionAt = (place: number) => ((place - AROUND / 2) / AROUND) * 2 * Math.PI;
+/** What stands on a skin: small solids in the frame of its normal (up), the part's Y (fore) and the girth. */
+function standOn(
+  data: PatchData,
+  skin: BodySkin,
+  what: NonNullable<SkinDetailPatch['stands']>,
+  y: number,
+  theta: number,
+  [half, long]: readonly [number, number]
+) {
+  const foot = skin.point(y, theta),
+    up = skin.normal(y, theta),
+    fore = new T.Vector3(0, 1, 0).addScaledVector(up, -up.y).normalize(),
+    side = fore.clone().cross(up),
+    zone = {
+      blade: DETAIL.black,
+      pitot: DETAIL.bare,
+      beacon: DETAIL.lamp,
+      vane: DETAIL.bare,
+      camera: DETAIL.black
+    }[what],
+    at = (x: number, z: number, h: number) =>
+      foot.clone().addScaledVector(side, x).addScaledVector(fore, z).addScaledVector(up, h),
+    // A skin of rings from the foot up: each a closed outline in (across, fore) at a height.
+    loft = (
+      rings: {h: number; outline: (t: number) => readonly [number, number]}[],
+      count: number,
+      own = zone
+    ) =>
+      data.solid(
+        rings.map(({h, outline}) =>
+          Array.from({length: count + 1}, (_, k) => {
+            const [x, z] = outline((k / count) * 2 * Math.PI);
+            return at(x, z, h);
+          })
+        ),
+        own
+      ),
+    /** A lens-shaped section, thickest a third of the way back, drawn aft by `sweep`. */
+    leaf = (w: number, l: number, sweep: number) => (t: number) =>
+      [w * Math.sin(t) * (0.8 + 0.2 * Math.cos(t)), l * Math.cos(t) - sweep] as const,
+    disc =
+      (r: number, z = 0) =>
+      (t: number) =>
+        [r * Math.sin(t), z + r * Math.cos(t)] as const;
+  if (what === 'blade') {
+    const h = 1.15 * long;
+    loft(
+      [
+        {h: -0.006, outline: leaf(half * 1.9, long * 1.12, 0)},
+        {h: 0.008, outline: leaf(half * 1.7, long * 1.08, 0)},
+        {h: 0.02, outline: leaf(half, long, 0)},
+        {h: 0.85 * h, outline: leaf(half * 0.7, long * 0.62, long * 0.5)},
+        {h, outline: leaf(half * 0.35, long * 0.45, long * 0.62)},
+        {h: h + 0.002, outline: leaf(0.0005, long * 0.05, long * 0.62)}
+      ],
+      14
+    );
+  } else if (what === 'beacon') {
+    loft(
+      [
+        {h: -0.004, outline: disc(half * 1.35)},
+        {h: 0.012, outline: disc(half * 1.3)},
+        {h: 0.014, outline: disc(half)}
+      ],
+      14,
+      DETAIL.bare
+    );
+    loft(
+      [0, 0.35, 0.65, 0.88, 0.99].map(t => ({
+        h: 0.012 + 1.3 * half * t,
+        outline: disc(half * Math.sqrt(Math.max(0.0004, 1 - t * t)))
+      })),
+      14
+    );
+  } else if (what === 'vane') {
+    loft(
+      [
+        {h: -0.004, outline: disc(0.035)},
+        {h: 0.004, outline: disc(0.034)},
+        {h: 0.005, outline: disc(0.0005)}
+      ],
+      12
+    );
+    loft(
+      [
+        {h: 0, outline: leaf(0.004, 0.02, 0)},
+        {h: 0.05, outline: leaf(0.004, 0.035, 0.03)},
+        {h: 0.052, outline: leaf(0.0005, 0.004, 0.03)}
+      ],
+      10
+    );
+  } else if (what === 'camera') {
+    // A housing with a blunt front, looking aft.
+    const box = (w: number, l: number, z: number) => (t: number) => {
+      const c = Math.cos(t),
+        s = Math.sin(t),
+        k = (Math.abs(c) ** 5 + Math.abs(s) ** 5) ** -0.2;
+      return [w * k * s, z + l * k * c] as const;
+    };
+    loft(
+      [
+        {h: -0.006, outline: box(half * 1.15, long * 1.1, 0)},
+        {h: 0.01, outline: box(half * 1.1, long * 1.06, 0)},
+        {h: 0.02, outline: box(half, long, 0)},
+        {h: 1.1 * half, outline: box(half * 0.86, long * 0.8, -long * 0.16)},
+        {h: 1.25 * half, outline: box(half * 0.6, long * 0.6, -long * 0.18)},
+        {h: 1.26 * half, outline: box(0.0005, 0.0005, -long * 0.18)}
+      ],
+      20
+    );
+  } else {
+    // A tube on a swept arm, its mouth forward.
+    loft(
+      [
+        {h: -0.004, outline: leaf(0.03, 0.09, 0)},
+        {h: 0.012, outline: leaf(0.02, 0.08, 0)},
+        {h: 0.1, outline: leaf(0.008, 0.05, -0.05)},
+        {h: 0.115, outline: leaf(0.004, 0.03, -0.05)}
+      ],
+      12
+    );
+    const r = 0.009,
+      ring = (z: number, radius: number) =>
+        Array.from({length: 11}, (_, k) => {
+          const t = (k / 10) * 2 * Math.PI;
+          return at(radius * Math.sin(t), z, 0.108 + radius * Math.cos(t));
+        });
+    data.solid(
+      [ring(-0.04, 0.0005), ring(-0.04, r), ring(0.2, r), ring(0.27, 0.6 * r), ring(0.27, 0.0005)],
+      zone
+    );
+  }
+}
+/** One geometry of all the patches of a body, with the attributes the skin's material reads; null without any. */
+export function detailGeometry(
+  shape: BodyShape,
+  details: readonly SkinDetailPatch[]
+): T.BufferGeometry | null {
+  if (!details.length) return null;
+  const skin = bodySkin(shape),
+    data = new PatchData();
+  for (const {zone, y, theta, half, trace = 0, stands, end} of details) {
+    if (end) {
+      const flat = (end.way * shape.length) / 2,
+        normal = new T.Vector3(0, end.way, 0),
+        wide = half[1] + MARGIN,
+        tall = half[0] + MARGIN,
+        n = 6;
+      data.sheet(
+        n,
+        n,
+        (i, j) => {
+          const across = spread(j, n, wide),
+            up = spread(i, n, tall),
+            rim = i === 0 || i === n || j === 0 || j === n;
+          return {
+            point: new T.Vector3(end.x + across, flat + end.way * (rim ? SUNK : PROUD), end.z + up),
+            normal,
+            // (Up is toward the top line, as on the skin's sides.)
+            skin: [-3 + up, across],
+            seam: [9, 9],
+            feature: [up, across, half[0], half[1]],
+            girth: 0,
+            zone
+          };
+        },
+        end.way > 0 ? -1 : 1
+      );
+      continue;
+    }
+    if (stands) {
+      standOn(data, skin, stands, y, theta, half);
+      continue;
+    }
+    const wide = half[0] + MARGIN,
+      long = half[1] + MARGIN,
+      // Its traces run on toward the rear end.
+      tail = trace,
+      nx = 2 + Math.max(3, Math.ceil(wide / 0.045)),
+      ny = 2 + Math.max(2, Math.ceil((long + tail / 2) / 0.08)),
+      row = (i: number) => spread(i, ny, long + tail / 2) - tail / 2,
+      middle = girths(skin, y, AROUND),
+      at0 = at(middle, theta),
+      rows = Array.from({length: ny + 1}, (_, i) => girths(skin, y + row(i), AROUND));
+    data.sheet(nx, ny, (i, j) => {
+      const u = spread(j, nx, wide),
+        v = row(i),
+        table = rows[i],
+        place = placeOf(middle, at0 + u),
+        direction = directionAt(place),
+        low = Math.floor(place),
+        high = Math.min(AROUND, low + 1),
+        rim = i === 0 || i === ny || j === 0 || j === nx,
+        normal = skin.normal(y + v, direction),
+        point = skin.point(y + v, direction).addScaledVector(normal, rim ? SUNK : PROUD);
+      return {
+        point,
+        normal,
+        skin: [table[low] + (table[high] - table[low]) * (place - low), y + v],
+        seam: [shape.length / 2 - y - v, y + v + shape.length / 2],
+        feature: [u, v, half[0], half[1]],
+        girth: table[AROUND] - table[0],
+        zone
+      };
+    });
+  }
+  return data.geometry();
+}
+function at(table: Float64Array, theta: number): number {
+  const place = (theta / (2 * Math.PI)) * AROUND + AROUND / 2,
+    low = Math.max(0, Math.min(AROUND - 1, Math.floor(place)));
+  return table[low] + (table[low + 1] - table[low]) * (place - low);
+}
+/**
+ * Gives a skin's geometry the attributes it lacks (`seam`, `girth`), from the shape. Skins that bring their own
+ * are left as they are.
+ */
+export function completeSkin(geometry: T.BufferGeometry, shape: PartShape) {
+  const position = geometry.getAttribute('position'),
+    count = position.count,
+    p = new T.Vector3();
+  if (geometry.getAttribute('seam') && geometry.getAttribute('girth')) return;
+  const seam = new Float32Array(count * 2),
+    girth = new Float32Array(count);
+  if (shape.kind === 'body') {
+    const skin = bodySkin(shape),
+      known = new Map<string, number>();
+    for (let i = 0; i < count; i++) {
+      p.fromBufferAttribute(position, i);
+      seam[i * 2] = Math.max(0, shape.length / 2 - p.y);
+      seam[i * 2 + 1] = Math.max(0, p.y + shape.length / 2);
+      const key = p.y.toFixed(4);
+      let whole = known.get(key);
+      if (whole === undefined) {
+        const table = girths(skin, p.y, 48);
+        known.set(key, (whole = table[48] - table[0]));
+      }
+      girth[i] = whole;
+    }
+  } else if (shape.kind === 'wing' || shape.kind === 'cut') {
+    const skin = wingSkin(shape);
+    for (let i = 0; i < count; i++) {
+      const {s, x} = skin.locate(p.fromBufferAttribute(position, i)),
+        chord = skin.chord(s);
+      seam[i * 2] = Math.max(0, x * chord);
+      seam[i * 2 + 1] = Math.max(0, (1 - x) * chord);
+      girth[i] = chord;
+    }
+  }
+  if (!geometry.getAttribute('seam')) geometry.setAttribute('seam', new T.BufferAttribute(seam, 2));
+  if (!geometry.getAttribute('girth')) geometry.setAttribute('girth', new T.BufferAttribute(girth, 1));
+}

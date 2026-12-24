@@ -168,8 +168,8 @@ test('too little Δv and too little time are said with what is missing', () => {
     assert.match(refusal, new RegExp(' ' + Math.round(have) + ' m/s'));
     assert.throws(() => moonStepNode(poor, poor.orbit, 'return'), /足りません/);
     assert.ok(strandedBy(poor, poor.orbit));
-    assert.match(homeStep(late, late.orbit).refusal, /まもなく月の重力圏を出ます/);
-    assert.throws(() => moonStepNode(late, late.orbit, 'return'), /まもなく月の重力圏を出ます/);
+    assert.match(homeStep(late, late.orbit).refusal, /まもなくモナカの重力圏を出ます/);
+    assert.throws(() => moonStepNode(late, late.orbit, 'return'), /まもなくモナカの重力圏を出ます/);
   } finally {
     poor.dispose();
     late.dispose();

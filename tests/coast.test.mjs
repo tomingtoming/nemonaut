@@ -126,3 +126,13 @@ test('the shader is written from the same table', () => {
   }
   assert.ok(coastGLSL.includes(String(BASIN.chord)));
 });
+test('the shader leaves out only what cannot count', () => {
+  // Inside the basin's plain part the global field has no weight; beyond the fine octaves' reach no sign is left to them.
+  const fine = COAST_TERMS.filter(t => t.octave >= 7).reduce((sum, t) => sum + t.amplitude, 0),
+    from = Number(/near=1\.-smoothstep\(([\d.]+),/.exec(coastGLSL)[1]);
+  assert.ok(from > 10 * fine);
+  const order = ['if(w<1.){', 'if(w<=0.&&near<=0.)', 'if(w>0.){', 'if(w<1.||loose>0.){', 'if(loose>0.){'].map(
+    s => coastGLSL.indexOf(s)
+  );
+  assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)));
+});

@@ -14,27 +14,82 @@
 //    nodes (119 heat-shield tiles) gets one continuous pattern, and moving a node later (gimbal, rotor) does
 //    not slide the pattern over it.
 import * as T from 'three';
+import {FOIL_GLSL} from './foil.js';
 import {surfaceNoise} from './surface-noise.js';
-import {DEFAULT_PAINT, paintScheme, type PaintRole} from './paint.js';
+import {ClearGlass} from './clear-glass.js';
+import {limited} from './specular-filter.js';
+import {
+  CAPPED_LIGHTS,
+  HERO_FINISH_COUNT,
+  HERO_HARDWARE,
+  HERO_PATTERN_FRAGMENT,
+  OPENNESS_FRAGMENT,
+  TONE_FRAGMENT,
+  heroFinishTables
+} from './hero-finishes.js';
+import type {PaintRole} from './paint.js';
 /** Detail pattern of a surface (the z of `detail`). */
-const PATTERN = {none: 0, solar: 1, fabric: 2, foil: 3, tile: 4};
+const PATTERN = {none: 0, solar: 1, fabric: 2, foil: 3, tile: 4, /** Lane C. */ pane: 20};
 const VERTEX_PARS = /* glsl */ `
 attribute vec3 partPos;
 attribute vec3 partNrm;
-attribute vec3 partGrid;
-attribute vec3 partCell;
+attribute vec4 partTone;
 varying vec3 vPartPos;
 varying vec3 vPartNrm;
+varying vec4 vPartTone;
+#ifdef PART_HERO
+uniform vec4 heroSurface[${HERO_FINISH_COUNT}];
+uniform vec4 heroDetail[${HERO_FINISH_COUNT}];
+varying vec4 vHeroSurface;
+varying vec4 vHeroDetail;
+varying vec3 vPartEye; // the camera in the model's axes
+#else
+attribute vec3 partGrid;
+attribute vec3 partCell;
 varying vec3 vPartGrid;
 varying vec3 vPartCell;
+#endif
+`;
+const VERTEX_MAIN = /* glsl */ `
+vPartPos = partPos;
+vPartNrm = partNrm;
+vPartTone = partTone;
+#ifdef PART_HERO
+int finish = int(partTone.z * 255.0 + 0.5);
+vHeroSurface = heroSurface[finish];
+vHeroDetail = heroDetail[finish];
+#ifdef USE_BATCHING
+vPartEye = partPos - position + (inverse(modelMatrix * batchingMatrix) * vec4(cameraPosition, 1.0)).xyz;
+#else
+vPartEye = partPos - position + (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+#endif
+#else
+vPartGrid = partGrid;
+vPartCell = partCell;
+#endif
 `;
 const FRAGMENT_PARS = /* glsl */ `
 varying vec3 vPartPos;
 varying vec3 vPartNrm;
+varying vec4 vPartTone;
+#ifdef PART_HERO
+varying vec4 vHeroSurface; // colour, metalness
+varying vec4 vHeroDetail; // roughness, brushing, pattern, grime
+varying vec3 vPartEye;
+#else
 varying vec3 vPartGrid;
 varying vec3 vPartCell;
-uniform sampler2D partNoise;
 uniform vec4 partDetail; // x panel seams, y brushing, z pattern, w grime
+#endif
+// (Lane B: at the edge of a triangle a sample may lie outside it, on a sliver far outside: what is read there is no value
+// of any corner. A brightness of two hundred became a white blot of bloom.)
+#define vPartTone clamp( vPartTone, 0.0, 1.0 )
+#ifdef PART_HERO
+#define vHeroSurface clamp( vHeroSurface, vec4( 0.0 ), vec4( 3.0, 3.0, 3.0, 1.0 ) ) // (a lamp's lens is brighter than white)
+#define vHeroDetail max( vHeroDetail, 0.0 )
+#endif
+uniform sampler2D partNoise;
+${FOIL_GLSL}
 vec4 partTriplanar(vec3 p, vec3 w) {
   return texture2D(partNoise, p.yz) * w.x + texture2D(partNoise, p.xz) * w.y + texture2D(partNoise, p.xy) * w.z;
 }
@@ -65,6 +120,14 @@ float partGrid(vec2 q, float cell, float width, float px) {
 const FRAGMENT_DETAIL = /* glsl */ `
 {
   vec3 pp = vPartPos;
+  #ifdef PART_HERO
+  // Its own marks (hero-finishes.ts): none of the general brushing and grime.
+  vec4 partDetail = vec4(0.0, 0.0, vHeroDetail.z, 0.0);
+  diffuseColor.rgb *= vHeroSurface.rgb * 1.25;
+  // A little of a metal's light is scattered by its grain: machinery in the shade does not go black.
+  metalnessFactor = vHeroSurface.a * 0.86;
+  roughnessFactor = vHeroDetail.x;
+  #endif
   vec3 pn = normalize(vPartNrm);
   vec3 tw = pow(abs(pn), vec3(4.0));
   tw /= tw.x + tw.y + tw.z;
@@ -72,6 +135,7 @@ const FRAGMENT_DETAIL = /* glsl */ `
   // Projection plane of the dominant axis, for patterns that must not be blended.
   vec2 flatUv = tw.y > max(tw.x, tw.z) ? pp.xz : (tw.x > tw.z ? pp.yz : pp.xy);
   float height = 0.0;
+  vec2 slope = vec2(0.0); // of a pattern whose derivative is known: along the screen's x and y
   vec4 cloud = partTriplanar(pp * 0.41, tw);
   vec4 grain = partTriplanar(pp * 4.7, tw);
   // Grime: cloudy patches, darker and rougher; fine grain breaks up every highlight a little.
@@ -87,6 +151,7 @@ const FRAGMENT_DETAIL = /* glsl */ `
   float wear = partDetail.w * smoothstep(5.0, 18.0, curvature) * smoothstep(0.35, 0.6, grain.b * 0.6 + grain.g * 0.4);
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + 0.1, 0.5 * wear);
   roughnessFactor += 0.2 * wear;
+  #ifndef PART_HERO
   if (partDetail.x > 0.0) {
     vec3 pg = vPartGrid, pc = vPartCell;
     vec2 seam = tw.x * partSeams(pg.yz, pc.yz, px) + tw.y * partSeams(pg.xz, pc.xz, px)
@@ -96,6 +161,7 @@ const FRAGMENT_DETAIL = /* glsl */ `
     roughnessFactor += 0.25 * seam.x;
     height += 0.0011 * seam.y - 0.0022 * seam.x;
   }
+  #endif
   if (partDetail.y > 0.0) {
     // Turned metal: streaks run around the model's long axis (Y), concentric on its end faces.
     float around = atan(pp.z, pp.x) * 0.15915;
@@ -107,7 +173,11 @@ const FRAGMENT_DETAIL = /* glsl */ `
     roughnessFactor += (streak - 0.5) * 0.42 * turned;
     diffuseColor.rgb *= 1.0 + (streak - 0.5) * 0.16 * turned;
   }
-  if (partDetail.z > 0.5 && partDetail.z < 1.5) {
+  if (partDetail.z > 0.5 && partDetail.z < 1.5 && tw.z < 0.5) {
+    // The rim of a panel: its frame, not cells.
+    diffuseColor.rgb = vec3(0.32, 0.33, 0.34);
+    roughnessFactor = 0.42;
+  } else if (partDetail.z > 0.5 && partDetail.z < 1.5) {
     // Solar cells: dark gaps, two silver busbars per cell, cell-to-cell tint and a violet sheen at grazing
     // angles, under the clear cover glass.
     const float CELL = 0.16;
@@ -128,54 +198,106 @@ const FRAGMENT_DETAIL = /* glsl */ `
     diffuseColor.rgb *= 1.0 - 0.22 * rip + 0.08 * weave;
     height += 0.0005 * rip + 0.0002 * weave;
   } else if (partDetail.z < 3.5 && partDetail.z > 2.5) {
-    // Foil: crinkles.
-    vec4 crinkle = partTriplanar(pp * 0.9, tw);
-    height += 0.004 * (crinkle.g - 0.5) + 0.012 * (crinkle.r - 0.5);
-    roughnessFactor += (crinkle.g - 0.5) * 0.15;
-  } else if (partDetail.z > 3.5) {
+    // Foil (foil.ts).
+    #ifdef PART_HERO
+    Foil film = foilAt(flatUv, px, 0.0, 0.0);
+    #else
+    Foil film = foilAt(flatUv, px, 0.0, 1.0);
+    #endif
+    slope += vec2(dot(film.slope, dFdx(flatUv)), dot(film.slope, dFdy(flatUv)));
+    diffuseColor.rgb = mix(diffuseColor.rgb * film.tint, vec3(0.5, 0.3, 0.1), film.tape) * (1.0 - film.dark);
+    roughnessFactor = mix(film.rough, 0.42, film.tape);
+    metalnessFactor *= 1.0 - 0.85 * film.tape;
+  } else if (partDetail.z > 3.5 && partDetail.z < 4.5) {
     // Ablator: mottled and pitted.
     diffuseColor.rgb *= 0.82 + 0.36 * grain.g;
     height += 0.004 * (grain.g - 0.5) * clamp(0.02 / px, 0.0, 1.0);
+  } else if (partDetail.z > 19.5 && partDetail.z < 20.5) {
+    // Lane C: a pane one does not see through in the model: what is behind it is drawn on it, a dark cabin with
+    // its fittings, set back by the thickness of the wall and moving against the frame as the eye moves.
+    vec3 vx = dFdx(-vViewPosition), vy = dFdy(-vViewPosition), look = normalize(vViewPosition);
+    float facing = max(dot(look, normal), 0.18), xx = dot(vx, vx), yy = dot(vy, vy), xy = dot(vx, vy);
+    vec3 slant = look - normal * dot(look, normal);
+    float sx = dot(slant, vx), sy = dot(slant, vy), det_ = max(xx * yy - xy * xy, 1e-20);
+    vec3 into = ((sx * yy - sy * xy) / det_ * dFdx(pp) + (sy * xx - sx * xy) / det_ * dFdy(pp)) / facing;
+    vec3 near_ = pp - (into + pn) * 0.09, far = pp - (into + pn) * 0.42;
+    vec3 room = floor(far / 0.17), in_ = abs(fract(far / 0.17) - 0.5);
+    float lot = fract(sin(dot(room, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    float fitting = step(0.55, lot) * smoothstep(0.46, 0.42, max(in_.x, max(in_.y, in_.z)));
+    vec3 cabin_ = vec3(0.011, 0.013, 0.015) + fitting * (0.012 + 0.035 * fract(lot * 7.0)) * vec3(0.95, 1.0, 1.02);
+    // The liner round the opening catches some light.
+    float liner = smoothstep(0.35, 0.75, partTriplanar(near_ * 0.9, tw).r);
+    diffuseColor.rgb = cabin_ + 0.012 * liner;
   }
+  #ifdef PART_HERO
+  ${HERO_PATTERN_FRAGMENT}
+  #endif
+  ${TONE_FRAGMENT}
   roughnessFactor = clamp(roughnessFactor, 0.045, 1.0);
   // Bump from the height (metres) through screen-space derivatives.
   vec3 sigmaX = dFdx(-vViewPosition), sigmaY = dFdy(-vViewPosition);
   vec3 r1 = cross(sigmaY, normal), r2 = cross(normal, sigmaX);
   float det = dot(sigmaX, r1) * faceDirection;
-  vec3 gradient = sign(det) * (dFdx(height) * r1 + dFdy(height) * r2);
+  vec3 gradient = sign(det) * ((dFdx(height) + slope.x) * r1 + (dFdy(height) + slope.y) * r2);
   normal = normalize(abs(det) * normal - gradient);
 }
 `;
+const heroTables = heroFinishTables();
 /** MeshPhysicalMaterial with the procedural part detail; `detail` is (seams, brushing, pattern, grime). */
 export class PartMaterial extends T.MeshPhysicalMaterial {
   readonly detail = new T.Vector4();
   /** What a paint scheme may recolour this surface as (paint.ts); null is never painted. */
   role: PaintRole | null = null;
+  /** Hardware of a hero part: colour, metalness and roughness per vertex (hero-finishes.ts). */
+  hero = false;
+  /** A canopy: reflections cover, the glass itself hardly does (lane E). */
+  clear = false;
   onBeforeCompile(shader: T.WebGLProgramParametersWithUniforms) {
     shader.uniforms.partNoise = {value: surfaceNoise()};
     shader.uniforms.partDetail = {value: this.detail};
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>' + VERTEX_PARS)
-      .replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvPartPos = partPos;\nvPartNrm = partNrm;\nvPartGrid = partGrid;\nvPartCell = partCell;'
-      );
+      .replace('#include <begin_vertex>', '#include <begin_vertex>' + VERTEX_MAIN);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>' + FRAGMENT_PARS)
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + FRAGMENT_DETAIL);
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + FRAGMENT_DETAIL)
+      .replace('#include <aomap_fragment>', OPENNESS_FRAGMENT)
+      .replace('#include <lights_fragment_begin>', CAPPED_LIGHTS);
+    if (this.clear)
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `#include <opaque_fragment>
+        {
+          vec3 mirrored = reflectedLight.directSpecular + reflectedLight.indirectSpecular;
+          ${limited('mirrored')}
+          float covered = clamp(max(mirrored.r, max(mirrored.g, mirrored.b)), 0.0, 1.0);
+          gl_FragColor.a = opacity + (1.0 - opacity) * covered;
+          gl_FragColor.rgb = totalDiffuse * opacity / max(gl_FragColor.a, 0.001) + mirrored / max(gl_FragColor.a, 0.001);
+        }`
+      );
+    if (this.hero) {
+      shader.vertexShader = '#define PART_HERO\n' + shader.vertexShader;
+      shader.fragmentShader = '#define PART_HERO\n' + shader.fragmentShader;
+      shader.uniforms.heroSurface = {value: heroTables.surface};
+      shader.uniforms.heroDetail = {value: heroTables.detail};
+    }
   }
-  customProgramCacheKey() {
-    return 'part-detail';
+  customProgramCacheKey(): string {
+    return this.hero ? 'part-hero' : this.clear ? 'part-clear' : 'part-detail';
   }
   copy(source: T.MeshPhysicalMaterial) {
     super.copy(source);
     if (source instanceof PartMaterial) {
       this.detail.copy(source.detail);
       this.role = source.role;
+      this.hero = source.hero;
+      this.clear = source.clear;
     }
     return this;
   }
 }
+/** Glass one looks through: it casts no shadow. */
+export const isClear = (material: unknown): boolean => material instanceof PartMaterial && material.clear;
 type Look = {
   /** Multiplies the model's base colour (linear). */
   tint?: number;
@@ -189,28 +311,43 @@ type Look = {
   envMapIntensity?: number;
   /** The surface's role for paint schemes; a new material name inherits it from the recipe it matches. */
   role?: PaintRole;
+  /** Glass one looks through: how much its own colour covers (lane E). */
+  clear?: number;
   detail: [seams: number, brushing: number, pattern: number, grime: number];
 };
 // First match wins. Albedo stays physically plausible (white paint at most 0.8) so the same materials hold
 // up under the flight's sun.
 const LOOKS: [RegExp, Look][] = [
   [/fabric|Rescue orange/, {metalness: 0, roughness: 0.82, detail: [0, 0, PATTERN.fabric, 0.3]}],
+  // Lane E: a canopy one looks through (`clear`), a faint smoke tint; its reflections stay at full strength.
+  [
+    /canopy/,
+    {
+      color: [0.02, 0.028, 0.032],
+      metalness: 0,
+      roughness: 0.05,
+      envMapIntensity: 1.5,
+      clear: 0.26,
+      detail: [0, 0, 0, 0]
+    }
+  ],
   [
     /Optical/,
     {
-      color: [0.1, 0.27, 0.42],
-      metalness: 0.92,
+      // Lane C: glass is dark with a room behind it, not a blue mirror.
+      color: [0.014, 0.017, 0.02],
+      metalness: 0,
       roughness: 0.05,
       clearcoat: 1,
-      clearcoatRoughness: 0.03,
-      envMapIntensity: 1.25,
-      detail: [0, 0, 0, 0.15]
+      clearcoatRoughness: 0.02,
+      envMapIntensity: 1.5,
+      detail: [0, 0, PATTERN.pane, 0]
     }
   ],
   [
     /Photovoltaic/,
     {
-      color: [0.02, 0.045, 0.2],
+      color: [0.014, 0.024, 0.085],
       metalness: 0.55,
       roughness: 0.3,
       clearcoat: 1,
@@ -222,6 +359,19 @@ const LOOKS: [RegExp, Look][] = [
   // Charred ablator: the model's brown is the virgin resin; a flown shield is near black.
   [/Phenolic|Charcoal/, {tint: 0.3, metalness: 0, roughness: 0.95, detail: [0, 0, PATTERN.tile, 0.6]}],
   [/rubber|tread|seal|gasket|joints/, {metalness: 0, roughness: 0.86, detail: [0, 0, 0, 0.8]}],
+  // Cowls of the hero parts: their joints are modelled where the real ones run, so no panel grid.
+  [
+    /Cowl/,
+    {
+      tint: 0.97,
+      metalness: 0,
+      roughness: 0.34,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.12,
+      role: 'body',
+      detail: [0, 0, 0, 0.25]
+    }
+  ],
   [
     /white|ivory|Ceramic|Insulated/i,
     {
@@ -247,7 +397,7 @@ const LOOKS: [RegExp, Look][] = [
   ],
   [
     /[Tt]itanium|Brushed|aluminium|ring|piston|rims/,
-    {tint: 1.5, metalness: 1, roughness: null, detail: [0, 1, 0, 0.45]}
+    {tint: 1.5, metalness: 1, roughness: null, detail: [0, 0.22, 0, 0.12]}
   ],
   [
     /Graphite|graphite|liner/,
@@ -259,9 +409,13 @@ const LAMP_LENS: Look = {color: [0.6, 0.58, 0.5], metalness: 0, roughness: 0.2, 
 /** A model whose materials depart from the recipes their names select. */
 export type PartVariant = 'screw' | 'lamp' | 'unpainted';
 const FALLBACK: Look = {metalness: 0.2, roughness: null, detail: [0, 0, 0, 0.5]};
-const shared = new Map<string, PartMaterial>();
+const shared = new Map<string, T.Material>();
+/** A shared part material by its name, undressed. */
+export const sharedPartMaterial = (name: string): T.Material | undefined => shared.get(name);
 /** The shared material for a model's material: one per name, Blender's `.001` duplicate suffixes dropped. */
 function partMaterial(source: T.Material, clearcoat: boolean, variant: PartVariant | null): T.Material {
+  // Lane C: a generated skin brings its own material (skin-material.ts), which needs no recipe.
+  if (source instanceof T.MeshStandardMaterial && source.name === 'Craft skin') return source;
   if (!(source instanceof T.MeshStandardMaterial) || source instanceof PartMaterial) return source;
   // A marine screw's blades carry the foil's name (the catalogue finds the rotor by it) but are cast bronze:
   // the name stays, the recipe and the shared instance differ.
@@ -273,6 +427,23 @@ function partMaterial(source: T.Material, clearcoat: boolean, variant: PartVaria
     key = bronze || lens || fixed ? name + '|' + variant : name,
     known = shared.get(key);
   if (known) return known;
+  // Lane C: glass that is seen through, over a model that has something behind it.
+  if (/canopy glass|clear glass/i.test(name)) {
+    const clear = new ClearGlass(name, source.side);
+    shared.set(key, clear);
+    return clear;
+  }
+  if (name === HERO_HARDWARE) {
+    // Colour, metalness and roughness come per vertex from the finish tables (which the shader scales by
+    // 1/0.8); the material's own colour is a multiplier for whoever tints a clone (ghost, wreck).
+    const hero = new PartMaterial();
+    hero.name = name;
+    hero.side = source.side;
+    hero.hero = true;
+    hero.color.setScalar(0.8);
+    shared.set(key, hero);
+    return hero;
+  }
   const look = bronze
       ? SCREW_BRONZE
       : lens
@@ -295,6 +466,12 @@ function partMaterial(source: T.Material, clearcoat: boolean, variant: PartVaria
   } else if (look.clearcoat) material.roughness = Math.max(0.05, material.roughness - 0.1);
   material.envMapIntensity = look.envMapIntensity ?? 1;
   material.detail.fromArray(look.detail);
+  if (look.clear !== undefined) {
+    material.clear = true;
+    material.transparent = true;
+    material.opacity = look.clear;
+    material.depthWrite = false;
+  }
   material.role = fixed ? null : (look.role ?? null);
   if (lens) {
     // A lit lamp: no real light, but bright enough to bloom (HDR convention: emitters at 4–16).
@@ -350,6 +527,12 @@ function panelGrid(model: T.Object3D) {
       .max(new T.Vector3(0.01, 0.01, 0.01));
   return {min: box.min, cell};
 }
+/** The tone of a model that carries none: no heat tint, no soot, no finish number, fully open. */
+function neutralTone(count: number): T.BufferAttribute {
+  const tone = new Uint8Array(count * 4);
+  for (let i = 3; i < tone.length; i += 4) tone[i] = 255;
+  return new T.BufferAttribute(tone, 4, true);
+}
 /** Bakes the detail shader's attributes into `target`, whose vertices `matrix` takes into model space. */
 function bakeDetail(target: T.BufferGeometry, matrix: T.Matrix4, grid: {min: T.Vector3; cell: T.Vector3}) {
   const normalMatrix = new T.Matrix3().getNormalMatrix(matrix),
@@ -359,6 +542,7 @@ function bakeDetail(target: T.BufferGeometry, matrix: T.Matrix4, grid: {min: T.V
     partNrm = new Float32Array(position.count * 3),
     partGrid = new Float32Array(position.count * 3),
     partCell = new Float32Array(position.count * 3),
+    tone = target.getAttribute('_tone') ?? neutralTone(position.count),
     v = new T.Vector3();
   for (let i = 0; i < position.count; i++) {
     v.fromBufferAttribute(position, i)
@@ -376,6 +560,8 @@ function bakeDetail(target: T.BufferGeometry, matrix: T.Matrix4, grid: {min: T.V
   target.setAttribute('partNrm', new T.BufferAttribute(partNrm, 3));
   target.setAttribute('partGrid', new T.BufferAttribute(partGrid, 3));
   target.setAttribute('partCell', new T.BufferAttribute(partCell, 3));
+  target.setAttribute('partTone', tone);
+  if (target.hasAttribute('_tone')) target.deleteAttribute('_tone');
 }
 /**
  * Bakes the detail shader's attributes into a geometry added to a tuned part model at run time (a moving
@@ -384,42 +570,4 @@ function bakeDetail(target: T.BufferGeometry, matrix: T.Matrix4, grid: {min: T.V
  */
 export function bakeAddedDetail(target: T.BufferGeometry, matrix: T.Matrix4, model: T.Object3D) {
   bakeDetail(target, matrix, panelGrid(model));
-}
-const painted = new Map<PartMaterial, Map<string, PartMaterial>>();
-/** The variant of a shared part material in a paint scheme: one instance per (material, scheme), made on first use. */
-function paintedMaterial(base: PartMaterial, schemeId: string): PartMaterial {
-  const coat = base.role && paintScheme(schemeId).coats[base.role];
-  if (!coat) return base;
-  const variants = painted.get(base) ?? new Map<string, PartMaterial>();
-  painted.set(base, variants);
-  const known = variants.get(schemeId);
-  if (known) return known;
-  // Same program as the base: only uniforms change (a matt coat drops to the program without clear coat,
-  // which the unpainted metals already use).
-  const material = base.clone();
-  material.color.setRGB(...coat.color);
-  if (coat.roughness !== undefined) material.roughness = coat.roughness;
-  if (coat.metal) {
-    material.metalness = 1;
-    material.detail.y = Math.max(material.detail.y, 0.5);
-  } else if (base.role !== 'foil') material.metalness = Math.min(base.metalness, 0.35);
-  if (coat.metal || coat.matt) material.clearcoat = 0;
-  if (base.role !== 'foil') material.detail.z = coat.foil ? PATTERN.foil : PATTERN.none;
-  variants.set(schemeId, material);
-  return material;
-}
-/**
- * Paints a clone of a part model in a scheme: its meshes take the scheme's variants of the shared
- * materials. The default scheme changes nothing. Call on a fresh clone (the model's own materials).
- */
-export function paintModel(model: T.Object3D, schemeId: string | undefined) {
-  const id = paintScheme(schemeId).id;
-  if (id === DEFAULT_PAINT) return;
-  const paint = (material: T.Material) =>
-    material instanceof PartMaterial ? paintedMaterial(material, id) : material;
-  model.traverse(node => {
-    if (!(node instanceof T.Mesh)) return;
-    const material: T.Material | T.Material[] = node.material;
-    node.material = Array.isArray(material) ? material.map(paint) : paint(material);
-  });
 }

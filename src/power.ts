@@ -1,13 +1,15 @@
 import * as T from 'three';
 import RAPIER, {sharedPhysics} from './physics.js';
 
-import {PARTS, type Part} from './catalog.js';
-import {PRIMARY, MOON, bodyState} from './celestial.js';
+import {spec, type Part} from './catalog.js';
+import {isFolded} from './solar-wings.js';
+import {PLANETS, SATELLITES} from './bodies.js';
+import {bodyState, sunStrength, sunward} from './celestial.js';
 await RAPIER.init();
 let chargeBuffer: Float64Array | undefined;
-export const SUN_DIRECTION = new T.Vector3(12, 24, 12).normalize();
+const SHADING = [...PLANETS, ...SATELLITES];
 /** The part fields the electric model reads (a catalog Part satisfies it). */
-export type PowerPart = Pick<Part, 'id' | 'type' | 'r' | 'reactionEnabled'>;
+export type PowerPart = Pick<Part, 'id' | 'type' | 'shape' | 'r' | 'reactionEnabled' | 'solarOpen'>;
 /** Stored charge (EC) by battery part id. */
 export type ChargeMap = Map<string, number>;
 /** Pitch/yaw/roll command magnitudes driving reaction-wheel load. */
@@ -27,28 +29,30 @@ export interface PowerReading {
   eclipse: boolean;
   net: number;
 }
-export function createCharge(parts: readonly Pick<Part, 'id' | 'type'>[]): ChargeMap {
+export function createCharge(parts: readonly Pick<Part, 'id' | 'type' | 'shape'>[]): ChargeMap {
   return new Map<string, number>(
     parts.flatMap((p): [string, number][] => {
-      const battery = PARTS[p.type].battery;
+      const battery = spec(p).battery;
       return battery ? [[p.id, battery]] : [];
     })
   );
 }
 export function powerTotals(
-  parts: readonly Pick<Part, 'id' | 'type'>[],
+  parts: readonly Pick<Part, 'id' | 'type' | 'shape'>[],
   charge: ReadonlyMap<string, number>
 ): {stored: number; capacity: number} {
   return {
     stored: parts.reduce((s, p) => s + (charge.get(p.id) || 0), 0),
-    capacity: parts.reduce((s, p) => s + (PARTS[p.type].battery || 0), 0)
+    capacity: parts.reduce((s, p) => s + (spec(p).battery || 0), 0)
   };
 }
+/** In the shadow of a planet or a moon, which is as wide as the body and ends with its sphere of influence. */
 export function inEclipse(pos: T.Vector3, time = 0): boolean {
-  return [PRIMARY, MOON].some(body => {
+  const sun = sunward(pos, time);
+  return SHADING.some(body => {
     const r = pos.clone().sub(bodyState(body, time).position),
-      along = r.dot(SUN_DIRECTION);
-    return along < 0 && r.lengthSq() - along * along < body.radius ** 2;
+      along = r.dot(sun);
+    return along < 0 && along > -body.sphereOfInfluence && r.lengthSq() - along * along < body.radius ** 2;
   });
 }
 export function solarGeneration(
@@ -58,11 +62,13 @@ export function solarGeneration(
   time = 0
 ): number {
   if (inEclipse(pos, time)) return 0;
+  const sun = sunward(pos, time),
+    strength = sunStrength(pos, time);
   return parts.reduce((sum, p) => {
-    const rate = PARTS[p.type].solarPower || 0;
+    const rate = isFolded(p) ? 0 : spec(p).solarPower || 0;
     if (!rate) return sum;
     const normal = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).applyQuaternion(q);
-    return sum + rate * Math.max(0, normal.dot(SUN_DIRECTION));
+    return sum + rate * strength * Math.max(0, normal.dot(sun));
   }, 0);
 }
 export function powerStep(
@@ -78,7 +84,7 @@ export function powerStep(
 ): PowerReading {
   const generation = solarGeneration(parts, pos, q, time),
     reaction = enabled
-      ? parts.reduce((s, p) => s + (p.reactionEnabled === false ? 0 : PARTS[p.type].reactionTorque || 0), 0)
+      ? parts.reduce((s, p) => s + (p.reactionEnabled === false ? 0 : spec(p).reactionTorque || 0), 0)
       : 0,
     demand = load + (reaction / 1000) * Math.hypot(commands.pitch, commands.yaw, commands.roll);
   return {...distributeCharge(parts, charge, generation, demand, dt), eclipse: inEclipse(pos, time)};
@@ -87,7 +93,7 @@ export function powerStep(
 // One vessel update, shared by fixed physics ticks and adaptive coast steps.
 // Geometry, eclipse and actuator demand have already been evaluated by the caller.
 export function distributeCharge(
-  parts: readonly Pick<Part, 'id' | 'type'>[],
+  parts: readonly Pick<Part, 'id' | 'type' | 'shape'>[],
   charge: ChargeMap,
   generation: number,
   demand: number,
@@ -95,7 +101,7 @@ export function distributeCharge(
 ): Omit<PowerReading, 'eclipse'> {
   const engine = sharedPhysics();
   if (!engine) throw Error('Rust電力計算を初期化できませんでした');
-  const batteries = parts.filter(p => PARTS[p.type].battery);
+  const batteries = parts.filter(p => spec(p).battery);
   const length = 5 + 2 * batteries.length;
   if (!chargeBuffer || chargeBuffer.length !== length || chargeBuffer.buffer !== engine.memory.buffer) {
     const ptr = engine.charge_prepare(batteries.length);
@@ -103,7 +109,7 @@ export function distributeCharge(
   }
   const buf = chargeBuffer;
   for (const [i, p] of batteries.entries()) {
-    buf[5 + 2 * i] = PARTS[p.type].battery ?? 0;
+    buf[5 + 2 * i] = spec(p).battery ?? 0;
     buf[6 + 2 * i] = charge.get(p.id) ?? 0;
   }
   engine.charge_distribute(generation, demand, dt);

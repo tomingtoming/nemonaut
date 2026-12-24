@@ -4,12 +4,18 @@
 import {Vector3, type Box3} from 'three';
 /** Lowest camera height above the floor plane, metres. */
 export const WORKSHOP_CAMERA_CLEARANCE = 0.3;
-/** Raises the orbit target to the floor and the camera to the clearance; returns whether anything moved. */
+/**
+ * How far (m) under the floor the point may lie that the view turns about: on an upright phone, whose lower half is
+ * covered by panels, the craft stands in the free upper half that way. The camera itself stays above the floor.
+ */
+export const TARGET_DEPTH = 3;
+/** Raises the orbit target to its depth and the camera to the clearance; returns whether anything moved. */
 export function keepAboveFloor(camera: Vector3, target: Vector3, floor: number): boolean {
   let moved = false;
-  if (target.y < floor) {
-    camera.y += floor - target.y;
-    target.y = floor;
+  const deepest = floor - TARGET_DEPTH;
+  if (target.y < deepest) {
+    camera.y += deepest - target.y;
+    target.y = deepest;
     moved = true;
   }
   const lowest = floor + WORKSHOP_CAMERA_CLEARANCE;
@@ -32,7 +38,7 @@ export function keepInHall(camera: Vector3, target: Vector3, hall: Box3, margin 
   let moved = false,
     share = 1;
   for (const axis of ['x', 'y', 'z'] as const) {
-    const low = hall.min[axis] + (axis === 'y' ? 0 : margin),
+    const low = hall.min[axis] + (axis === 'y' ? -TARGET_DEPTH : margin),
       high = hall.max[axis] - margin;
     if (!(low < high)) continue;
     const inside = Math.min(high, Math.max(low, target[axis]));
@@ -51,7 +57,7 @@ export function keepInHall(camera: Vector3, target: Vector3, hall: Box3, margin 
   }
   return moved;
 }
-export type NamedView = 'side' | 'top' | 'front' | 'hero';
+export type NamedView = 'side' | 'top' | 'front' | 'hero' | 'below';
 /** From the craft to the camera. The nose of an aircraft (+Z) looks to the left from the side and from above. */
 const VIEWS: Record<NamedView, readonly [here: readonly number[], other: readonly number[]]> = {
   side: [
@@ -62,6 +68,10 @@ const VIEWS: Record<NamedView, readonly [here: readonly number[], other: readonl
   top: [
     [0.002, 1, 0],
     [0, 1, 0.002]
+  ],
+  below: [
+    [0.002, -1, 0],
+    [0.6, -1, 0.75]
   ],
   front: [
     [0, 0.05, 1],

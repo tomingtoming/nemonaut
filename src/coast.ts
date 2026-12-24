@@ -294,10 +294,26 @@ const n = (v: number): string => {
 const v3 = (v: readonly number[]): string => `vec3(${v.map(n).join(',')})`;
 const term = (t: CoastTerm, weight: string, sum: string, slope: string): string =>
   `  d=${v3([t.x, t.y, t.z])};a=dot(p,d)+${n(t.phase)};c=${weight}${n(t.amplitude)};${sum}+=c*sin(a);${slope}+=c*cos(a)*d;`;
+/** What the fine octaves can add to the field (metres): from far enough beyond it they tell nothing apart. */
+const FINE_REACH = FINE.reduce((sum, t) => sum + t.amplitude, 0);
+const octaves = (from: number, to: number): string =>
+  Array.from({length: to - from}, (_, i) => {
+    const list = COAST_TERMS.filter(t => t.octave === from + i),
+      sum = from < FINE_FROM ? ['coarse', 'gc'] : ['fine', 'gf'];
+    return (
+      `  keep=clamp(${n(Math.fround((2 * Math.PI) / list[0].frequency / 1.5))}/max(pixel,1e-12)-1.,0.,1.);if(keep>0.){\n` +
+      list.map(t => term(t, 'keep*', sum[0], sum[1])).join('\n') +
+      '\n  }'
+    );
+  }).join('\n');
 /**
  * The same field in GLSL: `float coastField(vec3 p, float pixel, out vec3 gradient)` with p the
  * planet-fixed unit direction and `pixel` a pixel's size in units of p. Octaves whose wavelength is
  * under about two pixels fade out (the coast would crawl), which only the far view ever sees.
+ * Every pixel of the ground asks for it, and a sine is dear on a phone, so what cannot count is not summed:
+ * the global field inside the basin, the lagoon's shape where the sites hold it plain, and the fine
+ * octaves where the coarse ones are far from changing sign (there the shader's field is not quite the CPU's:
+ * the sign is the same and the shore more than four kilometres off, how many more is a rougher guess).
  */
 export const coastGLSL = `
 float coastRamp(float a,float b,float v,out float slope){
@@ -305,24 +321,17 @@ float coastRamp(float a,float b,float v,out float slope){
 }
 float coastField(vec3 p,float pixel,out vec3 gradient){
   float coarse=${n(COAST_BIAS)},fine=0.,a,c,keep;vec3 gc=vec3(0.),gf=vec3(0.),d;
-${Array.from({length: OCTAVES}, (_, octave) => {
-  const list = COAST_TERMS.filter(t => t.octave === octave),
-    sum = octave < FINE_FROM ? ['coarse', 'gc'] : ['fine', 'gf'];
-  return (
-    `  keep=clamp(${n(Math.fround((2 * Math.PI) / list[0].frequency / 1.5))}/max(pixel,1e-12)-1.,0.,1.);\n` +
-    list.map(t => term(t, 'keep*', sum[0], sum[1])).join('\n')
-  );
-}).join('\n')}
   vec3 b=p-${v3([BASIN.x, BASIN.y, 0])};
-  float chord=length(b),w=1.-smoothstep(${n(BASIN.inner)},${n(BASIN.outer)},chord*${n(R)});
-  gradient=gc+gf;
-  float global=coarse+fine;
-  if(w<=0.)return global;
-  float shape=fine;vec3 gs=gf;
-${LAGOON_TERMS.map(t => term(t, '', 'shape', 'gs')).join('\n')}
+  float chord=length(b),w=1.-smoothstep(${n(BASIN.inner)},${n(BASIN.outer)},chord*${n(R)}),near=1.;
+  if(w<1.){
+${octaves(0, FINE_FROM)}
+  near=1.-smoothstep(${n(Math.ceil(12 * FINE_REACH))},${n(Math.ceil(18 * FINE_REACH))},abs(coarse));
+  if(w<=0.&&near<=0.){gradient=gc;return coarse;}
+  }
   vec3 k=p-${v3([BASIN.bankX, BASIN.bankY, 0])};
   float bank=length(k),wildSlope,wild=coastRamp(${n(BASIN.calm)},${n(BASIN.wild)},bank*${n(R)},wildSlope);
   float free=1.,m,slope,dist;vec3 gq=vec3(0.),e,q;
+  if(w>0.){
 ${COAST_SITES.map(site => {
   const e = [site.b[0] - site.a[0], site.b[1] - site.a[1], site.b[2] - site.a[2]],
     length = e[0] ** 2 + e[1] ** 2 + e[2] ** 2;
@@ -334,6 +343,18 @@ ${COAST_SITES.map(site => {
     `if(m<free){free=m;gq=q*(slope*${n(R)}/max(dist,1e-9));}`
   );
 }).join('\n')}
+  }
+  float loose=wild*free;
+  if(w<1.||loose>0.){
+${octaves(FINE_FROM, OCTAVES)}
+  }
+  float global=coarse+fine*near;vec3 gg=gc+gf*near;
+  gradient=gg;
+  if(w<=0.)return global;
+  float shape=fine;vec3 gs=gf;
+  if(loose>0.){
+${LAGOON_TERMS.map(t => term(t, '', 'shape', 'gs')).join('\n')}
+  }
   float local=${n(BASIN.chord)}-chord*${n(R)}+wild*free*shape;
   vec3 gl=b*(-${n(R)}/max(chord,1e-9))+wild*free*gs+k*(free*shape*wildSlope*${n(R)}/max(bank,1e-9))+gq*(wild*shape);
   gradient+=w*(gl-gradient);

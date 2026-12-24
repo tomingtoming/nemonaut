@@ -1,3 +1,4 @@
+import {partName} from './shape-names.js';
 import {selectReference} from './command-frame.js';
 import {referenceSelect} from './reference-select.js';
 import {cargoReleaseAllowed} from './cargo-access.js';
@@ -5,7 +6,7 @@ import {observationStatus, observationData, observationSite} from './observation
 import {portWindowState, operatePort, guideFromPort, setPortTranslation} from './port-window.js';
 import {chuteNames, parachuteWaitReason} from './recovery.js';
 import {transferTargets, transferCapacity} from './fuel-transfer.js';
-import {PARTS} from './catalog.js';
+import {PARTS, spec} from './catalog.js';
 import {canControl} from './fleet.js';
 import {floatingWindow, type FloatingWindow} from './floating-window.js';
 import {
@@ -99,7 +100,7 @@ export function mountPartWindows(
         w.reference.value = String(p.referenceDirection ?? -1);
         w.reference.disabled = !canControl(f);
       }
-      const d = PARTS[p.type];
+      const d = spec(p);
       for (const a of partActions(f, id).filter(a => a.key !== 'engine')) {
         const row = element(w.content, '[data-action="' + a.key + '"]', 'input');
         row.checked = a.on;
@@ -206,7 +207,7 @@ export function mountPartWindows(
             ...choices.map(p => {
               const option = document.createElement('option');
               option.value = p.id;
-              option.textContent = PARTS[p.type].name + ' · ' + (f.parts.indexOf(p) + 1);
+              option.textContent = partName(p) + ' · ' + (f.parts.indexOf(p) + 1);
               return option;
             })
           );
@@ -238,7 +239,7 @@ export function mountPartWindows(
               ' / ' +
               transferCapacity(tank) +
               ' kg';
-            option.title = PARTS[tank.type].name;
+            option.title = partName(tank);
           }
         }
         const selected = w.transfer.select.value,
@@ -259,7 +260,7 @@ export function mountPartWindows(
       }
       if (w.groups) for (const [operation, row] of w.groups) showGroupRow(row, operationGroups(p, operation));
       const values: string[] = [];
-      if (PARTS[p.type].surfaceObservation === true) {
+      if (spec(p).surfaceObservation === true) {
         const site = observationSite(f, id),
           s = observationData(f.observations.get(id), site ?? undefined),
           reason = observationStatus(f, id);
@@ -309,9 +310,9 @@ export function mountPartWindows(
       return;
     }
     for (const [other, w] of windows) if (!w.pinned) close(other);
-    const d = PARTS[p.type],
+    const d = spec(p),
       w: PartWindow = floatingWindow(host, {
-        title: d.name + ' · ' + (f.parts.indexOf(p) + 1),
+        title: partName(p) + ' · ' + (f.parts.indexOf(p) + 1),
         x: x + 12,
         y: y + 12,
         onClose: () => close(id)
@@ -532,7 +533,7 @@ export function mountPartWindows(
       receive.onclick = () => move(false);
     }
     // Assigning a group is no flight operation: no beforeAction, and it works without control.
-    w.groups = mountGroupRows(w.content, p.type, (operation, group) => {
+    w.groups = mountGroupRows(w.content, p, (operation, group) => {
       const part = getFlight() === f ? f.parts.find(p => p.id === id) : undefined;
       if (part) setOperationGroups(part, operation, group === null ? [] : [group]);
       update();

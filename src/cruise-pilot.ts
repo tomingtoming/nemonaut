@@ -4,8 +4,8 @@ import * as T from 'three';
 import {bodyUp, bodyAltitude, bodyGravity, referenceBody} from './celestial.js';
 import {compassFrame, compassHeading} from './navigation.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
-import {atmosphere} from './planet.js';
-import {PARTS} from './catalog.js';
+import {atmosphere, bodyAir} from './planet.js';
+import {spec} from './catalog.js';
 import {partRotation, controlDeflection, type ControlPart} from './aero.js';
 import {
   fuelNetworks,
@@ -126,7 +126,7 @@ export function cruiseTargetReadiness(
     : null;
 }
 export function hasCruiseHardware(f: CruiseFlight): boolean {
-  return !f.crashed && !f.rocketAxes && f.parts.some(p => PARTS[p.type].control) && f.stats.aero.weight > 0;
+  return !f.crashed && !f.rocketAxes && f.parts.some(p => spec(p).control) && f.stats.aero.weight > 0;
 }
 export function cruiseAuthority(f: CruiseFlight | null | undefined): string | null {
   if (!f || !hasCruiseHardware(f)) return '前方操縦・指令部品・揚力を生む翼が必要';
@@ -135,7 +135,7 @@ export function cruiseAuthority(f: CruiseFlight | null | undefined): string | nu
   if (
     !['pitch', 'roll'].every(name =>
       f.parts.some(
-        p => PARTS[p.type].controlAxis && Math.abs(controlDeflection(p, f.stats.com, {[name]: 1})) > 1e-6
+        p => spec(p).controlAxis && Math.abs(controlDeflection(p, f.stats.com, {[name]: 1})) > 1e-6
       )
     )
   )
@@ -165,7 +165,7 @@ export function cruiseReadiness(f: CruiseFlight, floor = 300): string | null {
  */
 export function thrustSignature(f: Pick<CruiseFlight, 'parts' | 'active'>): string {
   return f.parts
-    .filter(p => PARTS[p.type].thrustMedium === 'air' && f.active.has(p.id))
+    .filter(p => spec(p).thrustMedium === 'air' && f.active.has(p.id))
     .map(p => p.id)
     .sort()
     .join(',');
@@ -176,7 +176,7 @@ export function cruisePropulsion(f: CruiseFlight): string | null {
   for (const group of fuelNetworks(f.parts).groups) {
     if (!group.tanks.some(t => (f.fuel.get(t.id) || 0) > 0)) continue;
     for (const p of group.engines) {
-      if (PARTS[p.type].thrustMedium !== 'air' || !f.active.has(p.id)) continue;
+      if (spec(p).thrustMedium !== 'air' || !f.active.has(p.id)) continue;
       const force = engineMaxThrust(p);
       thrust += force;
       forward += force * new T.Vector3(0, 1, 0).applyQuaternion(partRotation(p)).z;
@@ -296,7 +296,7 @@ export class CruisePilot {
     // Feed forward the lift needed to carry current mass. This uses the game's
     // pre-stall lift slope and projected wing area, not a per-preset trim angle.
     // It is an estimate: tail trim, drag and thrust moments still need feedback.
-    const density = referenceBody(center, f.universalTime).id === 'planet' ? atmosphere(height).density : 0,
+    const density = bodyAir(referenceBody(center, f.universalTime), height).density,
       area = f.stats.aero.weight;
     const liftSlope = 0.5 * density * speed * speed * area * 4.5;
     if (!(liftSlope > 0)) {

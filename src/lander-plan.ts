@@ -24,6 +24,7 @@ import {
   type LanderCraft,
   type LandingForecast
 } from './lander-forecast.js';
+import {hasAir} from './bodies.js';
 import type {CelestialBody} from './celestial.js';
 import {atmosphere} from './planet.js';
 export interface LanderRequest {
@@ -91,7 +92,7 @@ function burnOver(m: Motion, body: CelestialBody, unit: T.Vector3, low: number):
   const normal = m.r.clone().cross(m.v);
   let arrival = m.t,
     found: ReturnType<typeof velocityOver> = null;
-  for (let i = 0; i < (body.id === 'moon' ? 1 : 4); i++) {
+  for (let i = 0; i < (body.rotationPeriod ? 4 : 1); i++) {
     found = velocityOver(m.r, goalUnit({body, unit}, arrival), low, body.mu, normal);
     if (!found) return null;
     arrival = m.t + found.time;
@@ -154,7 +155,7 @@ function overTarget(
 function overTargetInTwo(m: Motion, request: LanderRequest, low: number, unit: T.Vector3): Way | null {
   const {body, lead} = request,
     c = conic(m, body.mu);
-  if (!Number.isFinite(c.period) || c.low < body.radius + 1000 || body.id !== 'moon') return null;
+  if (!Number.isFinite(c.period) || c.low < body.radius + 1000 || hasAir(body)) return null;
   const goal = {body, unit, stand: request.stand, touchdown: request.touchdown},
     n = 90;
   let best: Way | null = null,
@@ -209,7 +210,7 @@ function anywhere(m: Motion, request: LanderRequest, low: number): Way | null {
       let unit = fixedUnit(over, {body}, at.t),
         burn = burnOver(at, body, unit, low);
       // The ground turns on until the craft is there: the place that is below it then.
-      for (let k = 0; body.id !== 'moon' && burn && k < 3; k++) {
+      for (let k = 0; body.rotationPeriod && burn && k < 3; k++) {
         unit = fixedUnit(over, {body}, burn.arrival);
         burn = burnOver(at, body, unit, low);
       }

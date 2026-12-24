@@ -8,7 +8,7 @@ import {preserveManualControlEdit, isControlTarget} from './manual-control-edit.
 import {element, elements, missing, setText} from './dom.js';
 import {ascentReadout, formatAltitude, insertionNumbers} from './ascent-status.js';
 import {readoutRows, type ReadoutRows} from './autopilot-rows.js';
-import {stagePerformance} from './resources.js';
+import {solidUnspent, stagePerformance} from './resources.js';
 import {
   RELEASED,
   autopilotStatus,
@@ -38,7 +38,7 @@ import {burnStages} from './burn-estimate.js';
 import {countdown, onPad, planeLaunch, restsOnPad, type PlaneLaunch} from './launch-window.js';
 import {formatDuration} from './orbit-plan.js';
 import {stageKey} from './flight-keyboard.js';
-import {ascentReadiness, inFlight} from './ascent-readiness.js';
+import {BOOSTERS, ascentReadiness, inFlight} from './ascent-readiness.js';
 import type {Vector3} from 'three';
 
 /** Why the target cannot be typed over while the ascent flies to it. */
@@ -105,6 +105,8 @@ export function mountOrbitalAscent(
     readout: ReadoutRows | null = null,
     /** On the Moon the window has another inside (lunar-launch-view.ts). */
     moonView: LunarLaunchView | null = null,
+    /** The moon whose form is shown; null for the one of home. */
+    viewMoon: ReturnType<typeof onMoon> = null,
     details: AscentSettingsUi | null = null,
     /** The launch into the target's plane that is counted down to. */
     timed: {flight: OrbitalAscentFlight; launch: PlaneLaunch} | null = null,
@@ -132,7 +134,8 @@ export function mountOrbitalAscent(
         formatAltitude(o?.periapsis ?? NaN) +
         '（目標 ' +
         formatAltitude(
-          (moon ? lunarLaunchSettings(f) : orbitalAscentSettings(f.orbitalAscentSettings ?? {})).altitude
+          (moon ? lunarLaunchSettings(f, moon) : orbitalAscentSettings(f.orbitalAscentSettings ?? {}))
+            .altitude
         ) +
         '）' +
         (moon ? ' · つぎは軌道マップで「母星へ帰るマニューバを作る」' : '')
@@ -284,7 +287,8 @@ export function mountOrbitalAscent(
     content.replaceChildren();
     shown = f;
     readout = moonView = null;
-    if (onMoon(f)) {
+    viewMoon = onMoon(f);
+    if (viewMoon) {
       moonView = lunarLaunchView(root, content, f, {
         session,
         locked: LOCKED,
@@ -398,7 +402,7 @@ export function mountOrbitalAscent(
     if (!panel) return;
     // The bar of the autopilot and the prompt come and go under it.
     panel.clamp();
-    if (shown !== f || onMoon(f) !== !!moonView) {
+    if (shown !== f || onMoon(f)?.id !== viewMoon?.id) {
       // What was said about the other body is over.
       if (shown === f && !session.owner) message = '待機';
       render(f);
@@ -428,9 +432,13 @@ export function mountOrbitalAscent(
       ]
     );
     if (flying && message && f.universalTime > noteUntil) message = '';
-    setText(element(panel.content, 'output', 'output'), message);
+    const boosters = !flying && !counting && solidUnspent(f);
+    setText(
+      element(panel.content, 'output', 'output'),
+      boosters && (!message || message === '待機') ? BOOSTERS : message
+    );
     const [start, halt] = elements(panel.content, ':scope > button', 'button');
-    start.disabled = flying || counting;
+    start.disabled = flying || counting || boosters;
     halt.disabled = !flying && !counting;
     const pad = flying || counting ? '' : planeLaunch(f),
       place = element(panel.content, '.planeLaunch', 'div');

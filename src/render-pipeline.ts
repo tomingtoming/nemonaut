@@ -224,10 +224,13 @@ const TAPS13 =
   'vec3 a=S(-2.,2.),b=S(0.,2.),c=S(2.,2.),d=S(-2.,0.),e=S(0.,0.),f=S(2.,0.),g=S(-2.,-2.),h=S(0.,-2.),i=S(2.,-2.),j=S(-1.,1.),k=S(1.,1.),l=S(-1.,-1.),m=S(1.,-1.);';
 // First downsample: each box is weighted by 1/(1+max) (Karis) so one very bright texel does not flicker,
 // then the soft threshold keeps only what is brighter than threshold-knee.
+// What a material got wrong stays its own pixel. What is no number (asked before anything is done with it: the least
+// of it and a limit may be the limit) or infinite is a fault, and does not glow; and light below zero, whose weight has no meaning (one pixel of it was a white ball over half a
+// craft), counts as none.
 const PREFILTER =
   TAP +
   `uniform float threshold,knee,limit;
-vec4 box(vec3 p,vec3 q,vec3 r,vec3 s,float w){vec3 v=min((p+q+r+s)*.25,vec3(limit));if(any(isnan(v))||any(isinf(v)))v=vec3(0.);w/=1.+max(v.r,max(v.g,v.b));return vec4(v*w,w);}
+vec4 box(vec3 p,vec3 q,vec3 r,vec3 s,float w){vec3 v=(p+q+r+s)*.25;if(any(isnan(v))||any(isinf(v)))v=vec3(0.);v=clamp(v,0.,limit);w/=1.+max(v.r,max(v.g,v.b));return vec4(v*w,w);}
 void main(){${TAPS13}
 vec4 t=box(j,k,l,m,.5)+box(a,b,d,e,.125)+box(b,c,e,f,.125)+box(d,e,g,h,.125)+box(e,f,h,i,.125);
 vec3 v=max(t.rgb/max(t.a,1e-5),0.);float br=max(v.r,max(v.g,v.b));
@@ -252,7 +255,12 @@ ${VIEW_DEPTH_GLSL}
 #endif
 uniform vec2 texel;uniform float bloom,vignette,grain,seed,sharpen,aberration;varying vec2 vUv;
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-void main(){vec3 c=texture2D(tScene,vUv).rgb;
+// A broken pixel is filled from its neighbours.
+bool broken(vec3 c){return any(isnan(c))||any(isinf(c));}
+vec3 whole(vec3 c){if(!broken(c))return c;c=vec3(0.);float n=0.;
+for(int i=0;i<4;i++){vec2 o=i<2?vec2(float(i*2-1),0.):vec2(0.,float(i*2-5));vec3 q=texture2D(tScene,vUv+o*texel).rgb;if(!broken(q)){c+=min(q,vec3(64.));n+=1.;}}
+return c/max(n,1.);}
+void main(){vec3 c=whole(texture2D(tScene,vUv).rgb);
 #ifdef ABERRATION
 vec2 o=(vUv-.5)*aberration;c.r=texture2D(tScene,vUv-o).r;c.b=texture2D(tScene,vUv+o).b;
 #endif
@@ -299,11 +307,11 @@ gl_FragColor=vec4(gl_FragColor.rgb+(hash(p)+hash(p+71.3)-1.)*grain/255.,1.);}`;
 //    steps) is walked toward that light through the depth buffer; where it passes behind something
 //    nearby the pixel is darkened like an occluded one. It closes the gap the shadow map's bias leaves
 //    where a wheel, a nozzle or a wall meets the ground. light.w is its strength (0: no ray is walked).
-const AO = `uniform sampler2D tDepth;uniform vec2 texel,proj,fade;uniform float radius,radiusRef,intensity,angle,reach;uniform vec4 light;varying vec2 vUv;
+const AO = `uniform sampler2D tDepth;uniform vec2 texel,proj,middle,fade;uniform float radius,radiusRef,intensity,angle,reach;uniform vec4 light;varying vec2 vUv;
 ${VIEW_DEPTH_GLSL}
 const int AO_ORDER[16]=int[16](0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5);
 vec2 snap(vec2 uv){return (floor(uv/texel)+.5)*texel;}
-vec3 pos(vec2 uv,float z){return vec3((uv*2.-1.)/proj*z,-z);}
+vec3 pos(vec2 uv,float z){return vec3((uv*2.-1.+middle)/proj*z,-z);}
 float zAt(vec2 uv){return viewDepth(texture2D(tDepth,uv).x);}
 void main(){vec2 uv0=snap(vUv);float d=texture2D(tDepth,uv0).x,z=viewDepth(d);gl_FragColor=vec4(1.,z,0.,1.);
 float keep=1.-smoothstep(fade.x,fade.y,z);if(depthEmpty(d)||keep<=0.)return;
@@ -324,7 +332,7 @@ float facing=dot(n,light.xyz);
 if(light.w>0.&&facing>.05){float len=reach*max(1.,z/radiusRef),pixel=2.*z*texel.y/proj.y,hit=0.;
 vec3 O=P+n*pixel;float first=(float(AO_ORDER[cell.y+cell.x*4])+.5)/16.;
 for(int i=0;i<8;i++){float t=(float(i)+first)/8.;vec3 Q=O+light.xyz*(pixel+t*len);
-vec2 uv=snap(Q.xy/-Q.z*proj*.5+.5);float behind=-Q.z-zAt(uv);
+vec2 uv=snap((Q.xy/-Q.z*proj-middle)*.5+.5);float behind=-Q.z-zAt(uv);
 if(behind>.5*pixel&&behind<.5*len+pixel)hit=max(hit,1.-t*t);}
 gl_FragColor.x*=1.-light.w*hit*keep*smoothstep(.05,.3,facing)*smoothstep(4.,12.,len/pixel);}}`;
 // Separable blur of the AO buffer over one 4-pixel period of the rotation pattern (weights 1/2,1,1,1,1/2).
@@ -448,6 +456,8 @@ export class RenderPipeline {
     tDepth: TextureUniform;
     texel: TexelUniform;
     proj: TexelUniform;
+    /** Where the line of sight meets the picture (0, 0 in the middle): a shifted view, as in the workshop. */
+    middle: TexelUniform;
     fade: TexelUniform;
     radius: NumberUniform;
     radiusRef: NumberUniform;
@@ -466,7 +476,8 @@ export class RenderPipeline {
     ao: T.ShaderMaterial;
     aoBlur: T.ShaderMaterial;
   };
-  constructor(renderer: T.WebGLRenderer, quality: RenderQuality) {
+  /** `skin`: the craft is drawn here, and its skin may be made plainer when frames stay long. */
+  constructor(renderer: T.WebGLRenderer, quality: RenderQuality, skin = false) {
     this.renderer = renderer;
     this.quality = quality;
     this.reversed = renderer.capabilities.reversedDepthBuffer;
@@ -476,7 +487,8 @@ export class RenderPipeline {
     this.ladder = renderLadder(
       quality.bloom ? quality.bloomLevels : 0,
       quality.minRenderScale,
-      quality.ao && quality.aoSamples > 0
+      quality.ao && quality.aoSamples > 0,
+      skin && quality.tier === 'medium'
     );
     this.governor = new RenderGovernor(this.ladder.length);
     const texel = () => ({value: new T.Vector2(1, 1)});
@@ -509,6 +521,7 @@ export class RenderPipeline {
       tDepth: {value: null},
       texel: texel(),
       proj: texel(),
+      middle: texel(),
       fade: texel(),
       radius: {value: 1},
       radiusRef: {value: 1},
@@ -555,6 +568,10 @@ export class RenderPipeline {
   /** Internal resolution of the scene target relative to the canvas's drawing buffer (1 on `low`). */
   get renderScale(): number {
     return this.active ? this.ladder[this.governor.level].scale : 1;
+  }
+  /** Whether frames have stayed so long that the craft's skin should be drawn plainly (skin-economy.ts). */
+  get wantsPlainSkin(): boolean {
+    return this.active && !!this.ladder[this.governor.level].plainSkin;
   }
   get exposure(): number {
     return this.renderer.toneMappingExposure;
@@ -834,6 +851,7 @@ export class RenderPipeline {
     );
     u.texel.value.set(1 / scene.width, 1 / scene.height);
     u.proj.value.set(e[0], e[5]);
+    u.middle.value.set(e[8], e[9]);
     u.fade.value.set(this.aoDistance / 2, this.aoDistance);
     u.radius.value = this.aoRadius;
     u.radiusRef.value = this.aoRadiusRef;

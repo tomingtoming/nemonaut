@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
+import {sunward} from '../dist/celestial.js';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
-import {SUN_DIRECTION} from '../dist/power.js';
 import {drainText, powerReport} from '../dist/power-report.js';
 import {readAttitude} from '../dist/attitude-state.js';
 import {flightAlerts} from '../dist/flight-prompt.js';
+const SUN_DIRECTION = sunward();
 const sum = (lines, key) => lines.reduce((s, l) => s + l[key], 0);
 for (const kind of ['atlas', 'orbiter', 'lunar-expedition', 'orbital-tug', 'launcher'])
   test('the parts add up to the electricity the physics used and made: ' + kind, () => {

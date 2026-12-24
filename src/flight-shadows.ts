@@ -10,21 +10,37 @@
 //     the vessel, its depth range reaches back to scenery that can shade the vessel and forward to the
 //     ground the vessel shades, the square moves in whole texels of a ground-fixed grid (no shimmer on
 //     static scenery although the ground moves through the world), and the biases follow the texel size.
-//  3. Penumbra (`high` only; the other tiers keep three.js's filter byte for byte). three.js's soft filter
-//     is a fixed 3x3 texel box: every shadow edge is the same hard line. For a light that opts in
-//     (shadow.radius below -1.5, see sunPenumbra) the lookup first measures how far above the receiver the
-//     blockers are (five taps), then spreads the same nine bilinear taps over up to SUN_SPREAD texels each
-//     way in proportion: a shadow is crisp where it touches its caster and soft far from it. No noise is
-//     used (nothing in this renderer could average it away). The bias grows with the slope of the
-//     receiver as the light sees it (from screen derivatives), so the wider filter does not self-shadow
-//     and faces the light only grazes lose the hatching a constant bias left on them.
+//  3. A second, near map (nearShadow; not on `low`). One map over a whole craft and the ground about it has
+//     texels of centimetres: from arm's length every edge was a staircase. The light's map is an atlas of two
+//     squares: the right one covers what fitShadow says, the left one a window of the same light camera
+//     round what the camera looks at, at millimetres a texel. A receiver takes the near one where that
+//     reaches and is led over into the wide one at its rim. The window moves in whole texels of a grid that is
+//     fixed on the craft, and takes steps in size, so nothing crawls while the craft or the eye moves.
+//     Its place in the wide map (scale, offset) rides in the bottom row of the light's matrix, which an
+//     orthographic projection does not use: no uniform of our own in every material.
+//  4. Filter. The receiver is a plane as far as the filter reaches: its slope, from screen derivatives,
+//     gives every tap its own depth, so the biases stay a texel or two and shadows meet what casts them.
+//     On `high` the lookup first measures how far above the receiver the blockers are, then spreads its
+//     taps in proportion: a shadow is crisp where it touches its caster and soft far from it. No noise is
+//     used (nothing in this renderer could average it away). `medium` takes a fixed box of 4x4 texels.
 import * as T from 'three';
+import {CraftPool} from './craft-pool.js';
 
 /** Tangent of the sun's half-angle as drawn: four times the real 0.27 degrees, so the penumbra reads. */
 export const SUN_TANGENT = 0.019;
-/** Widest spacing of the nine filter taps, in shadow-map texels. */
-const SUN_SPREAD = 4;
-const SOFT_SHADOW = `
+/** Widest reach of the filter, in texels: of the wide map and of the near one, whose texels are finer. */
+const SUN_REACH = {wide: 5, near: 9};
+/** Taps of the filter and of the search for blockers: a sunflower spiral, even in every direction. */
+const spiral = (count: number, from = 0.5): string =>
+  Array.from({length: count}, (_, i) => {
+    const r = Math.sqrt((i + from) / count),
+      a = i * 2.39996323;
+    return `vec2( ${(r * Math.cos(a)).toFixed(5)}, ${(r * Math.sin(a)).toFixed(5)} )`;
+  }).join(', ');
+const FILTER_TAPS = 16,
+  SEARCH_TAPS = 8;
+const SUN_SHADOW = (soft: boolean): string => `
+	uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
 	#ifdef USE_REVERSED_DEPTH_BUFFER
 		#define SUN_NEARER( d, z ) ( ( d ) - ( z ) )
 		#define SUN_LIFT( z, by ) ( ( z ) + ( by ) )
@@ -32,79 +48,138 @@ const SOFT_SHADOW = `
 		#define SUN_NEARER( d, z ) ( ( z ) - ( d ) )
 		#define SUN_LIFT( z, by ) ( ( z ) - ( by ) )
 	#endif
-	// The stock 3x3 box of bilinear taps (a 4x4 block of texels), with the receiver lifted by "lift".
-	float sunBox( sampler2D map, vec2 size, vec2 uv, float z ) {
-		vec2 t = uv * size - 1.0, f = fract( t ), e = 1.0 / size, b = ( floor( t ) + 0.5 ) * e;
+	// Everything below works in texels of one square of the atlas: at is the receiver's place there, square
+	// where the square begins, slope how its depth changes from texel to texel.
+	float sunDepth( sampler2D map, float size, float square, vec2 texel ) {
+		texel = clamp( texel, vec2( 0.5 ), vec2( size - 0.5 ) );
+		return unpackRGBAToDepth( texelFetch( map, ivec2( texel.x + square, texel.y ), 0 ) );
+	}
+	float sunLit( sampler2D map, float size, float square, vec2 texel, float z ) {
+		return step( SUN_NEARER( sunDepth( map, size, square, texel ), z ), 0.0 );
+	}
+	// Four texels, weighted by the place between them, each against the depth the receiver's plane has there.
+	float sunTap( sampler2D map, float size, float square, vec2 at, float z, vec2 slope ) {
+		vec2 t = at - 0.5, b = floor( t ) + 0.5, f = t - floor( t );
+		vec2 d = b - at;
+		float z0 = z + dot( slope, d );
+		return mix(
+			mix( sunLit( map, size, square, b, z0 ), sunLit( map, size, square, b + vec2( 1.0, 0.0 ), z0 + slope.x ), f.x ),
+			mix( sunLit( map, size, square, b + vec2( 0.0, 1.0 ), z0 + slope.y ), sunLit( map, size, square, b + 1.0, z0 + slope.x + slope.y ), f.x ), f.y );
+	}
+${
+  soft
+    ? `	const vec2 SUN_DISC[ ${FILTER_TAPS} ] = vec2[ ${FILTER_TAPS} ]( ${spiral(FILTER_TAPS)} );
+	const vec2 SUN_SEARCH[ ${SEARCH_TAPS} ] = vec2[ ${SEARCH_TAPS} ]( ${spiral(SEARCH_TAPS, 0.3)} );
+	float sunSquare( sampler2D map, float size, float square, vec2 at, float z, vec2 slope, float penumbra, float reach ) {
+		float blockers = 0.0, depth = 0.0;
+		for ( int i = 0; i < ${SEARCH_TAPS}; i ++ ) {
+			vec2 o = SUN_SEARCH[ i ] * reach;
+			float nearer = SUN_NEARER( sunDepth( map, size, square, at + o ), z + dot( slope, o ) );
+			if ( nearer > 0.0 ) { blockers += 1.0; depth += nearer; }
+		}
+		if ( blockers == 0.0 ) return 1.0;
+		float spread = clamp( penumbra * depth / blockers, 2.0, reach ), sum = 0.0;
+		if ( blockers == ${SEARCH_TAPS.toFixed(1)} ) return 0.0;
+		for ( int i = 0; i < ${FILTER_TAPS}; i ++ ) {
+			vec2 o = SUN_DISC[ i ] * spread;
+			sum += sunTap( map, size, square, at + o, z + dot( slope, o ), slope );
+		}
+		return sum / ${FILTER_TAPS.toFixed(1)};
+	}`
+    : `	float sunSquare( sampler2D map, float size, float square, vec2 at, float z, vec2 slope, float penumbra, float reach ) {
+		// A box of three by three bilinear taps shares its texels: sixteen reads.
+		vec2 t = at - 1.5, f = fract( t ), b = floor( t ) + 0.5;
+		// Most places are lit or dark all over: the corners and the middle tell, and spare the rest.
+		float corner = 0.0;
+		vec2 middle = b + vec2( 1.0, 2.0 );
+		for ( int i = 0; i < 4; i ++ ) {
+			vec2 q = b + 3.0 * vec2( float( i & 1 ), float( i >> 1 ) );
+			corner += sunLit( map, size, square, q, z + dot( slope, q - at ) );
+		}
+		corner += sunLit( map, size, square, middle, z + dot( slope, middle - at ) );
+		if ( corner == 0.0 || corner == 5.0 ) return corner / 5.0;
 		vec4 wx = vec4( 1.0 - f.x, 1.0, 1.0, f.x ), wy = vec4( 1.0 - f.y, 1.0, 1.0, f.y );
 		float sum = 0.0;
 		for ( int j = 0; j < 4; j ++ )
-			for ( int i = 0; i < 4; i ++ )
-				sum += wx[ i ] * wy[ j ] * texture2DCompare( map, b + vec2( float( i ), float( j ) ) * e, z );
+			for ( int i = 0; i < 4; i ++ ) {
+				vec2 q = b + vec2( float( i ), float( j ) );
+				sum += wx[ i ] * wy[ j ] * sunLit( map, size, square, q, z + dot( slope, q - at ) );
+			}
 		return sum / 9.0;
-	}
-	float sunTap( sampler2D map, vec2 size, vec2 uv, float z ) {
-		vec2 t = uv * size - 0.5, f = fract( t ), e = 1.0 / size, b = ( floor( t ) + 0.5 ) * e;
-		return mix(
-			mix( texture2DCompare( map, b, z ), texture2DCompare( map, b + vec2( e.x, 0.0 ), z ), f.x ),
-			mix( texture2DCompare( map, b + vec2( 0.0, e.y ), z ), texture2DCompare( map, b + e, z ), f.x ), f.y );
-	}
-	// c is the receiver in the map (xy) with its biased depth (z).
-	float sunShadow( sampler2D map, vec2 size, float bias, float penumbra, vec3 c ) {
-		vec2 e = 1.0 / size;
-		// How fast the receiver's depth changes across one texel of the map (from screen derivatives): a face
-		// the light grazes needs that much more bias per texel of filter reach, a face it meets squarely
-		// none. Only ever added, and limited: a wrong value at a triangle's edge can leak a little light at a
-		// contact but cannot draw a false shadow.
+	}`
+}
+	// c: the receiver in the wide map, 0..1; bias: metres-like slack as a share of the map's depth.
+	float sunShadow( sampler2D map, float size, float bias, float penumbra, vec3 c ) {
+		vec3 near = vec3( directionalShadowMatrix[ 0 ][ 0 ][ 3 ], directionalShadowMatrix[ 0 ][ 1 ][ 3 ], directionalShadowMatrix[ 0 ][ 2 ][ 3 ] );
 		vec3 cx = dFdx( c ), cy = dFdy( c );
-		float det = abs( cx.x * cy.y - cx.y * cy.x );
-		vec2 slope = abs( vec2( cy.y * cx.z - cx.y * cy.z, cx.x * cy.z - cy.x * cx.z ) ) / max( det, 1e-12 );
-		float steep = min( dot( slope, e ), 2.0 * abs( bias ) );
-		float blockers = 0.0, depth = 0.0, z = SUN_LIFT( c.z, steep * ( 1.0 + 1.5 * ${SUN_SPREAD.toFixed(2)} ) );
-		for ( int i = 0; i < 5; i ++ ) {
-			vec2 o = i == 0 ? vec2( 0.0 ) : vec2( i < 3 ? - 1.0 : 1.0, i == 1 || i == 3 ? - 1.0 : 1.0 ) * ( 1.5 * ${SUN_SPREAD.toFixed(2)} ) * e;
-			float nearer = SUN_NEARER( unpackRGBAToDepth( texture2D( map, c.xy + o ) ), z );
-			if ( nearer > 0.0 ) { blockers += 1.0; depth += nearer; }
-		}
-		float spread = blockers > 0.0 ? clamp( penumbra * depth / blockers, 1.0, ${SUN_SPREAD.toFixed(2)} ) : 1.0;
-		if ( spread < 1.05 ) return sunBox( map, size, c.xy, SUN_LIFT( c.z, steep * 2.0 ) );
-		float sum = 0.0;
-		z = SUN_LIFT( c.z, steep * ( 0.5 + 1.5 * spread ) );
-		for ( int j = - 1; j <= 1; j ++ )
-			for ( int i = - 1; i <= 1; i ++ )
-				// The grid of nine is turned by atan(1/2): across any straight edge the taps then fall at nine
-				// evenly spread distances instead of three, which is what keeps a wide penumbra from banding.
-				sum += sunTap( map, size, c.xy + vec2( float( 2 * i - j ), float( i + 2 * j ) ) * ( 0.4472 * spread ) * e, z );
-		return sum / 9.0;
+		float det = cx.x * cy.y - cx.y * cy.x;
+		// Depth per texel of the wide map along x and y. A face the light only grazes is limited: there it is
+		// dark by its own shading.
+		vec2 slope = abs( det ) < 1e-14 ? vec2( 0.0 ) : vec2( cy.y * cx.z - cx.y * cy.z, cx.x * cy.z - cy.x * cx.z ) / ( det * size );
+		float steep = length( slope ), most = 5.0 * abs( bias );
+		slope *= min( 1.0, most / max( steep, 1e-12 ) );
+		steep = min( steep, most );
+		float inner = 0.0, lit = 1.0, slack = abs( bias ) + steep;
+		vec2 n = c.xy * near.x + near.yz, edge = abs( n - 0.5 );
+		if ( near.x > 0.0 ) inner = 1.0 - smoothstep( 0.42, 0.485, max( edge.x, edge.y ) );
+${
+  soft
+    ? `		if ( inner > 0.0 )
+			lit = sunSquare( map, size, 0.0, n * size, SUN_LIFT( c.z, slack / near.x ), slope / near.x, penumbra * near.x, ${SUN_REACH.near.toFixed(1)} );
+		if ( inner < 1.0 )
+			lit = mix( sunSquare( map, size, near.x > 0.0 ? size : 0.0, c.xy * size, SUN_LIFT( c.z, slack ), slope, penumbra, ${SUN_REACH.wide.toFixed(1)} ), lit, inner );`
+    : `		// (One square is read, whichever serves here: two would be paid for by every pixel of a phone.)
+		bool close = inner > 0.5;
+		float scale = close ? near.x : 1.0;
+		lit = sunSquare( map, size, close || near.x == 0.0 ? 0.0 : size, ( close ? n : c.xy ) * size, SUN_LIFT( c.z, slack / scale ), slope / scale, 0.0, 0.0 );`
+}
+		return lit;
 	}
 `;
-let installed = false;
+let installed = false,
+  /** Whether the opted-in light's map is the atlas of a near and a wide square. */
+  atlas = false,
+  /** The near square is drawn where it is this much smaller than the wide one: `medium` pays for it only close up. */
+  share = 0.45,
+  /** Whether it is drawn in flight as well, where nothing rests and every frame pays for it. */
+  nearInFlight = true;
 /**
- * Patches three.js's shadow chunks once (before any material is compiled). `soft` adds the penumbra
- * filter described at the top; without it the fragment chunk only gets the reversed-depth bias fix.
+ * Patches three.js's shadow chunks once (before any material is compiled). `filter`: the lookup of a light
+ * that opted in (viewSpaceShadow), described at the top; `stock` leaves it three.js's own.
  */
-export function installViewSpaceShadows(soft = false): void {
+export function installViewSpaceShadows(filter: 'stock' | 'box' | 'soft' = 'stock'): void {
   if (installed) return;
   installed = true;
   const lookup = 'float getShadow(',
     tested = 'if ( frustumTest ) {';
+  atlas = false;
   if (
-    soft &&
+    filter !== 'stock' &&
     T.ShaderChunk.shadowmap_pars_fragment.includes(lookup) &&
     T.ShaderChunk.shadowmap_pars_fragment.includes(tested)
-  )
+  ) {
+    atlas = true;
+    if (filter === 'box') {
+      share = 0.3;
+      nearInFlight = false;
+    }
     T.ShaderChunk.shadowmap_pars_fragment = T.ShaderChunk.shadowmap_pars_fragment
-      .replace(lookup, SOFT_SHADOW + lookup)
+      .replace(
+        lookup,
+        '\n#if NUM_DIR_LIGHT_SHADOWS > 0\n' + SUN_SHADOW(filter === 'soft') + '\n#endif\n' + lookup
+      )
       .replace(
         tested,
-        tested +
-          `
-		#if defined( SHADOWMAP_TYPE_PCF_SOFT )
-		if ( shadowRadius < - 1.5 ) {
-			return mix( 1.0, sunShadow( shadowMap, shadowMapSize, shadowBias, - shadowRadius, shadowCoord.xyz ), shadowIntensity );
+        `
+		#if NUM_DIR_LIGHT_SHADOWS > 0
+		if ( shadowRadius < 0.0 ) {
+			if ( ! frustumTest ) return 1.0;
+			return mix( 1.0, sunShadow( shadowMap, shadowMapSize.x, shadowBias, - shadowRadius, shadowCoord.xyz ), shadowIntensity );
 		}
 		#endif
-`
+		` + tested
       );
+  }
   // three.js adds a light's shadow.bias to the receiver's depth whichever way the depth runs. With the
   // reversed depth buffer (scene-depth.ts) nearer is larger, so the same negative bias would push the
   // receiver away from the light: turned around here, and every bias in the game keeps its sign.
@@ -112,7 +187,8 @@ export function installViewSpaceShadows(soft = false): void {
   if (T.ShaderChunk.shadowmap_pars_fragment.includes(biased))
     T.ShaderChunk.shadowmap_pars_fragment = T.ShaderChunk.shadowmap_pars_fragment.replace(
       biased,
-      '\n#ifdef USE_REVERSED_DEPTH_BUFFER\n shadowCoord.z -= shadowBias;\n#else\n shadowCoord.z += shadowBias;\n#endif\n'
+      (atlas ? '\n#if NUM_DIR_LIGHT_SHADOWS > 0\nif ( shadowRadius >= 0.0 )\n#endif\n' : '') +
+        '{\n#ifdef USE_REVERSED_DEPTH_BUFFER\n shadowCoord.z -= shadowBias;\n#else\n shadowCoord.z += shadowBias;\n#endif\n}\n'
     );
   const stock = 'vDirectionalShadowCoord[ i ] = directionalShadowMatrix[ i ] * shadowWorldPosition;',
     chunk = T.ShaderChunk.shadowmap_vertex;
@@ -123,7 +199,8 @@ export function installViewSpaceShadows(soft = false): void {
   }
   T.ShaderChunk.shadowmap_vertex = chunk.replace(
     stock,
-    'vDirectionalShadowCoord[ i ] = directionalShadowMatrix[ i ] * ( directionalLightShadows[ i ].shadowRadius < 0.0 ? vec4( mvPosition.xyz + normalize( transformedNormal ) * directionalLightShadows[ i ].shadowNormalBias, 1.0 ) : shadowWorldPosition );'
+    // (w is written, not worked out: the matrix' bottom row carries the near map's place.)
+    'vDirectionalShadowCoord[ i ] = vec4( ( directionalShadowMatrix[ i ] * ( directionalLightShadows[ i ].shadowRadius < 0.0 ? vec4( mvPosition.xyz + normalize( transformedNormal ) * directionalLightShadows[ i ].shadowNormalBias, 1.0 ) : shadowWorldPosition ) ).xyz, 1.0 );'
   );
 }
 /**
@@ -133,15 +210,167 @@ export function installViewSpaceShadows(soft = false): void {
 export function viewSpaceShadow(light: T.DirectionalLight, camera: T.Camera): void {
   if (!installed) return;
   const shadow = light.shadow,
-    update = shadow.updateMatrices.bind(shadow);
+    update = shadow.updateMatrices.bind(shadow),
+    window = new T.Vector4();
   shadow.radius = -Math.abs(shadow.radius);
+  if (atlas) {
+    const squares = [new T.Vector4(0, 0, 1, 1), new T.Vector4(1, 0, 1, 1)],
+      alone = new T.Vector2(1, 1),
+      both = new T.Vector2(2, 1);
+    shadow.getFrameExtents = () => (nearOf.has(light) ? both : alone);
+    shadow.getViewportCount = () => (nearOf.has(light) ? 2 : 1);
+    shadow.getViewport = i => squares[i];
+  }
+  const inLight = new T.Vector3(),
+    wide = shadow.camera,
+    // (A camera of its own: three.js uploads a camera's projection only when the camera changes.)
+    close = new T.OrthographicCamera();
   // Runs inside renderer.render(), after the camera's world matrix is current and before the uniforms are
-  // set: world → shadow becomes view → shadow.
-  shadow.updateMatrices = (l: T.Light) => {
+  // set: world → shadow becomes view → shadow. The near square is drawn first, as a window of the light
+  // camera of the wide one, so that both hold the same depths; the matrix stays the wide one's.
+  shadow.updateMatrices = (l: T.Light, square = 0) => {
+    const near = nearOf.get(light),
+      e = shadow.matrix.elements;
+    shadow.camera = wide;
     update(l);
+    if (near) {
+      // The window in the light camera's plane, on a grid that starts at the anchor.
+      const step = (2 * near.radius) / shadow.mapSize.x;
+      inLight.copy(near.anchor).applyMatrix4(wide.matrixWorldInverse);
+      const ax = inLight.x,
+        ay = inLight.y;
+      inLight.copy(near.focus).applyMatrix4(wide.matrixWorldInverse);
+      window.x = ax + Math.round((inLight.x - ax) / step) * step;
+      window.y = ay + Math.round((inLight.y - ay) / step) * step;
+      if (!square) {
+        close.copy(wide, false);
+        Object.assign(close, {
+          left: window.x - near.radius,
+          right: window.x + near.radius,
+          top: window.y + near.radius,
+          bottom: window.y - near.radius
+        });
+        close.updateProjectionMatrix();
+        shadow.camera = close;
+        update(l);
+        return;
+      }
+    }
+    worldToMap.copy(shadow.matrix);
     shadow.matrix.multiply(camera.matrixWorld);
+    row.set(0, 0, 0);
+    if (!near) return;
+    const scale = (wide.right - wide.left) / (2 * near.radius);
+    row.set(
+      scale,
+      0.5 - scale * ((window.x - wide.left) / (wide.right - wide.left)),
+      0.5 - scale * ((window.y - wide.bottom) / (wide.top - wide.bottom))
+    );
+    e[3] = row.x;
+    e[7] = row.y;
+    e[11] = row.z;
   };
 }
+/** The near square's scale and place, as the matrix' bottom row carries them, of the last map drawn. */
+const row = new T.Vector3();
+let castersWere = NaN;
+/**
+ * For a craft that stands still in the workshop: the map is drawn again only when a caster under `casters` or
+ * the light has changed, or the near window has moved on; a camera that turns takes the old one along. Call
+ * every frame after nearShadow().
+ */
+export function restingShadow(light: T.DirectionalLight, camera: T.Camera, casters: T.Object3D): void {
+  const {shadow} = light;
+  let sum = light.position.x + 3 * light.position.y + 7 * light.position.z + shadow.camera.right * 11,
+    k = 1;
+  const add = (v: number): void => {
+    k = (k * 16807) % 2147483647;
+    sum += v * (1 + (k % 1009));
+  };
+  casters.traverseVisible(o => {
+    if (!(o instanceof T.Mesh) || !o.castShadow) return;
+    const e = o.matrixWorld.elements;
+    for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 12, 13, 14]) add(e[i]);
+    add(o.geometry.id);
+    // (Lane B: other levels of the parts, or a part that came or went.)
+    if (o instanceof CraftPool) add(o.changes);
+    const position = o.geometry.getAttribute('position');
+    if (position instanceof T.BufferAttribute) add(position.version);
+  });
+  const near = nearOf.get(light);
+  if (near) add(near.stamp);
+  shadow.autoUpdate = false;
+  if (sum !== castersWere || !shadow.map) shadow.needsUpdate = true;
+  castersWere = sum;
+  if (shadow.needsUpdate) return;
+  const e = shadow.matrix.copy(worldToMap).multiply(camera.matrixWorld).elements;
+  e[3] = row.x;
+  e[7] = row.y;
+  e[11] = row.z;
+}
+/** World to wide map, of the last map drawn (viewSpaceShadow's one light). */
+const worldToMap = new T.Matrix4();
+/**
+ * Draws with `eye` in place of the camera the light's map was made for: the map stays, its matrix is turned
+ * to the other view, the near square is left out.
+ */
+export function withFaceShadows(light: T.DirectionalLight, eye: T.Camera, draw: () => void): void {
+  const {matrix} = light.shadow,
+    own = matrix.clone();
+  if (light.shadow.radius < 0) matrix.copy(worldToMap).multiply(eye.matrixWorld);
+  draw();
+  matrix.copy(own);
+}
+/** What the near map covers: a square of half-side `radius` round `focus`, on a grid that starts at `anchor`. */
+type NearWindow = {
+  focus: T.Vector3;
+  anchor: T.Vector3;
+  radius: number;
+  /** Counts the window's moves. */ stamp: number;
+};
+const nearOf = new WeakMap<T.Light, NearWindow>();
+/**
+ * Turns the near map on what `camera` looks at, `distance` metres away; it is left out where the whole map
+ * is as fine. `anchor` is a point of the craft: the texel grid hangs on it. `resting`: the craft stands in the
+ * workshop (restingShadow); on `medium` only there, a phone in flight has no time for a second map. Call every
+ * frame.
+ */
+export function nearShadow(
+  light: T.DirectionalLight,
+  camera: T.PerspectiveCamera,
+  distance: number,
+  anchor: T.Vector3,
+  resting = false
+): void {
+  if (!atlas) return;
+  const half = Math.tan((camera.fov * Math.PI) / 360) * distance,
+    wanted = Math.max(0.3, 1.05 * half * Math.hypot(1, camera.aspect)),
+    radius = 2 ** (Math.ceil(Math.log2(wanted) * 3) / 3),
+    wide = (light.shadow.camera.right - light.shadow.camera.left) / 2;
+  // (The map is made anew when the near square comes or goes: a phone pays for clearing what it does not use.)
+  const window = nearOf.get(light),
+    has = !!window,
+    wants = (resting || nearInFlight) && radius <= share * (has ? 1.1 : 1) * wide;
+  if (has !== wants) {
+    light.shadow.map?.dispose();
+    light.shadow.map = null;
+  }
+  if (!wants) {
+    nearOf.delete(light);
+    return;
+  }
+  camera.getWorldDirection(looked).multiplyScalar(distance).add(camera.position);
+  // A resting craft's window is made a little larger and stays until the view has left its middle.
+  const size = resting ? radius * 1.26 : radius;
+  if (window && resting && window.radius === size && window.focus.distanceTo(looked) < 0.2 * size) return;
+  nearOf.set(light, {
+    focus: looked.clone(),
+    anchor: anchor.clone(),
+    radius: size,
+    stamp: (window?.stamp ?? 0) + 1
+  });
+}
+const looked = new T.Vector3();
 
 export type ShadowFit = {
   /** Half the side of the square the map covers, metres. */
@@ -220,12 +449,19 @@ export function fitShadow(input: ShadowFitInput): ShadowFit {
     centre,
     back,
     forward,
-    // The workshop's rule, which thin double-sided fins at a grazing angle to the sun need: six texels (at
-    // least 3 cm) of depth slack, in depth units of the map, and the receiver pushed five texels (at
-    // least 2 cm) along its normal.
-    bias: -Math.max(0.03, 6 * texel) / range,
-    normalBias: Math.max(0.02, 5 * texel)
+    ...shadowBias(texel, range)
   };
+}
+/**
+ * Slack against a surface shading itself, for texels of `texel` metres in a map `range` metres deep. Our own
+ * filter follows the receiver's slope and needs little. three's needs six texels (at least 3 cm) of depth, and
+ * the receiver pushed five texels (at least 2 cm) along its normal, for thin double-sided fins at a grazing
+ * angle to the light.
+ */
+export function shadowBias(texel: number, range: number): {bias: number; normalBias: number} {
+  return atlas
+    ? {bias: -Math.max(0.003, 2 * texel) / range, normalBias: 0}
+    : {bias: -Math.max(0.03, 6 * texel) / range, normalBias: Math.max(0.02, 5 * texel)};
 }
 /** Points `sun` and its shadow camera as fitted. */
 export function applyShadowFit(sun: T.DirectionalLight, sunDirection: T.Vector3, fit: ShadowFit): void {
@@ -260,13 +496,13 @@ export function sunPenumbra(light: T.DirectionalLight, tangent: number): void {
   light.shadow.radius = -Math.max(2, (tangent * (camera.far - camera.near)) / texel);
 }
 /** Radius, metres, of a sphere around a vessel's origin that holds its parts (positions and box sizes). */
-export function partsRadius(
-  parts: readonly {p: readonly number[]; type: string}[],
-  sizeOf: (type: string) => readonly number[] | undefined
+export function partsRadius<P extends {p: readonly number[]; type: string}>(
+  parts: readonly P[],
+  sizeOf: (type: string, part: P) => readonly number[] | undefined
 ): number {
   let radius = 0;
   for (const part of parts) {
-    const size = sizeOf(part.type) ?? [1, 1, 1];
+    const size = sizeOf(part.type, part) ?? [1, 1, 1];
     radius = Math.max(radius, Math.hypot(...part.p) + Math.hypot(...size) / 2);
   }
   return radius;

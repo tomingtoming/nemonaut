@@ -6,7 +6,6 @@ import {PARTS, preset} from '../dist/catalog.js';
 import {Flight, statistics, validateCraft} from '../dist/core.js';
 import {nodeConnection} from '../dist/attachment-nodes.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
-import {examples, exampleGroups} from '../dist/examples.js';
 function empty(parts) {
   const ring = parts.find(p => p.type === 'decoupler');
   const removed = new Set([ring.id]);
@@ -37,8 +36,6 @@ test('cargo transport keeps belly hatch, aligned internal payload and two fuel t
   assert.equal(statistics(preset('transport')).fuel, 135000);
   assert.equal(craft.filter(p => PARTS[p.type].thrustMedium === 'air').length, 6);
   assert.equal(craft.filter(p => PARTS[p.type].wheel).length, 20);
-  assert.equal(examples['transport-cargo'][3], 'runway');
-  assert.ok(exampleGroups.find(g => g.id === 'vehicle').keys.includes('transport-cargo'));
 });
 for (const [label, unloaded, open] of [
   ['loaded closed', false, false],

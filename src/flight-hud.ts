@@ -32,9 +32,13 @@ import {openTracking} from './tracking-recovery.js';
 import {updateDocking} from './docking-ui.js';
 import {physicsClock} from './flight-shared.js';
 import {allDebris} from './flight-visuals.js';
+import {nameField, type NameField} from './name-field.js';
+import {renameInFlight} from './craft-rename.js';
+import {playerName} from './player-name.js';
 interface DebrisRow {
   vessel: Flight;
   row: HTMLDivElement;
+  name: NameField;
   text: HTMLElement;
   track: HTMLButtonElement;
   take: HTMLButtonElement;
@@ -75,7 +79,7 @@ export function mountWarpGuard() {
   // What leaves the time warp alone wherever it stands: views, readouts and settings that command nothing.
   const viewControls =
     '#openOrbitMap,#closeOrbitMap,.mapToolbar,#flightPause,.navFrameControls,#precisionControl,' +
-    '#sasAuto,#trackPrimary,#returnCamera,#trackingFocus,#flightResult';
+    '.nameField,#sasAuto,#trackPrimary,#returnCamera,#trackingFocus,#flightResult';
   // An attitude command works while the physics is still stepped (up to 50×), as KSP allows it under physics
   // warp. Above that the craft coasts on rails and cannot turn: only there the command needs 1×.
   const attitudeControls = '#sasDirections [data-mode],#sasMode,#sas';
@@ -113,7 +117,7 @@ export function mountWarpGuard() {
 /** What another craft is waited for with: said after its name. */
 const HELD_UP: Readonly<Record<string, string | undefined>> = {
   surface: '」が大気や地面に近いあいだは、50倍までです',
-  soi: '」が月の重力圏の境目を通るまでは、50倍までです',
+  soi: '」が重力圏の境目を通るまでは、50倍までです',
   maneuver: '」の噴射の予定時刻です。すむまで50倍までです',
   thrust: '」のエンジンが止まるまでは、50倍までです',
   thermal: '」の温度が落ち着くまでは、50倍までです'
@@ -121,7 +125,7 @@ const HELD_UP: Readonly<Record<string, string | undefined>> = {
 /** A dropped piece by its number, not by the whole name of the craft it came from. */
 function shortName(name: string): string {
   const piece = / \/ (分離 \d+)$/.exec(name)?.[1];
-  return piece ? '切り離した「' + piece : '機体「' + name;
+  return piece ? '切り離した「' + piece : '機体「' + playerName(name);
 }
 /** Who holds up the time and until when, in one sentence that fits the line under the warp. */
 export function coastBlockerText(b: import('./coast-flight.js').CoastBlocker): string {
@@ -152,10 +156,12 @@ export function updateDebrisList() {
     notice = $('#trackingFocus', 'div');
   notice.hidden = !state.trackedDebris;
   if (state.trackedDebris) {
-    $('#trackingName', 'span').textContent = '追跡：' + (state.trackedDebris.vesselName || '分離機');
-    $('#trackingName', 'span').title = state.trackedDebris.vesselName || '分離機';
-    $('#trackingControl', 'small').textContent = '操作・計器：' + (controlled.vesselName || '操縦機');
-    $('#trackingControl', 'small').title = controlled.vesselName || '操縦機';
+    $('#trackingName', 'span').textContent =
+      '追跡：' + (playerName(state.trackedDebris.vesselName) || '分離機');
+    $('#trackingName', 'span').title = playerName(state.trackedDebris.vesselName) || '分離機';
+    $('#trackingControl', 'small').textContent =
+      '操作・計器：' + (playerName(controlled.vesselName) || '操縦機');
+    $('#trackingControl', 'small').title = playerName(controlled.vesselName) || '操縦機';
   }
   const children = allDebris(controlled),
     list = $('#debrisList', 'div');
@@ -168,6 +174,7 @@ export function updateDebrisList() {
   ) {
     debrisRows = children.map(f => {
       const row = document.createElement('div'),
+        name = nameField(renameInFlight),
         text = document.createElement('small'),
         track = document.createElement('button'),
         take = document.createElement('button'),
@@ -186,17 +193,16 @@ export function updateDebrisList() {
         updateNavigation();
         updateDebrisList();
       };
-      row.append(text, track, take, target);
-      return {vessel: f, row, text, track, take, target};
+      row.append(name.element, text, track, take, target);
+      return {vessel: f, row, name, text, track, take, target};
     });
     list.replaceChildren(...debrisRows.map(r => r.row));
   }
-  for (const [index, {vessel: f, text, track, take, target}] of debrisRows.entries()) {
+  for (const [index, {vessel: f, name, text, track, take, target}] of debrisRows.entries()) {
+    name.show(f.vesselId, playerName(f.vesselName) || '機体 ' + (index + 1));
     setText(
       text,
-      (f.vesselName || '機体 ' + (index + 1)) +
-        ' · ' +
-        f.parts.length +
+      f.parts.length +
         '部品 · ' +
         ((f.orbit?.altitude || 0) / 1000).toFixed(1) +
         ' km · 軌道速度 ' +

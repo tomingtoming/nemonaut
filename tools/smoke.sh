@@ -21,10 +21,10 @@ expect "tracking opens" "$(ev "()=>{document.getElementById('centerTracking').cl
 ev "()=>{document.getElementById('enterVAB').click();return 1}" >/dev/null; arrived; sleep 3
 expect "part selected" "$(ev "()=>{const c=[...document.querySelectorAll('.partcard')][1];c.click();return document.querySelector('.partcard.active, .partcard[aria-pressed=\"true\"]')?'yes':c?'clicked':'none'}")" 'yes|clicked'
 "$P" -s=$S press Escape >/dev/null 2>&1
-# A new player starts with the rocket that comes home; the checks below place on top of Pioneer / 01.
-expect "default craft" "$(ev "()=>document.getElementById('craftName').value")" 'Pioneer Home'
+# A new player starts with the rocket that comes home; the checks below place on top of it.
+expect "default craft" "$(ev "()=>document.getElementById('craftName').value")" 'Skylark'
 expect "orbit figure" "$(ev "()=>document.getElementById('orbitVerdict').textContent")" '✗'
-ev "()=>{document.getElementById('examples').click();document.querySelector('[data-example=\"rocket\"]').click();return 1}" >/dev/null; sleep 2
+ev "()=>{document.getElementById('examples').click();document.querySelector('[data-example=\"first-rocket\"]').click();return 1}" >/dev/null; sleep 2
 count(){ ev "()=>document.getElementById('assemblyTreeCount').textContent"; }
 before=$(count)
 ev "()=>{[...document.querySelectorAll('#assemblyTreeRows button')].at(-1).click();document.activeElement?.blur();return 1}" >/dev/null; sleep 1
@@ -32,13 +32,15 @@ ev "()=>{[...document.querySelectorAll('#assemblyTreeRows button')].at(-1).click
 "$P" -s=$S press Control+z >/dev/null 2>&1; sleep 1; undone=$(count)
 "$P" -s=$S press Control+y >/dev/null 2>&1; sleep 1; redone=$(count)
 "$P" -s=$S press Control+z >/dev/null 2>&1; sleep 1
-expect "delete/undo/redo" "$before $deleted $undone $redone" '^"7" "6" "7" "6"$'
-ev "()=>{[...document.querySelectorAll('.partcard')].find(c=>/小型タンク|Small tank/.test(c.textContent))?.click();return 1}" >/dev/null; sleep 1
+# The last part of the list goes with its symmetric copies, or alone.
+[[ $before == "$undone" && $deleted == "$redone" && $before != "$deleted" ]] && steps=yes || steps=no
+expect "delete/undo/redo" "$steps $before $deleted $undone $redone" '^yes'
+ev "()=>{const cards=[...document.querySelectorAll('.partcard')];(cards.find(c=>/小型タンク|Small tank/.test(c.textContent))??cards.find(c=>c.dataset.card==='tank'))?.click();return 1}" >/dev/null; sleep 1
 # Place on the top attachment node of the default rocket, wherever the view has framed it (the canvas takes pointer events, not page clicks).
-expect "place part" "$(ev "async()=>{const {sceneCore}=await import(new URL('scene.js',location.href));const {markers,camera,canvas}=sceneCore();const c=canvas.getBoundingClientRect(),at=markers.children.map(m=>m.getWorldPosition(m.position.clone())).sort((a,b)=>b.y-a.y)[0].project(camera);const o={clientX:c.left+(at.x+1)/2*c.width,clientY:c.top+(1-at.y)/2*c.height,bubbles:true,button:0,pointerId:1,isPrimary:true};for(const t of ['pointermove','pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(t,o));await new Promise(r=>setTimeout(r,800));return document.getElementById('assemblyTreeCount').textContent}")" '^"8"$'
+expect "place part" "$(ev "async()=>{const {sceneCore}=await import(new URL('scene.js',location.href));const {markers,camera,canvas}=sceneCore();const c=canvas.getBoundingClientRect(),at=markers.children.map(m=>m.getWorldPosition(m.position.clone())).sort((a,b)=>b.y-a.y)[0].project(camera);const o={clientX:c.left+(at.x+1)/2*c.width,clientY:c.top+(1-at.y)/2*c.height,bubbles:true,button:0,pointerId:1,isPrimary:true};for(const t of ['pointermove','pointerdown','pointerup'])canvas.dispatchEvent(new PointerEvent(t,o));await new Promise(r=>setTimeout(r,800));return document.getElementById('assemblyTreeCount').textContent}")" "^\"$((${before//\"/}+1))\"$"
 "$P" -s=$S press Control+z >/dev/null 2>&1; sleep 1
 expect "example dialog" "$(click 見本機)" '見本機'
-ev "()=>{document.querySelector('[data-example=\"rocket\"]')?.click();document.getElementById('modal').open&&document.getElementById('modal').close();return 1}" >/dev/null; sleep 2
+ev "()=>{document.querySelector('[data-example=\"first-rocket\"]')?.click();document.getElementById('modal').open&&document.getElementById('modal').close();return 1}" >/dev/null; sleep 2
 expect "save craft" "$(click 保存)" '保存'
 ev "()=>{document.getElementById('launch').click();return 1}" >/dev/null; arrived; sleep 6
 "$P" -s=$S press Space >/dev/null 2>&1; "$P" -s=$S press z >/dev/null 2>&1; sleep 6

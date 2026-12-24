@@ -11,7 +11,7 @@ with open(os.path.join(ROOT, 'assets-source', 'large-parts-spec.json')) as f:
     spec = json.load(f)
 for ident, item in spec.items():
     if 'generator' in item:
-        continue  # Modelled by its own generator (generate_turbofans.py).
+        continue  # Modelled by its own generator (generate_hero_jets.py).
     # The screw keeps its historical node name; the game finds the rotor by the blades' material.
     scaled_copy(ident, item['source'], item['scale'], 'GimbalNozzle' if ident == 'propellerLarge' else None,
                 item.get('axialScale'))

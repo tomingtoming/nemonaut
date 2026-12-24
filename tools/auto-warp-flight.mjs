@@ -243,7 +243,7 @@ export function moonTransferFlight({autoWarp, delay = 0}) {
 }
 /** Coasts to the Moon's sphere of influence and returns the periapsis there (m), null if it is not reached. */
 function moonArrival(f) {
-  if (advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason !== '月重力圏の境界') return null;
+  if (advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason !== 'モナカ重力圏の境界') return null;
   for (let i = 0; i < 120 && f.orbit.bodyId !== 'moon'; i++) f.step(1);
   return f.orbit.bodyId === 'moon' ? f.orbit.periapsis : null;
 }

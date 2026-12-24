@@ -2,7 +2,9 @@
 // It offers the slice of the Rapier JS API the game uses, under the same names, so game code reads
 // as before. All state lives in the Rust world: every setter and getter calls the Rapier method
 // that the rapier.js 0.21 binding calls, so values (f32 storage, quaternion normalization, mass
-// properties, force accumulation) are exactly those of JS Rapier. One Wasm instance per World.
+// properties, force accumulation) are exactly those of JS Rapier. All Worlds of a page (or Worker) live in one Wasm
+// instance: a browser gives a page room for little more than a hundred instances, and a world with wrecks
+// and debris in it, copied for a save, needs more.
 
 type Vec3 = {x: number; y: number; z: number};
 type Quat = {x: number; y: number; z: number; w: number};
@@ -21,7 +23,7 @@ const ok = (result: number, message: string) => {
 
 /** Use an already compiled engine module (Node tests, Workers that compiled it themselves). */
 export function installPhysics(module: WebAssembly.Module) {
-  if (module !== wasmModule) shared = null;
+  if (module !== wasmModule) shared = engine = null;
   wasmModule = module;
 }
 async function engineBytes(url: URL) {
@@ -54,6 +56,16 @@ let shared: Exports | null = null;
 export function sharedPhysics() {
   if (!wasmModule) return null;
   return (shared ??= new WebAssembly.Instance(wasmModule, {}).exports as unknown as Exports);
+}
+
+/** The instance that holds the vessels, and which of them it speaks of now. */
+type Engine = {exports: Exports; current: number};
+let engine: Engine | null = null;
+// A World that nobody freed gives its place back when it is collected.
+const forgotten = new FinalizationRegistry<{engine: Engine; id: number}>(({engine, id}) => close(engine, id));
+function close(engine: Engine, id: number) {
+  engine.exports.craft_close(id);
+  if (engine.current === id) engine.current = 0;
 }
 
 export const ShapeType = Object.freeze({Ball: 0, Cuboid: 1});
@@ -295,7 +307,9 @@ export class RigidBody {
 type Manifold = {numContacts(): number; contactImpulse(i: number): number};
 
 export class World {
-  readonly exports: Exports;
+  private readonly engine: Engine;
+  /** Its number in the engine; 0 once freed, and the engine then answers for no vessel at all. */
+  private id: number;
   gravity: Vec3;
   timestep = 1 / 60;
   numSolverIterations = 8;
@@ -319,10 +333,22 @@ export class World {
   private freed = false;
   constructor(gravity: Vec3) {
     if (!wasmModule) fail('engine not loaded' + (loadError ? ': ' + String(loadError) : ''));
-    this.exports = new WebAssembly.Instance(wasmModule as WebAssembly.Module, {})
-      .exports as unknown as Exports;
-    this.exports.craft_reset();
+    this.engine = engine ??= {
+      exports: new WebAssembly.Instance(wasmModule as WebAssembly.Module, {}).exports as unknown as Exports,
+      current: 0
+    };
+    this.id = this.engine.current = this.engine.exports.craft_open();
+    forgotten.register(this, {engine: this.engine, id: this.id}, this);
     this.gravity = {x: gravity.x, y: gravity.y, z: gravity.z};
+  }
+  /** The engine with this World selected. Take it anew for every call: other Worlds use the same engine. */
+  get exports(): Exports {
+    const {engine, id} = this;
+    if (engine.current !== id) {
+      if (engine.exports.craft_select(id) !== 1) fail('unknown vessel');
+      engine.current = id;
+    }
+    return engine.exports;
   }
   createRigidBody(desc: RigidBodyDesc) {
     if (this.body) fail('a world owns one craft body');
@@ -448,8 +474,9 @@ export class World {
   free() {
     if (!this.freed) {
       this.freed = true;
-      this.exports.thermal_release();
-      this.exports.craft_dispose();
+      forgotten.unregister(this);
+      close(this.engine, this.id);
+      this.id = 0;
     }
   }
 }

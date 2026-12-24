@@ -2,6 +2,9 @@
 // restored flight, syncing the flight controls, switching the controlled vessel, ending the flight, staging,
 // and replacing the flight after docking (kept separate from switchVessel: it does not select the vessel
 // through the fleet and does not notify). Calls up into app.ts through app-hooks. No import-time side effects.
+import {startAtMoon} from './flight-environments.js';
+import {named} from './body-names.js';
+import {frozenLivery} from './craft-livery.js';
 import {element} from './dom.js';
 import * as T from 'three';
 import {createEnginePlume} from './engine-plume.js';
@@ -9,7 +12,7 @@ import {releaseFlightEffects} from './flight-fx.js';
 import {showBrakeState, updateFlightControls} from './flight-controls.js';
 import {WorldRuntime} from './world-runtime.js';
 import {selectVessel, canControl} from './fleet.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {Flight} from './core.js';
 import {ignitionHint} from './first-steps.js';
 import {launchHint, stagePressRuns} from './vessel-controls.js';
@@ -57,8 +60,8 @@ export function startFlight(restored: Flight | null = null) {
     notify('まず機体を組み立ててください');
     return;
   }
-  if (!(restored instanceof Flight) && !state.parts.some(p => PARTS[p.type].control)) {
-    notify('試験には制御ユニットが必要です');
+  if (!(restored instanceof Flight) && !state.parts.some(p => spec(p).control)) {
+    notify('試験には操縦する部品が必要です');
     return;
   }
   if (state.parts.filter(p => !p.parent).length !== 1) {
@@ -74,7 +77,11 @@ export function startFlight(restored: Flight | null = null) {
   state.flight =
     restored instanceof Flight
       ? restored
-      : new Flight(state.parts, $('#environment', 'select').value, state.universalTime);
+      : new Flight(
+          frozenLivery(state.parts, $('#craftName', 'input').value),
+          $('#environment', 'select').value,
+          state.universalTime
+        );
   if (!(restored instanceof Flight)) state.flight.universalTime = state.universalTime;
   state.universalTime = state.flight.universalTime;
   if (state.worldRuntime) state.worldRuntime.replace(state.flight);
@@ -88,7 +95,7 @@ export function startFlight(restored: Flight | null = null) {
   parachuteVisuals.clear();
   state.chuteFramed = false;
   for (const p of state.flight.parts)
-    if (PARTS[p.type].parachute) {
+    if (spec(p).parachute) {
       const canopy = cloneModel('parachute-open');
       canopy.visible = false;
       testWorld.add(canopy);
@@ -121,9 +128,9 @@ export function startFlight(restored: Flight | null = null) {
   showCoastBlocker(null);
   for (const p of state.parts) {
     // A screw has no visible exhaust: neither the water screws nor the airscrews (thrust falling with airspeed).
-    if (PARTS[p.type].thrust && PARTS[p.type].thrustMedium !== 'water' && !PARTS[p.type].thrustLapseSpeed) {
+    if (spec(p).thrust && spec(p).thrustMedium !== 'water' && !spec(p).thrustLapseSpeed) {
       const object = partObject(p.id),
-        flame = createEnginePlume(PARTS[p.type], !!object.userData.gimbal);
+        flame = createEnginePlume(spec(p), !!object.userData.gimbal);
       const target = object.userData.gimbal || object;
       target.add(flame);
       exhaust.push({id: p.id, mesh: flame});
@@ -135,14 +142,17 @@ export function startFlight(restored: Flight | null = null) {
   frame();
   updateInfo();
   // The ballast is what a submarine is flown with: its slider is not to be searched for.
-  if (state.flight.parts.some(p => PARTS[p.type].ballast))
-    element(document, '.flightExtra', 'details').open = true;
+  if (state.flight.parts.some(p => spec(p).ballast)) element(document, '.flightExtra', 'details').open = true;
   if (state.flight.transferGuide) $('#inspector', 'aside').scrollTop = 0;
+  const start = startAtMoon(state.flight.environment);
   notify(
-    state.flight.environment === 'moon-surface'
-      ? '月面で待機。右の再離陸手順を開き、Space点火・30%で上昇。'
-      : state.flight.environment === 'moon-orbit'
-        ? '月の高度20 km円軌道から開始。月基準の速度を表示します。'
+    start?.place === 'surface'
+      ? named('モナカで待機。右の再離陸手順を開き、Space点火・30%で上昇。', start.moon)
+      : start
+        ? named('モナカの高度20 km円軌道から開始。モナカ基準の速度を表示します。', start.moon).replace(
+            '20 km',
+            start.moon.guide.start / 1000 + ' km'
+          )
         : state.flight.environment === 'orbit'
           ? '高度80 kmの初期円軌道から開始。無推力で周回します。'
           : launchHint(
@@ -183,9 +193,9 @@ export function switchVessel(target: Flight) {
     continueFlight(next);
     state.parts = blueprint;
     syncFlightControls();
-    const control = currentFlight().parts.find(p => PARTS[p.type].control);
-    if (!control) throw Error('制御ユニットが見つかりません');
-    notify('操縦対象を変更しました · ' + PARTS[control.type].name);
+    const control = currentFlight().parts.find(p => spec(p).control);
+    if (!control) throw Error('操縦する部品が見つかりません');
+    notify('操縦対象を変更しました · ' + spec(control).name);
   } catch (e) {
     notify(errorMessage(e));
   }
@@ -255,8 +265,8 @@ export function stage() {
       firstStage,
       throttle: state.flight.throttle,
       touch: document.body.classList.contains('touch'),
-      thrust: state.flight.parts.some(p => PARTS[p.type].thrust),
-      braked: state.flight.brake && state.flight.parts.some(p => PARTS[p.type].wheel)
+      thrust: state.flight.parts.some(p => spec(p).thrust),
+      braked: state.flight.brake && state.flight.parts.some(p => spec(p).wheel)
     });
   gameAudio().play('stage');
   updateFlightControls(document, state.flight);

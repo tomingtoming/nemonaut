@@ -89,7 +89,7 @@ test('Surface launch, lunar orbit, return burn and capsule touchdown form one co
     }
     f.throttle = 0;
     assert.ok(f.maneuver.complete);
-    assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, '月重力圏の境界');
+    assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, 'モナカ重力圏の境界');
     for (let i = 0; i < 120 && f.orbit.bodyId !== 'moon'; i++) f.step(1);
     assert.equal(f.orbit.bodyId, 'moon');
     assert.ok(Math.abs(f.orbit.periapsis - p.finite.closest.altitude) < 1000);
@@ -133,7 +133,7 @@ test('Surface launch, lunar orbit, return burn and capsule touchdown form one co
     assert.ok(Math.abs(f.universalTime - (ret.startTime - 60)) < 1e-8);
     burn(ret.startTime);
     assert.ok(f.fuelRatio > 0, 'complete the return burn without exhausting propulsion');
-    assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, '月重力圏の境界');
+    assert.equal(advanceCoastFleet(f, 50000, {maxSteps: 10000}).reason, 'モナカ重力圏の境界');
     for (let i = 0; i < 120 && f.orbit.bodyId === 'moon'; i++) f.step(1);
     for (let i = 0; i < 120; i++) f.step(0.25);
     assert.equal(advanceCoastFleet(f, 60000, {maxSteps: 10000}).reason, '大気・地表への接近');

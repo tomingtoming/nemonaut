@@ -11,12 +11,16 @@ import {
   designForLaunch
 } from './design-library.js';
 import {BEGINNER_NAME, beginnerRocket} from './beginner-craft.js';
+import type {FlightPart} from './core.js';
 import {loadCraft} from './craft-save.js';
+import {partsPicture} from './part-picture.js';
+import {designDresser} from './workshop-livery.js';
 import {ownDesignName} from './design-name.js';
 import {updateDepartureButton} from './departure-mode.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify, reportFailure, showModal} from './ui-common.js';
+import {playerName} from './player-name.js';
 export function loadDesigns(): import('./design-library.js').DesignLibrary {
   const raw = localStorage.getItem(DESIGN_LIBRARY_KEY);
   if (raw) {
@@ -54,7 +58,7 @@ export function saveDesign() {
     localStorage.setItem(DESIGN_LIBRARY_KEY, JSON.stringify(library));
     if (state.atCenter) hooks.refreshCenter();
     notify(
-      (name !== typed ? '見本機と区別するため「' + name + '」の名前にしました · ' : '') +
+      (name !== typed ? '見本機と区別するため「' + playerName(name) + '」の名前にしました · ' : '') +
         '設計一覧に新しい版を保存しました · ' +
         library.designs.length +
         '件'
@@ -65,6 +69,55 @@ export function saveDesign() {
     return false;
   }
 }
+/** A name nobody gave: that of an empty hall. */
+const unnamed = (name: string) => /^(untitled\b.*|無題.*)?$/i.test(name.trim());
+/** Saves the design; asks for its name first when it has none. `then`: what goes on once it is saved. */
+export function requestSave(then: () => void = () => {}): void {
+  if (!state.parts.length || !unnamed($('#craftName', 'input').value)) {
+    if (saveDesign()) then();
+    return;
+  }
+  showModal(
+    '<h2>名前を付けて保存</h2><form id="nameForm"><input id="nameInput" maxlength="80" autocomplete="off" aria-label="機体の名前" placeholder="機体の名前"><button class="primary">保存</button></form>'
+  );
+  const field = $('#nameInput', 'input');
+  field.focus();
+  $('#nameForm', 'form').onsubmit = e => {
+    e.preventDefault();
+    const name = field.value.trim();
+    if (!name) {
+      field.focus();
+      return;
+    }
+    $('#craftName', 'input').value = name;
+    $('#modal', 'dialog').close();
+    if (saveDesign()) then();
+  };
+}
+/** Pictures of the saved designs, by the id of their version. */
+const pictures = new Map<string, string>();
+/** Makes the missing pictures one a frame while the list is open. */
+function drawDesigns(
+  wanted: {id: string; name: string; parts: () => FlightPart[]; image: HTMLImageElement}[]
+) {
+  const next = () => {
+    const one = wanted.shift();
+    if (!one) return;
+    if (!one.image.isConnected) return;
+    try {
+      const parts = one.parts(),
+        picture = pictures.get(one.id) ?? partsPicture(parts, designDresser(parts, one.name));
+      pictures.set(one.id, picture);
+      one.image.src = picture;
+      one.image.hidden = false;
+    } catch (e) {
+      // A design from before the shapes that no longer loads keeps its words without a picture.
+      console.warn(e);
+    }
+    requestAnimationFrame(next);
+  };
+  requestAnimationFrame(next);
+}
 export function openLaunchLibrary(facility: string) {
   try {
     const library = loadDesigns();
@@ -74,7 +127,7 @@ export function openLaunchLibrary(facility: string) {
         '</h2><p>保存した設計の版を選びます。作業中の設計は保持されます。</p><button id="saveDraftToLibrary">作業中の設計を一覧に保存</button><div id="launchDesignRows"></div>'
     );
     $('#saveDraftToLibrary', 'button').onclick = () => {
-      if (saveDesign()) openLaunchLibrary(facility);
+      if (state.parts.length) requestSave(() => openLaunchLibrary(facility));
       else {
         const message = document.createElement('p');
         message.textContent =
@@ -103,13 +156,14 @@ export function openLaunchLibrary(facility: string) {
         list.append(row);
       }
     }
+    const wanted: Parameters<typeof drawDesigns>[0] = [];
     for (const design of [...library.designs].reverse()) {
       const row = document.createElement('article');
       row.className = 'facilityRow';
       const name = document.createElement('strong'),
         info = document.createElement('p'),
         button = document.createElement('button');
-      name.textContent = design.name;
+      name.textContent = playerName(design.name);
       info.textContent =
         design.parts.length +
         '部品 · ' +
@@ -134,9 +188,22 @@ export function openLaunchLibrary(facility: string) {
             button
           );
       };
-      row.append(name, info, button);
+      const image = document.createElement('img');
+      image.className = 'designPicture';
+      image.alt = '';
+      image.hidden = true;
+      row.classList.add('designRow');
+      row.append(image, name, info, button);
       list.append(row);
+      wanted.push({
+        id: design.id,
+        name: design.name,
+        parts: () => loadCraft({...design, version: library.version, partFrame: library.partFrame}),
+        image
+      });
     }
+    // (The space centre has no picture of the hall's light to draw them in.)
+    if (!state.atCenter) drawDesigns(wanted);
   } catch (e) {
     reportFailure('設計一覧を開けませんでした：' + errorMessage(e));
   }

@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
+import {sunward} from '../dist/celestial.js';
 import {part, PARTS} from '../dist/catalog.js';
 import {Flight} from '../dist/core.js';
 import {canControl} from '../dist/fleet.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
-import {powerTotals, powerStep, SUN_DIRECTION} from '../dist/power.js';
+import {powerTotals, powerStep} from '../dist/power.js';
 import {center, PLANET} from '../dist/planet.js';
+const SUN_DIRECTION = sunward();
 test('Dedicated storage powers the craft without adding control or wheel torque', () => {
   const probe = part('probe'),
     battery = part('battery', [0, 0.35, 0], [0, 0, 0], probe.id),

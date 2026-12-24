@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {sunward} from '../dist/celestial.js';
 import {chargeCases} from './fixtures/charge-cases.mjs';
 import assert from 'node:assert/strict';
 import * as T from 'three';
@@ -7,7 +8,6 @@ import {Flight} from '../dist/core.js';
 import {preset, part} from '../dist/catalog.js';
 import {PLANET, center} from '../dist/planet.js';
 import {
-  SUN_DIRECTION,
   inEclipse,
   solarGeneration,
   createCharge,
@@ -17,6 +17,7 @@ import {
 } from '../dist/power.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {selectVessel} from '../dist/fleet.js';
+const SUN_DIRECTION = sunward();
 const day = center.clone().addScaledVector(SUN_DIRECTION, PLANET.radius + 80000),
   night = center.clone().addScaledVector(SUN_DIRECTION, -PLANET.radius - 80000),
   q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), SUN_DIRECTION),

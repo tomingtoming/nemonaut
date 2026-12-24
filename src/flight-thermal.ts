@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {PARTS, spec} from './catalog.js';
 import {boxCorners, partPointToVessel, partRotation} from './part-frame.js';
 import type {World} from './physics.js';
 import {
@@ -13,14 +13,16 @@ import {
   type ThermalStepResult
 } from './thermal.js';
 
-function register(parts: readonly ThermalPart[], wasm: World['exports']) {
+function register(parts: readonly ThermalPart[], world: World) {
+  const wasm = world.exports;
   const ptr = wasm.thermal_register(parts.length);
   const config = new Float64Array(wasm.memory.buffer, ptr, parts.length * 47);
   for (const [i, p] of parts.entries()) {
-    const d: ThermalDefinition = PARTS[p.type],
+    const d: ThermalDefinition = spec(p),
       [x, y, z] = d.size,
       rotation = partRotation(p);
-    const center = partPointToVessel(p, d.massCenter || [0, 0, 0]);
+    // The box (aero.ts boxCenter): about the mass centre on a catalogue part, about the datum on a shaped one.
+    const center = partPointToVessel(p, d.shape ? [0, 0, 0] : d.massCenter || [0, 0, 0]);
     const row = [];
     for (const corner of boxCorners(d.size))
       row.push(...corner.applyQuaternion(rotation).add(center).toArray());
@@ -51,7 +53,6 @@ function register(parts: readonly ThermalPart[], wasm: World['exports']) {
   }
   const statePtr = wasm.thermal_states();
   const length = parts.length * 8;
-  const view = () => new Float64Array(wasm.memory.buffer, statePtr, length);
   return (
     currentParts: readonly ThermalPart[],
     state: ThermalMap,
@@ -60,7 +61,9 @@ function register(parts: readonly ThermalPart[], wasm: World['exports']) {
     air: ThermalAir,
     dt: number
   ): ThermalStepResult => {
-    const input = view();
+    const wasm = world.exports, // selects this vessel: its rows are the ones thermal_step reads
+      view = () => new Float64Array(wasm.memory.buffer, statePtr, length),
+      input = view();
     for (const [i, p] of currentParts.entries()) {
       const s = state.get(p.id);
       if (!s) throw Error('Missing thermal state: ' + p.id);
@@ -84,7 +87,7 @@ function register(parts: readonly ThermalPart[], wasm: World['exports']) {
       s.temperature = output[offset];
       s.ablator = output[offset + 1];
       s.failed = Boolean(output[offset + 2]);
-      const limit = PARTS[p.type].maxTemperature || THERMAL.maxTemperature;
+      const limit = spec(p).maxTemperature || THERMAL.maxTemperature;
       const r = {
         temperature: s.temperature,
         limit,
@@ -134,9 +137,9 @@ export function flightThermalStep(
       type: p.type,
       position: [...p.p],
       rotation: [...p.r],
-      definition: PARTS[p.type]
+      definition: spec(p)
     }));
-    entry = {shape, run: register(parts, world.exports)};
+    entry = {shape, run: register(parts, world)};
     registrations.set(world, entry);
   }
   return entry.run(parts, state, q, v, air, dt);
@@ -146,7 +149,7 @@ function sameShape(shape: Shape[], parts: readonly ThermalPart[]) {
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i],
       s = shape[i];
-    if (p.id !== s.id || p.type !== s.type || PARTS[p.type] !== s.definition) return false;
+    if (p.id !== s.id || p.type !== s.type || spec(p) !== s.definition) return false;
     for (let j = 0; j < p.p.length; j++) if (p.p[j] !== s.position[j]) return false;
     for (let j = 0; j < p.r.length; j++) if (p.r[j] !== s.rotation[j]) return false;
   }

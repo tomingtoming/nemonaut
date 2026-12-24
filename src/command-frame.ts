@@ -1,8 +1,13 @@
 import {Euler, Quaternion, Vector3} from 'three';
-import type {Part, PartCatalog} from './catalog.js';
+import type {Part, PartCatalog, PartDefinition} from './catalog.js';
+import {isShapedType, shapedSpec} from './shape-spec.js';
 
-export function usesAxialControls(parts: readonly {type: string}[], catalog: PartCatalog): boolean {
-  const definitions = parts.map(p => catalog[p.type]);
+type Commander = Pick<Part, 'shape'> & {type: string};
+/** The catalogue has no entry for a part with its own shape; of those a closed cabin commands. */
+const definition = (p: Commander, catalog: PartCatalog): PartDefinition | undefined =>
+  p.shape && isShapedType(p.type) ? shapedSpec(p.type, p.shape) : catalog[p.type];
+export function usesAxialControls(parts: readonly Commander[], catalog: PartCatalog): boolean {
+  const definitions = parts.flatMap(p => definition(p, catalog) ?? []);
   // Preserve the existing priority when several command parts share a vessel.
   return (
     definitions.some(d => d.commandFrame === 'axial') ||
@@ -21,7 +26,7 @@ export function selectReference(parts: Part[], id: string, direction: number, ca
   const part = parts.find(p => p.id === id);
   if (
     !part ||
-    !catalog[part.type].commandFrame ||
+    !definition(part, catalog)?.commandFrame ||
     !Number.isInteger(direction) ||
     direction < -1 ||
     direction > 3
@@ -38,13 +43,13 @@ export function selectReference(parts: Part[], id: string, direction: number, ca
 /** Rotate the historic assembly control axes into the mounted instrument frame. */
 export function instrumentRotation(parts: Part[], axial: boolean, catalog: PartCatalog) {
   const primary =
-    parts.find(p => p.referenceDirection !== undefined && catalog[p.type].commandFrame) ??
-    parts.find(p => catalog[p.type].commandFrame === (axial ? 'axial' : 'forward')) ??
-    parts.find(p => catalog[p.type].commandFrame);
+    parts.find(p => p.referenceDirection !== undefined && definition(p, catalog)?.commandFrame) ??
+    parts.find(p => definition(p, catalog)?.commandFrame === (axial ? 'axial' : 'forward')) ??
+    parts.find(p => definition(p, catalog)?.commandFrame);
   const rotation = new Quaternion();
   if (!primary) return rotation;
   rotation.setFromEuler(new Euler(...primary.r));
-  const frame = catalog[primary.type].commandFrame;
+  const frame = definition(primary, catalog)?.commandFrame;
   if (frame === 'forward') {
     // The standard cockpit mounting has local +Y toward the nose and local -X to starboard.
     rotation.multiply(new Quaternion().setFromEuler(new Euler(Math.PI / 2, Math.PI, 0)).invert());

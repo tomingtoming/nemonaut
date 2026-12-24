@@ -1,5 +1,5 @@
-"""Original 0.625 / 1.25 / 2.5 m rocket family: tanks, adapters, separation rings, sea-level and vacuum
-engines. Run with  blender --background --python assets-source/generate_rocket_family.py
+"""Original 0.625 / 1.25 / 2.5 m rocket family: tanks, adapters, separation rings,
+solid boosters. Run with  blender --background --python assets-source/generate_rocket_family.py
 The builders are shared with the 1.25 m parts of generate_parts.py (nemonaut_family.py).
 NEMONAUT_ONLY=tankSmall,... limits the run; NEMONAUT_PREVIEW=1 also renders the contact sheet.
 """
@@ -18,14 +18,7 @@ builders = {
     'decouplerSmall': lambda: build_decoupler('decouplerSmall', .625, .16),
     'decouplerLarge': lambda: build_decoupler('decouplerLarge', 2.5, .32),
 }
-for suffix, diameter, sea, vacuum in [('Small', .625, .8, 1), ('Medium', 1.25, 1.4, 1.8), ('Large', 2.5, 2.4, 3)]:
-    # A short, narrow sea-level bell against a tall vacuum bell with a radiative extension; both pivot
-    # about the throat at 0.15 of their height (the catalogue's gimbalPivot).
-    builders['engineSea' + suffix] = lambda d=diameter, h=sea, s=suffix: build_engine('engineSea' + s, d, h, .66, False, .15 * h)
-    builders['engineVac' + suffix] = lambda d=diameter, h=vacuum, s=suffix: build_engine('engineVac' + s, d, h, .94, True, .15 * h)
-# Geometry ahead of their catalogue entries: the 3.75 m engines and the solid boosters.
-builders['engineSeaXL'] = lambda: build_engine('engineSeaXL', 3.75, 3.6, .66, False, .54)
-builders['engineVacXL'] = lambda: build_engine('engineVacXL', 3.75, 4.5, .94, True, .675)
+# The engines are hero parts: generate_hero_engines.py.
 for ident_, d_, h_ in (('srbSmall', .625, 3), ('srbMedium', 1.25, 6), ('srbLarge', 2.5, 12)):
     # Only the 2.5 m booster steers (6 degrees, as large real boosters do); the smaller ones are fixed.
     builders[ident_] = lambda i=ident_, d=d_, h=h_: build_srb(i, d, h, gimbal=(i == 'srbLarge'))

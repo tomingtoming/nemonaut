@@ -14,7 +14,7 @@ import * as T from 'three';
 import {aeroPoint, craftSurfaceForces, partCenter, partMass} from './aero.js';
 import {attitudeAuthority} from './attitude-authority.js';
 import {bodyDrag, createBodyAerodynamics, type BodyAerodynamics} from './body-drag.js';
-import {PARTS, type Part} from './catalog.js';
+import {PARTS, spec, type Part} from './catalog.js';
 import {turnTilt} from './climb-coach.js';
 import {instrumentRotation, usesAxialControls} from './command-frame.js';
 import type {Flight, FlightPart} from './core.js';
@@ -94,10 +94,7 @@ export function airGrip(parts: readonly FlightPart[], body: BodyAerodynamics, s:
       com: s.com,
       wheels:
         (s.wheels ?? 1) *
-        parts.reduce(
-          (sum, p) => sum + (p.reactionEnabled === false ? 0 : (PARTS[p.type].reactionTorque ?? 0)),
-          0
-        ),
+        parts.reduce((sum, p) => sum + (p.reactionEnabled === false ? 0 : (spec(p).reactionTorque ?? 0)), 0),
       thrusters: [],
       thrust: s.thrust,
       shrouded: shroudedEngines(parts),

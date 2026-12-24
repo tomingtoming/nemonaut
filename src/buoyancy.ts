@@ -1,5 +1,6 @@
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
+import {partPointToVessel} from './part-frame.js';
 import {partCenter, partMass, type AeroPart, type MassPart} from './aero.js';
 
 // Same displaced volume as the two buoyancy samples in Flight. This is the
@@ -30,8 +31,8 @@ export function submergedFraction(altitude: number, verticalExtent: number): num
 export function mediumDensity(airDensity: number, submerged: number): number {
   return submerged > 0 ? airDensity + (WATER_DENSITY - airDensity) * Math.min(1, submerged) : airDensity;
 }
-export function displacedVolume(p: Pick<AeroPart, 'type'>): number {
-  const d = PARTS[p.type];
+export function displacedVolume(p: Pick<AeroPart, 'type' | 'shape'>): number {
+  const d = spec(p);
   return d.volume || d.size[0] * d.size[1] * d.size[2] * 0.18;
 }
 export function buoyancyBalance(parts: Iterable<BuoyantPart>, ballast = 0): BuoyancyBalance {
@@ -42,10 +43,11 @@ export function buoyancyBalance(parts: Iterable<BuoyantPart>, ballast = 0): Buoy
   for (const p of parts) {
     const v = displacedVolume(p),
       m = partMass(p, 1, ballast),
-      point = partCenter(p);
+      point = partCenter(p),
+      own = spec(p).volumeCenter;
     volume += v;
     mass += m;
-    center.addScaledVector(point, v);
+    center.addScaledVector(own ? partPointToVessel(p, own) : point, v);
     com.addScaledVector(point, m);
   }
   center.divideScalar(volume || 1);

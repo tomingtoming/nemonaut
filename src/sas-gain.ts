@@ -12,7 +12,7 @@
 // attitude-authority.ts.
 import * as T from 'three';
 import {aeroPoint, controlDeflection, partCenter, partRotation} from './aero.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {FlightPart} from './core.js';
 import type {RcsThruster} from './rcs.js';
 const DEG = Math.PI / 180;
@@ -55,7 +55,7 @@ export function controlAcceleration(s: AuthorityState): T.Vector3 {
     torque.z += Math.abs(c.z) / 2;
   }
   for (const p of s.parts) {
-    const d = PARTS[p.type],
+    const d = spec(p),
       force = s.thrust.get(p.id) ?? 0;
     if (d.gimbal && force && p.gimbalEnabled !== false && !s.shrouded.has(p.id)) {
       const rotation = partRotation(p),

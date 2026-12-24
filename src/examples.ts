@@ -1,134 +1,170 @@
-// Cargo demonstration starts in orbital practice; not a launch-capable shuttle.
+// The craft of shapes make themselves known to catalog.ts preset().
+import './sample-craft.js';
+import './practice-craft.js';
 export const examples = {
-  atlas: ['Atlas / 29', '異径2段ロケット', '2.5 m海面用下段 → 1.25 m真空用上段', 'land'],
-  'tug-launcher': [
-    'Tug Launcher / 28',
-    '軌道ドッキング機',
-    '2段式 · 地上から出発 · 上段11部品・RCS・正面ポート',
+  'heavy-lifter': [
+    'Condor / 44',
+    '4発重輸送機',
+    '高翼・T尾翼 · 全長52 m · 腹の扉から探査機を空中投下 · 六輪ボギー×4',
+    'runway'
+  ],
+  'moon-expedition': [
+    'Halcyon / 45',
+    'モナカ往復ロケット',
+    '3段式 · 緊急脱出塔 · 覆いの中に着陸船 · 着陸・離陸・カプセル帰還',
     'land'
   ],
-  asparagus: [
-    'Trident / 38',
-    '燃料通過ブースターロケット',
-    '3基で離昇 · 外側タンクから消費 · 空の2基を切離す',
+  'moon-lander': [
+    'Halcyon Lander / 46',
+    '2段式着陸船',
+    'モナカ周回から · 四脚で着陸 · 下段を残して離陸 · カプセルで帰還',
+    'moon-orbit'
+  ],
+  'scout-rover': [
+    'Wayfarer / 47',
+    '6輪探査車',
+    '6輪駆動・前後4輪操舵 · 小回り7 m · ソーラーパネルと観測マスト',
     'land'
   ],
-  hopper: ['Hopper / 24', '精密着陸機', '四脚・単段式 · Spaceで点火 · 姿勢と推力を手動調整', 'land'],
-  courier: ['Courier / 23', '観測機運搬ローバー', 'W/S駆動・A/D操舵・B停止 · Spaceで設置', 'land'],
-  'orbital-tug': [
-    'Orbital Tug / 22',
-    'ランデブー・ドッキング',
-    '相手機を20 km先に配置 · 主エンジン・RCS・正面ポート',
+  'research-ship': [
+    'Petrel / 48',
+    '調査船',
+    '全長25 m · 2軸スクリュー・2枚舵 · 操舵室・クレーン・救助艇',
+    'water'
+  ],
+  'research-sub': [
+    'Narwhal / 49',
+    '潜水調査船',
+    '全長16 m · 透明球の操縦席 · 注排水で潜航 · X舵と覆い付き推進器',
+    'water'
+  ],
+  'space-tug': [
+    'Magpie / 50',
+    'ランデブーとドッキング',
+    '20 km先の相手機に近づいて結合 · 主エンジン・RCS・正面のポート',
     'orbit',
     'rendezvous'
   ],
-  'lunar-surface-expedition': [
-    'Selene Expedition / 21',
-    '月面往復ロケット（上級）',
-    '43部品 · 真空用上段 · 着陸・再離陸・カプセル帰還',
+  'fairing-launcher': [
+    'Lodestar / 51',
+    '衛星打上げロケット',
+    '2段式 · フェアリングの中に軌道タグ · 覆いは上昇中に外す',
     'land'
   ],
-  'lunar-expedition': [
-    'Luna Expedition / 20',
-    '月往復ロケット',
-    '地上から出発 · 3段式 · 月周回とカプセル帰還',
+  'booster-launcher': [
+    'Triton / 52',
+    '側面ブースターロケット',
+    '3基で離昇 · ブースターが中央へ燃料を送り、空になったら切り離す',
     'land'
   ],
-  'lunar-return': [
-    'Luna Return / 19',
-    '月帰還カプセル',
-    '月周回から帰還 · 熱シールド・分離・パラシュート',
-    'moon-orbit'
-  ],
-  moonlander: [
-    'Selene Ascent / 18',
-    '月面離陸練習機',
-    '月面から出発 · 姿勢と推力を手動操作 · 月周回へ',
-    'moon-surface'
-  ],
-  lander: ['Selene / 17', '四脚月着陸機', '月高度20 kmから · 逆行減速と天頂降下 · 四脚で接地', 'moon-orbit'],
-  transfer: [
-    'Lunar Pathfinder / 16',
-    '月遷移練習機',
-    '母星80 kmから出発 · 60秒後に手動噴射 · 月フライバイ',
+  'crew-ship': [
+    'Meridian Ship / 53',
+    'モナカへの旅立ち',
+    '母星80 kmから · 60秒後に噴射 · モナカのそばを通る',
     'transfer'
   ],
-  reentry: ['Entry Lab / 15', '再突入試験機', '熱シールド · SAS逆行で保護 · Hでパラシュート待機', 'entry'],
-  docking: ['Docking Lab / 13', 'ドッキング試験機', '結合済み2機 · 右パネルで再分離と再結合', 'orbit'],
-  rendezvous: ['Rendezvous / 12', '相対航法試験機', 'Spaceを2回で分離 · 相手を目標指定 · RCSで接近', 'orbit'],
-  rcs: ['Attitude Lab / 11', 'RCS試験機', 'ホイール無効 · RでRCS · IJKLUOで並進', 'orbit'],
-  twin: ['Gemini / 10', '双子探査機', 'Spaceを2回で分離 · 他機体へ操縦切替', 'orbit'],
-  recovery: ['Recovery / 09', 'カプセル降下試験', '高度1 km · パラシュートをHで待機', 'drop'],
-  returner: ['Pioneer Return / 08', '帰還ロケット', '2段式 · 熱シールド · パラシュート', 'land'],
-  launcher: ['Pioneer Heavy / 07', '軌道投入ロケット', '2段式 · 下段4基 · 上段1基', 'land'],
-  rocket: ['Pioneer / 01', 'ロケット', '45 kN · 4枚フィン', 'land'],
-  orbiter: ['Surveyor / 02', '宇宙探査機', '無人コア · ソーラーパネル', 'land'],
-  plane: ['Swift / 03', 'ジェット機', '独立操舵面 · 前輪1＋主脚2', 'runway'],
-  rover: ['Nomad / 04', 'ローバー', '前輪操舵 · 4輪駆動', 'land'],
-  boat: ['Tern / 05', '双胴艇', 'フロート · スクリュー · ラダー', 'water'],
-  sub: ['Nautilus / 06', '潜水艇', '注排水タンク · 水中推進 · ラダー · 前後のエレベーター', 'water']
-};
-Object.assign(examples, {
-  'transport-cargo': [
-    'Colossus Cargo / 37',
-    '貨物輸送機',
-    '下面開閉貨物室 · 探査機を空から投下 · 6発・20輪',
+  'crew-return': [
+    'Meridian Return / 54',
+    'モナカからの帰還',
+    'モナカ周回から母星へ · 機械船を切り離し、カプセルで帰る',
+    'moon-orbit'
+  ],
+  'crew-launcher': [
+    'Meridian / 41',
+    '有人打上げロケット',
+    '2段式 · 全長17 m · 軌道投入 · カプセルとパラシュートで帰還',
+    'land'
+  ],
+  'first-rocket': [
+    'Skylark / 40',
+    '1段式観測ロケット',
+    '高度100 kmへ往復 · カプセルを分離してパラシュートで帰還',
+    'land'
+  ],
+  'sport-jet': ['Kestrel / 42', 'スポーツジェット', '単発・単座 · 全長12 m · 後退翼と全遊動尾翼', 'runway'],
+  'regional-twin': [
+    'Heron / 43',
+    'リージョナルジェット',
+    '双発・T尾翼 · 全長28 m · 主翼内タンク・フラップ',
     'runway'
   ],
-  'cargo-lab': ['Cargo Lab / 36', '貨物搬出練習機', '軌道練習 · 貨物扉を開く → 内部リングを切離す', 'orbit'],
-  transport: ['Colossus / 35', '超大型6発輸送機', '6 m胴体 · 連結高翼 · 双尾翼 · 20輪', 'runway'],
-  'plane-large': ['Albatross / 32', '大型双発機', '大型胴体・主翼・独立舵面 · 90 kN ×2', 'runway'],
-  'boat-large': ['Pelican / 33', '大型双胴船', '12 m船体 ×2 · 可動スクリュー', 'water'],
-  'sub-large': ['Leviathan / 34', '大型潜水艦', '大型水密区画・バラスト・可動推進器', 'water']
-});
-/** The craft a new player starts with (beginner-craft.ts), listed before the examples of the rocket group. */
-export const BEGINNER_EXAMPLE = 'beginner';
-export const beginnerExample = [
-  'Pioneer Home / 00',
-  'はじめてのロケット',
-  '1段式 · カプセルを分離してパラシュートで帰還',
-  'land'
-];
+  hopper: ['Hopper / 24', '精密着陸機', '1段式・四脚 · 発射台から上がり、ねらった所に降りる', 'land'],
+  courier: [
+    'Courier / 23',
+    '観測機運搬ローバー',
+    '6輪 · W/Sで走る・A/Dで曲がる・Bで止まる · Spaceで観測機を置く',
+    'land'
+  ],
+  moonlander: [
+    'Halcyon Ascent / 18',
+    'モナカからの離陸',
+    '下段を残して上段で離陸 · モナカ周回へ',
+    'moon-surface'
+  ],
+  reentry: [
+    'Entry Lab / 15',
+    '大気圏再突入',
+    '探査機を耐熱面から突入させる · SAS逆行 · Hでパラシュート',
+    'entry'
+  ],
+  docking: [
+    'Docking Lab / 13',
+    'ドッキングのやり直し',
+    '結合した2機 · 右のパネルで離して、もう一度つなぐ',
+    'orbit'
+  ],
+  rendezvous: [
+    'Rendezvous / 12',
+    '近づいて止まる',
+    'Spaceで2機に分かれる · 相手を目標にしてRCSで近づく',
+    'orbit'
+  ],
+  rcs: ['Attitude Lab / 11', 'RCSの使い方', 'ホイールなし · RでRCS · IJKLUOで動く', 'orbit'],
+  twin: ['Gemini / 10', '2機を操る', 'Spaceで2機に分かれる · 操縦を切り替える', 'orbit'],
+  recovery: ['Recovery / 09', 'パラシュート降下', '高度1 kmから · Hでパラシュート', 'drop'],
+  'cargo-lab': ['Cargo Lab / 36', '貨物を出す', '軌道の輸送船 · 貨物の扉を開く → Spaceで衛星を放つ', 'orbit']
+};
+/** The craft a new player starts with (beginner-craft.ts). */
+export const BEGINNER_EXAMPLE = 'first-rocket';
 export const exampleGroups = [
   {
     id: 'rocket',
     label: 'ロケット',
     keys: [
       BEGINNER_EXAMPLE,
-      'atlas',
-      'tug-launcher',
-      'asparagus',
-      'hopper',
-      'rocket',
-      'launcher',
-      'returner',
-      'orbiter',
-      'lunar-expedition',
-      'lunar-surface-expedition'
+      'crew-launcher',
+      'fairing-launcher',
+      'booster-launcher',
+      'moon-expedition',
+      'hopper'
     ]
   },
   {
     id: 'vehicle',
     label: '航空機・ローバー',
-    keys: ['plane', 'plane-large', 'transport', 'transport-cargo', 'rover', 'courier']
+    keys: ['sport-jet', 'regional-twin', 'heavy-lifter', 'scout-rover', 'courier']
   },
-  {id: 'water', label: '船舶', keys: ['boat', 'boat-large', 'sub', 'sub-large']},
+  {
+    id: 'water',
+    label: '船舶',
+    keys: ['research-ship', 'research-sub']
+  },
   {
     id: 'practice',
     label: '練習',
     keys: [
-      'cargo-lab',
       'recovery',
       'reentry',
       'rcs',
       'twin',
       'rendezvous',
       'docking',
-      'orbital-tug',
-      'transfer',
-      'lander',
+      'space-tug',
+      'cargo-lab',
+      'crew-ship',
+      'moon-lander',
       'moonlander',
-      'lunar-return'
+      'crew-return'
     ]
   }
 ];

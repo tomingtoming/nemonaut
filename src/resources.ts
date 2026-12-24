@@ -1,10 +1,10 @@
+import type {Shaped} from './shape.js';
 import RAPIER, {sharedPhysics} from './physics.js';
-import {PARTS, type Part} from './catalog.js';
+import {PARTS, spec, type Part} from './catalog.js';
 await RAPIER.init();
 /** The part fields resource bookkeeping reads (a catalog Part satisfies it). */
-export interface ResourcePart {
+export interface ResourcePart extends Shaped {
   id: string;
-  type: string;
   parent?: string | null;
   stage: number;
   fuelLoad?: number;
@@ -50,20 +50,20 @@ export interface StagePerformance {
   parallel?: boolean;
 }
 /** The current fuel map stores total onboard propellant mass; it includes oxidizer for rockets. */
-export function usesTankPropellant(p: Pick<ResourcePart, 'type'>): boolean {
-  const source = PARTS[p.type].oxidizerSource;
+export function usesTankPropellant(p: Pick<ResourcePart, 'type' | 'shape'>): boolean {
+  const source = spec(p).oxidizerSource;
   return source === 'onboard' || source === 'atmosphere';
 }
-export const engineMaxThrust = (p: Pick<ResourcePart, 'type' | 'thrustLimit'>): number =>
-  (PARTS[p.type].thrust || 0) * (p.thrustLimit ?? 1);
+export const engineMaxThrust = (p: Pick<ResourcePart, 'type' | 'shape' | 'thrustLimit'>): number =>
+  (spec(p).thrust || 0) * (p.thrustLimit ?? 1);
 /** The catalog (vacuum) specific impulse of an engine part; every part with thrust defines one. */
-export function vacuumIsp(p: Pick<ResourcePart, 'type'>): number {
-  const isp = PARTS[p.type].isp;
+export function vacuumIsp(p: Pick<ResourcePart, 'type' | 'shape'>): number {
+  const isp = spec(p).isp;
   if (isp === undefined) throw Error('エンジンの比推力が定義されていません: ' + p.type);
   return isp;
 }
-export function engineIsp(p: Pick<ResourcePart, 'type'>, pressure = 0): number {
-  const d = PARTS[p.type],
+export function engineIsp(p: Pick<ResourcePart, 'type' | 'shape'>, pressure = 0): number {
+  const d = spec(p),
     isp = vacuumIsp(p);
   return d.ispSeaLevel === undefined
     ? isp
@@ -100,34 +100,37 @@ export function thrustMachFactor(type: string, mach: number): number {
   return curve[curve.length - 1][1];
 }
 /** True for an engine that, once lit, takes no throttle, limit or stop command (a solid motor). */
-export const committedThrust = (p: Pick<ResourcePart, 'type'>): boolean => !!PARTS[p.type].solidMotor;
+export const committedThrust = (p: Pick<ResourcePart, 'type' | 'shape'>): boolean => !!spec(p).solidMotor;
 type SolidVessel = {
-  parts: readonly Pick<ResourcePart, 'id' | 'type'>[];
+  parts: readonly Pick<ResourcePart, 'id' | 'type' | 'shape'>[];
   active: EngineSet;
   fuel: ReadonlyMap<string, number>;
 };
 /** True while a lit solid motor still has propellant: thrust the vessel cannot take back. */
 export const solidBurning = (f: SolidVessel): boolean =>
-  f.parts.some(p => PARTS[p.type].solidMotor && f.active.has(p.id) && (f.fuel.get(p.id) || 0) > 0);
-/** True while any solid motor aboard still has propellant, lit or not. */
+  f.parts.some(p => spec(p).solidMotor && f.active.has(p.id) && (f.fuel.get(p.id) || 0) > 0);
+/**
+ * True while any solid motor aboard that could push the craft still has propellant, lit or not. An escape tower
+ * flies off the moment it lights.
+ */
 export const solidUnspent = (f: SolidVessel): boolean =>
-  f.parts.some(p => PARTS[p.type].solidMotor && (f.fuel.get(p.id) || 0) > 0);
+  f.parts.some(p => spec(p).solidMotor && !spec(p).decoupler && (f.fuel.get(p.id) || 0) > 0);
 /** What an autopilot that needs to command thrust says while a solid burns. */
 export const SOLID_BURNING = '固体モーターの燃焼が終わるまで開始できません';
 export const createFuel = (parts: readonly ResourcePart[]): FuelMap =>
   new Map<string, number>(
     parts.flatMap(p => {
-      const capacity = PARTS[p.type].fuel || PARTS[p.type].monoprop;
+      const capacity = spec(p).fuel || spec(p).monoprop;
       return capacity ? [[p.id, capacity * (p.fuelLoad ?? 1)] as const] : [];
     })
   );
 export const fuelMass = (
-  p: Pick<ResourcePart, 'id' | 'type' | 'fuelLoad'>,
+  p: Pick<ResourcePart, 'id' | 'type' | 'shape' | 'fuelLoad'>,
   fuel: FuelMap | number
 ): number =>
   fuel instanceof Map
     ? fuel.get(p.id) || 0
-    : (PARTS[p.type].fuel || PARTS[p.type].monoprop || 0) * fuel * (p.fuelLoad ?? 1);
+    : (spec(p).fuel || spec(p).monoprop || 0) * fuel * (p.fuelLoad ?? 1);
 // A separator blocks the parent edge unless its crossfeed is switched on. Its children share the
 // discarded side's fuel.
 /** P defaults to the catalog Part so an untyped (`any`) argument still yields catalog parts. */
@@ -143,14 +146,14 @@ export function fuelNetworks<P extends ResourcePart = Part>(parts: readonly P[])
       let parent = root.parent ? byId.get(root.parent) : undefined;
       parent &&
       // A solid motor is a supply of its own: nothing joins it from below, and nothing passes through it.
-      !PARTS[root.type].solidMotor &&
-      !PARTS[parent.type].solidMotor &&
-      !(PARTS[root.type].decoupler && root.fuelCrossfeed !== true) &&
-      !(PARTS[root.type].docking && root.fuelCrossfeed === false) &&
-      !(PARTS[parent.type].docking && parent.fuelCrossfeed === false);
+      !spec(root).solidMotor &&
+      !spec(parent).solidMotor &&
+      !(spec(root).decoupler && root.fuelCrossfeed !== true) &&
+      !(spec(root).docking && root.fuelCrossfeed === false) &&
+      !(spec(parent).docking && parent.fuelCrossfeed === false);
       parent = root.parent ? byId.get(root.parent) : undefined
     ) {
-      if (PARTS[root.type].decoupler) depth++;
+      if (spec(root).decoupler) depth++;
       root = parent;
     }
     let group = groups.get(root.id);
@@ -159,7 +162,7 @@ export function fuelNetworks<P extends ResourcePart = Part>(parts: readonly P[])
       groups.set(root.id, group);
     }
     group.parts.push(p);
-    if (PARTS[p.type].fuel && (p.fuelEnabled !== false || PARTS[p.type].solidMotor)) {
+    if (spec(p).fuel && (p.fuelEnabled !== false || spec(p).solidMotor)) {
       group.tanks.push(p);
       depths.set(p.id, depth);
     }
@@ -200,7 +203,7 @@ export function stageDrain<P extends ResourcePart>(
   const later = [...new Set(parts.filter(p => p.stage > stage).map(p => p.stage))].sort((a, b) => a - b);
   for (const next of later) {
     const dropped = new Set<string | null | undefined>(
-      parts.filter(p => p.parent && PARTS[p.type].decoupler && p.stage === next).map(p => p.id)
+      parts.filter(p => p.parent && spec(p).decoupler && p.stage === next).map(p => p.id)
     );
     if (!dropped.size) continue;
     let more = true;
@@ -242,7 +245,7 @@ export function engineBurn<P extends ResourcePart>(
     liquid: FuelGroup<P>[] = [],
     solid: FuelGroup<P>[] = [];
   for (const group of networks.groups)
-    (group.engines.some(p => PARTS[p.type].solidMotor) ? solid : liquid).push(group);
+    (group.engines.some(p => spec(p).solidMotor) ? solid : liquid).push(group);
   burnGroups(
     liquid,
     fuel,
@@ -291,7 +294,7 @@ function burnGroups<P extends ResourcePart>(
     const lit = engines.filter(p => active.has(p.id));
     if (!lit.length) continue;
     const exposure = lit.map(p => {
-      const d = PARTS[p.type],
+      const d = spec(p),
         intake = d.oxidizerSource === 'atmosphere' ? (intakeExposure?.(p) ?? 1) : 1,
         ram = d.thrustMachCurve ? thrustMachFactor(p.type, mach) : 1;
       return (d.thrustLapseSpeed ? intake * thrustLapse(p.type, airspeed) : intake) * ram;
@@ -309,7 +312,7 @@ function burnGroups<P extends ResourcePart>(
     buf[i++] = lit.length;
     buf[i++] = tanks.length;
     for (const [index, p] of lit.entries()) {
-      const d = PARTS[p.type],
+      const d = spec(p),
         air = d.oxidizerSource === 'atmosphere';
       buf[i++] = d.solidMotor
         ? engineMaxThrust(p) *
@@ -360,7 +363,7 @@ export function stagePerformance(
   const plan: StagePerformance[] = [];
   for (const stage of [...new Set<number>(parts.map(p => p.stage))].sort((a, b) => a - b)) {
     const removed = new Set<string | null | undefined>(
-      remaining.filter(p => p.parent && PARTS[p.type].decoupler && p.stage === stage).map(p => p.id)
+      remaining.filter(p => p.parent && spec(p).decoupler && p.stage === stage).map(p => p.id)
     );
     let more = true;
     while (more) {
@@ -373,11 +376,7 @@ export function stagePerformance(
     }
     remaining = remaining.filter(p => !removed.has(p.id));
     for (const p of remaining)
-      if (
-        p.stage === stage &&
-        usesTankPropellant(p) &&
-        !(rocketOnly && PARTS[p.type].oxidizerSource !== 'onboard')
-      )
+      if (p.stage === stage && usesTankPropellant(p) && !(rocketOnly && spec(p).oxidizerSource !== 'onboard'))
         active.add(p.id);
     const networks = fuelNetworks(remaining),
       burning = networks.groups.filter(
@@ -391,9 +390,9 @@ export function stagePerformance(
     const before = remaining.reduce(
         (s, p) =>
           s +
-          PARTS[p.type].mass +
+          spec(p).mass +
           (propellant.get(p.id) || 0) +
-          (thermal?.get(p.id)?.ablator ?? PARTS[p.type].ablator ?? 0),
+          (thermal?.get(p.id)?.ablator ?? spec(p).ablator ?? 0),
         0
       ),
       drained = burning.map(g => stageDrain(g, remaining, propellant, stage)),

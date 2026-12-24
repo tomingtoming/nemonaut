@@ -1,22 +1,33 @@
 import RAPIER, {sharedPhysics} from './physics.js';
 import * as T from 'three';
-import {PLANET, center} from './planet.js';
+import {center} from './planet.js';
+import {
+  MOON,
+  PRIMARY,
+  SATELLITES,
+  SUN,
+  bodyById,
+  circlingBodies,
+  orbitShape,
+  orbitingById,
+  satelliteById,
+  type CelestialBody,
+  type CelestialBodyId,
+  type OrbitingBody,
+  type Satellite
+} from './bodies.js';
 
 await RAPIER.init();
 
-// Physical/orbit parameters: KittopiaTech stock Mun dump (see CELESTIAL.md).
-export type CelestialBodyId = 'planet' | 'moon';
-// What orbit math needs from a body. PLANET itself has no sphere of influence (and no id/name).
-export interface BodyPhysics {
-  readonly radius: number;
-  readonly mu: number;
-  readonly atmosphereTop: number;
-  readonly sphereOfInfluence?: number;
-}
-export interface CelestialBody extends BodyPhysics {
-  readonly id: CelestialBodyId;
-  readonly name: string;
-}
+export {
+  MOON,
+  PRIMARY,
+  SUN,
+  type BodyPhysics,
+  type CelestialBody,
+  type CelestialBodyId,
+  type Satellite
+} from './bodies.js';
 export interface BodyState {
   position: T.Vector3;
   velocity: T.Vector3;
@@ -60,37 +71,135 @@ export interface CelestialStep extends CelestialPose {
   bodyId: CelestialBodyId;
 }
 
-export const MOON = Object.freeze({
-  id: 'moon',
-  name: '月',
-  radius: 200000,
-  mu: 65138397520.7807,
-  atmosphereTop: 0,
-  orbitRadius: 12000000,
-  phase: 1.70000004768372,
-  sphereOfInfluence: 2429559.11656475
-});
-export const PRIMARY = Object.freeze({...PLANET, id: 'planet', name: '母星'});
-export const MOON_RATE = Math.sqrt(PRIMARY.mu / MOON.orbitRadius ** 3);
-export const MOON_PERIOD = (2 * Math.PI) / MOON_RATE;
+export const MOON_RATE = orbitShape(MOON).rate;
+export const MOON_PERIOD = orbitShape(MOON).period;
 
-export function bodyState(body: Pick<CelestialBody, 'id'>, time = 0): BodyState {
-  if (body.id === 'planet') return {position: center.clone(), velocity: new T.Vector3()};
-  if (body.id !== 'moon') throw Error('未知の天体です');
-  const angle = MOON.phase + (time % MOON_PERIOD) * MOON_RATE,
-    c = Math.cos(angle),
-    s = Math.sin(angle),
-    r = MOON.orbitRadius;
-  // The initial 80 km trial orbit lies in YZ, so the moon uses that same plane.
-  return {
-    position: center.clone().add(new T.Vector3(0, r * c, r * s)),
-    velocity: new T.Vector3(0, -r * MOON_RATE * s, r * MOON_RATE * c)
-  };
+/** The plane of an inclined orbit: the unit vectors to the node and, in the plane, a quarter turn ahead of it. */
+const planes = new Map<string, {node: T.Vector3; ahead: T.Vector3}>();
+function orbitPlane({id, orbit}: OrbitingBody): {node: T.Vector3; ahead: T.Vector3} {
+  let plane = planes.get(id);
+  if (!plane) {
+    const c = Math.cos(orbit.node),
+      s = Math.sin(orbit.node),
+      level = Math.cos(orbit.inclination);
+    plane = {
+      node: new T.Vector3(0, c, s),
+      ahead: new T.Vector3(Math.sin(orbit.inclination), -level * s, level * c)
+    };
+    planes.set(id, plane);
+  }
+  return plane;
 }
-export function referenceBody(position: T.Vector3, time = 0): typeof MOON | typeof PRIMARY {
-  return position.distanceToSquared(bodyState(MOON, time).position) < MOON.sphereOfInfluence ** 2
-    ? MOON
-    : PRIMARY;
+/** A body as seen from the one it goes round. */
+function onOrbit(body: OrbitingBody, time: number): BodyState {
+  const {orbit} = body,
+    {rate, period} = orbitShape(body),
+    e = orbit.eccentricity,
+    mean = orbit.phase + (time % period) * rate;
+  if (!e && !orbit.inclination) {
+    const c = Math.cos(mean),
+      s = Math.sin(mean),
+      r = orbit.radius;
+    return {
+      position: new T.Vector3(0, r * c, r * s),
+      velocity: new T.Vector3(0, -r * rate * s, r * rate * c)
+    };
+  }
+  let E = mean;
+  if (e)
+    for (let i = 0; i < 30; i++) {
+      const step = (E - e * Math.sin(E) - mean) / (1 - e * Math.cos(E));
+      E -= step;
+      if (Math.abs(step) < 1e-15) break;
+    }
+  // In the plane from the lowest point, then turned by its argument.
+  const flat = Math.sqrt(1 - e * e),
+    x = orbit.radius * (Math.cos(E) - e),
+    y = orbit.radius * flat * Math.sin(E),
+    speed = (orbit.radius * rate) / (1 - e * Math.cos(E)),
+    vx = -speed * Math.sin(E),
+    vy = speed * flat * Math.cos(E),
+    c = Math.cos(orbit.periapsisArgument),
+    s = Math.sin(orbit.periapsisArgument),
+    {node, ahead} = orbitPlane(body),
+    place = (a: number, b: number) =>
+      new T.Vector3().addScaledVector(node, a * c - b * s).addScaledVector(ahead, a * s + b * c);
+  return {position: place(x, y), velocity: place(vx, vy)};
+}
+// The frame does not turn, and it stands on the home planet: it falls round the Sun together with it. A flight
+// inside the planet's sphere of influence is told as if the Sun were not there, which is what patched conics
+// take it for anyway, and in numbers small enough to land and to dock by. It is the Sun that moves in it, and
+// the other planets with the Sun.
+export function bodyState(body: Pick<CelestialBody, 'id'>, time = 0): BodyState {
+  if (body.id === PRIMARY.id) return {position: center.clone(), velocity: new T.Vector3()};
+  if (body.id === SUN.id) {
+    const home = onOrbit(PRIMARY, time);
+    return {position: home.position.negate().add(center), velocity: home.velocity.negate()};
+  }
+  const orbiting = orbitingById(body.id);
+  if (!orbiting) throw Error('未知の天体です');
+  const from = bodyState({id: orbiting.parent}, time),
+    own = onOrbit(orbiting, time);
+  return {position: from.position.add(own.position), velocity: from.velocity.add(own.velocity)};
+}
+/** The direction to the Sun from a point. */
+export const sunward = (position: T.Vector3 = center, time = 0): T.Vector3 =>
+  bodyState(SUN, time).position.sub(position).normalize();
+/**
+ * How strong its light is there against that at the home planet. In the sphere of influence of a planet it is
+ * the planet's own everywhere (it differs by a hundredth at the edge of the home planet's).
+ */
+export function sunStrength(position: T.Vector3 = center, time = 0): number {
+  if (position.distanceToSquared(center) < PRIMARY.sphereOfInfluence ** 2) return 1;
+  const sun = bodyState(SUN, time).position,
+    planet = circlingBodies(SUN).find(
+      b => position.distanceToSquared(bodyState(b, time).position) < b.sphereOfInfluence ** 2
+    );
+  return (
+    PRIMARY.orbitRadius ** 2 / sun.distanceToSquared(planet ? bodyState(planet, time).position : position)
+  );
+}
+/**
+ * The body that holds a point: down the tree, at each body into the one circling it whose sphere of influence
+ * the point is in. Mostly that is the home planet, which is asked first: it stands still.
+ */
+export function referenceBody(position: T.Vector3, time = 0): CelestialBody {
+  let body: CelestialBody = SUN,
+    at: T.Vector3 = center;
+  if (position.distanceToSquared(center) < PRIMARY.sphereOfInfluence ** 2) body = PRIMARY;
+  else at = bodyState(SUN, time).position;
+  for (;;) {
+    const distance = position.distanceTo(at),
+      next = circlingBodies(body).find(moon => {
+        // Only a point about as far out as the moon goes needs to know where it is.
+        const {nearest, farthest} = orbitShape(moon),
+          edge = moon.sphereOfInfluence;
+        return (
+          distance > nearest - edge - 1 &&
+          distance < farthest + edge + 1 &&
+          position.distanceToSquared(bodyState(moon, time).position) < edge ** 2
+        );
+      });
+    if (!next) return body;
+    body = next;
+    if (circlingBodies(body).length) at = bodyState(body, time).position;
+    else return body;
+  }
+}
+/** The moon a point is nearest to, by the height over its ground. */
+export function nearestMoon(
+  position: T.Vector3,
+  time = 0
+): {moon: Satellite; center: T.Vector3; height: number} {
+  return SATELLITES.map(moon => {
+    const {position: at} = bodyState(moon, time);
+    return {moon, center: at, height: position.distanceTo(at) - moon.radius};
+  }).reduce((a, b) => (b.height < a.height ? b : a));
+}
+/** The orbit of a body about its parent, as that of a craft is told: for its plane and for meetings with it. */
+export function satelliteOrbit(moon: OrbitingBody, time = 0): OrbitState {
+  const {position, velocity} = bodyState(moon, time);
+  return bodyOrbitState(position, velocity, time, bodyById(moon.parent));
 }
 export function relativeMotion(
   position: T.Vector3,
@@ -174,8 +283,13 @@ export function bodyOrbitState(
   };
 }
 
-// Patched conics in a common, nonrotating parent frame. Moon-relative motion
-// is integrated locally, then translated with exact ephemerides at the end.
+/** On a closed orbit about a moon that stays inside its sphere of influence. */
+export const circlesMoon = (
+  o: {bodyId: string; energy: number; apoapsis: number},
+  moon: Satellite | null = satelliteById(o.bodyId)
+): boolean => !!moon && o.energy < 0 && o.apoapsis + moon.radius < moon.sphereOfInfluence;
+// Patched conics in a common, nonrotating parent frame. The body that holds the craft at the start governs the
+// whole step: the motion about it is integrated locally, then translated with the exact ephemerides at the end.
 // No instantaneous position/velocity change occurs when the selected body changes.
 export function advanceCelestialOrbit(
   position: T.Vector3,
@@ -186,8 +300,9 @@ export function advanceCelestialOrbit(
 ): CelestialStep {
   const wasm = sharedPhysics();
   if (!wasm) throw Error('Rust物理エンジンを読み込めません');
-  const start = bodyState(MOON, time),
-    end = bodyState(MOON, time + dt);
+  const body = referenceBody(position, time),
+    start = bodyState(body, time),
+    end = bodyState(body, time + dt);
   const address = wasm.celestial_advance(
     position.x,
     position.y,
@@ -199,32 +314,32 @@ export function advanceCelestialOrbit(
     acceleration.y,
     acceleration.z,
     dt,
-    center.y,
-    PRIMARY.mu,
-    MOON.mu,
-    MOON.sphereOfInfluence,
+    body.mu,
+    start.position.x,
     start.position.y,
     start.position.z,
+    start.velocity.x,
     start.velocity.y,
     start.velocity.z,
+    end.position.x,
     end.position.y,
     end.position.z,
+    end.velocity.x,
     end.velocity.y,
     end.velocity.z
   );
-  const result = new Float64Array(wasm.memory.buffer, address, 7);
-  return {
-    pos: new T.Vector3().fromArray(result),
-    vel: new T.Vector3().fromArray(result, 3),
-    bodyId: result[6] ? 'moon' : 'planet'
-  };
+  const result = new Float64Array(wasm.memory.buffer, address, 6),
+    pos = new T.Vector3().fromArray(result);
+  return {pos, vel: new T.Vector3().fromArray(result, 3), bodyId: referenceBody(pos, time + dt).id};
 }
 
-export function lunarTrial(time = 0, altitude = 20000): CelestialPose {
-  const state = bodyState(MOON, time),
-    r = MOON.radius + altitude;
+/** A craft on a circle `altitude` metres over a moon, in the plane of its parent's equator. */
+export function moonTrial(moon: Satellite, time = 0, altitude = 20000): CelestialPose {
+  const state = bodyState(moon, time),
+    r = moon.radius + altitude;
   return {
     pos: state.position.add(new T.Vector3(0, r, 0)),
-    vel: state.velocity.add(new T.Vector3(0, 0, Math.sqrt(MOON.mu / r)))
+    vel: state.velocity.add(new T.Vector3(0, 0, Math.sqrt(moon.mu / r)))
   };
 }
+export const lunarTrial = (time = 0, altitude = 20000): CelestialPose => moonTrial(MOON, time, altitude);

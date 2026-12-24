@@ -2,7 +2,7 @@
 // frame. North is +X; longitude 0 is the launch pad's meridian on the home planet and the same direction
 // (+Y at any time, the Moon does not turn here) on the Moon, positive towards the east. Pure.
 import * as T from 'three';
-import {MOON, PRIMARY, type CelestialBody, type CelestialBodyId} from './celestial.js';
+import {bodyById, hasGround, type CelestialBody, type CelestialBodyId} from './bodies.js';
 import {fixedToInertial, inertialToFixed} from './surface-frame.js';
 export interface SurfacePoint {
   body: CelestialBodyId;
@@ -12,7 +12,7 @@ export interface SurfacePoint {
   longitude: number;
 }
 const DEG = 180 / Math.PI;
-export const bodyOf = (id: CelestialBodyId): CelestialBody => (id === 'moon' ? MOON : PRIMARY);
+export const bodyOf = (id: CelestialBodyId): CelestialBody => bodyById(id);
 /** The unit vector of the point in the body's fixed frame. */
 export function pointUnit(p: Pick<SurfacePoint, 'latitude' | 'longitude'>): T.Vector3 {
   const lat = p.latitude / DEG,
@@ -54,7 +54,7 @@ export function validPoint(value: unknown): SurfacePoint | null {
   if (!value || typeof value !== 'object') return null;
   const {body, latitude, longitude}: {[K in keyof SurfacePoint]?: unknown} = value;
   if (
-    (body !== 'moon' && body !== 'planet') ||
+    !hasGround(body) ||
     typeof latitude !== 'number' ||
     typeof longitude !== 'number' ||
     !(Math.abs(latitude) <= 90) ||

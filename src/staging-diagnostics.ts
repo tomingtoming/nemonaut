@@ -1,4 +1,4 @@
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {stagePlan, type StagePart, type StageAction} from './staging.js';
 
 // Forecast numbered commands on every controllable vessel. Each detached
@@ -19,7 +19,7 @@ export function stagingDiagnostics(
   parts: readonly StagePart[],
   referenceId?: string | null
 ): StagingDiagnostics {
-  const controls = parts.filter(p => PARTS[p.type].control);
+  const controls = parts.filter(p => spec(p).control);
   const reference = controls.find(p => p.id === referenceId) || controls[0];
   let vessels = [structuredClone(parts)];
   const separatedAt = new Map<string, number>(),
@@ -30,7 +30,7 @@ export function stagingDiagnostics(
       if (!action.effective) continue;
       const vessel = vessels.find(v => v.some(p => p.id === action.id));
       if (!vessel) throw Error('分離後の機体が見つかりません');
-      const controlIds = vessel.filter(p => PARTS[p.type].control).map(p => p.id);
+      const controlIds = vessel.filter(p => spec(p).control).map(p => p.id);
       actions.push({
         ...action,
         referenceId: reference?.id ?? null,
@@ -41,11 +41,11 @@ export function stagingDiagnostics(
     }
     const next: (readonly StagePart[])[] = [];
     for (const vessel of vessels) {
-      if (!vessel.some(p => PARTS[p.type].control)) {
+      if (!vessel.some(p => spec(p).control)) {
         next.push(vessel);
         continue;
       }
-      const roots = vessel.filter(p => p.parent && PARTS[p.type].decoupler && p.stage === slot.stage);
+      const roots = vessel.filter(p => p.parent && spec(p).decoupler && p.stage === slot.stage);
       const branches = roots.map(root => {
         const ids = new Set<string | null>([root.id]);
         let changed = true;

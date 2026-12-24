@@ -3,7 +3,7 @@
 // already climbing or coasting below orbit with thrust left (the guidance picks its phase from the
 // state it finds). A refusal in flight says where the vessel is in orbital terms and what to do.
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {saveFlight, loadFlight} from './flight-save.js';
 import {bodyAltitude, bodyUp, bodyGravity, referenceBody} from './celestial.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
@@ -13,18 +13,22 @@ import {engineBurn, solidUnspent, stagePerformance} from './resources.js';
 import {partRotation} from './aero.js';
 import type {Flight} from './core.js';
 
+/** Said before the start as well, by the window and by the goal on the pad. */
+export const BOOSTERS =
+  '固体ブースターは推力を絞れないため、自動では上がれません。手で上がり、切り離したら「投入開始」で続けられます';
+
 // Run on explicit start, not each display frame. The isolated snapshot exercises
 // actual staging, including separators, without changing the player's vessel.
 export function ascentReadiness(f: Flight | null | undefined): string | null {
   if (
     !f ||
     f.crashed ||
-    !f.parts.some(p => PARTS[p.type].control) ||
+    !f.parts.some(p => spec(p).control) ||
     referenceBody(f.pos, f.universalTime).id !== 'planet'
   )
     return '母星の制御可能なロケットが必要';
   // The guided ascent shapes its trajectory with the throttle; a solid motor leaves it nothing to shape.
-  if (solidUnspent(f)) return '固体モーターを積んだ機体は誘導上昇に対応していません';
+  if (solidUnspent(f)) return BOOSTERS;
   const flying = inFlight(f);
   if (flying) {
     const o = orbitState(centerOfMass(f), f.vel),
@@ -71,18 +75,18 @@ export function ignitionReadiness(
   data.dockingPorts = null;
   const copy = loadFlight(data);
   try {
-    const last = Math.max(-1, ...copy.parts.filter(p => PARTS[p.type].thrust).map(p => p.stage));
+    const last = Math.max(-1, ...copy.parts.filter(p => spec(p).thrust).map(p => p.stage));
     const burns = () =>
       !leaveDry ||
       [...copy.active].some(id =>
         copy.networks.network.get(id)?.tanks.some(t => (copy.fuel.get(t.id) ?? 0) > 0.001)
       );
     while ((!copy.active.size || !burns()) && copy.stage < last) copy.stageNext();
-    if (!copy.parts.some(p => PARTS[p.type].control)) return '点火までの段分離で制御装置を失います';
-    const engines = copy.parts.filter(p => copy.active.has(p.id) && PARTS[p.type].thrust);
+    if (!copy.parts.some(p => spec(p).control)) return '点火までの段分離で制御装置を失います';
+    const engines = copy.parts.filter(p => copy.active.has(p.id) && spec(p).thrust);
     if (
       !engines.length ||
-      engines.some(p => PARTS[p.type].thrustMedium === 'air' || PARTS[p.type].thrustMedium === 'water')
+      engines.some(p => spec(p).thrustMedium === 'air' || spec(p).thrustMedium === 'water')
     )
       return 'ロケットエンジンの点火段が必要';
     const air = around(copy);
@@ -97,7 +101,7 @@ export function ignitionReadiness(
       const reason = air.refusal(force.length());
       if (reason) return reason;
       // In the air the guidance stages a dry stage away itself; it needs thrust in this stage or a later one.
-      if (force.lengthSq() <= 0 && !copy.parts.some(p => PARTS[p.type].thrust && p.stage > copy.stage))
+      if (force.lengthSq() <= 0 && !copy.parts.some(p => spec(p).thrust && p.stage > copy.stage))
         return '燃料の残る段がありません。自動投入を続けられません';
       if (force.lengthSq() <= 0) return null;
     } else {
@@ -111,10 +115,10 @@ export function ignitionReadiness(
       return '主エンジンの推力軸を機体の上方向へ揃えてください';
     const reaction =
       copy.reactionEnabled &&
-      copy.parts.some(p => PARTS[p.type].reactionTorque && p.reactionEnabled !== false) &&
+      copy.parts.some(p => spec(p).reactionTorque && p.reactionEnabled !== false) &&
       [...copy.charge.values()].some(v => v > 0);
     const gimbal = engines.some(
-      p => PARTS[p.type].gimbal && p.gimbalEnabled !== false && (thrust.get(p.id) || 0) > 0
+      p => spec(p).gimbal && p.gimbalEnabled !== false && (thrust.get(p.id) || 0) > 0
     );
     if (!reaction && !gimbal) return '作動できる姿勢制御装置が必要';
     return null;

@@ -14,12 +14,13 @@ import {
   setOrbitUp,
   sceneMouseButtons
 } from './camera-up.js';
-import {SUN_DIRECTION} from './power.js';
+import {SUNLIGHT, faceSun} from './sunlight.js';
 import {bodyView, bodyViewOffset, highOver} from './body-view.js';
 import {chaseOffset, wayAhead} from './chase-view.js';
 import {bodyAltitude, bodyUp, referenceBody} from './celestial.js';
 import {workshopFrame, type WorkshopFrame} from './workshop-layout.js';
-import {freeView} from './workshop-free-view.js';
+import {centreView} from './workshop-centre.js';
+import {freeMiddle, freeView} from './workshop-free-view.js';
 import {OPENING_VIEW} from './workshop-camera.js';
 import {state} from './app-state.js';
 import {flightCenter} from './current-flight.js';
@@ -32,6 +33,7 @@ import {
 } from './render-quality.js';
 import {RenderPipeline, supportedTier, reversedDepthFor, gameToneMapping} from './render-pipeline.js';
 import {setMainDepthEncoding} from './scene-depth.js';
+import {installSpecularFilter} from './specular-filter.js';
 import {installViewSpaceShadows, viewSpaceShadow} from './flight-shadows.js';
 import {isTouchDevice} from './touch-device.js';
 import {hangarEnvironment, renewHangarEnvironment} from './hangar-environment.js';
@@ -114,7 +116,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
   const scene = new T.Scene();
   scene.background = new T.Color('#293c49');
   scene.fog = new T.Fog('#293c49', 55, 135);
-  base = {canvas, renderer, scene, pipeline: new RenderPipeline(renderer, quality)};
+  base = {canvas, renderer, scene, pipeline: new RenderPipeline(renderer, quality, true)};
   return base;
 }
 /** three.js shadow filter for a render quality. */
@@ -122,8 +124,14 @@ const shadowMapType = (quality: RenderQuality): T.ShadowMapType =>
   quality.shadowType === 'pcf' ? T.PCFShadowMap : T.PCFSoftShadowMap;
 /** Quality in effect for the main renderer: tier and knobs (the thumbnail renderer follows it). */
 export function mainRenderQuality(): RenderQuality {
-  if (!base) throw Error('描画器がまだ作られていません');
-  return base.pipeline.quality;
+  const quality = base?.pipeline.quality ?? assumed;
+  if (!quality) throw Error('描画器がまだ作られていません');
+  return quality;
+}
+let assumed: RenderQuality | null = null;
+/** The quality to build parts for where there is no renderer: tests of what they cost. */
+export function assumeQuality(quality: RenderQuality) {
+  assumed = quality;
 }
 /** Camera, controls, environment, lights and the top-level groups. */
 export function createView(viewport: HTMLElement): SceneCore {
@@ -166,8 +174,8 @@ export function createView(viewport: HTMLElement): SceneCore {
   });
   const ambient = new T.HemisphereLight('#c7e8ff', '#414346', 0.9);
   scene.add(ambient);
-  // The penumbra filter is the `high` tier's: the other tiers keep the stock lookup.
-  installViewSpaceShadows(quality.tier === 'high');
+  if (quality.tier !== 'low') installSpecularFilter();
+  installViewSpaceShadows(quality.tier === 'high' ? 'soft' : quality.tier === 'medium' ? 'box' : 'stock');
   const sun = new T.DirectionalLight('#fff0d8', 2.4);
   sun.position.set(12, 24, 12);
   sun.castShadow = true;
@@ -254,7 +262,7 @@ export function createSelectionOverlays(): SelectionOverlays {
   const partHover = new PartOutline(craftRoot, '#7fe8c4');
   partHover.visible = false;
   scene.add(partHover);
-  const clash = new PartOutline(craftRoot, '#ff5347');
+  const clash = new PartOutline(craftRoot, '#ff9a2e');
   clash.visible = false;
   scene.add(clash);
   selection = {highlight, placementCopies, partHover, clash};
@@ -308,6 +316,8 @@ function isPlume(object: T.Object3D): boolean {
   for (let o: T.Object3D | null = object; o; o = o.parent) if ('nominalThrust' in o.userData) return true;
   return false;
 }
+/** Pixels kept free above and below the craft. */
+const HANDLE_ROOM = 34;
 /** Where an empty hall is looked at: the room the first part and its neighbours will take. */
 const EMPTY_ROOM = {
   vab: new T.Box3(new T.Vector3(-1.8, 0, -1.8), new T.Vector3(1.8, 6.4, 1.8)),
@@ -327,9 +337,10 @@ export function workshopShot(direction: T.Vector3): {
       .translate(new T.Vector3(0, state.workshopFloor, 0));
   // The panels leave a part of the picture free: the craft fits into that.
   const {clientWidth: w, clientHeight: h} = viewport,
-    covered = freeView(),
-    wide = w ? Math.max(0.3, 1 - (2 * Math.max(covered.left, covered.right)) / w) : 1,
-    high = h ? Math.max(0.3, 1 - (covered.top + covered.bottom) / h) : 1,
+    free = freeMiddle(freeView(), w, h),
+    // (Room for the handles that stand off the ends of a selected part.)
+    wide = Math.max(0.2, free.wide - (w ? 24 / w : 0)),
+    high = Math.max(0.2, free.high - (h ? (2 * HANDLE_ROOM) / h : 0)),
     half = Math.tan(T.MathUtils.degToRad(camera.fov) / 2),
     fit = workshopFrame(
       bounds,
@@ -361,16 +372,6 @@ export function workshopShot(direction: T.Vector3): {
     );
   }
   distance = Math.min(fit.distance, Math.max(6, distance * 1.12));
-  // Its middle stands in the middle of the free part: the view turns about a point a little over or under it.
-  // Clear of the floor, which moves with the lowest part and would push the view up; where that leaves the
-  // craft low behind the panels (an upright phone), the view stays farther off instead.
-  if (h && Math.abs(toEye.y) < 0.9) {
-    const middle = target.y,
-      lowest = Math.min(middle, state.workshopFloor + 2),
-      shifted = (d: number) => middle + ((covered.top - covered.bottom) / h) * half * d;
-    if (shifted(distance) < lowest) distance = fit.distance;
-    target.y = Math.max(lowest, shifted(distance));
-  }
   return {target, position: target.clone().addScaledVector(toEye, distance), fit};
 }
 /** Frames the craft: in the workshop from the opening view, in flight from where it is best seen. */
@@ -378,6 +379,8 @@ export function frame() {
   const {camera, controls, craftRoot} = sceneCore();
   setCameraUp(state.flight ? bodyUp(flightCenter(), state.flight.universalTime) : new T.Vector3(0, 1, 0));
   if (!state.flight) {
+    // (The line of sight stands in the middle of the free part: workshop-centre.ts.)
+    centreView(camera, sceneCore().viewport, true);
     const {target, position, fit} = workshopShot(new T.Vector3(...OPENING_VIEW));
     controls.maxDistance = fit.maxDistance;
     setWorkshopFog(fit.fogNear, fit.fogFar);
@@ -440,16 +443,17 @@ export function frame() {
     fixedToInertial(new T.Vector3(0, PLANET.radius, 0), state.flight.universalTime).distanceTo(flightFocus) <
     40;
   bodyView.framed();
+  faceSun(flightFocus, state.flight.universalTime);
   const body = referenceBody(flightFocus, state.flight.universalTime),
     altitude = bodyAltitude(flightFocus, state.flight.universalTime, body);
   camera.position
     .copy(controls.target)
     .add(
       highOver(body, altitude)
-        ? bodyViewOffset(distance, up, body, altitude, SUN_DIRECTION)
+        ? bodyViewOffset(distance, up, body, altitude, SUNLIGHT)
         : ahead
           ? chaseOffset(distance, up, ahead, water)
-          : flightViewOffset(distance, up, SUN_DIRECTION, size.y, onPad)
+          : flightViewOffset(distance, up, SUNLIGHT, size.y, onPad)
     );
   controls.update();
 }

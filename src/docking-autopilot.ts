@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {holdAttitude} from './attitude-hold.js';
-import {PARTS} from './catalog.js';
-import {partCenter} from './aero.js';
+import {spec} from './catalog.js';
+import {boxCenter, partCenter} from './aero.js';
 import {canControl, fleet} from './fleet.js';
 import {bodyOrbitState} from './celestial.js';
 import type {DockingPortPair} from './relative-navigation.js';
@@ -58,7 +58,7 @@ export interface DockingPlan {
 const zero = (): DockingCommands => ({portForward: 0, portRight: 0, portUp: 0});
 const clamp = (x: number, a = 1) => T.MathUtils.clamp(x, -a, a);
 const fuelAvailable = (f: Flight) =>
-  f.parts.some(p => PARTS[p.type].rcsThrust && p.fuelEnabled !== false && (f.fuel.get(p.id) || 0) > 0);
+  f.parts.some(p => spec(p).rcsThrust && p.fuelEnabled !== false && (f.fuel.get(p.id) || 0) > 0);
 /** What must stay as it was at the start: each part's identity, placement and fuel switch. */
 type Shape = {id: string; p: readonly number[]; r: readonly number[]; fuelEnabled: boolean | undefined}[];
 const signature = (f: Flight): Shape =>
@@ -79,8 +79,7 @@ function reach(v: Flight, point: T.Vector3): number {
     (r, p) =>
       Math.max(
         r,
-        partCenter(p).applyQuaternion(v.q).add(v.pos).distanceTo(point) +
-          Math.hypot(...PARTS[p.type].size) / 2
+        boxCenter(p).applyQuaternion(v.q).add(v.pos).distanceTo(point) + Math.hypot(...spec(p).size) / 2
       ),
     0
   );

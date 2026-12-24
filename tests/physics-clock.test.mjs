@@ -90,7 +90,7 @@ test('Manual burn deadlines, input, damage and touchdown stop physical accelerat
   assert.match(physicalWarpStop(f, true), /操縦/);
   assert.match(physicalWarpStop({...f, landed: true}), /着地/);
   assert.match(physicalWarpStop({...f, crashed: true}), /損傷/);
-  assert.match(physicalWarpStop({...f, transferGuide: {firstBurnTime: null, startTime: 115}}), /月遷移/);
+  assert.match(physicalWarpStop({...f, transferGuide: {firstBurnTime: null, startTime: 115}}), /モナカ遷移/);
 });
 
 test('Real launch, entry and parachute physics are identical across frame acceleration', () => {
@@ -169,7 +169,7 @@ test('Four-times lunar freefall yields before braking altitude, leaving time for
         reason = physicalWarpStop(f);
         return !reason;
       });
-    assert.equal(reason, '月面降下の減速準備');
+    assert.equal(reason, 'モナカ降下の減速準備');
     const d = descentTelemetry(f);
     assert.ok(d.clearance > 4000 && d.clearance < 15000);
     assert.ok(d.clearance > d.brakingDistance + 10 * Math.abs(d.vertical));
@@ -200,12 +200,12 @@ test('Lunar warp guard preserves orbit and ascent while protecting unpowered and
     state(3000, -200, 0);
     assert.equal(
       physicalWarpStop(f),
-      '月面降下の減速準備',
+      'モナカ降下の減速準備',
       'unlit engine cannot be treated as usable braking thrust'
     );
     f.stageNext();
     state(7000, -30, 500);
-    assert.equal(physicalWarpStop(f), '月面降下の減速準備', 'horizontal speed also needs braking');
+    assert.equal(physicalWarpStop(f), 'モナカ降下の減速準備', 'horizontal speed also needs braking');
     state(30000, -30, 500);
     assert.equal(physicalWarpStop(f), '');
   } finally {

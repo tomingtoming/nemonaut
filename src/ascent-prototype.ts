@@ -5,7 +5,7 @@
 import {ascentPlane, orbitInclination} from './ascent-plane.js';
 import {availableEngineForce} from './descent.js';
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {PLANET, atmosphere, localUp, orbitState, radial} from './planet.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -285,7 +285,7 @@ export class AscentPrototype {
       })
     ) {
       f.throttle = 0;
-      const next = f.parts.filter(p => PARTS[p.type].thrust && p.stage > f.stage).map(p => p.stage);
+      const next = f.parts.filter(p => spec(p).thrust && p.stage > f.stage).map(p => p.stage);
       if (!next.length) {
         this.done = true;
         this.phase = '燃料切れ';

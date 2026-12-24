@@ -1,6 +1,6 @@
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
-import {paintModel} from './part-materials.js';
+import {partPointToVessel} from './part-frame.js';
+import {spec, nodes, nodePoint, type Part} from './catalog.js';
 export interface EngineShroudSpec {
   engineId: string;
   supportId: string;
@@ -27,18 +27,20 @@ export function engineShrouds(parts: readonly Part[]): EngineShroudSpec[] {
   }
   const result: EngineShroudSpec[] = [];
   for (const p of parts) {
-    const d = PARTS[p.type];
+    const d = spec(p);
     if (!d.thrust || d.thrustMedium !== 'independent') continue;
     const q = new T.Quaternion().setFromEuler(new T.Euler(...p.r)),
       down = new T.Vector3(0, -1, 0).applyQuaternion(q);
     const bottom = new T.Vector3(...p.p).addScaledVector(down, d.size[1] / 2);
     for (const support of linksOf(p.id)) {
-      const s = PARTS[support.type];
+      const s = spec(support);
       if (!s.shroudSupport) continue;
       const sq = new T.Quaternion().setFromEuler(new T.Euler(...support.r));
       const matched = [1, -1].some(sign => {
         const normal = new T.Vector3(0, sign, 0).applyQuaternion(sq);
-        const point = new T.Vector3(...support.p).addScaledVector(normal, s.size[1] / 2);
+        const point = s.shape
+          ? partPointToVessel(support, nodePoint(nodes(support)[sign > 0 ? 0 : 1]))
+          : new T.Vector3(...support.p).addScaledVector(normal, s.size[1] / 2);
         return normal.dot(down) < -0.999 && point.distanceTo(bottom) < 0.065;
       });
       if (matched) {
@@ -71,22 +73,12 @@ export function syncEngineShrouds(
   shrouds: readonly EngineShroudSpec[] = engineShrouds(parts)
 ): void {
   if (!source) return;
-  const specs = new Map<string, EngineShroudSpec>(shrouds.map(s => [s.engineId, s])),
-    paints = new Map<string, string | undefined>(parts.map(p => [p.id, p.paint]));
+  const specs = new Map<string, EngineShroudSpec>(shrouds.map(s => [s.engineId, s]));
   for (const [id, object] of objects) {
     const spec = specs.get(id);
     let cover: T.Object3D | undefined = object.userData.engineShroud;
-    // The cover is the top of the stage the engine stands on: it wears that part's paint, and is made
-    // again when that changes (its meshes hold the scheme's shared materials, nothing of their own).
-    const paint = spec ? paints.get(spec.supportId) : undefined;
-    if (spec && cover && cover.userData.paint !== paint) {
-      cover.removeFromParent();
-      cover = undefined;
-    }
     if (spec && !cover) {
       cover = source.clone(true);
-      paintModel(cover, paint);
-      cover.userData.paint = paint;
       cover.name = 'Automatic engine shroud';
       cover.traverse(o => {
         if ('isMesh' in o && o.isMesh) {
@@ -95,6 +87,11 @@ export function syncEngineShrouds(
           o.userData.sharedAsset = true;
         }
       });
+      cover.scale.set(spec.diameter, spec.height, spec.diameter);
+      // Lane C: it wears the livery of the craft its engine was dressed with (part-visuals.ts).
+      const engine = parts.find(p => p.id === id),
+        dress: ((cover: T.Object3D, engine: Part) => void) | undefined = object.userData.dressCover;
+      if (engine && dress) dress(cover, engine);
       object.add(cover);
       object.userData.engineShroud = cover;
     }

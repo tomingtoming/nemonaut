@@ -118,3 +118,8 @@ export function orbitState(pos: T.Vector3, vel: T.Vector3) {
     stable: energy < 0 && pe > PLANET.atmosphereTop
   };
 }
+/** The air of a body at a height over it: the one place that says which body has which. */
+export const bodyAir = (
+  body: {readonly atmosphereTop: number},
+  height: number
+): Readonly<ReturnType<typeof atmosphere>> => (body.atmosphereTop > 0 ? atmosphere(height) : VACUUM);

@@ -5,7 +5,7 @@
 // battery (tests/thrust-turn.test.mjs). Pure: no DOM, no state; steers nothing.
 import * as T from 'three';
 import {angularAcceleration, attitudeAuthority, tooWeak, turnTimeLeft} from './attitude-authority.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {engineMaxThrust, solidBurning} from './resources.js';
 const DEG = 180 / Math.PI;
@@ -39,7 +39,7 @@ export function thrustTurn(f: Flight, angle: number, within = TURN_LONGEST): Thr
     f.parts
       .filter(
         p =>
-          PARTS[p.type].thrustMedium === 'independent' &&
+          spec(p).thrustMedium === 'independent' &&
           f.active.has(p.id) &&
           p.fuelEnabled !== false &&
           !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) ?? 0) > 0.001)

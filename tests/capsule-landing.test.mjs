@@ -119,7 +119,7 @@ test('refuses without a parachute, with one that is too small, without Δv and f
       capsule('returner', 2, f => orbit(f, PRIMARY, 120000)),
       {body: 'moon', latitude: 0, longitude: 0}
     ),
-    /目標地点は月です/
+    /目標地点はモナカです/
   );
   const dry = capsule('returner', 2, f => orbit(f, PRIMARY, 120000));
   for (const id of dry.fuel.keys()) dry.fuel.set(id, 0);

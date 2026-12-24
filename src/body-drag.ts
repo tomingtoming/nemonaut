@@ -1,10 +1,13 @@
+import {foldedBox, isFolded} from './solar-wings.js';
+import type {Shaped} from './shape.js';
 import {cargoShellBoxes, hasCargoBay, type CargoBox} from './cargo-geometry.js';
 import * as T from 'three';
-import {PARTS, type PartDefinition} from './catalog.js';
+import {spec, type PartDefinition} from './catalog.js';
 import type {AeroPart} from './aero.js';
 import {partRotation} from './part-frame.js';
 import {gearRetracted} from './landing-gear.js';
 import physics, {sharedPhysics} from './physics.js';
+import {bodySkin} from './shape-skin.js';
 await physics.init();
 // D = 1/2 rho v² Cd A. Bounding-box face quadrature approximates exposed
 // projected area; this is a game model, not measured Cd or CFD. Compressibility
@@ -40,9 +43,8 @@ export interface BodyDragPart extends AeroPart {
   id: string;
   cargoOpen?: boolean;
 }
-export interface BodyDragBox {
+export interface BodyDragBox extends Shaped {
   id: string;
-  type: string;
   center: T.Vector3;
   half: T.Vector3;
   rotation: T.Quaternion;
@@ -134,8 +136,17 @@ export function waveDragBases(
 export function slenderBody(d: PartDefinition): boolean {
   return round(d) && d.bodyDragShape !== 'disc-y';
 }
+/**
+ * Share of a part's box that its cross-section fills, which its ends' areas and its wetted surface are taken at:
+ * π/4 for a round part.
+ */
+const sectionFill = (d: PartDefinition): number => d.ends?.share ?? (round(d) ? Math.PI / 4 : 1);
 /** Whether a part is a body of revolution about its axis (its box overstates its surface by 4/π). */
 export function round(d: PartDefinition): boolean {
+  // A shaped body's sides feel the wind as a round body's do, whatever its section.
+  // (A hold is reckoned as the plates it is made of, half a fairing as its box.)
+  if (d.shape)
+    return !d.cargoBay && (d.shape.kind === 'body' || (d.shape.kind === 'shell' && !d.surfaceCentred));
   return !!(d.stackDiameters || d.surfaceRound || d.skinProfile || d.bodyDragShape === 'disc-y');
 }
 /**
@@ -144,6 +155,7 @@ export function round(d: PartDefinition): boolean {
  * end), on the box's inscribed circle for another round part, or on the box face.
  */
 export function baseDragCoefficients(d: PartDefinition): [number, number] {
+  if (d.ends) return [...d.ends.base];
   if (d.bodyDragShape === 'disc-y') return [0, 0];
   // An air-breathing jet passes air through its exhaust end even when it gives no thrust (idle or
   // windmilling): there is no dead air behind it.
@@ -172,6 +184,7 @@ export function flowThroughExhaust(d: PartDefinition): boolean {
  * narrow end (an adapter's) has its base only behind its own disc.
  */
 export function baseSpans(d: PartDefinition): [number, number] {
+  if (d.ends) return [...d.ends.span];
   const side = Math.min(d.size[0], d.size[2]),
     span = (diameter: number | null | undefined) => (diameter ? Math.min(1, diameter / side) : 1);
   return [span(d.stackDiameters?.[0]), span(d.stackDiameters?.[1])];
@@ -212,21 +225,80 @@ export function wettedArea(boxes: readonly BodyDragBox[]): number {
             });
             if (!inside) open++;
           }
-        area += (4 * box.half[u] * box.half[v] * open) / 16;
+        area += ((4 * box.half[u] * box.half[v] * open) / 16) * skinShare(spec(box), axis, side);
       }
-    total += area * (round(PARTS[box.type]) ? Math.PI / 4 : 1);
+    total += area * sectionFill(spec(box));
   });
   return total;
 }
+/** Skin over box face: a shaped body's sides taper within its box, and a capped end has no face of its own. */
+function skinShare({ends}: PartDefinition, axis: number, side: number): number {
+  if (!ends) return 1;
+  return axis === 1 ? ends.face[side > 0 ? 0 : 1] : ends.skin / ends.share;
+}
+/**
+ * The ends' coefficients of a shaped body in its place. Its flat end face is usually joined to the next part and
+ * only the slender ring of skin round it meets the wind, but the engine exposes the ends of boxes: what shows of
+ * the box's face round the neighbour would pay for the face too, a false step at every shoulder. So the drag of the ring
+ * and of what is open of the flat face is laid on the part of the box's face that shows.
+ */
+function joinedEnds(
+  box: BodyDragBox,
+  boxes: readonly BodyDragBox[],
+  bare: readonly [number, number]
+): [number, number] {
+  const {ends} = spec(box);
+  if (!ends || box.shape?.kind !== 'body') return [bare[0], bare[1]];
+  const skin = bodySkin(box.shape),
+    others = boxes.filter(b => b !== box),
+    covered = (half: [number, number], middle: [number, number], y: number): number => {
+      let inside = 0;
+      for (let i = 0; i < 16; i++) {
+        const point = new T.Vector3(
+          middle[0] + half[0] * (((i % 4) + 0.5) / 2 - 1),
+          y,
+          middle[1] + half[1] * ((Math.floor(i / 4) + 0.5) / 2 - 1)
+        )
+          .applyQuaternion(box.rotation)
+          .add(box.center);
+        if (
+          others.some(b =>
+            b.axes.every((axis, k) => {
+              const at = point.clone().sub(b.center).dot(axis);
+              return Math.abs(at) <= b.half.getComponent(k);
+            })
+          )
+        )
+          inside++;
+      }
+      return inside / 16;
+    };
+  const end = (i: 0 | 1): number => {
+    const face = ends.face[i];
+    if (!face) return bare[i];
+    const section = skin.end(i ? 'rear' : 'front'),
+      y = (i ? -1 : 1) * (box.half.y + 0.01),
+      joined = covered([section.w / 2, section.h / 2], [section.x, section.z], y);
+    if (!joined) return bare[i];
+    const shows = 1 - covered([box.half.x, box.half.z], [0, 0], y),
+      drag = BLUFF_FACE_DRAG * face * (1 - joined) + ends.ring[i] * (1 - face);
+    return Math.min(BLUFF_FACE_DRAG, drag / Math.max(shows, 1 / 16));
+  };
+  return [end(0), end(1)];
+}
 export function bodyDragBoxes(parts: BodyDragPart[], gearDeployed = true): BodyDragBox[] {
   return parts
-    .filter(p => !PARTS[p.type].wing && !gearRetracted(p, gearDeployed))
+    .filter(p => !spec(p).wing && !gearRetracted(p, gearDeployed))
     .flatMap((p): BodyDragBox[] => {
-      const d = PARTS[p.type],
+      const d = spec(p),
         rotation = partRotation(p),
         pieces: CargoBox[] = hasCargoBay(d)
           ? cargoShellBoxes(d, p.cargoOpen)
-          : [{center: d.dragBox?.center ?? [0, 0, 0], size: d.dragBox?.size ?? d.size}];
+          : [
+              isFolded(p)
+                ? foldedBox(p.type)
+                : {center: d.dragBox?.center ?? [0, 0, 0], size: d.dragBox?.size ?? d.size}
+            ];
       return pieces.map(piece => {
         const q = rotation
           .clone()
@@ -234,6 +306,7 @@ export function bodyDragBoxes(parts: BodyDragPart[], gearDeployed = true): BodyD
         return {
           id: p.id,
           type: p.type,
+          shape: p.shape,
           center: new T.Vector3(...piece.center).applyQuaternion(rotation).add(new T.Vector3(...p.p)),
           half: new T.Vector3(...piece.size).multiplyScalar(0.5),
           rotation: q,
@@ -261,8 +334,8 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
         sum +
         4 *
           (b.half.x * b.half.y + b.half.y * b.half.z + b.half.z * b.half.x) *
-          (PARTS[b.type].bodyDragShape === 'disc-y' ? 1.1 : Math.max(BLUFF_FACE_DRAG, CROSSFLOW_DRAG)) +
-        8 * b.half.x * b.half.z * (BASE_DRAG * BASE_DRAG_MAX + (slenderBody(PARTS[b.type]) ? 1 : 0)),
+          (spec(b).bodyDragShape === 'disc-y' ? 1.1 : Math.max(BLUFF_FACE_DRAG, CROSSFLOW_DRAG)) +
+        8 * b.half.x * b.half.z * (BASE_DRAG * BASE_DRAG_MAX + (slenderBody(spec(b)) ? 1 : 0)),
       0
     ) + friction;
   const wasm = sharedPhysics();
@@ -273,11 +346,11 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
     const rows = new Float64Array(wasm.memory.buffer, wasm.drag_rows(id), boxes.length * stride);
     boxes.forEach((box, i) => {
       const j = i * stride,
-        d = PARTS[box.type];
+        d = spec(box);
       box.center.toArray(rows, j);
       box.half.toArray(rows, j + 3);
       box.axes.forEach((axis, k) => axis.toArray(rows, j + 6 + 3 * k));
-      const [front, rear] = axialDragCoefficients(d),
+      const [front, rear] = joinedEnds(box, boxes, axialDragCoefficients(d)),
         disc = d.bodyDragShape === 'disc-y';
       [rows[j + 15], rows[j + 16]] = [front, rear];
       [rows[j + 17], rows[j + 18]] = [faceKind(front, disc), faceKind(rear, disc)];
@@ -285,14 +358,12 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
       rows[j + 21] = 0;
       rows[j + 22] = round(d) ? CROSSFLOW_DRAG : 0;
       [rows[j + 23], rows[j + 24]] = baseSpans(d);
-      rows[j + 25] = round(d) ? Math.PI / 4 : 1;
-      [rows[j + 26], rows[j + 27]] = waveDragBases(d);
+      rows[j + 25] = sectionFill(d);
+      [rows[j + 26], rows[j + 27]] = joinedEnds(box, boxes, waveDragBases(d));
       rows[j + 28] = slenderBody(d) ? 1 : 0;
     });
     // Rows of the parts that can fire out of their -Y end.
-    const engines = boxes.flatMap((box, i) =>
-      PARTS[box.type].thrust ? [{id: box.id, row: i * stride + 21}] : []
-    );
+    const engines = boxes.flatMap((box, i) => (spec(box).thrust ? [{id: box.id, row: i * stride + 21}] : []));
     const model: BodyAerodynamics = {
       maxCdArea,
       wettedArea: wetted,

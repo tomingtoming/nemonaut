@@ -12,6 +12,7 @@ import {
   armChutes,
   toggleRcs,
   landingGear,
+  solarWings,
   wheelBrake,
   acceptsFlightKey,
   actionGroupKey,
@@ -27,11 +28,12 @@ import {askChoice} from './choice-dialog.js';
 import {transit} from './transition-veil.js';
 import {hooks} from './app-hooks.js';
 import {vesselCenter} from './current-flight.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 import {frame} from './scene.js';
 import {undo, redo} from './workshop-undo.js';
+import {deleteSection} from './shape-handles.js';
 import {cancelPlacement, discardCarried, freePlacement, pickUp, turnPlacement} from './workshop-place.js';
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
@@ -41,7 +43,9 @@ import {flightPanels, partWindowPanels} from './flight-panels.js';
 import {syncFlightControls, stage} from './flight-lifecycle.js';
 import {quickSave, requestQuickLoad} from './quick-save.js';
 import {isCameraKey} from './camera-up.js';
+import {cancelPull} from './shape-handles.js';
 import {VIEW_KEYS, frameCraft, handOnView, showView} from './workshop-view.js';
+import {playerName} from './player-name.js';
 /** The ring ] and [ walked last (vessel-cycle.ts keeps it while the same vessels exist). */
 let ring: string[] | null = null;
 /**
@@ -69,13 +73,13 @@ function cycleVessel(step: 1 | -1) {
     notify('切り替えられる他の機体がありません');
     return;
   }
-  const control = target.parts.find(p => PARTS[p.type].control),
+  const control = target.parts.find(p => spec(p).control),
     go = () => void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(target)),
     autopilot = autopilotStatus(),
     question = switchQuestion(
       autopilot,
       Number($('#warp', 'select').value) || 1,
-      target.vesselName || (control ? PARTS[control.type].name : '機体')
+      playerName(target.vesselName) || (control ? spec(control).name : '機体')
     );
   if (!question) go();
   else
@@ -183,6 +187,7 @@ export function wireKeyboard() {
       if (e.code === flapControl.code) $('#' + flapControl.button, 'button').click();
       if (e.code === spoilerControl.code) $('#' + spoilerControl.button, 'button').click();
       if (e.code === landingGear.code) $('#' + landingGear.button, 'button').click();
+      if (e.code === solarWings.code) $('#' + solarWings.button, 'button').click();
       if (e.code === sasKey) $('#sas', 'button').click();
       const group = actionGroupKey(e.code);
       if (group !== null) fireGroup(group);
@@ -201,7 +206,7 @@ export function wireKeyboard() {
       e.preventDefault();
       undo();
     } else if (e.code === 'Escape') {
-      if (cancelGizmoDrag()) return;
+      if (cancelPull() || cancelGizmoDrag()) return;
       if (!state.placing && partWindowPanels().designPartWindows.closeLast()) return;
       cancelPlacement();
       setMode('select');
@@ -224,7 +229,7 @@ export function wireKeyboard() {
     } else if (e.code === 'KeyE') setMode('rotate');
     else if (e.code === 'KeyF') frameCraft();
     else if (!command && !e.altKey && e.code in VIEW_KEYS) showView(VIEW_KEYS[e.code]);
-    else if (e.code === 'Delete' && !discardCarried()) deleteSelected();
+    else if (e.code === 'Delete' && !discardCarried() && !deleteSection()) deleteSelected();
   });
   window.addEventListener('keyup', e => {
     keys.delete(e.code);

@@ -2,12 +2,14 @@
 // burn that is planned, the edge of the Moon's sphere of influence, the point nearest to the Moon, the last quiet
 // minute before the air, the touchdown under the parachute. Of several the one that comes first. The warp itself
 // and its end are auto-warp.ts and auto-warp-ui.ts. Pure: no DOM, no flight state.
+import {satelliteById} from './bodies.js';
+import {named} from './body-names.js';
 import type {OrbitState} from './celestial.js';
 import {airEntry, airLead} from './air-entry.js';
 import {apsisPlan} from './orbit-plan.js';
 import {APPROACH_LEAD, POINT_LEAD, type WarpPoint} from './auto-warp.js';
 import {followEncounter} from './moon-encounter.js';
-import {followLeaving, leavingWarp, LEAVE_WARP} from './moon-leaving.js';
+import {edgeWords, followLeaving, leavingWarp} from './moon-leaving.js';
 import {passesMoon} from './lunar-return.js';
 import {altitudeText} from './map-rows.js';
 
@@ -36,9 +38,9 @@ export interface MomentInput {
 }
 /** The button of the last quiet minutes, and of the other two: what the player asked for by these names. */
 export const AIR_WARP = '大気の手前まで加速',
-  CLOSEST_WARP = '月のいちばん近くまで加速',
+  CLOSEST_WARP = 'モナカのいちばん近くまで加速',
   GROUND_WARP = '着地の手前まで加速',
-  SPHERE_WARP = '月の重力圏まで加速',
+  SPHERE_WARP = 'モナカの重力圏まで加速',
   BURN_WARP = '噴射前まで加速';
 /** Seconds before the touchdown at which the warp ends: about a hundred metres up, time to look down. */
 export const GROUND_LEAD = 15;
@@ -55,7 +57,7 @@ export function descentTime(altitude: number, {open, falling}: {open: boolean; f
 }
 /** The orbit about the planet on which a craft that leaves the Moon arrives there, or its own. */
 function homeward(o: OrbitState): {orbit: OrbitState; from: number} | null {
-  if (o.bodyId === 'planet') return {orbit: o, from: 0};
+  if (!satelliteById(o.bodyId)) return {orbit: o, from: 0};
   const way = followLeaving(o);
   return way && {orbit: way.orbit, from: way.exit - o.universalTime};
 }
@@ -63,48 +65,62 @@ function homeward(o: OrbitState): {orbit: OrbitState; from: number} | null {
 function ahead(i: MomentInput): (Moment & {time: number})[] {
   const {orbit: o} = i,
     now = o.universalTime,
+    atMoon = !!satelliteById(o.bodyId),
     found: (Moment & {time: number})[] = [];
   if (i.ignitionIn !== null && i.ignitionIn > APPROACH_LEAD + 5)
     found.push({
       ...{kind: 'burn', label: BURN_WARP, short: '噴射前まで加速', point: null, refusal: ''},
       time: i.ignitionIn
     });
-  if (o.bodyId === 'moon') {
+  if (atMoon) {
     const low = passesMoon(o) && o.vertical < 0 ? apsisPlan(o).periapsis?.time : null;
     if (low) {
       const hits = o.periapsis < MOON_CLEAR;
       found.push({
-        ...{kind: 'moon', label: CLOSEST_WARP, short: '最接近まで加速', time: low},
+        ...{kind: 'moon', label: named(CLOSEST_WARP, o.body), short: '最接近まで加速', time: low},
         refusal: hits
-          ? 'このままだと月面に当たります。先に軌道マップ（M）のマニューバで近点 Pe を1 km以上に上げてください'
+          ? named(
+              'このままだとモナカに当たります。先に軌道マップ（M）のマニューバで近点 Pe を1 km以上に上げてください',
+              o.body
+            )
           : '',
         point: hits
           ? null
           : {
-              event: '月のいちばん近くまで',
+              event: named('モナカのいちばん近くまで', o.body),
               universalTime: now + low,
-              reached: '月のいちばん近く（高さ ' + altitudeText(o.periapsis) + '）を通ります：1倍へ戻しました'
+              reached:
+                named('モナカのいちばん近く（高さ ', o.body) +
+                altitudeText(o.periapsis) +
+                '）を通ります：1倍へ戻しました'
             }
       });
       // Nothing after it counts where the ground ends the way.
       if (hits) return found;
     }
   } else {
-    const enter = followEncounter(o)?.enter;
+    const met = followEncounter(o),
+      enter = met?.enter;
     if (enter != null)
       found.push({
-        ...{kind: 'sphere', label: SPHERE_WARP, short: '重力圏まで加速', time: enter - now, refusal: ''},
+        ...{
+          kind: 'sphere',
+          label: named(SPHERE_WARP, met?.body),
+          short: '重力圏まで加速',
+          time: enter - now,
+          refusal: ''
+        },
         point: {
-          event: '月の重力圏まで',
+          event: named('モナカの重力圏まで', met?.body),
           universalTime: enter + 5,
           lead: 0,
-          reached: '月の重力圏に入りました：1倍へ戻しました'
+          reached: named('モナカの重力圏に入りました：1倍へ戻しました', met?.body)
         }
       });
   }
   const home = homeward(o),
     down = home && airEntry(home.orbit),
-    returning = o.bodyId === 'moon' || i.orbited || o.vertical < 0;
+    returning = atMoon || i.orbited || o.vertical < 0;
   if (home && down && returning) {
     const lead = airLead(i.turn),
       time = home.from + down.wait;
@@ -118,11 +134,16 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
         reached: '大気まで あと約' + lead + '秒：1倍へ戻しました'
       }
     });
-  } else if (o.bodyId === 'moon') {
+  } else {
     const leave = leavingWarp(o);
     if (leave)
       found.push({
-        ...{kind: 'leave', label: LEAVE_WARP, short: '重力圏の外まで加速', time: leave.universalTime - now},
+        ...{
+          kind: 'leave',
+          label: edgeWords(o.body).warp,
+          short: '重力圏の外まで加速',
+          time: leave.universalTime - now
+        },
         ...{point: leave, refusal: ''}
       });
   }

@@ -1,7 +1,10 @@
 //! The Rapier world of one vessel: its rigid body, part colliders and the static ground box.
-//! src/physics.ts drives it, one Wasm instance per vessel.
+//! src/physics.ts drives it. One Wasm instance holds every vessel of a page: `craft_open` gives a vessel its
+//! place, `craft_select` makes it the one that all other calls speak of.
 use rapier3d::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+
 struct Craft {
     world: PhysicsWorld,
     body: RigidBodyHandle,
@@ -24,7 +27,73 @@ impl Craft {
     }
 }
 
-thread_local! { static CRAFT: RefCell<Option<Craft>> = const { RefCell::new(None) }; }
+/// What a vessel that is not selected leaves behind: its world and its thermal rows. Both live on the
+/// heap, so parking and fetching move pointers only.
+struct Parked {
+    craft: Option<Box<Craft>>,
+    thermal: crate::thermal::Rows,
+}
+thread_local! {
+    static CRAFT: RefCell<Option<Box<Craft>>> = const { RefCell::new(None) };
+    static PARKED: RefCell<BTreeMap<u32, Parked>> = const { RefCell::new(BTreeMap::new()) };
+    /// The selected vessel, 0 when there is none.
+    static CURRENT: Cell<u32> = const { Cell::new(0) };
+    static NEXT: Cell<u32> = const { Cell::new(1) };
+}
+fn park() {
+    let id = CURRENT.replace(0);
+    let craft = CRAFT.take();
+    let thermal = crate::thermal::take();
+    if id != 0 {
+        PARKED.with_borrow_mut(|p| p.insert(id, Parked { craft, thermal }));
+    }
+}
+/// Makes a new empty vessel, selects it and returns its number.
+#[unsafe(no_mangle)]
+pub extern "C" fn craft_open() -> u32 {
+    park();
+    let id = NEXT.get();
+    NEXT.set(id + 1);
+    CURRENT.set(id);
+    craft_reset();
+    id
+}
+/// Selects a vessel, or none with 0: calls then find nothing, as after `craft_dispose`. Returns 0, with
+/// the selection unchanged, for a number that is not open.
+#[unsafe(no_mangle)]
+pub extern "C" fn craft_select(id: u32) -> u32 {
+    if CURRENT.get() == id {
+        return 1;
+    }
+    if id == 0 {
+        park();
+        return 1;
+    }
+    let Some(parked) = PARKED.with_borrow_mut(|p| p.remove(&id)) else {
+        return 0;
+    };
+    park();
+    CURRENT.set(id);
+    CRAFT.set(parked.craft);
+    crate::thermal::put(parked.thermal);
+    1
+}
+/// Frees a vessel, selected or not. The selection of another vessel stays.
+#[unsafe(no_mangle)]
+pub extern "C" fn craft_close(id: u32) {
+    if id != 0 && CURRENT.get() == id {
+        CURRENT.set(0);
+        CRAFT.set(None);
+        crate::thermal::take();
+    } else {
+        PARKED.with_borrow_mut(|p| p.remove(&id));
+    }
+}
+/// How many vessels are open.
+#[unsafe(no_mangle)]
+pub extern "C" fn craft_open_count() -> u32 {
+    PARKED.with_borrow(|p| p.len() as u32) + (CURRENT.get() != 0) as u32
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn craft_reset() {
     let mut world = PhysicsWorld::default();
@@ -47,14 +116,14 @@ pub extern "C" fn craft_reset() {
             .ccd_enabled(true),
     );
     CRAFT.with(|s| {
-        *s.borrow_mut() = Some(Craft {
+        *s.borrow_mut() = Some(Box::new(Craft {
             world,
             body,
             shapes: Vec::new(),
             ground: None,
             ticks: 0,
             dirty: true,
-        })
+        }))
     });
 }
 
@@ -345,7 +414,7 @@ pub extern "C" fn craft_dispose() {
 // Rapier method that the rapier.js 0.21 binding calls for the JS method of the same name, so the
 // facade reproduces JS Rapier's f32 storage, normalization and mass properties exactly.
 fn with_body(f: impl FnOnce(&mut Craft) -> u32) -> u32 {
-    CRAFT.with(|s| s.borrow_mut().as_mut().map_or(0, f))
+    CRAFT.with(|s| s.borrow_mut().as_deref_mut().map_or(0, f))
 }
 fn finite(values: &[f64]) -> bool {
     values.iter().all(|v| v.is_finite() && v.abs() <= 1e9)

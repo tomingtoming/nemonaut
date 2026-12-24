@@ -266,18 +266,15 @@ test('craft traits come from catalog properties, in a fixed order', () => {
 });
 test('an unmodified built-in example is recognised by structure; any change makes it custom', () => {
   const ids = Object.keys(examples);
-  assert.ok(ids.length > 30);
+  assert.ok(ids.length > 20);
   for (const id of ids) {
     assert.match(id, /^[a-z0-9][a-z0-9-]{0,31}$/, id + ' must fit the id pattern of the Worker');
     assert.equal(exampleId(preset(id), examples[id][3]), id);
   }
-  // Examples that share one craft are told apart by the start; an unlisted start gives the first.
-  assert.equal(exampleId(preset('hopper'), 'moon-orbit'), 'lander');
-  assert.equal(exampleId(preset('lander'), 'water'), 'hopper');
   // Part ids are random per copy and do not matter; a save/load round trip keeps the example.
-  const rocket = preset('rocket');
-  assert.notEqual(rocket[0].id, preset('rocket')[0].id);
-  assert.equal(exampleId(loadCraft(saveCraft(rocket, 'ぼくのロケット'))), 'rocket');
+  const rocket = preset('first-rocket');
+  assert.notEqual(rocket[0].id, preset('first-rocket')[0].id);
+  assert.equal(exampleId(loadCraft(saveCraft(rocket, 'ぼくのロケット'))), 'first-rocket');
   assert.equal(exampleId(rocket.slice(0, -1)), 'custom');
   const moved = structuredClone(rocket);
   moved[1].p[1] += 0.5;
@@ -286,7 +283,7 @@ test('an unmodified built-in example is recognised by structure; any change make
   restaged[2].stage += 1;
   assert.equal(exampleId(restaged), 'custom');
   assert.equal(exampleId([]), 'custom');
-  assert.equal(craftSignature(rocket), craftSignature(preset('rocket')));
+  assert.equal(craftSignature(rocket), craftSignature(preset('first-rocket')));
 });
 test('milestone kinds are history event types', async () => {
   const {appendHistory} = await import('../dist/world-history.js');

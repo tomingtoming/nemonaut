@@ -1,10 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as T from 'three';
+import '../dist/examples.js';
+import {preset} from '../dist/catalog.js';
+import {PRIMARY} from '../dist/celestial.js';
+import {Flight} from '../dist/core.js';
+import {setGear} from '../dist/landing-gear.js';
+import {
+  fixedToInertial,
+  launchSiteOrientation,
+  surfaceAngularVelocity,
+  surfaceVelocity
+} from '../dist/surface-frame.js';
 import {ReturnSession} from '../dist/return-session.js';
 import {ReturnPilot, approachSpeedLimit} from '../dist/runway-return-pilot.js';
 import {landingFixture} from '../tools/landing-profile.mjs';
 import {landingPlanContext} from '../dist/landing-plan-client.js';
 import {LandingPrototype} from '../dist/landing-prototype.js';
+/** The sport jet 9 km from the runway at 240 m/s and 1270 m, flying away from it. */
+function fastJet() {
+  const f = new Flight(preset('sport-jet'), 'runway', 161700),
+    turn = (327 * Math.PI) / 180,
+    height = PRIMARY.radius + 1270,
+    up = new T.Vector3(-5000, height, 7300).normalize(),
+    ahead = new T.Vector3(Math.cos(turn), 0, Math.sin(turn)).addScaledVector(up, -1e-9);
+  ahead.addScaledVector(up, -ahead.dot(up)).normalize();
+  const site = launchSiteOrientation('runway'),
+    place = v => fixedToInertial(v.clone().applyQuaternion(site), f.universalTime);
+  const middle = place(new T.Vector3()),
+    nose = place(ahead).sub(middle),
+    top = place(up).sub(middle);
+  f.stageNext();
+  setGear(f, false);
+  f.q
+    .setFromRotationMatrix(new T.Matrix4().makeBasis(top.clone().cross(nose), top, nose))
+    .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -0.03));
+  f.pos.copy(place(up.clone().multiplyScalar(height)));
+  f.vel.copy(surfaceVelocity(f.pos, f.universalTime)).addScaledVector(nose, 240);
+  f.omega.copy(surfaceAngularVelocity());
+  f.landed = false;
+  f.sas = true;
+  f.sasMode = 'hold';
+  f.holdQ = f.q.clone();
+  f.throttle = 0.3;
+  for (let i = 0; i < 3 * 120; i++) f.step(1 / 120, {});
+  return f;
+}
 const ready = f => ({
   status: 'ready',
   plan: new LandingPrototype(f).trimPlan,
@@ -245,5 +286,54 @@ test('after a go-around the return flies the circuit again, and gives up after t
   } finally {
     s.stop();
     f.dispose();
+  }
+});
+test('a jet that is fast and near slows down before it turns, and comes home in minutes', async () => {
+  const f = fastJet();
+  const s = new ReturnSession({
+    cancel() {},
+    async request(f) {
+      return ready(f);
+    }
+  });
+  try {
+    s.start(f, {speed: 239, end: '09'});
+    // It once went round a circle of 22 km radius: 154 km and 36 minutes, longer than the pilot holds out.
+    assert.ok(s.pilot.route.length < 60000, `${s.pilot.route.length} m`);
+    assert.ok(s.pilot.timeLeft() < 15 * 60);
+    for (let i = 0; i < 16 * 60 * 120 && s.owner && !f.crashed; i++) {
+      f.step(1 / 120, s.step(f, 1 / 120));
+      if (i % 120 === 0) await 0;
+    }
+    assert.equal(s.state, 'landed');
+    assert.equal(f.crashed, false);
+  } finally {
+    s.stop();
+    f.dispose();
+  }
+});
+test('off its way the return climbs and plans anew; down on the ground it ends without an error', () => {
+  const f = fastJet(),
+    pilot = new ReturnPilot(f, {speed: 239, end: '09'});
+  try {
+    pilot.elapsed = 1e4;
+    pilot.update(f, 1 / 120);
+    assert.equal(pilot.phase, 'recovery');
+    assert.equal(pilot.running, true);
+  } finally {
+    pilot.stop();
+    f.dispose();
+  }
+  const g = fastJet(),
+    s = new ReturnSession({cancel() {}});
+  try {
+    s.start(g, {speed: 239, end: '09'});
+    g.telemetry.contacts = 3;
+    assert.deepEqual(s.step(g, 1 / 120), {});
+    assert.equal(s.owner, null);
+    assert.notEqual(s.state, 'failed');
+  } finally {
+    s.stop();
+    g.dispose();
   }
 });

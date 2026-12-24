@@ -5,6 +5,7 @@ import {preset, part} from '../dist/catalog.js';
 import {portWindowState, operatePort, guideFromPort, setPortTranslation} from '../dist/port-window.js';
 import {selectDockingPorts, setTarget} from '../dist/relative-navigation.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
+import '../dist/practice-craft.js';
 test('Either bonded port can split then selected peer can redock through the part window adapter', () => {
   for (const side of [0, 1]) {
     let f = new Flight(preset('docking'), 'orbit');
@@ -18,7 +19,7 @@ test('Either bonded port can split then selected peer can redock through the par
       const target = state.targets[0].id;
       assert.equal(portWindowState(f, own, target).canDock, true);
       f = operatePort(f, own, 'dock', target);
-      assert.equal(f.parts.length, 14);
+      assert.equal(f.parts.length, 18);
       assert.equal(f.detached.length, 0);
       const saved = loadFlight(saveFlight(f));
       try {

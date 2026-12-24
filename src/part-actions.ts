@@ -2,8 +2,9 @@ import {angularMomentum, angularVelocity} from './angular-momentum.js';
 import {engineMedium, type MediumFlight} from './engine-medium.js';
 import {usesTankPropellant, fuelNetworks, type FuelNetworks} from './resources.js';
 import {isEquipmentKey, partSettings, type SettablePart, type PartToggleKey} from './part-settings.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {canControl} from './fleet.js';
+import {isFolded, setSolarWings} from './solar-wings.js';
 /** The flight fields the part action menu reads and changes. */
 export interface PartActionFlight extends MediumFlight {
   parts: SettablePart[];
@@ -14,6 +15,8 @@ export interface PartActionFlight extends MediumFlight {
   thermal: ReadonlyMap<string, {failed: boolean}>;
   body: Pick<import('./physics.js').RigidBody, 'principalInertia' | 'principalInertiaLocalFrame'>;
   omega: import('three').Vector3;
+  stats: {com: import('three').Vector3};
+  vesselStats(): PartActionFlight['stats'];
   buildColliders(): void;
   networks: FuelNetworks;
   chutes: ReadonlyMap<string, import('./recovery.js').ParachuteState>;
@@ -25,7 +28,7 @@ export interface PartActionFlight extends MediumFlight {
   driveEnabled?: boolean;
 }
 // Every boolean part setting key (partSettings rows of type boolean); the Record keeps the list complete.
-const TOGGLES: Readonly<Record<PartToggleKey | 'cargoOpen', true>> = {
+const TOGGLES: Readonly<Record<PartToggleKey | 'cargoOpen' | 'solarOpen', true>> = {
   fuelEnabled: true,
   fuelCrossfeed: true,
   gimbalEnabled: true,
@@ -35,10 +38,13 @@ const TOGGLES: Readonly<Record<PartToggleKey | 'cargoOpen', true>> = {
   controlRoll: true,
   reactionEnabled: true,
   steeringEnabled: true,
+  steeringReverse: true,
   driveEnabled: true,
-  cargoOpen: true
+  cargoOpen: true,
+  solarOpen: true
 };
-const isToggleKey = (key: string): key is PartToggleKey | 'cargoOpen' => Object.hasOwn(TOGGLES, key);
+const isToggleKey = (key: string): key is PartToggleKey | 'cargoOpen' | 'solarOpen' =>
+  Object.hasOwn(TOGGLES, key);
 const CHUTE_ACTIONS: Readonly<Record<string, import('./recovery.js').ChuteStatus | undefined>> = {
   arm: 'armed',
   disarm: 'stowed',
@@ -63,9 +69,9 @@ export interface EngineActionState {
 export function partActions(f: PartActionFlight | null | undefined, id: string): PartAction[] {
   const p = f?.parts.find(p => p.id === id);
   if (!f || !p) return [];
-  const d = PARTS[p.type];
+  const d = spec(p);
   return [
-    ...(PARTS[p.type].surfaceObservation === true
+    ...(spec(p).surfaceObservation === true
       ? [
           {
             key: 'observation',
@@ -101,10 +107,12 @@ export function setPartAction(
     observation.enabled = on;
     return true;
   }
+  // The mass of a wing moves with it (solar-wings.ts).
+  if (key === 'solarOpen') return setSolarWings(f, on, new Set([id])) || isFolded(p ?? {type: ''}) !== on;
   if (key === 'engine') {
     if (on && f.thermal.get(id)?.failed) return false;
     // A solid motor is lit by staging only and, once lit, burns out: no start, stop or relight by hand.
-    if (p && PARTS[p.type].solidMotor) return false;
+    if (p && spec(p).solidMotor) return false;
     if (on) {
       f.active.add(id);
       f.started = true;
@@ -132,9 +140,9 @@ export function setPartThrustLimit(
     !p ||
     !f ||
     !canControl(f) ||
-    !PARTS[p.type].thrust ||
+    !spec(p).thrust ||
     // Solids are tailored on the ground: their limit is a workshop setting, fixed in flight.
-    PARTS[p.type].solidMotor ||
+    spec(p).solidMotor ||
     !Number.isFinite(value) ||
     value < 0 ||
     value > 1
@@ -150,15 +158,7 @@ export function setPartControlLimit(
   value: number
 ): boolean {
   const p = f?.parts.find(p => p.id === id);
-  if (
-    !p ||
-    !f ||
-    !canControl(f) ||
-    !PARTS[p.type].controlAxis ||
-    !Number.isFinite(value) ||
-    value < 0 ||
-    value > 1
-  )
+  if (!p || !f || !canControl(f) || !spec(p).controlAxis || !Number.isFinite(value) || value < 0 || value > 1)
     return false;
   p.controlLimit = value;
   return true;
@@ -167,7 +167,7 @@ export function setPartControlLimit(
 export function parachuteActions(f: PartActionFlight | null | undefined, id: string): ParachuteAction[] {
   const p = f?.parts.find(p => p.id === id),
     s = f?.chutes.get(id);
-  if (!f || !p || !PARTS[p.type].parachute || !s) return [];
+  if (!f || !p || !spec(p).parachute || !s) return [];
   return [
     {key: 'arm', label: '開傘待機', enabled: s.status === 'stowed'},
     {key: 'disarm', label: '待機解除', enabled: s.status === 'armed'},
@@ -187,10 +187,10 @@ export function setParachuteAction(f: PartActionFlight | null | undefined, id: s
 
 export function engineState(f: PartActionFlight | null | undefined, id: string): EngineActionState | null {
   const p = f?.parts.find(p => p.id === id);
-  if (!f || !p || !PARTS[p.type].thrust) return null;
+  if (!f || !p || !spec(p).thrust) return null;
   const active = f.active.has(id),
     failed = !!f.thermal.get(id)?.failed,
-    d = PARTS[p.type],
+    d = spec(p),
     medium = engineMedium(f, p);
   const tanks = f.networks.network.get(id)?.tanks || [],
     fuel = tanks.reduce((sum, p) => sum + (f.fuel.get(p.id) || 0), 0);

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
-import {MOON, bodyState} from './celestial.js';
+import {SATELLITES, satelliteById, type CelestialBodyId} from './bodies.js';
+import {bodyState} from './celestial.js';
 import {moonMaterial, surfaceMaterial, viewBody} from './flight-scenery.js';
 
 // Inverse of projectTrackingPoint: screen right/up/toward camera to inertial.
@@ -11,7 +12,7 @@ export function mapViewVector(x: number, y: number, z: number, yaw: number, pitc
     out = Math.sin(yaw) * x + Math.cos(yaw) * zz;
   return new T.Vector3(yy, out, east);
 }
-export type MapBodyKind = 'moon' | 'planet';
+export type MapBodyKind = CelestialBodyId;
 export interface MapBodyImage {
   canvas: HTMLCanvasElement;
   key: string | null;
@@ -23,7 +24,7 @@ export interface MapBodyImage {
 export class MapBodies {
   declare cache: Map<MapBodyKind, MapBodyImage>;
   declare camera: T.OrthographicCamera;
-  declare materials: Record<MapBodyKind, T.MeshStandardMaterial>;
+  declare materials: Map<MapBodyKind, T.MeshStandardMaterial>;
   declare mesh: T.Mesh<T.SphereGeometry, T.MeshStandardMaterial>;
   declare renderer: T.WebGLRenderer;
   declare scene: T.Scene;
@@ -35,11 +36,15 @@ export class MapBodies {
     this.scene = new T.Scene();
     const r = PLANET.radius;
     this.camera = new T.OrthographicCamera(-r, r, r, -r, r * 0.1, r * 6);
-    this.materials = {
-      planet: surfaceMaterial({tier: 'medium', clouds: false}),
-      moon: moonMaterial({tier: 'medium'})
-    };
-    this.mesh = new T.Mesh(new T.SphereGeometry(r, 96, 64), this.materials.planet);
+    const planet = surfaceMaterial({tier: 'medium', clouds: false});
+    this.materials = new Map<MapBodyKind, T.MeshStandardMaterial>([
+      ['planet', planet],
+      ...SATELLITES.map((moon): [MapBodyKind, T.MeshStandardMaterial] => [
+        moon.id,
+        moonMaterial({tier: 'medium', moon})
+      ])
+    ]);
+    this.mesh = new T.Mesh(new T.SphereGeometry(r, 96, 64), planet);
     this.mesh.position.copy(center);
     this.scene.add(this.mesh);
     this.cache = new Map();
@@ -62,9 +67,12 @@ export class MapBodies {
       this.cache.set(kind, entry);
     }
     // The Moon is drawn where it is, at its own size: its material works relative to the Moon's centre.
-    const origin = kind === 'moon' ? bodyState(MOON, tick * 10).position : center,
-      radius = kind === 'moon' ? MOON.radius : PLANET.radius;
-    this.mesh.material = this.materials[kind];
+    const moon = satelliteById(kind),
+      origin = moon ? bodyState(moon, tick * 10).position : center,
+      radius = moon ? moon.radius : PLANET.radius,
+      material = this.materials.get(kind);
+    if (!material) throw Error('未知の天体です');
+    this.mesh.material = material;
     this.mesh.position.copy(origin);
     this.mesh.scale.setScalar(radius / PLANET.radius);
     Object.assign(this.camera, {left: -radius, right: radius, top: radius, bottom: -radius});

@@ -1,6 +1,7 @@
 import {lambertArc} from './lambert.js';
 import {keplerDrift} from './coast-orbit.js';
-import {bodyOrbitState, bodyState, MOON, type OrbitState} from './celestial.js';
+import {openTo} from './closest-approach.js';
+import {bodyOrbitState, bodyState, type OrbitState} from './celestial.js';
 import {orbitalBasis} from './orbital-basis.js';
 export interface RendezvousTransferOptions {
   duration?: number | 'auto';
@@ -56,11 +57,7 @@ export function rendezvousTransfer(
   )
     throw Error('準備60〜600秒、飛行60〜7200秒で指定してください');
   const validate = (o: OrbitState) => {
-    if (
-      !o.stable ||
-      o.normal.lengthSq() < 0.5 ||
-      o.body.radius + o.apoapsis >= (o.body.sphereOfInfluence ?? MOON.orbitRadius - MOON.sphereOfInfluence)
-    )
+    if (!o.stable || o.normal.lengthSq() < 0.5 || o.body.radius + o.apoapsis >= openTo(o.body))
       throw Error('大気や重力圏を横切らない周回軌道が必要です');
   };
   validate(own);

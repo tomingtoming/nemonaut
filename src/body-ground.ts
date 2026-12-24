@@ -32,8 +32,6 @@ const PIECE_LEVEL = 2,
       at = index.map(i => [position.getX(i), position.getY(i), position.getZ(i)]);
     return Array.from({length: at.length / 3}, (_, i) => at.slice(3 * i, 3 * i + 3));
   })();
-/** The hills never rise higher than this over the sphere (metres; reliefHeight). */
-const HILL_TOP = 3500;
 
 /**
  * A triangle in barycentric coordinates, `n` edges to a side, and for each vertex the step to its two
@@ -77,7 +75,8 @@ export interface BodyGround {
    */
   view(camera: T.PerspectiveCamera, center: T.Vector3, cap?: {up: T.Vector3; reach: number} | null): number;
 }
-export function bodyGround(radius: number, material: T.Material): BodyGround {
+/** `top`: no hill rises higher than this over the sphere (metres; reliefHeight). */
+export function bodyGround(radius: number, material: T.Material, top = 3500): BodyGround {
   const corners = patchCorners(),
     count = corners.length / 9,
     centres = new Float32Array(count * 3),
@@ -104,7 +103,7 @@ export function bodyGround(radius: number, material: T.Material): BodyGround {
     );
     geometry.setIndex(index);
     geometry.instanceCount = 0;
-    geometry.boundingSphere = new T.Sphere(new T.Vector3(), radius + HILL_TOP);
+    geometry.boundingSphere = new T.Sphere(new T.Vector3(), radius + top);
     return geometry;
   });
   const mesh = new T.Mesh<T.InstancedBufferGeometry, T.Material>(geometries[0], material);
@@ -128,7 +127,7 @@ export function bodyGround(radius: number, material: T.Material): BodyGround {
         height = distance - 1,
         level = LEVELS.findIndex(l => height < l.below),
         // Hills stand over the horizon from as far as their own horizon reaches.
-        horizon = Math.acos(1 / distance) + Math.acos(1 / (1 + HILL_TOP / radius));
+        horizon = Math.acos(1 / distance) + Math.acos(1 / (1 + top / radius));
       dir.copy(eye).divideScalar(distance);
       // The frame's four side planes, in the body's own axes and radii.
       seen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
@@ -148,7 +147,7 @@ export function bodyGround(radius: number, material: T.Material): BodyGround {
           z = centres[3 * i + 2],
           angle = angles[i];
         if (dir.x * x + dir.y * y + dir.z * z < Math.cos(Math.min(horizon + angle, Math.PI))) continue;
-        const reach = angle + HILL_TOP / radius;
+        const reach = angle + top / radius;
         let outside = false;
         for (const p of planes) if (p.x * x + p.y * y + p.z * z + p.w < -reach) outside = true;
         if (outside) continue;

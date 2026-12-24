@@ -234,7 +234,7 @@ test('a refused or failed import leaves every stored key as it was', () => {
     before = new Map(s.values),
     good = JSON.parse(fileOf(played(9000)));
   // Refused at the check: storage is not even passed in.
-  assert.throws(() => readGameFile(JSON.stringify({...good, designs: {version: 9}})));
+  assert.throws(() => readGameFile(JSON.stringify({...good, designs: {version: 30}})));
   assert.deepEqual(s.values, before);
   // The storage fills up while the file is being written: the game written first is put back, and the
   // backups made for this import are removed again.

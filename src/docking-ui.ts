@@ -11,7 +11,7 @@ import {portGuidance} from './port-navigation.js';
 import {lostPlans} from './maneuver-chain.js';
 import {dockingStatus, dockVessels, undockVessel} from './docking.js';
 import {canControl} from './fleet.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {FlightPart} from './core.js';
 import type {GameAudio} from './game-audio.js';
 import {PORT_NEAR, type DockingWindow} from './docking-window.js';
@@ -151,8 +151,8 @@ export function updateDocking() {
       })
     );
   const target = docked.navigationTarget,
-    own = docked.parts.filter(p => PARTS[p.type].docking && !p.dockPartner),
-    other = target?.parts.filter(p => PARTS[p.type].docking && !p.dockPartner) || [];
+    own = docked.parts.filter(p => spec(p).docking && !p.dockPartner),
+    other = target?.parts.filter(p => spec(p).docking && !p.dockPartner) || [];
   const ownId = portOptions($('#ownPort', 'select'), own, docked.dockingPorts?.own),
     targetId = portOptions($('#targetPort', 'select'), other, docked.dockingPorts?.target);
   selectDockingPorts(docked, ownId && targetId ? ownId : null, ownId && targetId ? targetId : null);

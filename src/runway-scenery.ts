@@ -40,7 +40,8 @@ const asphalt: SceneryRecipe = {
     scC *= 1. + .12 * (1. - smoothstep(0., 6., abs(scP.x))) * scMid;
     scC *= 1. - .55 * ${asphaltCracks};
     float scAlong = min(scP.z - ${glsl(START)}, ${glsl(END)} - scP.z);
-    float scTrack = exp(-pow((abs(scP.x) - 3.3) / 1.5, 2.)) + .35 * exp(-pow(scP.x / .8, 2.));
+    float scOff = (abs(scP.x) - 3.3) / 1.5, scMidway = scP.x / .8;
+    float scTrack = exp(-scOff * scOff) + .35 * exp(-scMidway * scMidway);
     float scRubber = smoothstep(40., 200., scAlong) * (1. - smoothstep(330., 620., scAlong)) * scTrack;
     scRubber *= smoothstep(.3, .7, scN(vec2(scP.x * 1.9, scP.z * .013)).r) * (.5 + .5 * scMid);
     scC = mix(scC, vec3(.012), .62 * scRubber);

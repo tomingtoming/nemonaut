@@ -4,9 +4,8 @@
 // carried part will stand; none of that needs the pointer to touch a surface (a ring is a hole, and the hall
 // is behind most ends). Only elsewhere on a body does the nearest of its other nodes count.
 // Pure: screen geometry in pixels, no three.js, no DOM.
-import {PARTS, nodes, type Part} from './catalog.js';
-
-type OfType = Pick<Part, 'type'>;
+import {nodes, spec} from './catalog.js';
+import type {Shaped} from './shape.js';
 
 /** Pointing this near a node's dot (px) means that node, whatever lies in front of it. */
 export const DOT_REACH = 26;
@@ -19,41 +18,49 @@ const INWARD = 0.25,
   INWARD_SMALL = 0.08;
 
 /** Whether a node is an end of its part's own axis: the middle of the top or of the bottom face. */
-export function isStackEnd(p: OfType, index: number): boolean {
-  const n = nodes(p.type)[index];
+export function isStackEnd(p: Shaped, index: number): boolean {
+  const n = nodes(p)[index];
   if (!n) return false;
+  // A shaped body's ends may stand off its axis.
+  // (Lane B: a shell's two, of which one may lie inside it.)
+  const {shape, surfaceCentred} = spec(p);
+  if (shape?.kind === 'body' || (shape?.kind === 'shell' && !surfaceCentred)) return index < 2;
   const [x, y, z, , ay] = n;
   return (
     Math.abs(x) < 1e-6 &&
     Math.abs(z) < 1e-6 &&
     Math.abs(ay) > 0.99 &&
-    Math.abs(Math.abs(y) - PARTS[p.type].size[1] / 2) < 1e-6
+    Math.abs(Math.abs(y) - spec(p).size[1] / 2) < 1e-6
   );
 }
 /** Radius (m) of the end face at a stack end: its declared interface, else the part's envelope. */
-export function endRadius(p: OfType, index: number): number {
-  const d = PARTS[p.type],
-    up = (nodes(p.type)[index]?.[4] ?? 1) > 0;
+export function endRadius(p: Shaped, index: number): number {
+  const d = spec(p),
+    up = (nodes(p)[index]?.[4] ?? 1) > 0;
+  if (d.shape?.kind === 'body' || d.shape?.kind === 'shell') {
+    const {w, h} = d.shape[up ? 'front' : 'rear'];
+    return Math.min(w, h) / 2;
+  }
   return (d.stackDiameters?.[up ? 0 : 1] ?? Math.min(d.size[0], d.size[2])) / 2;
 }
 /**
  * How a carried part takes to the ends of a stack: not at all (its own mount is sideways: a wing, a wheel, a
  * ladder), only on the face itself (a small thing that may as well stand on the skin), or as a stack part.
  */
-export function stackHold(held: OfType, target: OfType, index: number): 'none' | 'face' | 'stack' {
-  const d = PARTS[held.type];
+export function stackHold(held: Shaped, target: Shaped, index: number): 'none' | 'face' | 'stack' {
+  const d = spec(held);
   if (d.placementNode !== undefined || d.surfaceCentred) return 'none';
   // A nacelle with a declared interface (a propeller engine) goes on the nose as well as on a side.
   if (d.surfaceMount && !d.stackDiameters && Math.abs(d.surfaceMount[4]) < 0.9) return 'none';
-  const ends = nodes(held.type).some((_, i) => isStackEnd(held, i));
+  const ends = nodes(held).some((_, i) => isStackEnd(held, i));
   if (!ends) return 'none';
-  if (d.stackDiameters) return 'stack';
+  if (d.stackDiameters || d.shape?.kind === 'body' || d.shape?.kind === 'shell') return 'stack';
   const share = Math.min(d.size[0], d.size[2]) / (2 * endRadius(target, index));
   return share >= (d.surfaceMount ? 0.55 : 0.3) ? 'stack' : 'face';
 }
 /** How far (m) the reach of an end goes into its own body. */
-export function endInward(hold: 'face' | 'stack', target: OfType): number {
-  const [x, y, z] = PARTS[target.type].size;
+export function endInward(hold: 'face' | 'stack', target: Shaped): number {
+  const [x, y, z] = spec(target).size;
   // A flat part (a ring, a heat shield) is all ends; the inside wall of a ring lies deep below its rim.
   return y * (hold !== 'stack' ? INWARD_SMALL : y < Math.min(x, z) / 2 ? 1 : INWARD);
 }

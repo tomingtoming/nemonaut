@@ -67,6 +67,8 @@ export class PartOutline extends T.BoxHelper {
     }
     for (const [hull, source] of this.pairs) {
       hull.matrix.copy(source.matrixWorld);
+      // Of a part's two levels of detail only the one in the picture.
+      hull.visible = source.visible;
       hull.matrixWorldNeedsUpdate = true;
     }
   }

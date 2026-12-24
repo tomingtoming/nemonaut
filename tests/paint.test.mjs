@@ -1,13 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Mesh} from 'three';
+import {Group, Mesh, Object3D, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {validateCraft} from '../dist/core.js';
-import {preset} from '../dist/catalog.js';
+import {validateCraft, Flight} from '../dist/core.js';
+import {preset, spec} from '../dist/catalog.js';
 import {saveCraft, loadCraft} from '../dist/craft-save.js';
-import {DEFAULT_PAINT, PAINT_SCHEMES, isPaintId, paintParts, paintScheme} from '../dist/paint.js';
-import {PartMaterial, paintModel, tunePartModel} from '../dist/part-materials.js';
+import {isPaintId, paintCraft, paintParts} from '../dist/paint.js';
+import {
+  FAMILY,
+  cleanLettering,
+  lettersOf,
+  linearColor,
+  liveryCode,
+  readLivery,
+  slotAt
+} from '../dist/livery-plan.js';
+import {LIVERY_SCHEMES, defaultScheme, liveryPlan, schemeLivery} from '../dist/livery-schemes.js';
+import {craftKind, craftLivery, measureFrame, paintMatrix, partFamily} from '../dist/livery-frame.js';
+import {craftDress, frozenLivery} from '../dist/craft-livery.js';
+import {MAX_MARKS, MAX_ZONES, liveryLook} from '../dist/livery-look.js';
+import {tunePartModel} from '../dist/part-materials.js';
+import {LiveryPartMaterial} from '../dist/livery-part-material.js';
+import {SkinMaterial} from '../dist/skin-material.js';
+import {craftDresser, dressCover, dressPart, skinMaterial, undress} from '../dist/dress.js';
+import {buildSkin} from '../dist/shape-mesh.js';
+import {bodyDetails, detailGeometry} from '../dist/skin-details.js';
+import {shapedJet, taperedRocket} from './fixtures/shaped-craft.mjs';
 
 async function model(file) {
   const data = await readFile(new URL(`../dist/assets/parts/${file}.glb`, import.meta.url));
@@ -18,144 +37,314 @@ async function model(file) {
   tunePartModel(scene, true);
   return scene;
 }
-const materials = root => {
-  const found = [];
-  root.traverse(o => o instanceof Mesh && found.push(o.material));
-  return found;
-};
+const meshes = root => {
+    const found = [];
+    root.traverse(o => o instanceof Mesh && found.push(o));
+    return found;
+  },
+  materials = root => meshes(root).map(o => o.material),
+  worn = parts => parts.map(p => p.paint ?? null),
+  kestrel = {...schemeLivery(LIVERY_SCHEMES.find(s => s.id === 'kestrel')), name: 'Test 7'};
 
-test('schemes are a fixed, plausible palette with the classic scheme first', () => {
-  assert.equal(PAINT_SCHEMES[0].id, DEFAULT_PAINT);
-  assert.deepEqual(PAINT_SCHEMES[0].coats, {});
-  assert.ok(PAINT_SCHEMES.length >= 14 && PAINT_SCHEMES.length <= 20);
-  assert.equal(new Set(PAINT_SCHEMES.map(s => s.id)).size, PAINT_SCHEMES.length);
-  for (const scheme of PAINT_SCHEMES) {
-    assert.ok(isPaintId(scheme.id), scheme.id);
-    for (const coat of Object.values(scheme.coats))
-      assert.ok(Math.max(...coat.color) <= 0.8, `${scheme.id} is brighter than paint`);
+test('a livery survives its code; what is not one is refused', () => {
+  const frame = measureFrame(preset('plane'));
+  for (const s of LIVERY_SCHEMES) {
+    const livery = {
+      ...schemeLivery(s, 'ジェット 7'),
+      places: [0, 0.37, 1],
+      shows: {name: true, number: false, emblem: true}
+    };
+    for (const own of [false, true]) {
+      const code = liveryCode(livery, own, frame);
+      assert.ok(isPaintId(code), code);
+      assert.ok(code.length < 160, code);
+      const back = readLivery(code);
+      assert.deepEqual(back.livery, livery);
+      assert.equal(back.own, own);
+      assert.equal(liveryCode(back.livery, own, back.frame), code);
+    }
+    assert.equal(readLivery(liveryCode(livery)).frame, null);
+  }
+  const good = liveryCode(kestrel);
+  for (const bad of [
+    3,
+    null,
+    '',
+    'Bad Id',
+    'x'.repeat(40),
+    good.replace('L1', 'L9'),
+    good + '|',
+    good + '|0.1.2',
+    good.replace('kestrel', 'kes trel'),
+    good.replace('Test 7', 'a|b'),
+    good.replace('Test 7', 'x'.repeat(60))
+  ])
+    assert.equal(isPaintId(bad), false, String(bad));
+  // Measures of no craft: painted, and measured again.
+  assert.equal(readLivery(good + '|0' + '.0'.repeat(18)).frame, null);
+  // The colour schemes of earlier builds load and mean nothing any more.
+  assert.ok(isPaintId('submarine'));
+  assert.equal(readLivery('submarine'), null);
+});
+
+test('lettering: a craft wears its name without the number behind the stroke; no separators, no control characters', () => {
+  assert.equal(lettersOf('Atlas / 29'), 'Atlas');
+  assert.equal(lettersOf('Untitled / 01'), '');
+  assert.equal(cleanLettering('a|b\n' + 'c'.repeat(40), 18), 'a b ' + 'c'.repeat(14));
+});
+
+test('every design suits any craft of its kind: finite, within the shader’s limits, no brighter than paint', () => {
+  const crafts = [
+    'atlas',
+    'launcher',
+    'rocket',
+    'plane',
+    'transport-cargo',
+    'boat-large',
+    'sub-large',
+    'rover',
+    'lander'
+  ].map(k => measureFrame(preset(k)));
+  assert.ok(LIVERY_SCHEMES.length >= 12 && LIVERY_SCHEMES.length <= 16);
+  for (const s of LIVERY_SCHEMES) {
+    for (const c of s.colors) assert.ok(Math.max(...linearColor(c)) <= 0.8);
+    assert.ok(s.lines.length <= 3);
+    for (const frame of crafts)
+      for (const k of [0, 0.5, 1]) {
+        const {zones, marks} = liveryPlan({...schemeLivery(s, 'NAME'), places: [k, k, k]}, frame);
+        assert.ok(zones.length <= MAX_ZONES && marks.length <= MAX_MARKS, s.id);
+        for (const n of [
+          ...zones.flatMap(z => [...z.field, z.at, z.half, z.bend?.by ?? 0, z.bend?.from ?? 0]),
+          ...marks.flatMap(m => [m.a, m.v, m.size, m.fit])
+        ])
+          assert.ok(Number.isFinite(n), s.id);
+        for (const m of marks) assert.ok(m.size > 0 && m.fit > 0, `${s.id} ${m.what}`);
+      }
   }
 });
 
-test('unknown and absent paint ids are the default scheme', () => {
-  assert.equal(paintScheme(undefined).id, DEFAULT_PAINT);
-  assert.equal(paintScheme('from-a-newer-build').id, DEFAULT_PAINT);
+test('a craft is measured in its own direction, and gets a design for its kind', () => {
+  const kinds = {
+    atlas: 'rocket',
+    launcher: 'rocket',
+    plane: 'jet',
+    'transport-cargo': 'transport',
+    'boat-large': 'ship',
+    'sub-large': 'submarine',
+    rover: 'rover',
+    lander: 'lander'
+  };
+  for (const [key, kind] of Object.entries(kinds)) {
+    const parts = preset(key),
+      f = measureFrame(parts),
+      toPaint = paintMatrix(f);
+    assert.equal(craftKind(parts), kind, key);
+    assert.equal(craftDress(parts, true).livery.scheme, defaultScheme(kind).id);
+    for (const p of parts) {
+      const at = new Vector3(...p.p).applyMatrix4(toPaint);
+      assert.ok(at.x > -3 && at.x < f.length + 3, `${key} ${p.type} ${at.x}`);
+    }
+  }
+  const plane = preset('plane'),
+    axis = measureFrame(plane).axis,
+    family = type =>
+      partFamily(
+        plane.find(p => p.type === type),
+        axis
+      );
+  assert.equal(family('rudder'), 'fin');
+  assert.equal(family('aileron'), 'wing');
+  assert.equal(family('cockpit'), 'body');
+  assert.equal(family('jet'), 'pod');
 });
 
-test('painting copies the parts, stores the id and drops it for the default scheme', () => {
-  const parts = preset('rocket'),
-    ids = new Set([parts[1].id]),
-    painted = paintParts(parts, ids, 'submarine');
-  assert.equal(parts[1].paint, undefined);
-  assert.equal(painted[1].paint, 'submarine');
-  assert.equal(painted[0], parts[0]);
-  assert.equal('paint' in paintParts(painted, ids, DEFAULT_PAINT)[1], false);
-  assert.equal('paint' in paintParts(parts, ids, 'no-such-scheme')[1], false);
+test('an aircraft whose only command is a core built in nose up still points along its body', () => {
+  const plane = preset('plane'),
+    cockpit = plane.find(p => p.type === 'cockpit'),
+    nose = cockpit.p[2];
+  for (const p of plane) if (p.type === 'cockpit') Object.assign(p, {type: 'probe'});
+  const f = measureFrame(plane);
+  assert.equal(f.axis, '+z');
+  assert.ok(Math.abs(f.origin[2] - nose) < 1.5);
 });
 
-test('a craft keeps its paint through validation and the design save, and bad ids are rejected', () => {
+test('one design crosses the joint of two parts', () => {
+  const parts = taperedRocket(),
+    frame = measureFrame(parts),
+    {zones} = liveryPlan(schemeLivery(defaultScheme('rocket')), frame),
+    [, upper, lower] = parts,
+    joint = (upper.p[1] - spec(upper).size[1] / 2 + lower.p[1] + spec(lower).size[1] / 2) / 2,
+    slot = y => {
+      const v = new Vector3(0.7, y, 0.1).applyMatrix4(paintMatrix(frame));
+      return slotAt(zones, FAMILY.body, v.x, v.y, v.z);
+    };
+  assert.equal(slot(joint + 0.01), slot(joint - 0.01));
+});
+
+test('painting the craft leaves parts with paint of their own; giving a part back takes the craft’s', () => {
   const plain = preset('rocket'),
-    parts = paintParts(plain, new Set(plain.map(p => p.id)), 'insulation');
-  assert.ok(validateCraft({version: 1, parts}).every(p => p.paint === 'insulation'));
-  assert.ok(
-    loadCraft(JSON.parse(JSON.stringify(saveCraft(parts, 'painted')))).every(p => p.paint === 'insulation')
-  );
-  // An id of a scheme this build does not know is kept (it draws as the default scheme).
-  assert.equal(
-    validateCraft({version: 1, parts: [{...parts[0], paint: 'future-scheme'}]})[0].paint,
-    'future-scheme'
-  );
-  for (const paint of [3, '', 'Bad Id', 'x'.repeat(40), null])
+    all = paintCraft(plain, kestrel),
+    own = {...kestrel, base: 0x112233},
+    one = paintParts(all, new Set([all[1].id]), own);
+  assert.equal(plain[0].paint, undefined);
+  assert.equal(new Set(worn(all)).size, 1);
+  assert.ok(one[1].paint.startsWith('!'));
+  assert.equal(one[0], all[0]);
+  const repainted = paintCraft(one, {...kestrel, accent: 0x00ff00});
+  assert.equal(repainted[1].paint, one[1].paint);
+  assert.equal(paintParts(repainted, new Set([all[1].id]), null)[1].paint, repainted[0].paint);
+  assert.equal(craftLivery(one).livery.base, kestrel.base);
+  const dress = craftDress(one, true);
+  assert.equal(dress.of(one[1]).livery.base, 0x112233);
+  assert.equal(dress.of(one[0]).livery.base, kestrel.base);
+  // A part placed later wears what the craft wears.
+  assert.equal(dress.of({}).livery.base, kestrel.base);
+});
+
+test('a craft keeps its paint through validation and the design save, and bad codes are rejected', () => {
+  const parts = paintCraft(preset('rocket'), kestrel);
+  assert.deepEqual(worn(validateCraft({version: 1, parts})), worn(parts));
+  assert.deepEqual(worn(loadCraft(JSON.parse(JSON.stringify(saveCraft(parts, 'painted'))))), worn(parts));
+  for (const paint of [3, '', 'Bad Id', 'x'.repeat(300), null])
     assert.throws(() => validateCraft({version: 1, parts: [{...parts[0], paint}]}));
 });
 
-test('the default scheme leaves a model on the shared materials; a scheme swaps in shared variants', async () => {
-  const base = await model('tank'),
-    plain = base.clone(true),
-    a = base.clone(true),
-    b = base.clone(true);
-  paintModel(plain, undefined);
-  paintModel(a, 'submarine');
-  paintModel(b, 'submarine');
-  assert.deepEqual(materials(plain), materials(base));
-  const before = materials(base),
-    after = materials(a);
-  assert.deepEqual(after, materials(b), 'one variant per material and scheme');
-  let repainted = 0;
-  after.forEach((material, i) => {
-    assert.ok(material instanceof PartMaterial);
-    assert.equal(material.name, before[i].name);
-    assert.equal(material.customProgramCacheKey(), before[i].customProgramCacheKey());
-    if (before[i].role) {
-      assert.notEqual(material, before[i]);
-      repainted++;
-    } else assert.equal(material, before[i], `${material.name} has no paint role`);
-  });
-  assert.ok(repainted > 0);
-  // The shared originals are untouched.
-  assert.ok(Math.max(...before.find(m => m.role === 'body').color.toArray()) > 0.5);
-});
-
-test('paint survives the flight save, the world save and the game record', async () => {
-  const {Flight} = await import('../dist/core.js');
+test('what takes off carries livery and measures on every part, through staging and every save', async () => {
   const {saveFlight, loadFlight} = await import('../dist/flight-save.js');
   const {worldFromFlight, validateWorld, flightFromWorld} = await import('../dist/world-save.js');
   const {gameRecord, validateGame, editingParts} = await import('../dist/game-save.js');
-  const plain = preset('launcher'),
-    parts = paintParts(plain, new Set(plain.slice(0, 3).map(p => p.id)), 'gold'),
-    expected = parts.map(p => p.paint ?? null),
+  const design = preset('launcher'),
+    parts = frozenLivery(design, 'Pioneer / 07'),
+    frame = measureFrame(design),
     f = new Flight(parts, 'orbit');
   try {
+    for (const p of f.parts) {
+      const known = readLivery(p.paint);
+      assert.equal(known.livery.name, 'Pioneer');
+      assert.ok(Math.abs(known.frame.length - frame.length) < 0.01);
+    }
+    // What is left of it later is dressed by the measures it took off with.
+    const rest = f.parts.slice(-3),
+      dress = craftDress(rest, false);
+    assert.ok(Math.abs(dress.of(rest[0]).frame.length - frame.length) < 0.01);
     const saved = JSON.parse(JSON.stringify(saveFlight(f))),
-      // The quick save stores exactly this record.
       loaded = loadFlight(saved);
-    assert.deepEqual(
-      loaded.parts.map(p => p.paint ?? null),
-      expected
-    );
+    assert.deepEqual(worn(loaded.parts), worn(parts));
     loaded.dispose();
     const world = validateWorld(JSON.parse(JSON.stringify(worldFromFlight(saved)))),
       again = loadFlight(flightFromWorld(world, world.vessels[0].vesselId));
-    assert.deepEqual(
-      again.parts.map(p => p.paint ?? null),
-      expected
-    );
+    assert.deepEqual(worn(again.parts), worn(parts));
     again.dispose();
-    const game = validateGame(
-      JSON.parse(
-        JSON.stringify(gameRecord({world, draft: {parts, name: 'Painted', bay: 'vab', environment: 'land'}}))
-      )
-    );
-    assert.deepEqual(
-      editingParts(game).map(p => p.paint ?? null),
-      expected
-    );
+    const draft = {parts: paintCraft(design, kestrel), name: 'Painted', bay: 'vab', environment: 'land'},
+      game = validateGame(JSON.parse(JSON.stringify(gameRecord({world, draft}))));
+    assert.deepEqual(worn(editingParts(game)), worn(draft.parts));
   } finally {
     f.dispose();
   }
 });
 
-test('the engine cover wears the paint of the stage it stands on and follows a repaint', async () => {
-  const {Object3D} = await import('three');
+test('dressing shares the buffers of equal parts, hangs them in paint space and gives back only its own', async () => {
+  const parts = frozenLivery(preset('launcher'), 'Pioneer'),
+    craft = craftDresser(parts, craftDress(parts, false), 'high'),
+    tanks = parts.filter(p => p.type === 'tank'),
+    source = await model('tank'),
+    [a, b] = tanks.map(p => {
+      const visual = source.clone(true);
+      dressPart(visual, p, craft);
+      return visual;
+    }),
+    body = root => meshes(root).find(m => m.material instanceof LiveryPartMaterial);
+  assert.ok(body(a) && body(b));
+  assert.equal(body(a).material, body(b).material, 'one material per craft and recipe');
+  assert.notEqual(body(a).geometry, body(b).geometry);
+  assert.equal(body(a).geometry.getAttribute('position'), body(b).geometry.getAttribute('position'));
+  const rowA = body(a).geometry.getAttribute('paintX').array,
+    rowB = body(b).geometry.getAttribute('paintX').array,
+    apart = tanks[1].p[1] - tanks[0].p[1];
+  assert.ok(Math.abs(rowA[3] - rowB[3] - apart) < 1e-3, 'their stations differ as the parts do');
+  const shared = meshes(source)[0].geometry;
+  let disposed = 0;
+  shared.addEventListener('dispose', () => disposed++);
+  undress(a);
+  assert.equal(disposed, 0);
+  assert.ok(shared.getAttribute('position') && shared.index);
+  // Bare metal, glass and rubber stay as they are.
+  const before = materials(source),
+    after = materials(b);
+  after.forEach((m, i) => {
+    if (!before[i].role) assert.equal(m, before[i], before[i].name);
+  });
+});
+
+test('a skin of its own shape wears the craft’s one material, with seams and girth on every vertex', () => {
+  for (const parts of [taperedRocket(), shapedJet()]) {
+    const craft = craftDresser(parts, craftDress(parts, true), 'high'),
+      plain = skinMaterial(liveryLook(craft.dress.livery, craft.dress.frame), 'high'),
+      found = new Set();
+    for (const p of parts) {
+      const {shape} = spec(p);
+      if (!shape) continue;
+      const visual = new Group();
+      for (const piece of buildSkin(shape)) visual.add(new Mesh(piece.geometry, plain));
+      dressPart(visual, p, craft);
+      for (const mesh of meshes(visual)) {
+        assert.ok(mesh.material instanceof SkinMaterial);
+        found.add(mesh.material);
+        for (const name of ['seam', 'girth', 'skin'])
+          assert.equal(
+            mesh.geometry.getAttribute(name).count,
+            mesh.geometry.getAttribute('position').count,
+            `${shape.kind} ${mesh.name} ${name}`
+          );
+        assert.ok(mesh.geometry.getAttribute('girth').array.every(v => v >= 0));
+      }
+    }
+    assert.equal(found.size, 1);
+  }
+});
+
+test('fittings stay on their body, differ from part to part and are the same for the same seed', () => {
+  const shape = {
+      kind: 'body',
+      length: 5,
+      front: {w: 2.5, h: 2.5, n: 2},
+      rear: {w: 2.5, h: 2.5, n: 2},
+      use: 'tank'
+    },
+    of = (seed, style) => bodyDetails(shape, {style, seed}),
+    seeds = [3, 10, 17, 24, 31];
+  for (const style of ['rocket', 'ship', 'submarine', 'rover', 'lander']) {
+    assert.deepEqual(of(3, style), of(3, style));
+    if (style !== 'lander')
+      assert.ok(new Set(seeds.map(seed => JSON.stringify(of(seed, style)))).size >= 2, style);
+    for (const seed of seeds) {
+      const list = of(seed, style);
+      for (const d of list) assert.ok(Math.abs(d.y) + d.half[1] < 2.5);
+      const p = detailGeometry(shape, list).getAttribute('position');
+      for (let i = 0; i < p.count; i++) {
+        const off = Math.hypot(p.getX(i), p.getZ(i)) - 1.25;
+        assert.ok(off > -0.004 && off < 0.003, `${off} m off the skin`);
+      }
+    }
+  }
+});
+
+test('the engine cover wears the livery of the craft its engine was dressed with', async () => {
   const {engineShrouds, syncEngineShrouds} = await import('../dist/engine-shrouds.js');
   const source = await model('engine-shroud'),
-    plain = preset('launcher'),
-    spec = engineShrouds(plain)[0];
-  assert.ok(spec, 'the launcher has a covered engine');
-  const objects = new Map(plain.map(p => [p.id, new Object3D()])),
-    coverMaterials = () => materials(objects.get(spec.engineId).userData.engineShroud);
-  syncEngineShrouds(plain, objects, source);
-  const unpainted = coverMaterials();
-  assert.deepEqual(unpainted, materials(source));
-  const painted = paintParts(plain, new Set([spec.supportId]), 'insulation');
-  syncEngineShrouds(painted, objects, source);
-  assert.notDeepEqual(coverMaterials(), unpainted);
-  // Painting the engine itself does not change the cover.
-  syncEngineShrouds(paintParts(painted, new Set([spec.engineId]), 'submarine'), objects, source);
-  const after = objects.get(spec.engineId).userData.engineShroud;
-  syncEngineShrouds(paintParts(painted, new Set([spec.engineId]), 'red'), objects, source);
-  assert.equal(objects.get(spec.engineId).userData.engineShroud, after);
-  syncEngineShrouds(plain, objects, source);
-  assert.deepEqual(coverMaterials(), unpainted);
+    parts = preset('launcher'),
+    cover = engineShrouds(parts)[0],
+    dresser = craftDresser(parts, craftDress(parts, true), 'high'),
+    objects = new Map(parts.map(p => [p.id, new Object3D()]));
+  assert.ok(cover, 'the launcher has a covered engine');
+  syncEngineShrouds(parts, objects, source);
+  assert.deepEqual(materials(objects.get(cover.engineId).userData.engineShroud), materials(source));
+  const dressed = new Map(parts.map(p => [p.id, new Object3D()]));
+  for (const o of dressed.values()) o.userData.dressCover = (c, engine) => dressCover(c, engine, dresser);
+  syncEngineShrouds(parts, dressed, source);
+  assert.ok(
+    materials(dressed.get(cover.engineId).userData.engineShroud).some(m => m instanceof LiveryPartMaterial)
+  );
 });
 
 test('radiator panels and dish reflectors are not painted; a floodlight lens is lit', async () => {
@@ -182,6 +371,6 @@ test('radiator panels and dish reflectors are not painted; a floodlight lens is 
   const lens = materials(await tune('floodlight', 'lamp')).find(m => /Optical/.test(m.name));
   assert.ok(lens.emissiveIntensity * Math.max(...lens.emissive.toArray()) > 4);
   // The same names in an ordinary model keep their recipes.
-  const window_ = materials(await tune('capsule')).find(m => /Optical/.test(m.name));
+  const window_ = materials(await tune('cockpit')).find(m => /Optical/.test(m.name));
   assert.equal(window_.emissiveIntensity * Math.max(...window_.emissive.toArray()), 0);
 });

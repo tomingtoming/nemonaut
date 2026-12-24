@@ -24,7 +24,8 @@
 // failure path, command parts first, then batteries, one more for every FAILURE_STEP K.
 // Temperature is intensive: a vessel that splits gives both halves its temperature; vessels that join
 // take the capacity-weighted mean.
-import {PARTS} from './catalog.js';
+import type {Shaped} from './shape.js';
+import {spec} from './catalog.js';
 import {THERMAL} from './thermal.js';
 import {sharedPhysics} from './physics.js';
 
@@ -44,14 +45,14 @@ export const VESSEL_HEAT = Object.freeze({
   failureStep: 10,
   g0: 9.80665
 });
-type HeatPart = {id: string; type: string};
+type HeatPart = Shaped & {id: string};
 /** True for parts that are not hull: thin panels with a thermal balance of their own. */
-const isPanel = (type: string): boolean => !!(PARTS[type].solarPower || PARTS[type].radiatorArea);
+const isPanel = (p: Shaped): boolean => !!(spec(p).solarPower || spec(p).radiatorArea);
 const boxArea = ([x, y, z]: readonly number[]): number => 2 * (x * y + y * z + z * x);
 /** J/K of the whole vessel: dry mass times specific heat. */
 export function vesselHeatCapacity(parts: readonly HeatPart[]): number {
   return parts.reduce(
-    (sum, p) => sum + Math.max(1, PARTS[p.type].mass) * (PARTS[p.type].heatCapacity || THERMAL.heatCapacity),
+    (sum, p) => sum + Math.max(1, spec(p).mass) * (spec(p).heatCapacity || THERMAL.heatCapacity),
     0
   );
 }
@@ -60,10 +61,10 @@ export function hullRadiation(parts: readonly HeatPart[]): {area: number; emitti
   let area = 0,
     emitting = 0;
   for (const p of parts) {
-    if (isPanel(p.type)) continue;
-    const a = boxArea(PARTS[p.type].size);
+    if (isPanel(p)) continue;
+    const a = boxArea(spec(p).size);
     area += a;
-    emitting += a * (PARTS[p.type].emissivity || THERMAL.emissivity);
+    emitting += a * (spec(p).emissivity || THERMAL.emissivity);
   }
   return {area, emitting};
 }
@@ -73,7 +74,7 @@ export function radiatorRadiation(
   failed: (id: string) => boolean = () => false
 ): number {
   return parts.reduce((sum, p) => {
-    const d = PARTS[p.type];
+    const d = spec(p);
     return d.radiatorArea && !failed(p.id)
       ? sum + d.radiatorArea * (d.emissivity || THERMAL.emissivity)
       : sum;
@@ -83,7 +84,7 @@ export function radiatorRadiation(
 export function engineWasteHeat(parts: readonly HeatPart[], thrust: ReadonlyMap<string, number>): number {
   let power = 0;
   for (const p of parts) {
-    const d = PARTS[p.type],
+    const d = spec(p),
       force = thrust.get(p.id) || 0;
     if (force > 0 && d.thrustMedium === 'independent' && d.isp)
       power += VESSEL_HEAT.wasteHeatFraction * 0.5 * force * d.isp * VESSEL_HEAT.g0;
@@ -163,8 +164,8 @@ export function overheatVictim(
 ): string | null {
   if (!(temperature > VESSEL_HEAT.limit)) return null;
   const order = [
-    ...parts.filter(p => PARTS[p.type].control),
-    ...parts.filter(p => PARTS[p.type].battery && !PARTS[p.type].control)
+    ...parts.filter(p => spec(p).control),
+    ...parts.filter(p => spec(p).battery && !spec(p).control)
   ];
   const due = Math.min(
     order.length,

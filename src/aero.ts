@@ -1,24 +1,28 @@
+import {foldedBox, isFolded} from './solar-wings.js';
 import {wingLoads, type WingSectionState} from './wing-loads.js';
 import {
   panelAspect,
+  sectionSound,
   wingAspects,
   wingSurfaces,
   wingThickness,
   type AspectPart,
   type WingSurface
 } from './wing-aspect.js';
+import {deflected, wingSections} from './wing-section.js';
 import * as T from 'three';
-import {PARTS, type PartVector} from './catalog.js';
+import type {Shaped} from './shape.js';
+import {spec, type PartVector} from './catalog.js';
 import {fuelMass, type FuelMap} from './resources.js';
 import {partRotation, partPointToVessel} from './part-frame.js';
 export {partRotation} from './part-frame.js';
 /** Minimal part shape for pose helpers: catalogue type plus local position and Euler rotation. */
-export interface AeroPart {
-  type: string;
+export interface AeroPart extends Shaped {
   p: PartVector;
   r: PartVector;
+  solarOpen?: boolean;
 }
-export interface MassPart extends Pick<AeroPart, 'type'> {
+export interface MassPart extends Pick<AeroPart, 'type' | 'shape'> {
   id: string;
   fuelLoad?: number;
 }
@@ -53,17 +57,25 @@ export function partMass(
   ballast = 0,
   thermal: ReadonlyMap<string, {ablator?: number}> | null = null
 ): number {
-  const d = PARTS[p.type];
+  const d = spec(p);
   return (
     d.mass + fuelMass(p, fuel) + (d.ballast || 0) * ballast + (thermal?.get(p.id)?.ablator ?? d.ablator ?? 0)
   );
 }
 export function partCenter(p: AeroPart): T.Vector3 {
-  const d = PARTS[p.type];
-  return partPointToVessel(p, d.massCenter || [0, 0, 0]);
+  const d = spec(p);
+  // A folded solar wing is a pack at its root.
+  return partPointToVessel(p, isFolded(p) ? foldedBox(p.type).center : d.massCenter || [0, 0, 0]);
+}
+/**
+ * The middle of a part's box, for everything that measures out its extent. The catalogue's boxes stand about the
+ * mass centre; a shaped part's box is its shape's, about its datum, and its mass centre may lie off the middle.
+ */
+export function boxCenter(p: AeroPart): T.Vector3 {
+  return p.shape ? partPointToVessel(p, [0, 0, 0]) : partCenter(p);
 }
 export function aeroPoint(p: AeroPart): T.Vector3 {
-  const d = PARTS[p.type];
+  const d = spec(p);
   return partPointToVessel(p, d.ac || [0, 0, 0]);
 }
 /** Wing area of a craft: all surfaces, and weighted by how level they lie, with their mean chord. */
@@ -72,7 +84,7 @@ export function aeroAnalysis(parts: readonly AeroPart[]): AeroAnalysis {
     chord = 0,
     area = 0;
   for (const p of parts) {
-    const d = PARTS[p.type];
+    const d = spec(p);
     if (!d.wing) continue;
     const normal = new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)),
       w = d.wing * normal.y ** 2;
@@ -124,7 +136,7 @@ export function neutralPoint(
     lift = 0,
     moment = 0;
   for (const p of parts) {
-    const d = PARTS[p.type];
+    const d = spec(p);
     if (!d.wing) continue;
     const rotation = partRotation(p),
       normal = new T.Vector3(0, 0, 1).applyQuaternion(rotation),
@@ -151,8 +163,8 @@ export function neutralPoint(
  * How far (degrees) a flap of `type` stands at `position`: its setting at a whole stage, and between two
  * stages as it travels from one to the next (Flight.flapPosition).
  */
-export function flapSetting(type: string, position: number): number {
-  const angles = PARTS[type].flapAngles;
+export function flapSetting(part: Shaped, position: number): number {
+  const angles = spec(part).flapAngles;
   if (!angles || !(position > 0)) return 0;
   const stage = Math.min(Math.floor(position), angles.length),
     from = stage ? angles[stage - 1] : 0;
@@ -160,7 +172,7 @@ export function flapSetting(type: string, position: number): number {
 }
 /** Positive local X rotation moves the trailing edge toward local -Z. Keep mirrored panels down together. */
 export function flapDeflection(p: AeroPart, stage: number): number {
-  const degrees = flapSetting(p.type, stage);
+  const degrees = flapSetting(p, stage);
   if (!degrees) return 0;
   const normal = new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p));
   return T.MathUtils.degToRad(normal.y < 0 ? -degrees : degrees);
@@ -179,7 +191,7 @@ export function craftSurfaceForces<P extends AspectPart>(
     deflection = () => 0,
     aspects = wingAspects(parts),
     surfaces = wingSurfaces(parts),
-    sections
+    sections = wingSections(parts, () => 0, 0, aspects)
   }: {
     velocity: T.Vector3;
     density: number;
@@ -190,7 +202,7 @@ export function craftSurfaceForces<P extends AspectPart>(
     sections?: ReadonlyMap<string, WingSectionState>;
   }
 ): Map<string, SurfaceForce> {
-  const wings = parts.filter(p => PARTS[p.type].wing),
+  const wings = parts.filter(p => spec(p).wing),
     loads = wingLoads(
       wings.map(p => {
         const wake = surfaces.get(p.id);
@@ -198,12 +210,11 @@ export function craftSurfaceForces<P extends AspectPart>(
           orientation: partRotation(p),
           velocity,
           medium: density,
-          angle: deflection(p),
-          area: PARTS[p.type].wing ?? 0,
-          aspect: aspects.get(p.id) ?? panelAspect(p.type),
-          soundSpeed,
-          thickness: wingThickness(p.type),
-          section: sections?.get(p.id),
+          ...deflected(p, deflection(p), sections.get(p.id), (density * velocity.lengthSq()) / 2),
+          area: spec(p).wing ?? 0,
+          aspect: aspects.get(p.id) ?? panelAspect(p),
+          soundSpeed: sectionSound(p, soundSpeed),
+          thickness: wingThickness(p),
           surface: wake && {...wake, point: aeroPoint(p)}
         };
       })
@@ -212,7 +223,7 @@ export function craftSurfaceForces<P extends AspectPart>(
 }
 /** `soundSpeed` (m/s) is that of the fluid (planet.ts atmosphere(); Infinity in water). */
 export function surfaceForce(
-  p: Pick<AeroPart, 'type'>,
+  p: Pick<AeroPart, 'type' | 'shape'>,
   orientation: T.Quaternion,
   velocity: T.Vector3,
   density: number,
@@ -223,7 +234,7 @@ export function surfaceForce(
   /** High-lift and spoiler state of the section (wing-section.ts); clean when absent. */
   section?: WingSectionState
 ): SurfaceForce {
-  const area = PARTS[p.type].wing;
+  const area = spec(p).wing;
   const [result] = wingLoads([
     {
       orientation,
@@ -231,9 +242,9 @@ export function surfaceForce(
       medium: density,
       angle: deflection,
       area: area ?? NaN,
-      aspect: aspect ?? (area === undefined ? NaN : panelAspect(p.type)),
-      soundSpeed,
-      thickness: area === undefined ? NaN : wingThickness(p.type),
+      aspect: aspect ?? (area === undefined ? NaN : panelAspect(p)),
+      soundSpeed: sectionSound(p, soundSpeed),
+      thickness: area === undefined ? NaN : wingThickness(p),
       section
     }
   ]);
@@ -269,7 +280,7 @@ export function surfaceForceScale(
   return ratio > 1 ? 1 / ratio : 1;
 }
 export function controlAxes(p: ControlPart): ControlAxes {
-  const axis = PARTS[p.type].controlAxis;
+  const axis = spec(p).controlAxis;
   return {
     pitch: p.controlPitch ?? (axis === 'auto' || axis === 'pitch'),
     yaw: p.controlYaw ?? (axis === 'auto' || axis === 'yaw'),
@@ -277,7 +288,7 @@ export function controlAxes(p: ControlPart): ControlAxes {
   };
 }
 export function controlDeflection(p: ControlPart, com: T.Vector3, commands: ControlCommands): number {
-  const d = PARTS[p.type];
+  const d = spec(p);
   if (!d.controlAxis || p.controlEnabled === false) return 0;
   const n = new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)),
     moment = aeroPoint(p).sub(com).cross(n),

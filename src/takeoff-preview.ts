@@ -67,7 +67,11 @@ export function createTakeoffRequest(
     hz
   };
 }
-export function runTakeoffPreview({flight, pilot: p, seconds, hz}: TakeoffRequest): TakeoffPreview {
+/** `onSecond` hears of every second of the departure flown, from 1. */
+export function runTakeoffPreview(
+  {flight, pilot: p, seconds, hz}: TakeoffRequest,
+  onSecond?: (second: number) => void
+): TakeoffPreview {
   if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 60 || ![60, 120].includes(hz))
     throw Error('Invalid forecast horizon');
   const clone = loadFlight(flight);
@@ -86,6 +90,7 @@ export function runTakeoffPreview({flight, pilot: p, seconds, hz}: TakeoffReques
   const begin = performance.now();
   try {
     for (let i = 0; i < seconds * hz && !clone.crashed; i++) {
+      if (i && i % hz === 0) onSecond?.(i / hz);
       clone.step(1 / hz, pilot.update(clone, 1 / hz));
       wheelTrack = extendWheelTrack(wheelTrack, clone.telemetry.wheelContacts || []);
       const center = centerOfMass(clone),

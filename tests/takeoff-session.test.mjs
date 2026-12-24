@@ -141,7 +141,9 @@ test('ready state expires before the UI offers a stale start', async () => {
   try {
     await s.prepare(f, target);
     assert.equal(s.readyFor(f, target), true);
-    f.universalTime += 6;
+    for (let i = 0; i < 20 * 60; i++) f.step(1 / 60, {});
+    assert.equal(s.readyFor(f, target), true, 'a craft on its brakes stays as it was forecast');
+    f.universalTime += 100;
     assert.equal(s.readyFor(f, target), false);
     assert.equal(s.state, 'idle');
     assert.equal(f.throttle, 0);

@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {bodyUp, relativeMotion, MOON, type OrbitState} from './celestial.js';
+import {bodyUp, circlesMoon, relativeMotion, type OrbitState} from './celestial.js';
 import {hasVacuumEngine} from './engine-medium.js';
 import {canControl} from './fleet.js';
 import {instrumentForward} from './command-frame.js';
@@ -46,11 +46,5 @@ export function setAscentAttitude(f: AscentAttitudeFlight, pitch: number): T.Vec
 export function lunarOrbitReached(
   orbit: Pick<OrbitState, 'bodyId' | 'energy' | 'periapsis' | 'apoapsis'> | null | undefined
 ): boolean {
-  return (
-    !!orbit &&
-    orbit.bodyId === 'moon' &&
-    orbit.energy < 0 &&
-    orbit.periapsis > 1000 &&
-    orbit.apoapsis + MOON.radius < MOON.sphereOfInfluence
-  );
+  return !!orbit && orbit.periapsis > 1000 && circlesMoon(orbit);
 }

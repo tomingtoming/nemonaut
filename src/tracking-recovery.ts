@@ -7,9 +7,12 @@ import {selectWorldVessel, worldTrackingList, retireWorldVessel} from './world-o
 import {formatDuration} from './orbit-plan.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
+import {nameField} from './name-field.js';
+import {renameParked} from './craft-rename.js';
 import {metrics} from './metrics.js';
 import {$, errorMessage, showModal} from './ui-common.js';
 import {recoveryResult, type RecoveryResult} from './recovery-result.js';
+import {playerName} from './player-name.js';
 function hasMapOrbit<R extends {position?: unknown; segments?: unknown}>(
   row: R
 ): row is R & {position: NonNullable<R['position']>; segments: NonNullable<R['segments']>} {
@@ -44,7 +47,27 @@ export function openTracking(focusId: string | null = null) {
       row.style.setProperty('--vessel-color', TRACKING_COLORS[index % TRACKING_COLORS.length]);
       const name = document.createElement('strong'),
         description = document.createElement('p');
-      name.textContent = index + 1 + '. ' + item.name;
+      const field = nameField(
+          (id, chosen) => {
+            if (!renameParked(id, chosen)) return;
+            const next = playerName(chosen);
+            item.name = item.name.replace(item.vesselName, () => next);
+            item.vesselName = next;
+            showName();
+            // The line under the map says it too.
+            map.refresh();
+          },
+          {keepFocus: true}
+        ),
+        showName = () =>
+          field.show(
+            String(item.id),
+            item.vesselName,
+            index + 1 + '. ',
+            item.name.slice(item.vesselName.length)
+          );
+      showName();
+      name.append(field.element);
       // The card itself selects the vessel on the map (its buttons act on it).
       const select = () => {
         map.select(item.id);
@@ -52,7 +75,7 @@ export function openTracking(focusId: string | null = null) {
           other.classList.toggle('selectedVessel', other === row);
       };
       row.addEventListener('click', e => {
-        if (!(e.target instanceof Element && e.target.closest('button'))) select();
+        if (!(e.target instanceof Element && e.target.closest('button,input'))) select();
       });
       description.textContent =
         item.parts +
@@ -224,8 +247,6 @@ export function showRecovery(result: RecoveryResult, tracking = false): void {
     };
   band.className = 'eyebrow';
   band.textContent = '回収完了';
-  // The player's own name stays as it is in every language.
-  title.translate = false;
   title.textContent = result.name;
   deed.className = 'recoveryDeed';
   deed.textContent = result.deed;

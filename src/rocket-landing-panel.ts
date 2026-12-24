@@ -16,8 +16,10 @@ import {
   registerAutopilot
 } from './autopilot-status.js';
 import {CapsuleLanding} from './capsule-landing.js';
-import {PARTS} from './catalog.js';
-import {MOON, referenceBody} from './celestial.js';
+import {spec} from './catalog.js';
+import {bodyById, satelliteById} from './bodies.js';
+import {named} from './body-names.js';
+import {referenceBody} from './celestial.js';
 import type {Flight} from './core.js';
 import {DELIVERY_SITES} from './delivery-sites.js';
 import {PRIMARY} from './celestial.js';
@@ -147,7 +149,7 @@ export function mountRocketLanding(
     };
   /** A craft that could ever be landed by this: a rocket, or anything that has a parachute left. */
   const suits = (f: Flight): boolean =>
-    !f.crashed && ((f.rocketAxes && hasVacuumEngine(f.parts)) || f.parts.some(p => PARTS[p.type].parachute));
+    !f.crashed && ((f.rocketAxes && hasVacuumEngine(f.parts)) || f.parts.some(p => spec(p).parachute));
   const byCapsule = (f: Flight): boolean => {
     if (referenceBody(f.pos, f.universalTime).id !== 'planet') return false;
     const chutes = [...f.chutes.values()].map(c => c.status).join();
@@ -180,7 +182,8 @@ export function mountRocketLanding(
         };
       } else {
         const {forecast, goal} = RocketLanding.plan(f, settings).plan,
-          place = pointFromUnit(goal.body.id, forecast.place);
+          place = pointFromUnit(goal.body.id, forecast.place),
+          moon = satelliteById(goal.body.id);
         expected = {
           flight: f,
           refusal: '',
@@ -189,10 +192,7 @@ export function mountRocketLanding(
             miss: settings.target ? pointDistance(place, settings.target) : NaN,
             touchdown: forecast.touchdown,
             deltaV: forecast.deltaV,
-            home:
-              goal.body.id === 'moon'
-                ? homeBudget(f, forecast.deltaV, forecast.place, forecast.touchdown)
-                : null
+            home: moon ? homeBudget(f, forecast.deltaV, forecast.place, forecast.touchdown, moon) : null
           }
         };
       }
@@ -227,7 +227,10 @@ export function mountRocketLanding(
     landedNews = done;
     refusedAt = Infinity;
     message = done
-      ? reason + ' · ' + where + (f.orbit?.bodyId === 'moon' ? ' · ' + TAKE_OFF : '')
+      ? reason +
+        ' · ' +
+        where +
+        (satelliteById(f.orbit?.bodyId) ? ' · ' + named(TAKE_OFF, f.orbit?.body) : '')
       : '停止：' + reason + ' · 着陸のボタンで今の状態から再開';
     noteAutopilotStop(
       LANDING_NAME,
@@ -417,7 +420,7 @@ export function mountRocketLanding(
             'マニューバ ' +
             back +
             '件を戻しました' +
-            (back < count ? '（月・会合のマニューバは、軌道が変わったため作り直してください）' : '');
+            (back < count ? '（衛星・会合のマニューバは、軌道が変わったため作り直してください）' : '');
           noteAutopilotStart();
           refresh();
         },
@@ -531,10 +534,7 @@ export function mountRocketLanding(
           message = '';
           refusedAt = Infinity;
         }
-        setText(
-          targetName,
-          point ? name || (point.body === 'moon' ? MOON.name : PRIMARY.name) + 'の地点' : 'なし'
-        );
+        setText(targetName, point ? name || bodyById(point.body).name + 'の地点' : 'なし');
         setText(targetText, point ? pointText(point) : 'この先の降りやすい場所に着陸します');
         // Without a target the first of the two numbers waits for the second: only a removed one is wiped.
         if (point || filled) {
@@ -844,4 +844,4 @@ export function mountRocketLanding(
 }
 /** The way up again. */
 export const TAKE_OFF =
-  '月から上がるには「機器」→「自動投入」（手で飛ぶなら「機体」パネルの「月面から再離陸・周回へ」）';
+  'モナカから上がるには「機器」→「自動投入」（手で飛ぶなら「機体」パネルの「モナカから再離陸・周回へ」）';

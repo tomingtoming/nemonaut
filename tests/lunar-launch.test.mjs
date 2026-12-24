@@ -215,7 +215,7 @@ test('refused with the reason and the numbers before anything is lit', () => {
     orbit(high, MOON, 60000);
     assert.throws(
       () => planLunarLaunch(high, {altitude: 30000, inclination: null, south: false}),
-      /すでに月を回る軌道/
+      /すでにモナカを回る軌道/
     );
   } finally {
     leaning.dispose();

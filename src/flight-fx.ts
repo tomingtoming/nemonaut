@@ -9,11 +9,12 @@
 //  - Budgets (particles alive, emission rates) come from the render tier.
 import * as T from 'three';
 import type {Flight} from './core.js';
+import {clearWake, updateWake} from './ship-wake.js';
 import {bodyState, referenceBody} from './celestial.js';
 import {atmosphere} from './planet.js';
 import {surfaceVelocity} from './surface-frame.js';
-import {SUN_DIRECTION} from './power.js';
-import {PARTS} from './catalog.js';
+import {SUNLIGHT} from './sunlight.js';
+import {spec} from './catalog.js';
 import {fleet} from './fleet.js';
 import type {RenderTier} from './render-quality.js';
 import {sceneCore, objects} from './scene.js';
@@ -335,7 +336,7 @@ function vesselExtent(flight: Flight): typeof extent {
     extentParts = flight.parts;
     extent.length = 0;
     for (const p of flight.parts) {
-      const size = PARTS[p.type].size;
+      const size = spec(p).size;
       extent.push({center: new T.Vector3(...p.p), radius: Math.hypot(...size) * 0.5});
     }
   }
@@ -354,6 +355,8 @@ export function updateFlightEffects(flight: Flight): void {
     dt = Math.min(0.1, Math.max(0, step)),
     // A warped or rewound clock: let the cloud age, emit nothing.
     steady = step > 0 && step < 0.25;
+  fx.lamp.visible = true;
+  updateWake(flight, sceneCore().scene, camera.position);
   lastTime = time;
   clock += dt;
   const body = referenceBody(flight.pos, time),
@@ -555,7 +558,7 @@ export function updateFlightEffects(flight: Flight): void {
   // Lighting of the smoke: the scene's own sun and sky light, as the scenery set them this frame.
   // The scenery keeps the sun lit for the far side of the planet too: smoke near the ground is in the
   // planet's shadow once the sun is below the local horizon.
-  const daylight = T.MathUtils.smoothstep(up.dot(SUN_DIRECTION), -0.12, 0.08);
+  const daylight = T.MathUtils.smoothstep(up.dot(SUNLIGHT), -0.12, 0.08);
   sunColor.copy(sun.color).multiplyScalar(sun.intensity * 0.62 * daylight);
   ambientColor
     .copy(ambient.color)
@@ -595,7 +598,7 @@ export function updateFlightEffects(flight: Flight): void {
     up,
     particles.origin.dot(up) - centre.dot(up) - body.radius,
     speed > 20 ? relative : zero,
-    SUN_DIRECTION,
+    SUNLIGHT,
     sunColor,
     ambientColor,
     lampAt,
@@ -613,6 +616,7 @@ export function releaseFlightEffects(): void {
   for (const e of exhaust) releasePlume(e.mesh);
   exhaust.length = 0;
   clearPartGlow();
+  clearWake();
   glowActive = false;
   extentParts = null;
   lastTime = null;
@@ -623,4 +627,6 @@ export function releaseFlightEffects(): void {
   effects.sheath.hide();
   effects.lamp.intensity = 0;
   effects.flash.intensity = 0;
+  // (Out of the hall: another number of lights is another program for everything in it.)
+  effects.lamp.visible = false;
 }

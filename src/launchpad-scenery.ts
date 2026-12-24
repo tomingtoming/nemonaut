@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {PLANET} from './planet.js';
-import {SUN_DIRECTION} from './power.js';
+import {SUNLIGHT} from './sunlight.js';
 import {fixedToInertial, overWater} from './surface-frame.js';
 import {
   FLAT_PAD_MATERIALS,
@@ -200,7 +200,7 @@ export function addLaunchpad(parent: T.Object3D, source: T.Object3D | null | und
   pad.add(
     lampGlows(lamps, groundScenery, (glows, camera, renderer) => {
       const e = glows.matrixWorld.elements,
-        elevation = up.set(e[4], e[5], e[6]).normalize().dot(SUN_DIRECTION);
+        elevation = up.set(e[4], e[5], e[6]).normalize().dot(SUNLIGHT);
       // Lamps come on while the sun is still up: fully lit below 4 degrees, off above 11.
       groundScenery.night.value = 1 - T.MathUtils.smoothstep(elevation, 0.07, 0.19);
       groundScenery.time.value = (performance.now() / 1000) % 3600;

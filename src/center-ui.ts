@@ -9,7 +9,7 @@ import {frameTrackedVessel} from './camera-up.js';
 import {historyActionLabel} from './departure-mode.js';
 import {formatUniversalTime} from './universal-time.js';
 import {fleet} from './fleet.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {CENTER_FACILITIES, centerGuidance} from './center-facilities.js';
 import {SpaceCenter} from './space-center.js';
 import {flightFromWorld, type SavedWorld} from './world-save.js';
@@ -29,6 +29,7 @@ import {parkFlight, persistWorkspace} from './workspace-ui.js';
 import {restoreFlight} from './quick-save.js';
 import {finishPractice} from './launch-ui.js';
 import {transit} from './transition-veil.js';
+import {playerName} from './player-name.js';
 /**
  * Into a workshop behind the veil (the hall's first frame compiles its shaders). `samples`: the aircraft
  * samples are offered on arrival when the starter rocket stands in the horizontal bay.
@@ -59,9 +60,9 @@ function refreshHistory() {
     row.textContent =
       formatUniversalTime(event.universalTime) +
       ' · ' +
-      event.name +
+      playerName(event.name) +
       ' · ' +
-      historyActionLabel(event) +
+      historyActionLabel(event, events) +
       ' · ' +
       event.parts +
       '部品' +
@@ -121,18 +122,18 @@ export function refreshCenter() {
   }
   const name = $('#craftName', 'input').value;
   $('#centerDraft', 'p').textContent =
-    name + ' · ' + state.parts.length + '部品 · ' + state.bayMode.toUpperCase();
+    playerName(name) + ' · ' + state.parts.length + '部品 · ' + state.bayMode.toUpperCase();
   const centerWorld = state.parkedWorld,
     active =
       centerWorld?.vessels.find(v => v.vesselId === centerWorld.activeVesselId) || centerWorld?.vessels[0];
   // Other craft: the ones with a control part. Spent stages and wreckage are not "craft" to a player.
   const others = (centerWorld?.vessels ?? []).filter(
-    v => v !== active && v.parts.some(p => PARTS[p.type].control)
+    v => v !== active && v.parts.some(p => spec(p).control)
   ).length;
   $('#centerResume', 'button').disabled = !state.centerReady || !active;
   const flightInfo =
     active && centerWorld
-      ? (active.vesselName || centerWorld.flightMeta?.name || '機体') +
+      ? (playerName(active.vesselName) || '機体') +
         ' · T+ ' +
         active.state.time.toFixed(1) +
         's · ' +

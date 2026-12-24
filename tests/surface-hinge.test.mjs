@@ -8,7 +8,9 @@ import {catalogContractErrors} from '../tools/catalog-contract.mjs';
 import {scalingErrors, CURRENT_GEOMETRY_OVERRIDES} from '../tools/catalog-scaling.mjs';
 
 test('all control surfaces keep their previous neutral and deflected model positions', () => {
-  for (const [type, d] of Object.entries(PARTS).filter(([, d]) => d.controlAxis)) {
+  // (The ship's rudder and the submarine's plane came later, with a stock of their own to turn about.)
+  const later = ['rudderSpade', 'sternPlane'];
+  for (const [type, d] of Object.entries(PARTS).filter(([t, d]) => d.controlAxis && !later.includes(t))) {
     const visual = new T.Group(),
       hinge = makeSurfaceHinge(visual, d);
     const oldPivot = new T.Vector3(type === 'fin' ? -1 : 0, type === 'fin' ? 0.13 : d.size[1] / 2, 0);

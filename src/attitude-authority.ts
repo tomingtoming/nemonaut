@@ -11,7 +11,7 @@
 import * as T from 'three';
 import {partCenter, partMass, partRotation} from './aero.js';
 import {cargoCollisionBoxes, hasCargoBay} from './cargo-geometry.js';
-import {PARTS, type Part} from './catalog.js';
+import {PARTS, spec, type Part} from './catalog.js';
 import {stageThrustDiagnostics} from './design-diagnostics.js';
 import {shroudedEngines} from './engine-shrouds.js';
 import {orbitDeltaV} from './orbit-capability.js';
@@ -55,7 +55,7 @@ function momentOfInertia(parts: readonly Part[], fuel: FuelMap): {com: T.Vector3
   }
   com.divideScalar(mass || 1);
   for (const p of parts) {
-    const d = PARTS[p.type],
+    const d = spec(p),
       m = partMass(p, fuel),
       rotation = partRotation(p),
       center = partCenter(p).sub(com),
@@ -122,7 +122,7 @@ export function attitudeAuthority(
   if (thrust?.size) {
     const shrouded = shroudedEngines(parts);
     for (const p of parts) {
-      const d = PARTS[p.type],
+      const d = spec(p),
         force = thrust.get(p.id) ?? 0;
       if (!d.gimbal || !force || p.gimbalEnabled === false || shrouded.has(p.id)) continue;
       const rotation = partRotation(p),
@@ -142,10 +142,7 @@ export function attitudeAuthority(
     inertia,
     wheels:
       wheels *
-      parts.reduce(
-        (sum, p) => sum + (p.reactionEnabled === false ? 0 : (PARTS[p.type].reactionTorque ?? 0)),
-        0
-      ),
+      parts.reduce((sum, p) => sum + (p.reactionEnabled === false ? 0 : (spec(p).reactionTorque ?? 0)), 0),
     rcs: jets,
     gimbal
   };
@@ -233,7 +230,7 @@ export function weakestStage(parts: readonly Part[], fromPad: boolean): StageAut
           stage: s.stage,
           mass: retained.reduce((sum, p) => sum + partMass(p, fuel), 0),
           turn: now,
-          turnRcs: retained.some(p => PARTS[p.type].rcsThrust) ? turn(true) : null
+          turnRcs: retained.some(p => spec(p).rcsThrust) ? turn(true) : null
         };
     }
     for (const tank of drained) fuel.set(tank.id, 0);

@@ -1,5 +1,5 @@
-import {PARTS} from './catalog.js';
-import {partCenter, type AeroPart} from './aero.js';
+import {spec} from './catalog.js';
+import {boxCenter, partCenter, type AeroPart} from './aero.js';
 import {referenceBody} from './celestial.js';
 import {overWater, surfaceRelativeVelocity, surfaceAngularVelocity} from './surface-frame.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -27,7 +27,7 @@ export function isParked(v: ParkedVessel): boolean | undefined {
   // Bound solver jitter at the outermost material point, not just COM. A long
   // vehicle must not qualify while its extremities sweep across the surface.
   const radius = v.parts.reduce(
-    (r, p) => Math.max(r, partCenter(p).distanceTo(v.stats.com) + Math.hypot(...PARTS[p.type].size) / 2),
+    (r, p) => Math.max(r, boxCenter(p).distanceTo(v.stats.com) + Math.hypot(...spec(p).size) / 2),
     0
   );
   return (

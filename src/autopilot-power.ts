@@ -12,7 +12,7 @@ import {
 } from './attitude-authority.js';
 import {attitudeReading, attitudeWays, needsTurn, type AttitudeReading} from './attitude-state.js';
 import type {AutoWarpPhase} from './auto-warp.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {powerTotals} from './power.js';
 export const POWERLESS = '電力切れで向きを変えられません';
@@ -38,7 +38,7 @@ function wheelNeed(
     },
     acceleration = by(1),
     torque = f.parts.reduce(
-      (sum, p) => sum + (p.reactionEnabled === false ? 0 : (PARTS[p.type].reactionTorque ?? 0)),
+      (sum, p) => sum + (p.reactionEnabled === false ? 0 : (spec(p).reactionTorque ?? 0)),
       0
     );
   if (!torque || !tooWeak(by(0))) return null;

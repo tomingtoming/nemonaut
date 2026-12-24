@@ -4,6 +4,8 @@
 // of concatenations, so dynamic text such as "残り 4.25 m/s" translates piece by piece).
 // Japanese display (the default for Japanese browsers) changes nothing.
 import {storageKey} from './app-id.js';
+import {withBodyNames} from './body-names.js';
+import {aroundNames, markPlayerNames, plainName} from './player-name.js';
 
 export type Language = 'ja' | 'en';
 export type Translator = (text: string) => string;
@@ -27,9 +29,8 @@ type CanvasTextMethod = (this: CanvasRenderingContext2D, text: string, ...rest: 
 const JA = /[぀-ヿ㐀-鿿！-｠]/;
 export const LANG_KEY = storageKey('lang');
 const ATTRIBUTES = ['title', 'aria-label', 'placeholder', 'label'];
-// Labels on form fields translate; the value/content of a field the player types in does not. A name
-// the game then shows in a text node (or draws on a canvas) goes through the substring translator like
-// any other text, so Japanese words in it that are dictionary keys are translated.
+// Labels on form fields translate; the value/content of a field the player types in does not, nor does a name
+// the player gave where the game shows it (player-name.ts).
 const SKIP = new Set(['SCRIPT', 'STYLE']),
   FIELDS = new Set(['TEXTAREA', 'INPUT']);
 
@@ -55,7 +56,7 @@ export function setLanguage(language: Language, storage?: Storage): void {
   } catch {}
   globalThis.location?.reload();
 }
-// Longest keys first, so "月周回" wins over "月" at the same position.
+// Longest keys first, so "モナカ周回" wins over "モナカ" at the same position.
 export function makeTranslator(dictionary: Record<string, string>): Translator {
   const keys = Object.keys(dictionary)
     .filter(k => JA.test(k))
@@ -63,8 +64,8 @@ export function makeTranslator(dictionary: Record<string, string>): Translator {
   if (!keys.length) return (s: string) => s;
   const pattern = new RegExp(keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g'),
     cache = new Map<string, string>();
-  return (text: string) => {
-    if (typeof text !== 'string' || !JA.test(text)) return text;
+  const one = (text: string) => {
+    if (!JA.test(text)) return text;
     let out = cache.get(text);
     if (out !== undefined) return out;
     out = text.replace(pattern, m => dictionary[m]);
@@ -72,6 +73,7 @@ export function makeTranslator(dictionary: Record<string, string>): Translator {
     cache.set(text, out);
     return out;
   };
+  return (text: string) => (typeof text === 'string' ? aroundNames(text, one) : text);
 }
 export function translateTree(root: Node, translate: Translator): void {
   const walk = (node: Node) => {
@@ -100,7 +102,10 @@ export async function installTranslation({
 }: TranslationOptions = {}): Promise<Translator | null> {
   if (language !== 'en' || !doc) return null;
   doc.documentElement.lang = 'en';
-  const translate = makeTranslator(await fetchJson(new URL('./i18n/en.json', import.meta.url)));
+  markPlayerNames(true);
+  const translate = makeTranslator(
+    withBodyNames(await fetchJson(new URL('./i18n/en.json', import.meta.url)))
+  );
   translateTree(doc.documentElement, translate);
   new MutationObserver(records => {
     for (const r of records) {
@@ -122,7 +127,7 @@ export async function installTranslation({
     for (const name of ['fillText', 'strokeText', 'measureText'] as const) {
       const original = proto[name];
       proto[name] = function (text: string, ...rest: never[]) {
-        return original.call(this, translate(String(text)), ...rest);
+        return original.call(this, plainName(translate(String(text))), ...rest);
       };
     }
   return translate;

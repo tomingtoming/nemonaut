@@ -1,6 +1,6 @@
-import {PARTS, type Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 /** The part fields staging reads (a catalog Part satisfies it). */
-export type StagePart = Pick<Part, 'id' | 'type' | 'stage' | 'parent'>;
+export type StagePart = Pick<Part, 'id' | 'type' | 'shape' | 'stage' | 'parent'>;
 /** One staged action: engine ignition, separation or parachute arming. effective is false for a separator with no parent edge. */
 export interface StageAction {
   id: string;
@@ -18,7 +18,7 @@ export interface StageSlot {
 // Include empty slots: Space advances one integer, not one nonempty group.
 export function stagePlan(parts: readonly StagePart[]): StageSlot[] {
   const actions = parts.flatMap(p => {
-    const d = PARTS[p.type],
+    const d = spec(p),
       a: StageAction[] = [];
     if (d.thrust) a.push({id: p.id, stage: p.stage, kind: 'engine', label: '点火', effective: true});
     if (d.decoupler)

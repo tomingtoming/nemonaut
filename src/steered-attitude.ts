@@ -12,7 +12,7 @@ import {instrumentForward} from './command-frame.js';
 import type {Flight} from './core.js';
 import {canControl} from './fleet.js';
 import {attitudeTarget, compassFrame, compassHeading, navigationVelocity} from './navigation.js';
-import {atmosphere} from './planet.js';
+import {bodyAir} from './planet.js';
 import {relativeState} from './relative-navigation.js';
 
 export type SteeredMode = 'surface' | 'horizontal' | 'antitarget' | 'relativePrograde';
@@ -206,7 +206,7 @@ export function stepSteering(f: Flight, dt: number, manual: boolean, flown: bool
   // A heavy craft trails behind a direction that turns with the horizon, and the air pushes any craft off a
   // slanted one: once near, what is left is made up for slowly.
   const flow = navigationVelocity(centerOfMass(f), f.vel, f.universalTime, 'surface').lengthSq(),
-    density = f.orbit?.bodyId === 'planet' ? atmosphere(f.orbit.altitude).density : 0,
+    density = f.orbit ? bodyAir(f.orbit.body, f.orbit.altitude).density : 0,
     law = (density * flow) / 2 > LEAD_PRESSURE ? LEAD_AIR : LEAD_SPACE,
     off = vectorOf(target.clone().multiply(f.q.clone().invert()));
   if (s.parts !== f.parts) {

@@ -1,3 +1,4 @@
+import type {Shaped} from './shape.js';
 import {vesselHeatStep, type VesselHeatReading} from './vessel-heat.js';
 import {sharedPhysics} from './physics.js';
 import {updateNavigationFrame, type NavigationFrameFlight} from './navigation-frame.js';
@@ -20,11 +21,14 @@ import {
 } from './surface-frame.js';
 import {pendingBurns, type BurnScheduleVessel} from './burn-schedule.js';
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {isParked, type ParkedVessel} from './ground-rest.js';
 import {partCenter} from './aero.js';
 export {isParked} from './ground-rest.js';
 import {fleet, type FleetNode} from './fleet.js';
+import {PRIMARY, hasAir} from './bodies.js';
+import {named} from './body-names.js';
+import {nearEdges} from './coast-orbit.js';
 import {bodyOrbitState, bodyState, referenceBody, type BodyState, type OrbitState} from './celestial.js';
 import {coastDrift, coastStepLimit, type CoastLimitReason} from './coast-orbit.js';
 import {powerStep, type PowerPart, type PowerReading, type ChargeMap} from './power.js';
@@ -132,14 +136,14 @@ const center: (v: FrozenSurfaceSubject) => T.Vector3 = centerOfMass;
 // Vacuum radiation only. Limit the fractional temperature change rather than
 // taking a fixed number of steps per elapsed second; no ablator is consumed.
 export function coolVacuum(
-  parts: readonly {id: string; type: string}[],
+  parts: readonly (Shaped & {id: string})[],
   states: ReadonlyMap<string, Pick<ThermalState, 'temperature'>>,
   dt: number
 ): void {
   return coolStationary(parts, states, dt, {density: 0, temperature: 3});
 }
 export function coolStationary(
-  parts: readonly {id: string; type: string}[],
+  parts: readonly (Shaped & {id: string})[],
   states: ReadonlyMap<string, Pick<ThermalState, 'temperature'>>,
   dt: number,
   air: {density: number; temperature: number}
@@ -150,7 +154,7 @@ export function coolStationary(
   const ptr = wasm.coast_cooling_prepare(parts.length);
   const buf = new Float64Array(wasm.memory.buffer, ptr, parts.length * 3);
   for (const [i, p] of parts.entries()) {
-    const d = PARTS[p.type],
+    const d = spec(p),
       [x, y, z] = d.size,
       temp = states.get(p.id)?.temperature;
 
@@ -182,7 +186,7 @@ function deadline(v: BurnScheduleVessel, passed?: CoastOptions['passed']): numbe
 export function coastSurfaceMargin(v: CoastMarginVessel): number {
   const o = bodyOrbitState(center(v), v.vel, v.universalTime),
     fall = Math.max(0, -o.vertical);
-  if (o.bodyId !== 'moon' || fall < 5) return 1000;
+  if (hasAir(o.body) || fall < 5) return 1000;
   const thrust = [
       ...engineBurn(
         v.networks,
@@ -202,6 +206,15 @@ export function coastSurfaceMargin(v: CoastMarginVessel): number {
     : 1000 + brakingSpeed * 20;
 }
 
+/** The edge of a sphere of influence a vessel is close to, by the name of its moon. */
+function edgeName(v: CoastVessel): string {
+  const at = center(v),
+    time = v.universalTime,
+    off = (moon: ReturnType<typeof nearEdges>[number]) =>
+      Math.abs(at.distanceTo(bodyState(moon, time).position) - moon.sphereOfInfluence),
+    [nearest] = [...nearEdges(referenceBody(at, time))].sort((a, b) => off(a) - off(b));
+  return nearest.id === PRIMARY.id ? '母星の重力圏の境界' : named('モナカ重力圏の境界', nearest);
+}
 function blocker(
   reason: string,
   v: CoastVessel,
@@ -249,7 +262,7 @@ function watched(
   active: CoastVessel,
   parked: (v: CoastVessel) => boolean | undefined
 ): boolean {
-  const steered = (v: CoastVessel) => v === active || v.parts.some(p => PARTS[p.type].control);
+  const steered = (v: CoastVessel) => v === active || v.parts.some(p => spec(p).control);
   return (
     !((a.crashed && !a.failureDynamics) || (b.crashed && !b.failureDynamics)) &&
     !(parked(a) && parked(b)) &&
@@ -281,7 +294,7 @@ export function coastFallback(b: CoastBlocker, own: string | null): 1 | 50 {
 }
 /** The id a blocker names this vessel by. */
 export const coastAnchor = (x: CoastVessel): string | null =>
-  (x.parts.find(p => PARTS[p.type].control) || x.parts[0])?.id ?? null;
+  (x.parts.find(p => spec(p).control) || x.parts[0])?.id ?? null;
 /** What tells whether a vessel's engines push (a Flight satisfies it). */
 export type DrivenVessel = Pick<
   CoastVessel,
@@ -290,10 +303,7 @@ export type DrivenVessel = Pick<
 /** Whether a lit engine with propellant pushes at the present throttle: an open throttle alone does not. */
 export function enginesPush(v: DrivenVessel): boolean {
   // A lit solid motor thrusts whatever the throttle says, until it is spent.
-  if (
-    v.started &&
-    v.parts.some(p => PARTS[p.type].solidMotor && v.active.has(p.id) && (v.fuel.get(p.id) || 0) > 0)
-  )
+  if (v.started && v.parts.some(p => spec(p).solidMotor && v.active.has(p.id) && (v.fuel.get(p.id) || 0) > 0))
     return true;
   if (v.throttle === 0) return false;
   // Sample on a copy, with sea-level air as a conservative jet bound. A jet
@@ -317,8 +327,7 @@ function throttleBlocksCoast(v: CoastVessel, active: CoastVessel, still: boolean
   if (v.throttle === 0) return false;
   return (
     v === active ||
-    (!still &&
-      v.parts.some(p => PARTS[p.type].poweredWheel === true || PARTS[p.type].thrustMedium === 'water'))
+    (!still && v.parts.some(p => spec(p).poweredWheel === true || spec(p).thrustMedium === 'water'))
   );
 }
 /** Height (m) above or below the waves within which the middle of a floating vessel lies, beside its size. */
@@ -379,7 +388,7 @@ function worldCoastBlocker(
     if (limit.dt < 0.05)
       return blocker(
         (limit.reason &&
-          {surface: '大気・地表への接近', soi: '月重力圏の境界', maneuver: '予定噴射の直前'}[limit.reason]) ||
+          {surface: '大気・地表への接近', soi: edgeName(v), maneuver: '予定噴射の直前'}[limit.reason]) ||
           '通常物理が必要',
         v,
         limit.reason
@@ -472,7 +481,7 @@ export function advanceWorldCoast(
         (limiting &&
           {
             surface: '大気・地表への接近',
-            soi: '月重力圏の境界',
+            soi: edgeName(limitingVessel || active),
             maneuver: '予定噴射の直前',
             proximity: '他機体への接近'
           }[limiting]) ||

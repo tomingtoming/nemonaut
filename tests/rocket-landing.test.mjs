@@ -103,7 +103,7 @@ test('refuses beforehand with its numbers: Δv, thrust, reach, the wrong body', 
   const weak = f => {
     for (const p of f.parts) if (p.type === 'engine') p.thrustLimit = 0.09;
   };
-  assert.match(ask('lander', weak), /推力が足りません（月の地表での推力重量比 0\.\d+/);
+  assert.match(ask('lander', weak), /推力が足りません（モナカの地表での推力重量比 0\.\d+/);
   assert.match(
     ask('lander', () => {}, ground(MOON, 0, 60), from([0, MOON.radius + 3000, 0], [0, -60, 120])),
     /^このまま落ちる所から [\d,]+ km 離れていて、ここからは届きません$/
@@ -114,7 +114,7 @@ test('refuses beforehand with its numbers: Δv, thrust, reach, the wrong body', 
   );
   assert.match(
     ask('lander', () => {}, ground(PRIMARY, 0, 0)),
-    /目標地点は母星です。いまは月の近くにいます/
+    /目標地点はラムネです。いまはモナカの近くにいます/
   );
   const home = new Flight(preset('lander'), 'orbit');
   try {
@@ -310,7 +310,7 @@ test('the target and the touchdown speed are saved with the vessel; older saves 
     assert.ok(!('landing' in saveFlight(f)));
     const asked = {target: ground(MOON, 5, 6), touchdown: 1.1};
     setLanding(f, asked);
-    assert.throws(() => setLanding(f, {target: null, touchdown: 9}), /接地速度/);
+    assert.throws(() => setLanding(f, {target: null, touchdown: 30}), /接地速度/);
     const saved = saveFlight(f),
       back = loadFlight(structuredClone(saved));
     assert.deepEqual(landingSettings(back), asked);

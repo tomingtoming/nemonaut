@@ -3,15 +3,19 @@
 // the photo. scene.ts works out where a view stands; frame-loop.ts moves the camera (stepView) and keeps it
 // inside the hall. No import-time side effects.
 import * as T from 'three';
-import {OPENING_VIEW, keepInHall, viewDirection, type NamedView} from './workshop-camera.js';
+import {OPENING_VIEW, keepAboveFloor, keepInHall, viewDirection, type NamedView} from './workshop-camera.js';
 import {editorMarkers, objects, sceneCore, selectionOverlays, setWorkshopFog, workshopShot} from './scene.js';
 import {freeView} from './workshop-free-view.js';
-import {hallRoom} from './workshop-bay.js';
+import {followFill, hallRoom, seenFromBelow, showUnderside} from './workshop-bay.js';
 import {hideGuides} from './placement-guide.js';
 import {workshopOverlays} from './workshop-panels.js';
 import {hideInterface} from './view-only.js';
 import {state} from './app-state.js';
+import {nodeAvailable, nodePose, occupiedNodes} from './attachment-nodes.js';
+import {isStackEnd} from './node-pick.js';
+import {closedEnd} from './shape-fit.js';
 import {$, errorMessage, notify} from './ui-common.js';
+import {playerName} from './player-name.js';
 
 /** Seconds a move of the camera takes. */
 const GLIDE = 0.28;
@@ -26,13 +30,61 @@ const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 function glideTo(position: T.Vector3, target: T.Vector3) {
   const {camera, controls} = sceneCore();
   // Where the walls would stop it, the move ends in front of them.
-  keepInHall(position, target, hallRoom());
+  if (!seenFromBelow()) keepInHall(position, target, hallRoom());
   glide = {
     from: {position: camera.position.clone(), target: controls.target.clone()},
     to: {position, target},
     start: performance.now()
   };
   if (calm()) stepView(Infinity);
+}
+/** How near (px) to the upper or lower edge of the free picture a held part makes the view slide along the craft. */
+const EDGE = 60;
+let slid = 0;
+/** With a part in the hand at the edge of the free picture the view goes on along the craft, as far as there is any. */
+function slide(now: number) {
+  const seconds = Math.min(0.05, (now - slid) / 1000);
+  slid = now;
+  const at = holding?.at();
+  if (!at || glide) return;
+  const {camera, controls, canvas, craftRoot, viewport} = sceneCore(),
+    view = canvas.getBoundingClientRect(),
+    {metrics, bottom} = freeView(),
+    high = metrics,
+    low = viewport.clientHeight - bottom,
+    y = at.y - view.top,
+    pull = y < high + EDGE ? (high + EDGE - y) / EDGE : y > low - EDGE ? -(y - low + EDGE) / EDGE : 0;
+  if (!pull) return;
+  const box = new T.Box3().setFromObject(craftRoot),
+    corner = new T.Vector3();
+  if (box.isEmpty()) return;
+  camera.updateMatrixWorld();
+  let top = Infinity,
+    foot = -Infinity;
+  for (let i = 0; i < 8; i++) {
+    corner
+      .set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z)
+      .project(camera);
+    const p = ((1 - corner.y) / 2) * view.height;
+    top = Math.min(top, p);
+    foot = Math.max(foot, p);
+  }
+  // On, until the craft's end stands clear inside the picture.
+  if (pull > 0 ? top > high + 1.5 * EDGE : foot < low - 1.5 * EDGE) return;
+  const metre =
+      2 * Math.tan(T.MathUtils.degToRad(camera.fov) / 2) * camera.position.distanceTo(controls.target),
+    step = new T.Vector3(0, 1, 0)
+      .applyQuaternion(camera.quaternion)
+      .multiplyScalar(T.MathUtils.clamp(pull, -1, 1) * 0.7 * metre * seconds);
+  camera.position.add(step);
+  controls.target.add(step);
+  camera.updateMatrixWorld();
+  holding?.again();
+}
+/** The hand that places parts (workshop-place.ts): where it is, and its word that the view has moved under it. */
+let holding: {at: () => {x: number; y: number} | null; again: () => void} | null = null;
+export function followHand(hand: NonNullable<typeof holding>): void {
+  holding = hand;
 }
 /** One frame of the camera's move, and its place inside the hall. Around the target, not through the craft. */
 export function stepView(now = performance.now()): void {
@@ -41,6 +93,7 @@ export function stepView(now = performance.now()): void {
     glide = null;
     return;
   }
+  slide(now);
   if (glide) {
     const t = Math.min(1, Math.max(0, (now - glide.start) / 1000 / GLIDE)),
       ease = t * t * (3 - 2 * t),
@@ -62,9 +115,13 @@ export function stepView(now = performance.now()): void {
 }
 /** The camera stays in the hall, however it was moved. */
 export function stayInHall(): void {
-  if (!inWorkshop() || glide) return;
+  mindFloor();
+  if (!inWorkshop()) return;
+  followFill();
+  if (glide || seenFromBelow()) return;
   const {camera, controls} = sceneCore();
   keepInHall(camera.position, controls.target, hallRoom());
+  keepAboveFloor(camera.position, controls.target, state.workshopFloor);
 }
 function look(direction: T.Vector3) {
   const {controls} = sceneCore(),
@@ -83,14 +140,23 @@ export function frameCraft(): void {
   if (inWorkshop()) look(direction());
 }
 export function showView(view: NamedView): void {
-  if (inWorkshop()) look(viewDirection(view, direction()));
+  if (!inWorkshop()) return;
+  if (view === 'below') showUnderside(true);
+  look(viewDirection(view, direction()));
+}
+/** Puts the floor back once the view is over the craft again, or the workshop is left. */
+function mindFloor() {
+  if (!seenFromBelow()) return;
+  const {camera, controls} = sceneCore();
+  if (!inWorkshop() || (!glide && camera.position.y > controls.target.y)) showUnderside(false);
 }
 /** The keys of the views. */
 export const VIEW_KEYS: Readonly<Record<string, NamedView>> = {
   Digit1: 'side',
   Digit2: 'top',
   Digit3: 'front',
-  Digit4: 'hero'
+  Digit4: 'hero',
+  Digit5: 'below'
 };
 /** Turns the view about one part: it comes to the middle, the angle and the distance stay. */
 export function lookAtPart(id: string): void {
@@ -111,12 +177,19 @@ export function keepInView(ids: Iterable<string>): void {
   const {camera, viewport} = sceneCore(),
     {left, right, top, bottom} = freeView(),
     {clientWidth: w, clientHeight: h} = viewport,
-    corner = new T.Vector3();
+    corner = new T.Vector3(),
+    boxes = [...ids].flatMap(id => {
+      const object = objects.get(id);
+      return object ? [new T.Box3().setFromObject(object)] : [];
+    });
+  // The free ends of the stack too: the next part goes there.
+  const used = occupiedNodes(state.parts);
+  for (const p of state.parts)
+    for (const i of [0, 1])
+      if (isStackEnd(p, i) && !closedEnd(p, i) && nodeAvailable(used, p.id, i))
+        boxes.push(new T.Box3().expandByPoint(nodePose(p, i).position));
   camera.updateMatrixWorld();
-  for (const id of ids) {
-    const object = objects.get(id);
-    if (!object) continue;
-    const {min, max} = new T.Box3().setFromObject(object);
+  for (const {min, max} of boxes) {
     for (let i = 0; i < 8; i++) {
       corner.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).project(camera);
       const x = ((corner.x + 1) / 2) * w,
@@ -169,7 +242,7 @@ export function takePhoto(): void {
     pen.shadowColor = '#000a';
     pen.shadowBlur = 8 * u;
     pen.font = `600 ${Math.round(26 * u)}px system-ui,sans-serif`;
-    pen.fillText(name, 32 * u, sheet.height - 52 * u);
+    pen.fillText(playerName(name), 32 * u, sheet.height - 52 * u);
     pen.font = `500 ${Math.round(13 * u)}px system-ui,sans-serif`;
     pen.fillText('NEMONAUT', 33 * u, sheet.height - 30 * u);
   } catch (e) {
@@ -200,6 +273,14 @@ export function mountWorkshopView(): void {
     frame = $('#frame', 'button'),
     open = document.createElement('button'),
     list = document.createElement('div');
+  const photo = document.createElement('button');
+  photo.type = 'button';
+  photo.id = 'photoButton';
+  photo.title = '写真をとる：パネルや印のない絵をPNGで保存します';
+  photo.setAttribute('aria-label', '写真をとる');
+  photo.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>';
+  photo.onclick = takePhoto;
   open.type = 'button';
   open.id = 'viewButton';
   open.textContent = '視点';
@@ -213,9 +294,10 @@ export function mountWorkshopView(): void {
   };
   for (const [label, key, title, run] of [
     ['横から', '1', 'もう一度押すと反対側から', () => showView('side')],
-    ['上から', '2', '', () => showView('top')],
+    ['上から', '2', 'もう一度押すと機首を上にして', () => showView('top')],
     ['正面から', '3', 'もう一度押すとうしろから', () => showView('front')],
     ['ななめから', '4', 'もう一度押すとうしろななめから', () => showView('hero')],
+    ['下から', '5', '床を消して腹側を見ます。もう一度押すとななめ下から', () => showView('below')],
     ['機体全体', 'F', 'いまの角度のまま、機体全体が入るところへ', frameCraft],
     ['写真をとる', '', 'パネルや印のない絵をPNGで保存します', takePhoto],
     ['パネルをかくす', 'H', 'もう一度 H か Esc でもどります', hideInterface]
@@ -239,7 +321,7 @@ export function mountWorkshopView(): void {
   open.onclick = () => show(!list.classList.contains('open'));
   frame.onclick = frameCraft;
   frame.title = '機体全体（角度はそのまま） F';
-  frame.after(open);
+  frame.after(open, photo);
   actions.append(list);
   const {canvas} = sceneCore();
   // Any hand on the view takes it over from a move under way.

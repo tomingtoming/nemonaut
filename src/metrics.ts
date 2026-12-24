@@ -14,7 +14,8 @@
 // into the game or wait on the network.
 import {storageKey} from './app-id.js';
 import {BUILD_ID} from './build-id.js';
-import {PARTS, preset, type Part, type PartCatalog} from './catalog.js';
+import {PARTS, preset, type Part, type PartCatalog, spec} from './catalog.js';
+import {shapeKey} from './shape.js';
 import {examples} from './examples.js';
 import {currentLanguage} from './i18n.js';
 import {isTouchDevice} from './touch-device.js';
@@ -126,15 +127,19 @@ const TRAITS: readonly (readonly [string, (d: PartCatalog[string]) => boolean])[
   ['leg', d => !!d.landingLeg],
   ['shield', d => !!d.heatShield],
   ['solar', d => !!d.solarPower],
-  ['float', d => !!d.volume && !d.control],
+  // (A shaped body has its real volume, but is no hull for that.)
+  ['float', d => !!d.volume && !d.control && !d.shape],
   ['ballast', d => !!d.ballast],
   ['cargo', d => !!d.cargoBay],
   ['sep', d => !!d.decoupler]
 ];
 export const TRAIT_NAMES: readonly string[] = TRAITS.map(([name]) => name);
 /** Comma-separated trait names in TRAIT_NAMES order, e.g. `wing,wheel,jet`. */
-export function craftTraits(parts: readonly Pick<Part, 'type'>[], catalog: PartCatalog = PARTS): string {
-  const definitions = [...new Set(parts.map(p => p.type))].flatMap(type => catalog[type] ?? []);
+export function craftTraits(
+  parts: readonly Pick<Part, 'type' | 'shape'>[],
+  catalog: PartCatalog = PARTS
+): string {
+  const definitions = parts.flatMap(p => catalog[p.type] ?? (p.shape ? spec(p) : []));
   return TRAITS.filter(([, has]) => definitions.some(has))
     .map(([name]) => name)
     .join(',');
@@ -163,7 +168,9 @@ export function craftSignature(parts: readonly Part[]): string {
           p.fuelCrossfeed
         ]
           .map(v => (v === undefined ? '-' : v ? '1' : '0'))
-          .join('')
+          .join(''),
+        ...(p.steeringReverse ? ['r'] : []),
+        ...(p.shape ? [shapeKey(p.shape)] : [])
       ].join('|')
     )
     .join('\n');

@@ -17,12 +17,13 @@ import {WorldRuntime} from '../dist/world-runtime.js';
 import {advanceCoastFleet} from '../dist/coast-flight.js';
 import {portGuidance} from '../dist/port-navigation.js';
 import {dockingStatus, dockVessels} from '../dist/docking.js';
+import '../dist/practice-craft.js';
 
 function fixture() {
   const f = loadFlight(
     flightFromWorld(
       withRendezvousTarget(
-        launchWorld(worldFromFlight(null), {parts: preset('orbital-tug'), environment: 'orbit', name: 'Tug'})
+        launchWorld(worldFromFlight(null), {parts: preset('space-tug'), environment: 'orbit', name: 'Tug'})
       )
     )
   );
@@ -124,7 +125,7 @@ for (const burnThrottle of [null, 0.1])
       assert.ok(dockingStatus(f, ai, g, bi).speed <= DOCKING_AUTOPILOT.finalSpeed);
       const fuelBefore = [...f.fuel.values(), ...g.fuel.values()].reduce((a, b) => a + b, 0);
       f = dockVessels(f, g, ai, bi);
-      assert.equal(f.parts.length, 20);
+      assert.equal(f.parts.length, 32);
       assert.equal(f.detached.length, 0);
       assert.ok(Math.abs([...f.fuel.values()].reduce((a, b) => a + b, 0) - fuelBefore) < 1e-6);
     } finally {

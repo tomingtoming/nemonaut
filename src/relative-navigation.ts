@@ -3,7 +3,7 @@ import type {AeroPart, MassPart} from './aero.js';
 import {centerOfMass, type MassCenteredVessel} from './center-of-mass.js';
 // The centre of a vessel is its centre of mass; the older name stays for its importers.
 export {centerOfMass as centerOfVessel} from './center-of-mass.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {fleet} from './fleet.js';
 export interface NavigationPart extends AeroPart, MassPart {
   id: string;
@@ -76,7 +76,7 @@ export function setTarget(
     v.dockingPorts = null;
     v.portTranslationEnabled = false;
   }
-  v.targetPartId = target ? (target.parts.find(p => PARTS[p.type].control) || target.parts[0]).id : null;
+  v.targetPartId = target ? (target.parts.find(p => spec(p).control) || target.parts[0]).id : null;
   v.navigationTarget = target || null;
   if (!target && TARGET_MODES.includes(v.sasMode)) {
     v.sasMode = 'hold';
@@ -110,7 +110,7 @@ export function resolveWorldTargets(
     if (ports) {
       const a = v.parts.find(p => p.id === ports.own),
         b = v.navigationTarget?.parts.find(p => p.id === ports.target);
-      if (!a || !b || !PARTS[a.type].docking || !PARTS[b.type].docking || a.dockPartner || b.dockPartner) {
+      if (!a || !b || !spec(a).docking || !spec(b).docking || a.dockPartner || b.dockPartner) {
         if (strict) throw Error('保存されたポート選択が不正です');
         v.dockingPorts = null;
         v.portTranslationEnabled = false;
@@ -136,12 +136,7 @@ export function selectDockingPorts(
     target = v.navigationTarget?.parts.find(p => p.id === targetId);
   if (
     !clear &&
-    (!own ||
-      !target ||
-      !PARTS[own.type].docking ||
-      !PARTS[target.type].docking ||
-      own.dockPartner ||
-      target.dockPartner)
+    (!own || !target || !spec(own).docking || !spec(target).docking || own.dockPartner || target.dockPartner)
   )
     return false;
   const changed = clear

@@ -1,5 +1,6 @@
+import type {Shaped} from './shape.js';
 import * as T from 'three';
-import {PARTS, type PartDefinition, type Part} from './catalog.js';
+import {spec, type PartDefinition, type Part} from './catalog.js';
 import {partCenter, partMass, partRotation} from './aero.js';
 import {
   createFuel,
@@ -35,9 +36,8 @@ export interface StageThrustOptions {
   density?: number;
   includeInactive?: boolean;
 }
-export interface EquipmentPart {
+export interface EquipmentPart extends Shaped {
   id: string;
-  type: string;
   reactionEnabled?: boolean;
 }
 export interface EquipmentDiagnostics {
@@ -89,7 +89,7 @@ export function thrustBalance(
     const n = thrust.get(p.id) || 0;
     if (n <= 0) continue;
     engineIds.push(p.id);
-    const d = PARTS[p.type],
+    const d = spec(p),
       q = partRotation(p),
       f = new T.Vector3(0, n, 0).applyQuaternion(q),
       point = partCenter(p);
@@ -127,7 +127,7 @@ export function stageThrustDiagnostics(
   {density = 1.225, includeInactive = false}: StageThrustOptions = {}
 ): StageThrustResult {
   const reference =
-    parts.find(p => p.id === referenceId && PARTS[p.type].control) || parts.find(p => PARTS[p.type].control);
+    parts.find(p => p.id === referenceId && spec(p).control) || parts.find(p => spec(p).control);
   if (!reference) return {referenceId: null, stages: []};
   let retained = structuredClone(parts);
   const fuel = createFuel(parts),
@@ -135,7 +135,7 @@ export function stageThrustDiagnostics(
     stages: StageThrustDiagnostic[] = [];
   for (const slot of stagePlan(parts)) {
     retained = retained.map(p =>
-      p.parent && PARTS[p.type].decoupler && p.stage === slot.stage ? {...p, parent: null} : p
+      p.parent && spec(p).decoupler && p.stage === slot.stage ? {...p, parent: null} : p
     );
     const ids = new Set([reference.id]);
     let changed = true;
@@ -154,7 +154,7 @@ export function stageThrustDiagnostics(
         }
     }
     retained = retained.filter(p => ids.has(p.id));
-    for (const p of retained) if (p.stage === slot.stage && PARTS[p.type].thrust) active.add(p.id);
+    for (const p of retained) if (p.stage === slot.stage && spec(p).thrust) active.add(p.id);
     const networks = fuelNetworks(retained),
       full = thrustBalance(retained, active, fuel, density),
       lowFuel = new Map(fuel);
@@ -164,9 +164,9 @@ export function stageThrustDiagnostics(
       .flatMap(g => stageDrain(g, retained, fuel, slot.stage));
     for (const tank of drained) lowFuel.set(tank.id, (fuel.get(tank.id) || 0) * 0.1);
     const engineStates = retained
-      .filter(p => PARTS[p.type].thrust)
+      .filter(p => spec(p).thrust)
       .map((p): EngineState => {
-        const d = PARTS[p.type],
+        const d = spec(p),
           reasons: EngineBlockReason[] = [];
         if (d.thrustMedium === 'water') reasons.push('water');
         if (!active.has(p.id)) reasons.push('not-ignited');
@@ -192,7 +192,7 @@ export function stageThrustDiagnostics(
 
 export function equipmentDiagnostics(parts: readonly EquipmentPart[]): EquipmentDiagnostics {
   const ids = (predicate: (d: PartDefinition, p: EquipmentPart) => unknown): string[] =>
-    parts.filter(p => predicate(PARTS[p.type], p)).map(p => p.id);
+    parts.filter(p => predicate(spec(p), p)).map(p => p.id);
   return {
     controls: ids(d => d.control),
     wheels: ids((d, p) => d.reactionTorque && p.reactionEnabled !== false),
@@ -203,6 +203,6 @@ export function equipmentDiagnostics(parts: readonly EquipmentPart[]): Equipment
     chutes: ids(d => d.parachute),
     batteries: ids(d => d.battery),
     solar: ids(d => d.solarPower),
-    capacity: parts.reduce((n, p) => n + (PARTS[p.type].battery || 0), 0)
+    capacity: parts.reduce((n, p) => n + (spec(p).battery || 0), 0)
   };
 }

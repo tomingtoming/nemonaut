@@ -6,8 +6,11 @@
 // a strut, so a gear-up landing rests on the belly. Statistics and the solver share that mass centre. Deployed
 // gear keeps the drag the body-drag model already gave it. Retracting is refused while the vessel touches the
 // ground. No DOM, no import-time side effects.
+import {SATELLITES} from './bodies.js';
+import {moonStart} from './flight-environments.js';
+import type {Shaped} from './shape.js';
 import * as T from 'three';
-import {PARTS, type PartVector} from './catalog.js';
+import {PARTS, spec, type PartVector} from './catalog.js';
 import {partCenter, partRotation} from './aero.js';
 import {angularMomentum, angularVelocity} from './angular-momentum.js';
 
@@ -20,14 +23,18 @@ export function suspensionTravel(type: string): number {
   return travel;
 }
 /** Starts that begin standing on the ground (the flight spawns there before its first step). */
-const GROUND_STARTS: ReadonlySet<string> = new Set(['land', 'runway', 'moon-surface']);
+const GROUND_STARTS: ReadonlySet<string> = new Set([
+  'land',
+  'runway',
+  ...SATELLITES.map(moon => moonStart(moon, 'surface'))
+]);
 
 /** Whether a part type is landing gear that folds away. */
 export function isRetractable(type: string): boolean {
   return PARTS[type]?.retractable === true;
 }
 /** Whether a vessel has any gear the G key and the gear button act on. */
-export function hasRetractableGear(parts: readonly {type: string}[]): boolean {
+export function hasRetractableGear(parts: readonly Shaped[]): boolean {
   return parts.some(p => isRetractable(p.type));
 }
 /** Whether this part is folded away now: retractable gear on a vessel whose gear is up. */
@@ -37,7 +44,7 @@ export function gearRetracted(part: {type: string}, deployed: boolean): boolean 
 
 /** The vessel fields the ground check reads. */
 export interface GearGroundVessel {
-  parts: readonly {id: string; type: string}[];
+  parts: readonly (Shaped & {id: string})[];
   landed: boolean;
   time: number;
   environment: string;
@@ -104,10 +111,37 @@ export function gearFold(position: number): {angle: number; scale: number} {
   return {angle: (1 - eased) * (Math.PI / 2), scale: 0.35 + 0.65 * eased};
 }
 
+/** A leg that folds by itself (catalog.ts `leg`): how it lies when it is up. */
+export function legFold(part: Pick<GearPart, 'type' | 'shape' | 'p'>) {
+  const d = spec(part),
+    leg = d.leg;
+  if (!leg) return null;
+  if (leg.fold === 'up')
+    // Straight up between its rails until the tyres clear the skin.
+    return {
+      pivot: new T.Vector3(0, leg.pivot, 0),
+      axis: new T.Vector3(1, 0, 0),
+      angle: 0,
+      lift: leg.reach + d.size[1] / 2 + 0.06,
+      side: part.p[0] < 0 ? -1 : 1
+    };
+  const inward = leg.fold === 'inward',
+    // Turned until the wheels lie inside: a little past level, as far as their half height there asks.
+    half = inward ? d.size[0] / 2 : d.size[1] / 2,
+    past = Math.asin(T.MathUtils.clamp((half + 0.06 - (leg.pivot - leg.reach)) / leg.pivot, 0, 0.7)),
+    side = part.p[0] < 0 ? -1 : 1;
+  return {
+    pivot: new T.Vector3(0, leg.pivot, 0),
+    axis: inward ? new T.Vector3(0, 0, side) : new T.Vector3(1, 0, 0),
+    angle: -(Math.PI / 2 + past),
+    lift: 0,
+    side
+  };
+}
+
 /** The part fields the folded gear position reads (a catalog Part satisfies it). */
-export interface GearPart {
+export interface GearPart extends Shaped {
   id: string;
-  type: string;
   p: PartVector;
   r: PartVector;
   parent?: string | null;
@@ -136,7 +170,7 @@ export function gearFoldPivot(part: GearPart, parent: Pick<GearPart, 'p'> | unde
   const top = gearStrutTop(part, parent);
   return top
     ? top.sub(new T.Vector3(...part.p)).applyQuaternion(partRotation(part).invert())
-    : new T.Vector3(0, PARTS[part.type].size[1] / 2, 0);
+    : new T.Vector3(0, spec(part).size[1] / 2, 0);
 }
 /** Where a part-frame point of the gear goes when the gear is fully up (gearFold(0) about gearFoldPivot). */
 function foldedPoint(local: T.Vector3, pivot: T.Vector3): T.Vector3 {
@@ -158,14 +192,26 @@ export function foldedGearCenter(part: GearPart, parts: readonly GearPart[]): T.
     rotation = partRotation(part),
     local = partCenter(part)
       .sub(new T.Vector3(...part.p))
-      .applyQuaternion(rotation.clone().invert());
+      .applyQuaternion(rotation.clone().invert()),
+    own = legFold(part);
+  if (own)
+    return local
+      .sub(own.pivot)
+      .applyAxisAngle(own.axis, own.angle)
+      .add(own.pivot)
+      .add(new T.Vector3(0, own.lift, 0))
+      .applyQuaternion(rotation)
+      .add(new T.Vector3(...part.p));
   return foldedPoint(local, gearFoldPivot(part, parent))
     .applyQuaternion(rotation)
     .add(new T.Vector3(...part.p));
 }
 /** The radius of a folded wheel's collider: the wheel shrunk as its visual is. */
 export function foldedWheelRadius(type: string): number {
-  return (PARTS[type].size[1] / 2) * gearFold(0).scale;
+  const {size, leg} = PARTS[type];
+  // A leg takes its wheels in as they are, lying flat or on edge.
+  if (leg) return Math.min(size[0], size[1]) / 2;
+  return (size[1] / 2) * gearFold(0).scale;
 }
 /** A part's mass centre in the craft frame with the vessel's gear up or down (statistics and colliders). */
 export function gearMassCenter(part: GearPart, parts: readonly GearPart[], deployed: boolean): T.Vector3 {

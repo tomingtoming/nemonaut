@@ -9,8 +9,10 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PARTS} from './catalog.js';
 import {mainRenderQuality} from './scene.js';
 import {hangarEnvironment} from './hangar-environment.js';
+import {prepareFlex} from './engine-flex.js';
 import {thumbnailEye, thumbnailScale} from './thumbnail-view.js';
-import {tunePartModel} from './part-materials.js';
+import {fineModelUrl, hasTwoLevels, partModelUrl} from './hero-parts.js';
+import {tunePartModel, type PartVariant} from './part-materials.js';
 /** Part type (or scenery name) → its loaded model; clone it, never add it to a scene directly. */
 export const assets = new Map<string, T.Object3D>();
 /** Part type → bounds of its model. */
@@ -46,6 +48,47 @@ function thumbnailBackdrop(): T.CanvasTexture {
   texture.colorSpace = T.SRGBColorSpace;
   return texture;
 }
+/** How a part's materials depart from the recipes of their names. */
+const variantOf = (type: string): PartVariant | null =>
+  PARTS[type].screwBlades
+    ? 'screw'
+    : type === 'floodlight'
+      ? 'lamp'
+      : /^(radiator|dish)/.test(type)
+        ? 'unpainted'
+        : null;
+/** Puts every node of a model that is a mesh itself into a group of its name: meshes of another level can join it. */
+function groupNodes(model: T.Object3D) {
+  for (const node of [...model.children]) {
+    if (!(node instanceof T.Mesh)) continue;
+    const group = new T.Group();
+    group.name = node.name;
+    group.position.copy(node.position);
+    node.position.set(0, 0, 0);
+    node.name = '';
+    model.add(group);
+    group.add(node);
+  }
+}
+const fineModels = new Map<string, T.Object3D | null>();
+/** Fetches the detailed level of a hero part's model, once; what fails stays with the light one. */
+export function requestFineModel(type: string) {
+  const model = PARTS[type].model || type;
+  if (fineModels.has(model)) return;
+  fineModels.set(model, null);
+  void new GLTFLoader()
+    .loadAsync(fineModelUrl(model))
+    .then(({scene}) => {
+      tunePartModel(scene, true, variantOf(type));
+      groupNodes(scene);
+      prepareFlex(scene);
+      fineModels.set(model, scene);
+    })
+    .catch((error: unknown) => console.warn('detailed model', model, error));
+}
+/** The detailed model of a part type, or null while it is not here. */
+export const fineModel = (type: string): T.Object3D | null =>
+  fineModels.get(PARTS[type].model || type) ?? null;
 /**
  * Loads every part and scenery model. `onProgress` is called with the number of models loaded so far and
  * the total. The catalogue thumbnails are rendered later, by renderThumbnails().
@@ -54,28 +97,28 @@ export async function loadAssets(onProgress: (done: number, total: number) => vo
   const loader = new GLTFLoader(),
     clearcoat = mainRenderQuality().tier === 'high',
     types = Object.keys(PARTS),
-    total = types.length + 6;
+    total = types.length + 8;
   let done = 0;
   const count = () => onProgress(++done, total);
   await Promise.all(
     types.map(async type => {
-      const gltf = await loader.loadAsync(`./assets/parts/${PARTS[type].model || type}.glb`);
-      tunePartModel(
-        gltf.scene,
-        clearcoat,
-        PARTS[type].screwBlades
-          ? 'screw'
-          : type === 'floodlight'
-            ? 'lamp'
-            : /^(radiator|dish)/.test(type)
-              ? 'unpainted'
-              : null
-      );
+      const gltf = await loader.loadAsync(partModelUrl(PARTS[type].model || type));
+      tunePartModel(gltf.scene, clearcoat, variantOf(type));
+      if (hasTwoLevels(PARTS[type].model || type)) {
+        groupNodes(gltf.scene);
+        prepareFlex(gltf.scene);
+      }
       assets.set(type, gltf.scene);
       assetBounds.set(type, new T.Box3().setFromObject(gltf.scene));
       count();
     })
   );
+  for (const name of ['engine-bay', 'intake-face']) {
+    const {scene} = await loader.loadAsync(`./assets/parts/${name}.glb`);
+    tunePartModel(scene, clearcoat);
+    assets.set(name, scene);
+    count();
+  }
   const shroud = await loader.loadAsync('./assets/parts/engine-shroud.glb');
   tunePartModel(shroud.scene, clearcoat);
   assets.set('engine-shroud', shroud.scene);
@@ -243,6 +286,9 @@ export async function renderThumbnails(
       const picked = next(left),
         type = left.includes(picked) ? picked : left[0],
         clone = assetModel(type).clone(true);
+      // The well a leg folds into is let into a wing or a hull: alone it is a box that hides the leg.
+      const well = clone.getObjectByName('GearBay');
+      if (well) well.removeFromParent();
       claimed.add(type);
       // Display only: long or thin parts are drawn shortened and thickened (thumbnail-view.ts).
       clone.scale.set(...thumbnailScale(PARTS[type].size));

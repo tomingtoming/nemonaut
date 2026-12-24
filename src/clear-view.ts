@@ -1,30 +1,47 @@
-// The hall steps aside for the craft: where a column, a beam, a window or a piece of equipment stands between
-// the camera and the craft, its pixels over the craft dissolve, with a soft edge around it. What stands right
-// before the lens dissolves whole. Everything else beside and behind the craft stays, so the hall does not change while the view is inside it.
-import {Box3, Sphere, Vector4, type Camera, type Material} from 'three';
-/** The craft in the camera's own axes: its middle and its radius; radius 0 clears nothing. */
-export type ClearView = {value: Vector4};
-export const clearView = (): ClearView => ({value: new Vector4(0, 0, -1, 0)});
-const sphere = new Sphere();
+// The hall steps aside for the craft: whatever of it stands between the camera and the craft is not drawn where it
+// would cover the craft, with a narrow soft edge round that. What stands right before the lens goes whole. Everything
+// else beside and behind the craft stays, so the hall does not change while the view is inside it.
+import {Matrix4, Vector3, type Box3, type Camera, type Material} from 'three';
+/** The craft's box in the hall, and the camera's place: a box of no size clears nothing. */
+export interface ClearView {
+  low: {value: Vector3};
+  high: {value: Vector3};
+  /** From the camera's axes to the hall's. */
+  eye: {value: Matrix4};
+}
+export const clearView = (): ClearView => ({
+  low: {value: new Vector3()},
+  high: {value: new Vector3()},
+  eye: {value: new Matrix4()}
+});
 export function lookAtCraft(view: ClearView, bounds: Box3, camera: Camera): void {
   if (bounds.isEmpty()) {
-    view.value.w = 0;
+    view.low.value.set(0, 0, 0);
+    view.high.value.set(0, 0, 0);
     return;
   }
-  bounds.getBoundingSphere(sphere);
-  sphere.center.applyMatrix4(camera.matrixWorldInverse);
-  view.value.set(sphere.center.x, sphere.center.y, sphere.center.z, sphere.radius);
+  view.low.value.copy(bounds.min);
+  view.high.value.copy(bounds.max);
+  view.eye.value.copy(camera.matrixWorld);
 }
 const VERTEX = '#include <project_vertex>\nvClear = mvPosition.xyz;',
+  PARS = /* glsl */ `
+varying vec3 vClear;
+uniform vec3 clearLow, clearHigh;
+uniform mat4 clearEye;
+// Whether the line from the eye through this point meets the craft's box, grown by a margin, behind the point.
+bool clearBefore(vec3 eye, vec3 way, float margin) {
+  vec3 a = (clearLow - margin - eye) / way, b = (clearHigh + margin - eye) / way,
+    near = min(a, b), far = max(a, b);
+  float from = max(max(near.x, near.y), near.z), to = min(min(far.x, far.y), far.z);
+  return to > 0.0 && from <= to && 1.0 < 0.5 * (max(from, 0.0) + to);
+}`,
   FRAGMENT = /* glsl */ `
-  if (clearCraft.w > 0.0) {
-    // How far along the way to the craft this is (1: beside its middle), and how far off that line, as the
-    // eye sees it: 1 at the craft's outline.
-    float clearFar = length(clearCraft.xyz),
-      clearAlong = dot(vClear, clearCraft.xyz) / (clearFar * clearFar),
-      clearOff = length(vClear - clearCraft.xyz * clearAlong) / (clearCraft.w * max(clearAlong, 1e-3)),
-      clearNear = 1.0 - clamp(clearCraft.w / clearFar, 0.0, 0.9),
-      clearAway = (1.0 - smoothstep(0.92 * clearNear, clearNear, clearAlong)) * (1.0 - smoothstep(1.0, 1.35, clearOff)),
+  if (clearHigh.y > clearLow.y) {
+    vec3 eye = clearEye[3].xyz, way = mat3(clearEye) * vClear;
+    way += vec3(equal(way, vec3(0.0))) * 1e-6;
+    float clearAway = clearBefore(eye, way, 0.45) ? 1.0 : clearBefore(eye, way, 0.7) ? 0.5 : 0.0,
+      clearFar = distance(eye, 0.5 * (clearLow + clearHigh)),
       // What stands right before the lens fills the picture wherever the craft is: it steps aside whole.
       clearLens = min(0.5 * clearFar, 9.0);
     clearAway = max(clearAway, 1.0 - smoothstep(0.75 * clearLens, clearLens, length(vClear)));
@@ -36,12 +53,14 @@ export function stepsAside<M extends Material>(material: M, view: ClearView): M 
     key = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
     compile.call(material, shader, renderer);
-    shader.uniforms.clearCraft = view;
+    shader.uniforms.clearLow = view.low;
+    shader.uniforms.clearHigh = view.high;
+    shader.uniforms.clearEye = view.eye;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vClear;')
       .replace('#include <project_vertex>', VERTEX);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vClear;\nuniform vec4 clearCraft;')
+      .replace('#include <common>', '#include <common>' + PARS)
       .replace('#include <logdepthbuf_fragment>', '#include <logdepthbuf_fragment>' + FRAGMENT);
   };
   material.customProgramCacheKey = () => key + '|clear-view';

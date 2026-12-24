@@ -2,10 +2,11 @@
 // warns of a falling charge and for the list in the vessel panel. The figures are those of the last physics
 // step (power.ts). Pure: no DOM.
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {observationDemand, OBSERVATION_POWER} from './observation.js';
-import {SUN_DIRECTION} from './power.js';
+import {isFolded} from './solar-wings.js';
+import {sunStrength, sunward} from './celestial.js';
 export interface PowerLine {
   /** The part's name and how many of them. */
   name: string;
@@ -17,8 +18,8 @@ export interface PowerLine {
 export interface PowerReport {
   uses: PowerLine[];
   sources: PowerLine[];
-  /** none: no panel aboard; shadow: behind a planet or the Moon; edge: the panels face away from the sun. */
-  sun: 'none' | 'shadow' | 'edge' | 'lit';
+  /** none: no panel aboard; folded: all wings folded; shadow: behind a planet or the Moon; edge: the panels face away from the sun. */
+  sun: 'none' | 'folded' | 'shadow' | 'edge' | 'lit';
 }
 /** Below this share of their best the panels are said to look away from the sun. */
 const EDGE = 0.25;
@@ -31,7 +32,18 @@ function add(lines: PowerLine[], name: string, rate: number, most: number): void
   } else lines.push({name, count: 1, rate, most});
 }
 export function powerReport(
-  f: Pick<Flight, 'parts' | 'q' | 'telemetry' | 'reactionEnabled' | 'observations' | 'thermal' | 'crashed'>
+  f: Pick<
+    Flight,
+    | 'parts'
+    | 'pos'
+    | 'q'
+    | 'universalTime'
+    | 'telemetry'
+    | 'reactionEnabled'
+    | 'observations'
+    | 'thermal'
+    | 'crashed'
+  >
 ): PowerReport {
   const uses: PowerLine[] = [],
     sources: PowerLine[] = [],
@@ -40,21 +52,19 @@ export function powerReport(
     // What the wheels are asked for, and the share of it the charge covered.
     asked = Math.hypot(pitch, yaw, roll),
     covered = power?.ratio ?? 1,
-    all = Math.hypot(1, 1, 1);
+    all = Math.hypot(1, 1, 1),
+    sun = sunward(f.pos, f.universalTime).multiplyScalar(sunStrength(f.pos, f.universalTime));
+  let folded = false;
   for (const p of f.parts) {
-    const d = PARTS[p.type];
+    const d = spec(p);
     if (d.reactionTorque && f.reactionEnabled && p.reactionEnabled !== false) {
       const full = d.reactionTorque / 1000;
       add(uses, d.name + 'のホイール', full * asked * covered, full * all);
     }
-    if (d.solarPower) {
+    if (d.solarPower && isFolded(p)) folded = true;
+    else if (d.solarPower) {
       const normal = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).applyQuaternion(f.q);
-      add(
-        sources,
-        d.name,
-        power?.eclipse ? 0 : d.solarPower * Math.max(0, normal.dot(SUN_DIRECTION)),
-        d.solarPower
-      );
+      add(sources, d.name, power?.eclipse ? 0 : d.solarPower * Math.max(0, normal.dot(sun)), d.solarPower);
     }
     if (observationDemand(f, new Map([...f.observations].filter(([id]) => id === p.id))) > 0)
       add(uses, d.name, OBSERVATION_POWER * covered, OBSERVATION_POWER);
@@ -64,7 +74,15 @@ export function powerReport(
   return {
     uses,
     sources,
-    sun: !most ? 'none' : power?.eclipse ? 'shadow' : made < most * EDGE ? 'edge' : 'lit'
+    sun: !most
+      ? folded
+        ? 'folded'
+        : 'none'
+      : power?.eclipse
+        ? 'shadow'
+        : made < most * EDGE
+          ? 'edge'
+          : 'lit'
   };
 }
 /** What uses the charge and why no more comes in, in one short line. */
@@ -79,6 +97,7 @@ export function drainText({uses, sun}: PowerReport, generation: number, touch: b
     made = generation < 0.005 ? '発電なし' : '発電 ' + generation.toFixed(2) + '/s',
     why = {
       none: 'パネル未装備',
+      folded: '太陽翼をたたんだまま',
       shadow: '日陰',
       edge: touch ? '横向き' : 'パネルが太陽を向いていない',
       lit: '使う量に足りない'

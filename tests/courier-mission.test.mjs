@@ -12,6 +12,7 @@ import {PRIMARY_ROTATION_PERIOD} from '../dist/surface-frame.js';
 import {powerTotals} from '../dist/power.js';
 import {recordSurveyAchievement} from '../dist/surface-survey.js';
 import {fleet} from '../dist/fleet.js';
+import '../dist/practice-craft.js';
 for (const site of DELIVERY_SITES)
   test('Courier drives, installs, observes and saves at ' + site.id, () => {
     const world = launchWorld(worldFromFlight(null), {
@@ -130,7 +131,7 @@ test('Courier remains upright during a full-key steering correction at cruising 
       assert.ok(new T.Vector3(0, 1, 0).applyQuaternion(f.q).dot(up) > 0.7);
       assert.equal(f.crashed, false);
     }
-    const wheel = f.parts.find(p => p.type === 'wheel' && p.steeringEnabled !== false);
+    const wheel = f.parts.find(p => p.type === 'roverWheel' && p.steeringEnabled !== false);
     assert.ok(Math.abs(f.wheelMotion.get(wheel.id).steer) < 0.2);
   } finally {
     f.dispose();

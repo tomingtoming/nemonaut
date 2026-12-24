@@ -15,7 +15,8 @@ import {stage} from './flight-lifecycle.js';
 import {shownSpeedMode, targetDistance, updateNavigation, updateTransferGuide} from './flight-hud.js';
 import {endSteering, steer} from './steered-attitude.js';
 import {setGear} from './landing-gear.js';
-import {flapControl, spoilerControl, armChutes} from './flight-keyboard.js';
+import {setSolarWings, wingsState} from './solar-wings.js';
+import {flapControl, solarWings, spoilerControl, armChutes} from './flight-keyboard.js';
 import {showBrakeState, updateFlightControls, nextSpoilerMode} from './flight-controls.js';
 import {metrics} from './metrics.js';
 import {flightPanels} from './flight-panels.js';
@@ -107,6 +108,14 @@ export function wireFlightControls() {
     if (setGear(f, !f.gearDeployed) === 'refused') notify('接地中はギアを格納できません');
     updateFlightControls(document, f);
     $('#gear', 'button').blur();
+  };
+  // Solar wings: any folded one opens them all, else they fold. Y and the touch button press this button.
+  $('#' + solarWings.button, 'button').onclick = () => {
+    const f = state.flight;
+    if (!f || !canControl(f)) return;
+    setSolarWings(f, wingsState(f.parts) !== 'open');
+    updateFlightControls(document, f);
+    blurActive();
   };
   $('#precisionControl', 'button').onclick = () => {
     const button = $('#precisionControl', 'button'),

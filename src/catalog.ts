@@ -3,6 +3,8 @@ import {installCargoParts} from './cargo-parts.js';
 import {installLargeParts} from './large-parts.js';
 import * as T from 'three';
 import {SKIN_RATIO, bodyTarget, mountPose} from './surface-mount.js';
+import type {PartShape, Shaped} from './shape.js';
+import {SHAPED_PARTS, bodyNodes, isShapedType, shapedSpec, type ShapedType} from './shape-spec.js';
 export {SKIN_RATIO};
 /** Catalog entry: base parts below, large variants (large-parts.ts) and the cargo bay (cargo-parts.ts) are installed at load. */
 export type PartDefinition = {
@@ -24,6 +26,10 @@ export type PartDefinition = {
   isp?: number;
   ispSeaLevel?: number;
   gimbal?: number;
+  /** Exits of an engine with several chambers, [x, z, radius]: one plume each (engine-plume.ts). */
+  nozzles?: readonly (readonly [number, number, number])[];
+  /** Exits that lean outwards, anywhere on the part: [x, y, z, radius, angle from its axis] (engine-plume.ts). */
+  cantedNozzles?: readonly (readonly [number, number, number, number, number])[];
   gimbalPivot?: number[];
   battery?: number;
   landingLeg?: boolean;
@@ -96,6 +102,18 @@ export type PartDefinition = {
   suspensionTravel?: number; // metres from the resting axle to full extension
   /** Wheel motor capability, independent of the part name or vessel type. */
   poweredWheel?: boolean;
+  /**
+   * A driven wheel on swinging arms (rover-wheel.ts): the body's side lies `out` inboard of the wheel's
+   * middle, the arms' bracket `up` above it. The part always looks forward; which side is inboard follows from the
+   * side of the body it is put on (its own X is never turned about, so that all wheels drive the same way).
+   */
+  arm?: {out: number; up: number};
+  /**
+   * A landing gear leg with its own model (gear-legs.ts): the part's place is the middle of its axles, the skin it
+   * hangs from lies `reach` above, its trunnion at `pivot`; it folds forward, inward to the craft's
+   * middle, or goes straight up. `size` is the wheels' alone.
+   */
+  leg?: {reach: number; pivot: number; fold: 'forward' | 'inward' | 'up'};
   /** Landing gear that folds away in flight: G toggles it for the whole vessel. */
   retractable?: boolean;
   /** A wheel without a brake, such as a light aircraft's steered nose wheel: B leaves it rolling freely. */
@@ -104,9 +122,15 @@ export type PartDefinition = {
   steer?: number;
   parachute?: number;
   solarPower?: number;
+  /** Panels of a solar wing that folds (solar-wings.ts). */
+  solarPanels?: number;
   volume?: number;
+  /** Where the water lifts a shaped body, when its mass centre is not the middle of its volume. */
+  volumeCenter?: readonly number[];
   /** Dimensionless resistance multipliers along the part's local X/Y/Z axes. */
   waterResistance?: PartVector;
+  /** By how much the resistance along local Y grows with each m/s, as that of water does. */
+  waterDrag?: number;
   /** Planing bottom area (m²); the supported face points along local -Z. */
   planingArea?: number;
   ballast?: number;
@@ -201,13 +225,39 @@ export type PartDefinition = {
    * see the thermal note in core.ts for what exactly it cools.
    */
   radiatorArea?: number;
+  // --- Only on the definitions of shaped parts (shape-spec.ts), where the catalogue's rules of thumb do not do.
+  /** The shape this definition was made from: its surface is in shape-skin.ts. */
+  shape?: PartShape;
+  /**
+   * The +Y and the -Y end against the part's frontal box: base drag coefficient on the box face when the end
+   * faces aft into open air, share of the box's side it spans; the share of the box its sections fill; the share of
+   * the box face that is a flat end face (0 under a cap) and the drag coefficient of the ring of skin round it; and
+   * the skin's area over that of the box's four sides.
+   */
+  ends?: {
+    base: readonly [number, number];
+    span: readonly [number, number];
+    share: number;
+    face: readonly [number, number];
+    ring: readonly [number, number];
+    skin: number;
+  };
+  /** Thickness-to-chord ratio of a wing's section. */
+  thicknessRatio?: number;
+  /** Sweep (rad) of a wing: its section feels the flow across the span, cos(sweep) of the Mach number. */
+  sweep?: number;
+  /** Lift coefficient of a cambered section at no angle of attack, positive along the part's +Z. */
+  camberLift?: number;
 };
 /** String-keyed view of PARTS, including the large and cargo parts installed at load. */
 export type PartCatalog = Record<string, PartDefinition>;
 export type PartControlAxis = 'auto' | 'pitch' | 'roll' | 'yaw';
-/** Part type id: a base key of PARTS, a large variant installed by large-parts.ts, or the cargo bay. */
+/**
+ * Part type id: a base key of PARTS, a large variant installed by large-parts.ts, the cargo bay, or a part whose
+ * instances carry their own shape (shape-spec.ts SHAPED_PARTS; not in PARTS).
+ */
 export type PartType =
-  keyof typeof BASE_PARTS | keyof typeof import('./large-parts.js').LARGE_VARIANTS | 'cargoBay';
+  keyof typeof BASE_PARTS | keyof typeof import('./large-parts.js').LARGE_VARIANTS | 'cargoBay' | ShapedType;
 export type PartVector = [number, number, number];
 /** Attachment node [x,y,z,nx,ny,nz]; slice(0,3)/slice(3) give the position/normal triples. */
 export type AttachmentNode = readonly [number, number, number, number, number, number];
@@ -230,6 +280,8 @@ export interface Part {
   referenceDirection?: number;
   reactionEnabled?: boolean;
   steeringEnabled?: boolean;
+  /** A steered wheel that turns the other way, as the rear ones of a six-wheeler do: a tighter circle. */
+  steeringReverse?: boolean;
   fuelEnabled?: boolean;
   fuelCrossfeed?: boolean;
   gimbalEnabled?: boolean;
@@ -240,10 +292,16 @@ export interface Part {
   symmetryGroup?: string;
   symmetryFrame?: number[];
   cargoOpen?: boolean;
+  /** A solar wing that folds: false folded, else spread (solar-wings.ts). */
+  solarOpen?: boolean;
   /** Fraction 0…1 of the rated thrust (an example may ship an engine limited, as the part settings set it). */
   thrustLimit?: number;
-  /** Paint scheme id (paint.ts); absent is the default scheme. */
+  /** The livery it wears as a code (livery-plan.ts); absent: the design that suits its craft. */
   paint?: string;
+  /** Lane C: its place [p, r] in the craft it was painted in, once docking has given it another (docking.ts). */
+  paintPose?: number[];
+  /** The part's own shape (shape.ts), exactly on the shaped types; change it with reshape.ts. */
+  shape: PartShape | undefined;
   /** Action groups: operation id → group numbers 0…9 (action-groups.ts). */
   actionGroups?: Record<string, number[]>;
 }
@@ -259,6 +317,18 @@ const BASE_PARTS = {
     fuel: 225,
     size: [0.625, 1, 0.625],
     desc: '直径0.625 m・推進剤225 kg。接続したエンジンへ供給。'
+  },
+  tankSphere: {
+    // A round tank carried outside, on the wall of a stage.
+    surfaceMount: [0, -0.475, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '球形タンク 0.92 m',
+    code: 'FT-310',
+    cat: '燃料',
+    mass: 45,
+    fuel: 310,
+    size: [0.92, 0.95, 0.98],
+    desc: '段の側面に支柱で抱える直径0.92 mの球形タンク・推進剤310 kg。両極の配管で中の推進剤と一体に使えます。着陸船の脚の間に。'
   },
   tankLarge: {
     stackDiameters: [2.5, 2.5],
@@ -413,6 +483,23 @@ const BASE_PARTS = {
     gimbalPivot: [0, 0.12, 0],
     desc: '直径0.625 m。推力 海面31.3／真空34 kN、比推力 285／310 s。ジンバル6°。'
   },
+  engineCluster: {
+    // The 270 kN engine's cycle at 0.48 of its size: thrust by area, mass by thrust. Five stand in a 1.8 m base.
+    stackDiameters: [0.6, null],
+    name: 'クラスター用エンジン',
+    code: 'CL-65',
+    cat: '推進',
+    mass: 260,
+    thrust: 65000,
+    thrustMedium: 'independent',
+    oxidizerSource: 'onboard',
+    isp: 320,
+    ispSeaLevel: 290,
+    size: [0.6, 0.672, 0.6],
+    gimbal: 6,
+    gimbalPivot: [0, 0.1008, 0],
+    desc: '直径0.6 m。推力 海面58.9／真空65 kN、比推力 290／320 s。底に3〜9基を束ねて使います。ジンバル6°。'
+  },
   engineVacSmall: {
     stackDiameters: [0.625, null],
     name: '小型真空用エンジン',
@@ -523,6 +610,13 @@ const BASE_PARTS = {
     size: [3.75, 4.5, 3.75],
     gimbal: 6,
     gimbalPivot: [0, 0.675, 0],
+    // Four chambers round one turbopump.
+    nozzles: [
+      [0.6576, 0.6576, 0.775],
+      [-0.6576, 0.6576, 0.775],
+      [-0.6576, -0.6576, 0.775],
+      [0.6576, -0.6576, 0.775]
+    ],
     desc: '直径3.75 m。推力 海面328.8／真空1000 kN、比推力 120／365 s。ジンバル6°。'
   },
   battery: {
@@ -548,6 +642,40 @@ const BASE_PARTS = {
     size: [0.65, 1.6, 0.65],
     landingLeg: true,
     desc: '幅65 cmの接地パッドと支柱。固定式。四脚で推進器を地面から離し、低速で接地してください。'
+  },
+  landerLeg: {
+    surfaceMount: [0, 0.55, -1.5, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '着陸船の脚',
+    code: 'LL-27',
+    cat: '構造',
+    mass: 240,
+    size: [1.85, 2.7, 3.2],
+    landingLeg: true,
+    // The foot, the strut on its slant and the head bracket, balanced about the middle.
+    collisionBoxes: [
+      {center: [0, -1.26, 1.14], size: [0.92, 0.18, 0.92]},
+      {center: [0, 0, 0], size: [0.24, 2.7187, 0.24], rotation: [-0.73544, 0, 0]},
+      {center: [0, 1.26, -1.14], size: [0.92, 0.36, 0.46]}
+    ],
+    desc: '斜めに張り出す大型の着陸脚。つぶれる緩衝材入りの主支柱と皿形の接地板。直径4 m前後の着陸船の側面へ。'
+  },
+  landerLegSmall: {
+    surfaceMount: [0, 0.27, -0.638, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '小型着陸船の脚',
+    code: 'LL-13.5',
+    cat: '構造',
+    mass: 42,
+    size: [0.78, 1.35, 1.4],
+    landingLeg: true,
+    // The foot, the strut on its slant and the head bracket, balanced about the middle.
+    collisionBoxes: [
+      {center: [0, -0.632, 0.48], size: [0.44, 0.0861, 0.44]},
+      {center: [0, 0, 0], size: [0.1056, 1.2697, 0.1056], rotation: [-0.64958, 0, 0]},
+      {center: [0, 0.632, -0.48], size: [0.44, 0.1722, 0.22]}
+    ],
+    desc: '斜めに張り出す着陸脚。直径1.25〜2.5 mの探査機や着陸船の側面へ。'
   },
   heatShield: {
     surfaceMount: [0, 0.14, 0, 0, 1, 0],
@@ -657,6 +785,66 @@ const BASE_PARTS = {
     battery: 1000,
     desc: '耐熱外殻と姿勢制御を備える有人カプセル。'
   },
+  capsuleNose: {
+    // Goes on the pod's docking ring and rounds its cone off; the escape tower stands on its flat top.
+    stackDiameters: [0.4, 0.625],
+    axialDrag: [0.12, 0.4],
+    surfaceRound: true,
+    name: 'カプセル先端カバー',
+    code: 'CN-62.5',
+    cat: '装備',
+    mass: 85,
+    size: [0.625, 0.4, 0.625],
+    parachute: 154,
+    maxTemperature: 500,
+    desc: 'コマンドポッドの先端に載せる滑らかなカバー。中に回収パラシュート。上に緊急脱出塔を立てられます。'
+  },
+  capsuleRing: {
+    // Its wall rises round the dish of the 1.25 m shield, which rests 83 mm below the lip.
+    surfaceMount: [0, -0.15, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    attachmentNodes: [
+      [0, 0.067, 0, 0, 1, 0],
+      [0, -0.15, 0, 0, -1, 0]
+    ],
+    stackDiameters: [1.25, 1.25],
+    shroudSupport: true,
+    // How far the shield stands inside the lip, beyond the usual seat.
+    surfaceEmbed: 0.06,
+    name: 'カプセル分離リング',
+    code: 'CR-125',
+    cat: '構造',
+    mass: 45,
+    size: [1.25, 0.3, 1.25],
+    decoupler: true,
+    desc: '直径1.25 mの熱シールドを縁で包む分離リング。すき間なくつながり、ステージで切り離します。'
+  },
+  escapeTower: {
+    // A solid motor that pulls: it leaves upwards and a little aside, so that the rocket does not catch it up.
+    stackDiameters: [null, 0.4],
+    axialDrag: [0.12, 0.4],
+    name: '緊急脱出塔',
+    code: 'ET-3',
+    cat: '推進',
+    mass: 85,
+    fuel: 14,
+    solidMotor: true,
+    thrust: 14000,
+    thrustMedium: 'independent',
+    oxidizerSource: 'onboard',
+    isp: 230,
+    ispSeaLevel: 215,
+    decoupler: true,
+    separation: {direction: [0.6, 0.8, 0], spin: [0, 0, -0.1]},
+    size: [0.48, 3, 0.48],
+    cantedNozzles: [
+      [0.192, -0.405, 0, 0.0565, 0.5585],
+      [0, -0.405, 0.192, 0.0565, 0.5585],
+      [-0.192, -0.405, 0, 0.0565, 0.5585],
+      [0, -0.405, -0.192, 0.0565, 0.5585]
+    ],
+    desc: 'カプセルの先端に立てる脱出塔。ステージで切り離すと同時に固体モーターが点火し、飛び去ります。空気の濃い高度を抜けたら投棄。'
+  },
   probe: {
     surfaceRound: true,
     name: '探査コア',
@@ -727,10 +915,10 @@ const BASE_PARTS = {
     axialDrag: [0.02, 0.4],
     axialWaveDrag: [0.08, 0.4],
     name: '戦闘機コックピット',
-    code: 'FC-2.5',
+    code: 'FC-3.3',
     cat: '指令',
-    mass: 400,
-    size: [1.25, 2.5, 1.25],
+    mass: 520,
+    size: [1.25, 3.3, 1.25],
     desc: '水滴型キャノピーの単座コックピット。',
     control: true,
     commandFrame: 'forward',
@@ -966,7 +1154,7 @@ const BASE_PARTS = {
     code: 'MP-6',
     screwBlades: 'Thermal foil',
     screwPivot: [-0.02741155, 0, 0],
-    cat: '推進',
+    cat: '船舶',
     mass: 60,
     thrust: 6000,
     thrustMedium: 'water',
@@ -1202,6 +1390,34 @@ const BASE_PARTS = {
     mass: 300,
     size: [0.5, 4.8, 1.3],
     desc: '主翼の下にエンジンを吊る流線形の支柱。前後が整形され、抵抗が小さい。'
+  },
+  // Swept pylons carry the nacelle ahead of the wing: the foot stands over the fan cowl, the top runs back
+  // under the wing. Nodes: the wing's at the middle of the upper edge, the nacelle's over its centre.
+  pylonSwept: {
+    attachmentNodes: [
+      [0, -0.7, 0.45, 0, 0, 1],
+      [0, 0.85, -0.45, 0, 0, -1]
+    ],
+    axialDrag: [0.06, 0.06],
+    name: '後退エンジンパイロン',
+    code: 'PY-42',
+    cat: '構造',
+    mass: 280,
+    size: [0.5, 4.2, 0.9],
+    desc: '直径2.5 mのターボファンを主翼の前方下に吊る、薄い後退支柱。'
+  },
+  pylonSweptSmall: {
+    attachmentNodes: [
+      [0, -0.525, 0.3375, 0, 0, 1],
+      [0, 0.6375, -0.3375, 0, 0, -1]
+    ],
+    axialDrag: [0.06, 0.06],
+    name: '小型後退エンジンパイロン',
+    code: 'PY-31.5',
+    cat: '構造',
+    mass: 130,
+    size: [0.375, 3.15, 0.675],
+    desc: '直径1.875 mのターボファンを主翼の前方下に吊る、薄い後退支柱。'
   },
   wing: {
     surfaceLevel: 'horizontal',
@@ -1642,6 +1858,145 @@ const BASE_PARTS = {
     steer: 0.4,
     desc: '接地中に駆動・ブレーキ・操舵できるサスペンション輪。'
   },
+  roverWheel: {
+    surfaceUpright: true,
+    surfaceMount: [-0.62, 0.56, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    arm: {out: 0.62, up: 0.56},
+    name: '探査車の車輪',
+    code: 'RW-0.75',
+    cat: '走行',
+    mass: 38,
+    size: [0.42, 0.75, 0.75],
+    wheel: true,
+    suspensionTravel: 0.22,
+    poweredWheel: true,
+    steer: 0.6,
+    desc: '直径75 cmの金属製の車輪。操舵と駆動のモーター、緩衝器付きの腕ごと車体の側面に付ける。'
+  },
+  gearNoseLight: {
+    surfaceUpright: true,
+    surfaceMount: [0, 0.8, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '軽ジェット前脚',
+    code: 'NL-0.45',
+    cat: '走行',
+    mass: 28,
+    size: [0.16, 0.45, 0.45],
+    wheel: true,
+    leg: {reach: 0.8, pivot: 0.94, fold: 'forward'},
+    suspensionTravel: 0.25,
+    retractable: true,
+    steer: 0.6,
+    desc: '直径45 cmの操向前脚。前方へ折り畳んで扉を閉じる。小型ジェット用。'
+  },
+  gearMainLight: {
+    surfaceUpright: true,
+    surfaceMount: [0, 0.75, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '軽ジェット主脚',
+    code: 'ML-0.55',
+    cat: '走行',
+    mass: 42,
+    size: [0.19, 0.55, 0.55],
+    wheel: true,
+    leg: {reach: 0.75, pivot: 0.91, fold: 'forward'},
+    suspensionTravel: 0.25,
+    retractable: true,
+    desc: '直径55 cmのブレーキ付き主脚。胴体下面へ前方に折り畳む。小型ジェット用。'
+  },
+  gearNoseTwin: {
+    surfaceUpright: true,
+    surfaceMount: [0, 1.3, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '双輪前脚',
+    code: 'NL-0.7',
+    cat: '走行',
+    mass: 150,
+    size: [0.67, 0.7, 0.7],
+    wheel: true,
+    leg: {reach: 1.3, pivot: 1.52, fold: 'forward'},
+    suspensionTravel: 0.36,
+    retractable: true,
+    steer: 0.9,
+    desc: '直径70 cmの双輪操向前脚。長さ1.3 m。中型機用。'
+  },
+  gearMainTwin: {
+    surfaceUpright: true,
+    surfaceMount: [0, 1.3, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '双輪主脚（翼用）',
+    code: 'ML-0.7',
+    cat: '走行',
+    mass: 260,
+    size: [0.69, 0.7, 0.7],
+    wheel: true,
+    leg: {reach: 1.3, pivot: 1.5, fold: 'inward'},
+    suspensionTravel: 0.36,
+    retractable: true,
+    desc: '直径70 cmの双輪主脚。翼の下に付け、胴体側へ折り畳む。中心線から1.95 m以上離して。中型機用。'
+  },
+  gearMainTwinBody: {
+    surfaceUpright: true,
+    surfaceMount: [0, 1.3, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '双輪主脚（胴体用）',
+    code: 'MB-0.7',
+    cat: '走行',
+    mass: 260,
+    size: [0.69, 0.7, 0.7],
+    wheel: true,
+    leg: {reach: 1.3, pivot: 1.5, fold: 'forward'},
+    suspensionTravel: 0.36,
+    retractable: true,
+    desc: '直径70 cmの双輪主脚。平らな胴体の下に付け、前へ折り畳む。中型機用。'
+  },
+  gearNoseHeavy: {
+    surfaceUpright: true,
+    surfaceMount: [0, 1.9, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '大型双輪前脚',
+    code: 'NL-1.1',
+    cat: '走行',
+    mass: 620,
+    size: [1.1, 1.1, 1.1],
+    wheel: true,
+    leg: {reach: 1.9, pivot: 2.24, fold: 'forward'},
+    suspensionTravel: 0.5,
+    retractable: true,
+    steer: 1.0,
+    desc: '直径1.1 mの双輪操向前脚。長さ1.9 m。大型輸送機用。'
+  },
+  gearBogie: {
+    surfaceUpright: true,
+    surfaceMount: [0, 1.9, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '六輪ボギー主脚（翼用）',
+    code: 'ML-1.2',
+    cat: '走行',
+    mass: 2600,
+    size: [1.4, 1.2, 3.84],
+    wheel: true,
+    leg: {reach: 1.9, pivot: 2.24, fold: 'inward'},
+    suspensionTravel: 0.5,
+    retractable: true,
+    desc: '直径1.2 mの車輪6本を梁で支える主脚。翼の下に付け、胴体側へ折り畳む。中心線から3 m以上離して。大型輸送機用。'
+  },
+  gearBogieBody: {
+    surfaceUpright: true,
+    surfaceMount: [0, 1.9, 0, 0, 1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '六輪ボギー主脚（胴体用）',
+    code: 'MB-1.2',
+    cat: '走行',
+    mass: 2600,
+    size: [1.4, 1.2, 3.84],
+    wheel: true,
+    leg: {reach: 1.9, pivot: 2.24, fold: 'up'},
+    suspensionTravel: 0.5,
+    retractable: true,
+    desc: '直径1.2 mの車輪6本を梁で支える主脚。太い胴体の脇に付け、真上へ引き込む。大型輸送機用。'
+  },
   parachute: {
     surfaceMount: [0, -0.2, 0, 0, -1, 0],
     surfaceUp: [0, 0, 1],
@@ -1665,8 +2020,21 @@ const BASE_PARTS = {
     cat: '装備',
     mass: 22,
     size: [2, 1, 0.08],
+    solarPanels: 2,
     solarPower: 0.8,
-    desc: '最大0.8 EC/s。表面の向きと天体の影で発電量が変化。'
+    desc: '折りたたみ式。ひらくと最大0.8 EC/s、表面の向きと天体の影で変化。たたむと発電しません。'
+  },
+  solarDeck: {
+    surfaceMount: [0, 0, -0.06, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '据え置きソーラーパネル 1.8 m',
+    mirrorRotation: [0, 0, Math.PI],
+    code: 'SP-1.8',
+    cat: '装備',
+    mass: 24,
+    size: [1.8, 1, 0.12],
+    solarPower: 0.8,
+    desc: '低い脚で甲板に寝かせるソーラーパネル。最大0.8 EC/s。探査車や船の屋根に。'
   },
   solarLarge: {
     surfaceMount: [-4, 0, 0, -1, 0, 0],
@@ -1678,7 +2046,8 @@ const BASE_PARTS = {
     cat: '装備',
     mass: 180,
     size: [8, 2, 0.08],
-    desc: '最大6.4 EC/s。短辺を付け根にして展開した太陽電池翼。',
+    desc: '折りたたみ式の太陽翼。短辺が付け根で、ひらくと最大6.4 EC/s。',
+    solarPanels: 5,
     solarPower: 6.4
   },
   solarArray: {
@@ -1691,7 +2060,8 @@ const BASE_PARTS = {
     cat: '装備',
     mass: 700,
     size: [16, 4, 0.1],
-    desc: '最大25.6 EC/s。宇宙ステーション級の太陽電池翼。',
+    desc: '折りたたみ式の太陽翼。宇宙ステーション級で、ひらくと最大25.6 EC/s。',
+    solarPanels: 8,
     solarPower: 25.6
   },
   dishSmall: {
@@ -1754,7 +2124,7 @@ const BASE_PARTS = {
     code: 'CM-1',
     cat: '装備',
     mass: 12,
-    size: [0.3, 1, 0.3],
+    size: [0.4, 1, 0.24],
     desc: '二眼カメラを載せた支柱。外観用。'
   },
   radiator: {
@@ -1897,6 +2267,325 @@ const BASE_PARTS = {
     size: [0.8, 2.5, 2],
     desc: '潜水艦の司令塔。内部は水が通るので浮力はほぼありません。'
   },
+  bowResearch: {
+    stackDiameters: [null, 2.5],
+    waterResistance: [0.4, 0.04, 0.4],
+    massCenter: [0, 0, -0.4],
+    volume: 10.6,
+    ballast: 2700,
+    control: true,
+    commandFrame: 'forward',
+    battery: 3000,
+    name: '潜水調査船の船首',
+    code: 'BW-3',
+    cat: '船舶',
+    mass: 9200,
+    size: [2.5, 3, 2.5],
+    desc: '透明アクリルの球に二人が座る船首。投光器とマニピュレーター付きで、潜水艦を操縦できます。後ろの2.5 m面を耐圧殻へ。'
+  },
+  bowSonar: {
+    stackDiameters: [null, 2.5],
+    waterResistance: [0.4, 0.04, 0.4],
+    massCenter: [0, 0, -0.4],
+    volume: 12.9,
+    ballast: 3300,
+    control: true,
+    commandFrame: 'forward',
+    battery: 3000,
+    name: 'ソナー艦首',
+    code: 'BW-3.6',
+    cat: '船舶',
+    mass: 11200,
+    size: [2.5, 3.6, 2.5],
+    desc: '滑らかなソナードームと発射管扉のある潜水艦の艦首。後ろの2.5 m面を耐圧殻へ。'
+  },
+  sternSub: {
+    // As the bows: a heavy shell with its own ballast, so that the craft goes down level.
+    stackDiameters: [2.5, 0.82],
+    waterResistance: [0.4, 0.04, 0.4],
+    massCenter: [0, 0.3, -0.35],
+    volume: 10.1,
+    ballast: 2600,
+    name: '潜水艦の艦尾',
+    code: 'BW-3.5',
+    cat: '船舶',
+    mass: 8800,
+    size: [2.5, 3.5, 2.5],
+    desc: '2.5 mの船体から推進器の太さへ絞る艦尾。注水タンク付きで、艦首と釣り合って水平に潜れます。艦尾舵と覆い付き推進器はここへ。'
+  },
+  sailLarge: {
+    // Free-flooding: what it is made of displaces about its own weight.
+    volume: 2.7,
+    surfaceMount: [0, 0, -1.75, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '大型セイル',
+    code: 'CT-4',
+    cat: '船舶',
+    mass: 2600,
+    size: [3.2, 4, 3.5],
+    desc: 'マストと潜舵の付いた長さ4 mの司令塔。内部は水が通るので浮力はほぼありません。'
+  },
+  screwLarge: {
+    surfaceMount: [0, 0.95, 1.26, 0, 0, 1],
+    surfaceUp: [0, 1, 0],
+    thrust: 75000,
+    thrustMedium: 'water',
+    oxidizerSource: 'none',
+    isp: 3000,
+    screwBlades: 'Hero hardware',
+    screwPivot: [0, 0, 0],
+    name: '大型スクリュー',
+    code: 'MP-75',
+    cat: '船舶',
+    mass: 900,
+    size: [1.6, 0.56, 1.6],
+    desc: '直径1.6 mの5枚羽根。軸と支柱が船底まで伸びます。羽根が水に入る深さに付けてください。'
+  },
+  screwShrouded: {
+    thrust: 60000,
+    thrustMedium: 'water',
+    oxidizerSource: 'none',
+    isp: 3000,
+    screwBlades: 'Hero hardware',
+    screwPivot: [0, 0, 0],
+    name: '覆い付き推進器',
+    code: 'MP-60',
+    cat: '船舶',
+    mass: 1100,
+    size: [1.6, 0.8, 1.6],
+    desc: '潜水艦の船尾の軸上に付ける静かな推進器。前の面を船尾円錐へ。'
+  },
+  rudderSpade: {
+    surfaceMount: [-0.8, 0.26, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    mirrorRotation: [0, Math.PI, 0],
+    // Steel on a thick stock: it bears the sea at 20 m/s hard over. (Lane F.)
+    breakPressure: 500000,
+    wing: 1.75,
+    chord: 1.09,
+    ac: [0, 0.3, 0],
+    hingePivot: [0, 0.26, 0],
+    controlAxis: 'yaw',
+    maxDeflection: 35,
+    name: '吊り下げ舵',
+    code: 'RS-1.6',
+    cat: '船舶',
+    mass: 420,
+    size: [1.6, 1.2, 0.2],
+    desc: '船底に吊る釣合い舵。スクリューのすぐ後ろに付けるとよく効きます。'
+  },
+  sternPlane: {
+    surfaceMount: [-0.55, 0.2, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    mirrorRotation: [0, Math.PI, 0],
+    // Steel on a thick stock: it bears the sea at 20 m/s hard over. (Lane F.)
+    breakPressure: 500000,
+    wing: 0.92,
+    chord: 0.85,
+    ac: [-0.05, 0.22, 0],
+    hingePivot: [0, 0.2, 0],
+    controlAxis: 'auto',
+    maxDeflection: 25,
+    name: '艦尾舵 1.1 m',
+    code: 'RS-1.1',
+    cat: '船舶',
+    mass: 160,
+    size: [1.1, 1, 0.16],
+    desc: '潜水艦の全遊動舵。艦尾の円錐に4枚を斜めに付けるとX舵になり、上下と左右の両方に効きます。'
+  },
+  wheelhouse: {
+    surfaceMount: [0, 0, -1.2, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    control: true,
+    commandFrame: 'forward',
+    battery: 2000,
+    name: '操舵室',
+    code: 'WH-3',
+    cat: '船舶',
+    mass: 1900,
+    size: [3.2, 2.6, 2.4],
+    desc: '前に傾いた窓の操舵室。舵輪の前に操舵手が立ち、船を操縦できます。甲板や船橋の上へ。'
+  },
+  shipMast: {
+    surfaceMount: [0, 0, -1.511, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: 'レーダーマスト',
+    code: 'SM-3',
+    cat: '船舶',
+    mass: 180,
+    size: [1.775, 1.308, 3.022],
+    desc: 'レーダー、航海灯、汽笛、アンテナを載せた高さ3 mのマスト。'
+  },
+  funnel: {
+    surfaceMount: [0, 0, -1, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '煙突',
+    code: 'FN-2',
+    cat: '船舶',
+    mass: 320,
+    size: [1.2, 1.8, 2],
+    desc: '排気管が二本のぞく煙突。帯に差し色が入ります。'
+  },
+  railing: {
+    surfaceMount: [0, 0, -0.53, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '手すり 2 m',
+    code: 'GR-2',
+    cat: '船舶',
+    mass: 22,
+    size: [0.1, 2, 1.06],
+    desc: '甲板の縁に立てる長さ2 mの手すり。並べると横棒がつながります。'
+  },
+  anchorPocket: {
+    surfaceMount: [0, 0, -0.148, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '舷側の錨',
+    code: 'AK-1',
+    cat: '船舶',
+    mass: 650,
+    size: [1, 1.36, 0.296],
+    desc: '船首の舷側に付ける錨と収納部。船体の曲面に沿います。'
+  },
+  windlass: {
+    surfaceMount: [0, 0, -0.4, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '揚錨機',
+    code: 'WN-1.5',
+    cat: '船舶',
+    mass: 900,
+    size: [1.5, 1.4, 0.8],
+    desc: '船首甲板に置く、錨鎖を巻き上げる機械。'
+  },
+  deckCrane: {
+    surfaceMount: [0, 0, -1.1323, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: 'デッキクレーン',
+    code: 'KC-3',
+    cat: '船舶',
+    mass: 1500,
+    size: [1, 2.955, 2.2646],
+    desc: '航海中に畳んだ折り曲げ式クレーン。外観用。'
+  },
+  rescueBoat: {
+    surfaceMount: [0, 0, -1.1995, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '救助艇',
+    code: 'RB-4',
+    cat: '船舶',
+    mass: 1100,
+    size: [2, 4.0205, 2.399],
+    desc: 'ダビットに吊った硬式ゴムボート。外観用。'
+  },
+  bollard: {
+    surfaceMount: [0, -0.15, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '係船柱',
+    code: 'BO-0.6',
+    cat: '船舶',
+    mass: 60,
+    size: [0.6, 0.3, 0.26],
+    desc: 'もやい綱を掛ける二本柱。'
+  },
+  dishPost: {
+    surfaceMount: [0, -0.35, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '支柱付きパラボラ 0.4 m',
+    code: 'DA-0.4',
+    cat: '装備',
+    mass: 9,
+    size: [0.4, 0.7, 0.4],
+    desc: '探査車の甲板に立てる小型アンテナ。外観用。'
+  },
+  armFolded: {
+    surfaceMount: [0, -0.15, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '畳んだ採取アーム',
+    code: 'AM-1',
+    cat: '装備',
+    mass: 38,
+    size: [0.95, 0.3, 0.3],
+    desc: '探査車の縁に畳んだ採取アーム。外観用。'
+  },
+  powerUnit: {
+    surfaceMount: [0, -0.225, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '放熱フィン付き電源箱',
+    code: 'PU-0.5',
+    cat: '装備',
+    mass: 45,
+    size: [0.5, 0.45, 0.5],
+    desc: '冷却フィンの付いた箱。外観用で、発電しません。'
+  },
+  navLightRed: {
+    surfaceMount: [0, -0.03, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '航行灯（赤）',
+    code: 'LM-1',
+    cat: '装備',
+    mass: 1,
+    size: [0.07, 0.06, 0.14],
+    desc: '左舷・左翼端の赤い灯火。いつも点灯しています。'
+  },
+  navLightGreen: {
+    surfaceMount: [0, -0.03, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '航行灯（緑）',
+    code: 'LM-2',
+    cat: '装備',
+    mass: 1,
+    size: [0.07, 0.06, 0.14],
+    desc: '右舷・右翼端の緑の灯火。いつも点灯しています。'
+  },
+  navLightWhite: {
+    surfaceMount: [0, -0.03, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '航行灯（白）',
+    code: 'LM-3',
+    cat: '装備',
+    mass: 1,
+    size: [0.07, 0.06, 0.14],
+    desc: '尾部や甲板の白い灯火。いつも点灯しています。'
+  },
+  strobe: {
+    surfaceMount: [0, -0.065, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '回転灯',
+    code: 'LM-4',
+    cat: '装備',
+    mass: 1,
+    size: [0.12, 0.13, 0.12],
+    desc: '橙色の警告灯。いつも点灯しています。'
+  },
+  searchlight: {
+    surfaceMount: [0, -0.25, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: 'サーチライト',
+    code: 'LM-5',
+    cat: '装備',
+    mass: 14,
+    size: [0.4, 0.5, 0.3],
+    desc: '首振り台に載せた探照灯。レンズは光りますが、周りは照らしません。'
+  },
+  bladeAntenna: {
+    surfaceMount: [0, -0.12, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: 'ブレードアンテナ',
+    code: 'WA-0.24',
+    cat: '装備',
+    mass: 1,
+    size: [0.06, 0.24, 0.34],
+    desc: '機体の背や腹に立てる薄いアンテナ。外観用。'
+  },
+  satDome: {
+    surfaceMount: [0, -0.35, 0, 0, -1, 0],
+    surfaceUp: [0, 0, 1],
+    name: '衛星通信ドーム',
+    code: 'WA-0.7',
+    cat: '装備',
+    mass: 18,
+    size: [0.6, 0.7, 0.6],
+    desc: 'アンテナを覆う白いドーム。外観用。'
+  },
   floatSmall: {
     surfaceMount: [0, 0, 0.2, 0, 0, 1],
     surfaceUp: [0, 1, 0],
@@ -1979,9 +2668,32 @@ export const PARTS: PartCatalog = BASE_PARTS;
 installLargeParts(PARTS);
 installCargoParts(PARTS);
 export const CATEGORIES = ['すべて', '指令', '燃料', '推進', '構造', '空力', '走行', '装備', '船舶'];
-export function nodes(type: PartType): AttachmentNode[] {
-  const d = PARTS[type],
+/**
+ * The definition of a part as it stands: the catalogue's own entry (the same object) for a stock part, and for a
+ * part with a shape the figures of that shape. Everything that asks what a part is, weighs or measures asks here.
+ * (Untyped callers, the tests and tools, may name a stock part by its type.)
+ */
+export function spec(part: Shaped): PartDefinition;
+export function spec(part: Shaped | string): PartDefinition {
+  const type = typeof part === 'string' ? part : part.type,
+    shape = typeof part === 'string' ? undefined : part.shape;
+  return isShapedType(type) ? shapedSpec(type, shape) : PARTS[type];
+}
+/** Whether a string from outside names a part type. */
+export const isPartType = (type: unknown): type is PartType =>
+  typeof type === 'string' && (Object.hasOwn(PARTS, type) || isShapedType(type));
+/** The shape a new part of a type starts with; undefined for stock types. */
+export const defaultShape = (type: PartType): PartShape | undefined =>
+  isShapedType(type) ? SHAPED_PARTS[type].shape : undefined;
+/** A part named by its type alone, where there is no instance: a catalogue card, a recorded event. */
+export const typeOnly = (type: PartType): {type: PartType; shape: PartShape | undefined} => ({
+  type,
+  shape: defaultShape(type)
+});
+export function nodes(part: Shaped): AttachmentNode[] {
+  const d = spec(part),
     [, y] = d.size;
+  if (d.shape?.kind === 'body') return bodyNodes(d.shape);
   if (d.attachmentNodes) return d.attachmentNodes.map(n => [...n]);
   // Side nodes of a cylinder or cone sit on its skin at mid height, not on the envelope box.
   const [top, bottom] = d.stackDiameters ?? [null, null],
@@ -2004,7 +2716,17 @@ export function part(
   parent: string | null = null,
   stage = 0
 ): Part {
-  return {id: randomId(), type, p, r, parent, stage};
+  return withShape({id: randomId(), type, p, r, parent, stage, shape: defaultShape(type)});
+}
+/**
+ * A part record in the form it is kept in: a stock part has no `shape` key at all, so that it is saved,
+ * compared and sent exactly as before there were shapes. For records written out field by field; copying a
+ * part (`{...p}`, structuredClone) keeps its shape without this.
+ */
+export function withShape<P extends object>(record: P): P & {shape: PartShape | undefined};
+export function withShape(record: {shape?: PartShape}): object {
+  if (record.shape === undefined) delete record.shape;
+  return record;
 }
 /** The preset part matching test (presets are fixed tables, so a miss is a broken preset). */
 function presetPart(a: readonly Part[], test: (p: Part) => boolean): Part {
@@ -2014,7 +2736,18 @@ function presetPart(a: readonly Part[], test: (p: Part) => boolean): Part {
 }
 /** The engine of the lunar expedition's second stage. */
 const MIDDLE_ENGINE: PartType = 'engineSeaMedium';
-export function preset(kind: string): Part[] {
+const samples = new Map<string, () => Part[]>();
+/** Sample craft made elsewhere of shapes (sample-craft.ts, which needs the catalogue), so that preset() knows them. */
+export function addPresets(craft: Record<string, () => Part[]>) {
+  for (const [kind, make] of Object.entries(craft)) samples.set(kind, make);
+}
+/** A craft by its id: a sample made of shapes, or one of the stock parts. */
+export const preset = (kind: string): Part[] => samples.get(kind)?.() ?? stockPreset(kind);
+/**
+ * The craft of stock parts. The library lists none of them any more; the tests fly them, because the physics was
+ * measured with them, and some have the id of the sample that took their place.
+ */
+export function stockPreset(kind: string): Part[] {
   let a: Part[] = [];
   const add = (t: PartType, p: PartVector, r: PartVector = [0, 0, 0], par = 0, stage = 0) => {
     const o = part(t, p, r, a[par]?.id ?? null, stage);
@@ -2028,7 +2761,7 @@ export function preset(kind: string): Part[] {
   const stack = (t: PartType, par: number, end: 1 | -1 = -1, stage = 0, flip = false) => {
     const parent = a[par],
       rotation = new T.Quaternion().setFromEuler(new T.Euler(...parent.r)),
-      reach = (end * (PARTS[parent.type].size[1] + PARTS[t].size[1])) / 2,
+      reach = (end * (spec(parent).size[1] + PARTS[t].size[1])) / 2,
       at = new T.Vector3(0, reach, 0).applyQuaternion(rotation).add(new T.Vector3(...parent.p));
     // Flipped, the part is turned end for end about its own Z (a cone closing a stern).
     return add(
@@ -2047,7 +2780,7 @@ export function preset(kind: string): Part[] {
    * by 0.26 m at the corners.
    */
   const cluster = (plate: number) => {
-    const low = -PARTS[a[plate].type].size[1] / 2;
+    const low = -spec(a[plate]).size[1] / 2;
     for (const x of [-0.625, 0.625])
       for (const z of [-0.625, 0.625]) mount('engine', plate, [x, low, z], [0, -1, 0]);
   };
@@ -2085,7 +2818,7 @@ export function preset(kind: string): Part[] {
       position = new T.Vector3(...body.p),
       outward = new T.Vector3(...out).applyQuaternion(rotation),
       target = bodyTarget(
-        {definition: PARTS[body.type], position, rotation},
+        {definition: spec(body), position, rotation},
         new T.Vector3(...at).applyQuaternion(rotation).add(position),
         outward
       );
@@ -2097,8 +2830,8 @@ export function preset(kind: string): Part[] {
     }
     const pose = mountPose(PARTS[t], target.point, target.normal, {
       rotation,
-      seat: PARTS[body.type].decoupler === true,
-      wing: !!PARTS[body.type].wing
+      seat: spec(body).decoupler === true,
+      wing: !!spec(body).wing
     });
     if (turn) {
       // Turned about the surface normal on the spot, as the rotate tool does (a tail on a reversed cone).
@@ -2116,7 +2849,7 @@ export function preset(kind: string): Part[] {
    */
   const arrays = (par: number, y = 0) => {
     for (const side of [1, -1]) {
-      const i = mount('solar', par, [(side * PARTS[a[par].type].size[0]) / 2, y, 0], [side, 0, 0]);
+      const i = mount('solar', par, [(side * spec(a[par]).size[0]) / 2, y, 0], [side, 0, 0]);
       if (side < 0) {
         a[i].r = angles(
           new T.Quaternion()
@@ -2230,7 +2963,7 @@ export function preset(kind: string): Part[] {
   // expedition itself flies one family engine of its stack's diameter under each stage.
   if (kind === 'lunar-expedition' || kind === 'lunar-stack') {
     const family = kind === 'lunar-expedition';
-    a = preset('lunar-return');
+    a = stockPreset('lunar-return');
     for (const p of a) {
       if (p.type === 'engine') p.stage = 2;
       else if (p.type === 'decoupler') p.stage = 3;
@@ -2257,7 +2990,7 @@ export function preset(kind: string): Part[] {
     }
   }
   if (kind === 'lunar-surface-expedition') {
-    a = preset('lunar-stack');
+    a = stockPreset('lunar-stack');
     const tank = presetPart(a, p => p.type === 'tank');
     const flank = [-radialArm, radialArm].map(x => part('tank', [x, -2.15, 0], [0, 0, 0], tank.id));
     a.push(...flank);
@@ -2351,7 +3084,7 @@ export function preset(kind: string): Part[] {
     arrays(4);
   }
   if (kind === 'rendezvous') {
-    a = preset('twin');
+    a = stockPreset('twin');
     for (const core of a.filter(p => p.type === 'probe')) {
       core.reactionEnabled = false;
       // Feet on the skin of the tank under each core, clear of its end flanges.
@@ -2361,12 +3094,12 @@ export function preset(kind: string): Part[] {
     }
   }
   if (kind === 'orbital-tug') {
-    a = preset('orbiter');
+    a = stockPreset('orbiter');
     add('dockingPort', [0, 2.821, 0]);
     for (const side of [-1, 1]) for (const y of [-0.76, 0.76]) mount('rcs', 1, [0, y, side], [0, 0, side]);
   }
   if (kind === 'tug-launcher') {
-    a = preset('orbital-tug');
+    a = stockPreset('orbital-tug');
     const engine = presetPart(a, p => p.type === 'engine');
     engine.stage = 1;
     const upper = add('tank', [0, -0.7, 0], [0, 0, 0], 1);
@@ -2624,7 +3357,7 @@ export function preset(kind: string): Part[] {
       nosegear: 'nosegearLarge',
       maingear: 'maingearLarge'
     };
-    a = preset(base).filter(p => p.type in mapping);
+    a = stockPreset(base).filter(p => p.type in mapping);
     for (const p of a) {
       p.type = mapping[p.type];
       p.p = [p.p[0] * s, p.p[1] * s, p.p[2] * s];
@@ -2701,7 +3434,7 @@ export function preset(kind: string): Part[] {
     }
   }
   if (kind === 'transport-cargo') {
-    a = preset('transport');
+    a = stockPreset('transport');
     const bay = presetPart(a, p => p.type === 'transportFuselage' && p.p[2] === 0);
     bay.type = 'cargoBay';
     bay.r = [Math.PI / 2, 0, 0];
@@ -2710,8 +3443,8 @@ export function preset(kind: string): Part[] {
     // is below the fuselage before it reaches the bay's rear wall.
     const front = 7,
       rack = 3,
-      forward = nodes('cargoBay')[front][1],
-      ceiling = 5 - nodes('cargoBay')[front][2];
+      forward = nodes(typeOnly('cargoBay'))[front][1],
+      ceiling = 5 - nodes(typeOnly('cargoBay'))[front][2];
     let mount = bay.id;
     for (let i = 0; i < rack; i++) {
       const frame = part('truss', [0, ceiling - 0.5 - i, forward], [Math.PI, 0, 0], mount);
@@ -2719,7 +3452,7 @@ export function preset(kind: string): Part[] {
       a.push(frame);
       mount = frame.id;
     }
-    const lab = preset('cargo-lab'),
+    const lab = stockPreset('cargo-lab'),
       source = lab[0];
     const payload = lab.filter(p => p.id !== source.id && (p.parent !== source.id || p.type === 'decoupler'));
     for (const p of payload) {

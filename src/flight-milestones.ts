@@ -1,14 +1,45 @@
-// What a flight has achieved so far, from what its craft does now: space, an orbit, the Moon's sphere, an orbit
-// of the Moon, a landing there. For the words at the moment (flight-flow-ui.ts), the goal line and the result
+// What a flight has achieved so far, from what its craft does now: space, an orbit, a moon's sphere, an orbit
+// of that moon, a landing there. For the words at the moment (flight-flow-ui.ts), the goal line and the result
 // card; the records of the space centre are kept by exploration-history.ts and lunar-achievements.ts.
 // Pure apart from the small store at the end, which carries a flight's list over a reload.
 import {storageKey} from './app-id.js';
+import {SATELLITES, SUN, satelliteById, type Satellite, type SatelliteId} from './bodies.js';
+import {named} from './body-names.js';
 /** Space begins here on the home planet (its atmosphere ends). */
 export const SPACE_ALTITUDE = 70000;
 
+/** What there is to reach at a moon. */
+const AT_MOON = ['arrival', 'orbit', 'landing'] as const;
+export type MoonDeed = (typeof AT_MOON)[number];
+export type Milestone = 'space' | 'orbit' | `${SatelliteId}-${MoonDeed}`;
+export const moonMilestone = (moon: Pick<Satellite, 'id'>, deed: MoonDeed): Milestone => `${moon.id}-${deed}`;
 /** In the order of their weight: the last one reached names the flight. */
-export const MILESTONES = ['space', 'orbit', 'moon-arrival', 'moon-orbit', 'moon-landing'] as const;
-export type Milestone = (typeof MILESTONES)[number];
+export const MILESTONES: readonly Milestone[] = [
+  'space',
+  'orbit',
+  ...AT_MOON.flatMap(deed => SATELLITES.map(moon => moonMilestone(moon, deed)))
+];
+/** The moon and the deed a milestone names; null for those of home. */
+export function atMoon(m: Milestone | null | undefined): {moon: Satellite; deed: MoonDeed} | null {
+  for (const moon of SATELLITES)
+    for (const deed of AT_MOON) if (m === moonMilestone(moon, deed)) return {moon, deed};
+  return null;
+}
+/** The milestone a record of the space centre says the same as; undefined for any other record. */
+export function recordedMilestone(e: {type: string; bodyId?: string}): Milestone | undefined {
+  const deed = e.type === 'moon-arrival' ? 'arrival' : e.type === 'moon-landing' ? 'landing' : null,
+    moon = deed && satelliteById(e.bodyId ?? 'moon');
+  return deed && moon ? moonMilestone(moon, deed) : e.type === 'orbit' ? 'orbit' : undefined;
+}
+/** The deeds at one moon under the names of the first: what is said about that moon asks for no other. */
+export function deedsAt(reached: ReadonlySet<Milestone>, moon: Satellite): Set<Milestone> {
+  return new Set(
+    [...reached].flatMap((m): Milestone[] => {
+      const at = atMoon(m);
+      return !at ? [m] : at.moon.id === moon.id ? [`moon-${at.deed}`] : [];
+    })
+  );
+}
 export interface MilestoneSample {
   bodyId: string;
   altitude: number;
@@ -16,60 +47,72 @@ export interface MilestoneSample {
   apoapsis: number;
   /** Speed about the body (m/s): on the ground a landing counts once it stands. */
   surfaceSpeed: number;
-  /** Height (m) at which the body's own pull ends; undefined for the home planet. */
+  /** Height (m) at which the body's own pull ends; undefined for the Sun. */
   influence?: number;
   landed: boolean;
   crashed: boolean;
 }
-/** An orbit of the Moon clears its hills by this much (m). */
+/** An orbit of a moon clears its hills by this much (m). */
 const MOON_CLEAR = 1000;
 /** What this moment proves, in the order of MILESTONES. */
 export function milestonesNow(s: MilestoneSample): Milestone[] {
   if (s.crashed) return [];
-  if (s.bodyId !== 'moon')
+  const moon = satelliteById(s.bodyId);
+  if (s.bodyId === SUN.id) return ['space'];
+  if (!moon)
     return s.landed || s.altitude < SPACE_ALTITUDE
       ? []
       : s.periapsis >= SPACE_ALTITUDE
         ? ['space', 'orbit']
         : ['space'];
-  const reached: Milestone[] = ['space', 'moon-arrival'];
+  const reached: Milestone[] = ['space', moonMilestone(moon, 'arrival')];
   if (s.landed) {
-    if (s.surfaceSpeed < 1) reached.push('moon-landing');
+    if (s.surfaceSpeed < 1) reached.push(moonMilestone(moon, 'landing'));
   } else if (
     s.periapsis >= MOON_CLEAR &&
     Number.isFinite(s.apoapsis) &&
     s.apoapsis >= s.periapsis &&
     s.apoapsis < (s.influence ?? Infinity)
   )
-    reached.push('moon-orbit');
+    reached.push(moonMilestone(moon, 'orbit'));
   return reached;
 }
+const HOME_NEWS = {
+    space: '高度70 km：ここから宇宙です！',
+    orbit: '軌道に乗りました！ 母星を回っています'
+  },
+  MOON_NEWS: Readonly<Record<MoonDeed, string>> = {
+    arrival: 'モナカに着きました！ ここから先はモナカの重力圏です',
+    orbit: 'モナカを回る軌道に乗りました！',
+    landing: 'モナカに着陸しました！'
+  };
 /** The words at the moment it happens. */
-export const MILESTONE_NEWS: Readonly<Record<Milestone, string>> = {
-  space: '高度70 km：ここから宇宙です！',
-  orbit: '軌道に乗りました！ 母星を回っています',
-  'moon-arrival': '月に着きました！ ここから先は月の重力圏です',
-  'moon-orbit': '月を回る軌道に乗りました！',
-  'moon-landing': '月に着陸しました！'
-};
+export function milestoneNews(m: Milestone): string {
+  const at = atMoon(m);
+  return at ? named(MOON_NEWS[at.deed], at.moon) : HOME_NEWS[m === 'space' ? 'space' : 'orbit'];
+}
 /** The greatest of them; null for a flight inside the air. */
 export function greatest(reached: ReadonlySet<Milestone>): Milestone | null {
   return MILESTONES.findLast(m => reached.has(m)) ?? null;
 }
 /** What the craft that came home has done, as one sentence. */
 export function deedText(reached: ReadonlySet<Milestone>): string {
-  const best = greatest(reached);
-  return best === 'moon-landing'
-    ? '月に着陸して、ぶじに帰ってきました！'
-    : best === 'moon-orbit'
-      ? '月を回って、ぶじに帰ってきました！'
-      : best === 'moon-arrival'
-        ? '月のそばまで行って、ぶじに帰ってきました！'
-        : best === 'orbit'
-          ? '軌道に乗って、ぶじに帰ってきました！'
-          : best === 'space'
-            ? '宇宙からぶじに帰ってきました！'
-            : 'ぶじに帰ってきました！';
+  const best = greatest(reached),
+    at = atMoon(best);
+  return at
+    ? named(
+        at.deed === 'landing'
+          ? 'モナカに着陸して、ぶじに帰ってきました！'
+          : at.deed === 'orbit'
+            ? 'モナカを回って、ぶじに帰ってきました！'
+            : 'モナカのそばまで行って、ぶじに帰ってきました！',
+        at.moon
+      )
+    : best === 'orbit'
+      ? '軌道に乗って、ぶじに帰ってきました！'
+      : best === 'space'
+        ? '宇宙からぶじに帰ってきました！'
+        : 'ぶじに帰ってきました！';
 }
 
 const KEY = storageKey('flight-milestones'),

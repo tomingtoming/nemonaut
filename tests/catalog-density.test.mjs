@@ -27,6 +27,8 @@ test('propellant tanks retain dry and fueled envelope densities at actual load s
       assert.equal(mass, d.mass + fill * d.fuel, type);
       // Solid motors are a cast grain in a case, not a tank: a band of their own (the proposal's scale,
       // about 1100 kg/m³ of grain in the cylinder and a case of 14% of the propellant).
+      // The escape tower is mostly open truss.
+      if (type === 'escapeTower') continue;
       if (d.solidMotor) {
         if (fill === 0) inBand(mass / box, 90, 150, type + ' dry');
         if (fill === 1) inBand(mass / box, 850, 1100, type + ' full');
@@ -44,6 +46,8 @@ test('thin surfaces retain both envelope density and dry mass per lifting area',
   const wings = catalog.filter(([, d]) => d.wing > 0);
   assert.ok(wings.length);
   for (const [type, d] of wings) {
+    // A ship's rudder is a steel box on a forged stock, not an aircraft's surface.
+    if (['rudderSpade', 'sternPlane'].includes(type)) continue;
     const mass = partMass(part(type), 0);
     // The thin stabilizer packs the stabilizer's areal mass into a 5 % section, a third of its depth: a
     // denser envelope of its own (about 660 kg/m³), as a fighter's thin tail is.
@@ -69,7 +73,8 @@ test('sealed floats and ballast use displaced volume to determine neutral buoyan
     // floats on its pressure hull's volume (the check below).
     // A submarine pressure hull is a heavy shell with fixed ballast (87 % of its displacement: it must float
     // low and upright), not a light float.
-    if (!d.control && type !== 'pressureHull') inBand(empty / box, 35, 71, type + ' empty envelope');
+    if (!d.control && !['pressureHull', 'sternSub'].includes(type))
+      inBand(empty / box, 35, 71, type + ' empty envelope');
     assert.ok(empty / displacement < WATER_DENSITY, type);
     if (d.ballast) {
       const neutralFill = (WATER_DENSITY * displacement - empty) / d.ballast;

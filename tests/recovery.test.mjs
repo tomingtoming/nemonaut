@@ -6,6 +6,7 @@ import {parachuteStep} from '../dist/recovery.js';
 import {LaunchPilot} from './fixtures/launch-pilot.mjs';
 import {CapsuleLanding} from '../dist/capsule-landing.js';
 import {surfaceSpeed} from './fixtures/surface-speed.mjs';
+import '../dist/practice-craft.js';
 test('Parachute waits in vacuum and at unsafe speed, reefs then opens and collapses after touchdown', () => {
   const state = {status: 'armed', fraction: 0};
   for (const env of [

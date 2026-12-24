@@ -1,0 +1,705 @@
+// The sample craft made of shapes (shape.ts) and hero parts. Each follows a drawing of a real class of vehicle: its
+// proportions first, then the masses and the controls that let the autopilots and a player fly it.
+import {CraftBuilder, body, cap, flat, interstage, oval, panel, round, skirt} from './craft-builder.js';
+import {addPresets, type Part} from './catalog.js';
+import {liveryScheme, schemeLivery} from './livery-schemes.js';
+import {liveryCode} from './livery-plan.js';
+import {measureFrame} from './livery-frame.js';
+import {paintCraft} from './paint.js';
+
+/** A single-seat sport and trainer jet, 12 m long and 9 m across: Hawk and T-7 class. */
+function sportJet(): Part[] {
+  const c = new CraftBuilder('sph'),
+    axis = 1.78,
+    pod = c.root('cockpitFighter', [0, axis, 4.3]),
+    // Waisted behind the cockpit where the intakes stand, its spine running level from the canopy to the fin.
+    middle = c.join(
+      pod,
+      body(3.1, round(1.25), oval(1.1, 1.44, 2.2), {
+        shift: [0, -0.095],
+        // The spine rises behind the canopy; the belly runs level.
+        sections: [{at: 0.55, ...oval(1.22, 1.52, 2.2), shift: [0, 0.04]}]
+      })
+    ),
+    rear = c.join(
+      middle,
+      body(3.9, oval(1.1, 1.44, 2.2), round(1.25), {
+        use: 'tank',
+        fill: 0.4,
+        shift: [0, 0.095],
+        // Pinched where the wing is widest.
+        sections: [{at: 0.55, ...oval(1, 1.36, 2.2), shift: [0, 0.055]}]
+      })
+    ),
+    engine = c.join(rear, 'jetAfterburner', {thrustLimit: 0.5}),
+    wingAt = -2.32,
+    height = 0.08;
+  c.mount(
+    rear,
+    panel(
+      {
+        span: 3.75,
+        root: 3.2,
+        tip: 1.25,
+        lead: 32,
+        thick: [0.09, 0.055],
+        camber: 0.01,
+        tipStyle: 'cut',
+        fillet: 0.3
+      },
+      {f: ['flap', 0.05, 0.52, 0.25], a: ['aileron', 0.55, 0.94, 0.27]}
+    ),
+    c.flank(rear, wingAt, height),
+    [1, 0, 0],
+    {copies: 'mirror', sink: 0.05, dihedral: 3, incidence: 1}
+  );
+  // The air ducts along the sides, from the lip under the extension to the engine; the main legs hang under them.
+  const [trunk] = c.place(
+    middle,
+    body(5.9, oval(0.44, 0.74, 5), oval(0.42, 0.56, 2.6), {
+      edges: [{angle: 0.62, from: 0.2, to: 1, depth: 0.03}],
+      shift: [-0.12, 0.06],
+      intake: {rake: 0.4},
+      sections: [
+        {at: 0.24, ...oval(0.62, 0.76, 4), shift: [-0.04, 0.02]},
+        {at: 0.65, ...oval(0.58, 0.86, 4), shift: [-0.06, 0.03]}
+      ],
+      caps: {rear: cap(1, 0.45)}
+    }),
+    [0.8, axis - 0.36, -0.75],
+    {copies: 'mirror', lying: true}
+  );
+  // The leading-edge extension runs forward over the intakes to the shoulder behind the cockpit.
+  c.mount(
+    middle,
+    panel({span: 0.62, root: 2.8, tip: 0.3, lead: 75, thick: [0.035, 0.05], tipStyle: 'cut', fillet: 0.1}),
+    c.flank(middle, 0.5, height),
+    [1, 0, 0],
+    {copies: 'mirror', sink: 0.2, incidence: 1}
+  );
+  c.mount(
+    engine,
+    panel({span: 1.65, root: 1.7, tip: 0.8, lead: 40, thick: [0.06, 0.05], moves: 'all', tipStyle: 'cut'}),
+    [0.6, axis - 0.05, -5.75],
+    [1, 0, 0],
+    {copies: 'mirror'}
+  );
+  c.mount(
+    rear,
+    panel(
+      {span: 2.15, root: 3, tip: 1.25, lead: 44, thick: [0.07, 0.06], tipStyle: 'cut'},
+      {r: ['rudder', 0.06, 0.94, 0.32]}
+    ),
+    [0, axis + 0.6, -4.15],
+    [0, 1, 0],
+    {sink: 0.12}
+  );
+  // The long nose turns away from the wind: a tall fin and a pair of keels under the engine hold it, most of all at the
+  // high angles of attack of an approach, where the ailerons drag the nose off.
+  c.mount(
+    engine,
+    panel({span: 0.68, root: 1.7, tip: 1, lead: 45, thick: [0.06, 0.06], tipStyle: 'cut', fillet: 0.05}),
+    [0.3, axis - 0.5, -5.3],
+    [0.2, -0.98, 0],
+    {copies: 'mirror', dihedral: 28}
+  );
+  c.place(middle, 'gearNoseLight', [0, 0.225, 2.6]);
+  // Under the flat of the duct, which is wide enough there for the wheel's bay.
+  c.place(trunk, 'gearMainLight', [c.middle(trunk, -2.72), 0.275, -2.72], {copies: 'mirror'});
+  return c.done();
+}
+/**
+ * A pod that comes home: the cap with its parachute on top, under a tower that pulls it away if the launch goes wrong,
+ * the heat shield below, and the ring that lets it go. Returns the ring.
+ */
+export function returnPod(c: CraftBuilder, at: number, ring: number, chute: number, tower?: number): Part {
+  const pod = c.root('capsule', [0, at, 0]),
+    nose = c.join(pod, 'capsuleNose', {stage: chute}, 0);
+  if (tower !== undefined) c.join(nose, 'escapeTower', {stage: tower}, 0);
+  return c.join(c.join(pod, 'heatShieldSmall'), 'capsuleRing', {stage: ring});
+}
+/** Four small clipped fins at the foot of a stage. */
+function fins(c: CraftBuilder, on: Part, radius: number, at: number, span: number, root: number) {
+  c.mount(
+    on,
+    panel({
+      span,
+      root,
+      tip: 0.45 * root,
+      lead: 40,
+      thick: [0.045, 0.05],
+      section: 'wedge',
+      tipStyle: 'cut',
+      fillet: 0.08
+    }),
+    [radius, at, 0],
+    [1, 0, 0],
+    {copies: '4', sink: 0.02}
+  );
+}
+/** A two-stage crew launcher, 20 m tall, five engines in its base: a small Falcon 9 or Soyuz. */
+function crewLauncher(): Part[] {
+  const c = new CraftBuilder('vab'),
+    ring = returnPod(c, 16.7, 2, 3, 1),
+    neck = c.join(ring, body(0.9, round(1.25), round(1.6))),
+    upper = c.join(neck, body(2.15, round(1.6), round(1.6), {use: 'tank'})),
+    split = c.join(
+      c.join(upper, 'engineVacMedium', {stage: 1}),
+      interstage(2.2, round(1.6), round(1.74), 1.8),
+      {
+        stage: 1
+      }
+    ),
+    lower = c.join(split, body(8.1, round(1.74), round(1.74), {use: 'tank'})),
+    foot = c.join(lower, skirt(1.2, round(1.74), round(1.86), 0.3)),
+    plate = foot.p[1] - 0.3;
+  c.join(foot, 'engineCluster');
+  c.mount(foot, 'engineCluster', [0.42, plate, 0.42], [0, -1, 0], {copies: '4', gimbalEnabled: false});
+  // The middle engine steers, and fins hold the course as a Saturn's do: it does not run away from a hand that taps
+  // the keys, nor turn over from one that presses the wrong one.
+  fins(c, foot, 0.91, foot.p[1] + 0.15, 1, 1.5);
+  return c.done();
+}
+const quad = (d: number) => oval(d, d, 3.6);
+/**
+ * The ship that lands on the Moon and comes home: under the pod a small ascent stage, which leaves the wide descent
+ * stage with its legs behind. `ring` hangs over it; the stages are numbered from `first`, the descent engine's.
+ * Returns the descent engine, on which it stands in a stack.
+ */
+export function moonShip(c: CraftBuilder, ring: Part, first: number): Part {
+  const ascent = c.join(ring, body(0.85, round(1.25), round(1.5), {use: 'tank'})),
+    split = c.join(ascent, interstage(1.15, round(1.5), round(1.62), 1.03), {stage: first + 1}),
+    // A wide, low box in foil with its propellant inside: the ship cannot tip over on it.
+    descent = c.join(
+      split,
+      body(1.09, round(1.62), quad(2.1), {
+        use: 'tank',
+        fill: 0.92,
+        sections: [{at: 0.87, ...quad(2.1), crease: true}]
+      })
+    ),
+    foot = c.join(descent, skirt(0.72, quad(2.1), quad(1.75), 0.42)),
+    motor = c.join(foot, 'engineCluster', {stage: first}),
+    side = 1.05;
+  c.mount(ascent, 'engineVacSmall', [0.4, ascent.p[1] - 0.425, 0], [0, -1, 0], {
+    copies: '3',
+    stage: first + 1
+  });
+  c.mount(descent, 'landerLegSmall', [side, descent.p[1] - 0.27, 0], [1, 0, 0], {copies: '4'});
+  c.mount(ascent, 'rcs', [0.53, ascent.p[1] - 0.05, 0.53], [1, 0, 1], {copies: '4'});
+  // The way down from the hatch: by the deck, then the rungs beside the front leg.
+  c.mount(descent, 'ladder', [0.55, descent.p[1] - 0.36, side], [0, 0, 1]);
+  c.mount(descent, 'dishPost', [-0.76, descent.p[1] + 0.42, -0.76], [0, 1, 0]);
+  return motor;
+}
+/** The Moon ship alone, as it arrives in its orbit. */
+function moonLander(): Part[] {
+  const c = new CraftBuilder('vab');
+  moonShip(c, returnPod(c, 5.55, 2, 3), 0);
+  return paintCraft(c.done(), schemeLivery(liveryScheme('regolith')));
+}
+/** A three-stage launcher with a crewed Moon ship under its shroud, 27 m tall: there and back with one crew. */
+function moonExpedition(): Part[] {
+  const c = new CraftBuilder('vab'),
+    wide = 4.2,
+    ship = moonShip(c, returnPod(c, 24, 4, 5, 1), 2),
+    // One taper, from the pod to a stack of a single diameter; it closes on the ship's upper stage.
+    shroud = c.join(ship, interstage(3.55, round(1.72), round(wide), 3.05), {stage: 2}),
+    upper = c.join(shroud, body(1.35, round(wide), round(wide), {use: 'tank', fill: 0.6})),
+    split = c.join(
+      c.join(upper, 'engineVacLarge', {stage: 1}),
+      interstage(3.5, round(wide), round(wide), 3),
+      {
+        stage: 1
+      }
+    ),
+    lower = c.join(split, body(6.9, round(wide), round(wide), {use: 'tank', fill: 0.74})),
+    foot = c.join(lower, skirt(1.7, round(wide), round(wide), 0.6)),
+    plate = foot.p[1] - 0.25;
+  c.join(foot, 'engineSeaMedium', {thrustLimit: 0.95});
+  c.mount(foot, 'engineSeaMedium', [0.89, plate, 0.89], [0, -1, 0], {copies: '4', thrustLimit: 0.95});
+  // Fins as a Saturn's hold it against the wind at the head.
+  fins(c, foot, wide / 2, foot.p[1] + 0.25, 2.2, 3.3);
+  // Under the shroud the ship wears its own blankets and foil, laid out over the ship alone.
+  const parts = c.done(),
+    cut = parts.findIndex(p => p.id === shroud.id),
+    tower = parts.findIndex(p => p.type === 'escapeTower'),
+    own = parts.slice(0, cut).filter((_, i) => i !== tower),
+    foil = {...schemeLivery(liveryScheme('regolith')), shows: {name: false, number: false, emblem: false}},
+    paint = liveryCode(foil, true, measureFrame(own)),
+    ids = new Set(own.map(p => p.id));
+  return parts.map(p => (ids.has(p.id) ? {...p, paint} : p));
+}
+/** A six-wheeled scout, 3.2 m long: a flat body with a solar deck over it, a mast with eyes and a dish. */
+function scoutRover(): Part[] {
+  const c = new CraftBuilder('sph'),
+    y = 1,
+    box = oval(1.3, 0.44, 18),
+    // A box of flat sheets with a bevel at each end; the solar deck lies on it and overhangs.
+    hull = c.root(
+      body(2.1, oval(1.16, 0.29, 18), oval(1.16, 0.3, 18), {
+        sections: [
+          {at: 0.1, ...box, shift: [0, 0.07], crease: true},
+          {at: 0.88, ...box, shift: [0, 0.07], crease: true}
+        ],
+        shift: [0, 0.075],
+        caps: {front: flat(0.03), rear: flat(0.03)}
+      }),
+      [0, y, 0]
+    ),
+    top = y + 0.22;
+  for (const [z, wheel] of [
+    [0.88, {}],
+    [0, {steeringEnabled: false}],
+    [-0.88, {steeringReverse: true}]
+  ] as const)
+    c.mount(hull, 'roverWheel', [0.65, y, z], [1, 0, 0], {copies: 'mirror', ...wheel});
+  c.place(hull, 'probe', [0, y, 0]);
+  for (const z of [0.05, -0.93]) c.place(hull, 'solarDeck', [0, top + 0.04, z], {lying: true});
+  c.mount(hull, 'cameraMast', [0.36, top, 0.72], [0, 1, 0]);
+  c.mount(hull, 'dishPost', [-0.4, top, 0.72], [0, 1, 0]);
+  c.mount(hull, 'armFolded', [0, y, 1.05], [0, 0, 1]);
+  c.mount(hull, 'powerUnit', [0, y, -1.05], [0, 0, -1]);
+  return c.done();
+}
+/** The first rocket: one stage, up and down again under the parachute. Redstone class. */
+function firstRocket(): Part[] {
+  const c = new CraftBuilder('vab'),
+    ring = returnPod(c, 9.6, 1, 2),
+    bay = c.join(ring, body(1.9, round(1.25))),
+    tank = c.join(bay, body(3.1, round(1.25), round(1.25), {use: 'tank', fill: 0.68})),
+    foot = c.join(tank, skirt(1, round(1.25), round(1.25), 0.3));
+  c.join(foot, 'engineCluster', {thrustLimit: 0.8});
+  fins(c, foot, 0.62, foot.p[1] + 0.06, 0.75, 1.15);
+  return c.done();
+}
+/** A twin for regional and business routes, 28 m long and 25 m across, its engines on the tail: CRJ and Global class. */
+function regionalTwin(): Part[] {
+  const c = new CraftBuilder('sph'),
+    axis = 2.95,
+    tube = oval(2.9, 3, 2.1),
+    // One crown line from the roof through the windscreen to the tip: the sections lie on it.
+    eyes = oval(2.32, 2.12, 2.2),
+    brow = oval(2.72, 2.82, 2.15),
+    deck = c.root(
+      body(5, eyes, tube, {
+        use: 'cabin',
+        caps: {front: cap(2.05, 0.62, 0.3)},
+        shift: [0, -0.36],
+        // The brow: over it the roof, under it the windscreen, steep as its panes stand.
+        sections: [{at: 0.72, ...brow, shift: [0, -0.07], crease: true}],
+        edges: [{angle: 0.78, from: 0.3, to: 0.55, depth: 0.03}]
+      }),
+      [0, axis - 0.04, 10.85]
+    ),
+    front = c.join(deck, body(6.1, tube, tube, {use: 'cabin'})),
+    middle = c.join(front, body(5.6, tube, tube, {use: 'cabin'})),
+    tail = c.join(
+      middle,
+      body(10, tube, oval(0.62, 0.7), {
+        shift: [0, -0.92],
+        sections: [{at: 0.42, ...oval(2, 2.05, 2.05), shift: [0, -0.5]}],
+        caps: {rear: cap(0.7, 0.8)}
+      })
+    ),
+    wingAt = 0.82,
+    low = -1.05,
+    [wing] = c.mount(
+      middle,
+      panel(
+        {
+          span: 11.3,
+          root: 4.6,
+          tip: 1.45,
+          lead: 29,
+          thick: [0.13, 0.1],
+          camber: 0.015,
+          fillet: 0.45,
+          spoilers: true,
+          fill: 0.9
+        },
+        {
+          fi: ['flap', 0.14, 0.38, 0.25],
+          fo: ['flap', 0.4, 0.67, 0.27],
+          a: ['aileron', 0.69, 0.95, 0.27]
+        }
+      ),
+      c.flank(middle, wingAt, low),
+      [1, 0, 0],
+      {copies: 'mirror', sink: 0.25, dihedral: 3.5, incidence: 2}
+    );
+  c.mount(
+    wing,
+    panel({span: 1.25, root: 1.4, tip: 0.5, lead: 38, thick: [0.09, 0.08], fillet: 0}),
+    c.onWing(wing, 0.995, 0.52),
+    [1, 0, 0],
+    {copies: 'mirror', dihedral: 72}
+  );
+  const [pylon] = c.mount(
+    tail,
+    panel({span: 0.8, root: 2.7, tip: 2.4, lead: 20, thick: [0.11, 0.11], fillet: 0.15, tipStyle: 'cut'}),
+    c.flank(tail, -6.9, 0.45),
+    [1, 0, 0],
+    {copies: 'mirror', sink: 0.05}
+  );
+  c.place(pylon, 'jetLarge', [2.62, axis + 0.55, -6.8], {copies: 'mirror', lying: true, thrustLimit: 0.7});
+  const [fin] = c.mount(
+    tail,
+    panel(
+      {span: 4.1, root: 4.3, tip: 2.7, lead: 41, thick: [0.11, 0.1], fillet: 0.35, tipStyle: 'cut'},
+      {r: ['rudder', 0.06, 0.9, 0.3]}
+    ),
+    [0, axis + 1, -10.9],
+    [0, 1, 0],
+    {sink: 0.15}
+  );
+  c.mount(
+    fin,
+    panel(
+      {span: 3.9, root: 1.85, tip: 0.85, lead: 31, thick: [0.1, 0.09], moves: 'trim', fillet: 0.1},
+      {e: ['elevator', 0.05, 0.94, 0.32]}
+    ),
+    c.onWing(fin, 0.96, 0.5),
+    [1, 0, 0],
+    {copies: 'mirror'}
+  );
+  c.place(deck, 'gearNoseTwin', [0, 0.35, 9.4]);
+  c.place(wing, 'gearMainTwin', [1.95, 0.35, -0.93], {copies: 'mirror'});
+  return c.done();
+}
+/**
+ * A four-engine heavy lifter, 52 m long and 54 m across, with a high wing, a T-tail and belly doors under the wing:
+ * C-17 class. A probe hangs in the hold.
+ */
+function heavyLifter(): Part[] {
+  const c = new CraftBuilder('sph'),
+    axis = 4.75,
+    tube = oval(5.8, 6.4, 2.35),
+    eyes = oval(4.65, 4.4, 2.2),
+    brow = oval(5.5, 5.9, 2.3),
+    deck = c.root(
+      body(9.2, eyes, tube, {
+        use: 'cabin',
+        caps: {front: cap(3.7, 0.66, 0.6)},
+        shift: [0, -0.8],
+        sections: [{at: 0.7, ...brow, shift: [0, -0.2], crease: true}],
+        edges: [{angle: 0.78, from: 0.3, to: 0.62, depth: 0.025}]
+      }),
+      [0, axis - 0.16, 21.4]
+    ),
+    fore = c.join(deck, body(8.8, tube)),
+    hold = c.join(fore, body(12, tube, tube, {use: 'bay', bay: {from: 0.12, to: 0.88, half: 0.62}}), {
+      rolled: true
+    }),
+    aft = c.join(hold, body(3.4, tube), {rolled: true}),
+    tail = c.join(
+      aft,
+      body(18.2, tube, oval(1.1, 1.5, 2), {
+        shift: [0, -2.32],
+        // The belly breaks upward where the loading ramp begins.
+        sections: [
+          {at: 0.44, ...oval(3.7, 4.1, 2.2), shift: [0, -1.2]},
+          {at: 0.9, ...tube, shift: [0, -2.32], crease: true}
+        ],
+        caps: {rear: cap(1.1, 0.8)}
+      })
+    ),
+    wingAt = 1.6,
+    [wing] = c.mount(
+      hold,
+      panel(
+        {
+          span: 24.6,
+          root: 9.4,
+          tip: 2.6,
+          lead: 27,
+          thick: [0.13, 0.1],
+          camber: 0.02,
+          fillet: 0.8,
+          spoilers: true,
+          fill: 0.5
+        },
+        {
+          fi: ['flap', 0.05, 0.35, 0.26],
+          fo: ['flap', 0.37, 0.68, 0.27],
+          a: ['aileron', 0.71, 0.96, 0.27]
+        }
+      ),
+      c.flank(hold, wingAt, 2.55),
+      [1, 0, 0],
+      {copies: 'mirror', sink: 0.5, dihedral: -4, incidence: 3}
+    );
+  c.mount(
+    wing,
+    panel({span: 2.6, root: 2.5, tip: 0.9, lead: 40, thick: [0.09, 0.08], fillet: 0}),
+    c.onWing(wing, 0.995, 0.52),
+    [1, 0, 0],
+    {copies: 'mirror', dihedral: 74}
+  );
+  for (const out of [0.27, 0.55]) {
+    // The nacelle hangs ahead of the wing: the pylon's upper face on the wing's lower side, the engine under it.
+    const at = c.onWing(wing, out, 0.3);
+    const [pylon] = c.place(wing, 'pylonSwept', [at.x, at.y - 0.85, at.z + 0.75], {
+      copies: 'mirror',
+      lying: true
+    });
+    c.place(pylon, 'transportJet', [at.x, at.y - 0.85 - 0.45 - 1.24, at.z + 2.3], {
+      copies: 'mirror',
+      lying: true,
+      thrustLimit: 0.85
+    });
+  }
+  const [fin] = c.mount(
+    tail,
+    panel(
+      {span: 8.2, root: 8.2, tip: 5.8, lead: 40, thick: [0.12, 0.11], fillet: 0.8, tipStyle: 'cut'},
+      {r: ['rudder', 0.05, 0.48, 0.3], ru: ['rudder', 0.5, 0.93, 0.3]}
+    ),
+    [0, axis + 3, -20.2],
+    [0, 1, 0],
+    {sink: 0.4}
+  );
+  c.mount(
+    fin,
+    panel(
+      {span: 8.8, root: 4.9, tip: 2.2, lead: 30, thick: [0.11, 0.1], moves: 'trim', fillet: 0.2},
+      {e: ['elevator', 0.05, 0.95, 0.32]}
+    ),
+    c.onWing(fin, 0.95, 0.48),
+    [1, 0, 0],
+    {copies: 'mirror'}
+  );
+  // Sponsons along the lower sides carry the bogies, two of six wheels a side, clear of the belly doors.
+  const [sponson] = c.place(
+    hold,
+    body(18, oval(1.9, 2.2, 3), oval(1.9, 2.2, 3), {
+      sections: [{at: 0.6, ...oval(2.3, 2.6, 3.6)}],
+      caps: {front: cap(4.2, 0.6), rear: cap(5.2, 0.4)},
+      edges: [{angle: 1.15, from: 0.04, to: 0.96, depth: 0.06}]
+    }),
+    [2.95, axis - 1.25, -2.8],
+    {copies: 'mirror', lying: true}
+  );
+  for (const z of [0, -4.2]) c.place(sponson, 'gearBogieBody', [2.95, 0.6, z], {copies: 'mirror'});
+  c.place(deck, 'gearNoseHeavy', [0, 0.55, 18]);
+  // The payload hangs low at the front of the hold, on a rack that ends above the doors: let go, it is below the
+  // fuselage before the wind has carried it to the hold's rear wall (cargo-drop.ts).
+  const rack = c.hang(hold, 7, body(4, round(0.62))),
+    ring = c.hang(rack, 0, 'decoupler', 1, {stage: 1}),
+    probe = c.hang(ring, 0, 'probe', 1);
+  c.hang(probe, 0, 'battery', 1);
+  // Folded against its sides; opened once it is let go.
+  c.mount(probe, 'solar', [0.625, probe.p[1], probe.p[2]], [1, 0, 0], {copies: 'mirror', solarOpen: false});
+  return c.done();
+}
+/** A research ship, 25 m long: a high bow, the house forward, a long working deck with its crane, two screws. */
+function researchShip(): Part[] {
+  const c = new CraftBuilder('sph'),
+    axis = 3.6,
+    deck = axis + 1.5,
+    amid = oval(5.8, 3, 7),
+    middle = c.root(body(7.5, amid, amid, {use: 'hull'}), [0, axis, 0]),
+    bow = c.join(
+      middle,
+      body(10, oval(0.9, 3.3, 3), amid, {
+        use: 'hull',
+        // The deck rises toward the stem while the keel runs level.
+        shift: [0, 0.75],
+        sections: [
+          {at: 0.35, ...oval(5.3, 3.1, 6), shift: [0, 0.05]},
+          {at: 0.7, ...oval(3.4, 3.3, 4), shift: [0, 0.3]}
+        ],
+        caps: {front: cap(1.9, 0.25, -1.3)}
+      }),
+      {},
+      0
+    ),
+    stern = c.join(
+      middle,
+      body(7.5, amid, oval(5.4, 1.9, 8), {
+        use: 'hull',
+        shift: [0, -0.55],
+        sections: [{at: 0.45, ...oval(5.7, 2.8, 7.5), shift: [0, -0.45]}],
+        caps: {rear: flat(0.12)}
+      })
+    ),
+    house = 2.5,
+    [cabins] = c.place(
+      bow,
+      body(5.4, oval(3.9, house, 24), oval(4.3, house, 24), {
+        use: 'cabin',
+        caps: {front: flat(0.06), rear: flat(0.06)}
+      }),
+      [0, deck + house / 2 - 0.02, 4.4],
+      {lying: true}
+    ),
+    roof = deck + house - 0.02;
+  c.place(cabins, 'wheelhouse', [0, roof + 1.2, 5.2], {lying: true});
+  // A rail round the roof behind the wheelhouse, one along each side deck.
+  for (const [x, z] of [
+    [1.98, 4.6],
+    [2, 2.75]
+  ])
+    c.place(cabins, 'railing', [x, roof + 0.5, z], {copies: 'mirror', lying: true});
+  c.place(cabins, 'searchlight', [1.3, roof + 0.25, 6.6]);
+  c.place(cabins, 'funnel', [0, roof + 1, 2.7], {lying: true});
+  c.place(cabins, 'shipMast', [0, roof + 2.4 + 1.5, 4.9], {lying: true});
+  c.place(middle, 'rescueBoat', [1.6, deck + 1.2, -1.6], {lying: true});
+  c.place(stern, 'deckCrane', [-1.5, deck + 1.13, -6], {lying: true});
+  c.place(cabins, 'satDome', [-1.3, roof + 0.35, 2.2]);
+  for (const z of [-9.2, -4]) c.place(stern, 'bollard', [2.2, deck + 0.13, z], {copies: 'mirror'});
+  c.place(bow, 'windlass', [0, deck + 0.75, 10], {lying: true});
+  for (const z of [-2.8, -4.8, -6.8, -8.8])
+    c.place(z > -3.7 ? middle : stern, 'railing', [2.72, deck + 0.5, z], {copies: 'mirror', lying: true});
+  // Two screws on their shafts under the rising stern, a rudder in the wash of each.
+  const under = (z: number) => c.keel(stern, z);
+  c.place(stern, 'screwLarge', [1.45, under(-7.4) - 1.26, -8.35], {
+    copies: 'mirror',
+    lying: true,
+    thrustLimit: 0.8
+  });
+  c.mount(stern, 'rudderSpade', [1.45, under(-9.6), -9.6], [0, -1, 0], {copies: 'mirror'});
+  return c.done();
+}
+/** A research submarine, 16 m long: two people behind a clear sphere, a sail, planes in an X round a shrouded screw. */
+function researchSub(): Part[] {
+  const c = new CraftBuilder('sph'),
+    axis = 2.6,
+    radius = 1.25,
+    bow = c.root('bowResearch', [0, axis, 6]),
+    hull = c.join(bow, body(8.4, round(2 * radius), round(2 * radius), {use: 'dive'})),
+    stern = c.join(hull, 'sternSub');
+  c.join(stern, 'screwShrouded', {thrustLimit: 0.6});
+  c.place(hull, 'sailLarge', [0, axis + radius + 1.7, 1.2], {lying: true});
+  const tail = stern.p[2] - 0.9;
+  for (const rise of [1, -1])
+    c.mount(stern, 'sternPlane', [0.45, axis + 0.45 * rise, tail], [1, rise, 0], {copies: 'mirror'});
+  return c.done();
+}
+/** An unmanned tug: a docking port ahead, thrusters at both ends of its tank, one engine. Returns the engine. */
+function tug(c: CraftBuilder, at: number, first: number): Part {
+  const core = c.root('probe', [0, at, 0]),
+    tank = c.join(core, body(2, round(1.25), round(1.25), {use: 'tank'})),
+    motor = c.join(tank, 'engineVacMedium', {stage: first});
+  c.join(core, 'dockingPort', {}, 0);
+  // Thrusters as far above the mass centre as below it, so that they push it aside without turning it.
+  for (const y of [0.8, -1.05]) c.mount(tank, 'rcs', [0.44, tank.p[1] + y, 0.44], [1, 0, 1], {copies: '4'});
+  // (Lane D: two, or the mass centre leaves the engine's axis and a burn ends a little to the side.)
+  c.mount(tank, 'battery', [0, tank.p[1], 0.62], [0, 0, 1], {copies: '2'});
+  return motor;
+}
+/** The tug alone, in orbit, with two solar panels. */
+function spaceTug(): Part[] {
+  const c = new CraftBuilder('vab'),
+    motor = tug(c, 5, 0),
+    tank = c.parts[1];
+  c.mount(tank, 'solar', [0.62, motor.p[1] + 1.9, 0], [1, 0, 0], {copies: '2'});
+  return c.done();
+}
+/** The tug on its way up, under a fairing on a booster with five engines. */
+function tugLauncher(): Part[] {
+  const c = new CraftBuilder('vab'),
+    wide = 1.74,
+    motor = tug(c, 17.2, 2),
+    ring = c.join(motor, 'decoupler', {stage: 2}),
+    lower = c.join(ring, body(8.4, round(wide), round(wide), {use: 'tank'})),
+    foot = c.join(lower, skirt(1.2, round(wide), round(1.86), 0.3)),
+    plate = foot.p[1] - 0.3,
+    top = lower.p[1] + 4.2;
+  c.join(foot, 'engineCluster', {stage: 0});
+  c.mount(foot, 'engineCluster', [0.42, plate, 0.42], [0, -1, 0], {copies: '4', gimbalEnabled: false});
+  fins(c, foot, 0.91, foot.p[1] + 0.15, 1, 1.5);
+  c.mount(
+    lower,
+    {
+      kind: 'shell',
+      form: 'fairing',
+      length: 7.4,
+      front: round(2.5),
+      rear: round(wide),
+      inset: 0.7,
+      nose: cap(2.6, 0.35)
+    },
+    [0.3, top, 0],
+    [0, 1, 0],
+    {copies: '2', stage: 1}
+  );
+  return c.done();
+}
+/** A launcher whose two side stages feed the middle one: it lets them go empty while it is still full. */
+function boosterLauncher(): Part[] {
+  const c = new CraftBuilder('vab'),
+    wide = 1.5,
+    ring = returnPod(c, 17.6, 3, 4),
+    neck = c.join(ring, body(0.8, round(1.25), round(wide))),
+    upper = c.join(neck, body(1.8, round(wide), round(wide), {use: 'tank'})),
+    split = c.join(
+      c.join(upper, 'engineVacMedium', {stage: 2}),
+      interstage(2.2, round(wide), round(wide), 1.8),
+      {
+        stage: 2
+      }
+    ),
+    core = c.join(split, body(8.6, round(wide), round(wide), {use: 'tank'})),
+    foot = c.join(core, skirt(1.3, round(wide), round(1.6), 0.35));
+  c.join(foot, 'engineSeaMedium', {thrustLimit: 0.9});
+  const [link] = c.mount(core, 'radialDecoupler', [wide / 2, core.p[1] - 2.6, 0], [1, 0, 0], {
+      copies: '2',
+      stage: 1,
+      fuelCrossfeed: true
+    }),
+    out = wide / 2 + 0.3,
+    [side] = c.mount(
+      link,
+      body(8.2, round(1.25), round(1.25), {use: 'tank', caps: {front: cap(1.7, 0.3)}}),
+      [out, core.p[1] - 0.35, 0],
+      [1, 0, 0],
+      {copies: '2'}
+    );
+  const boosters = c.parts.filter(p => p.parent === link.id || p.shape === side.shape);
+  for (const b of boosters)
+    if (b.type === 'shapedBody' && b.shape?.kind === 'body' && b.shape.caps?.front) {
+      const foot = c.join(b, skirt(1.1, round(1.25), round(1.34), 0.3));
+      c.join(foot, 'engineSeaMedium', {thrustLimit: 0.9});
+    }
+  fins(c, foot, 0.78, foot.p[1] + 0.1, 1.1, 1.6);
+  return c.done();
+}
+/** The crew ship alone in space: the pod on a service stage with its engine, thrusters and panels. */
+function crewShip(): Part[] {
+  const c = new CraftBuilder('vab'),
+    ring = returnPod(c, 5.2, 1, 2),
+    service = c.join(ring, body(2.1, round(1.25), round(1.25), {use: 'tank'}));
+  c.join(service, 'engineVacMedium', {stage: 0});
+  c.mount(service, 'rcs', [0.44, service.p[1] + 0.6, 0.44], [1, 0, 1], {copies: '4'});
+  c.mount(service, 'solar', [0.62, service.p[1] - 0.2, 0], [1, 0, 0], {copies: '2'});
+  return c.done();
+}
+const SAMPLES: Record<string, () => Part[]> = {
+  'space-tug': spaceTug,
+  'fairing-launcher': tugLauncher,
+  'booster-launcher': boosterLauncher,
+  'crew-ship': crewShip,
+  'crew-return': crewShip,
+  'moon-departure': moonLander,
+  'research-sub': researchSub,
+  'research-ship': researchShip,
+  'sport-jet': sportJet,
+  'regional-twin': regionalTwin,
+  'heavy-lifter': heavyLifter,
+  'moon-expedition': moonExpedition,
+  'moon-lander': moonLander,
+  'scout-rover': scoutRover,
+  'crew-launcher': crewLauncher,
+  'first-rocket': firstRocket
+};
+/** Lane C: designs of their own for the samples that would else wear the first one of their kind like another. */
+const WEARS: Record<string, string> = {'regional-twin': 'jetliner', 'first-rocket': 'terminator'};
+addPresets(
+  Object.fromEntries(
+    Object.entries(SAMPLES).map(([key, make]) => {
+      const design = WEARS[key];
+      return [key, design ? () => paintCraft(make(), schemeLivery(liveryScheme(design))) : make];
+    })
+  )
+);

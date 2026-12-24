@@ -5,6 +5,7 @@ import * as T from 'three';
 import {Flight} from '../dist/core.js';
 import {launchIntoFleet} from '../dist/launch-fleet.js';
 import {preset} from '../dist/catalog.js';
+import '../dist/examples.js';
 import {climbFigures, climbSteering, nodeKey, steerKey, steerKeyName} from '../dist/steer-key.js';
 import {yawCommand} from '../dist/flight-keyboard.js';
 import {instrumentForward} from '../dist/command-frame.js';
@@ -266,7 +267,7 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
   }
 }
 
-for (const name of ['launcher', 'atlas', 'lunar-expedition'])
+for (const name of ['launcher', 'atlas', 'lunar-expedition', 'crew-launcher', 'moon-expedition'])
   test(`${name} reaches orbit by the hints alone, also after a wrong key`, () => {
     // Two seconds of a wrong key at the worst moment tumble the 100 t Atlas: no hint flies that out.
     for (const wrongKey of name === 'atlas' ? [null] : [null, 'KeyW']) {
@@ -280,7 +281,7 @@ for (const name of ['launcher', 'atlas', 'lunar-expedition'])
     }
   });
 
-for (const name of ['moonlander', 'lunar-expedition'])
+for (const name of ['moonlander', 'lunar-expedition', 'moon-lander'])
   test(`${name} leaves the Moon for an orbit by the hints alone`, () => {
     const flown = flyByHints(name, {moon: true, seconds: 5000}),
       told = flown.seen.map(s => s.join(' ')).join('\n');

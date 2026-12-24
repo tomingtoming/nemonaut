@@ -27,6 +27,8 @@ export type AppHooks = {
   persistWorkspace: (options?: {background?: boolean}) => boolean;
   launchAdditional: (design: PracticeDesign & {bay?: string}) => void;
   rebuild: () => void;
+  /** The same in pieces, for the end of a pull whose picture is right already: the caller runs one a time. */
+  settle: () => Iterator<void>;
   select: (id: string | null) => void;
   cancelPlacement: () => void;
   checkpoint: () => void;
@@ -37,6 +39,8 @@ export type AppHooks = {
   renderInterferences: () => void;
   /** Puts a sub-assembly on the shelf (part-shelf.ts). */
   shelve: (branch: PartBranch) => void;
+  /** Opens the window of a part in the workshop. */
+  partWindow: (id: string) => void;
 };
 const unwired = (name: string) => () => {
   throw Error('app-hooks: ' + name + ' is not wired');
@@ -61,6 +65,7 @@ export const hooks: AppHooks = {
   persistWorkspace: unwired('persistWorkspace'),
   launchAdditional: unwired('launchAdditional'),
   rebuild: unwired('rebuild'),
+  settle: unwired('settle'),
   select: unwired('select'),
   cancelPlacement: unwired('cancelPlacement'),
   checkpoint: unwired('checkpoint'),
@@ -69,7 +74,8 @@ export const hooks: AppHooks = {
   frame: unwired('frame'),
   updateWorkshop: unwired('updateWorkshop'),
   renderInterferences: unwired('renderInterferences'),
-  shelve: unwired('shelve')
+  shelve: unwired('shelve'),
+  partWindow: unwired('partWindow')
 };
 /** Called once by app.ts with its real functions; the object type makes it list every slot. */
 export function wireHooks(real: AppHooks) {

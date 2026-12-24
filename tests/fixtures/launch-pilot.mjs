@@ -1,7 +1,7 @@
 // A plain ascent to an orbit of about 90 km for tests that need a craft launched from the ground, up to
 // revision 288d655 the game's launch demonstration: throttle, staging and attitude only, solid motors too.
 import * as T from 'three';
-import {PARTS} from '../../dist/catalog.js';
+import {spec} from '../../dist/catalog.js';
 import {centerOfMass} from '../../dist/center-of-mass.js';
 import {localUp, orbitState} from '../../dist/planet.js';
 import {engineMaxThrust} from '../../dist/resources.js';
@@ -25,7 +25,7 @@ export class LaunchPilot {
       })
     ) {
       f.throttle = 0;
-      const next = f.parts.filter(p => PARTS[p.type].thrust && p.stage > f.stage).map(p => p.stage);
+      const next = f.parts.filter(p => spec(p).thrust && p.stage > f.stage).map(p => p.stage);
       if (!next.length) {
         this.done = true;
         this.phase = '燃料切れ';
@@ -48,9 +48,9 @@ export class LaunchPilot {
       // throttled for the rest of the acceleration wanted. Spent solids count for nothing.
       const lit = f.parts.filter(p => f.active.has(p.id)),
         committed = lit
-          .filter(p => PARTS[p.type].solidMotor && (f.fuel.get(p.id) || 0) > 0)
+          .filter(p => spec(p).solidMotor && (f.fuel.get(p.id) || 0) > 0)
           .reduce((s, p) => s + engineMaxThrust(p), 0),
-        thrust = lit.filter(p => !PARTS[p.type].solidMotor).reduce((s, p) => s + engineMaxThrust(p), 0),
+        thrust = lit.filter(p => !spec(p).solidMotor).reduce((s, p) => s + engineMaxThrust(p), 0),
         a = thrust / f.stats.mass,
         pushed = committed / f.stats.mass,
         vt = f.vel.dot(tangent),

@@ -107,13 +107,14 @@ function arm(): void {
   else setTimeout(turn, 50);
 }
 /**
- * Queues a job behind those already waiting. Returns false where there is no background to run it in
+ * Queues a job behind those already waiting, or before them (`first`: what the player is looking at). Returns false where there is no background to run it in
  * (the node tests): the caller's first use then does the work, as it does when a job has not finished.
  */
-export function idleWork(job: IdleJob): boolean {
+export function idleWork(job: IdleJob, first = false): boolean {
   if (!available()) return false;
   listen();
-  jobs.push(job);
+  if (first) jobs.unshift(job);
+  else jobs.push(job);
   arm();
   return true;
 }

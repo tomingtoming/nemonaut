@@ -29,7 +29,7 @@ test('on a pass the nearest point comes first, then the air of the planet or the
   const inward = falling(250),
     low = ask(inward);
   assert.equal(low.kind, 'moon');
-  assert.equal(low.label, '月のいちばん近くまで加速');
+  assert.equal(low.label, 'モナカのいちばん近くまで加速');
   assert.ok(Math.abs(low.point.universalTime - apsisPlan(inward).periapsis.time) < 1e-6);
   assert.match(low.point.reached, /高さ \d+\.\d km/);
   const after = ask(about(MOON, [0, 1.5e6, 0], [0, 400, 250]));
@@ -41,7 +41,7 @@ test('a path into the Moon is not warped along, and nothing behind the ground is
   assert.ok(falling(20).periapsis < 0);
   assert.equal(hit.kind, 'moon');
   assert.equal(hit.point, null);
-  assert.match(hit.refusal, /月面に当たります/);
+  assert.match(hit.refusal, /モナカに当たります/);
 });
 test('the warp to the air ends with the time for a turn by hand, on an ellipse and on an open path', () => {
   assert.equal(airLead(20), AIR_LEAD);

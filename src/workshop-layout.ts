@@ -13,6 +13,8 @@ export interface WorkshopFrame {
   fogNear: number;
   fogFar: number;
 }
+/** How much farther off the camera stands for the panels that cover the picture. */
+const PANELS = 1.2;
 export function workshopLayout(bounds: T.Box3, fov = 40, aspect = 1): WorkshopLayout {
   if (bounds.isEmpty()) return {origin: [0, 0, 0], roomScale: [1, 1, 1], platformScale: 1, gridSize: 80};
   const size = bounds.getSize(new T.Vector3()),
@@ -25,7 +27,8 @@ export function workshopLayout(bounds: T.Box3, fov = 40, aspect = 1): WorkshopLa
   // Keep the framing camera inside the hangar, including the narrower viewport axis.
   const frame = workshopFrame(bounds, fov, aspect);
   if (!frame) throw Error('組立棟の視点を決められません');
-  const clearance = frame.distance + 2;
+  // (More than the whole picture needs: the panels leave the craft some two thirds of its height.)
+  const clearance = PANELS * frame.distance + 2;
   const roomScale = [
     Math.max(1, (width + 8) / 36, clearance / 18),
     Math.max(1, (bounds.max.y - floor + 4) / 18, (center.y - floor + clearance) / 19),

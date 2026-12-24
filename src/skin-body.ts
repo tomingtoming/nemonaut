@@ -1,0 +1,647 @@
+// The skins of bodies: the lofted barrel and its caps, with patches for windows, doors and hatches, and what an
+// open end shows: the flush edge of the wall and the domed bulkhead behind it. Used by shape-mesh.ts.
+import * as T from 'three';
+import type {BodyEnd, BodyShape, EdgeLine} from './shape.js';
+import {bodySkin, type BodySkin} from './shape-skin.js';
+import {Grid, ZONE, smooth, steps, type Pair, type SkinVertex} from './skin-grid.js';
+import type {Lod} from './skin-foil.js';
+
+/** Something let into a body's skin, in skin coordinates (metres round from the top centre line, and along Y). */
+export interface SkinFeature {
+  kind: 'window' | 'door' | 'hatch' | 'deck';
+  /** Middle, half width round and half height along Y. */
+  girth: number;
+  y: number;
+  halfW: number;
+  halfH: number;
+}
+/** The patch of a feature reaches this far (m) beyond it, for its frame. */
+const PATCH = 0.06;
+
+/** A closed ring of directions round a section, dense where it turns; the same for equal sections. */
+class Round {
+  private readonly rear: number[];
+  private readonly front: number[];
+  /** The columns that keep to the edges along the body: which, toward which direction, and for which edge. */
+  readonly keep: {column: number; angle: number; edge: EdgeLine}[] = [];
+  constructor(
+    private readonly skin: BodySkin,
+    readonly count: number
+  ) {
+    this.rear = Round.even(skin, skin.y0, count);
+    this.front = Round.even(skin, skin.y1, count);
+    for (const edge of skin.shape.edges ?? []) {
+      const middle = ((edge.from + edge.to) / 2 - 0.5) * skin.shape.length,
+        directions = this.led(middle);
+      for (const angle of new Set([edge.angle, -edge.angle])) {
+        let column = 0;
+        for (const [i, a] of directions.entries())
+          if (Math.abs(a - angle) < Math.abs(directions[column] - angle)) column = i;
+        this.keep.push({column, angle, edge});
+      }
+    }
+  }
+  /** Directions at equal steps of girth and of turning, so that a tight corner has its share; from the bottom round by +X over the top to the bottom again. */
+  private static even(skin: BodySkin, y: number, count: number): number[] {
+    const fine = 360,
+      lengths = [0],
+      s = skin.at(y),
+      // (Of the plain section: an edge along the body has its columns by other means.)
+      points = steps(0, Math.PI, fine).map(a => {
+        const [sin, cos] = [Math.sin(a), Math.cos(a)],
+          reach = (Math.abs((2 * sin) / s.w) ** s.n + Math.abs((2 * cos) / s.h) ** s.n) ** (-1 / s.n);
+        return [reach * sin, reach * cos] as const;
+      }),
+      parts = points.slice(1).map(([x, z], k) => {
+        const [dx, dz] = [x - points[k][0], z - points[k][1]];
+        return {long: Math.hypot(dx, dz), way: Math.atan2(dx, dz)};
+      }),
+      whole = parts.reduce((sum, p) => sum + p.long, 0);
+    for (const [k, {long, way}] of parts.entries()) {
+      const before = parts[k - 1]?.way ?? way,
+        after = parts[k + 1]?.way ?? way,
+        turn = Math.abs(Math.atan2(Math.sin(after - before), Math.cos(after - before))) / 2;
+      lengths.push(lengths[k] + long / whole + (0.7 * turn) / Math.PI);
+    }
+    const half = steps(0, lengths[fine], count / 2).map(l => {
+      let k = 1;
+      while (k < fine && lengths[k] < l) k++;
+      const t = (l - lengths[k - 1]) / Math.max(1e-9, lengths[k] - lengths[k - 1]);
+      return ((k - 1 + t) / fine) * Math.PI;
+    });
+    return [...half.slice(1).reverse(), ...half.map(a => -a)];
+  }
+  /** The column (a fraction between two of the ring's) at a place round the girth. */
+  place(y: number, girth: number): number {
+    const directions = this.at(y),
+      target = directionAt(this.skin, y, girth);
+    let i = 0;
+    while (i + 2 < directions.length && directions[i + 1] > target) i++;
+    return i + (directions[i] - target) / (directions[i] - directions[i + 1]);
+  }
+  /** The directions at a height: led over from the rear section's to the front one's, and on the edges there. */
+  at(y: number): number[] {
+    const out = this.led(y);
+    for (const {column, angle, edge} of this.keep) {
+      const by = (angle - out[column]) * Math.min(1, 6 * this.skin.edgeAt(edge, y));
+      // Its neighbours go along with it a little.
+      for (const [near, share] of [
+        [0, 1],
+        [1, 0.6],
+        [2, 0.25]
+      ] as const)
+        for (const i of near ? [column - near, column + near] : [column])
+          if (i > 0 && i < out.length - 1) out[i] += by * share;
+    }
+    return out;
+  }
+  private led(y: number): number[] {
+    const t = Math.min(1, Math.max(0, (y - this.skin.y0) / (this.skin.y1 - this.skin.y0)));
+    return this.rear.map((a, i) => a + (this.front[i] - a) * t);
+  }
+}
+/** Columns round every body and shell: the same for all, so that two that meet share the points of their joint. */
+const COLUMNS = [80, 48, 28] as const;
+/** Their directions at a height, at equal steps of girth from the bottom round by +X. */
+export const columnsAt = (skin: BodySkin, y: number, lod: Lod): number[] =>
+  new Round(skin, COLUMNS[lod]).at(y);
+/** The direction at a column between two of a ring's. */
+function directionOf(directions: readonly number[], column: number): number {
+  const i = Math.min(directions.length - 2, Math.floor(column));
+  return directions[i] + (directions[i + 1] - directions[i]) * (column - i);
+}
+/** Metres round from the top centre line at each point of a ring, whose column `top` is that line. */
+function girths(points: readonly T.Vector3[], top: number, columns: readonly number[]): number[] {
+  const out = [0];
+  let zero = 0;
+  for (let i = 1; i < points.length; i++) out.push(out[i - 1] - points[i].distanceTo(points[i - 1]));
+  const k = columns.findIndex(c => c >= top - 1e-9);
+  zero = out[Math.max(0, k)];
+  return out.map(v => v - zero);
+}
+/** The mouth of an intake: how thick its lip is, and how far each height of its plane stands back for the rake. */
+class Mouth {
+  readonly lip: number;
+  private readonly top: number;
+  private readonly slope: number;
+  private readonly zone: number;
+  constructor(private readonly skin: BodySkin) {
+    const s = skin.end('front'),
+      long = skin.size[1],
+      rake = skin.shape.intake?.rake ?? 0;
+    this.lip = Math.min(0.045 * Math.min(s.w, s.h), 0.08);
+    // The skin behind gives way over twice the deepest step, so that no rings cross.
+    const deep = Math.min(Math.tan(Math.abs(rake)) * s.h, 0.38 * long);
+    this.slope = (Math.sign(rake) * deep) / s.h;
+    this.top = s.z + (Math.sign(rake) * s.h) / 2;
+    this.zone = Math.max(0.05, 2.2 * deep);
+  }
+  /** Where a ring's point at this height of the section comes to lie along the body. */
+  lean(y: number, z: number): number {
+    const half = this.skin.size[1] / 2;
+    return y - Math.max(0, (this.top - z) * this.slope) * smooth(half - this.zone, half, y);
+  }
+}
+/** The lip and the duct of an intake, back to the dark. */
+function duct(grid: Grid, skin: BodySkin, mouth: Mouth, lod: Lod) {
+  const {lip} = mouth,
+    s = skin.end('front'),
+    half = skin.size[1] / 2,
+    from = half - 1.6 * lip,
+    round = columnsAt(skin, from, lod),
+    deep = Math.min(1.7 * Math.min(s.w, s.h), 0.85 * skin.size[1]),
+    ring = (inward: number, y: number, ao: number): SkinVertex[] =>
+      round.map(a => {
+        // From the edge of the outer skin, wherever the lean of the mouth has left it.
+        const edge = mouth.lean(from, skin.point(from, a).z),
+          p = skin.point(edge, a),
+          m = skin.at(edge),
+          at = mouth.lean(y, p.z);
+        p.x = m.x + (p.x - m.x) * (1 - (2 * inward) / s.w);
+        p.z = m.z + (p.z - m.z) * (1 - (2 * inward) / s.h);
+        return {p: p.setY(at), skin: [(-a / 2) * Math.min(s.w, s.h), at], ao};
+      });
+  grid.sheet(
+    steps(0, Math.PI, [8, 6, 4][lod]).map(a =>
+      ring(lip * (1 - Math.cos(a)), from + (half - from) * Math.sin(a), 0.75 + 0.25 * Math.cos(a / 2))
+    ),
+    ZONE.leading
+  );
+  // It narrows a little toward the engine; the light falls off with depth.
+  const back = steps(0, 1, [9, 6, 4][lod]).map(t =>
+    ring(
+      2 * lip + 0.06 * Math.min(s.w, s.h) * smooth(0, 1, t),
+      from - (deep - (half - from)) * t,
+      0.75 * (1 - t) ** 1.7 + 0.03
+    )
+  );
+  const cut = Math.floor(back.length / 2);
+  grid.sheet(back.slice(0, cut + 1), ZONE.inside);
+  grid.sheet(back.slice(cut), ZONE.cove);
+  const last = back[back.length - 1],
+    middle = last.reduce((sum, v) => sum.add(v.p), new T.Vector3()).divideScalar(last.length),
+    n = new T.Vector3(0, 1, 0);
+  grid.sheet([last.map(v => ({...v, n})), last.map(v => ({...v, n, p: middle.clone()}))], ZONE.cove);
+}
+/** Heights of the rings: few on a straight barrel, more where it is curved, closer toward the tip of a cap. */
+function heights(shape: BodyShape, skin: BodySkin, lod: Lod, wrapped = false): number[] {
+  const half = shape.length / 2,
+    capped = (end: BodyEnd) => (shape.caps?.[end]?.face ? [5, 3, 2] : [14, 9, 5])[lod],
+    bent = !!shape.slope || !!shape.sections || Math.abs(shape.front.n - shape.rear.n) > 0.01,
+    barrel = Math.max(
+      // Lane C: blankets stand out in lumps, which takes a ring every hand's breadth (seen from near only).
+      wrapped && lod === 0 ? Math.min(60, Math.ceil((skin.y1 - skin.y0) / 0.07)) : 1,
+      bent
+        ? Math.max(
+            4,
+            Math.min([24, 12, 7][lod], Math.ceil(((skin.y1 - skin.y0) * [6, 3, 1.5][lod]) / skin.size[0]) + 4)
+          )
+        : // Long triangles shade badly in the vertex attributes: a ring every few metres.
+          Math.max(1, Math.ceil((skin.y1 - skin.y0) / [2.5, 4, 8][lod]))
+    ),
+    // An intake's skin ends where its lip begins.
+    ys = steps(skin.y0, shape.intake ? skin.y1 - 1.6 * new Mouth(skin).lip : skin.y1, barrel);
+  if (shape.intake?.rake) ys.splice(-1, 0, ...steps(ys[ys.length - 2], ys[ys.length - 1], 6).slice(1, -1));
+  if (skin.capped('rear')) {
+    const cap = capped('rear');
+    for (let i = cap - 1; i >= 0; i--)
+      ys.unshift(skin.y0 - (skin.y0 + half) * Math.sin(((cap - i) / cap) * (Math.PI / 2)));
+  }
+  if (skin.capped('front')) {
+    const cap = capped('front');
+    for (let i = 1; i <= cap; i++) ys.push(skin.y1 + (half - skin.y1) * Math.sin((i / cap) * (Math.PI / 2)));
+  }
+  return ys;
+}
+/**
+ * What a body's use puts in its skin: rows of windows and a door in a cabin, the glazing of the flight deck in the
+ * nose of one, a service hatch on a tank. Sizes are
+ * those of people, whatever the body's size.
+ */
+export function bodyFeatures(shape: BodyShape): SkinFeature[] {
+  const skin = bodySkin(shape),
+    run = skin.y1 - skin.y0,
+    s = skin.at(0),
+    quarter = quarterGirth(skin, 0);
+  const lean = Math.max(skin.opening('front'), skin.opening('rear')) * 2,
+    // Rows of windows belong in a barrel, not in a nose or a tail that closes.
+    level = lean < 0.08,
+    nose = shape.use === 'cabin' ? shape.caps?.front : undefined,
+    size = Math.min(shape.front.w, shape.front.h),
+    deck: SkinFeature[] = [];
+  if (nose && size > 0.9) {
+    const halfH = Math.min(0.75, 0.36 * nose.length);
+    deck.push({
+      kind: 'deck',
+      girth: 0,
+      y: skin.y1 + 0.42 * nose.length - 0.3 * halfH,
+      halfW: Math.min(1.25, 0.6 * size),
+      halfH
+    });
+  }
+  if (shape.use === 'cabin' && level && Math.min(s.w, s.h) >= 1.3 && run > 1) {
+    const out = deck,
+      door = run > 3.4,
+      // Eye height: a little over the middle.
+      height = quarter - 0.1 * s.h,
+      from = skin.y0 + 0.45,
+      to = skin.y1 - (door ? 1.55 : 0.45),
+      count = Math.floor((to - from) / 0.8) + 1,
+      pad = (to - from - (count - 1) * 0.8) / 2;
+    for (const side of [1, -1]) {
+      for (let i = 0; i < count; i++)
+        out.push({kind: 'window', girth: side * height, y: from + pad + i * 0.8, halfW: 0.175, halfH: 0.125});
+      if (door && side < 0)
+        out.push({
+          kind: 'door',
+          girth: side * (quarter + 0.02 * s.h),
+          y: skin.y1 - 0.85,
+          halfW: Math.min(0.8, 0.4 * s.h),
+          halfH: 0.38
+        });
+    }
+    return out;
+  }
+  if (shape.use === 'tank' && run > 1.6 && Math.min(s.w, s.h) > 0.9)
+    return [
+      {
+        kind: 'hatch',
+        girth: quarter * 0.86,
+        y: skin.y0 + Math.min(0.55, run * 0.22),
+        halfW: 0.2,
+        halfH: 0.15
+      }
+    ];
+  return deck;
+}
+/** Metres round from the top centre line to the middle of the side. */
+export function quarterGirth(skin: BodySkin, y: number): number {
+  let sum = 0;
+  for (let k = 1; k <= 24; k++)
+    sum += skin.point(y, (k / 48) * Math.PI).distanceTo(skin.point(y, ((k - 1) / 48) * Math.PI));
+  return sum;
+}
+/** The direction (radians from the top) at a place round the girth. */
+function directionAt(skin: BodySkin, y: number, girth: number): number {
+  let left = Math.abs(girth),
+    k = 0;
+  const step = Math.PI / 180,
+    last = skin.point(y, 0),
+    next = new T.Vector3();
+  while (k < 180) {
+    skin.point(y, (k + 1) * step, next);
+    const d = next.distanceTo(last);
+    if (d >= left) return Math.sign(girth) * (k + left / d) * step;
+    left -= d;
+    last.copy(next);
+    k++;
+  }
+  return Math.sign(girth) * Math.PI;
+}
+/**
+ * The outer skin: rings along the length, columns round them. A feature's edges are rings and columns of the whole
+ * body, so that nothing gapes where its patch meets the plain skin; the patch's vertices know where they are in it.
+ */
+function barrel(grid: Grid, shape: BodyShape, skin: BodySkin, lod: Lod, wrapped = false) {
+  const half = shape.length / 2,
+    around = COLUMNS[lod],
+    ring = new Round(skin, around),
+    features = bodyFeatures(shape).filter(f => lod < 2 || f.kind !== 'hatch'),
+    ys = heights(shape, skin, lod, wrapped),
+    mouth = shape.intake ? new Mouth(skin) : null,
+    // A patch's edge that all but falls on a column is that column.
+    near = (c: number) => (Math.abs(c - Math.round(c)) < 0.05 ? Math.round(c) : c),
+    patches = features.map(f => ({
+      f,
+      low: f.y - f.halfH - PATCH,
+      high: f.y + f.halfH + PATCH,
+      left: near(ring.place(f.y, f.girth + f.halfW + PATCH)),
+      right: near(ring.place(f.y, f.girth - f.halfW - PATCH))
+    })),
+    // Edges take the place of what stands close to them.
+    withEdges = (list: number[], edges: number[], near: number) => {
+      const own = [...new Set(edges.map(v => Math.round(v * 1e5) / 1e5))];
+      return [
+        ...list.filter((v, i) => i === 0 || i === list.length - 1 || !own.some(e => Math.abs(e - v) < near)),
+        ...own
+      ].sort((a, b) => a - b);
+    },
+    levels = withEdges(
+      ys,
+      [
+        ...patches.flatMap(p => [p.low, p.high]),
+        // A middle section has a ring of its own; one with an edge a ring on either side of it.
+        ...skin.knots.slice(1, -1).flatMap(k => (k.crease ? [k.y - 0.0015, k.y + 0.0015] : [k.y]))
+      ],
+      0.03
+    ),
+    // Every column of the ring stays, whatever is let in between: the neighbour at a joint has the same.
+    // An edge along the body is two columns a hair apart, each with the normal of its own side.
+    columns = [
+      ...new Set([
+        ...steps(0, around, around).filter(c => !ring.keep.some(k => k.column === c && c % around)),
+        ...ring.keep.flatMap(k => (k.column % around ? [k.column - 0.04, k.column + 0.04] : [])),
+        ...patches.flatMap(p => [p.left, p.right])
+      ])
+    ].sort((a, b) => a - b),
+    // Across a patch counts at its middle: the glazing of a nose narrows with it.
+    across = new Map(
+      features.map(f => {
+        const ys = ring.at(f.y);
+        return [
+          f,
+          girths(
+            columns.map(c => skin.point(f.y, directionOf(ys, c))),
+            around / 2,
+            columns
+          )
+        ];
+      })
+    ),
+    rows = levels.map(y => {
+      const directions = ring.at(y),
+        thetas = columns.map(c => directionOf(directions, c)),
+        // (Past the lean of an intake's mouth, each point lies on the skin where it comes to be.)
+        places = thetas.map(a => (mouth ? mouth.lean(y, skin.point(y, a).z) : y)),
+        points = thetas.map((a, i) => skin.point(places[i], a)),
+        flat = columns.map((c, i) => {
+          // Those let in lie on the straight line between the ring's own.
+          if (ring.keep.some(k => Math.abs(k.column - c) < 0.05)) return points[i];
+          const from = columns.findLastIndex((v, k) => k <= i && Number.isInteger(v)),
+            to = columns.findIndex((v, k) => k >= i && Number.isInteger(v)),
+            [a, b] = [columns[from], columns[to]];
+          return from === to ? points[i] : points[from].clone().lerp(points[to], (c - a) / (b - a));
+        }),
+        us = girths(points, around / 2, columns),
+        whole = us[0] - us[us.length - 1];
+      return thetas.map((a, i): SkinVertex => ({
+        p: flat[i],
+        n: skin.normal(places[i], a),
+        skin: [us[i], places[i]],
+        seam: seams(shape, half, places[i]),
+        girth: whole
+      }));
+    }),
+    on = (v: number, a: number, b: number) => v > a - 1e-4 && v < b + 1e-4,
+    // What a cell is: a patch, a cap or plain skin.
+    patchOf = (i: number, j: number) =>
+      patches.find(
+        p =>
+          on(levels[i], p.low, p.high) &&
+          on(levels[i + 1], p.low, p.high) &&
+          on(columns[j], p.left, p.right) &&
+          on(columns[j + 1], p.left, p.right)
+      ),
+    capped = (i: number) => {
+      const y = (levels[i] + levels[i + 1]) / 2;
+      return (y > skin.y1 && skin.capped('front')) || (y < skin.y0 && skin.capped('rear'));
+    };
+  for (let i = 0; i + 1 < levels.length;) {
+    // Rows without patches go together while they are of one kind.
+    const plain = (k: number) =>
+      !patches.some(p => on(levels[k], p.low, p.high) && on(levels[k + 1], p.low, p.high));
+    if (plain(i)) {
+      let end = i + 1;
+      while (end + 1 < levels.length && plain(end) && capped(end) === capped(i)) end++;
+      grid.sheet(rows.slice(i, end + 1), capped(i) ? ZONE.cap : ZONE.skin);
+      i = end;
+      continue;
+    }
+    for (let j = 0; j + 1 < columns.length;) {
+      const patch = patchOf(i, j);
+      let end = j + 1;
+      while (end + 1 < columns.length && patchOf(i, end) === patch) end++;
+      const cells = [rows[i], rows[i + 1]].map(row =>
+        row.slice(j, end + 1).map((v, k): SkinVertex => {
+          if (!patch) return v;
+          const {f} = patch;
+          return {
+            ...v,
+            feature: [(across.get(f)?.[j + k] ?? 0) - f.girth, (v.skin?.[1] ?? 0) - f.y, f.halfW, f.halfH]
+          };
+        })
+      );
+      grid.sheet(cells, patch ? ZONE[patch.f.kind] : capped(i) ? ZONE.cap : ZONE.skin);
+      j = end;
+    }
+    i++;
+  }
+}
+/** Which ends of a rocket's tank its raceway and its feed line run on over, into the next part of the stage. */
+export interface Runs {
+  front: boolean;
+  rear: boolean;
+  /** The ends its feed line runs on over (only into another tank); absent on a wall that carries no propellant. */
+  feed?: {front: boolean; rear: boolean};
+  /** Diameter (m) that sets the width of both, the same all along the craft. */
+  size: number;
+}
+/** Directions of the two (from the top centre line), clear of parts set at the quarters. */
+export const RACEWAY = Math.PI / 2 + 0.42,
+  FEED = RACEWAY - Math.PI;
+/** From where to where a strip reaches, and the ends that do not sink into the skin over `fade`. */
+export interface Reach {
+  from: number;
+  to: number;
+  ends: {front: boolean; rear: boolean};
+  fade: number;
+}
+const reach = (skin: BodySkin, ends: Reach['ends'], fade: number): Reach => ({
+  from: ends.rear ? -skin.size[1] / 2 : skin.y0 + 0.12 * skin.size[0],
+  to: ends.front ? skin.size[1] / 2 : skin.y1 - 0.12 * skin.size[0],
+  ends,
+  fade
+});
+/** A strip fixed along a skin: a cross-section led from end to end, sinking into the skin where it stops. */
+export function along(
+  grid: Grid,
+  skin: BodySkin,
+  theta: number,
+  profile: readonly (readonly [across: number, up: number])[],
+  {from, to, ends, fade}: Reach,
+  zone: number,
+  lod: Lod,
+  /** It narrows as it comes down, to a rounded point. */
+  pointed = false
+) {
+  const half = skin.size[1] / 2;
+  // (Where it runs on over an end it needs no room to come down in.)
+  const down = (ends.front ? 0 : 1) + (ends.rear ? 0 : 1);
+  if (to - from < 1.5 * down * fade + 0.02) return;
+  fade = Math.min(fade, (to - from) / 3);
+  const bent = !!skin.shape.sections || skin.slopes.front.w !== skin.slopes.rear.w,
+    between = steps(from + fade, to - fade, Math.max(1, bent ? [16, 9, 5][lod] : Math.ceil((to - from) / 4))),
+    ys = [
+      ...steps(from, from + fade, [5, 3, 2][lod]).slice(0, -1),
+      ...between,
+      ...steps(to - fade, to, [5, 3, 2][lod]).slice(1)
+    ],
+    rows = ys.map(y => {
+      const rise =
+          (ends.rear ? 1 : smooth(from - 1e-6, from + fade, y)) *
+          (ends.front ? 1 : 1 - smooth(to - fade, to + 1e-6, y)),
+        s = skin.at(y),
+        radius = skin
+          .point(y, theta)
+          .sub(new T.Vector3(s.x, y, s.z))
+          .length();
+      return profile.map(([wide, up]): SkinVertex => {
+        const across = pointed ? wide * (0.12 + 0.88 * Math.sqrt(rise)) : wide,
+          a = theta - across / radius,
+          // Level with its joints, whatever the taper of the skin.
+          n = skin.normal(y, a).setY(0).normalize();
+        return {
+          p: skin.point(y, a).addScaledVector(n, up * rise - 0.004),
+          skin: [across, y],
+          seam: [half - y, y + half],
+          ao: 0.6 + 0.4 * Math.min(1, up / 0.02)
+        };
+      });
+    });
+  grid.sheet(rows, zone);
+}
+/** What a rocket's tank carries on its skin: the raceway of its cables, opposite it a feed line in its brackets. */
+export function runSkins(grid: Grid, skin: BodySkin, runs: Runs, lod: Lod) {
+  const d = runs.size,
+    w = Math.min(0.22, 0.036 * d + 0.012),
+    h = 0.42 * w + 0.004;
+  along(
+    grid,
+    skin,
+    RACEWAY,
+    // A low duct with rounded shoulders.
+    [
+      [-w, 0],
+      [-0.97 * w, 0.55 * h],
+      [-0.8 * w, 0.9 * h],
+      [-0.55 * w, h],
+      [0.55 * w, h],
+      [0.8 * w, 0.9 * h],
+      [0.97 * w, 0.55 * h],
+      [w, 0]
+    ],
+    reach(skin, runs, Math.min(0.16 * d, 3.2 * w)),
+    ZONE.raceway,
+    lod,
+    true
+  );
+  if (!runs.feed || lod === 2) return;
+  const r = 0.55 * w,
+    line = reach(skin, runs.feed, 0.12 * d);
+  along(
+    grid,
+    skin,
+    FEED,
+    // Two thirds of a pipe standing on the skin.
+    steps(-0.25 * Math.PI, 1.25 * Math.PI, [10, 6, 4][lod]).map(
+      a => [-Math.cos(a) * r, r * (1.05 + Math.sin(a))] as const
+    ),
+    line,
+    ZONE.feed,
+    lod
+  );
+  if (lod > 0) return;
+  // The saddles that hold it, a hand's breadth from each joint and every metre or so between.
+  const wide = 1.32 * r,
+    first = line.from + (runs.feed.rear ? 0.18 : 0.2 * d),
+    last = line.to - (runs.feed.front ? 0.18 : 0.2 * d);
+  if (last - first < 0.4) return;
+  for (const y of steps(first, last, Math.max(1, Math.round((last - first) / 1.1))))
+    along(
+      grid,
+      skin,
+      FEED,
+      [
+        [-1.75 * wide, 0],
+        [-1.75 * wide, 0.012],
+        [-wide, 0.02],
+        [-wide, 1.5 * r],
+        [-0.62 * wide, 2.18 * r],
+        [0.62 * wide, 2.18 * r],
+        [wide, 1.5 * r],
+        [wide, 0.02],
+        [1.75 * wide, 0.012],
+        [1.75 * wide, 0]
+      ],
+      {from: y - 0.03, to: y + 0.03, ends: {front: false, rear: false}, fade: 0.004},
+      ZONE.band,
+      lod
+    );
+}
+function seams(shape: BodyShape, half: number, y: number): Pair {
+  return [shape.caps?.front ? 9 : Math.max(0, half - y), shape.caps?.rear ? 9 : Math.max(0, y + half)];
+}
+/**
+ * An open end: the edge of the wall, the inside of the skirt behind it and the bulkhead: a tank's dome, which
+ * comes back out almost to the edge, or a flat dish. What stands on the end hides it; nothing needs to change
+ * when that leaves in flight.
+ */
+function openEnd(grid: Grid, shape: BodyShape, skin: BodySkin, end: BodyEnd, lod: Lod) {
+  const s = skin.end(end),
+    out = end === 'front' ? 1 : -1,
+    y = out * shape.length * 0.5,
+    across = Math.min(s.w, s.h),
+    wall = Math.min(0.03, 0.03 * across),
+    tank = shape.use === 'tank',
+    depth = Math.min(shape.length * 0.45, (tank ? 0.26 : 0.1) * across),
+    rise = tank ? depth * 0.9 : depth * 0.25,
+    directions = new Round(skin, [40, 28, 16][lod]).at(out * shape.length * 0.5),
+    count = directions.length - 1,
+    face = new T.Vector3(0, out, 0),
+    // At `share` of the end's section, or of the one at `from` where the body is slimmer there.
+    ring = (share: number, at: number, ao: number, n?: T.Vector3, from = at) =>
+      steps(0, 1, count).map((t): SkinVertex => {
+        const a = directions[Math.round(t * count)],
+          p = skin.point(y, a).sub(new T.Vector3(s.x, y, s.z)),
+          m = skin.at(from),
+          slim = skin.point(from, a).sub(new T.Vector3(m.x, from, m.z)),
+          closer = slim.lengthSq() < p.lengthSq();
+        if (closer) p.copy(slim);
+        p.multiplyScalar(share).add(closer ? new T.Vector3(m.x, 0, m.z) : new T.Vector3(s.x, 0, s.z));
+        p.y = at;
+        return {p, ...(n && {n}), skin: [(t - 0.5) * Math.PI * across, at], seam: [9, 9], ao};
+      }),
+    inner = 1 - (2 * wall) / across,
+    turned = end === 'rear';
+  // The wall's face stands two millimetres back: at a joint it would show through between the two skins.
+  const edge = y - 0.002 * out;
+  grid.sheet([ring(1 - 0.004 / across, edge, 1, face), ring(inner, edge, 1, face)], ZONE.frame, turned);
+  grid.sheet([ring(inner, edge, 0.7), ring(inner, y - out * depth, 0.2)], ZONE.inside, turned);
+  const rows = steps(0, 1, [6, 4, 2][lod]).map(t => {
+    const share = Math.cos((t * Math.PI) / 2);
+    return ring(
+      inner * share,
+      y - out * (depth - rise * Math.sin((t * Math.PI) / 2)),
+      0.25 + 0.65 * smooth(0, 0.8, t),
+      t === 1 ? face : undefined,
+      y - out * depth
+    );
+  });
+  grid.sheet(rows, tank ? ZONE.dome : ZONE.inside, turned);
+}
+/** The flat face of a closed end, inside its rounded edge. */
+function flatEnd(grid: Grid, skin: BodySkin, end: BodyEnd, lod: Lod) {
+  const y = ((end === 'front' ? 1 : -1) * skin.size[1]) / 2,
+    n = new T.Vector3(0, Math.sign(y), 0),
+    s = skin.at(y),
+    rim = new Round(skin, COLUMNS[lod]).at(y).map(a => skin.point(y, a)),
+    row = (share: number): SkinVertex[] =>
+      rim.map(p => ({
+        p: new T.Vector3(s.x + (p.x - s.x) * share, y, s.z + (p.z - s.z) * share),
+        n,
+        skin: [s.x - p.x * share, p.z * share],
+        seam: [9, 9]
+      }));
+  grid.sheet([row(1), row(0)], ZONE.cap, end === 'rear');
+}
+export function bodySkins(shape: BodyShape, lod: Lod, runs?: Runs, grid = new Grid(), wrapped = false): Grid {
+  const skin = bodySkin(shape);
+  // (A hold brings its own wall: skin-shell.ts.)
+  if (!shape.bay) barrel(grid, shape, skin, lod, wrapped);
+  if (runs) runSkins(grid, skin, runs, lod);
+  for (const end of ['front', 'rear'] as const)
+    if (!skin.capped(end) && !(end === 'front' && shape.intake)) openEnd(grid, shape, skin, end, lod);
+  if (shape.intake) duct(grid, skin, new Mouth(skin), lod);
+  for (const end of ['front', 'rear'] as const) if (shape.caps?.[end]?.face) flatEnd(grid, skin, end, lod);
+  return grid;
+}

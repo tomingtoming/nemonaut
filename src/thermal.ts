@@ -28,7 +28,7 @@ export interface ThermalState {
 /** Thermal state by part id. */
 export type ThermalMap = Map<string, ThermalState>;
 /** The part fields the thermal model reads (a catalog Part satisfies it). */
-export type ThermalPart = Pick<Part, 'id' | 'type' | 'p' | 'r'>;
+export type ThermalPart = Pick<Part, 'id' | 'type' | 'shape' | 'p' | 'r'>;
 /** Free-stream air: density kg/m³, static temperature K. */
 export interface ThermalAir {
   density: number;
@@ -71,10 +71,10 @@ export const THERMAL = {
   ablationTemperature: 650
 };
 export function createThermal(
-  parts: readonly Pick<Part, 'id' | 'type'>[],
+  parts: readonly Pick<Part, 'id' | 'type' | 'shape'>[],
   definitions: ThermalCatalog = PARTS
 ): ThermalMap {
   return new Map<string, ThermalState>(
-    parts.map(p => [p.id, {temperature: 288.15, ablator: definitions[p.type].ablator || 0, failed: false}])
+    parts.map(p => [p.id, {temperature: 288.15, ablator: definitions[p.type]?.ablator || 0, failed: false}])
   );
 }

@@ -2,8 +2,8 @@
 // that its right side faces east and the key that turns the nose right leans it toward the sea, as in KSP.
 // Applied once, at the departure (launch-fleet.ts); a craft of an older save keeps the attitude it was saved in.
 import * as T from 'three';
-import {PARTS} from './catalog.js';
-import {partCenter, partRotation, type AeroPart} from './aero.js';
+import {spec} from './catalog.js';
+import {boxCenter, partCenter, partRotation, type AeroPart} from './aero.js';
 import {instrumentForward} from './command-frame.js';
 import {bodyUp} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -18,10 +18,10 @@ const REST = 0.1;
 function onWheels(parts: readonly AeroPart[]): boolean {
   const low = (p: AeroPart) => {
     const q = partRotation(p);
-    return partCenter(p).y + Math.min(...boxCorners(PARTS[p.type].size).map(c => c.applyQuaternion(q).y));
+    return boxCenter(p).y + Math.min(...boxCorners(spec(p).size).map(c => c.applyQuaternion(q).y));
   };
   const floor = Math.min(...parts.map(low));
-  return parts.some(p => PARTS[p.type].wheel && low(p) < floor + REST);
+  return parts.some(p => spec(p).wheel && low(p) < floor + REST);
 }
 /** Whether this departure is a rocket on the launch pad: nose up, not on wheels, whatever its parts are. */
 export function standsOnPad(

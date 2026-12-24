@@ -1,6 +1,9 @@
 import {PLANET, center, orbitState} from './planet.js';
 import {terminalBurnThrottle} from './maneuver-thrust-profile.js';
-import {MOON, bodyState, advanceCelestialOrbit} from './celestial.js';
+import {MOON, type Satellite} from './bodies.js';
+import {named} from './body-names.js';
+import {bodyOrbitState, bodyState, advanceCelestialOrbit, satelliteOrbit} from './celestial.js';
+import {searchCorrection} from './moon-correction.js';
 import {coastDrift} from './coast-orbit.js';
 import {lambertArc, type LambertArc} from './lambert.js';
 import {predictTrajectory, type TrajectoryResult} from './trajectory.js';
@@ -18,9 +21,18 @@ export interface LunarDepartureCandidate {
   deltaV: number;
   duration: number;
   offset: number;
+  /**
+   * Of a departure that stays in the plane of its own orbit although the moon's is another one: the Δv (m/s) of
+   * the second burn, on the way (moon-correction.ts), that turns it there.
+   */
+  mend?: number;
+  /** Of the way to a tilted moon: what the burn into a low circle there takes (m/s), for the choice among them. */
+  capture?: number;
 }
 /** A candidate whose coast prediction reaches the Moon safely. */
 export interface LunarDepartureSearchPlan extends LunarDepartureCandidate {
+  /** The moon it goes to. */
+  moon: Satellite;
   prediction: TrajectoryResult;
 }
 /** A searched plan after the finite-burn check; finite is set unless an earlier warning stopped the check. */
@@ -33,6 +45,7 @@ export interface LunarDeparturePlan extends LunarDepartureSearchPlan {
 }
 export interface LunarDepartureSearchOptions {
   accept?: ((plan: LunarDepartureSearchPlan) => boolean) | null;
+  moon?: Satellite;
 }
 /** The vessel fields the lunar departure planner reads (a Flight satisfies it). */
 export interface LunarDepartureVessel extends BurnEstimateVessel {
@@ -52,29 +65,35 @@ export function searchLunarDeparture(
   position: import('three').Vector3,
   velocity: import('three').Vector3,
   time: number,
-  {accept = null}: LunarDepartureSearchOptions = {}
+  {accept = null, moon: goal = MOON}: LunarDepartureSearchOptions = {}
 ): LunarDepartureSearchPlan {
-  // Seconds before the first candidate, departure phases per parking orbit, orbits searched, and
-  // the aim offsets beyond the Moon (m).
+  // Seconds before the first candidate, departure phases per parking orbit, and orbits searched.
   const preparation = 120,
     phases = 48,
-    periods = 2,
-    flybys = [400000, 800000, 1200000];
+    periods = 2;
   const orbit = orbitState(position, velocity);
-  if (!orbit.stable || orbit.apoapsis + PLANET.radius >= MOON.orbitRadius - MOON.sphereOfInfluence)
+  if (!orbit.stable || orbit.apoapsis + PLANET.radius >= goal.orbitRadius - goal.sphereOfInfluence)
     throw Error('母星の安全な待機軌道から計画してください');
-  if (!Number.isFinite(time) || time < 0) throw Error('月遷移探索の条件が不正です');
-  const candidates: LunarDepartureCandidate[] = [];
+  if (!Number.isFinite(time) || time < 0) throw Error(named('モナカ遷移探索の条件が不正です', goal));
+  const candidates: LunarDepartureCandidate[] = [],
+    [lowest, highest] = goal.guide.pass,
+    // A moon whose orbit lies in another plane is met directly only when it will stand near the craft's own.
+    tilted =
+      goal.orbit.inclination > 0 &&
+      Math.abs(satelliteOrbit(goal, time).normal.dot(orbit.normal)) < Math.cos((1 * Math.PI) / 180);
   for (let i = 0; i < phases * periods; i++) {
     const delay = preparation + (orbit.period * i) / phases,
       departureTime = time + delay,
       at = coastDrift(position, velocity, time, delay),
       from = at.position.clone().sub(center);
-    for (const duration of [12000, 18000, 24000, 30000, 36000])
-      for (const offset of flybys) {
-        const moon = bodyState(MOON, departureTime + duration),
+    for (const duration of goal.guide.durations)
+      for (const offset of tilted ? [...goal.guide.aims, FLAT] : goal.guide.aims) {
+        const moon = bodyState(goal, departureTime + duration),
           radial = moon.position.clone().sub(center).normalize(),
-          target = moon.position.clone().addScaledVector(radial, offset).sub(center);
+          target =
+            offset === FLAT
+              ? moon.position.clone().sub(center).projectOnPlane(orbit.normal)
+              : moon.position.clone().addScaledVector(radial, offset).sub(center);
         let arc: LambertArc;
         try {
           arc = lambertArc(from, target, duration, PLANET.mu, orbit.normal);
@@ -94,39 +113,79 @@ export function searchLunarDeparture(
           afterVelocity: arc.departure,
           deltaV,
           duration,
-          offset
+          offset,
+          ...(tilted ? {capture: captureCost(goal, arc.arrival.clone().sub(moon.velocity).length())} : {})
         });
       }
   }
   candidates.sort((a, b) => a.deltaV - b.deltaV);
+  if (tilted) withSecondBurn(candidates, goal);
   let firstSafe: LunarDepartureSearchPlan | null = null;
   for (const candidate of candidates.slice(0, 32)) {
     const prediction = predictTrajectory(candidate.position, candidate.afterVelocity, candidate.time, {
       duration: Math.min(604800, candidate.duration * 1.6),
-      samples: 160
+      samples: 160,
+      moon: goal
     });
     if (
-      prediction.events.some(e => e.type === 'enter-moon') &&
-      prediction.closest.altitude > 10000 &&
-      prediction.closest.altitude < 1000000 &&
-      !prediction.closest.atBoundary &&
-      prediction.reason === 'duration'
+      (candidate.mend !== undefined && !prediction.events.some(e => e.type === 'enter-moon')) ||
+      (reaches(prediction, goal) &&
+        prediction.closest.altitude > lowest &&
+        prediction.closest.altitude < highest &&
+        !prediction.closest.atBoundary &&
+        prediction.reason === 'duration')
     ) {
-      const plan = {...candidate, prediction};
+      const plan = {...candidate, prediction, moon: goal};
       firstSafe ??= plan;
       if (!accept || accept(plan)) return plan;
     }
   }
   if (firstSafe) return firstSafe;
-  throw Error('探索範囲内に安全な月接近案が見つかりません');
+  throw Error(named('探索範囲内に安全なモナカ接近案が見つかりません', goal));
 }
 
-export function lunarDeparturePlan(vessel: LunarDepartureVessel): LunarDeparturePlan {
-  if (vessel.throttle !== 0) throw Error('噴射を停止してから月遷移を計画してください');
+/** The aim of a departure in the plane of the craft's own orbit: the place under or over the moon in that plane. */
+const FLAT = -1;
+/** Seconds from the departure to the soonest second burn. */
+const SECOND_AFTER = 3600;
+/** What a second burn has to save (m/s) to be worth its trouble. */
+const SECOND_WORTH = 40;
+/**
+ * Of the departures in the plane of the orbit keeps the cheapest for each flight time, with what the second burn
+ * takes that turns them into the moon's; the list is in the order of the whole cost then.
+ */
+function withSecondBurn(candidates: LunarDepartureCandidate[], goal: Satellite): void {
+  const flat = candidates.filter(c => c.offset === FLAT),
+    kept: LunarDepartureCandidate[] = [];
+  for (const duration of goal.guide.durations) {
+    const cheapest = flat.find(c => c.duration === duration);
+    if (!cheapest) continue;
+    const after = bodyOrbitState(cheapest.position, cheapest.afterVelocity, cheapest.time),
+      second = searchCorrection(after, goal, {lead: SECOND_AFTER});
+    if (second) kept.push({...cheapest, mend: second.deltaV});
+  }
+  const cost = (c: LunarDepartureCandidate) =>
+      c.deltaV + (c.capture ?? 0) + (c.mend === undefined ? 0 : c.mend + SECOND_WORTH),
+    all = [...candidates.filter(c => c.offset !== FLAT), ...kept].sort((a, b) => cost(a) - cost(b));
+  candidates.splice(0, candidates.length, ...all);
+}
+/** The burn (m/s) from a pass that comes in with this speed into a circle at the height it is aimed at. */
+function captureCost({mu, radius, guide}: Satellite, speed: number): number {
+  const r = radius + guide.mend.aim;
+  return Math.sqrt(speed * speed + (2 * mu) / r) - Math.sqrt(mu / r);
+}
+/** Whether the predicted path comes to this moon, and to no other one before. */
+const reaches = (prediction: TrajectoryResult, moon: Satellite): boolean => {
+  const first = prediction.events.find(e => e.type === 'enter-moon');
+  return first?.type === 'enter-moon' && first.bodyId === moon.id;
+};
+export function lunarDeparturePlan(vessel: LunarDepartureVessel, moon: Satellite = MOON): LunarDeparturePlan {
+  if (vessel.throttle !== 0) throw Error(named('噴射を停止してからモナカ遷移を計画してください', moon));
   captureBurnEstimate(vessel, 1);
   // Every plan the search returns has passed through accept, which completes it in place.
   const evaluated = new Map<LunarDepartureSearchPlan, LunarDeparturePlan>();
   const found = searchLunarDeparture(centerOfMass(vessel), vessel.vel, vessel.universalTime, {
+      moon,
       accept: plan => {
         const result = evaluateFiniteDeparture(vessel, plan);
         evaluated.set(plan, result);
@@ -134,7 +193,7 @@ export function lunarDeparturePlan(vessel: LunarDepartureVessel): LunarDeparture
       }
     }),
     result = evaluated.get(found);
-  if (!result) throw Error('月遷移案の有限噴射を確認できません');
+  if (!result) throw Error(named('モナカ遷移案の有限噴射を確認できません', moon));
   return result;
 }
 
@@ -180,16 +239,27 @@ function evaluateFiniteDeparture(
     left -= (thrust / mass) * dt;
     mass -= used;
   }
-  const finite = predictTrajectory(pos, vel, time, {duration: plan.duration * 1.6, samples: 160});
-  if (
+  const [lowest, highest] = plan.moon.guide.pass,
+    finite = predictTrajectory(pos, vel, time, {
+      duration: plan.duration * 1.6,
+      samples: 160,
+      moon: plan.moon
+    });
+  if (plan.mend !== undefined) {
+    // As flown it needs its second burn a little otherwise: that is what counts.
+    const second =
+      left < 0.5 && searchCorrection(bodyOrbitState(pos, vel, time), plan.moon, {lead: SECOND_AFTER});
+    if (second) plan.mend = second.deltaV;
+    else plan.warnings.push(named('有限噴射では安全なモナカ接近を確認できません', plan.moon));
+  } else if (
     left >= 0.5 ||
-    !finite.events.some(e => e.type === 'enter-moon') ||
-    finite.closest.altitude < 10000 ||
-    finite.closest.altitude > 1000000 ||
+    !reaches(finite, plan.moon) ||
+    finite.closest.altitude < lowest ||
+    finite.closest.altitude > highest ||
     finite.closest.atBoundary ||
     finite.reason !== 'duration'
   )
-    plan.warnings.push('有限噴射では安全な月接近を確認できません');
+    plan.warnings.push(named('有限噴射では安全なモナカ接近を確認できません', plan.moon));
   return Object.assign(plan, {finite, ready: plan.warnings.length === 0});
 }
 
@@ -198,9 +268,10 @@ export function lunarDepartureNode(
   vessel: Pick<LunarDepartureVessel, 'universalTime' | 'time'>
 ): import('./maneuver-node.js').ManeuverNodeRecord {
   if (!plan.ready) throw Error(plan.warnings.join(' / '));
-  if (plan.plannedAt !== vessel.universalTime) throw Error('時刻が進んだため月遷移案を再計算してください');
+  if (plan.plannedAt !== vessel.universalTime)
+    throw Error(named('時刻が進んだためモナカ遷移案を再計算してください', plan.moon));
   const finite = plan.finite;
-  if (!finite) throw Error('有限噴射の月接近予測がありません');
+  if (!finite) throw Error(named('有限噴射のモナカ接近予測がありません', plan.moon));
   return {
     universalTime: plan.startTime,
     time: vessel.time + plan.startTime - vessel.universalTime,
@@ -213,7 +284,10 @@ export function lunarDepartureNode(
       midTime: plan.time,
       duration: plan.burn.duration,
       deltaV: plan.deltaV,
-      periapsis: finite.closest.altitude
+      periapsis: plan.mend === undefined ? finite.closest.altitude : plan.moon.guide.mend.aim,
+      ...(plan.mend === undefined ? {} : {mend: plan.mend}),
+      // (Absent for the Moon, as in the files that were written before there was another.)
+      ...(plan.moon.id === MOON.id ? {} : {body: plan.moon.id})
     }
   };
 }

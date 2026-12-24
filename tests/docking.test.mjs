@@ -13,6 +13,7 @@ import {
 } from '../dist/docking.js';
 import {centerOfVessel, setTarget} from '../dist/relative-navigation.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
+import '../dist/practice-craft.js';
 function vessel() {
   const core = part('probe'),
     port = part('dockingPort', [0, 0.321, 0], [0, 0, 0], core.id);
@@ -226,7 +227,7 @@ test('Docking example roundtrip retains depleted RCS tanks by part ID', () => {
     a = f.parts.find(p => p.type === 'dockingPort'),
     b = child.parts.find(p => p.type === 'dockingPort');
   f = dockVessels(f, child, a.id, b.id);
-  assert.equal(f.parts.length, 14);
+  assert.equal(f.parts.length, 18);
   assert.deepEqual([...f.fuel].sort(), values.sort());
   const restored = loadFlight(saveFlight(f));
   assert.deepEqual([...restored.fuel].sort(), values);

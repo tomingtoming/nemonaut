@@ -30,16 +30,16 @@ const coast = {
 test('a path toward the Moon is named by what it does there', () => {
   const said = more => flightGoal({...coast, ...more});
   const pass = said({moonward: meets(444100)});
-  assert.match(pass.text, /月へ向かっています！ 最接近 444\.1 km/);
+  assert.match(pass.text, /モナカへ向かっています！ 最接近 444\.1 km/);
   assert.equal(pass.done, true);
   // Shot 143: the map alone said it would hit.
   const hit = said({moonward: meets(-133000)});
-  assert.match(hit.text, /月面にぶつかる道すじ.*目標：/);
+  assert.match(hit.text, /モナカにぶつかる道すじ.*目標：/);
   // Shot 138: too long a burn, out for good.
   const lost = said({moonward: {meets: false, altitude: 2629000}, apoapsis: Infinity});
   assert.match(lost.text, /母星から離れていく.*逆行/);
   const miss = said({moonward: {meets: false, altitude: 3202000}});
-  assert.match(miss.text, /月に会いません.*最接近 3202\.0 km/);
+  assert.match(miss.text, /モナカに会いません.*最接近 3202\.0 km/);
   for (const goal of [hit, lost, miss]) {
     assert.equal(goal.done, false);
     assert.doesNotMatch(goal.text, /向かっています/);
@@ -76,7 +76,7 @@ test('on a pass by the Moon the goal is the way home once an orbit there cannot 
       ...{apoapsis: Infinity, reached: new Set(['space', 'orbit', 'moon-arrival'])}
     },
     said = more => flightGoal({...by, ...more});
-  assert.match(said({flyby: {affords: true, home: 2652100}}).text, /月を回るマニューバを作る/);
+  assert.match(said({flyby: {affords: true, home: 2652100}}).text, /モナカを回るマニューバを作る/);
   const poor = said({flyby: {affords: false, home: 2652100}});
   assert.match(poor.text, /帰る燃料が足りません。目標：.*マニューバ「母星へ帰る」/);
   // Shot 207 and later: the way home is flown already.
@@ -86,7 +86,7 @@ test('on a pass by the Moon the goal is the way home once an orbit there cannot 
   const lost = {flyby: {affords: false, home: 2652100}, vertical: 279};
   for (const [homeBurn, words] of [
     ['ready', /軌道マップ（M）でマニューバ「母星へ帰る」/],
-    ['later', /月の重力圏を出てから、マニューバ「母星へ帰る」/],
+    ['later', /モナカの重力圏を出てから、マニューバ「母星へ帰る」/],
     ['stage', /次の段に点火して/],
     ['short', /燃料が足りません/],
     ['none', /いまはありません/]
@@ -94,13 +94,13 @@ test('on a pass by the Moon the goal is the way home once an orbit there cannot 
     assert.match(said({...lost, homeBurn}).text, words);
     assert.ok(said({...lost, homeBurn, touch: true}).text.length < 24, 'room on a phone');
   }
-  assert.match(said({flyby: {affords: true, home: 35500}}).text, /このまま母星へ帰れる.*月を回るなら/);
+  assert.match(said({flyby: {affords: true, home: 35500}}).text, /このまま母星へ帰れる.*モナカを回るなら/);
   // Past the lowest point the orbit about the Moon is over as a goal, whatever the fuel.
   assert.match(said({flyby: {affords: true, home: 2652100}, vertical: 279}).text, /「母星へ帰る」/);
   assert.match(said({flyby: {affords: false, home: null}, pending: true}).text, /マニューバで母星への帰り道/);
   assert.match(
     said({flyby: {affords: false, home: null}, pending: true, capturing: true}).text,
-    /マニューバで月を回る軌道に乗る/,
+    /マニューバでモナカを回る軌道に乗る/,
     'the player has chosen'
   );
 });

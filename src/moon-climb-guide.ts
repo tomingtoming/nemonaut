@@ -4,7 +4,7 @@
 // which needs the altitude only. Pure: reads the craft, steers nothing.
 import * as T from 'three';
 import {burnStages, guidedBurn} from './burn-estimate.js';
-import {MOON} from './celestial.js';
+import {MOON, type Satellite} from './bodies.js';
 import type {Flight} from './core.js';
 import {Thrust} from './lander-guidance.js';
 import {LAUNCH_ACCELERATION, apsides, climbGuide, planClimb, type CutOff} from './lunar-launch-law.js';
@@ -38,10 +38,11 @@ export interface MoonClimbGuide {
 export function moonClimbGuide(
   f: Flight,
   orbit: Pick<MeantOrbit, 'altitude' | 'inclination' | 'normal'>,
-  end: CutOff | null = null
+  end: CutOff | null = null,
+  moon: Satellite = MOON
 ): MoonClimbGuide | null {
-  const {mu, radius} = MOON,
-    m = launchMotion(f, MOON, orbit.normal, orbit.inclination),
+  const {mu, radius} = moon,
+    m = launchMotion(f, moon, orbit.normal, orbit.inclination),
     stages = burnStages(f),
     target = radius + orbit.altitude,
     stand = standHeight(f),
@@ -60,7 +61,7 @@ export function moonClimbGuide(
   if ([top, low].every(r => Math.abs(r - target) <= LAUNCH_TOLERANCE))
     return {act: 'done', ...point(m.velocity, m.vertical), endsIn: 0, deltaV: 0, end};
   if (top >= target - LAUNCH_TOLERANCE && (m.up > 0 || top - m.r < 2 * LAUNCH_TOLERANCE)) {
-    const next = nextBurn(m, MOON, target, orbit.normal, orbit.inclination),
+    const next = nextBurn(m, moon, target, orbit.normal, orbit.inclination),
       burn = guidedBurn(stages, next.dv, CIRCLE_LAW),
       left = next.wait - (burn?.centre ?? 0),
       now = left <= 0 || f.throttle > 0;
@@ -74,7 +75,7 @@ export function moonClimbGuide(
   }
   const thrust = () => new Thrust(stages, 1, true);
   if (!(Math.min(LAUNCH_ACCELERATION, thrust().now()) > 0)) return null;
-  const found = end ?? planClimb(m, thrust, target, MOON, radius + stand, launchTurn(f, MOON))?.end ?? null;
+  const found = end ?? planClimb(m, thrust, target, moon, radius + stand, launchTurn(f, moon))?.end ?? null;
   if (!found) return null;
   const g = climbGuide(m, m.r - radius - stand, found, target, thrust(), mu),
     lean = Math.sin(g.tilt);

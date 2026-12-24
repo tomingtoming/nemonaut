@@ -4,7 +4,8 @@
 // so that a search over the moments and directions of the burn takes some milliseconds. lunar-return.ts does the
 // same for an orbit about the Moon, along its velocity only. Pure: no DOM, no flight state.
 import * as T from 'three';
-import {MOON, PRIMARY, bodyOrbitState, bodyState, type OrbitState} from './celestial.js';
+import {SATELLITES, satelliteById, type Satellite} from './bodies.js';
+import {PRIMARY, bodyOrbitState, bodyState, type OrbitState} from './celestial.js';
 import {coastDrift} from './coast-orbit.js';
 import {apsisPlan} from './orbit-plan.js';
 
@@ -29,8 +30,18 @@ export interface HomeSearch {
 }
 /** The burn keeps this far (m) from the Moon's ground. */
 const CLEAR = 10000;
-/** The way home goes no farther out than this (m from the planet's centre): not twice the Moon's distance. Farther out it would take so long that the Moon has come round again. */
-const FARTHEST = 1.9 * MOON.orbitRadius;
+/** The way home goes no farther out than this many times the moon's distance: farther out it would take so long that the moon has come round again. */
+const FARTHEST = 1.9;
+/** The moon a path belongs to: the one it is at, or the one from whose distance it comes down. */
+export function moonOfPath(o: OrbitState): Satellite {
+  const at = satelliteById(o.bodyId);
+  if (at) return at;
+  const out = o.energy < 0 ? o.body.radius + o.apoapsis : o.radius;
+  return (
+    SATELLITES.find(s => out < FARTHEST * s.orbitRadius - s.sphereOfInfluence) ??
+    SATELLITES[SATELLITES.length - 1]
+  );
+}
 /** Seconds a path that leaves the planet for good is looked along: the longer it waits, the more it takes. */
 const OUTWARD = 21600;
 /** Moments that are looked at before the best one is refined. */
@@ -57,7 +68,8 @@ interface Outcome {
 }
 /** What may have to be met exactly beside the height over the planet. */
 type Limit = 'energy' | 'moon';
-const TARGET_ENERGY = -PRIMARY.mu / (FARTHEST + PRIMARY.radius);
+const targetEnergy = (moon: Satellite): number =>
+  -PRIMARY.mu / (FARTHEST * moon.orbitRadius + PRIMARY.radius);
 
 /** The seconds between two true anomalies of a conic, the second later on an open one. */
 function conicTime(mu: number, p: number, e: number, from: number, to: number): number {
@@ -78,11 +90,12 @@ function conicTime(mu: number, p: number, e: number, from: number, to: number): 
 }
 /** Out of the Moon's sphere from `r`, `v` (from the Moon) at `time`: the state from the planet at its edge. */
 function leaveMoon(
+  body: Satellite,
   r: T.Vector3,
   v: T.Vector3,
   time: number
 ): {r: T.Vector3; v: T.Vector3; low: number} | null {
-  const {mu, sphereOfInfluence: edge} = MOON,
+  const {mu, sphereOfInfluence: edge} = body,
     h = r.clone().cross(v),
     p = h.lengthSq() / mu,
     radius = r.length(),
@@ -101,7 +114,7 @@ function leaveMoon(
     now = Math.atan2(r.dot(y), r.dot(x)),
     wait = conicTime(mu, p, e, now, out);
   if (!(wait >= 0) || !Number.isFinite(wait)) return null;
-  const moon = bodyState(MOON, time + wait),
+  const moon = bodyState(body, time + wait),
     planet = bodyState(PRIMARY, time + wait),
     speed = Math.sqrt(mu / p);
   return {
@@ -122,14 +135,17 @@ function leaveMoon(
 }
 /** One moment of the path: the state from the body it is about. */
 interface Moment {
+  /** The moon it is at, or comes down from; `inside` its sphere of influence. */
+  moon: Satellite;
+  inside: boolean;
   time: number;
   r: T.Vector3;
   v: T.Vector3;
 }
 const AXIS = new T.Vector3(1, 0, 0);
-function outcome(at: Moment, dv: T.Vector3, atMoon: boolean): Outcome | null {
+function outcome(at: Moment, dv: T.Vector3): Outcome | null {
   const v = at.v.clone().add(dv),
-    out = atMoon ? leaveMoon(at.r, v, at.time) : {r: at.r, v, low: Infinity};
+    out = at.inside ? leaveMoon(at.moon, at.r, v, at.time) : {r: at.r, v, low: Infinity};
   if (!out) return null;
   const distance = out.r.length(),
     up = out.r.clone().divideScalar(distance),
@@ -157,21 +173,16 @@ function homeRadius({distance, across, aside, energy}: Outcome): number {
  * by Newton's method from `start`; null where that does not settle. The speed across the line to the planet
  * has a length to be met, its direction is free: the linear problem is solved for the cheapest one.
  */
-function smallest(
-  at: Moment,
-  radius: number,
-  limit: Limit | null,
-  start: T.Vector3,
-  atMoon: boolean
-): T.Vector3 | null {
+function smallest(at: Moment, radius: number, limit: Limit | null, start: T.Vector3): T.Vector3 | null {
   const dv = start.clone(),
     h = 0.02,
+    energy = targetEnergy(at.moon),
     third = (o: Outcome) =>
-      limit === 'energy' ? (o.energy - TARGET_ENERGY) / 500 : (o.moon - MOON.radius - CLEAR) / 500;
+      limit === 'energy' ? (o.energy - energy) / 500 : (o.moon - at.moon.radius - CLEAR) / 500;
   let reach = 250,
     met: T.Vector3 | null = null;
   for (let i = 0; i < 16; i++) {
-    const here = outcome(at, dv, atMoon);
+    const here = outcome(at, dv);
     if (!here) return null;
     const a = new T.Vector3(),
       b = new T.Vector3(),
@@ -179,7 +190,7 @@ function smallest(
     for (const axis of ['x', 'y', 'z'] as const) {
       const next = dv.clone();
       next[axis] += h;
-      const there = outcome(at, next, atMoon);
+      const there = outcome(at, next);
       if (!there) return null;
       a[axis] = (there.across - here.across) / h;
       b[axis] = (there.aside - here.aside) / h;
@@ -229,26 +240,26 @@ function smallest(
   return met;
 }
 /** The cheapest burn at one moment that comes home, clear of the Moon and not out to the stars. */
-function burnAt(at: Moment, aim: number, atMoon: boolean, starts: readonly T.Vector3[]): T.Vector3 | null {
+function burnAt(at: Moment, aim: number, starts: readonly T.Vector3[]): T.Vector3 | null {
   const radius = PRIMARY.radius + aim,
     broken = (dv: T.Vector3): Limit[] => {
-      const o = outcome(at, dv, atMoon);
+      const o = outcome(at, dv);
       return [
-        ...(!o || o.energy > TARGET_ENERGY + 1000 ? (['energy'] as const) : []),
-        ...(atMoon && (!o || o.moon < MOON.radius + CLEAR - 100) ? (['moon'] as const) : [])
+        ...(!o || o.energy > targetEnergy(at.moon) + 1000 ? (['energy'] as const) : []),
+        ...(at.inside && (!o || o.moon < at.moon.radius + CLEAR - 100) ? (['moon'] as const) : [])
       ];
     };
   let best: T.Vector3 | null = null;
   for (const start of starts) {
-    let dv = smallest(at, radius, null, start, atMoon);
+    let dv = smallest(at, radius, null, start);
     if (dv && best && dv.length() >= best.length()) continue;
     const off = dv ? broken(dv) : (['energy', 'moon'] as const);
     if (off.length) {
       const from = dv ?? start;
       dv = null;
       for (const limit of off) {
-        if (!atMoon && limit === 'moon') continue;
-        const next = smallest(at, radius, limit, from, atMoon);
+        if (!at.inside && limit === 'moon') continue;
+        const next = smallest(at, radius, limit, from);
         if (next && !broken(next).length && (!dv || next.length() < dv.length())) dv = next;
       }
     }
@@ -258,12 +269,14 @@ function burnAt(at: Moment, aim: number, atMoon: boolean, starts: readonly T.Vec
 }
 /** Seconds until a path leaves the Moon's sphere; null when it does not. */
 export function secondsInside(o: OrbitState): number | null {
+  const moon = satelliteById(o.bodyId);
+  if (!moon) return null;
   const {p, eccentricity: e} = o,
-    cos = (p / MOON.sphereOfInfluence - 1) / e;
-  if (o.bodyId !== 'moon' || !(Math.abs(cos) < 1) || p < 1 || Math.abs(e - 1) < 1e-9) return null;
+    cos = (p / moon.sphereOfInfluence - 1) / e;
+  if (!(Math.abs(cos) < 1) || p < 1 || Math.abs(e - 1) < 1e-9) return null;
   const x = o.evec.clone().normalize(),
     y = o.normal.clone().cross(x);
-  return conicTime(MOON.mu, p, e, Math.atan2(o.r.dot(y), o.r.dot(x)), Math.acos(cos));
+  return conicTime(moon.mu, p, e, Math.atan2(o.r.dot(y), o.r.dot(x)), Math.acos(cos));
 }
 /** The moments between which a burn home can be made on this path, in seconds from now; null when there is none left. */
 export function homeWindow(
@@ -271,7 +284,7 @@ export function homeWindow(
   {lead, spare = 60}: Omit<HomeSearch, 'aim'>
 ): [number, number] | null {
   let end: number | null | undefined;
-  if (o.bodyId === 'moon') {
+  if (satelliteById(o.bodyId)) {
     end = secondsInside(o);
     // The ground comes first.
     if (o.periapsis < 0 && o.vertical < 0) end = apsisPlan(o).periapsis?.time ?? null;
@@ -283,7 +296,8 @@ export function homeWindow(
 export function searchHome(o: OrbitState, search: HomeSearch): HomeBurn | null {
   const span = homeWindow(o, search);
   if (!span) return null;
-  const atMoon = o.bodyId === 'moon',
+  const moon = moonOfPath(o),
+    inside = moon.id === o.bodyId,
     now = o.universalTime,
     from = o.r.clone().add(o.center),
     velocity = o.relativeVelocity.clone().add(o.bodyVelocity),
@@ -291,17 +305,23 @@ export function searchHome(o: OrbitState, search: HomeSearch): HomeBurn | null {
       try {
         const at = coastDrift(from, velocity, now, wait),
           body = bodyState(o.body, now + wait);
-        return {time: now + wait, r: at.position.sub(body.position), v: at.velocity.sub(body.velocity)};
+        return {
+          moon,
+          inside,
+          time: now + wait,
+          r: at.position.sub(body.position),
+          v: at.velocity.sub(body.velocity)
+        };
       } catch {
         return null;
       }
     },
     [first, last] = span,
-    low = atMoon && o.vertical < 0 ? (apsisPlan(o).periapsis?.time ?? null) : null;
+    low = inside && o.vertical < 0 ? (apsisPlan(o).periapsis?.time ?? null) : null;
   // Evenly over the way, and closer about the point nearest to the Moon, where little time changes much.
   const waits = Array.from({length: MOMENTS}, (_, i) => first + ((last - first) * i) / (MOMENTS - 1));
   if (low !== null) {
-    const swing = Math.sqrt((MOON.radius + Math.max(0, o.periapsis)) ** 3 / MOON.mu);
+    const swing = Math.sqrt((moon.radius + Math.max(0, o.periapsis)) ** 3 / moon.mu);
     for (const k of [-3, -1.5, -0.7, 0, 0.7, 1.5, 3]) waits.push(low + k * swing);
   }
   const found = waits
@@ -312,7 +332,7 @@ export function searchHome(o: OrbitState, search: HomeSearch): HomeBurn | null {
   let before: T.Vector3 | null = null;
   const solve = (wait: number, starts: readonly T.Vector3[]) => {
     const at = moment(wait);
-    return at && burnAt(at, search.aim, atMoon, starts);
+    return at && burnAt(at, search.aim, starts);
   };
   // From the first moment also with a push to every side: the way home may lie on another one.
   const wide = PUSHES.map(([x, y, z]) => new T.Vector3(x, y, z).multiplyScalar(PUSH));
@@ -350,7 +370,7 @@ export function searchHome(o: OrbitState, search: HomeSearch): HomeBurn | null {
   }
   const at = moment(best.wait),
     dv = best.dv,
-    led = at && dv && outcome(at, dv, atMoon);
+    led = at && dv && outcome(at, dv);
   if (!at || !dv || !led) return null;
   const body = bodyState(o.body, at.time);
   return {
@@ -365,9 +385,10 @@ export function searchHome(o: OrbitState, search: HomeSearch): HomeBurn | null {
 /** The burn at the same moment that comes home at `aim` with the least change; null when that does not settle. */
 export function homeBurnNear(burn: HomeBurn, aim: number): T.Vector3 | null {
   const o = bodyOrbitState(burn.position, burn.velocity, burn.time),
-    at = {time: burn.time, r: o.r, v: o.relativeVelocity},
+    moon = moonOfPath(o),
+    at = {moon, inside: moon.id === o.bodyId, time: burn.time, r: o.r, v: o.relativeVelocity},
     height = (dv: T.Vector3) => {
-      const led = outcome(at, dv, o.bodyId === 'moon');
+      const led = outcome(at, dv);
       return led && homeRadius(led) - PRIMARY.radius;
     },
     dv = burn.impulse.clone(),

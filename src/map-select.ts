@@ -61,7 +61,7 @@ export interface SelectableVessel {
   };
 }
 /** One line: body, status as the tracking station words it (tracking.ts), altitude and orbital speed. */
-export function vesselSituation(v: SelectableVessel): string {
+export function vesselSituation(v: Pick<SelectableVessel, 'orbit' | 'landed' | 'crashed'>): string {
   const o = v.orbit;
   return (
     o.body.name +
@@ -85,4 +85,29 @@ export function vesselActions(v: Pick<SelectableVessel, 'controllable' | 'target
     switchTo: v.controllable ? {enabled: true, reason: ''} : {enabled: false, reason: CONTROL_REFUSAL},
     target: v.target ? 'clear' : 'set'
   };
+}
+/** What a card on the map keeps clear of, in px of the map's own box. */
+export interface CardRoom {
+  width: number;
+  /** The last line that is seen: the map's lower end, or the upper edge of the on-screen keyboard. */
+  bottom: number;
+  /** The strip with the clocks and the time warp, at the map's upper left. */
+  strip: {left: number; top: number; right: number; bottom: number} | null;
+}
+/**
+ * Moves a card off the strip: beside it where the map is wide enough, else under it. `need` is how much of
+ * the card, from its top, has to be seen (all of it, or down to the field being typed in): that comes first
+ * where there is no room for everything.
+ */
+export function clearCard(
+  card: {left: number; top: number; width: number; height: number},
+  {width, bottom, strip}: CardRoom,
+  need: number = card.height
+): {left: number; top: number} {
+  let {left, top} = card;
+  if (strip && left < strip.right + 6 && left + card.width > strip.left - 6 && top < strip.bottom + 6) {
+    if (strip.right + 6 + card.width <= width - 8) left = strip.right + 6;
+    else top = strip.bottom + 6;
+  }
+  return {left, top: Math.max(8, Math.min(top, bottom - 8 - need))};
 }

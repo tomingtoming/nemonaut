@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {perfRequested} from '../dist/perf-flag.js';
-import {RollingSamples, agentClass, framesPerSecond, quantile, snapshotText} from '../dist/perf-stats.js';
+import {
+  RollingSamples,
+  agentClass,
+  courseText,
+  framesPerSecond,
+  quantile,
+  snapshotText
+} from '../dist/perf-stats.js';
 import {graph} from '../tools/module-graph.mjs';
 import {ON_REQUEST} from '../tools/build.mjs';
 
@@ -27,8 +34,12 @@ test('without the flag the readout is neither imported nor preloaded', () => {
   const edges = graph();
   for (const [from, to] of edges) {
     assert.equal(to.has('perf-overlay'), false, `${from} imports perf-overlay statically`);
-    if (from !== 'perf-overlay') assert.equal(to.has('perf-stats'), false, `${from} imports perf-stats`);
+    if (!from.startsWith('perf-')) assert.equal(to.has('perf-stats'), false, `${from} imports perf-stats`);
   }
+  assert.deepEqual(
+    [...edges].filter(([, to]) => to.has('perf-course')).map(([from]) => from),
+    ['perf-overlay']
+  );
   const app = readFileSync(new URL('../src/app.ts', import.meta.url), 'utf8');
   assert.match(app, /if \(perfRequested\(location\.search\)\)\s*import\('\.\/perf-overlay\.js'\)/);
   const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8'),
@@ -134,4 +145,46 @@ test('the snapshot names the device class only, never the user-agent string', ()
     'device Android · Chrome 131 · mobile'
   ])
     assert.ok(text.includes(part), part);
+});
+
+test('the measured round fits the width of a phone and a message', () => {
+  const row = {
+      view: 'hall liner',
+      fps: 59.94,
+      median: 16.7,
+      p95: 133.4,
+      rung: 3,
+      plainSkin: true,
+      full: 104.24,
+      plain: 9.1,
+      empty: null,
+      cpu: 2,
+      build: 812.4
+    },
+    text = courseText(
+      Array(6).fill(row),
+      {
+        build: 'abc1234',
+        tier: 'medium',
+        agent: 'Android · Chrome 131 · mobile',
+        gpu: 'ANGLE (ARM, Mali-G715, OpenGL ES 3.2)',
+        buffer: [1373, 618],
+        devicePixelRatio: 2.625
+      },
+      new Date('2026-12-24T09:00:00Z')
+    ),
+    lines = text.split('\n');
+  assert.equal(lines.length, 18);
+  assert.ok(
+    lines.every(l => l.length <= 45),
+    text
+  );
+  assert.match(lines[1], /mobile \/ Mali-G715$/);
+  assert.ok(text.length < 900);
+  for (const part of [
+    'hall liner 59.9 16.7  133  3 plain',
+    'hall liner  104   9.1    -  2.0',
+    '1373x618 dpr 2.63 tier medium'
+  ])
+    assert.ok(text.includes(part), part + '\n' + text);
 });

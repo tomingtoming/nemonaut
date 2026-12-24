@@ -1,3 +1,19 @@
+import {setTargetMoon, targetMoon, targetMoonOrbit} from './moon-target.js';
+import {
+  BODIES,
+  MOON,
+  PLANETS,
+  PRIMARY,
+  SATELLITES,
+  SUN,
+  bodyById,
+  orbitShape,
+  satelliteById,
+  type CelestialBodyId,
+  type OrbitingBody,
+  type Satellite
+} from './bodies.js';
+import {named} from './body-names.js';
 import {RendezvousPlanBinding, type RendezvousPreview} from './rendezvous-burn.js';
 import {centerOfVessel} from './relative-navigation.js';
 import {launchPlaneGuide} from './launch-plane.js';
@@ -36,7 +52,7 @@ import {groundMarks, groundPicked, pickingGround} from './landing-map.js';
 import {pointBelow, pointPosition, type SurfacePoint} from './surface-point.js';
 import {warpingToPoint, warpToPoint} from './auto-warp-ui.js';
 import {POINT_LEAD, type WarpPoint} from './auto-warp.js';
-import {followLeaving, homeText, leavingWarp, LEAVE_WARP, type MoonLeaving} from './moon-leaving.js';
+import {edgeWords, followOut, homeText, leavingWarp, type MoonLeaving} from './moon-leaving.js';
 import {followEncounter, type MoonEncounter} from './moon-encounter.js';
 import {MOON_WARP, passText, type MoonWarp} from './moon-panel.js';
 import type {MoonStep, MoonStepKind} from './moon-mission.js';
@@ -46,13 +62,22 @@ import {orbitAt} from './maneuver-chain.js';
 import {planStyle} from './plan-style.js';
 import * as T from 'three';
 import {element, byId, closest, setText, signatureChanged} from './dom.js';
-import {PRIMARY, MOON, bodyState, type CelestialBody, type OrbitState} from './celestial.js';
+import {bodyState, type CelestialBody, type OrbitState} from './celestial.js';
 import {center} from './planet.js';
 import {projectTrackingPoint} from './tracking-orbits.js';
 import {mapViewByKeys, MAP_KEYS} from './camera-up.js';
 import {formatDistance} from './orbit-readout.js';
 import {clampExtent, hitRadius, DoubleTap, Pinch} from './touch-map.js';
-import {pickVessels, isDrag, cycleSelection, vesselSituation, vesselActions} from './map-select.js';
+import {nameField} from './name-field.js';
+import {
+  clearCard,
+  pickVessels,
+  isDrag,
+  cycleSelection,
+  vesselSituation,
+  vesselActions
+} from './map-select.js';
+import {playerName} from './player-name.js';
 /** The flight fields the map reads (a Flight satisfies it). */
 export type FlightMapVessel = TimedTransferVessel & MapVessel & {environment?: string};
 /** Orbit fields mapConic draws from. */
@@ -101,16 +126,21 @@ export interface MapBurnHooks {
 }
 /** The next plan on the way to the Moon and back, and making it ('' or why it cannot be made). */
 export interface MapMoonHooks {
-  step(): MoonStep | null;
+  /** `goal`: the moon a departure is to go to; left out: the one the flight is on its way to. */
+  step(chained?: boolean, goal?: Satellite): MoonStep | null;
   /** The way home beside it (「母星へ帰る」), where the next step is another one. */
   home(): MoonStep | null;
-  make(chained?: boolean, kind?: MoonStepKind): string;
+  make(chained?: boolean, kind?: MoonStepKind, goal?: Satellite): string;
   /** That the next step is planned already, and how it is burnt. */
   words(): string;
 }
-/** What the card beside a place on the map is about: the Moon, the planet (from the Moon), a point of the orbit. */
+/**
+ * What the card beside a place on the map is about: the Moon, the planet (from the Moon), a point of the orbit,
+ * or the craft in control.
+ */
 type MapPlace =
-  | {kind: 'body'; id: 'moon' | 'planet'}
+  | {kind: 'craft'}
+  | {kind: 'body'; id: CelestialBodyId}
   | {kind: 'point'; name: string; event: string; apsis: 'apoapsis' | 'periapsis' | null; epoch: number};
 /** Result of the speed-match plan: instantaneous or burn-time corrected. */
 export type StopPlanResult = RelativeStopPlan & {burn?: TransferBurnTiming};
@@ -194,6 +224,9 @@ export function mapConic(
   }
   return points;
 }
+/** The discs of the Sun and of the home planet where they are too small for a picture. */
+const SUN_DISC: readonly [string, string] = ['#fff6d8', '#ffce66'],
+  HOME_DISC: readonly [string, string] = ['#628c83', '#274c63'];
 /** Marker radius of a gizmo handle, and its distance from the node (px). */
 const HANDLE_RADIUS = 15,
   HANDLE_REACH = 68;
@@ -270,8 +303,26 @@ const POINTS = {
   AN: {name: '昇交点 AN', event: '昇交点 AN まで'},
   DN: {name: '降交点 DN', event: '降交点 DN まで'}
 } as const;
-/** The Moon in the list of targets. */
-const MOON_ENTRY = 'moon';
+/** The moons in the list of targets. */
+const entryOf = (moon: Satellite): string => 'body:' + moon.id;
+/** From this extent (m) on the map shows the Sun and the planets' orbits: nearer, its disc is only in the way. */
+const SOLAR = 1e9;
+/** An open orbit is drawn out to here (m), where its body has no edge of its own. */
+const FARTHEST = 4e11;
+/** The ellipse a body goes round on, from its parent's centre: the same at all times. */
+const moonOrbits = new Map<string, T.Vector3[]>();
+function moonOrbit(moon: OrbitingBody): T.Vector3[] {
+  let points = moonOrbits.get(moon.id);
+  if (!points) {
+    const {period} = orbitShape(moon);
+    points = Array.from({length: 361}, (_, i) => {
+      const time = (period * i) / 360;
+      return bodyState(moon, time).position.sub(bodyState({id: moon.parent}, time).position);
+    });
+    moonOrbits.set(moon.id, points);
+  }
+  return points;
+}
 /** The selected vessel's marker and orbit. */
 const SELECTED_COLOR = '#ffe27a';
 export function mountFlightMap(
@@ -288,7 +339,8 @@ export function mountFlightMap(
     fromPresent: () => {},
     base: () => null
   },
-  moonWay: MapMoonHooks = {step: () => null, home: () => null, make: () => '', words: () => ''}
+  moonWay: MapMoonHooks = {step: () => null, home: () => null, make: () => '', words: () => ''},
+  onRename: (id: string, name: string) => void = () => {}
 ) {
   const timedBinding = new RendezvousPlanBinding();
   const rememberTimed = (result: RememberedPlan) => {
@@ -353,6 +405,8 @@ export function mountFlightMap(
     /** The apoapsis of the burn on the map the view was last checked against (m); 0 without one. */
     plannedReach = 0,
     focus = 'body',
+    /** The moon whose orbit fills the view of the whole; null: the outermost. */
+    wide: Satellite | null = null,
     drag: MapDrag | null = null,
     markers: MapMarker[] = [],
     focusHits: MapFocusHit[] = [],
@@ -399,9 +453,10 @@ export function mountFlightMap(
     ['body', '現在の天体'],
     ['craft', '機体'],
     ['target', '目標'],
-    ['planet', '母星'],
-    ['moon', '月'],
+    [PRIMARY.id, PRIMARY.name],
+    ...SATELLITES.map(moon => [moon.id, moon.name]),
     ['system', '全体'],
+    [SUN.id, SUN.name],
     ['site', selectedDeliverySite().name]
   ]) {
     const b = document.createElement('button');
@@ -411,14 +466,16 @@ export function mountFlightMap(
       const fromSite = focus === 'site';
       focus = key;
       extent = null;
-      if (fromSite || key === 'system') tiltView(fromSite);
+      wide = null;
+      if (fromSite || key === 'system' || key === SUN.id) tiltView(fromSite);
       if (key === 'site') {
         const view = deliveryMapView(current?.universalTime ?? 0, selectedDeliverySite());
         yaw = view.yaw;
         pitch = view.pitch;
       }
       // The Moon is a place to go to: its card says how.
-      openPlace(key === 'moon' ? {kind: 'body', id: 'moon'} : null);
+      const moon = satelliteById(key);
+      openPlace(moon && {kind: 'body', id: moon.id});
     };
     toolbar.append(b);
   }
@@ -440,16 +497,24 @@ export function mountFlightMap(
   targetPanel.append(targetSelect, clear, targetRows.element);
   overlay.append(targetPanel);
   targetSelect.onchange = () => {
-    if (targetSelect.value === MOON_ENTRY) {
-      // Not a vessel to meet: the Moon's own card has the way there.
+    const moon = SATELLITES.find(s => entryOf(s) === targetSelect.value);
+    if (moon) {
+      // Not a vessel to meet: the moon's own card has the way there.
       targetSelect.value = vessels.find(v => v.target)?.id ?? '';
       tiltView(focus === 'site');
       focus = 'system';
+      wide = moon;
       extent = null;
-      openPlace({kind: 'body', id: 'moon'});
-    } else onTarget(targetSelect.value || null);
+      openPlace({kind: 'body', id: moon.id});
+    } else {
+      setTargetMoon(null);
+      onTarget(targetSelect.value || null);
+    }
   };
-  clear.onclick = () => onTarget(null);
+  clear.onclick = () => {
+    setTargetMoon(null);
+    onTarget(null);
+  };
   let targetSignature = '';
   // Why the buttons of this panel are grey now.
   const targetNeed = document.createElement('small');
@@ -756,11 +821,12 @@ export function mountFlightMap(
   status.title = '画面の中心から端までの距離';
   toolbar.append(status);
   canvas.title =
-    'ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックでマニューバ · 噴射の印をドラッグで軌道に沿って移動・色付きの丸でΔv調整（Shiftで微調整） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示';
+    'ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックでマニューバ · 噴射の印をドラッグで軌道に沿って移動・色付きの丸でΔv調整（Shiftで微調整） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示・名前の変更 · 「◆ 機体」をクリックで操縦中の機体の名前';
   // The card of the selected vessel, next to its marker: who it is, where, and what can be done with it.
   // Its buttons are made once and only relabelled, so a press is never lost to a rebuild.
   const card = document.createElement('div'),
     cardName = document.createElement('strong'),
+    cardCraft = nameField(onRename),
     cardSituation = document.createElement('small'),
     cardSwitch = document.createElement('button'),
     cardReason = document.createElement('small'),
@@ -778,12 +844,24 @@ export function mountFlightMap(
   cardPilot.className = 'mapVesselRefusal';
   cardFocus.textContent = 'ここを中心に表示';
   cardChoices.className = 'mapVesselChoices';
-  card.append(cardName, cardSituation, cardSwitch, cardReason, cardPilot, cardTarget, cardFocus, cardChoices);
+  card.append(
+    cardName,
+    cardCraft.element,
+    cardSituation,
+    cardSwitch,
+    cardReason,
+    cardPilot,
+    cardTarget,
+    cardFocus,
+    cardChoices
+  );
   overlay.append(card);
   // The card of a place: the Moon (how to go there), or a point of the orbit (how to be there soon).
   const placeCard = document.createElement('div'),
     placeName = document.createElement('strong'),
+    placeCraft = nameField(onRename),
     placeText = document.createElement('small'),
+    placeReason = document.createElement('small'),
     placePass = document.createElement('small'),
     placePlan = document.createElement('button'),
     placeHome = document.createElement('button'),
@@ -800,7 +878,9 @@ export function mountFlightMap(
   placeFocus.textContent = 'ここを中心に表示';
   placeCard.append(
     placeName,
+    placeCraft.element,
     placeText,
+    placeReason,
     placePass,
     placePlan,
     placeWhy,
@@ -810,6 +890,8 @@ export function mountFlightMap(
     placeFocus
   );
   overlay.append(placeCard);
+  /** The moon whose card is open. */
+  const placeMoon = () => (place?.kind === 'body' ? satelliteById(place.id) : null);
   const openPlace = (to: MapPlace | null) => {
     place = to;
     placeNote = homeNote = '';
@@ -817,10 +899,13 @@ export function mountFlightMap(
       selected = null;
       choices = [];
     }
+    // The plane of a moon that is looked at is the one to match, unless a vessel is the target.
+    const moon = placeMoon();
+    if (moon && !vessels.some(v => v.target)) setTargetMoon(moon);
     draw();
   };
   placePlan.onclick = () => {
-    placeNote = moonWay.make();
+    placeNote = moonWay.make(true, undefined, placeMoon() ?? undefined);
     draw();
   };
   placeHome.onclick = () => {
@@ -828,29 +913,35 @@ export function mountFlightMap(
     draw();
   };
   placeFocus.onclick = () => {
-    if (place?.kind !== 'body') return;
-    focus = place.id;
+    if (place?.kind !== 'body' && place?.kind !== 'craft') return;
+    focus = place.kind === 'craft' ? 'craft' : place.id;
     extent = null;
     draw();
   };
   /** The edge of the Moon's sphere of influence as the warp's goal, on the way in or out; null on neither. */
   const moonGoal = (): (WarpPoint & {label: string}) | null => {
     const leaving = getFlight()?.landed ? null : leavingWarp(orbitNow());
-    if (leaving) return {label: LEAVE_WARP, ...leaving};
-    const arrival = moonWay.step()?.arrival;
+    if (leaving) return {label: edgeWords(orbitNow().body).warp, ...leaving};
+    const step = moonWay.step(),
+      arrival = step?.arrival,
+      about = (text: string) => named(text, step?.moon);
     return arrival == null
       ? null
       : {
-          label: MOON_WARP,
-          event: '月の重力圏まで',
+          label: about(MOON_WARP),
+          event: about('モナカの重力圏まで'),
           universalTime: arrival + 5,
           lead: 0,
-          reached: '月の重力圏に入りました：1倍へ戻しました'
+          reached: about('モナカの重力圏に入りました：1倍へ戻しました')
         };
   };
   /** The point of the open card, or the Moon. */
   const placeGoal = (): WarpPoint | null =>
-    place?.kind === 'point' ? {event: place.event, universalTime: place.epoch} : place ? moonGoal() : null;
+    place?.kind === 'point'
+      ? {event: place.event, universalTime: place.epoch}
+      : place?.kind === 'body'
+        ? moonGoal()
+        : null;
   placeWarp.onclick = () => {
     warpToPoint(warpingToPoint() ? null : placeGoal());
     placeWarp.blur();
@@ -897,7 +988,23 @@ export function mountFlightMap(
     const covered =
       document.body.classList.contains('touch') && !!overlay.querySelector('.mapReadings>details[open]');
     placeCard.hidden = !place || !at || covered;
+    if (placeCard.hidden || place?.kind !== 'craft') placeCraft.leave();
     if (!place || !at || covered) return;
+    placeCraft.element.hidden = place.kind !== 'craft';
+    placeName.hidden = place.kind === 'craft';
+    if (place.kind === 'craft') {
+      const f = getFlight(),
+        own = orbitNow();
+      for (const e of [placePass, placePlan, placeWhy, placeHome, placeHomeWhy, placeWarp]) e.hidden = true;
+      if (f) placeCraft.show(f.vesselId, playerName(f.vesselName) || '機体');
+      setText(
+        placeText,
+        '操縦中 · ' + vesselSituation({orbit: own, landed: !!f?.landed, crashed: !!f?.crashed})
+      );
+      placeFocus.hidden = focus === 'craft';
+      putCard(placeCard, at, at.aside);
+      return;
+    }
     const o = orbitNow(),
       now = o.universalTime,
       goal = placeGoal(),
@@ -917,29 +1024,33 @@ export function mountFlightMap(
       placeHomeWhy.classList.toggle('mapVesselRefusal', !!(homeNote || back.refusal));
     }
     if (place.kind === 'point') {
+      placeReason.hidden = true;
       setText(placeName, place.name);
       setText(placeText, 'あと ' + untilText(place.epoch - now));
       placePass.hidden = placePlan.hidden = placeFocus.hidden = true;
       setText(placeWarp, warping ? '加速をやめる' : 'ここまで加速（' + POINT_LEAD + '秒前で止まる）');
     } else {
-      const body = place.id === 'moon' ? MOON : PRIMARY,
-        step = moonWay.step(),
+      const moon = placeMoon(),
+        body = bodyById(place.id),
+        step = moonWay.step(true, moon ?? undefined),
         // Of several burns the one that goes there: the next is flown at the Moon.
         way = [burn, ...standing].find(b => b && followEncounter(b.preview.orbit)?.enter != null) ?? burn,
         shown = way && (way.preview.deltaV ?? 0) >= 0.5 ? way : null,
         pass = shown ? followEncounter(shown.preview.orbit) : followEncounter(o);
       setText(placeName, body.name);
+      placeReason.hidden = !moon;
+      setText(placeReason, moon?.reason ?? '');
       setText(
         placeText,
         '地表までの距離 ' +
           formatDistance(
             Math.max(0, o.r.clone().add(o.center).distanceTo(bodyState(body, now).position) - body.radius)
           ) +
-          (body === MOON && o.bodyId === 'planet'
-            ? ' · 月の軌道の高さ ' + altitudeText(MOON.orbitRadius - PRIMARY.radius)
+          (moon && o.bodyId === moon.parent
+            ? named(' · モナカの軌道の高さ ', moon) + altitudeText(moon.orbitRadius - PRIMARY.radius)
             : '')
       );
-      placePass.hidden = !pass || body !== MOON;
+      placePass.hidden = !pass || pass.body !== moon;
       if (pass)
         setText(
           placePass,
@@ -965,7 +1076,7 @@ export function mountFlightMap(
         why = step.planned ? moonWay.words() : placeNote || step.refusal || refusal || step.note;
         placeWhy.classList.toggle('mapVesselRefusal', !step.planned && !!(placeNote || step.refusal));
       }
-      setText(placeWarp, warping ? '加速をやめる' : (moonGoal()?.label ?? MOON_WARP));
+      setText(placeWarp, warping ? '加速をやめる' : (moonGoal()?.label ?? named(MOON_WARP, moon)));
     }
     if (place.kind === 'point') placeWhy.classList.add('mapVesselRefusal');
     setText(placeWhy, why);
@@ -1016,6 +1127,10 @@ export function mountFlightMap(
   new ResizeObserver(() => {
     if (!placeCard.hidden) draw();
   }).observe(placeCard);
+  // The on-screen keyboard comes and goes: the card with the name being typed stays above it.
+  window.visualViewport?.addEventListener('resize', () => {
+    if (!card.hidden || !placeCard.hidden) draw();
+  });
   const select = (id: string | null, among: string[] = []) => {
     selected = id;
     choices = id ? [] : among;
@@ -1040,12 +1155,15 @@ export function mountFlightMap(
       listed = choices.flatMap(id => vessels.filter(x => x.id === id)),
       anchor = points.get(v?.id ?? listed[0]?.id ?? '');
     card.hidden = !anchor;
+    if (!anchor || !v) cardCraft.leave();
     if (!anchor) return;
+    cardName.hidden = !!v;
+    cardCraft.element.hidden = !v;
     for (const e of [cardSituation, cardSwitch, cardReason, cardPilot, cardTarget, cardFocus]) e.hidden = !v;
     cardChoices.hidden = !!v;
     if (v) {
       const actions = vesselActions(v);
-      setText(cardName, vessels.indexOf(v) + 1 + '. ' + v.name);
+      cardCraft.show(v.id, v.name, vessels.indexOf(v) + 1 + '. ');
       setText(cardSituation, vesselSituation(v));
       cardSwitch.disabled = !actions.switchTo.enabled;
       cardReason.hidden = actions.switchTo.enabled;
@@ -1093,8 +1211,32 @@ export function mountFlightMap(
       left = beside ?? Math.min(free - cw, x - cw / 2),
       below = aside + 8,
       top = beside !== null ? y - ch / 2 : y + below + ch <= host.height - 8 ? y + below : y - below - ch;
-    e.style.left = Math.max(8, Math.min(host.width - cw - 8, left)) + 'px';
-    e.style.top = Math.max(70, Math.min(host.height - ch - 8, top)) + 'px';
+    const field = e.querySelector<HTMLElement>('.nameField input:not([hidden])')?.getBoundingClientRect(),
+      strip = element(overlay, '.mapTimeStrip', 'div').getBoundingClientRect(),
+      view = window.visualViewport,
+      put = clearCard(
+        {
+          left: Math.max(8, Math.min(host.width - cw - 8, left)),
+          top: Math.max(70, Math.min(host.height - ch - 8, top)),
+          width: cw,
+          height: ch
+        },
+        {
+          width: host.width,
+          bottom: Math.min(host.height, view ? view.offsetTop + view.height - host.top : Infinity),
+          strip: strip.width
+            ? {
+                left: strip.left - host.left,
+                top: strip.top - host.top,
+                right: strip.right - host.left,
+                bottom: strip.bottom - host.top
+              }
+            : null
+        },
+        field && field.bottom - e.getBoundingClientRect().top
+      );
+    e.style.left = put.left + 'px';
+    e.style.top = put.top + 'px';
   };
   // Touch: two fingers pinch-zoom like the wheel, a double tap re-centres like dblclick.
   const pinch = new Pinch(),
@@ -1194,16 +1336,21 @@ export function mountFlightMap(
   /** The label of an apsis, a node of the target's plane or the Moon under the pointer: it stands for its marker. */
   const labelAt = (x: number, y: number): string | null =>
     labelHits.find(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)?.key ?? null;
+  /** The craft in control under the pointer, where a burn could only be put at this very moment. */
+  const onCraft = (x: number, y: number, pointerType: string): boolean =>
+    focusHits.some(p => p.focus === 'craft' && Math.hypot(p.x - x, p.y - y) < hitRadius(8, pointerType));
+  const labelledMoon = (key: string | null): Satellite | null =>
+    key?.startsWith('body:') ? satelliteById(key.slice(5)) : null;
   /** The place of a body's ground under (x, y), as the last draw showed it. */
   let groundAt: (x: number, y: number) => SurfacePoint | null = () => null;
   /** The body under the pointer that has a card now: the Moon, and from there the planet. */
-  const onBody = (x: number, y: number, pointerType: string): 'moon' | 'planet' | null => {
+  const onBody = (x: number, y: number, pointerType: string): CelestialBodyId | null => {
     const hit = focusHits.find(
       p =>
-        (p.focus === 'moon' || (p.focus === 'planet' && current?.bodyId === 'moon')) &&
+        (satelliteById(p.focus) || (p.focus === PRIMARY.id && satelliteById(current?.bodyId))) &&
         Math.hypot(p.x - x, p.y - y) <= Math.max(p.radius, hitRadius(12, pointerType))
     );
-    return hit ? (hit.focus === 'moon' ? 'moon' : 'planet') : null;
+    return hit ? (satelliteById(hit.focus)?.id ?? PRIMARY.id) : null;
   };
   /** The card of a point of the orbit, for a press on its marker, its label or the orbit. */
   const pointPlace = (key: string): MapPlace | null => {
@@ -1286,6 +1433,7 @@ export function mountFlightMap(
         const pickable =
           !!over ||
           labelAt(x, y) !== null ||
+          onCraft(x, y, 'mouse') ||
           onBody(x, y, 'mouse') !== null ||
           markers.some(m => Math.hypot(m.x - x, m.y - y) < 22) ||
           orbitHits.some(p => Math.hypot(p.x - x, p.y - y) < 14);
@@ -1394,6 +1542,13 @@ export function mountFlightMap(
           .sort(
             (a, b) => a.d - (a.key.startsWith('node:') ? 3 : 0) - (b.d - (b.key.startsWith('node:') ? 3 : 0))
           )[0];
+      // The label of the craft in control stands clear of every marker: a finger on it means that craft, also
+      // where another flies close by.
+      if (labelAt(e.clientX - rect.left, e.clientY - rect.top) === CRAFT) {
+        openPlace({kind: 'craft'});
+        drag = null;
+        return;
+      }
       // Another vessel: select it (its card offers the switch, the target and the focus). Overlapping
       // markers are offered as a list. A click anywhere else puts the selection away first.
       if (hit?.key?.startsWith('vessel:')) {
@@ -1422,7 +1577,9 @@ export function mountFlightMap(
       }
       const pressX = e.clientX - rect.left,
         pressY = e.clientY - rect.top,
-        label = hit ? null : labelAt(pressX, pressY);
+        label = hit
+          ? null
+          : (labelAt(pressX, pressY) ?? (onCraft(pressX, pressY, e.pointerType) ? CRAFT : null));
       if (hit?.key.startsWith('node:')) {
         burns.leaveDraft();
         burns.select(Number(hit.key.slice(5)));
@@ -1435,7 +1592,14 @@ export function mountFlightMap(
       if (hit?.key.startsWith('epoch:')) draftAt('custom', Number(hit.key.slice(6)), 0);
       else if (hit) draftAt(hit.key, undefined, 0);
       if (hit ?? label) {
-        openPlace(label === 'body:moon' ? {kind: 'body', id: 'moon'} : pointPlace(hit?.key ?? label ?? ''));
+        const moon = labelledMoon(label);
+        openPlace(
+          moon
+            ? {kind: 'body', id: moon.id}
+            : label === CRAFT
+              ? {kind: 'craft'}
+              : pointPlace(hit?.key ?? label ?? '')
+        );
       } else {
         const x = pressX,
           y = pressY,
@@ -1539,7 +1703,10 @@ export function mountFlightMap(
     if (!current || overlay.hidden) return;
     const o = current,
       time = o.universalTime ?? 0,
-      moon = bodyState(MOON, time).position,
+      /** Where each body is, and the moon the map is centred on. */
+      bodyAt = new Map<string, T.Vector3>(BODIES.map(b => [b.id, bodyState(b, time).position])),
+      place3 = (id: string): T.Vector3 => bodyAt.get(id) ?? center,
+      centred = satelliteById(focus),
       body = o.body,
       w = canvas.clientWidth,
       h = canvas.clientHeight;
@@ -1551,8 +1718,8 @@ export function mountFlightMap(
     const origin =
       focus === 'system' || focus === 'planet' || focus === 'site'
         ? center
-        : focus === 'moon'
-          ? moon
+        : centred || focus === SUN.id
+          ? place3(focus)
           : focus === 'craft'
             ? o.r.clone().add(o.center)
             : focus === 'target'
@@ -1574,7 +1741,7 @@ export function mountFlightMap(
           Math.max(
             orbit.body.radius * 1.5,
             Math.min(
-              orbit.body.sphereOfInfluence ?? 2e7,
+              orbit.body.sphereOfInfluence ?? Infinity,
               Number.isFinite(orbit.apoapsis) ? orbit.body.radius + orbit.apoapsis : orbit.radius * 2
             )
           ) * 1.15,
@@ -1592,18 +1759,20 @@ export function mountFlightMap(
           ),
         needed =
           focus === 'system'
-            ? MOON.orbitRadius * 1.25
-            : focus === 'moon'
-              ? MOON.radius * 3
-              : focus === 'site'
-                ? PRIMARY.radius * 1.4
-                : focus === 'planet'
-                  ? PRIMARY.radius * 2
-                  : focus === 'body' && planPass && o.bodyId === 'planet'
-                    ? MOON.orbitRadius * 1.25
-                    : focus === 'body' && next && next.energy < 0 && next.bodyId === o.bodyId
-                      ? Math.max(own, Math.min(reach(next), own * 6))
-                      : own;
+            ? (wide ?? SATELLITES[SATELLITES.length - 1]).orbitRadius * 1.25
+            : focus === SUN.id
+              ? PLANETS[PLANETS.length - 1].orbitRadius * 1.15
+              : centred
+                ? centred.radius * 3
+                : focus === 'site'
+                  ? PRIMARY.radius * 1.4
+                  : focus === 'planet'
+                    ? PRIMARY.radius * 2
+                    : focus === 'body' && planPass && o.bodyId === planPass.body.parent
+                      ? planPass.body.orbitRadius * 1.25
+                      : focus === 'body' && next && next.energy < 0 && next.bodyId === o.bodyId
+                        ? Math.max(own, Math.min(reach(next), own * 6))
+                        : own;
       // The player's own zoom stands until the plan is another one that does not fit into it.
       const planned = next && next.energy < 0 && next.bodyId === o.bodyId ? next.apoapsis : 0;
       if (Math.abs(planned - plannedReach) > Math.max(20000, plannedReach * 0.05)) {
@@ -1630,8 +1799,8 @@ export function mountFlightMap(
     const here = (orbit: OrbitState): OrbitState =>
       orbit.bodyId === o.bodyId
         ? {...orbit, center: o.center}
-        : orbit.bodyId === 'moon' && focus === 'moon'
-          ? {...orbit, center: moon}
+        : centred && orbit.bodyId === centred.id
+          ? {...orbit, center: place3(centred.id)}
           : orbit;
     const project = (v: T.Vector3): [number, number, number] => {
       const p = projectTrackingPoint(v.clone().sub(origin).toArray(), yaw, pitch);
@@ -1643,10 +1812,9 @@ export function mountFlightMap(
       ctx.fillStyle = i % 7 ? '#586574' : '#bac3cf';
       ctx.fillRect((((i * 7919) % 1009) / 1009) * w, (((i * 3571) % 997) / 997) * h, i % 7 ? 1 : 1.5, 1);
     }
-    const bodies = (): [CelestialBody, T.Vector3][] => [
-      [PRIMARY, center],
-      [MOON, moon]
-    ];
+    const solar = size > SOLAR,
+      bodies = (): [CelestialBody, T.Vector3][] =>
+        BODIES.filter(b => solar || b !== SUN).map(b => [b, place3(b.id)]);
     // What hides a path point: each body's projected centre, depth and squared radius, once per draw.
     const discs = bodies().map(([b, p]) => {
       const [bx, by, bz] = project(p),
@@ -1785,29 +1953,23 @@ export function mountFlightMap(
         rank
       });
     };
-    const moonOrbit: T.Vector3[] = [];
-    for (let i = 0; i <= 180; i++) {
-      const a = (i * Math.PI) / 90;
-      moonOrbit.push(
-        center.clone().add(new T.Vector3(0, MOON.orbitRadius * Math.cos(a), MOON.orbitRadius * Math.sin(a)))
-      );
-    }
     for (const [b, pos] of bodies().sort((a, b) => project(a[1])[2] - project(b[1])[2])) {
       const [x, y] = project(pos),
         r = b.radius * scale;
-      focusHits.push({x, y, radius: Math.max(12, r), focus: b.id === 'moon' ? 'moon' : 'planet'});
+      focusHits.push({x, y, radius: Math.max(12, r), focus: b.id});
       if (x + r < 0 || y + r < 0 || x - r > w || y - r > h) continue;
-      const surface = r >= 3 ? bodyImages() : null;
+      const surface = r >= 3 && b !== SUN ? bodyImages() : null;
       if (surface) {
         ctx.drawImage(surface.image(b, yaw, pitch, time), x - r, y - r, r * 2, r * 2);
       } else {
         const g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.4, 0, x, y, Math.max(1, r));
-        g.addColorStop(0, b.id === 'moon' ? '#c2c1b8' : '#628c83');
-        g.addColorStop(0.65, b.id === 'moon' ? '#656971' : '#274c63');
-        g.addColorStop(1, '#0a1726');
+        const [lit, limb] = satelliteById(b.id)?.surface.disc ?? (b === SUN ? SUN_DISC : HOME_DISC);
+        g.addColorStop(0, lit);
+        g.addColorStop(0.65, limb);
+        g.addColorStop(1, b === SUN ? limb : '#0a1726');
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(x, y, Math.max(2, r), 0, Math.PI * 2);
+        ctx.arc(x, y, Math.max(b === SUN ? 5 : 2, r), 0, Math.PI * 2);
         ctx.fill();
       }
       if (b.atmosphereTop) {
@@ -1832,19 +1994,27 @@ export function mountFlightMap(
             b.name + 'の大気（高度 ' + altitudeText(b.atmosphereTop) + 'まで）'
           ]);
       }
-      want(b.id === 'moon' ? 'body:moon' : 'body:planet', x, y + Math.max(2, r) + 4, b.name, '#bdc8d5', 0, 1);
+      // Seen from so far that a moon stands in its planet, the planet's name is enough.
+      if ((satelliteById(b.id)?.orbitRadius ?? Infinity) * scale > 12)
+        want('body:' + b.id, x, y + Math.max(2, r) + 4, b.name, '#bdc8d5', 0, 1);
     }
     for (const vessel of vessels)
       if (!vessel.stopped)
         path(
-          mapConic(vessel.orbit, 6e7, conicPoint),
+          mapConic(vessel.orbit, FARTHEST, conicPoint),
           vessel.id === selected ? SELECTED_COLOR : vessel.target ? '#ee95e8' : '#526e78',
           vessel.id !== selected
         );
     orbitHits = [];
     tracks.clear();
     tracks.set(0, o);
-    path(moonOrbit, '#49515c');
+    for (const s of [...(solar ? PLANETS : []), ...SATELLITES]) {
+      const about = place3(s.parent);
+      path(
+        moonOrbit(s).map(p => p.clone().add(about)),
+        '#49515c'
+      );
+    }
     /** The further patches of what is drawn, for the legend. */
     const patches: [string, string, string][] = [];
     /**
@@ -1859,7 +2029,7 @@ export function mountFlightMap(
       who = ''
     ) => {
       // On the part before the Moon's sphere of influence a burn can be put.
-      if (pick !== null && focus !== 'moon' && e.enter !== null)
+      if (pick !== null && focus !== e.body.id && e.enter !== null)
         path(
           e.path.map(p => (p.time < (e.enter ?? 0) - 60 ? p.position : null)),
           color,
@@ -1867,9 +2037,10 @@ export function mountFlightMap(
           {pick, alpha: 0}
         );
       // Another colour from the edge of the Moon's sphere of influence on, as KSP has it for each patch.
-      const enter = e.enter ?? Infinity,
+      const about = focus === e.body.id,
+        enter = e.enter ?? Infinity,
         inside = e.path.filter(p => p.time >= enter);
-      if (focus !== 'moon' || e.enter === null)
+      if (!about || e.enter === null)
         path(
           e.path.filter(p => p.time <= enter).map(p => p.position),
           color,
@@ -1877,11 +2048,15 @@ export function mountFlightMap(
         );
       if (!inside.length) return;
       path(
-        inside.map(p => (focus === 'moon' ? p.position.clone().sub(p.moon).add(moon) : p.position)),
+        inside.map(p => (about ? p.position.clone().sub(p.moon).add(place3(e.body.id)) : p.position)),
         patchColor(color, 'inside'),
         style
       );
-      patches.push([patchColor(color, 'inside'), styleName(style), who + '月の重力圏の中']);
+      patches.push([
+        patchColor(color, 'inside'),
+        styleName(style),
+        who + named('モナカの重力圏の中', e.body)
+      ]);
     };
     /** The way on from the Moon around the planet; close to the Moon there is no room for it. */
     const homeward: {way: MoonLeaving; color: string; name: string}[] = [];
@@ -1892,19 +2067,23 @@ export function mountFlightMap(
       name: string,
       who = ''
     ) => {
-      const way = getFlight()?.landed ? null : followLeaving(orbit);
-      if (!way || focus === 'moon' || size < MOON.sphereOfInfluence) return;
+      const way = getFlight()?.landed ? null : followOut(orbit);
+      if (!way || focus === orbit.bodyId || size < (orbit.body.sphereOfInfluence ?? 0)) return;
       // Up to the edge of its sphere the path about the Moon is drawn; seen from the planet it is another curve.
+      // (About the Sun it is drawn as seen from there: the frame of the map goes round with the planet.)
+      const about = place3(way.orbit.bodyId);
       path(
-        way.path.filter(p => p.time >= way.exit).map(p => p.position),
+        way.path
+          .filter(p => p.time >= way.exit)
+          .map(p => p.position.clone().sub(bodyState(way.orbit.body, p.time).position).add(about)),
         patchColor(color, 'after'),
         style,
         {air: way.orbit}
       );
-      patches.push([patchColor(color, 'after'), styleName(style), who + '月の重力圏を出たあと']);
-      homeward.push({way, color: patchColor(color, 'after'), name});
+      patches.push([patchColor(color, 'after'), styleName(style), who + edgeWords(orbit.body).beyond]);
+      if (way.orbit.bodyId === PRIMARY.id) homeward.push({way, color: patchColor(color, 'after'), name});
     };
-    const {ahead, flown} = passedPart(o, mapConic(o, 6e7, conicPoint));
+    const {ahead, flown} = passedPart(o, mapConic(o, FARTHEST, conicPoint));
     if (flown) {
       path(flown, FLOWN_COLOR, false, {air: o});
       patches.push([FLOWN_COLOR, 'solid', '通り過ぎた部分']);
@@ -1930,7 +2109,7 @@ export function mountFlightMap(
       if (pick !== null) tracks.set(pick, orbit);
       const who = b.kind === 'draft' ? '案：' : b.number ? '◇ ' + b.number + '：' : '噴射後：';
       if (pass?.enter != null) flight(pass, color, style, pick, who);
-      else path(mapConic(orbit, 6e7, conicPoint), color, style, {air: orbit, pick});
+      else path(mapConic(orbit, FARTHEST, conicPoint), color, style, {air: orbit, pick});
       leave(b.preview.orbit, color, style, b.kind === 'draft' ? '案の ' : '', who);
     };
     const planLines: [string, string, string][] = [],
@@ -1973,11 +2152,17 @@ export function mountFlightMap(
         'dot',
         (vessels.length > 1 ? '他の機体 1〜' + vessels.length : '他の機体 1') + '（カーソルを合わせると名前）'
       ]);
-    if (MOON.orbitRadius * scale < Math.hypot(w, h)) lines.push(['#6d7784', 'solid', '月の軌道']);
+    const near = [
+      ...SATELLITES.filter(s => s.orbitRadius * scale < Math.hypot(w, h) && s.orbitRadius * scale > 12).map(
+        s => named('モナカの軌道', s)
+      ),
+      ...(solar ? ['母星の軌道'] : [])
+    ];
+    if (near.length) lines.push(['#6d7784', 'solid', near.join('・')]);
     const finite = burn?.preview.finite;
     if (finite) {
       path(finite.points, '#9be888', false, {air: o});
-      path(mapConic(finite.orbit, 6e7, conicPoint), '#9be888', true, {air: finite.orbit});
+      path(mapConic(finite.orbit, FARTHEST, conicPoint), '#9be888', true, {air: finite.orbit});
     }
     // Beside the orbits they are about, and only when there is such a part.
     if (inAir) lines.splice(own + planLines.length, 0, [AIR_COLOR, 'solid', '大気の中を通る部分']);
@@ -1991,8 +2176,9 @@ export function mountFlightMap(
     crowdedAt = halfLength < CROWDED ? {x: craftAt[0], y: craftAt[1]} : null;
     // Zoomed far out the whole orbit is a few pixels: its markers stay, their text waits for the pointer.
     const quiet =
-      crowdedAt !== null &&
-      !(pointer && Math.hypot(crowdedAt.x - pointer.x, crowdedAt.y - pointer.y) < CROWDED + 20);
+      (solar && body !== SUN) ||
+      (crowdedAt !== null &&
+        !(pointer && Math.hypot(crowdedAt.x - pointer.x, crowdedAt.y - pointer.y) < CROWDED + 20));
     /** Away from the body's centre on screen: across the orbit there, or nearly so. */
     const outward = (x: number, y: number): [number, number] => {
       const dx = x - bodyX,
@@ -2106,11 +2292,12 @@ export function mountFlightMap(
       [
         leading ? planPass : freePass,
         leading ? (leading.kind === 'draft' ? DRAFT_COLOR : planStyle(leading.number).color) : '#ffdc70',
-        leading?.kind === 'draft' ? '案の月最接近 ' : '月最接近 '
+        leading?.kind === 'draft' ? '案のモナカ最接近 ' : 'モナカ最接近 '
       ]
     ] as const) {
-      if (!e) continue;
-      const seen = focus === 'moon',
+      if (!e || solar) continue;
+      const seen = focus === e.body.id,
+        moon = place3(e.body.id),
         [mx, my] = project(seen ? moon : e.moon),
         own = seen ? e.position.clone().sub(e.moon).add(moon) : e.position;
       if (seen && e.enter === null) continue;
@@ -2119,13 +2306,22 @@ export function mountFlightMap(
         ctx.lineWidth = 1.5;
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
-        ctx.arc(mx, my, Math.max(5, MOON.radius * scale), 0, Math.PI * 2);
+        ctx.arc(mx, my, Math.max(5, e.body.radius * scale), 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
         if (e.enter === null) path([own, e.moon], color, true);
-        want('moon-then', mx, my + Math.max(5, MOON.radius * scale) + 3, 'そのときの月', '#c9ced6', 0, 1, 4);
+        want(
+          'moon-then',
+          mx,
+          my + Math.max(5, e.body.radius * scale) + 3,
+          named('そのときのモナカ', e.body),
+          '#c9ced6',
+          0,
+          1,
+          4
+        );
       }
-      marker(own, name + passText(e) + '\nあと ' + untilText(e.time - time), color, null, 1.8);
+      marker(own, named(name, e.body) + passText(e) + '\nあと ' + untilText(e.time - time), color, null, 1.8);
     }
     for (const {way, color, name} of homeward.slice(-1)) {
       const {position, time: when} = way;
@@ -2142,7 +2338,7 @@ export function mountFlightMap(
       [sx, sy, sz] = project(site),
       [px, py, pz] = project(center),
       back = sz < pz;
-    if (sx >= 16 && sx <= w - 16 && sy >= 80 && sy <= h - 50) {
+    if (!solar && sx >= 16 && sx <= w - 16 && sy >= 80 && sy <= h - 50) {
       ctx.strokeStyle = '#d4ec9c';
       ctx.fillStyle = '#d4ec9c';
       ctx.lineWidth = 2;
@@ -2162,7 +2358,7 @@ export function mountFlightMap(
     for (const mark of groundMarks()) {
       const at = pointPosition(mark.point, time),
         [x, y, z] = project(at),
-        [, , bodyZ] = project(mark.point.body === 'moon' ? moon : center),
+        [, , bodyZ] = project(satelliteById(mark.point.body) ? place3(mark.point.body) : center),
         behindBody = z < bodyZ;
       if (x < 4 || y < 4 || x > w - 4 || y > h - 4) continue;
       ctx.strokeStyle = mark.color;
@@ -2193,7 +2389,7 @@ export function mountFlightMap(
       );
     }
     const target = vessels.find(v => v.target && !v.stopped),
-      plane = getFlight()?.landed ? null : relativeOrbitPlane(o, target?.orbit);
+      plane = getFlight()?.landed ? null : relativeOrbitPlane(o, target?.orbit ?? targetMoonOrbit(o));
     if (plane)
       for (const node of plane.nodes)
         marker(
@@ -2207,14 +2403,17 @@ export function mountFlightMap(
         );
     let placeAt: {x: number; y: number; aside: number} | null = null;
     if (place?.kind === 'body') {
-      const [x, y] = project(place.id === 'moon' ? moon : center);
+      const [x, y] = project(satelliteById(place.id) ? place3(place.id) : center);
       // Beside the disc, as long as that is small.
       placeAt = {
         x: Math.max(20, Math.min(w - 20, x)),
         y: Math.max(90, Math.min(h - 60, y)),
-        aside: Math.min(160, Math.max(24, (place.id === 'moon' ? MOON : PRIMARY).radius * scale + 12))
+        aside: Math.min(160, Math.max(24, bodyById(place.id).radius * scale + 12))
       };
-      if (place.id === 'planet' && o.bodyId !== 'moon') place = null;
+      if (place.id === PRIMARY.id && !satelliteById(o.bodyId)) place = null;
+    } else if (place?.kind === 'craft') {
+      const [x, y] = project(o.r.clone().add(o.center));
+      placeAt = {x, y, aside: 18};
     } else if (place) {
       if (place.apsis) place.epoch = time + (apsisPlan(o)[place.apsis]?.time ?? -1);
       if (place.epoch <= time || getFlight()?.landed) place = null;
@@ -2377,7 +2576,9 @@ export function mountFlightMap(
         edges,
         labelMemory
       );
-    labelHits = placed.filter(b => /^(apoapsis|periapsis|epoch:.*|body:moon)$/.test(b.key));
+    labelHits = placed.filter(
+      b => /^(apoapsis|periapsis|epoch:.*)$/.test(b.key) || b.key === CRAFT || labelledMoon(b.key)
+    );
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     for (const box of placed) {
@@ -2400,7 +2601,7 @@ export function mountFlightMap(
       ctx.fillStyle = label.color;
       for (const [i, line] of label.lines.entries()) ctx.fillText(line, middle, box.top + 13 + i * 15);
     }
-    status.textContent = (size / 1000).toFixed(0) + ' km';
+    status.textContent = size >= 1e9 ? (size / 1e9).toFixed(1) + ' Gm' : (size / 1000).toFixed(0) + ' km';
     for (const b of toolbar.querySelectorAll('button')) {
       b.setAttribute('aria-pressed', String(b.dataset.focus === focus));
       if (b.dataset.focus === 'target') b.disabled = !vessels.some(v => v.target);
@@ -2501,10 +2702,8 @@ export function mountFlightMap(
           option.textContent = i + 1 + '. ' + v.name;
           targetSelect.append(option);
         }
-        const moonEntry = document.createElement('option');
-        moonEntry.value = MOON_ENTRY;
-        moonEntry.textContent = '月（天体）へ行く…';
-        targetSelect.append(moonEntry);
+        for (const moon of SATELLITES)
+          targetSelect.append(new Option(named('モナカ（天体）へ行く…', moon), entryOf(moon)));
         targetSignature = signature;
       }
       const target = others.find(v => v.target);
@@ -2515,9 +2714,9 @@ export function mountFlightMap(
       stopPlan.disabled = !target || !!target.stopped;
       transferButton.disabled = !target || !!target.stopped;
       const need = !others.length
-        ? '他の機体がありません。月へ行くには、地図の月か一覧の「月」を選びます'
+        ? '他の機体がありません。衛星へ行くには、地図の衛星か、一覧の「モナカ（天体）へ行く…」などを選びます'
         : !target
-          ? '機体を選ぶと、最接近の予測・速度合わせ・移送を使えます。「月」を選ぶと、月へ行くマニューバを作れます'
+          ? '機体を選ぶと、最接近の予測・速度合わせ・移送を使えます。「モナカ（天体）へ行く…」などを選ぶと、そこへ行くマニューバを作れます'
           : target.stopped
             ? '目標は地上にあるため、接近の計算はできません'
             : '';

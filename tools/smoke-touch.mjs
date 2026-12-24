@@ -82,18 +82,28 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
         {timeout: 10000}
       )
       .catch(() => {});
+  /** The middle of what the workshop's panels leave free: the craft stands there (workshop-centre.ts). */
+  const freeCentre = () =>
+    page.evaluate(async () => {
+      const {freeView, freeMiddle} = await import(new URL('workshop-free-view.js', location.href).href),
+        r = document.getElementById('scene').getBoundingClientRect(),
+        {x, y} = freeMiddle(freeView(), r.width, r.height);
+      return [r.left + r.width / 2 + x, r.top + r.height / 2 + y];
+    });
   const longPressPart = async host => {
     await viewSettled();
-    const points = await page.evaluate(() => {
+    const middle = host === 'designPartWindows' ? await freeCentre() : null;
+    const points = await page.evaluate(middle => {
       const c = document.getElementById('scene').getBoundingClientRect(),
-        cx = c.left + c.width / 2,
-        cy = c.top + c.height / 2,
+        cx = middle?.[0] ?? c.left + c.width / 2,
         out = [];
       for (let x = c.left + 10; x < c.right; x += 10)
         for (let y = c.top + 10; y < c.bottom; y += 10)
           if (document.elementFromPoint(x, y)?.id === 'scene') out.push([x, y]);
+      // The craft stands in the middle of the picture that the panels leave free.
+      const cy = middle?.[1] ?? out.reduce((sum, p) => sum + p[1], 0) / Math.max(1, out.length);
       return out.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy));
-    });
+    }, middle);
     for (const [i, [x, y]] of points.slice(0, 40).entries()) {
       await viewSettled();
       await touch('touchStart', x, y);
@@ -300,7 +310,10 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     await closePartWindows('designPartWindows');
     // The view slides back from under the closed sheet before the next tap.
     await page.waitForTimeout(400);
-    await shortTap(designHit.x, designHit.y);
+    // The view has turned to the part: it stands in the middle of the free picture now.
+    const at = await freeCentre();
+    await page.waitForTimeout(600);
+    await shortTap(at[0], at[1]);
     const opened = await partWindows('designPartWindows');
     expect(`${tag} workshop short tap opens no window`, opened === 0, `${opened} ${tapLog}`);
     expect(`${tag} workshop short tap still selects`, await selectedPart(), await selectedPart());
@@ -434,7 +447,8 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   if (gizmoHit) {
     await closePartWindows('designPartWindows');
     await page.waitForTimeout(400);
-    await shortTap(gizmoHit.x, gizmoHit.y);
+    await page.waitForTimeout(600);
+    await shortTap(...(await freeCentre()));
     // On a loaded machine the tap can last long enough to count as a long press: a part sheet would
     // hide the toolbar, so close any before going on.
     await closePartWindows('designPartWindows');
@@ -487,8 +501,16 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
         );
       // Over it, not in the strip above the part tray: a drag there moves the tray.
       let free = null;
-      for (const at of await canvasPoints(20))
-        if (Math.hypot(at[0] - gx, at[1] - gy) > 150 && at[1] < innerFreeBottom && (await clear(at))) {
+      // From where the gizmo stands now, with its arrows; the farthest place first.
+      const [hx, hy] = g1.screen ?? [gx, gy],
+        off = at => Math.hypot(at[0] - hx, at[1] - hy);
+      for (const at of (await canvasPoints(20)).sort((a, b) => off(b) - off(a)))
+        if (
+          off(at) > 120 &&
+          at[1] < innerFreeBottom &&
+          (await clear(at)) &&
+          (await clear([at[0] + 48, at[1]]))
+        ) {
           free = at;
           break;
         }

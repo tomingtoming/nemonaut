@@ -2,6 +2,9 @@
 // overlay with its panels (finite burn, map throttle, maneuver stop, flight map, trajectory), the burn plan
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
+import {targetMoon, targetMoonOrbit} from './moon-target.js';
+import {MOON, satelliteById, type Satellite} from './bodies.js';
+import {named} from './body-names.js';
 import * as T from 'three';
 import {inWater} from './flight-situation.js';
 import {transit} from './transition-veil.js';
@@ -69,6 +72,7 @@ import {closest, setText} from './dom.js';
 import {onInstrumentTick, refreshInstruments} from './instrument-tick.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
+import {renameInFlight} from './craft-rename.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, flightCenter} from './current-flight.js';
 import {sceneCore} from './scene.js';
@@ -184,7 +188,11 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
         return base.chained ? base.orbit : null;
       }
     },
-    moonDoor
+    moonDoor,
+    (id, name) => {
+      renameInFlight(id, name);
+      if (state.flight) updateOrbit();
+    }
   );
   const planner = mountMapPlanner({
     getFlight: () => state.flight,
@@ -387,9 +395,11 @@ function draftPreview(f: Flight, base: DraftBase): ManeuverPreview {
       preview = at({universalTime: now + preview.time + orbit.period});
     else throw Error('前のマニューバの噴射が終わる前になります。もっとあとの時刻にしてください');
   }
-  const enter = followEncounter(orbit)?.enter;
-  if (enter != null && preview.universalTime >= enter)
-    throw Error('その前に月の重力圏に入ります。月の重力圏に入る前の時刻にしてください');
+  const met = followEncounter(orbit);
+  if (met?.enter != null && preview.universalTime >= met.enter)
+    throw Error(
+      named('その前にモナカの重力圏に入ります。モナカの重力圏に入る前の時刻にしてください', met.body)
+    );
   return preview;
 }
 /** Fixes the plan in the planner's fields as the vessel's node or as a later one; '' or why it cannot. */
@@ -404,7 +414,7 @@ function createPlan(executionThrottle: number, auto: boolean): string {
       goal = planner.goal();
     if (base.chained || (drafting.mode === 'insert' && pending(f))) {
       if (!base.chained && fixedPlan(f))
-        throw Error('専用のマニューバ（会合・月・帰還）や噴射の途中のマニューバの前には入れられません');
+        throw Error('専用のマニューバ（会合・衛星・帰還）や噴射の途中のマニューバの前には入れられません');
       const before = chainSnapshot(f),
         now = base.orbit.universalTime,
         node = createManeuverNode(preview, f.time + now - f.universalTime);
@@ -596,7 +606,11 @@ export interface LaterView {
   refusal: string;
   earlier: boolean;
 }
-const ESTIMATED = '月の重力圏に入ってから計算し直す推定のマニューバです。変えるのは入ってからにしてください';
+const estimated = (plan: Pick<LaterPlan, 'orbit'>): string =>
+  named(
+    'モナカの重力圏に入ってから計算し直す推定のマニューバです。変えるのは入ってからにしてください',
+    plan.orbit?.body
+  );
 function laterView(f: Flight, index: number): LaterView | null {
   const plan = chainOf(f).later[index - 1];
   if (!plan) return null;
@@ -605,7 +619,7 @@ function laterView(f: Flight, index: number): LaterView | null {
     plan,
     label: planLabel(f, index),
     burnTime: burnSeconds(f, Math.hypot(...plan.node.impulse)),
-    refusal: place.at === 'moon' ? ESTIMATED : plan.refusal || !plan.orbit ? plan.refusal : '',
+    refusal: place.at === 'moon' ? estimated(plan) : plan.refusal || !plan.orbit ? plan.refusal : '',
     earlier: (place.turns ?? 0) >= 1 || (place.after ?? 0) > (plan.base?.period ?? Infinity)
   };
 }
@@ -657,14 +671,24 @@ function followPlans(): void {
   if (edited || drafting.mode !== 'append') leaveDraft();
   notify('次のマニューバ：' + next + (chain.note && ' · ' + chain.note));
 }
-/** The way to the Moon and back, for the map's card of the Moon, its panel and the planner. */
+/** The moon a flight is on its way to: its path meets it, or its next plan goes there; else the targeted one, or the first. */
+function moonAhead(f: Flight, o: OrbitState): Satellite {
+  const met = followEncounter(o),
+    to = pending(f) ? f.maneuver?.departure : undefined;
+  return (
+    (met?.enter != null ? met.body : null) ?? (to ? (satelliteById(to.body) ?? MOON) : (targetMoon() ?? MOON))
+  );
+}
+/** The way to a moon and back, for the map's card of the moon, its panel and the planner. */
 const moonDoor = {
   /** `chained` false: only the step from the orbit being flown, in the place of what is planned. */
-  step: (chained = true): MoonStep | null => {
+  step: (chained = true, goal?: Satellite): MoonStep | null => {
     const f = state.flight;
     if (!f) return null;
     const o = orbitOf(f);
-    const step = (chained && laterMoonStep(f, o)) || moonStep(f, o);
+    const to = goal ?? moonAhead(f, o),
+      later = chained ? laterMoonStep(f, o) : null,
+      step = later && (!goal || later.moon === goal) ? later : moonStep(f, o, to);
     // On the way there, with the burn into its orbit planned already.
     return step.kind === 'capture' && !step.adds && chainOf(f).later.some(p => p.place.at === 'moon')
       ? {...step, planned: true, refusal: ''}
@@ -677,17 +701,28 @@ const moonDoor = {
     return homeStep(f, orbitOf(f));
   },
   /** That it is planned already, and how it is burnt. */
-  words: (): string =>
-    state.flight ? plannedWords(state.flight, $('#planCreator', 'details').open && !edited) : '',
+  words: (): string => {
+    const f = state.flight,
+      way = f && pending(f) ? f.maneuver?.departure : undefined;
+    if (!f) return '';
+    return (
+      plannedWords(f, $('#planCreator', 'details').open && !edited) +
+      // Its pass lies far off as yet: that is meant.
+      (way?.mend === undefined
+        ? ''
+        : '。噴射のあと、軌道面を移る小さな噴射（約 ' + Math.ceil(way.mend) + ' m/s）を途中で作ります')
+    );
+  },
   /** Makes the plan of the next step, or the way home; '' or why there is none. */
-  make(chained = true, wanted?: MoonStepKind): string {
+  make(chained = true, wanted?: MoonStepKind, goal?: Satellite): string {
     const f = state.flight;
     if (!f) return '飛行中の機体がありません';
     const {planner} = mapPanels(),
       o = orbitOf(f);
     try {
       let said = 'マニューバを作成しました。';
-      if (chained && wanted !== 'return' && laterMoonStep(f, o)) {
+      const later = chained && wanted !== 'return' ? laterMoonStep(f, o) : null;
+      if (later && (!goal || later.moon === goal)) {
         const base = lastOrbit(f, o);
         if (!base) throw Error('前のマニューバが成り立たないため計算できません');
         const placed = captureEstimate(base),
@@ -696,7 +731,7 @@ const moonDoor = {
         followFlight(f);
         selected = chainOf(f).later.length;
       } else {
-        const node = moonStepNode(f, o, wanted);
+        const node = moonStepNode(f, o, wanted, goal ?? moonAhead(f, o));
         stopBurnExecution('マニューバの変更');
         if (fixPlan(f, node)) said = '今までのマニューバと入れ替えました。';
       }
@@ -719,8 +754,9 @@ function laterMoonStep(f: Flight, o: OrbitState): MoonStep | null {
   const {later} = chainOf(f);
   if (!planCount(f) || (!pending(f) && !later.length) || later.some(p => p.place.at === 'moon')) return null;
   const base = lastOrbit(f, o),
-    enter = base && followEncounter(base)?.enter;
-  if (!base || enter == null) return null;
+    met = base && followEncounter(base);
+  if (!base || met?.enter == null) return null;
+  const moon = met.body;
   let refusal = planCount(f) >= CHAIN_LIMIT ? 'マニューバは' + CHAIN_LIMIT + '件までです' : '';
   try {
     captureEstimate(base);
@@ -729,12 +765,16 @@ function laterMoonStep(f: Flight, o: OrbitState): MoonStep | null {
   }
   return {
     kind: 'capture',
-    name: '月を回る軌道に入る',
-    action: '月を回るマニューバをあとに追加',
+    moon,
+    name: named('モナカを回る軌道に入る', moon),
+    action: named('モナカを回るマニューバをあとに追加', moon),
     refusal,
     note: refusal
       ? ''
-      : '月の近点で減速し、月を回る円軌道に入ります。今の値は推定で、月の重力圏に入ったところで計算し直します',
+      : named(
+          'モナカの近点で減速し、モナカを回る円軌道に入ります。今の値は推定で、モナカの重力圏に入ったところで計算し直します',
+          moon
+        ),
     arrival: null,
     planned: false,
     adds: true
@@ -794,7 +834,7 @@ function laterOnMap(f: Flight, index: number): MapBurn | null {
       deltaV: impulse.length()
     },
     components: moon ? null : maneuverComponents(node),
-    refusal: moon ? ESTIMATED : '',
+    refusal: moon ? estimated(plan) : '',
     index,
     number: chainNumber(f, index),
     base,
@@ -805,7 +845,7 @@ function laterOnMap(f: Flight, index: number): MapBurn | null {
 function changeLater(f: Flight, index: number, {components, universalTime}: MapBurnChange): string {
   const plan = chainOf(f).later[index - 1];
   if (!plan?.base) return 'マニューバがありません';
-  if (plan.place.at === 'moon') return ESTIMATED;
+  if (plan.place.at === 'moon') return estimated(plan);
   const {base} = plan,
     now = base.universalTime,
     {position, velocity} = orbitPoint(base),
@@ -1085,7 +1125,7 @@ function replanChoice(ahead: PlanForecast): RetimeChoice | null {
   if (node.departure || node.capture || node.returnPlan) {
     const o = orbitOf(f),
       kind = moonKind(node),
-      step = (kind === 'return' && homeStep(f, o)) || moonStep(f, o);
+      step = (kind === 'return' && homeStep(f, o)) || moonStep(f, o, moonAhead(f, o));
     return {...none, refusal: step.kind === kind ? step.refusal : '今の軌道では作り直せません', search: true};
   }
   try {
@@ -1101,7 +1141,7 @@ function replan(): string {
   if (!f || !node) return 'マニューバがありません';
   try {
     if (node.departure || node.capture || node.returnPlan) {
-      const again = moonStepNode(f, orbitOf(f), moonKind(node));
+      const again = moonStepNode(f, orbitOf(f), moonKind(node), satelliteById(node.departure?.body) ?? MOON);
       stopBurnExecution('マニューバの変更');
       fixPlan(f, again, true);
       return '';
@@ -1217,7 +1257,8 @@ export function wireOrbitMapControls() {
       const later = chainOf(state.flight).later[selected - 1],
         node = later?.node ?? state.flight.maneuver;
       if (!node) return;
-      if (later && (later.place.at === 'moon' || !later.orbit)) throw Error(later.refusal || ESTIMATED);
+      if (later && (later.place.at === 'moon' || !later.orbit))
+        throw Error(later.refusal || estimated(later));
       const values = later
         ? maneuverComponents(node)
         : maneuverEditValues(node, flightCenter(), state.flight.vel, state.flight.universalTime);
@@ -1282,7 +1323,7 @@ function updateOrbitPlan(o: import('./celestial.js').OrbitState) {
   mapStopAssist.update();
   const node = fl.maneuver,
     others = mapVessels(fl),
-    target = others.find(v => v.target && !v.stopped)?.orbit ?? null;
+    target = others.find(v => v.target && !v.stopped)?.orbit ?? targetMoonOrbit(o);
   const ahead = node ? vesselForecast(fl, node, o) : null,
     chain = chainOf(fl);
   followFlight(fl, node && ahead && !node.complete ? ahead.orbit : null);
@@ -1396,7 +1437,7 @@ function chainRows(f: Flight, o: OrbitState, ahead: PlanForecast | null): ChainR
       row(p.node, i + 1, p.orbit, {
         refusal: p.refusal,
         estimate: p.estimate,
-        ...(p.place.at === 'moon' ? {kind: '月周回に入る'} : {})
+        ...(p.place.at === 'moon' ? {kind: named('モナカ周回に入る', p.orbit?.body)} : {})
       })
     )
   ];

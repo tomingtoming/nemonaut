@@ -9,9 +9,10 @@ import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {overWater} from '../dist/surface-frame.js';
 import {recoveryStatus} from '../dist/vessel-recovery.js';
 import {surfaceSpeed} from './fixtures/surface-speed.mjs';
+import '../dist/sample-craft.js';
 
 test('Lunar return capsule burns, escapes, separates, survives entry and lands with its real parachute', () => {
-  let f = new Flight(preset('lunar-return'), 'moon-orbit', 40000);
+  let f = new Flight(preset('crew-return'), 'moon-orbit', 40000);
   try {
     f.stageNext();
     const plan = lunarReturnPlan(f, {targetPeriapsis: 15000});
@@ -28,7 +29,7 @@ test('Lunar return capsule burns, escapes, separates, survives entry and lands w
     f.throttle = 0;
     assert.ok(f.maneuver.complete);
     assert.ok(f.fuelRatio < 0.9);
-    assert.equal(advanceCoastFleet(f, 20000, {maxSteps: 10000}).reason, '月重力圏の境界');
+    assert.equal(advanceCoastFleet(f, 20000, {maxSteps: 10000}).reason, 'モナカ重力圏の境界');
     for (let i = 0; i < 120 && f.orbit.bodyId === 'moon'; i++) f.step(1);
     for (let i = 0; i < 120; i++) f.step(0.25);
     assert.equal(f.orbit.bodyId, 'planet');
@@ -42,7 +43,7 @@ test('Lunar return capsule burns, escapes, separates, survives entry and lands w
     f.stageNext();
     assert.deepEqual(
       f.parts.map(p => p.type),
-      ['capsule', 'heatShield', 'parachute']
+      ['capsule', 'capsuleNose', 'heatShieldSmall']
     );
     assert.equal(f.detached.length, 1);
     assert.equal(f.detached[0].universalTime, ut);
@@ -85,7 +86,7 @@ test('Lunar return capsule burns, escapes, separates, survives entry and lands w
       assert.equal(recoveryStatus(f).recoverable, true, recoveryStatus(f).reason);
     }
     assert.ok([...f.thermal.values()].every(s => !s.failed));
-    const shield = f.parts.find(p => p.type === 'heatShield');
+    const shield = f.parts.find(p => p.type === 'heatShieldSmall');
     assert.ok(f.thermal.get(shield.id).ablator <= 40);
     assert.ok(f.thermal.get(shield.id).ablator > 0);
   } finally {

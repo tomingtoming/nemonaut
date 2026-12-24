@@ -52,6 +52,8 @@ export function wireKeyboardReturn(active: () => boolean): void {
       if (e.code === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
+        // A name being typed (name-field.ts) is left as it was.
+        if (control.dataset.revert !== undefined) control.value = control.defaultValue;
         control.blur();
       } else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && control instanceof HTMLInputElement)
         setTimeout(() => control.blur());

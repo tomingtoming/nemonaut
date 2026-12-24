@@ -58,7 +58,7 @@ export function lunarTransferSeed(
     radius <= PLANET.radius + PLANET.atmosphereTop ||
     radius >= MOON.orbitRadius
   )
-    throw Error('月遷移の初期条件が不正です');
+    throw Error('モナカ遷移の初期条件が不正です');
   const a = (radius + MOON.orbitRadius) / 2,
     circularSpeed = Math.sqrt(PLANET.mu / radius),
     deltaV = Math.sqrt(PLANET.mu * (2 / radius - 1 / a)) - circularSpeed,
@@ -122,7 +122,7 @@ export function validateTransferGuide(value: TransferGuide | null | undefined): 
     (value.firstBurnTime !== null &&
       (!Number.isFinite(value.firstBurnTime) || value.firstBurnTime < 0 || value.firstBurnTime > 1e12))
   )
-    throw Error('月遷移ガイドの保存値が不正です');
+    throw Error('モナカ遷移ガイドの保存値が不正です');
   return {
     startTime: value.startTime,
     target: value.target,

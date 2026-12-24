@@ -39,6 +39,25 @@ export function orbitalOrigins(history: Iterable<ProvenanceEvent>, type = 'orbit
       for (const id of event.partIds ?? []) if (!origins.has(id)) origins.set(id, event.id);
   return origins;
 }
+/** The parts and their first arrival at each moon there is a record of, moon by moon. */
+export function moonOrigins(history: Iterable<ProvenanceEvent & {bodyId?: string}>): Map<string, string>[] {
+  const moons = new Map<string | undefined, Map<string, string>>();
+  for (const event of history) {
+    if (event.type !== 'moon-arrival') continue;
+    let origins = moons.get(event.bodyId);
+    if (!origins) moons.set(event.bodyId, (origins = new Map()));
+    for (const id of event.partIds ?? []) if (!origins.has(id)) origins.set(id, event.id);
+  }
+  return [...moons.values()];
+}
+/** The arrivals a craft of these parts comes home from: of every moon that all of them have been at. */
+export function moonReturnSources(
+  partIds: readonly string[],
+  origins: readonly ReadonlyMap<string, string>[]
+): string[] | null {
+  const sources = origins.flatMap(moon => orbitalReturnSources(partIds, moon) ?? []);
+  return sources.length ? [...new Set(sources)].sort() : null;
+}
 export function orbitalReturnSources(
   partIds: readonly string[],
   origins: ReadonlyMap<string, string>

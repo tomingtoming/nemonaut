@@ -3,7 +3,7 @@
 // few degrees below the stall instead of stalling it. With SAS off the pilot flies the raw elevators and
 // can stall the craft.
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {partRotation, SURFACE_STALL_ANGLE, type AeroPart} from './aero.js';
 
 const DEGREE = Math.PI / 180;
@@ -24,14 +24,14 @@ const LEAD = 0.8;
  */
 export function mainWings<P extends AeroPart>(parts: readonly P[]): P[] {
   const level = parts.filter(p => {
-    if (!PARTS[p.type].wing) return false;
+    if (!spec(p).wing) return false;
     return Math.abs(new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y) > 0.7;
   });
-  const fixed = level.filter(p => !PARTS[p.type].controlAxis);
+  const fixed = level.filter(p => !spec(p).controlAxis);
   if (!fixed.length) return level;
   // The largest fixed surfaces: a tailplane stands behind a wing of more area.
-  const largest = Math.max(...fixed.map(p => PARTS[p.type].wing ?? 0));
-  return fixed.filter(p => (PARTS[p.type].wing ?? 0) > largest * 0.6);
+  const largest = Math.max(...fixed.map(p => spec(p).wing ?? 0));
+  return fixed.filter(p => (spec(p).wing ?? 0) > largest * 0.6);
 }
 /**
  * The highest angle of attack (rad, nose up positive) among `wings` for the air flowing past the craft

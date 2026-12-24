@@ -1,0 +1,173 @@
+// The pools all craft are drawn from: what they hold is what the parts are, and a part that is taken out of them for a
+// while (tinted, under the hand, separated) is drawn all the same.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as T from 'three';
+import {drawInPools, poolCost, syncPools} from '../dist/craft-batch.js';
+import {CraftPool, Ranges} from '../dist/craft-pool.js';
+import {drawnLevels} from '../dist/drawn-levels.js';
+import {clustered} from '../dist/mesh-cluster.js';
+import {SkinMaterial} from '../dist/skin-material.js';
+
+test('ranges are handed out once, joined when given back, and nothing needs no room', () => {
+  const line = new Ranges(100),
+    [a, b, c] = [line.take(40), line.take(40), line.take(20)];
+  assert.deepEqual([a, b, c], [0, 40, 80]);
+  assert.equal(line.take(1), null);
+  assert.equal(line.take(0), 0);
+  line.give(a, 40);
+  line.give(c, 20);
+  assert.equal(line.take(50), null, 'two pieces are not one');
+  line.give(b, 40);
+  assert.equal(line.take(100), 0);
+  line.grow(130);
+  assert.equal(line.take(30), 100);
+  assert.equal(line.left, 0);
+});
+test('a pool keeps each geometry where it is while it grows', () => {
+  const pool = new CraftPool(new T.MeshBasicMaterial(), [
+      {name: 'position', size: 3},
+      {name: 'normal', size: 3}
+    ]),
+    box = new T.BoxGeometry(1, 2, 3),
+    ball = new T.SphereGeometry(1, 12, 8),
+    first = pool.admit(box),
+    second = pool.admit(ball);
+  for (const [range, g] of [
+    [first, box],
+    [second, ball]
+  ])
+    for (let i = 0; i < range.indexCount; i++) {
+      const at = pool.geometry.index.getX(range.indexStart + i),
+        from = g.index.getX(i);
+      assert.equal(at, range.vertexStart + from);
+      for (let k = 0; k < 3; k++) {
+        assert.equal(
+          pool.geometry.attributes.position.getComponent(at, k),
+          g.attributes.position.getComponent(from, k)
+        );
+        assert.ok(
+          Math.abs(
+            pool.geometry.attributes.normal.getComponent(at, k) - g.attributes.normal.getComponent(from, k)
+          ) < 1e-4
+        );
+      }
+    }
+});
+test('the paint of a mesh stays its own when the table of places grows', () => {
+  const pool = new CraftPool(new T.MeshBasicMaterial(), [{name: 'position', size: 3}]),
+    paint = i => new Float32Array(20).fill(i + 1),
+    items = Array.from({length: 200}, (_, i) => pool.join(paint(i))),
+    {data, width} = pool._matricesTexture.image;
+  for (const [i, {slot}] of items.entries())
+    for (let k = 0; k < 20; k++) assert.equal(data[(width * width + slot * 5) * 4 + k], i + 1);
+});
+test('clustering keeps the box of a mesh and leaves few triangles', () => {
+  const ball = new T.SphereGeometry(2, 64, 48),
+    plain = clustered(ball, 0.4, ['position', 'normal'], true);
+  plain.computeBoundingBox();
+  assert.ok(plain.index.count < ball.index.count / 4 && plain.index.count > 300);
+  assert.ok(Math.abs(plain.boundingBox.max.y - 2) < 0.2 && Math.abs(plain.boundingBox.min.x + 2) < 0.2);
+  assert.ok([...plain.index.array].every(i => i < plain.attributes.position.count));
+});
+
+const camera = new T.PerspectiveCamera();
+/** A craft of three equal parts in a scene. */
+function craft() {
+  const scene = new T.Scene(),
+    root = new T.Group(),
+    material = new SkinMaterial(),
+    geometry = new T.BoxGeometry(1, 1, 1),
+    meshes = [0, 1, 2].map(i => {
+      const part = new T.Group(),
+        mesh = new T.Mesh(geometry, material);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.userData.sharedAsset = true;
+      part.position.x = 3 * i;
+      part.add(mesh);
+      root.add(part);
+      return mesh;
+    });
+  scene.add(root);
+  drawInPools(root);
+  let now = 0;
+  const frame = (ms = 16) => {
+    syncPools(scene, root, camera, (now += ms));
+    return poolCost();
+  };
+  return {scene, root, material, meshes, frame, end: () => (scene.remove(root), frame(1e6), frame(1e6))};
+}
+/** Whether the camera draws a mesh itself. */
+const itself = mesh => mesh.layers.test(camera.layers);
+test('equal parts are one call, and are still met by the mouse where they stand', () => {
+  const {meshes, frame, end} = craft(),
+    cost = frame();
+  assert.deepEqual(
+    [cost.calls, cost.ranges, cost.triangles, cost.shadowCalls, cost.shadowTriangles],
+    [1, 3, 36, 1, 36]
+  );
+  assert.ok(meshes.every(m => !itself(m)));
+  const ray = new T.Raycaster(new T.Vector3(3, 0, 5), new T.Vector3(0, 0, -1));
+  assert.equal(ray.intersectObjects(meshes)[0]?.object, meshes[1]);
+  end();
+  assert.equal(poolCost().bytes, 0);
+});
+test('a part with another look draws itself until it has its own back', () => {
+  const {meshes, material, frame, end} = craft();
+  frame();
+  const wreck = material.clone();
+  wreck.transparent = true;
+  meshes[1].material = wreck;
+  assert.equal(frame().ranges, 2);
+  assert.ok(itself(meshes[1]) && !itself(meshes[0]));
+  meshes[1].material = material;
+  assert.equal(frame().ranges, 3);
+  assert.ok(!itself(meshes[1]));
+  end();
+});
+test('hidden parts and levels are drawn as they say', () => {
+  const {meshes, frame, end} = craft();
+  frame();
+  meshes[0].parent.visible = false;
+  drawnLevels.set(meshes[1], {shown: null});
+  drawnLevels.set(meshes[2], {shown: new T.PlaneGeometry(1, 1), shadow: null});
+  const cost = frame();
+  assert.deepEqual([cost.triangles, cost.shadowTriangles], [2, 12]);
+  // Behind its detailed model a mesh is hidden and casts the shadow of both.
+  meshes[1].visible = false;
+  drawnLevels.set(meshes[1], {standsIn: true});
+  assert.equal(frame().shadowTriangles, 12);
+  end();
+});
+test('a shape under the hand draws itself while its points move, and rests in the pool again', () => {
+  const {meshes, frame, end} = craft();
+  frame();
+  const {position} = meshes[0].geometry.attributes;
+  position.setX(0, 5);
+  position.needsUpdate = true;
+  frame();
+  assert.ok(meshes.every(itself));
+  frame(300);
+  assert.ok(meshes.every(itself));
+  frame(300);
+  assert.ok(!meshes.some(itself));
+  end();
+});
+test('a stage that separates brings new objects over buffers that are there already', () => {
+  const {scene, meshes, frame, end} = craft(),
+    before = frame().bytes,
+    stage = new T.Group(),
+    copy = new T.Mesh(meshes[2].geometry, meshes[2].material);
+  copy.castShadow = copy.receiveShadow = true;
+  copy.userData.sharedAsset = true;
+  stage.add(copy);
+  stage.position.y = -20;
+  meshes[2].parent.removeFromParent();
+  scene.add(stage);
+  drawInPools(stage);
+  const after = frame();
+  assert.deepEqual([after.calls, after.ranges, after.bytes], [1, 3, before]);
+  assert.ok(itself(meshes[2]) && !itself(copy));
+  scene.remove(stage);
+  end();
+});

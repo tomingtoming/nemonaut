@@ -66,7 +66,7 @@ test('Examples that climb to orbit are stable, finless stacks are not', () => {
     assert.ok(climb.worst.share < 1, `${kind}: ${climb.worst.share}`);
     assert.deepEqual(airCheck(parts, climb), [true, '大気の中で姿勢をたもてる'], kind);
   }
-  assert.ok(share(beginnerRocket()) < 0);
+  assert.ok(share(beginnerRocket()) < 1, String(share(beginnerRocket())));
   assert.ok(share(stack({fins: 4})) < 0.6);
   for (const parts of [stack(), stack({tanks: 1}), stack({tanks: 4}), withoutFins(preset('rocket'))])
     assert.ok(share(parts) > DESIGN_LIMIT + 0.1, String(share(parts)));

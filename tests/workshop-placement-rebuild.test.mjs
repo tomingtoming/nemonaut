@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as T from 'three';
-import {PARTS, nodes, nodePoint, nodeAxis, preset} from '../dist/catalog.js';
+import {PARTS, spec, nodes, nodePoint, nodeAxis, preset} from '../dist/catalog.js';
 import {occupiedNodes, nodeAvailable} from '../dist/attachment-nodes.js';
 import {isStackEnd, stackHold} from '../dist/node-pick.js';
 import {isSeat, isTurnKey, seatOf} from '../dist/smart-snap.js';
+import {closedEnd} from '../dist/shape-fit.js';
+import {partName} from '../dist/shape-names.js';
 import {symmetryCopies, symmetricParts} from '../dist/symmetry-placement.js';
 import {TouchPlacementTaps} from '../dist/touch-placement.js';
 import {placementStages} from '../dist/stage-defaults.js';
@@ -28,15 +30,17 @@ function placement(state) {
     o.rotation.set(...p.r);
     objects.set(p.id, o);
   }
-  const elements = {
-    '#placementFree': {setAttribute: () => {}},
-    '#symmetry': {value: '1'},
-    '#symmetryAxis': {dataset: {axis: 'vessel'}},
-    '#placement': {firstChild: {textContent: ''}, dataset: {}, hidden: false}
-  };
+  const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 1600, height: 900})},
+    elements = {
+      '#placementFree': {setAttribute: () => {}},
+      '#symmetry': {value: '1'},
+      '#symmetryAxis': {dataset: {axis: 'vessel'}},
+      '#placement': {firstChild: {textContent: ''}, dataset: {}, hidden: false, classList: {toggle: () => {}}}
+    };
   const context = vm.createContext({
     T,
     PARTS,
+    spec,
     nodes,
     nodePoint,
     nodeAxis,
@@ -44,6 +48,8 @@ function placement(state) {
     nodeAvailable,
     isStackEnd,
     stackHold,
+    closedEnd,
+    partName,
     isSeat,
     isTurnKey,
     seatOf,
@@ -60,7 +66,7 @@ function placement(state) {
     $$: () => [],
     disposeMaterial: () => {},
     freeView: () => ({metrics: 0}),
-    sceneCore: () => ({markers}),
+    sceneCore: () => ({markers, camera: new T.PerspectiveCamera(), canvas}),
     selectionOverlays: () => ({placementCopies, clash: {visible: false}}),
     partObject: id => objects.get(id) ?? assert.fail('no object for ' + id)
   });

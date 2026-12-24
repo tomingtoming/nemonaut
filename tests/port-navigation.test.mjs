@@ -7,6 +7,7 @@ import {undockVessel, dockVessels, dockingStatus} from '../dist/docking.js';
 import {portGuidance, portTranslation} from '../dist/port-navigation.js';
 import {setTarget, resolveTargets} from '../dist/relative-navigation.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
+import '../dist/practice-craft.js';
 function pair() {
   let f = new Flight(preset('docking'), 'orbit');
   f = undockVessel(f, f.parts.find(p => p.dockPartner).id);
@@ -106,7 +107,7 @@ test('Manual-frame thruster inputs approach from three meters with lateral offse
   assert.ok(ready, 'converges through applied RCS forces');
   assert.ok([...a.fuel.values()].reduce((s, v) => s + v, 0) < startingFuel);
   a = dockVessels(a, b, ai, bi);
-  assert.equal(a.parts.length, 14);
+  assert.equal(a.parts.length, 18);
   assert.equal(a.detached.length, 0);
   a.dispose();
 });

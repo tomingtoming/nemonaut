@@ -15,7 +15,7 @@ import {bodyAltitude, bodyUp, referenceBody} from './celestial.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import {compassHeading} from './navigation.js';
 import {runwayApproach} from './runway-navigation.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {
   landingPlanCurrent,
   landingPlanMatches,
@@ -47,7 +47,7 @@ export function landingReadiness(f: Flight, end = '09'): string | null {
   if (!['09', '27'].includes(end)) return '着陸方向を選択してください';
   const problem = cruiseAuthority(f) || cruisePropulsion(f);
   if (problem) return problem;
-  if (!f.parts.some(p => PARTS[p.type].wheel)) return '着陸用の車輪が必要';
+  if (!f.parts.some(p => spec(p).wheel)) return '着陸用の車輪が必要';
   const center = centerOfMass(f);
   if (referenceBody(center, f.universalTime).id !== 'planet' || f.telemetry.contacts)
     return `母星の滑走路${end}へ飛行中に準備してください`;

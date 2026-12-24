@@ -32,7 +32,7 @@ interface LargeVariant {
  * take-off, approach and landing settings, about 1.3 at 40° (with the wing's flapped span this is a wing
  * CLmax 0.8-1.2 higher), the stall 1-3° earlier, and its profile drag, about 0.09 at the landing setting.
  */
-const SLOTTED_FLAP = {
+export const SLOTTED_FLAP = {
   angles: [10, 25, 40],
   fowler: {camber: [0.4, 0.9, 1.3], stall: [-1, -2, -3], drag: [0.01, 0.04, 0.09]}
 } as const;

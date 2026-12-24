@@ -2,16 +2,17 @@
 // flies by (moon-climb-guide.ts). Remembers what the guidance worked out for one climb. No DOM.
 import * as T from 'three';
 import {MOON_CLIMB, IGNITION_NOW, type ClimbPhase, type Guided} from './climb-coach.js';
-import {bodyUp, MOON} from './celestial.js';
+import {MOON} from './bodies.js';
+import {bodyUp} from './celestial.js';
 import type {Flight} from './core.js';
 import {compassHeading} from './navigation.js';
-import {meantOrbit, type MeantOrbit} from './lunar-launch.js';
+import {meantOrbit, onMoon, type MeantOrbit} from './lunar-launch.js';
 import {lunarLaunchSettings} from './lunar-launch-settings.js';
 import {moonClimbGuide, type MoonClimbGuide} from './moon-climb-guide.js';
-/** Metres the lowest point may stay under the height aimed at. */
-const ROUND_ENOUGH = 6000,
+/** The share of the height aimed at, at the Moon 6 km, that the lowest point may stay under it. */
+const ROUND_ENOUGH = 6 / 30,
   /** After the burn at the top: an orbit this high (m) with this little Δv (m/s) left to the circle. */
-  SAFE_LOW = 10000,
+  safeLow = (moon: typeof MOON) => moon.guide.ascent.least,
   NEARLY = 9;
 const DEG = 180 / Math.PI;
 interface Climb {
@@ -29,12 +30,13 @@ const climbs = new WeakMap<Flight, Climb>();
 export const endMoonClimb = (f: Flight): void => void climbs.delete(f);
 /** What the climb from the Moon wants now; null when it has no answer (no engine, no orbit from here). */
 export function moonClimb(f: Flight, thrusting: boolean): Guided | null {
+  const moon = onMoon(f) ?? MOON;
   let climb = climbs.get(f);
   if (climb && climb.at === f.universalTime) return climb.guided;
   try {
     const now = f.universalTime;
     if (!climb) {
-      const orbit = meantOrbit(f, lunarLaunchSettings(f));
+      const orbit = meantOrbit(f, lunarLaunchSettings(f, moon));
       climb = {
         end: null,
         orbit,
@@ -48,15 +50,15 @@ export function moonClimb(f: Flight, thrusting: boolean): Guided | null {
       climbs.set(f, climb);
     } else if (now - climb.orbitAt >= 1) {
       // Once it moves over the ground the plane is the one the pilot flies in.
-      const orbit = meantOrbit(f, lunarLaunchSettings(f));
+      const orbit = meantOrbit(f, lunarLaunchSettings(f, moon));
       if (!Number.isFinite(orbit.heading) || f.landed) climb.orbit = orbit;
       climb.orbitAt = now;
     }
     climb.at = now;
-    const g = moonClimbGuide(f, climb.orbit, climb.end);
+    const g = moonClimbGuide(f, climb.orbit, climb.end, moon);
     if (!g) return (climb.guided = null);
     climb.end = g.end;
-    const up = bodyUp(f.pos, now, MOON),
+    const up = bodyUp(f.pos, now, moon),
       tilt = g.direction.angleTo(up) * DEG,
       heading = tilt > 1 ? compassHeading(g.direction, f.pos, now) : null;
     if (heading !== null) climb.course = heading;
@@ -90,8 +92,8 @@ export function moonClimb(f: Flight, thrusting: boolean): Guided | null {
       // A few kilometres out of round is an orbit all the same: a hand need not chase the last of it.
       done:
         g.act === 'done' ||
-        low >= climb.orbit.altitude - ROUND_ENOUGH ||
-        (climb.burnt && !thrusting && low >= SAFE_LOW && g.deltaV < NEARLY)
+        low >= climb.orbit.altitude - Math.min(6000, ROUND_ENOUGH * moon.guide.ascent.usual) ||
+        (climb.burnt && !thrusting && low >= safeLow(moon) && g.deltaV < NEARLY)
     });
   } catch {
     if (climb) climb.guided = null;

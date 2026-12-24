@@ -1,16 +1,17 @@
-// The automatic ascent from the Moon before it flies: which orbit is meant, whether this craft gets there from
+// The automatic ascent from a moon before it flies: which orbit is meant, whether this craft gets there from
 // where it is, what it costs and what is left for the way home. The window shows it, the start flies it.
 import * as T from 'three';
 import {ascentPlane, joinedPlane} from './ascent-plane.js';
 import {ignitionReadiness, inFlight} from './ascent-readiness.js';
 import {formatAltitude} from './ascent-status.js';
 import {burnStages} from './burn-estimate.js';
-import {MOON, bodyState, bodyUp, referenceBody} from './celestial.js';
+import {MOON, satelliteById, type Satellite} from './bodies.js';
+import {named} from './body-names.js';
+import {bodyState, bodyUp, referenceBody} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import type {Flight} from './core.js';
 import {canControl} from './fleet.js';
 import {
-  HOMEWARD_OPEN,
   flownPlane,
   homewardAngle,
   homewardIn,
@@ -22,7 +23,7 @@ import {
 import {Thrust} from './lander-guidance.js';
 import {apsides, planClimb} from './lunar-launch-law.js';
 import {LAUNCH_TOLERANCE, LunarLaunchPilot, launchMotion} from './lunar-launch-pilot.js';
-import {LAUNCH_ALTITUDE, lunarLaunchSettings, type LunarLaunchSettings} from './lunar-launch-settings.js';
+import {lunarLaunchSettings, type LunarLaunchSettings} from './lunar-launch-settings.js';
 import {searchLunarReturn} from './lunar-return.js';
 import {standHeight} from './rocket-landing.js';
 import {solidUnspent} from './resources.js';
@@ -32,9 +33,9 @@ const HOME_AFTER = 2400;
 const LEAN = 20;
 /** A horizontal speed (m/s) from which a craft in flight has an orbital plane of its own. */
 const UNDER_WAY = 50;
-/** Where this ascent works: near the Moon. */
-export const onMoon = (f: Pick<Flight, 'pos' | 'universalTime'>): boolean =>
-  referenceBody(f.pos, f.universalTime).id === 'moon';
+/** The moon this craft is at, where this ascent works; null anywhere else. */
+export const onMoon = (f: Pick<Flight, 'pos' | 'universalTime'>): Satellite | null =>
+  satelliteById(referenceBody(f.pos, f.universalTime).id);
 /** Standing on it (or not yet stepped there). */
 export const fromGround = (f: Flight): boolean => !inFlight(f);
 export interface MeantOrbit extends LaunchPlane {
@@ -48,9 +49,10 @@ export interface MeantOrbit extends LaunchPlane {
 }
 /** The orbit the settings mean from here; throws when none of that inclination passes over the site. */
 export function meantOrbit(f: Flight, settings: LunarLaunchSettings): MeantOrbit {
-  const com = centerOfMass(f),
-    up = bodyUp(com, f.universalTime, MOON),
-    velocity = f.vel.clone().sub(bodyState(MOON, f.universalTime).velocity),
+  const moon = onMoon(f) ?? MOON,
+    com = centerOfMass(f),
+    up = bodyUp(com, f.universalTime, moon),
+    velocity = f.vel.clone().sub(bodyState(moon, f.universalTime).velocity),
     ground = fromGround(f),
     flat = velocity.clone().addScaledVector(up, -velocity.dot(up)).length(),
     automatic = settings.inclination === null,
@@ -59,7 +61,7 @@ export function meantOrbit(f: Flight, settings: LunarLaunchSettings): MeantOrbit
         ? {inclination: settings.inclination, south: settings.south}
         : !ground && flat > UNDER_WAY
           ? flownPlane(up, velocity)
-          : homewardPlane(up, f.universalTime + HOME_AFTER),
+          : homewardPlane(up, f.universalTime + HOME_AFTER, moon),
     least = leastInclination(up);
   if (ground || flat <= UNDER_WAY) {
     // The field shows a tenth of a degree: the site's own latitude, typed as read, is meant.
@@ -97,25 +99,26 @@ export interface WayHome {
   wait: number;
 }
 /** The burn for home from a circle in that plane, by the search the map makes its plan with. */
-export function wayHome(normal: T.Vector3, altitude: number, time: number): WayHome {
+export function wayHome(normal: T.Vector3, altitude: number, time: number, body: Satellite = MOON): WayHome {
   const ready = time + HOME_AFTER,
-    shut = homewardAngle(normal, ready) > HOMEWARD_OPEN ? homewardIn(normal, ready) : 0,
+    shut =
+      homewardAngle(normal, ready, body) > body.guide.homeward.open ? homewardIn(normal, ready, body) : 0,
     wait = shut > 0 ? HOME_AFTER + shut : 0,
     // A little into the opening the burn is no longer the dearest one of it.
     then = ready + (shut > 0 ? shut + 1800 : 0);
   if (!Number.isFinite(then)) return {deltaV: NaN, wait};
-  const moon = bodyState(MOON, then),
+  const moon = bodyState(body, then),
     side = new T.Vector3(0, 1, 0)
       .addScaledVector(normal, -normal.y)
       .add(new T.Vector3(0, 0, 1e-6))
       .normalize(),
-    r = MOON.radius + altitude,
+    r = body.radius + altitude,
     along = normal.clone().cross(side).normalize();
   try {
     return {
       deltaV: searchLunarReturn(
         moon.position.add(side.multiplyScalar(r)),
-        moon.velocity.add(along.multiplyScalar(Math.sqrt(MOON.mu / r))),
+        moon.velocity.add(along.multiplyScalar(Math.sqrt(body.mu / r))),
         then,
         {phases: 24}
       ).deltaV,
@@ -136,13 +139,19 @@ export interface HomeBudget {
  * The whole way home from a landing that is still to come: `spent` m/s from now, at the direction `site` (from
  * the Moon's centre), at `time`. By the usual orbit there, or the one asked for. Null when it cannot be worked out.
  */
-export function homeBudget(f: Flight, spent: number, site: T.Vector3, time: number): HomeBudget | null {
+export function homeBudget(
+  f: Flight,
+  spent: number,
+  site: T.Vector3,
+  time: number,
+  moon: Satellite = MOON
+): HomeBudget | null {
   const stages = burnStages(f),
     left = stages.reduce((sum, s) => sum + s.dv, 0) - spent,
     up = site.clone().normalize(),
-    asked = lunarLaunchSettings(f),
-    plane = homewardPlane(up, time + HOME_AFTER),
-    ground = MOON.radius + standHeight(f),
+    asked = lunarLaunchSettings(f, moon),
+    plane = homewardPlane(up, time + HOME_AFTER, moon),
+    ground = moon.radius + standHeight(f),
     after = () => {
       const thrust = new Thrust(stages, 1, true);
       thrust.burn(spent);
@@ -151,11 +160,11 @@ export function homeBudget(f: Flight, spent: number, site: T.Vector3, time: numb
     climb = planClimb(
       {r: ground, up: 0, along: 0, across: 0},
       after,
-      MOON.radius + asked.altitude,
-      MOON,
+      moon.radius + asked.altitude,
+      moon,
       ground
     ),
-    home = wayHome(ascentPlane(up, plane.inclination, plane.south), asked.altitude, time);
+    home = wayHome(ascentPlane(up, plane.inclination, plane.south), asked.altitude, time, moon);
   return climb && Number.isFinite(home.deltaV)
     ? {ascent: climb.climb + climb.circle, burn: home.deltaV, left}
     : null;
@@ -176,26 +185,29 @@ const round = (dv: number): string => Math.round(dv).toLocaleString('en-US') + '
 export function planLunarLaunch(f: Flight, settings: LunarLaunchSettings): PlannedLaunch {
   if (f.crashed || !canControl(f)) throw Error('操縦できるロケットが必要です');
   if (solidUnspent(f)) throw Error('固体モーターを積んだ機体は誘導上昇に対応していません');
-  const joined = !fromGround(f),
+  const moon = onMoon(f) ?? MOON,
+    joined = !fromGround(f),
     com = centerOfMass(f),
-    at = bodyState(MOON, f.universalTime),
+    at = bodyState(moon, f.universalTime),
     up = com.clone().sub(at.position).normalize(),
     velocity = f.vel.clone().sub(at.velocity),
     flat = velocity.clone().addScaledVector(up, -velocity.dot(up)).length(),
     radius = com.distanceTo(at.position),
-    {top, low} = apsides({r: radius, up: velocity.dot(up), along: flat, across: 0}, MOON.mu),
-    [highest, lowest] = [top - MOON.radius, low - MOON.radius];
+    {top, low} = apsides({r: radius, up: velocity.dot(up), along: flat, across: 0}, moon.mu),
+    [highest, lowest] = [top - moon.radius, low - moon.radius];
   if (joined) {
-    if (!(top < MOON.sphereOfInfluence))
-      throw Error('月の重力圏を出る道すじです。自動投入は月を回る軌道より下からだけ開始できます');
+    if (!(top < moon.sphereOfInfluence))
+      throw Error(
+        named('モナカの重力圏を出る道すじです。自動投入はモナカを回る軌道より下からだけ開始できます', moon)
+      );
     // An orbit lower than any this ascent makes is one of its own, left before the circle.
     if (
-      (lowest >= LAUNCH_ALTITUDE.least - 1000 &&
+      (lowest >= moon.guide.ascent.least - 1000 &&
         ![highest, lowest].some(h => Math.abs(h - settings.altitude) < 5000)) ||
       [highest, lowest].every(h => Math.abs(h - settings.altitude) <= LAUNCH_TOLERANCE)
     )
       throw Error(
-        'すでに月を回る軌道にいます（遠点 ' +
+        named('すでにモナカを回る軌道にいます（遠点 ', moon) +
           formatAltitude(highest) +
           ' / 近点 ' +
           formatAltitude(lowest) +
@@ -210,13 +222,13 @@ export function planLunarLaunch(f: Flight, settings: LunarLaunchSettings): Plann
   const orbit = meantOrbit(f, settings),
     refusal = ignitionReadiness(f, joined, () => ({density: 0, pressure: 0, refusal: () => null}), true);
   if (refusal) throw Error(refusal);
-  const pilot = new LunarLaunchPilot({altitude: settings.altitude, inclination: orbit.inclination}, MOON);
+  const pilot = new LunarLaunchPilot({altitude: settings.altitude, inclination: orbit.inclination}, moon);
   pilot.plane = orbit.normal;
   const problem = pilot.begin(f, joined);
   if (problem) throw Error(problem);
   const need = pilot.forecast
       ? pilot.forecast.climb + pilot.forecast.circle
-      : pilot.circleNeed(launchMotion(f, MOON, orbit.normal, orbit.inclination)),
+      : pilot.circleNeed(launchMotion(f, moon, orbit.normal, orbit.inclination)),
     available = burnStages(f).reduce((sum, s) => sum + s.dv, 0);
   // Flown, the ascent stays within a few m/s of the plan.
   if (available < need * 1.01 + 3)

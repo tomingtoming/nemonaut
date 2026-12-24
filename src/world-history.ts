@@ -1,3 +1,4 @@
+import {hasGround, satelliteById} from './bodies.js';
 import {randomId} from './random-id.js';
 import {
   flightChallengeTypes,
@@ -11,6 +12,8 @@ import {PLANET} from './planet.js';
 import {
   surfaceOrigins,
   orbitalOrigins,
+  moonOrigins,
+  moonReturnSources,
   orbitalReturnSources,
   type ProvenanceEvent
 } from './launch-provenance.js';
@@ -150,7 +153,7 @@ export function validateHistory(value: unknown = [], time: number): WorldHistory
     orbitalParts = new Map<string, string>(),
     lunarEvents = new Set<string>(),
     arrivedParts = new Set<string>(),
-    lunarParts = new Map<string, string>();
+    lunarParts = new Map<string, Map<string, string>>();
   let previous = 0;
   const events: readonly unknown[] = value;
   for (const event of events) {
@@ -200,24 +203,26 @@ export function validateHistory(value: unknown = [], time: number): WorldHistory
       throw Error('出発元の参照は探査記録にのみ保存できます');
     if (lunar) {
       const sources = event.partIds && surfaceOrigins(event.partIds, origins),
-        key = event.type + ':' + event.vesselId;
-      const duplicate =
-        lunarEvents.has(key) &&
-        (event.type === 'moon-landing' || event.partIds.every(id => arrivedParts.has(id)));
+        moon = satelliteById(typeof event.bodyId === 'string' ? event.bodyId : null)?.id,
+        key = [event.type, moon, event.vesselId].join(':'),
+        been = (id: string) => arrivedParts.has(moon + ':' + id);
+      const duplicate = lunarEvents.has(key) && (event.type === 'moon-landing' || event.partIds.every(been));
       if (
         !sources ||
         !Array.isArray(event.launchEventIds) ||
         JSON.stringify([...event.launchEventIds].sort()) !== JSON.stringify(sources) ||
-        event.bodyId !== 'moon' ||
+        !moon ||
         duplicate
       )
-        throw Error('月探査の出発履歴・天体・重複が不正です');
-      if (event.type === 'moon-landing' && event.partIds.some(id => !arrivedParts.has(id)))
-        throw Error('月着陸に先行する到達記録がありません');
+        throw Error('衛星探査の出発履歴・天体・重複が不正です');
+      if (event.type === 'moon-landing' && !event.partIds.every(been))
+        throw Error('衛星着陸に先行する到達記録がありません');
       if (event.type === 'moon-arrival')
         for (const id of event.partIds) {
-          arrivedParts.add(id);
-          if (!lunarParts.has(id)) lunarParts.set(id, event.id);
+          arrivedParts.add(moon + ':' + id);
+          const origins = lunarParts.get(moon) ?? new Map<string, string>();
+          lunarParts.set(moon, origins);
+          if (!origins.has(id)) origins.set(id, event.id);
         }
       lunarEvents.add(key);
     }
@@ -306,10 +311,7 @@ export function validateHistory(value: unknown = [], time: number): WorldHistory
       orbits.add(event.vesselId);
       for (const id of event.partIds ?? []) if (!orbitalParts.has(id)) orbitalParts.set(id, event.id);
     } else if (event.orbit !== undefined) throw Error('軌道値は軌道投入記録にのみ保存できます');
-    if (
-      event.bodyId !== undefined &&
-      ((!lunar && event.type !== 'recover') || !['planet', 'moon'].includes(event.bodyId))
-    )
+    if (event.bodyId !== undefined && ((!lunar && event.type !== 'recover') || !hasGround(event.bodyId)))
       throw Error('記録天体が不正です');
     if (event.orbitEventIds !== undefined) {
       const sources = event.partIds && orbitalReturnSources(event.partIds, orbitalParts);
@@ -323,7 +325,7 @@ export function validateHistory(value: unknown = [], time: number): WorldHistory
         throw Error('軌道帰還の証拠が不正です');
     }
     if (event.moonEventIds !== undefined) {
-      const sources = event.partIds && orbitalReturnSources(event.partIds, lunarParts);
+      const sources = event.partIds && moonReturnSources(event.partIds, [...lunarParts.values()]);
       if (
         event.type !== 'recover' ||
         event.bodyId !== 'planet' ||
@@ -331,7 +333,7 @@ export function validateHistory(value: unknown = [], time: number): WorldHistory
         !Array.isArray(event.moonEventIds) ||
         JSON.stringify([...event.moonEventIds].sort()) !== JSON.stringify(sources)
       )
-        throw Error('月帰還の証拠が不正です');
+        throw Error('衛星からの帰還の証拠が不正です');
     }
     ids.add(event.id);
     previous = event.universalTime;
@@ -365,7 +367,7 @@ export function appendHistory(
     event.launchEventIds = launchEventIds;
   }
   if (['moon-arrival', 'moon-landing'].includes(type)) {
-    event.bodyId = 'moon';
+    event.bodyId = bodyId ?? 'moon';
     event.partIds = vessel.parts.map(p => p.id);
     event.launchEventIds = launchEventIds;
   }
@@ -388,9 +390,7 @@ export function appendHistory(
     event.bodyId = bodyId;
     const sources = bodyId === 'planet' && orbitalReturnSources(event.partIds, orbitalOrigins(world.history));
     if (sources) event.orbitEventIds = sources;
-    const lunar =
-      bodyId === 'planet' &&
-      orbitalReturnSources(event.partIds, orbitalOrigins(world.history, 'moon-arrival'));
+    const lunar = bodyId === 'planet' && moonReturnSources(event.partIds, moonOrigins(world.history));
     if (lunar) event.moonEventIds = lunar;
   }
   return validateHistory([...world.history, event], world.universalTime);

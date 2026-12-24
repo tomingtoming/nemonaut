@@ -87,12 +87,13 @@ test('the turning time told is the one flown, and the limit parts the craft that
     }
   }
 });
-test('the workshop warns of the examples that stand in orbit with a stage too heavy for their wheels', () => {
+test('the workshop warns of a stage too heavy for its wheels in orbit; no example has one', () => {
   const weak = Object.keys(examples).filter(kind => {
     const s = weakestStage(preset(kind), examples[kind][3] === 'land');
     return s && Math.min(s.turn, s.turnRcs ?? Infinity) > TURN_LIMIT;
   });
-  assert.deepEqual(weak, ['atlas']);
+  assert.deepEqual(weak, []);
+  assert.ok(weakestStage(preset('atlas'), true).turn > TURN_LIMIT);
   assert.equal(weakestStage(preset('plane'), true), null, 'no rocket stage');
 });
 test('the SAS says why it cannot hold the full Atlas: torque, then electricity, and what helps', () => {

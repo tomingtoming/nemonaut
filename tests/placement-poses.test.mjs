@@ -196,7 +196,7 @@ test('surface poses turn with the parent axis and mirror onto the other side', (
       }
     }
     // A mirrored copy keeps its mount on the mirrored target (an X-symmetric wheel uses its other hub).
-    if (['wheel'].includes(type)) continue;
+    if (['wheel', 'roverWheel'].includes(type)) continue;
     const point = new T.Vector3(0.6, 1, 0.2),
       normal = new T.Vector3(0.9, 0.1, 0.3).normalize(),
       pose = surfacePlacementPose(type, point, normal),

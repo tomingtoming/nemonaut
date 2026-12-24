@@ -11,6 +11,8 @@ const material = new T.MeshBasicMaterial({
   depthTest: false,
   fog: false
 });
+const faint = material.clone();
+faint.opacity = 0.55;
 const lines: T.Mesh[] = [],
   /** Width of a line on the screen (px): a rod as thin as that wherever it is. */
   WIDTH = 2.4,
@@ -40,6 +42,7 @@ export function showGuides(marks: readonly SnapMark[], at: {clientX: number; cli
     const mark = marks[i];
     line.visible = !!mark;
     if (!mark) continue;
+    line.material = mark.faint ? faint : material;
     line.position.lerpVectors(mark.from, mark.to, 0.5);
     const along = mark.to.clone().sub(mark.from),
       length = along.length(),

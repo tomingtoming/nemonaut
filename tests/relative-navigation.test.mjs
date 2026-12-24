@@ -6,6 +6,7 @@ import {preset} from '../dist/catalog.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {selectVessel} from '../dist/fleet.js';
 import {centerOfVessel, relativeState, setTarget, resolveTargets} from '../dist/relative-navigation.js';
+import '../dist/practice-craft.js';
 function pair() {
   const f = new Flight(preset('rcs'), 'orbit'),
     g = new Flight(preset('rcs'), 'orbit');
@@ -114,7 +115,8 @@ test('Target SAS rotates using installed RCS and cannot rotate a powerless unequ
 test('Rendezvous example places RCS around COM so alignment does not consume the intended relative velocity', () => {
   const f = new Flight(preset('rendezvous'), 'orbit');
   f.stageNext();
-  f.stageNext();
+  // Clear of the ring round the engine before it turns.
+  for (let i = 0; i < 600; i++) f.step(1 / 120);
   setTarget(f, f, f.detached[0]);
   f.rcsEnabled = true;
   f.sasMode = 'relativeRetrograde';

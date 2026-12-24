@@ -2,7 +2,7 @@ import {mergedHeat} from './vessel-heat.js';
 import {portPose} from './port-navigation.js';
 export {portPose} from './port-navigation.js';
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {partRotation, partMass} from './aero.js';
 import {resolveTargets} from './relative-navigation.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -41,7 +41,7 @@ export function dockingStatus(a: Flight, aId: string, b: Flight, bId: string): D
   const invalid = (reason: string) => ({ready: false, reason});
   if (a === b) return invalid('同じ機体です');
   if (a.crashed || b.crashed) return invalid('損傷した機体です');
-  if (a.ballast !== b.ballast && [...a.parts, ...b.parts].some(p => PARTS[p.type].ballast))
+  if (a.ballast !== b.ballast && [...a.parts, ...b.parts].some(p => spec(p).ballast))
     return invalid('結合前に両機のバラスト設定を合わせてください');
   const pa = portPose(a, aId),
     pb = portPose(b, bId);
@@ -127,7 +127,7 @@ function rebuilt(source: Flight, parts: FlightPart[], sources: readonly Flight[]
   out.vel.copy(source.vel);
   out.omega.copy(source.omega);
   out.holdQ = source.q.clone();
-  out.sas = parts.some(p => PARTS[p.type].control) && source.sas;
+  out.sas = parts.some(p => spec(p).control) && source.sas;
   out.sasMode = 'hold';
   out.navigationFrame = source.navigationFrame;
   out.navigationAuto = source.navigationAuto;
@@ -203,6 +203,8 @@ export function dockVessels(root: Flight, target: Flight, rootPort: string, targ
     parent = previous;
   }
   for (const p of incoming) {
+    // Lane C: its paint stays where it was painted.
+    p.paintPose ??= [...p.p, ...p.r];
     p.p = new T.Vector3(...p.p).applyQuaternion(relative).add(offset).toArray();
     const e = new T.Euler().setFromQuaternion(relative.clone().multiply(partRotation(p)));
     p.r = [e.x, e.y, e.z];

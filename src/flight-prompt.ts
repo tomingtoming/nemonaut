@@ -51,6 +51,8 @@ export interface AlertInput {
   drain?: string;
   /** Wings beyond their stall angle, on a vessel flown as an aircraft and off the ground. */
   stalled: boolean;
+  /** Open solar wings stand in too strong a wind (solar-wings.ts). */
+  wind?: boolean;
 }
 export interface Alert {
   level: 'info' | 'warn' | 'danger';
@@ -73,6 +75,12 @@ export function flightAlerts(i: AlertInput): Alert[] {
         '）が、こわれる温度までどこまで熱くなったか。100%でこわれます。熱シールドの面を進む方へ'
     });
   }
+  if (i.wind)
+    alerts.push({
+      level: 'warn',
+      text: '太陽翼に強い風',
+      title: 'ひらいた太陽翼が強い風を受けています。空気のある所ではたたみましょう'
+    });
   if (i.stalled) alerts.push({level: 'danger', text: '失速'});
   if (i.thrust && i.started && i.fuelRatio <= 0) alerts.push({level: 'danger', text: '燃料切れ'});
   else if (i.thrust && i.started && i.fuelRatio < 0.1)

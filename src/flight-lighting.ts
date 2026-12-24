@@ -13,9 +13,10 @@
 // guessing: it holds this frame's sun and sky light exactly as the standard materials receive them.
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
-import {MOON, bodyState} from './celestial.js';
-import {SUN_DIRECTION} from './power.js';
+import {nearestMoon} from './celestial.js';
+import {SUNLIGHT} from './sunlight.js';
 import {overWater} from './surface-frame.js';
+import {contentTier} from './render-quality.js';
 import type {RenderPipeline} from './render-pipeline.js';
 
 export type FlightLook = {
@@ -86,11 +87,11 @@ export const flightLight = {
 // Ambient occlusion by place (`high` only). Outdoors it reaches a metre and widens with distance, so a
 // building far away still stands on its ground. In the hall it is a contact effect only: half a metre,
 // not widening, or every column and girder draws a soft dark halo on the wall behind it.
-const FLIGHT_OCCLUSION = {aoRadius: 1.0, aoRadiusRef: 14, aoIntensity: 5.5},
-  HALL_OCCLUSION = {aoRadius: 0.5, aoRadiusRef: 40, aoIntensity: 5.5};
+const FLIGHT_OCCLUSION = {aoRadius: 0.9, aoRadiusRef: 14, aoIntensity: 4.2},
+  HALL_OCCLUSION = {aoRadius: 0.28, aoRadiusRef: 40, aoIntensity: 2.6};
 const luminance = (c: T.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 /** Sunlight bounced into the shadows by day: tint of the sky side and of the ground side toward the sun's colour, and the gain. */
-const SHADOW_BOUNCE = {tint: 0.4, ground: 0.5, gain: 0.7};
+const SHADOW_BOUNCE = {tint: 0.4, ground: 0.5, gain: 0.7, mirrored: 0.1};
 const tint = new T.Color();
 const radial = new T.Vector3();
 /** Applies the look to a flight frame. Call after FlightScenery.update(), before the frame is drawn. */
@@ -107,9 +108,9 @@ export function lightFlight(
   const distance = radial.length(),
     // Same measures as the sky's: the air thins with a 16 km scale height.
     air = Math.exp(-Math.max(0, distance - PLANET.radius) / 16000),
-    mu = radial.dot(SUN_DIRECTION) / Math.max(distance, 1),
-    moonHeight = radial.copy(bodyState(MOON, time).position).sub(camera.position).length() - MOON.radius,
-    moon = 1 - moonHeight / MOON.radius,
+    mu = radial.dot(SUNLIGHT) / Math.max(distance, 1),
+    near = nearestMoon(camera.position, time),
+    moon = 1 - near.height / near.moon.radius,
     look = flightLook(mu, air, moon);
   sun.intensity *= look.sun;
   ambient.intensity *= look.fill;
@@ -123,7 +124,8 @@ export function lightFlight(
   tint.copy(sun.color).multiplyScalar(1 / peak);
   ambient.color.lerp(tint, SHADOW_BOUNCE.tint * bounce);
   ambient.groundColor.lerp(tint.multiplyScalar(0.55), SHADOW_BOUNCE.ground * bounce);
-  ambient.intensity *= 1 + SHADOW_BOUNCE.gain * bounce;
+  // (Where the environment map holds the sunlit ground itself, that light is in it already.)
+  ambient.intensity *= 1 + (contentTier() === 'low' ? SHADOW_BOUNCE.gain : SHADOW_BOUNCE.mirrored) * bounce;
   scene.environmentIntensity = look.environment;
   pipeline.setExposure(look.exposure);
   Object.assign(pipeline, FLIGHT_OCCLUSION);
@@ -132,7 +134,8 @@ export function lightFlight(
   const direct = luminance(sun.color) * sun.intensity * Math.max(0, mu),
     diffuse = luminance(ambient.color) * ambient.intensity * (1 + 2 * look.environment);
   pipeline.contactShadow = direct > 0 ? 0.75 * (direct / (direct + diffuse)) : 0;
-  pipeline.contactLight.copy(SUN_DIRECTION);
+  pipeline.contactReach = 0.5;
+  pipeline.contactLight.copy(SUNLIGHT);
   flightLight.sun.copy(sun.color).multiplyScalar(sun.intensity);
   flightLight.sky.copy(ambient.color).multiplyScalar(ambient.intensity);
   flightLight.ground.copy(ambient.groundColor).multiplyScalar(ambient.intensity);
@@ -158,7 +161,7 @@ const toCamera = new T.Vector3(),
   aside = new T.Vector3();
 function nightFill(camera: T.Camera, focus: T.Vector3, height: number): void {
   toCamera.copy(camera.position).sub(focus);
-  const against = -toCamera.dot(SUN_DIRECTION) / Math.max(1e-3, toCamera.length()),
+  const against = -toCamera.dot(SUNLIGHT) / Math.max(1e-3, toCamera.length()),
     backlit = flightLight.air < 0.01 ? Math.min(1, Math.max(0, (against - 0.15) / 0.5)) * BACKLIT_FILL : 0,
     dark = Math.max(1 - Math.min(1, luminance(flightLight.sun) / 0.05), backlit);
   if (!lamp || lamp.intensity > 0 || dark <= 0 || height < NIGHT_FILL_FLOOR) return;
@@ -247,7 +250,10 @@ export function lightWorkshop(pipeline: RenderPipeline, scene: T.Scene): void {
   // The studio rim light is mirrored by flat polished edges (a nozzle's lip) at several hundred: let
   // such an edge glow like the hall's lamps do, not like a welding arc.
   pipeline.bloomLimit = 5;
-  pipeline.contactShadow = 0;
+  // Where a pipe meets its flange and a bracket the skin: a narrow dark line toward the key light, whose own
+  // shadow map leaves a few millimetres open there (its direction comes from workshop-bay.ts).
+  pipeline.contactShadow = 0.6;
+  pipeline.contactReach = 0.07;
   if (pool) pool.visible = false;
   if (pipeline.exposure !== 1) pipeline.setExposure(1);
   if (scene.environmentIntensity !== 1) scene.environmentIntensity = 1;

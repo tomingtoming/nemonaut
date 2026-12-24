@@ -8,12 +8,12 @@
 // across the centreline of a craft is credited twice its aspect ratio by this rule; the catalogue's
 // wings are side panels.
 import * as T from 'three';
-import {PARTS, type PartVector} from './catalog.js';
+import type {Shaped} from './shape.js';
+import {spec, type PartVector} from './catalog.js';
 import {partRotation, partPointToVessel} from './part-frame.js';
 /** The part fields the grouping reads (a catalog Part satisfies it). */
-export interface AspectPart {
+export interface AspectPart extends Shaped {
   id: string;
-  type: string;
   p: PartVector;
   r: PartVector;
   parent?: string | null;
@@ -22,8 +22,8 @@ export interface AspectPart {
 export const ASPECT_LIMITS: readonly [number, number] = [0.5, 24];
 const limit = (aspect: number): number => Math.min(ASPECT_LIMITS[1], Math.max(ASPECT_LIMITS[0], aspect));
 /** Aspect ratio of one wing part on its own, as a half wing: 2·span²/area. */
-export function panelAspect(type: string): number {
-  const d = PARTS[type];
+export function panelAspect(part: Shaped): number {
+  const d = spec(part);
   if (!d.wing) throw Error('翼面積のない部品です');
   return limit((2 * d.size[0] ** 2) / d.wing);
 }
@@ -32,7 +32,7 @@ function surfaceGroups(parts: readonly AspectPart[]): {
   groups: Map<string, AspectPart[]>;
   frame: Map<string, {span: T.Vector3; normal: T.Vector3}>;
 } {
-  const wings = parts.filter(p => PARTS[p.type].wing),
+  const wings = parts.filter(p => spec(p).wing),
     byId = new Map<string, AspectPart>(wings.map(p => [p.id, p])),
     frame = new Map<string, {span: T.Vector3; normal: T.Vector3}>(
       wings.map(p => {
@@ -83,7 +83,7 @@ export function wingAspects(parts: readonly AspectPart[]): Map<string, number> {
       high = -Infinity,
       area = 0;
     for (const p of group) {
-      const d = PARTS[p.type],
+      const d = spec(p),
         centre = new T.Vector3(...p.p).dot(span),
         half = d.size[0] / 2;
       low = Math.min(low, centre - half);
@@ -95,6 +95,16 @@ export function wingAspects(parts: readonly AspectPart[]): Map<string, number> {
   }
   return aspects;
 }
+/**
+ * Lift slope of a shaped wing against the game's 4.5 per radian, which is that of an unswept wing of aspect ratio
+ * 5: less for a stubby or a swept one (Helmbold's and DATCOM's formula), never more. Stock wings keep the 4.5.
+ */
+export function liftSlopeShare(part: Shaped, aspect: number): number {
+  const {sweep, shape} = spec(part);
+  if (!shape || shape.kind === 'body') return 1;
+  const tan = Math.tan(sweep ?? 0);
+  return Math.min(1, (2 * Math.PI * aspect) / (2 + Math.sqrt(aspect ** 2 * (1 + tan ** 2) + 4)) / 4.5);
+}
 /** Bounds on a section's thickness-to-chord ratio: a thin supersonic section to a thick subsonic one. */
 export const THICKNESS_LIMITS: readonly [number, number] = [0.04, 0.12];
 /** Share of the section chord a hinged control surface takes behind the surface it hangs on. */
@@ -104,11 +114,21 @@ const HINGED_CHORD_SHARE = 0.25;
  * its box over its chord. A hinged control surface (a part with a `bodyMount`) is the aft quarter
  * of the section it hangs on, so its thickness counts against four times its own chord.
  */
-export function wingThickness(type: string): number {
-  const d = PARTS[type];
+export function wingThickness(part: Shaped): number {
+  const d = spec(part);
   if (!d.wing) throw Error('翼面積のない部品です');
+  if (d.thicknessRatio !== undefined)
+    return Math.min(THICKNESS_LIMITS[1], Math.max(THICKNESS_LIMITS[0], d.thicknessRatio));
   const chord = d.bodyMount ? d.size[1] / HINGED_CHORD_SHARE : d.size[1];
   return Math.min(THICKNESS_LIMITS[1], Math.max(THICKNESS_LIMITS[0], d.size[2] / chord));
+}
+/**
+ * The speed of sound a section answers to: a swept wing's meets only the flow across its span, cos(sweep) of the
+ * flight's, which is the same as air in which sound travels that much faster.
+ */
+export function sectionSound(part: Shaped, soundSpeed: number): number {
+  const {sweep} = spec(part);
+  return sweep ? soundSpeed / Math.cos(sweep) : soundSpeed;
 }
 /** A lifting surface as its wake sees it (engine/src/wing.rs wing_batch): in the craft's frame. */
 export interface WingSurface {
@@ -144,7 +164,7 @@ export function wingSurfaces(parts: readonly AspectPart[]): Map<string, WingSurf
     halves: {surface: WingSurface; group: AspectPart[]; span: T.Vector3; moved: boolean}[] = [];
   let mass = 0;
   for (const p of parts) {
-    const d = PARTS[p.type];
+    const d = spec(p);
     middle.addScaledVector(partPointToVessel(p, d.massCenter || [0, 0, 0]), d.mass);
     mass += d.mass;
   }
@@ -158,7 +178,7 @@ export function wingSurfaces(parts: readonly AspectPart[]): Map<string, WingSurf
       area = 0;
     const center = new T.Vector3();
     for (const p of group) {
-      const d = PARTS[p.type],
+      const d = spec(p),
         along = new T.Vector3(...p.p).dot(span),
         half = d.size[0] / 2,
         wing = d.wing ?? 0;

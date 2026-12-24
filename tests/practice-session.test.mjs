@@ -7,6 +7,7 @@ import {launchWorld} from '../dist/world-operations.js';
 import {gameRecord} from '../dist/game-save.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
 import {GAME_KEY, writeStoredGame, readStoredGame} from '../dist/game-storage.js';
+import '../dist/practice-craft.js';
 
 function fixture() {
   const world = launchWorld(worldFromFlight(null, {universalTime: 5000}), {
@@ -105,7 +106,7 @@ test('rendezvous practice adds a separate target at the home epoch and quicksave
     before = structuredClone(game);
   const session = new PracticeSession(game, {
     ...draft,
-    parts: preset('orbital-tug'),
+    parts: preset('space-tug'),
     practiceScenario: 'rendezvous'
   });
   const world = session.initialWorld;
@@ -115,12 +116,12 @@ test('rendezvous practice adds a separate target at the home epoch and quicksave
   try {
     assert.equal(f.navigationTarget, f.detached[0]);
     assert.equal(f.detached[0].universalTime, 5000);
-    assert.equal(f.detached[0].vesselName, '移送先 · Orbital Tug');
+    assert.equal(f.detached[0].vesselName, '移送先 · Magpie');
     session.saveFlight(saveFlight(f));
     const restored = loadFlight(session.loadFlight());
     try {
       assert.equal(restored.navigationTarget, restored.detached[0]);
-      assert.equal(restored.parts.length, 10);
+      assert.equal(restored.parts.length, 16);
     } finally {
       restored.dispose();
     }
@@ -142,7 +143,7 @@ test('close docking practice places opposed ports 20m apart without changing the
     before = structuredClone(game),
     session = new PracticeSession(game, {
       ...draft,
-      parts: preset('orbital-tug'),
+      parts: preset('space-tug'),
       name: 'Training Tug',
       practiceScenario: 'docking'
     }),
@@ -155,7 +156,7 @@ test('close docking practice places opposed ports 20m apart without changing the
     assert.ok(g.lateral < 1e-6);
     assert.ok(g.angle < 1e-6);
     assert.ok(g.speed < 1e-6);
-    assert.equal(target.vesselName, '接続先 · Orbital Tug');
+    assert.equal(target.vesselName, '接続先 · Magpie');
     assert.equal(target.sasMode, 'hold');
     assert.equal(f.portTranslationEnabled, true);
     session.saveFlight(saveFlight(f));

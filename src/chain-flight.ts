@@ -1,8 +1,9 @@
 // The chain of burns (maneuver-chain.ts) on the vessel that flies it: how long before a burn the craft must
 // begin to turn, the later burns worked out again from the orbit being flown, and the next one taking the
 // place of the finished one, computed afresh for the orbit the craft is really on. No DOM.
+import {satelliteById} from './bodies.js';
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {bodyOrbitState, type OrbitState} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import {instrumentForward} from './command-frame.js';
@@ -27,7 +28,7 @@ import {vesselForecast} from './vessel-forecast.js';
 /** How slowly the craft turns on its reaction wheels (soonLead's measure, s). */
 export function slowness(f: Flight): number {
   const {x, y, z} = f.body.principalInertia(),
-    torque = f.reactionEnabled ? f.parts.reduce((sum, p) => sum + (PARTS[p.type].reactionTorque ?? 0), 0) : 0;
+    torque = f.reactionEnabled ? f.parts.reduce((sum, p) => sum + (spec(p).reactionTorque ?? 0), 0) : 0;
   return torque > 0 ? Math.sqrt(Math.max(x, y, z) / torque) : 10;
 }
 /** Seconds for half a turn on the wheels, with its settling. */
@@ -109,9 +110,9 @@ export function advanceChain(f: Flight): ChainStep {
         orbit: o
       };
   }
-  if (next.place.at === 'moon' && o.bodyId !== 'moon') {
+  if (next.place.at === 'moon' && !satelliteById(o.bodyId)) {
     const enter = followEncounter(o)?.enter ?? null;
-    return enter === null ? step('refused', '今の軌道は月の重力圏に入りません') : step('wait', '', enter);
+    return enter === null ? step('refused', '今の軌道は衛星の重力圏に入りません') : step('wait', '', enter);
   }
   let made: ReturnType<typeof afresh>;
   try {

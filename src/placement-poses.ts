@@ -1,5 +1,6 @@
-import {PARTS, nodes, nodeAxis, type PartType} from './catalog.js';
+import {spec, nodes, nodeAxis, type PartType} from './catalog.js';
 import * as T from 'three';
+import type {Shaped} from './shape.js';
 import {
   bodyHitPose,
   bodyTarget,
@@ -14,41 +15,40 @@ import {
 
 export type {PlacementPose, SurfaceMount, SurfaceTarget};
 /** The part a surface placement lands on: its type and pose in the frame the hit is given in. */
-export interface SurfaceParent {
-  type: string;
+export interface SurfaceParent extends Shaped {
   position: T.Vector3;
   rotation: T.Quaternion;
 }
 const body = (parent: SurfaceParent) => ({
-  definition: PARTS[parent.type],
+  definition: spec(parent),
   position: parent.position,
   rotation: parent.rotation
 });
 // By part type; the maths and its documentation are in surface-mount.ts.
-export const surfaceMountOf = (type: string): SurfaceMount => definitionMount(PARTS[type]);
-export const mountsBySurface = (type: string): boolean => definitionMountsBySurface(PARTS[type]);
-export const skinRadius = (type: string, y: number): number | null => definitionSkinRadius(PARTS[type], y);
+export const surfaceMountOf = (part: Shaped): SurfaceMount => definitionMount(spec(part));
+export const mountsBySurface = (part: Shaped): boolean => definitionMountsBySurface(spec(part));
+export const skinRadius = (part: Shaped, y: number): number | null => definitionSkinRadius(spec(part), y);
 export const surfaceTarget = (parent: SurfaceParent, point: T.Vector3, normal: T.Vector3): SurfaceTarget =>
   bodyTarget(body(parent), point, normal);
 export const surfacePlacementPose = (
-  type: string,
+  part: Shaped,
   point: T.Vector3,
   normal: T.Vector3,
   parent?: Pick<SurfaceParent, 'rotation'>
-): PlacementPose => mountPose(PARTS[type], point, normal, parent);
+): PlacementPose => mountPose(spec(part), point, normal, parent);
 export const surfaceHitPose = (
-  type: string,
+  part: Shaped,
   parent: SurfaceParent,
   point: T.Vector3,
   normal: T.Vector3,
   vertical?: T.Vector3
-): PlacementPose => bodyHitPose(PARTS[type], body(parent), point, normal, vertical);
+): PlacementPose => bodyHitPose(spec(part), body(parent), point, normal, vertical);
 export function symmetryPlacementPoses(
   position: T.Vector3,
   rotation: T.Quaternion,
   mode: string,
   bay: string,
-  type: string
+  part: Shaped
 ): PlacementPose[] {
   const count = mode === 'mirror' ? 2 : Number(mode);
   if (![1, 2, 3, 4, 6, 8].includes(count)) throw Error('対称数が不正です');
@@ -61,7 +61,7 @@ export function symmetryPlacementPoses(
       q.setFromRotationMatrix(
         new T.Matrix4().makeRotationFromQuaternion(q).premultiply(reflect).multiply(reflect)
       );
-      const mirror = PARTS[type]?.mirrorRotation;
+      const mirror = spec(part)?.mirrorRotation;
       if (mirror) q.multiply(new T.Quaternion().setFromEuler(new T.Euler(...mirror)));
     } else if (i) {
       const axis = bay === 'vab' ? new T.Vector3(0, 1, 0) : new T.Vector3(0, 0, 1),
@@ -78,11 +78,11 @@ export function symmetryPlacementPoses(
  * node is its surface mount (wings, fins) turns exactly as surface placement turns it, so both modes lay
  * the chord along the parent's axis.
  */
-export function nodePlacementRotation(type: PartType, normal: T.Vector3, parent: T.Quaternion): T.Quaternion {
-  const d = PARTS[type],
+export function nodePlacementRotation(part: Shaped, normal: T.Vector3, parent: T.Quaternion): T.Quaternion {
+  const d = spec(part),
     index = d.placementNode;
   if (index === undefined) return parent.clone();
-  const node = nodes(type)[index];
+  const node = nodes(part)[index];
   if (!node) throw Error('優先接続点がありません');
   const axis = new T.Vector3(...nodeAxis(node)).normalize();
   if (

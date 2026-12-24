@@ -1,7 +1,9 @@
 // Surface mounting maths on part definitions alone, so that the catalogue's own example craft are built by
-// the rules the workshop places parts with (placement-poses.ts wraps these by part type). The convention is
+// the rules the workshop places parts with (placement-poses.ts wraps these for parts). The convention is
 // documented at `surfaceMount` in catalog.ts. No catalogue import, no import-time side effects.
 import * as T from 'three';
+import type {PartShape, ShellShape} from './shape.js';
+import {bodySkin, shellAxis, shellSkin, wingSkin, type BodySkin, type WingSkin} from './shape-skin.js';
 
 /**
  * The skin of a round stack body lies this fraction of its nominal radius from the axis; only the end
@@ -18,13 +20,20 @@ export interface MountDefinition {
   surfaceUpright?: boolean;
   surfaceLevel?: 'horizontal' | 'vertical';
   surfaceCentred?: boolean;
+  /** A wheel on an arm: always looking forward, its arm toward the body on either side (catalog.ts). */
+  arm?: {out: number; up: number};
   bodyMount?: readonly [number, number, number, number, number, number];
   wing?: number;
   placementNode?: number;
   stackDiameters?: readonly [number | null, number | null];
   skinProfile?: readonly (readonly [number, number])[];
   decoupler?: boolean;
+  /** A part with its own shape: mounts land on that surface (shape-skin.ts), not on a rule of thumb. */
+  shape?: PartShape;
 }
+/** Whether a part stacks end to end by nature: a round catalogue body, or a shaped one. */
+const stacks = (d: MountDefinition): boolean =>
+  !!d.stackDiameters || d.shape?.kind === 'body' || (d.shape?.kind === 'shell' && !d.surfaceCentred);
 // One transform source for the visible placement ghosts and committed parts.
 export interface PlacementPose {
   pos: T.Vector3;
@@ -70,6 +79,15 @@ export function definitionMount(d: MountDefinition): SurfaceMount {
       embed
     };
   }
+  if (d.shape?.kind === 'body') {
+    // Lies alongside by its -Z side at mid length.
+    return {
+      point: bodySkin(d.shape).point(0, Math.PI),
+      normal: new T.Vector3(0, 0, -1),
+      up: new T.Vector3(0, 1, 0),
+      embed
+    };
+  }
   if (d.stackDiameters) {
     const radius = Math.max(d.stackDiameters[0] ?? 0, d.stackDiameters[1] ?? 0) / 2;
     return {
@@ -88,7 +106,7 @@ export function definitionMount(d: MountDefinition): SurfaceMount {
 }
 /** Whether a part placed on a side node follows its surface mount instead of joining node to node. */
 export function definitionMountsBySurface(d: MountDefinition): boolean {
-  return d.placementNode === undefined && !!(d.surfaceMount || d.stackDiameters);
+  return d.placementNode === undefined && !!(d.surfaceMount || stacks(d));
 }
 /** Skin radius of a round stack body at a height in its own frame; null when the part declares no such profile. */
 export function definitionSkinRadius(d: MountDefinition, y: number): number | null {
@@ -99,6 +117,10 @@ export function definitionSkinRadius(d: MountDefinition, y: number): number | nu
  * profile ([height, radius] pairs, lowest first), or else the cone between two declared stack diameters.
  */
 function skinAt(d: MountDefinition, y: number): {radius: number; slope: number} | null {
+  if (d.shape?.kind === 'body') {
+    const {w, h} = bodySkin(d.shape).at(y);
+    return {radius: (w + h) / 4, slope: 0};
+  }
   const profile = d.skinProfile;
   if (profile && profile.length > 1) {
     let i = 1;
@@ -116,6 +138,37 @@ function skinAt(d: MountDefinition, y: number): {radius: number; slope: number} 
     slope: (SKIN_RATIO * (top - bottom)) / 2 / d.size[1]
   };
 }
+/** Moves a hit onto the skin of a shaped body: an open end's face, or the skin at that height and direction. */
+function bodyLanding(skin: BodySkin, p: T.Vector3, n: T.Vector3) {
+  const half = skin.size[1] / 2;
+  if (Math.abs(n.y) > END_CAP && !skin.capped(n.y > 0 ? 'front' : 'rear') && half - Math.abs(p.y) < 0.02) {
+    n.set(0, Math.sign(n.y), 0);
+    p.y = n.y * half;
+    return;
+  }
+  const y = T.MathUtils.clamp(p.y, -half, half);
+  p.y = y;
+  const theta = skin.theta(p);
+  skin.normal(y, theta, n);
+  skin.point(y, theta, p);
+}
+/** The same for a shell, about its stack's axis; what is aimed at its inside keeps its place. */
+function shellLanding(shape: ShellShape, p: T.Vector3, n: T.Vector3) {
+  const skin = shellSkin(shape),
+    axis = shellAxis(shape);
+  p.x -= axis;
+  if (Math.abs(skin.locate(p).out) < 0.08) bodyLanding(skin, p, n);
+  p.x += axis;
+}
+/** The same for a wing: the upper or lower side at the place hit, its normal the chord plane's; its edges as hit. */
+function wingLanding(skin: WingSkin, p: T.Vector3, n: T.Vector3) {
+  const {s, x} = skin.locate(p);
+  if (Math.abs(n.z) < 0.5 || s < 0 || s > 1 || x < 0 || x > 1) return;
+  const up = Math.sign(n.z),
+    side = up * skin.panel.hand > 0 ? 1 : -1;
+  p.copy(skin.point(s, x, side));
+  n.set(0, 0, up);
+}
 /**
  * Where a hit on a parent's mesh really attaches. A round stack body (declared diameters at both ends) is
  * replaced by its analytic skin: the point moves radially onto the cylinder or cone and the normal is the
@@ -129,6 +182,15 @@ export function bodyTarget(parent: SurfaceBody, point: T.Vector3, normal: T.Vect
     p = point.clone().sub(parent.position).applyQuaternion(inverse),
     n = normal.clone().normalize().applyQuaternion(inverse),
     round = !!d.stackDiameters || !!d.skinProfile || d.surfaceRound === true;
+  if (d.shape) {
+    if (d.shape.kind === 'shell') shellLanding(d.shape, p, n);
+    else if (d.shape.kind === 'body') bodyLanding(bodySkin(d.shape), p, n);
+    else wingLanding(wingSkin(d.shape), p, n);
+    return {
+      point: p.applyQuaternion(parent.rotation).add(parent.position),
+      normal: n.applyQuaternion(parent.rotation)
+    };
+  }
   if (round) {
     const half = d.size[1] / 2,
       profiled = skinAt(d, 0) !== null;
@@ -206,11 +268,12 @@ export function mountPose(
       if (Math.abs(rise) < LEVEL_LIMIT) inward.copy(flat).normalize();
     } else inward.copy(up).multiplyScalar(rise < -0.5 ? -1 : 1);
   }
-  if (!d.surfaceMount && d.stackDiameters && Math.abs(along) > END_CAP && !parent?.seat) {
+  if (!d.surfaceMount && stacks(d) && Math.abs(along) > END_CAP && !parent?.seat) {
     // On an end face a stack body stands in line with the parent instead of lying on it. A separation
     // ring is the exception: lying in a skin it is a radial seat, and the body lies alongside (its +Y
     // along the ring's +Z, which the ring's own mount lays along the vessel).
-    mount.point.set(0, (Math.sign(along) * d.size[1]) / 2, 0);
+    const end = d.shape?.kind === 'body' ? bodySkin(d.shape).end(along > 0 ? 'front' : 'rear') : {x: 0, z: 0};
+    mount.point.set(end.x, (Math.sign(along) * d.size[1]) / 2, end.z);
     mount.normal.set(0, Math.sign(along), 0);
     mount.up = new T.Vector3(0, 0, 1);
   }
@@ -226,7 +289,14 @@ export function mountPose(
     if (forward.lengthSq() < DEGENERATE) forward.set(1, 0, 0);
     forward.normalize();
     // Local Z (top mount) or the mount direction (side mount) lies along `forward`, local Y along `up`.
-    const own = side ? mount.normal.clone().setY(0).normalize() : new T.Vector3(0, 0, 1),
+    if (d.arm) {
+      // Which side of the body this is: the arm reaches back to it, the wheel keeps looking forward.
+      forward.copy(axis).normalize();
+      if (forward.lengthSq() < 0.5) forward.set(0, 0, 1);
+      const outboard = up.clone().cross(forward);
+      if (outboard.dot(inward) > 0) mount.point.x = -mount.point.x;
+    }
+    const own = side && !d.arm ? mount.normal.clone().setY(0).normalize() : new T.Vector3(0, 0, 1),
       from = new T.Matrix4().makeBasis(new T.Vector3(0, 1, 0).cross(own), new T.Vector3(0, 1, 0), own),
       to = new T.Matrix4().makeBasis(up.clone().cross(forward), up, forward);
     q.setFromRotationMatrix(to.multiply(from.transpose()));

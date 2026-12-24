@@ -1,3 +1,7 @@
+import {updateSolarVisual} from './solar-wing-visual.js';
+import {startAtMoon} from './flight-environments.js';
+import {named} from './body-names.js';
+import {centreView, centreWhole} from './workshop-centre.js';
 import {placeRunwayMark} from './runway-sign.js';
 import {
   warpRefusal,
@@ -24,9 +28,9 @@ import {
   stabilizerTrimKeys
 } from './flight-keyboard.js';
 import {overWater, surfaceOrientation} from './surface-frame.js';
-import {applyShadowFit, fitShadow, partsRadius} from './flight-shadows.js';
+import {applyShadowFit, fitShadow, nearShadow, partsRadius, restingShadow} from './flight-shadows.js';
 import {lightFlight, lightWorkshop} from './flight-lighting.js';
-import {SUN_DIRECTION} from './power.js';
+import {SUNLIGHT, faceSun} from './sunlight.js';
 import {manualTranslation} from './flight-input.js';
 // The per-frame loop: audio, failure captions, the space center
 // render, throttle keys, time warp and coasting, physics stepping with the autopilots and docking, part and
@@ -35,9 +39,14 @@ import {manualTranslation} from './flight-input.js';
 import * as T from 'three';
 import type {FailureVisuals} from './failure-visuals.js';
 import {markWreckVisual} from './failure-visuals.js';
-import {failureOwner, type mountFailureLog} from './failure-feedback.js';
+import {failureOwner, isStranger, meetFleet, type mountFailureLog} from './failure-feedback.js';
 import {failureCaption} from './failure-events.js';
 import {syncCargoVisual} from './cargo-geometry.js';
+import {setGimbal} from './actuators.js';
+import {updateDetail} from './detail-levels.js';
+import {hiddenIn} from './enclosed.js';
+import {awaitShaders, drawWhenReady, pictureShown, shadersPending} from './shader-gate.js';
+import {syncPools} from './craft-batch.js';
 import {engineShrouds, syncEngineShrouds, drawnGimbal, type EngineShroudSpec} from './engine-shrouds.js';
 import {updateFlightEffects} from './flight-fx.js';
 import {chuteNames} from './recovery.js';
@@ -54,7 +63,7 @@ import {hangsFromChute} from './recovery.js';
 import {formatUniversalTime} from './universal-time.js';
 import {canControl, fleet} from './fleet.js';
 import {onSteeredWheels, releaseBrakeForDrive} from './vessel-controls.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {FlightPart} from './core.js';
 import {closest, element, setText, setTitle} from './dom.js';
 import {followDive, SUBMERGED, waterDepth} from './dive-record.js';
@@ -64,7 +73,6 @@ import {formatAltitude, formatFixed} from './orbit-readout.js';
 import {formatDuration} from './orbit-plan.js';
 import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
 import {state} from './app-state.js';
-import {keepAboveFloor} from './workshop-camera.js';
 import {stayInHall, stepView} from './workshop-view.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
@@ -78,10 +86,17 @@ import {
   updateWingSurfaces
 } from './part-visuals.js';
 import {updateFan} from './turbofan-visuals.js';
-import {updateWorldGeometry, warmFlightWorld, planetMaterial, patchMaterial} from './flight-world.js';
+import {
+  viewMoonGround,
+  updateWorldGeometry,
+  warmFlightWorld,
+  planetMaterial,
+  patchMaterial
+} from './flight-world.js';
 import {updateFlightChallenges} from './exploration-ui.js';
 import {asideInHand, updatePlacementCopies} from './workshop-place.js';
 import {showAside} from './workshop-aside.js';
+import {updateShapeHandles} from './shape-handles.js';
 import {dockingPilot} from './docking-ui.js';
 import {updateOrbit, updateOrbitDetail, orbitMapOpen, moveOrbitMapByKeys} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio as flightAudio} from './flight-shared.js';
@@ -114,7 +129,16 @@ import {coastAnchor, coastBlocker, coastFallback, coastProximity, isParked} from
 import {attitudeHeld} from './pilot-takeover.js';
 import {steering, stepSteering} from './steered-attitude.js';
 import {waitForPower} from './autopilot-power.js';
+import {economise} from './skin-economy.js';
+import {playerName} from './player-name.js';
 /** Starts the loop: requests the first frame. The failure visuals and log are created by app.ts at their original places. */
+/** Whether a part of any vessel stands inside something closed, where nobody sees it (enclosed.ts). */
+function unseen(): (id: string) => boolean {
+  const inside = state.flight
+    ? [state.flight, ...allDebris(state.flight)].map(f => hiddenIn(f.parts))
+    : [hiddenIn(state.parts)];
+  return id => inside.some(ids => ids.has(id));
+}
 export function startFrameLoop(
   failureVisuals: FailureVisuals,
   failureLog: ReturnType<typeof mountFailureLog>
@@ -175,6 +199,11 @@ export function startFrameLoop(
   let shownMode: 'centre' | 'flight' | 'workshop' | null = null;
   function animate(now: number) {
     requestAnimationFrame(animate);
+    if (shadersPending()) {
+      // (No time passes in the world meanwhile.)
+      state.last = now;
+      return;
+    }
     const mode = state.atCenter ? 'centre' : state.flight ? 'flight' : 'workshop';
     metrics.frame(mode);
     const {pipeline, renderer, scene, viewport, camera, controls, ambient, sun, craftRoot} = sceneCore(),
@@ -189,9 +218,10 @@ export function startFrameLoop(
     }
     gameAudio.update(state.flight, state.atCenter, flightPause.paused || flightPause.held);
     failureVisuals.update(state.atCenter ? null : state.flight);
+    if (state.flight) meetFleet(state.flight);
     if (state.flight && !state.atCenter)
       for (const v of [state.flight, ...allDebris(state.flight)])
-        for (const e of v.failureEvents ?? []) {
+        for (const e of isStranger(v, state.flight) ? [] : (v.failureEvents ?? [])) {
           if (announcedFailures.has(e.id)) continue;
           announcedFailures.add(e.id);
           if (announcedFailures.size > 128) announcedFailures.delete(announcedFailures.values().next().value);
@@ -213,6 +243,7 @@ export function startFrameLoop(
     if (state.atCenter) {
       state.last = now;
       state.centerView?.render();
+      pictureShown();
       return;
     }
     const dt = Math.max(0, Math.min((now - state.last) / 1000, 0.1));
@@ -260,14 +291,14 @@ export function startFrameLoop(
             standingRefusal(
               flown.landed || !!flown.telemetry.groundContact,
               flown.telemetry.surfaceSpeed ?? 0,
-              flown.parts.some(p => PARTS[p.type].wheel),
+              flown.parts.some(p => spec(p).wheel),
               document.body.classList.contains('touch')
             ),
           physicalStop = () =>
             // The landing lights its braking burn itself: until then there is nothing to hand back for. Nor does a
             // launch that is counted down to need the craft off its pad.
             (stop =>
-              (stop === LUNAR_BRAKING && landingPanel.autoWarp()) ||
+              (stop === named(LUNAR_BRAKING, currentFlight().orbit?.bodyId) && landingPanel.autoWarp()) ||
               (stop === LANDED && (orbitalPanel.onPad || stands))
                 ? ''
                 : stop === LANDED
@@ -511,13 +542,14 @@ export function startFrameLoop(
         updateRCSVisual(o, state.flight);
         updateScrewVisual(o, state.flight, p);
         updateGearVisual(o, state.flight);
-        if (o) syncCargoVisual(o, p, PARTS[p.type]);
+        updateSolarVisual(o, state.flight, p);
+        if (o) syncCargoVisual(o, p, spec(p));
         if (o?.userData.hinge) o.userData.hinge.rotation.x = state.flight.deflections.get(p.id) || 0;
         updateWingSurfaces(o, state.flight);
         updateFan(o, state.flight, p.id);
         if (o?.userData.gimbal) {
           const g = drawnGimbal(o, state.flight.gimbals.get(p.id));
-          o.userData.gimbal.rotation.set(g?.x || 0, 0, g?.z || 0);
+          setGimbal(o.userData.gimbal, g?.x || 0, g?.z || 0);
         }
         if (o?.userData.rollingVisual) {
           const wheel = state.flight.wheelMotion.get(p.id);
@@ -573,18 +605,19 @@ export function startFrameLoop(
       {
         const time = state.flight.universalTime,
           body = referenceBody(flightFocus, time);
+        faceSun(flightFocus, time);
         if (state.flight.parts !== shadowParts) {
           shadowParts = state.flight.parts;
-          shadowRadiusOfParts = partsRadius(shadowParts, type => PARTS[type]?.size);
+          shadowRadiusOfParts = partsRadius(shadowParts, (_, p) => spec(p)?.size);
         }
         applyShadowFit(
           sun,
-          SUN_DIRECTION,
+          SUNLIGHT,
           fitShadow({
             focus: flightFocus,
             vesselRadius: shadowRadiusOfParts,
             cameraDistance: camera.position.distanceTo(controls.target),
-            sunDirection: SUN_DIRECTION,
+            sunDirection: SUNLIGHT,
             up: bodyUp(flightFocus, time, body),
             altitude: bodyAltitude(flightFocus, time, body),
             groundCentre: bodyState(body, time).position,
@@ -614,7 +647,7 @@ export function startFrameLoop(
       setText(
         hud.activeVessel,
         (canControl(state.flight) ? '操縦中：' : '観察中：') +
-          (state.flight.vesselName ? state.flight.vesselName + ' · ' : '') +
+          (state.flight.vesselName ? playerName(state.flight.vesselName) + ' · ' : '') +
           controlName(state.flight.parts) +
           ' · ' +
           state.flight.parts.length +
@@ -627,7 +660,7 @@ export function startFrameLoop(
           ? [...state.flight.thermal.values()].some(s => s.failed)
             ? '熱損傷 — 耐熱限界を超えました'
             : '機体損傷 — 組立棟で設計を見直してください'
-          : `T+ ${formatDuration(state.flight.time)} · ${situation(state.flight) || (state.flight.started ? '飛行中' : ['orbit', 'moon-orbit', 'moon-surface', 'transfer'].includes(state.flight.environment) ? '初期円軌道・惰性飛行' : state.flight.environment === 'entry' ? '再突入試験 · SAS逆行で遮熱' : state.flight.environment === 'drop' ? 'カプセル降下試験' : '点火待機')}`
+          : `T+ ${formatDuration(state.flight.time)} · ${situation(state.flight) || (state.flight.started ? '飛行中' : ['orbit', 'transfer'].includes(state.flight.environment) || startAtMoon(state.flight.environment) ? '初期円軌道・惰性飛行' : state.flight.environment === 'entry' ? '再突入試験 · SAS逆行で遮熱' : state.flight.environment === 'drop' ? 'カプセル降下試験' : '点火待機')}`
       );
       if (instrumentsDue(now)) {
         const flight = state.flight;
@@ -687,7 +720,7 @@ export function startFrameLoop(
         camera,
         controls.target,
         bodyState(body, time).position,
-        SUN_DIRECTION
+        SUNLIGHT
       );
     }
     // In flight the view cannot be turned below the ground or the sea (camera-up.ts groundPolarLimit).
@@ -703,12 +736,11 @@ export function startFrameLoop(
         targetAltitude < 0 && overWater(controls.target, time, body)
       );
     } else controls.maxPolarAngle = Math.PI;
+    if (state.flight || state.atCenter) centreWhole(camera);
+    else centreView(camera, sceneCore().viewport);
     if (!state.flight) stepView();
     controls.update();
-    if (!state.flight && !state.atCenter) {
-      stayInHall();
-      keepAboveFloor(camera.position, controls.target, state.workshopFloor);
-    }
+    if (!state.flight) stayInHall();
     if (state.flight) {
       const body = referenceBody(controls.target, state.flight.universalTime);
       if (!overWater(camera.position, state.flight.universalTime, body))
@@ -716,6 +748,7 @@ export function startFrameLoop(
     }
     if (!state.flight) updatePlacementCopies();
     showAside(!state.flight, asideInHand());
+    updateShapeHandles();
     if (!state.flight) warmFlightWorld();
     if (state.flight) updateWorldGeometry();
     if (state.flight)
@@ -739,7 +772,21 @@ export function startFrameLoop(
     }
     deliveryPanel.updateMarker(camera, viewport.clientWidth, viewport.clientHeight);
     placeRunwayMark(camera, viewport.clientWidth, viewport.clientHeight);
-    pipeline.render(scene, camera, now);
+    economise(now);
+    updateDetail(camera, viewport.clientHeight, unseen());
+    // A craft of another make: its materials are made ready before it is shown.
+    if (syncPools(scene, craftRoot, camera, now)) awaitShaders();
+    if (state.flight)
+      state.flightScenery?.mirrorPlace({scene, camera, sun, around: viewMoonGround}, sceneCore().testWorld);
+    nearShadow(
+      sun,
+      camera,
+      camera.position.distanceTo(controls.target),
+      state.flight ? state.flight.pos : craftRoot.position,
+      !state.flight
+    );
+    if (!state.flight) restingShadow(sun, camera, scene);
+    drawWhenReady(pipeline, renderer, scene, camera, now);
   }
   requestAnimationFrame(animate);
 }

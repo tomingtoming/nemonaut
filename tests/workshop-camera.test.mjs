@@ -5,6 +5,7 @@ import {
   keepAboveFloor,
   keepInHall,
   viewDirection,
+  TARGET_DEPTH,
   WALL_CLEARANCE,
   WORKSHOP_CAMERA_CLEARANCE
 } from '../dist/workshop-camera.js';
@@ -17,11 +18,11 @@ test('a camera orbited under the hall floor is raised to the clearance', () => {
   assert.deepEqual([camera.x, camera.z, target.y], [4, 2, 2]);
 });
 
-test('a target panned under the floor comes back up with the camera', () => {
+test('a target panned far under the floor comes back up with the camera', () => {
   const camera = new Vector3(0, 1, 8),
-    target = new Vector3(0, -2, 0);
+    target = new Vector3(0, -2 - TARGET_DEPTH, 0);
   assert.equal(keepAboveFloor(camera, target, 0), true);
-  assert.equal(target.y, 0);
+  assert.equal(target.y, -TARGET_DEPTH);
   assert.equal(camera.y, 3);
 });
 

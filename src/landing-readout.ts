@@ -1,16 +1,17 @@
 // What the automatic landing says: its phase, what comes next and when, its labelled numbers and the waits
 // automatic time warp may skip. One place for the indicator, the window, the map and the warp. Pure.
+import {MOON} from './bodies.js';
+import {named} from './body-names.js';
 import {homeShort, type HomeBudget} from './lunar-launch.js';
 import type {AutoWarpPhase} from './auto-warp.js';
 import {PHYSICAL_LEAD, SETTLED_ANGLE, SETTLED_RATE} from './auto-warp.js';
 import {CapsuleLanding} from './capsule-landing.js';
 import type {EntryPlan} from './capsule-plan.js';
-import {PRIMARY, bodyState, referenceBody} from './celestial.js';
+import {PRIMARY, bodyState, referenceBody, sunward} from './celestial.js';
 import type {Flight} from './core.js';
 import {surfaceClearance} from './descent.js';
 import {groundVelocity} from './lander-guidance.js';
 import {altitudeText, untilText} from './map-rows.js';
-import {SUN_DIRECTION} from './power.js';
 import {burnStages} from './burn-estimate.js';
 import {motionOf, type RocketLanding} from './rocket-landing.js';
 import {overWater} from './surface-frame.js';
@@ -71,7 +72,7 @@ const LONG_WAIT = 3600;
 /** What the flying landing expects now; `asked`: the target the player set, also when it is given up. */
 export function pilotForecast(p: LandingPilot, asked: SurfacePoint | null = p.target): LandingForecastView {
   const forecast = p.look(),
-    place = forecast && pointFromUnit(isCapsule(p) ? 'planet' : (p.goal?.body.id ?? 'moon'), forecast.place);
+    place = forecast && pointFromUnit(isCapsule(p) ? 'planet' : (p.goal?.body.id ?? MOON.id), forecast.place);
   return {
     place,
     miss: missOf(place, asked),
@@ -177,7 +178,7 @@ export function landingRows(f: Flight, expected: LandingForecastView | null): [s
     ...(expected?.home
       ? [
           pair(
-            '月から帰る分 / 着陸後の残り Δv',
+            named('モナカから帰る分 / 着陸後の残り Δv', f.orbit?.body),
             '約 ' +
               count(expected.home.ascent + expected.home.burn) +
               ' / ' +
@@ -210,7 +211,7 @@ export const homeWarning = (home: HomeBudget | null | undefined): string =>
 export function groundText(p: SurfacePoint, time: number): string {
   const body = bodyOf(p.body),
     at = pointPosition(p, time),
-    sunny = at.clone().sub(bodyState(body, time).position).dot(SUN_DIRECTION) > 0;
+    sunny = at.clone().sub(bodyState(body, time).position).dot(sunward(at, time)) > 0;
   return (
     (p.body === 'planet' ? (overWater(at, time, PRIMARY) ? '水面・' : '陸地・') : '') +
     (sunny ? '昼の側' : '夜の側')

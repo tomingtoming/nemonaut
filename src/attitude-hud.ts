@@ -26,6 +26,7 @@ import {relativeState} from './relative-navigation.js';
 import type {SpeedMode} from './speed-frame.js';
 import {sasTurnTips} from './sas-turn-tips.js';
 import {steering as steeringOf} from './steered-attitude.js';
+import {playerName} from './player-name.js';
 interface View {
   cell: HTMLElement;
   label: HTMLElement;
@@ -168,7 +169,10 @@ export function updateAttitudeHud(f: Flight, shown: SpeedMode): AttitudeReading 
   setText(view.command, kept ? steeringShort(kept) : '—');
   setText(view.rate, reading.rate.toFixed(1) + '°/s');
   const relative = relativeState(f, f.navigationTarget);
-  setText(view.target, relative ? '目標 ' + (f.navigationTarget?.vesselName || '名称未設定') : '目標');
+  setText(
+    view.target,
+    relative ? '目標 ' + (playerName(f.navigationTarget?.vesselName) || '名称未設定') : '目標'
+  );
   setText(view.distance, relative ? formatDistance(relative.distance) : '—');
   // Pushed by the air it still holds: green within a few degrees, amber when it is losing.
   view.state.className =

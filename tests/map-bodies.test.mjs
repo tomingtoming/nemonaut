@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {mapViewVector} from '../dist/map-bodies.js';
 import {projectTrackingPoint} from '../dist/tracking-orbits.js';
-import {SUN_DIRECTION} from '../dist/power.js';
 import {MAP_KEYS} from '../dist/camera-up.js';
-import {MOON, bodyState} from '../dist/celestial.js';
+import {MOON, bodyState, sunward} from '../dist/celestial.js';
 import {center} from '../dist/planet.js';
+const SUN_DIRECTION = sunward();
 
 // North by the right-hand rule of the way the globe turns and the Moon goes round.
 const moon = bodyState(MOON, 0),

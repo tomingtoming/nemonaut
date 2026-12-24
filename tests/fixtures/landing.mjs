@@ -1,7 +1,8 @@
 // Puts a craft on a path about a body and flies an automatic landing to its end: on rails while it waits
 // with its attitude settled, stepped otherwise, as the game does.
 import * as T from 'three';
-import {MOON, PRIMARY, bodyState} from '../../dist/celestial.js';
+import {bodyById} from '../../dist/bodies.js';
+import {bodyState} from '../../dist/celestial.js';
 import {advanceCoastFleet} from '../../dist/coast-flight.js';
 import {groundVelocity} from '../../dist/lander-guidance.js';
 import {motionOf} from '../../dist/rocket-landing.js';
@@ -26,8 +27,9 @@ export function orbit(f, body, altitude) {
 }
 export const ground = (body, latitude, longitude) => ({body: body.id, latitude, longitude});
 export const speedOf = f => {
-  const m = motionOf(f);
-  return m.v.sub(groundVelocity(m.r.length() < MOON.radius * 2 ? MOON : PRIMARY, m.r)).length();
+  const body = bodyById(f.orbit.bodyId),
+    m = motionOf(f, body);
+  return m.v.sub(groundVelocity(body, m.r)).length();
 };
 /**
  * Flies `pilot` (started) until it ends. `each(f, pilot)` runs before every stepped step and may return
@@ -35,7 +37,7 @@ export const speedOf = f => {
  */
 export function flyLanding(f, pilot, {each = () => null, most = 90000} = {}) {
   const began = f.universalTime,
-    body = motionOf(f).r.length() < MOON.sphereOfInfluence && f.orbit.bodyId === 'moon' ? MOON : PRIMARY;
+    body = bodyById(f.orbit.bodyId);
   let touch = NaN,
     when = NaN;
   while (pilot.owner && f.universalTime - began < most) {

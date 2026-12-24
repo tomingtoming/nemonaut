@@ -4,18 +4,32 @@ import {readFile} from 'node:fs/promises';
 import {Box3, Vector3} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PARTS} from '../dist/catalog.js';
+import {fineModelUrl, partModelUrl, twoLevelModels} from '../dist/hero-parts.js';
 
 test('Blender exports preserve assembly dimensions, origins and finite mesh data', async () => {
-  for (const [id, part] of Object.entries(PARTS)) {
+  const files = Object.entries(PARTS).flatMap(([id, part]) =>
+    // Both levels of detail of a hero part claim its dimensions.
+    [...new Set([partModelUrl(part.model || id), fineModelUrl(part.model || id)])].map(file => [
+      id,
+      part,
+      file
+    ])
+  );
+  for (const [id, part, file] of files) {
     // Hidden test articles borrow another part's model and do not claim its dimensions.
     if (part.hidden) continue;
-    const data = await readFile(new URL(`../dist/assets/parts/${part.model || id}.glb`, import.meta.url));
+    const data = await readFile(new URL('../dist/' + file, import.meta.url));
     const gltf = await new GLTFLoader().parseAsync(
       data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
       ''
     );
-    const bounds = new Box3().setFromObject(gltf.scene),
-      size = bounds.getSize(new Vector3()),
+    // What a leg or an arm rolls on is its size; the rest of it reaches up to the body.
+    const bounds = new Box3(),
+      wheels = gltf.scene.children.filter(o => /Wheel\d$/.test(o.name));
+    // A saddle is bent to the skin it stands on; a shaft, a stock reaches into the hull.
+    for (const o of wheels.length ? wheels : gltf.scene.children.filter(o => !/^(Saddle|Reach)/.test(o.name)))
+      bounds.expandByObject(o);
+    const size = bounds.getSize(new Vector3()),
       center = bounds.getCenter(new Vector3());
     for (let axis = 0; axis < 3; axis++)
       assert.ok(Math.abs(size.getComponent(axis) - part.size[axis]) < 0.002, `${id}: dimension ${axis}`);
@@ -31,5 +45,29 @@ test('Blender exports preserve assembly dimensions, origins and finite mesh data
       triangles += (o.geometry.index?.count ?? o.geometry.getAttribute('position').count) / 3;
     });
     assert.ok(triangles > 0, `${id}: nonempty export`);
+  }
+});
+
+test('the lower level of a hero part keeps its moving nodes and is much lighter', async () => {
+  const load = async file => {
+    const data = await readFile(new URL('../dist/' + file, import.meta.url)),
+      {scene} = await new GLTFLoader().parseAsync(
+        data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+        ''
+      ),
+      names = new Set();
+    let triangles = 0;
+    scene.traverse(o => {
+      if (o.name) names.add(o.name);
+      if (o.isMesh) triangles += o.geometry.index.count / 3;
+    });
+    return {names, triangles};
+  };
+  for (const model of twoLevelModels()) {
+    const high = await load(fineModelUrl(model)),
+      low = await load(partModelUrl(model));
+    assert.ok(low.triangles < 0.45 * high.triangles, `${model}: ${low.triangles} of ${high.triangles}`);
+    for (const name of ['GimbalNozzle', 'EngineMount', 'Fan', 'PylonFairing'])
+      assert.equal(low.names.has(name), high.names.has(name), `${model}: ${name}`);
   }
 });

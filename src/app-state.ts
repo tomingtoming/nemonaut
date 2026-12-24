@@ -2,6 +2,7 @@
 // so that modules split out of app.ts read and write the same values. Type-only imports: this module has
 // no runtime dependencies and no import-time side effects. Values that need runtime code (the starting
 // craft, the frame clock) start empty here and are assigned by app.ts at their original place.
+import type {PartShape} from './shape.js';
 import type * as T from 'three';
 import type {FlightPart, Flight} from './core.js';
 import type {PartType, PartAttachment} from './catalog.js';
@@ -41,6 +42,8 @@ export type AppState = {
   parts: FlightPart[];
   selected: string | null;
   placing: PartType | null;
+  /** The shape of the part being placed, for the types that have one. */
+  placingShape: PartShape | undefined;
   ghost: T.Object3D | null;
   flight: Flight | null;
   worldRuntime: WorldRuntime | null;
@@ -83,6 +86,7 @@ export const state: AppState = {
   parts: [],
   selected: null,
   placing: null,
+  placingShape: undefined,
   ghost: null,
   flight: null,
   worldRuntime: null,

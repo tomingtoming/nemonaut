@@ -41,10 +41,10 @@ test('actual launch conditions distinguish direct practice placement from a save
     root = {querySelector: id => elements.get(id)};
   updateDepartureButton(root, 'orbit');
   assert.equal(elements.get('#launch').textContent, '練習配置へ ↗');
-  assert.match(elements.get('#departureNotice').textContent, /通常世界から独立/);
+  assert.match(elements.get('#departureNotice').textContent, /練習です/);
   updateDepartureButton(root, 'land');
   assert.equal(elements.get('#launch').textContent, '出発 ↗');
-  assert.match(elements.get('#departureNotice').textContent, /地表から出発/);
+  assert.match(elements.get('#departureNotice').textContent, /ここから出発/);
 });
 
 test('launch and recovery records survive flight capture and recovery of the last vessel', () => {

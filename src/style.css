@@ -222,10 +222,16 @@ body.library-closed #library,body.inspector-closed #inspector,.flying #library{d
 #categories button{font-size:var(--t-xs);font-weight:600;padding:5px 11px;border-radius:var(--r-pill);border-color:var(--line);background:transparent;color:var(--text-2)}
 #categories button.active{color:var(--accent-ink);background:var(--accent);border-color:transparent}
 #parts{padding:2px var(--s3) var(--s3);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2);align-content:start;overflow-y:auto;overflow-x:hidden;min-height:0;flex:1}
+/* Headings between the groups of a library of shapes (library-plan.ts); a phone's sideways list has none. */
+.partShelf{grid-column:1/-1;margin:var(--s3) 0 0;font-size:var(--t-xs);font-weight:600;letter-spacing:.04em;color:var(--text-3)}
+.partShelf:first-child{margin-top:0}
+body.touch:not([data-tray=high]) .partShelf{display:none}
+body.touch[data-tray=high] #library #parts:has(.partShelf){grid-auto-rows:auto}
+body.touch[data-tray=high] #library #parts:has(.partShelf) .partcard{height:92px}
 .partcard{position:relative;min-width:0;min-height:150px;padding:var(--s2);display:flex;flex-direction:column;align-items:stretch;text-align:center;background:linear-gradient(#24323c,#1a252d);border-color:var(--line)}
 .partcard:hover:not(:disabled){border-color:var(--accent-line);background:linear-gradient(#2b3c47,#1f2c35)}
 .partcard img{width:100%;height:78px;object-fit:contain;display:block;filter:drop-shadow(0 4px 5px #0006)}
-.partcard strong{display:block;font-size:var(--t-xs);font-weight:500;line-height:1.35;margin-top:6px;color:var(--text);overflow-wrap:break-word;word-break:auto-phrase;line-break:strict;text-wrap:balance}
+.partcard strong{display:block;font-size:var(--t-xs);font-weight:500;line-height:1.35;margin-top:6px;color:var(--text);overflow-wrap:anywhere;word-break:normal;line-break:strict;text-wrap:balance}
 .partcard .partspec{display:block;margin-top:auto;padding-top:3px;font:var(--t-xs)/1.3 var(--font-num);font-variant-numeric:tabular-nums;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.touch #library .partcard .partspec{display:none}
 .partcard>*{flex:none}
@@ -263,10 +269,76 @@ body.touch #viewButton,body.touch #shelf.empty{display:none}
 #appMenu .menuGrid #viewChoices{display:contents}
 #viewport.photoFlash::after{content:'';position:absolute;inset:0;z-index:20;background:#fff;pointer-events:none;animation:photoFlash .22s ease-out forwards}
 @keyframes photoFlash{from{opacity:.8}to{opacity:0}}
+.shapeCard{border-color:var(--accent-line)}
+.shapeCard .partspec{color:var(--accent-hi)}
+#shapeHandles{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;overflow:hidden}
+.handle{fill:#0b2830e6;stroke:#6fe3f2;stroke-width:2;vector-effect:non-scaling-stroke}
+.handle path{stroke-linejoin:round}
+.handle.arrow path:last-child,.handle.knob path{fill:#6fe3f2;stroke:#06181d;stroke-width:1.5}
+.handle.arrow path:first-child{fill:none;stroke-width:3}
+.handle.ring{fill:none;stroke-width:2.5;opacity:.85}
+.handle.strip{fill:none;stroke-width:5;stroke-linecap:round;stroke-dasharray:2 9;opacity:.75}
+.handle.hover{stroke:#ffb45c}
+.handle.hover:is(.dot),.handle.arrow.hover path:last-child,.handle.knob.hover path{fill:#ffb45c}
+.handle.hover:is(.ring,.strip){stroke-width:5;opacity:1}
+/* Grips for a finger: a disc a fingertip wide beside what it moves (handle-layer.ts). */
+#shapeHandles.fingers .handle:not(.ring,.strip){opacity:.8}
+#shapeHandles.fingers .handle.arrow,#shapeHandles.fingers .handle.knob{display:none}
+.grip circle{fill:#0b2830e6;stroke:#6fe3f2;stroke-width:1.5}
+.grip path{fill:none;stroke:#dff8fd;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.grip.more circle{fill:#12343fe6;stroke:#ffffff59}
+.handle.plus circle{fill:#0fc4e6;stroke:#06181d}.handle.plus path{stroke:#06181d;stroke-width:2.2;fill:none}
+.handle.idle{stroke-width:1.5;opacity:.6;stroke-dasharray:4 4}
+#shapeHint{position:absolute;left:0;top:0;z-index:3;pointer-events:none;padding:5px 12px;border-radius:var(--r-pill);background:#07161be6;border:1px solid var(--accent-line);color:var(--text);font-size:var(--t-sm);white-space:nowrap}
+#shapeHint[hidden]{display:none}
+#photoButton{display:grid;place-items:center}#photoButton svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round}
+#startPlace{width:auto;max-width:150px;padding:8px 6px;font-size:var(--t-sm)}
+.at-center #startPlace,.flying #startPlace{display:none}
+.designRow{display:grid;grid-template-columns:132px 1fr;column-gap:var(--s3);align-items:center}
+.designRow>*{grid-column:2}.designRow>button{justify-self:start}
+.designPicture{grid-column:1!important;grid-row:1/4;width:132px;height:88px;object-fit:cover;border-radius:var(--r-sm)}
+.designPicture[hidden]{display:block;visibility:hidden}
+#nameForm{display:flex;gap:var(--s2)}#nameForm input{flex:1}
+.gripLine{fill:none;stroke:#6fe3f2;stroke-width:1.5;opacity:.55}
+#scene.shaping{cursor:grabbing!important}
+#shapeReadout{position:absolute;left:0;top:0;z-index:4;pointer-events:none;padding:4px 10px;border-radius:var(--r-sm);background:#07161be6;color:var(--accent-hi);font:600 var(--t-sm)/1.45 var(--font-num);white-space:pre;font-variant-numeric:tabular-nums}
+#shapeReadout[hidden]{display:none}
+.shapeWindow{width:330px}
+/* The window of a part stands at the right edge, the stages fold to a strip beside it, and the view makes room
+   (workshop-centre.ts). Dragged by its title it floats. */
+body:not(.touch) #designPartWindows .docked{position:fixed;left:auto!important;right:var(--edge-r);top:104px!important;bottom:var(--edge-b);max-height:none;width:330px}
+body:not(.touch):not(.flying):has(#designPartWindows .docked) #stageDock{right:calc(var(--edge-r) + 338px);width:58px;padding:4px}
+body:not(.touch):not(.flying):has(#designPartWindows .docked) :is(.stagePerformance,.stageMoves,.stageStackRow button:not(.stageStackIcons button,.stagePreview),.stageFuel){display:none}
+body:not(.touch):not(.flying):has(#designPartWindows .docked) :is(.stageStackRow,.stageStackIcons){grid-template-columns:1fr}
+.shapePanel{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;margin:var(--s2) 0 var(--s3);padding-bottom:var(--s3);border-bottom:1px solid var(--line)}
+.shapeRow{display:grid;grid-template-columns:86px 1fr 62px 16px;gap:6px;align-items:center;font-size:var(--t-sm)}
+.shapeRow input[type=range]{width:100%;min-width:0;margin:0}
+.shapeRow input[type=number]{width:100%;padding:3px 4px;text-align:right;font-variant-numeric:tabular-nums}
+.shapeRow small{color:var(--text-3)}
+.shapeChoice{display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center;font-size:var(--t-sm)}
+.shapeChoice>.segments:only-child{grid-column:1/-1}
+.segments{display:flex;min-width:0}.segments.many{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}.segments.many button{border-radius:var(--r-sm)!important}
+.segments button{flex:1;padding:4px 6px;border-radius:0;white-space:nowrap}
+.segments button:first-child{border-radius:var(--r-md) 0 0 var(--r-md)}
+.segments button:last-child{border-radius:0 var(--r-md) var(--r-md) 0}
+.shapeButtons{display:flex;flex-wrap:wrap;gap:4px}
+.shapeButtons button{flex:1 1 auto;min-width:0;padding:5px 6px;font-size:var(--t-sm);white-space:nowrap}
+.partSettings{display:contents}
+.shapeNote{min-height:1.4em;color:var(--text-3);font-size:var(--t-xs);line-height:1.4}
+.shapeRow.off{opacity:.4}
+#placement{pointer-events:none}#placement button{pointer-events:auto}
+#placement.low{top:auto!important;bottom:calc(var(--edge-b) + 60px)}
+body.noLaunch:not(.flying) #viewport>.metrics :is(div:has(>#twr),div:has(>#dv),#orbitNeed){display:none!important}
+.shapeCut{display:grid;gap:4px;margin:4px 0 0;padding:4px 8px 8px;border:1px solid var(--line);border-radius:var(--r-md)}
+.shapeCut .shapeRow{grid-template-columns:70px 1fr 62px 16px}
+.shapeCut legend{display:flex;gap:4px}
+.shapeCut legend button{padding:2px 9px}
+body.touch .shapeRow{min-height:44px;grid-template-columns:92px 1fr 72px 18px}
+body.touch :is(.segments,.shapeButtons,.shapeCut legend) button{min-height:44px}
 .partActions{display:flex;gap:4px;margin-bottom:var(--s2)}
 .partActions button{flex:1;padding:6px 4px;white-space:nowrap}
 body:not(.touch):not(.flying) #toast{top:var(--under-metrics,calc(var(--bar-h) + 112px))}
-body:not(.flying) .stageStackIcons button{position:relative;touch-action:none;cursor:grab;overflow:visible}
+body:not(.flying) :is(.stageStackIcons button,.stageStackRow .stagePreview){position:relative;touch-action:none;cursor:grab;overflow:visible}
 .stageCount{position:absolute;top:-8px;right:-5px;padding:0 4px;border-radius:var(--r-pill);background:var(--accent);color:var(--accent-ink);font:700 11px/15px var(--font-num)}
 .stageStackIcons button.pulled{opacity:.35}
 .stageGhost{position:fixed;left:0;top:0;z-index:70;pointer-events:none;display:grid;place-items:center;padding:2px;border-color:var(--accent);box-shadow:var(--shadow-panel);cursor:grabbing}
@@ -310,15 +382,29 @@ body:not(.touch):not(.inspector-closed):not(.flying) #toolbar{max-width:calc(100
 /* English labels are longer: beside the open craft panel the key chips go (the tooltips still name the keys), so the bar ends with a whole control. */
 html[lang=en] body:not(.touch):not(.inspector-closed):not(.flying) #toolbar :is(kbd,.keyhint){display:none}
 #toolbar .keyhint{font:600 12px var(--font-mono);color:var(--text-3);margin-left:2px}
-#paintPanel{position:absolute;bottom:calc(var(--edge-b) + 60px);left:calc(var(--edge-l) + var(--lib-w) + var(--s2));width:290px;display:grid;gap:6px;padding:var(--s3);font-size:var(--t-xs);z-index:3}
+#paintPanel{position:absolute;bottom:calc(var(--edge-b) + 60px);left:calc(var(--edge-l) + var(--lib-w) + var(--s2));width:300px;max-height:calc(100% - var(--edge-b) - 150px);/* One height for both of its pages: their tabs stay under the pointer. */height:min(650px,calc(100% - var(--edge-b) - 150px));display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3);font-size:var(--t-xs);z-index:3}
+#paintPanel[hidden],#paintPanel [hidden]{display:none!important}
 .flying #paintPanel{display:none}
-#paintPanel strong{font-size:var(--t-sm);font-weight:600}
-#paintPanel label{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #paintPanel small{color:var(--text-3)}
-.paintPalette{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:6px 0;pointer-events:auto}
-.paintPalette button{aspect-ratio:1;min-width:0;padding:0;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:linear-gradient(135deg,var(--body) 0 62%,var(--accent) 62%)}
-.paintPalette button:hover:not(:disabled){border-color:#fff;background:linear-gradient(135deg,var(--body) 0 62%,var(--accent) 62%)}
-.paintPalette button[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
+.paintBody{display:flex;flex-direction:column;gap:var(--s3);overflow:hidden auto;min-height:0;overscroll-behavior:contain;margin-right:calc(-1*var(--s2));padding-right:var(--s2)}
+.paintScope,.paintFinish{display:flex;gap:2px;padding:2px;border-radius:var(--r-md);background:var(--surface-raised)}
+.paintScope button,.paintFinish button{flex:1;min-width:0;padding:5px 2px;border:0;background:transparent;border-radius:var(--r-sm);font-size:var(--t-xs);white-space:nowrap}
+:is(.paintScope,.paintFinish) button[aria-pressed=true]{background:var(--text);color:#10181e}
+.paintSchemes{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.paintScheme{display:flex;flex-direction:column;gap:3px;min-width:0;padding:0 0 5px;overflow:hidden;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface-raised);text-align:center;font-size:var(--t-xs)}
+.paintScheme canvas{width:100%;height:auto;display:block;background:linear-gradient(#3d4c56,#26323a)}
+.paintScheme span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px}
+.paintScheme[aria-pressed=true]{outline:2px solid #fff;outline-offset:-1px}
+.paintColors{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.paintColors label{display:flex;flex-direction:column;gap:3px;align-items:center;color:var(--text-2)}
+.paintColors input{width:100%;height:32px;padding:0;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:none;cursor:pointer}
+.paintColors input::-webkit-color-swatch-wrapper{padding:2px}.paintColors input::-webkit-color-swatch{border:0;border-radius:3px}
+.paintPlaces,.paintLetters{display:grid;gap:6px}
+.paintPlaces label{display:grid;grid-template-columns:104px 1fr;align-items:center;gap:8px}.paintPlaces input{width:100%;min-width:0}
+.paintLetters>div{display:grid;grid-template-columns:104px 1fr;align-items:center;gap:8px;min-height:28px}
+.paintLetters>div:last-child{grid-template-columns:1fr}
+.paintLetters label{display:flex;gap:6px;align-items:center}
+.paintLetters input[type=text]{width:100%;min-width:0;text-transform:uppercase}
 .flying .viewtop,.flying #toolbar,.flying #placement{display:none}
 
 /* Stage stack: bottom right while building, bottom left in flight (with the stage button). */
@@ -408,7 +494,6 @@ body.touch #selection{scroll-margin-top:104px}
 .stagingRow>button{font-size:var(--t-xs);text-align:left;padding:6px 8px;line-height:1.5}
 .stageMoves{display:flex;gap:6px}.stageMoves button{flex:1;padding:6px;font-size:var(--t-xs)}
 .stageReference{display:grid;gap:6px;font-size:var(--t-xs);color:var(--text-3);margin:10px 0}.stageReference select{width:100%}
-.stageScope{display:block;color:var(--text-3);font-size:var(--t-xs);line-height:1.7}
 .stagingRow .stageDiagnostic{padding:6px 8px;border-left:2px solid var(--warn);color:var(--warn);background:var(--warn-soft);line-height:1.7;border-radius:0 var(--r-sm) var(--r-sm) 0}
 .stagingRow .stageDiagnostic.switch{border-color:var(--accent);color:var(--accent-hi);background:var(--accent-soft)}
 .unfedEngines{margin:8px 0;color:var(--warn);font-size:var(--t-xs)}.unfedEngines summary{padding:5px 0}.unfedEngines button{font-size:var(--t-xs);padding:6px 9px;margin:3px}
@@ -889,13 +974,13 @@ body.touch #touchFlight button{height:44px;min-width:52px}
 body.touch #touchFlight .touchRcs button{height:44px;min-width:0}
 body.touch #touchFlight .touchRcs{grid-template-columns:repeat(3,44px)}
 body.touch .groupRows select{min-height:44px;min-width:64px}
-body.touch .paintPalette{grid-template-columns:repeat(6,1fr);gap:6px}body.touch .paintPalette button{min-height:44px}
+body.touch .paintSchemes{grid-template-columns:repeat(3,1fr)}body.touch :is(.paintScope,.paintFinish) button{min-height:44px;font-size:var(--t-sm)}body.touch .paintColors input{height:44px}body.touch .paintLetters>div,body.touch .paintPlaces label{min-height:44px}body.touch .paintLetters input[type=text]{min-height:40px;font-size:16px}body.touch .paintBody{overflow:visible}
 body.touch #placement .placementKeys{display:none}
 body.touch #placement:not([hidden]){display:flex;align-items:center;gap:10px;padding:2px 2px 2px 14px;z-index:8;white-space:normal;border-radius:var(--r-md);transform:none}
 body.touch #placement[data-touch-preview]{border-color:var(--accent);color:var(--accent-hi)}
 body.touch #placementFree{display:block;flex:none;min-height:44px;margin-left:auto}
 body.touch #placementCancel{display:block;flex:none;min-height:44px;min-width:56px}
-body.touch.flying #gear{display:none}
+body.touch.flying #gear,body.touch.flying #solarWings{display:none}
 body.touch #flightMenu,body.touch.flying>header{display:none}
 
 /* The ≡ button and the menu sheet. */
@@ -985,9 +1070,9 @@ body.touch #inspector{padding:0 var(--s4) var(--s6)}
 body.touch #inspector .panelhead{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;margin:0 calc(var(--s4) * -1);padding:4px 4px 4px 16px;background:var(--sheet);border-bottom:1px solid var(--line)}
 body.touch #inspector .panelhead h2{font-size:var(--t-lg)}
 body.touch #inspector .panelhead{margin-bottom:var(--s3)}
-body.touch #paintPanel{display:grid;padding:var(--s4) var(--s4) var(--s5);font-size:var(--t-sm)}
+body.touch #paintPanel{height:auto;display:flex;padding:var(--s4) var(--s4) var(--s5);font-size:var(--t-sm)}
 body.touch #paintPanel .sheetClose{position:absolute;top:4px;right:4px}
-body.touch #paintPanel strong{font-size:var(--t-lg);padding-right:44px}
+body.touch .paintScope{margin-right:48px}
 body.touch :is(#flightSystems,.sheetDetails)[open]{padding:0 var(--s4) var(--s6)}
 body.touch :is(#flightSystems,.sheetDetails)[open]>summary{list-style:none;position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:flex-start;text-align:left;margin:0 calc(var(--s4) * -1);padding:4px 16px;min-height:52px;background:var(--sheet);border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--text);font-size:var(--t-lg);box-shadow:none}
 body.touch :is(#flightSystems,.sheetDetails)[open]>summary::after{content:'';width:16px;height:16px;margin-left:auto;background:currentColor;-webkit-mask:var(--icon-close) center/14px no-repeat;mask:var(--icon-close) center/14px no-repeat}
@@ -1111,8 +1196,8 @@ body.touch #toolbarMore>select{max-width:none}
   /* Sheets are a drawer on the right, under the bar. */
   body.touch :is(.floatingWindow,#inspector,#paintPanel,#appMenu,#flightSystems[open],.sheetDetails[open]){top:var(--bar-h)!important;right:0!important;bottom:0!important;left:auto!important;width:min(360px,45vw)!important;max-width:none;height:auto;max-height:none;border-width:0 0 0 1px;border-radius:16px 0 0 0;border-right:env(safe-area-inset-right,0px) solid var(--sheet)}
   body.touch.at-center :is(.floatingWindow,#appMenu){top:0!important;border-radius:16px 0 0 16px}
-  body.touch #scene{transition:transform var(--dur-panel) var(--ease)}
-  body.touch.sheet-open:not(.at-center) #scene{transform:translateX(calc(min(360px,45vw) / -2))}
+  body.touch.flying #scene{transition:transform var(--dur-panel) var(--ease)}
+  body.touch.flying.sheet-open #scene{transform:translateX(calc(min(360px,45vw) / -2))}
   body.touch.sheet-open #largeOrbitMap{transform:translateX(calc(min(360px,45vw) / -2));transition:transform var(--dur-panel) var(--ease)}
   /* Flight: stick bottom left, thrust and roll bottom right, the console between, the stage stack on
      the right under the bar. Nothing else around the view. */
@@ -1139,6 +1224,7 @@ body.touch #toolbarMore>select{max-width:none}
   body.touch:not(.flying)>header{overflow:hidden}
   body.touch:not(.flying) header>#craftName{max-width:220px}
   body.touch:not(.flying) header .viewactions{margin-left:auto}
+  body.touch:not(.flying) #startPlace{max-width:104px;height:44px}
   body.touch:not(.flying) .headright{margin-left:0}
   html[lang=en] body.touch:not(.flying)>header button{padding-left:8px;padding-right:8px}
   body.touch #trayHandle{display:none}
@@ -1206,8 +1292,8 @@ body.touch #toolbarMore>select{max-width:none}
   /* Sheets come up from the bottom. */
   body.touch :is(.floatingWindow,#inspector,#paintPanel,#appMenu,#flightSystems[open],.sheetDetails[open]){left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto!important;max-width:none;height:auto;max-height:var(--sheet-max,55dvh);border-width:1px 0 0;border-radius:16px 16px 0 0;border-bottom:env(safe-area-inset-bottom,0px) solid var(--sheet)}
   /* The view slides up so the craft stays visible above the sheet (a compositor transform: no resize). */
-  body.touch #scene{transition:transform var(--dur-panel) var(--ease)}
-  body.touch.sheet-open:not(.at-center) #scene{transform:translateY(-22dvh)}
+  body.touch.flying #scene{transition:transform var(--dur-panel) var(--ease)}
+  body.touch.flying.sheet-open #scene{transform:translateY(-22dvh)}
   /* The orbit map slides too: the planet and the orbit stay in view above a map panel. */
   body.touch.sheet-open #largeOrbitMap{transform:translateY(-22dvh);transition:transform var(--dur-panel) var(--ease)}
   /* Flight: console at the bottom, the stick and thrust above it, the stage stack on the right. */
@@ -1234,6 +1320,8 @@ body.touch #toolbarMore>select{max-width:none}
   body.touch:not(.flying) header #panelDock{order:5;margin-left:auto}
   body.touch:not(.flying)>header::before{content:'';order:3;flex-basis:100%;height:0}
   body.touch:not(.flying) .headright{order:2;margin-left:0}
+  /* The start stands under 出発, between frame and 機体: the bar has no room for it. */
+  body.touch:not(.flying) #startPlace{position:absolute;top:calc(env(safe-area-inset-top,0px) + var(--bar-h) + 4px);left:calc(var(--edge-l) + 192px);right:calc(var(--edge-r) + 64px);width:auto;max-width:none;height:44px;background:var(--surface-panel)}
   body.touch:not(.flying) #stageDock{top:calc(var(--top-h) + 6px);right:var(--edge-r);bottom:auto;width:124px;max-height:calc(100dvh - var(--top-h) - var(--tool-h) - var(--tray-h) - 62px)}
   body.touch #library{left:0;right:0;top:auto;bottom:var(--tool-h);width:auto;height:var(--tray-h);border-radius:16px 16px 0 0;border-width:1px 0 0;background:var(--sheet);transition:height var(--dur-panel) var(--ease)}
   body.touch #trayHandle{display:block;flex:none;width:100%;height:22px;min-height:22px;padding:0;border:0;border-radius:0;background:transparent;touch-action:none;cursor:grab}
@@ -1422,6 +1510,20 @@ body.touch #flightBar .fuelCell small{letter-spacing:0}
 #orbitNeed[data-verdict=enough] #orbitVerdict{color:var(--ok)}
 #orbitNeed:is([data-verdict=short],[data-verdict=heavy],[data-verdict=drag]) #orbitVerdict{color:var(--warn)}
 .flying #orbitNeed{display:none!important}
+/* What an aircraft or a ship will do (craft-will.ts), in the place of the orbit figure, which is for rockets. */
+#craftWill{display:flex!important;flex-wrap:wrap;gap:2px 10px;order:3;flex:0 0 100%!important;justify-content:flex-start!important;border-left:0!important;border-top:1px solid var(--line);margin-top:4px;padding:3px 0 0!important;contain:inline-size}
+#craftWill[hidden]{display:none!important}
+#craftWill button{display:flex;align-items:baseline;gap:5px;padding:1px 6px;border-color:transparent;background:transparent;font-size:var(--t-xs);white-space:nowrap}
+#craftWill button[hidden]{display:none}
+#craftWill button:hover,#craftWill button[aria-pressed=true]{border-color:var(--accent-line);background:var(--accent-soft)}
+#craftWill span{color:var(--text-2)}
+#craftWill b{font:700 var(--t-sm) var(--font-num);font-variant-numeric:tabular-nums;color:var(--text)}
+#craftWill small{color:var(--text-3);font-size:var(--t-xs)}
+#craftWill .warn b{color:var(--warn)}
+#viewport>.metrics:has(#craftWill:not([hidden])){flex-wrap:wrap}
+#viewport>.metrics:has(#craftWill:not([hidden])) #orbitNeed[data-verdict=none]{display:none!important}
+.flying #craftWill{display:none!important}
+body.touch #craftWill button{min-height:32px}
 .exampleOrbit{display:block;font-style:normal;font-size:var(--t-xs);line-height:1.6;color:var(--warn);font-variant-numeric:tabular-nums}
 .exampleOrbit[data-reaches=true]{color:var(--ok)}
 .centerTools{display:flex;gap:var(--s2);align-self:flex-start}
@@ -1907,3 +2009,37 @@ body.touch.sheet-open #runwayMark,body.paused #runwayMark{visibility:hidden}
 body:not(.touch):not(.flying):not(.library-closed) :is(#placement,#toast){left:calc(50% + var(--lib-w) / 2);max-width:calc(100vw - var(--lib-w) - 60px)}
 body:not(.touch) #placement{width:max-content;white-space:normal;text-align:center;border-radius:var(--r-lg)}
 @media(min-width:1101px) and (max-width:1400px){body:not(.touch):not(.flying):not(.library-closed) .viewactions{flex-wrap:wrap;justify-content:flex-end;max-width:calc(100vw - var(--lib-w) - 610px)}}
+
+/* ── The name of a craft, changed where it stands (name-field.ts) ── */
+:root{--icon-pencil:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2 12l.7-3L9.500 2.200a1 1 0 0 1 1.400 0l.9.9a1 1 0 0 1 0 1.400L5 11.300zM8.300 3.400l2.300 2.300' fill='none' stroke='%23000' stroke-width='1.300' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.nameField{display:inline-flex;min-width:0;max-width:100%;pointer-events:auto;vertical-align:top}
+.nameField[hidden],.nameField [hidden]{display:none!important}
+.nameField .nameShown{position:relative;display:flex;align-items:center;min-width:0;max-width:100%;margin:0;padding:2px 6px;border:1px solid transparent;border-radius:var(--r-sm);background:none;color:inherit;font:inherit;text-align:left;white-space:pre}
+.nameField .nameShown:is(:hover,:focus-visible){background:var(--surface-raised);border-color:var(--line-strong)}
+.nameField .nameText{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nameField .pencil{flex:none;width:12px;height:12px;margin-left:7px;opacity:.65;background:currentColor;-webkit-mask:var(--icon-pencil) center/12px no-repeat;mask:var(--icon-pencil) center/12px no-repeat}
+.nameField .nameShown:hover .pencil{opacity:1}
+.nameField input{width:100%;min-width:0;padding:2px 6px;font:inherit;color:var(--text)}
+.nameField input::selection{background:#1f5fbf;color:#fff}
+#flightCraftName{max-width:260px}
+#flightCraftName .nameShown{padding:3px 12px;border-radius:var(--r-pill);background:var(--surface-hud);border-color:var(--line);color:var(--text);font-weight:600}
+#flightCraftName .nameShown:is(:hover,:focus-visible){background:var(--surface-raised);border-color:var(--line-strong)}
+#flightCraftName input{width:260px;padding:3px 12px;border-radius:var(--r-pill)}
+body:not(.flying) #inspectorCraftName{display:none}
+#inspectorCraftName{display:flex;margin:0 0 var(--s2) -6px;font-size:var(--t-md);font-weight:600}
+#debrisList .nameField{width:100%;font-weight:600}
+#debrisList .nameField .nameShown{flex:0 1 auto;margin-left:-6px;font-size:var(--t-sm)}
+.mapVesselCard .nameField{color:#ffe27a;font-weight:700;font-size:var(--t-md)}
+.mapVesselCard .nameField .nameShown{flex:1;padding:2px 6px;margin-left:-6px;font-size:inherit}
+.mapVesselCard .nameText,.facilityRow .nameText{white-space:normal;overflow-wrap:anywhere}
+.mapVesselCard .nameField .pencil,.facilityRow .nameField .pencil{margin-right:4px}
+.mapVesselCard .nameField input{min-width:200px}
+.facilityRow .nameField{width:100%}
+.facilityRow .nameField .nameShown{margin:0 0 0 -7px}
+/* A finger's worth of height; the chip on the picture stays low and is only pressed as if it were higher. */
+body.touch .nameField .nameShown,body.touch .nameField input{min-height:44px;font-size:16px}
+body.touch #flightCraftName{order:2;max-width:min(44vw,240px)}
+body.touch #flightCraftName .nameShown{min-height:0;font-size:inherit}
+body.touch #flightCraftName .nameShown::before{content:'';position:absolute;inset:-9px 0}
+body.touch #flightCraftName:has(input:not([hidden])){max-width:none}
+body.touch #flightCraftName input{width:min(260px,calc(100vw - 32px))}

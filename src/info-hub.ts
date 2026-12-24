@@ -1,3 +1,4 @@
+import {updateCraftWill} from './craft-will.js';
 // The info hub: updateInfo refreshes the flight and design panels
 // (fan-out) and then the design statistics of the workshop or the flight in progress (mass, TWR, Δv, power,
 // RCS, fuel feeds, checks and the staging panel). The staging callbacks and the other calls up into app.ts go
@@ -6,7 +7,7 @@ import {syncEngineShrouds} from './engine-shrouds.js';
 import {updateDepartureButton} from './departure-mode.js';
 import {updateFlightControls} from './flight-controls.js';
 import {formatUniversalTime} from './universal-time.js';
-import {insertStage, moveStage} from './staging.js';
+import {insertStage} from './staging.js';
 import {editSymmetrySetting} from './symmetry.js';
 import {craftSummary, showCraftSummary} from './craft-summary.js';
 import {chuteHazard, stagingHazards} from './stage-defaults.js';
@@ -18,7 +19,8 @@ import {renderStagingPanel} from './staging-panel.js';
 import {powerTotals} from './power.js';
 import type {Flight} from './core.js';
 import {powerReport, type PowerLine} from './power-report.js';
-import {PARTS} from './catalog.js';
+import {PARTS, spec} from './catalog.js';
+import {partName} from './shape-names.js';
 import {statistics} from './core.js';
 import {neutralPoint} from './aero.js';
 import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
@@ -95,8 +97,8 @@ export function designStatistics() {
     {designDiagnostics, aeroPanel} = flightPanels();
   const viewParts = state.flight ? state.flight.parts : state.parts;
   const st = state.flight ? state.flight.stats : statistics(state.parts);
-  const rcsParts = viewParts.filter(p => PARTS[p.type].monoprop),
-    rcsCapacity = rcsParts.reduce((s, p) => s + (PARTS[p.type].monoprop ?? 0), 0),
+  const rcsParts = viewParts.filter(p => spec(p).monoprop),
+    rcsCapacity = rcsParts.reduce((s, p) => s + (spec(p).monoprop ?? 0), 0),
     shown = state.flight;
   setText(
     $('#rcsInfo', 'p'),
@@ -122,6 +124,14 @@ export function designStatistics() {
       ? flightStageFigures(state.flight.parts, state.flight).stages.get(plan[0].stage)?.twr
       : plan[0]?.seaTwr) || 0;
   setText($('#twr', 'b'), liftoff.toFixed(2));
+  // What tells of a launch says nothing about an aircraft, a ship or a rover.
+  const has = (test: (d: ReturnType<typeof spec>) => boolean) => state.parts.some(p => test(spec(p)));
+  document.body.classList.toggle(
+    'noLaunch',
+    !state.flight &&
+      !has(d => d.thrustMedium === 'independent') &&
+      (state.bayMode === 'sph' || has(d => !!d.wheel || d.cat === '船舶' || !!d.thrust))
+  );
   // Say what the two figures describe: the first burn (with everything that is still attached then) and
   // the sum over every stage.
   // The qualifier is its own element, so a narrow phone strip can show the name alone (style.css).
@@ -183,14 +193,14 @@ export function designStatistics() {
     cell.dataset.verdict = tumbles ? 'drag' : (orbit?.verdict ?? 'none');
     const about =
       (tumbles
-        ? '空力的に不安定：上昇中に転倒します。「機体」の設計チェックと「空力中心」を見てください。\n'
+        ? '空力的に不安定：上昇中に転倒します。「機体」の出発前の確認と「空力中心」を見てください。\n'
         : '') +
       '発射台から高度80 kmの円軌道へ上がるのに使うΔvの目安。母星の重力・自転から求めた値に、重力と空気抵抗の損失（自動投入の実測）を足したもの。発射台以外から始める機体や、ロケット段の無い機体では「—」。';
     if (cell.title !== about) cell.title = about;
   }
   const power = state.flight
       ? powerTotals(state.flight.parts, state.flight.charge)
-      : {capacity: viewParts.reduce((n, p) => n + (PARTS[p.type].battery || 0), 0), stored: null},
+      : {capacity: viewParts.reduce((n, p) => n + (spec(p).battery || 0), 0), stored: null},
     pt = state.flight?.telemetry.power;
   setText(
     $('#powerInfo', 'p'),
@@ -260,22 +270,20 @@ export function designStatistics() {
             : '空力部品なし'
   );
   const warnings: [boolean, string][] = [];
-  const hasControl = viewParts.some(p => PARTS[p.type].control),
-    engines = viewParts.filter(p => PARTS[p.type].thrust),
+  const hasControl = viewParts.some(p => spec(p).control),
+    engines = viewParts.filter(p => spec(p).thrust),
     roots = viewParts.filter(p => !p.parent);
-  warnings.push([hasControl, hasControl ? '制御ユニット接続済み' : '制御ユニットがありません']);
+  warnings.push([hasControl, hasControl ? '操縦する部品がある' : '操縦する部品がありません']);
   warnings.push([
     roots.length === 1,
-    roots.length === 1 ? '接続ツリー正常' : `独立した機体が ${roots.length} 個あります`
+    roots.length === 1 ? '部品がすべてつながっている' : `離れた部品のまとまりが ${roots.length} つあります`
   ]);
   const networks = fuelNetworks(viewParts);
   const unfed = networks.groups
     .filter(
       g =>
         g.engines.length &&
-        !g.tanks.some(t =>
-          state.flight ? (state.flight.fuel.get(t.id) || 0) > 0 : (PARTS[t.type].fuel ?? 0) > 0
-        )
+        !g.tanks.some(t => (state.flight ? (state.flight.fuel.get(t.id) || 0) > 0 : (spec(t).fuel ?? 0) > 0))
     )
     .flatMap(g => g.engines);
   if (engines.some(usesTankPropellant) && (state.flight || !unfed.length))
@@ -283,12 +291,12 @@ export function designStatistics() {
       !unfed.length,
       unfed.length
         ? '燃料が届かないエンジン ' + unfed.length + '基 · タンクとの接続・分離リングを確認'
-        : '全エンジンに燃料供給あり'
+        : 'すべてのエンジンに燃料がとどく'
     ]);
   if ((state.flight?.environment ?? $('#environment', 'select').value) === 'land' && engines.length)
     warnings.push([
       (plan[0]?.seaTwr || 0) > 1,
-      (plan[0]?.seaTwr || 0) > 1 ? '垂直離陸に必要な推力あり' : '垂直離陸には推力が不足'
+      (plan[0]?.seaTwr || 0) > 1 ? 'まっすぐ上がれる力がある' : 'まっすぐ上がるには力が足りません'
     ]);
   // A separator firing on the press that lights the engines it carries (stage-defaults.ts).
   const hazard = state.flight ? undefined : stagingHazards(state.parts)[0];
@@ -335,8 +343,8 @@ export function designStatistics() {
     list.append(summary);
     for (const engine of unfed) {
       const button = document.createElement('button');
-      button.textContent = state.parts.indexOf(engine) + 1 + '. ' + PARTS[engine.type].code;
-      button.title = PARTS[engine.type].name;
+      button.textContent = state.parts.indexOf(engine) + 1 + '. ' + spec(engine).code;
+      button.title = partName(engine);
       button.onclick = () => {
         hooks.cancelPlacement();
         hooks.select(engine.id);
@@ -352,7 +360,7 @@ export function designStatistics() {
     ...networks.groups
       .filter(g => g.engines.length)
       .map(g => {
-        const capacity = g.tanks.reduce((s, p) => s + (PARTS[p.type].fuel ?? 0), 0),
+        const capacity = g.tanks.reduce((s, p) => s + (spec(p).fuel ?? 0), 0),
           remaining = shown ? g.tanks.reduce((s, p) => s + (shown.fuel.get(p.id) || 0), 0) : capacity;
         return (
           '点火段 ' +
@@ -362,7 +370,7 @@ export function designStatistics() {
           '基 · 燃料 ' +
           Math.round(remaining) +
           ' / ' +
-          capacity +
+          Math.round(capacity) +
           ' kg' +
           (g.tiers ? ' · 外側のタンクから消費' : '')
         );
@@ -400,17 +408,20 @@ export function designStatistics() {
       // The stage box then offers to move this part to another stage.
       if (!state.flight) updateInfo();
     },
-    onStagePart: (id, stage) => {
+    onStagePart: (ids, stage) => {
       if (state.flight) return;
       try {
-        const next = editSymmetrySetting(state.parts, id, 'stage', stage, state.linkSymmetry),
-          part = next.find(p => p.id === id);
-        if (!part) throw Error('段の部品が見つかりません: ' + id);
+        const next = ids.reduce(
+            (parts, id) => editSymmetrySetting(parts, id, 'stage', stage, state.linkSymmetry),
+            state.parts
+          ),
+          part = next.find(p => p.id === ids[0]);
+        if (!part) throw Error('段の部品が見つかりません: ' + ids[0]);
         hooks.cancelPlacement();
         hooks.checkpoint();
         state.parts = next;
         hooks.rebuild();
-        notify(PARTS[part.type].name + ' を段 ' + String(stage).padStart(2, '0') + ' へ移しました');
+        notify(partName(part) + ' を段 ' + String(stage).padStart(2, '0') + ' へ移しました');
       } catch (e) {
         notify(errorMessage(e));
       }
@@ -430,20 +441,7 @@ export function designStatistics() {
         hooks.checkpoint();
         state.parts = next;
         hooks.rebuild();
-        notify(PARTS[part.type].name + ' の段を新しく作りました · 段 ' + String(part.stage).padStart(2, '0'));
-      } catch (e) {
-        notify(errorMessage(e));
-      }
-    },
-    onMove: (stage, direction) => {
-      if (state.flight) return;
-      try {
-        const next = moveStage(state.parts, stage, direction);
-        hooks.cancelPlacement();
-        hooks.checkpoint();
-        state.parts = next;
-        hooks.rebuild();
-        notify('段 ' + stage + ' と段 ' + (stage + direction) + ' をまるごと入れ替えました');
+        notify(partName(part) + ' の段を新しく作りました · 段 ' + String(part.stage).padStart(2, '0'));
       } catch (e) {
         notify(errorMessage(e));
       }
@@ -468,11 +466,18 @@ function attitudeCheck({stage, mass, turn, turnRcs}: StageAuthority): [boolean, 
   ];
 }
 export function updateInfo() {
+  updateCraftWill();
   refreshPanels();
   designStatistics();
 }
 let powerParts: HTMLDetailsElement | null = null;
-const SUN_TEXT = {none: '', shadow: '天体の影の中', edge: 'パネルが太陽を向いていない', lit: ''};
+const SUN_TEXT = {
+  folded: '太陽翼をたたんでいます',
+  none: '',
+  shadow: '天体の影の中',
+  edge: 'パネルが太陽を向いていない',
+  lit: ''
+};
 /** The electricity part by part under the vessel's power line, while in flight. */
 function updatePowerParts(f: Flight | null): void {
   if (!powerParts) {

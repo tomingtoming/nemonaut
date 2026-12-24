@@ -1,4 +1,4 @@
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {DOCK_LIMITS, type DockingStatus} from './docking.js';
 import {floatingWindow} from './floating-window.js';
 import {element, closest} from './dom.js';
@@ -95,8 +95,8 @@ export function mountDockingWindow(
     const flight = getFlight(),
       active = !!flight;
     if (flight) {
-      const blocks = flight.parts.filter(p => PARTS[p.type].monoprop),
-        capacity = blocks.reduce((n, p) => n + (PARTS[p.type].monoprop ?? 0), 0),
+      const blocks = flight.parts.filter(p => spec(p).monoprop),
+        capacity = blocks.reduce((n, p) => n + (spec(p).monoprop ?? 0), 0),
         remaining = blocks.reduce((n, p) => n + (flight.fuel.get(p.id) || 0), 0),
         available = blocks.some(p => p.fuelEnabled !== false && (flight.fuel.get(p.id) || 0) > 0);
       const state = !capacity

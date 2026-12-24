@@ -1,4 +1,4 @@
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {fleet, type FleetNode} from './fleet.js';
 import {surfaceClearance, type DescentVessel} from './descent.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
@@ -35,13 +35,13 @@ export function deliveryTelemetry(
   const center = centerOfMass(v);
   const distance = deliveryDistance(center, v.universalTime, site),
     speed = surfaceRelativeVelocity(center, v.vel, v.universalTime).length();
-  const probe = v.parts.find(p => PARTS[p.type].surfaceObservation === true),
-    solar = v.parts.some(p => (PARTS[p.type].solarPower ?? 0) > 0);
+  const probe = v.parts.find(p => spec(p).surfaceObservation === true),
+    solar = v.parts.some(p => (spec(p).solarPower ?? 0) > 0);
   const sources = surfaceOrigins(
     v.parts.map(p => p.id),
     launchOrigins(history)
   );
-  const transport = v.parts.some(p => PARTS[p.type].wheel || PARTS[p.type].thrust);
+  const transport = v.parts.some(p => spec(p).wheel || spec(p).thrust);
   let reason = '';
   if (practice || !sources) reason = '通常出発が必要';
   else if (v.crashed || [...v.thermal.values()].some(s => s.failed)) reason = '機体損傷';

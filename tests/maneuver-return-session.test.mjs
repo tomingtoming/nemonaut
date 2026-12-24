@@ -72,7 +72,7 @@ test('automatic lunar return uses the stored start exactly once and retains an a
     assert.equal(f.throttle, 0);
     assert.ok(first >= p.startTime && first < p.startTime + 0.02);
     const exit = advanceCoastFleet(f, 20000, {maxSteps: 10000});
-    assert.equal(exit.reason, '月重力圏の境界');
+    assert.equal(exit.reason, 'モナカ重力圏の境界');
     for (let i = 0; i < 120 && f.orbit.bodyId === 'moon'; i++) f.step(1);
     assert.equal(f.orbit.bodyId, 'planet');
     assert.ok(f.orbit.periapsis > 10000 && f.orbit.periapsis < 70000);

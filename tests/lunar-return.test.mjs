@@ -82,7 +82,7 @@ test('Actual finite return burn escapes the moon and stops coast before the pare
     f.throttle = 0;
     assert.ok(f.maneuver.complete);
     const exit = advanceCoastFleet(f, 20000, {maxSteps: 10000});
-    assert.equal(exit.reason, '月重力圏の境界');
+    assert.equal(exit.reason, 'モナカ重力圏の境界');
     for (let j = 0; j < 120 && f.orbit.bodyId === 'moon'; j++) f.step(1);
     assert.equal(f.orbit.bodyId, 'planet');
     assert.ok(Math.abs(f.orbit.periapsis - p.finite.exit.orbit.periapsis) < 1000);

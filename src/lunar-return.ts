@@ -1,8 +1,11 @@
 import * as T from 'three';
 import {terminalBurnThrottle} from './maneuver-thrust-profile.js';
+import {orbitingById, satelliteById} from './bodies.js';
+import {named} from './body-names.js';
 import {
-  MOON,
   bodyState,
+  circlesMoon,
+  referenceBody,
   bodyOrbitState,
   advanceCelestialOrbit,
   type OrbitState,
@@ -58,34 +61,37 @@ export interface LunarReturnPlan extends LunarReturnSearch {
 export interface LunarReturnVessel extends LunarCaptureVessel {
   networks: Pick<FuelNetworks, 'groups'>;
 }
+/** Where a path leaves the sphere of influence of the moon or the planet it is about; null when it stays. */
 export function lunarEscape(position: T.Vector3, velocity: T.Vector3, time: number): LunarEscape | null {
-  const moon = bodyState(MOON, time),
+  const body = orbitingById(referenceBody(position, time).id);
+  if (!body) return null;
+  const moon = bodyState(body, time),
     r = position.clone().sub(moon.position),
     v = velocity.clone().sub(moon.velocity);
-  if (r.length() >= MOON.sphereOfInfluence || v.lengthSq() / 2 - MOON.mu / r.length() <= 0) return null;
+  if (v.lengthSq() / 2 - body.mu / r.length() <= 0) return null;
   let high = 60,
     at: BodyState | undefined;
   for (let i = 0; i < 16; i++) {
-    at = keplerDrift(r, v, MOON.mu, high);
-    if (at.position.length() >= MOON.sphereOfInfluence) break;
+    at = keplerDrift(r, v, body.mu, high);
+    if (at.position.length() >= body.sphereOfInfluence) break;
     high *= 2;
   }
-  if (!at || at.position.length() < MOON.sphereOfInfluence) return null;
+  if (!at || at.position.length() < body.sphereOfInfluence) return null;
   let low = 0;
   for (let i = 0; i < 40; i++) {
     const mid = (low + high) / 2,
-      next = keplerDrift(r, v, MOON.mu, mid);
-    if (next.position.length() < MOON.sphereOfInfluence) low = mid;
+      next = keplerDrift(r, v, body.mu, mid);
+    if (next.position.length() < body.sphereOfInfluence) low = mid;
     else high = mid;
   }
   // A millisecond past the crossing avoids ambiguous floating-point membership at the SOI.
-  at = keplerDrift(r, v, MOON.mu, high + 0.001);
+  at = keplerDrift(r, v, body.mu, high + 0.001);
   const epoch = time + high + 0.001,
-    endMoon = bodyState(MOON, epoch);
+    endMoon = bodyState(body, epoch);
   const pos = at.position.add(endMoon.position),
     vel = at.velocity.add(endMoon.velocity),
     orbit = bodyOrbitState(pos, vel, epoch);
-  if (orbit.bodyId !== 'planet') return null;
+  if (orbit.bodyId !== body.parent) return null;
   return {time: epoch, position: pos, velocity: vel, orbit};
 }
 
@@ -94,7 +100,7 @@ export function lunarEscape(position: T.Vector3, velocity: T.Vector3, time: numb
  * leave or does not come back to it.
  */
 export function homePeriapsis(o: OrbitState): number | null {
-  if (o.bodyId !== 'moon' || o.energy <= 0) return null;
+  if (!satelliteById(o.bodyId) || o.energy <= 0) return null;
   const exit = lunarEscape(
     o.r.clone().add(o.center),
     o.relativeVelocity.clone().add(o.bodyVelocity),
@@ -102,9 +108,8 @@ export function homePeriapsis(o: OrbitState): number | null {
   );
   return exit && exit.orbit.energy < 0 ? exit.orbit.periapsis : null;
 }
-/** About the Moon, but on no closed orbit: the craft leaves its sphere of influence again (or hits it first). */
-export const passesMoon = (o: OrbitState): boolean =>
-  o.bodyId === 'moon' && !(o.energy < 0 && o.apoapsis + MOON.radius < MOON.sphereOfInfluence);
+/** About a moon, but on no closed orbit: the craft leaves its sphere of influence again (or hits it first). */
+export const passesMoon = (o: OrbitState): boolean => !!satelliteById(o.bodyId) && !circlesMoon(o);
 
 export function returnCandidate(
   position: T.Vector3,
@@ -114,7 +119,7 @@ export function returnCandidate(
 ): ReturnCandidate | null {
   if (!Number.isFinite(deltaV) || deltaV <= 0) throw Error('帰還噴射量が不正です');
   const orbit = bodyOrbitState(position, velocity, time);
-  if (orbit.bodyId !== 'moon') return null;
+  if (!satelliteById(orbit.bodyId)) return null;
   const impulse = orbit.relativeVelocity.clone().normalize().multiplyScalar(deltaV),
     afterVelocity = velocity.clone().add(impulse),
     exit = lunarEscape(position, afterVelocity, time);
@@ -142,20 +147,15 @@ export function searchLunarReturn(
   )
     throw Error('帰還探索条件が不正です');
   const orbit = bodyOrbitState(position, velocity, time);
-  if (
-    orbit.bodyId !== 'moon' ||
-    orbit.energy >= 0 ||
-    orbit.periapsis < 1000 ||
-    orbit.apoapsis + MOON.radius >= MOON.sphereOfInfluence
-  )
-    throw Error('月重力圏内の安全な周回軌道から計画してください');
+  if (!circlesMoon(orbit) || orbit.periapsis < 1000)
+    throw Error(named('モナカ重力圏内の安全な周回軌道から計画してください', orbit.body));
   let best: ReturnCandidate | null = null;
   for (let phase = 0; phase < phases; phase++) {
     const delay = preparation + (orbit.period * phase) / phases,
       epoch = time + delay,
       at = coastDrift(position, velocity, time, delay),
       o = bodyOrbitState(at.position, at.velocity, epoch);
-    const minimum = Math.sqrt((2 * MOON.mu) / o.r.length()) - o.speed;
+    const minimum = Math.sqrt((2 * orbit.body.mu) / o.r.length()) - o.speed;
     let prior: ReturnCandidate | null = null;
     for (const excess of [5, 20, 50, 100, 175, 275, 400, 600, 900]) {
       const candidate = returnCandidate(at.position, at.velocity, epoch, minimum + excess);
@@ -237,9 +237,12 @@ const PASS_LEAD = 90;
 const PASS_MISS = 500;
 /** Why there is no burn left on this pass. */
 export const passTooLate = (o: OrbitState): string =>
-  o.periapsis < 0 && o.vertical < 0
-    ? 'まもなく月面に当たります。母星へ帰る噴射は間に合いません。すぐに月面から離れる向き（天頂）へ噴射してください'
-    : 'まもなく月の重力圏を出ます。出たあとで、同じ「母星へ帰る」から作れます';
+  named(
+    o.periapsis < 0 && o.vertical < 0
+      ? 'まもなくモナカに当たります。母星へ帰る噴射は間に合いません。すぐにモナカから離れる向き（天頂）へ噴射してください'
+      : 'まもなくモナカの重力圏を出ます。出たあとで、同じ「母星へ帰る」から作れます',
+    o.body
+  );
 /**
  * The return from a path that only passes the Moon: the cheapest burn on it (home-pass.ts), its middle at the
  * moment found, turned a little so that the burn as it is flown, which takes its time, comes home at the aim.
@@ -304,10 +307,18 @@ function passReturnPlan(
   if (!home || home.energy >= 0 || home.periapsis < 10000 || home.periapsis >= PLANET.atmosphereTop)
     made.warnings.push('有限時間の噴射では母星の大気へ安全に接近する範囲に入りません');
   else {
-    const again = followEncounter(home)?.enter,
+    const pass = followEncounter(home),
+      again = pass?.enter,
       low = apsisPlan(home).periapsis?.time ?? 0;
     if (again != null && again < home.universalTime + low)
-      made.warnings.push('帰り道がもう一度月の重力圏を通ります。月の重力圏を出たあとで作ってください');
+      made.warnings.push(
+        pass?.body.id === o.bodyId
+          ? named(
+              '帰り道がもう一度モナカの重力圏を通ります。モナカの重力圏を出たあとで作ってください',
+              o.body
+            )
+          : named('帰り道がモナカの重力圏を通ります。時間をおいて作り直してください', pass?.body)
+      );
   }
   made.ready = made.warnings.length === 0;
   return made;
@@ -335,7 +346,7 @@ export function lunarReturnPlan(
   if (!plan.burn.enough) plan.warnings.push('現在の点火段では推進剤が不足しています');
   if (plan.startTime - vessel.universalTime < 60) plan.warnings.push('姿勢調整の60秒を確保できません');
   const orbit = bodyOrbitState(plan.position, plan.velocity, plan.time);
-  if (plan.burn.duration > Math.sqrt(orbit.r.length() ** 3 / MOON.mu) * 0.1)
+  if (plan.burn.duration > Math.sqrt(orbit.r.length() ** 3 / orbit.body.mu) * 0.1)
     plan.warnings.push('噴射が長すぎてこの帰還案の適用範囲を越えます');
   plan.finite = plan.warnings.length ? null : predictReturnBurn(vessel, plan);
   if (

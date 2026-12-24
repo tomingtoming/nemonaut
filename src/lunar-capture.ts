@@ -1,6 +1,8 @@
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
-import {bodyOrbitState, MOON} from './celestial.js';
+import {spec, type Part} from './catalog.js';
+import {satelliteById} from './bodies.js';
+import {named} from './body-names.js';
+import {bodyOrbitState} from './celestial.js';
 import {apsisPlan} from './orbit-plan.js';
 import {coastDrift} from './coast-orbit.js';
 import {fuelNetworks, engineBurn, type EngineSet} from './resources.js';
@@ -55,11 +57,7 @@ export interface LunarCapturePlan {
 export function captureBurnEstimate(vessel: BurnEstimateVessel, deltaV: number): CaptureBurnEstimate {
   if (!Number.isFinite(deltaV) || deltaV <= 0) throw Error('減速量が不正です');
   const engines = vessel.parts.filter(
-    p =>
-      vessel.started &&
-      vessel.active.has(p.id) &&
-      PARTS[p.type].thrust &&
-      PARTS[p.type].thrustMedium === 'independent'
+    p => vessel.started && vessel.active.has(p.id) && spec(p).thrust && spec(p).thrustMedium === 'independent'
   );
   if (!engines.length) throw Error('点火済みのロケットエンジンが必要です（スロットルは0）');
   for (const p of engines) {
@@ -107,15 +105,18 @@ export function lunarCapturePlan(vessel: LunarCaptureVessel): LunarCapturePlan {
   const time = vessel.universalTime,
     pos = centerOfMass(vessel),
     orbit = bodyOrbitState(pos, vessel.vel, time);
-  if (orbit.bodyId !== 'moon') throw Error('月重力圏へ入ってから計画してください');
+  const moon = satelliteById(orbit.bodyId),
+    about = (text: string) => named(text, moon);
+  if (!moon) throw Error('衛星の重力圏へ入ってから計画してください');
   if (vessel.throttle !== 0) throw Error('スロットルを0にしてから計画してください');
-  if (orbit.energy < 0 && orbit.apoapsis + MOON.radius < MOON.sphereOfInfluence)
-    throw Error('既に月重力圏内の周回軌道です');
-  if (orbit.vertical >= 0) throw Error('月の近点を通過済みです。次回の接近を計画してください');
-  if (orbit.periapsis < 1000) throw Error('近点が月面に近すぎます。先に衝突を避ける軌道へ修正してください');
+  if (orbit.energy < 0 && orbit.apoapsis + moon.radius < moon.sphereOfInfluence)
+    throw Error(about('既にモナカ重力圏内の周回軌道です'));
+  if (orbit.vertical >= 0) throw Error(about('モナカの近点を通過済みです。次回の接近を計画してください'));
+  if (orbit.periapsis < 1000)
+    throw Error(about('近点がモナカに近すぎます。先に衝突を避ける軌道へ修正してください'));
   const peri = apsisPlan(orbit).periapsis;
   if (!peri || peri.time === null || !Number.isFinite(peri.time) || peri.time <= 0)
-    throw Error('月の近点を通過済み、または到達時刻を求められません');
+    throw Error(about('モナカの近点を通過済み、または到達時刻を求められません'));
   if (peri.deltaV === null) throw Error('近点での減速量を求められません');
   const deltaV = -peri.deltaV;
   if (!(deltaV > 0.5)) throw Error('近点での減速量を求められません');
@@ -124,14 +125,14 @@ export function lunarCapturePlan(vessel: LunarCaptureVessel): LunarCapturePlan {
     startTime = midTime - burn.duration / 2;
   const at = coastDrift(pos, vessel.vel, time, peri.time),
     atOrbit = bodyOrbitState(at.position, at.velocity, midTime);
-  if (atOrbit.bodyId !== 'moon') throw Error('近点の前に月重力圏を離れる軌道です');
+  if (atOrbit.bodyId !== moon.id) throw Error(about('近点の前にモナカ重力圏を離れる軌道です'));
   const impulse = atOrbit.relativeVelocity.clone().normalize().multiplyScalar(-deltaV),
     afterVelocity = at.velocity.clone().add(impulse),
     afterOrbit = bodyOrbitState(at.position, afterVelocity, midTime);
   const warnings: string[] = [];
   if (!burn.enough) warnings.push('現在の点火段では推進剤または噴射時間が不足');
   if (startTime - time < 60) warnings.push('噴射開始までの姿勢調整時間が不足（60秒必要）');
-  const localScale = Math.sqrt((MOON.radius + orbit.periapsis) ** 3 / MOON.mu);
+  const localScale = Math.sqrt((moon.radius + orbit.periapsis) ** 3 / moon.mu);
   if (burn.duration > localScale * 0.1) warnings.push('長時間噴射のため瞬間噴射の予測との差が大きい');
   return {
     time,
@@ -155,7 +156,7 @@ export function captureNode(
   vessel: Pick<LunarCaptureVessel, 'universalTime' | 'time'>
 ): import('./maneuver-node.js').ManeuverNodeRecord {
   if (!plan.ready) throw Error(plan.warnings.join(' / '));
-  if (plan.time !== vessel.universalTime) throw Error('時刻が進んだため月周回案を再計算してください');
+  if (plan.time !== vessel.universalTime) throw Error('時刻が進んだため周回案を再計算してください');
   return {
     universalTime: plan.startTime,
     time: vessel.time + plan.startTime - vessel.universalTime,

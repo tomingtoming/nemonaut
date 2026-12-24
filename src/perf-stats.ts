@@ -151,3 +151,55 @@ export function snapshotText(r: PerfReading, at: Date): string {
     `device ${r.agent}${r.gpu ? `, gpu ${r.gpu}` : ''}`
   ].join('\n');
 }
+
+/** One view of the measured round (perf-course.ts). */
+export type CourseRow = {
+  view: string;
+  /** As it is played, the governor at work: the last seconds' frames, and where the governor ended. */
+  fps: number | null;
+  median: number | null;
+  p95: number | null;
+  rung: number;
+  /** Whether the governor made the craft's skin plain. */
+  plainSkin: boolean;
+  /** Time one picture takes at full quality, ms: as it is, with the plain skin, and without the craft. */
+  full: number | null;
+  plain: number | null;
+  empty: number | null;
+  /** The script's part of it. */
+  cpu: number | null;
+  /** Time to build the craft and get to its first picture, ms. */
+  build: number;
+};
+/** The chip's name out of what a driver calls itself: "ANGLE (ARM, Mali-G715, OpenGL ES 3.2)" is a Mali-G715. */
+export function gpuShort(name: string): string {
+  const known =
+    /Mali-\w+(?: MC\d+)?|Adreno[^,)]*|Apple \w+(?: \w+)?|Radeon[^,()]*|GeForce[^,()]*|Xclipse \w+/.exec(name);
+  return (known ? known[0] : name.slice(0, 40)).trim();
+}
+/** The text of a measured round: short enough to be read on a phone and pasted into a message. */
+export function courseText(rows: readonly CourseRow[], r: PerfReading, at: Date): string {
+  const cell = (v: number | string | null, wide: number) =>
+      (typeof v === 'number' ? v.toFixed(v < 99.95 ? 1 : 0) : (v ?? '-')).padStart(wide),
+    [w, h] = r.buffer ?? [0, 0];
+  return [
+    `Nemonaut perf run ${at.toISOString().slice(0, 16)}Z ${r.build}`,
+    `${r.agent}${r.gpu ? ` / ${gpuShort(r.gpu)}` : ''}`,
+    `${w}x${h} dpr ${r.devicePixelRatio.toFixed(2)} tier ${r.tier ?? '-'}`,
+    'played      fps  ms  p95 rung',
+    ...rows.map(
+      row =>
+        row.view.padEnd(10) +
+        cell(row.fps, 5) +
+        cell(row.median, 5) +
+        cell(row.p95, 5) +
+        `  ${row.rung}${row.plainSkin ? ' plain' : ''}`
+    ),
+    'ms/picture full plain none  cpu',
+    ...rows.map(
+      row =>
+        row.view.padEnd(10) + cell(row.full, 5) + cell(row.plain, 6) + cell(row.empty, 5) + cell(row.cpu, 5)
+    ),
+    'built in ms ' + rows.map(row => Math.round(row.build)).join(' ')
+  ].join('\n');
+}

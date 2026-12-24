@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {PARTS, type Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 export function containingCargoBay(parts: readonly Part[], p: Part): Part | null {
   const seen = new Set<string>();
   let current: Part | undefined = p;
@@ -7,11 +7,11 @@ export function containingCargoBay(parts: readonly Part[], p: Part): Part | null
     seen.add(current.id);
     const parent: string = current.parent;
     current = parts.find(q => q.id === parent);
-    if (current && PARTS[current.type].cargoBay) {
+    if (current && spec(current).cargoBay) {
       const local = new T.Vector3(...p.p)
         .sub(new T.Vector3(...current.p))
         .applyQuaternion(new T.Quaternion().setFromEuler(new T.Euler(...current.r)).invert());
-      const d = PARTS[current.type];
+      const d = spec(current);
       if (local.toArray().every((v, i) => Math.abs(v) < d.size[i] / 2)) return current;
     }
   }

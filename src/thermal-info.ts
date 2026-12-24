@@ -1,6 +1,7 @@
 // Thermal panel: heat-shield ablator summary and the hottest parts
 // of the flight in progress. No import-time side effects.
-import {PARTS} from './catalog.js';
+import {partName} from './shape-names.js';
+import {spec} from './catalog.js';
 import type {Flight, FlightPart} from './core.js';
 import {state} from './app-state.js';
 import {$} from './ui-common.js';
@@ -34,11 +35,11 @@ export function entryHeat(f: Flight): {share: number; name: string} | null {
   )
     for (const p of f.parts) {
       const heat = f.thermal.get(p.id),
-        limit = PARTS[p.type].maxTemperature || 1100,
+        limit = spec(p).maxTemperature || 1100,
         of = heat ? (heat.temperature - COOL) / (limit - COOL) : 0;
       if (of > share) {
         share = of;
-        name = PARTS[p.type].name;
+        name = partName(p);
       }
     }
   const falling = (f.orbit?.vertical ?? 0) <= 0,
@@ -67,8 +68,8 @@ export function updateThermalInfo() {
 function render() {
   const heated = state.flight,
     current = heated ? heated.parts : state.parts,
-    shields = current.filter(p => PARTS[p.type].heatShield),
-    capacity = shields.reduce((n, p) => n + (PARTS[p.type].ablator ?? 0), 0),
+    shields = current.filter(p => spec(p).heatShield),
+    capacity = shields.reduce((n, p) => n + (spec(p).ablator ?? 0), 0),
     remaining = heated ? shields.reduce((n, p) => n + thermalState(heated, p.id).ablator, 0) : capacity,
     list = $('#thermalParts', 'div');
   setText(
@@ -93,7 +94,7 @@ function render() {
   }
   const ordered = [...current].sort((a, b) => {
     const ratio = (p: FlightPart) =>
-      thermalState(heated, p.id).temperature / (PARTS[p.type].maxTemperature || 1100);
+      thermalState(heated, p.id).temperature / (spec(p).maxTemperature || 1100);
     return ratio(b) - ratio(a);
   });
   // One row per part, hottest first; rows are kept and rewritten only where they change.
@@ -101,13 +102,13 @@ function render() {
   while (rows.length > ordered.length) rows[rows.length - 1].remove();
   ordered.forEach((p, i) => {
     const heat = thermalState(heated, p.id),
-      limit = PARTS[p.type].maxTemperature || 1100,
+      limit = spec(p).maxTemperature || 1100,
       row = rows[i] ?? list.appendChild(document.createElement('div')),
       className = 'thermalRow' + (heat.failed ? ' failed' : heat.temperature / limit > 0.8 ? ' hot' : '');
     if (row.className !== className) row.className = className;
     setText(
       row,
-      PARTS[p.type].code +
+      spec(p).code +
         ' · ' +
         heat.temperature.toFixed(0) +
         ' / ' +

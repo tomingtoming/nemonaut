@@ -1,5 +1,6 @@
 import {PLANET} from './planet.js';
-type BodyPhysics = import('./celestial.js').BodyPhysics;
+import {named} from './body-names.js';
+type BodyPhysics = import('./bodies.js').BodyPhysics & {readonly id?: string};
 // The orbit fields apsisPlan reads; a bodyOrbitState result fits. Without a body, the planet is assumed.
 export type ApsisInput = Pick<
   import('./celestial.js').OrbitState,
@@ -37,7 +38,12 @@ export function apsisPlan(o: ApsisInput): ApsisPlan {
     };
   if (body.sphereOfInfluence && body.radius + o.apoapsis >= body.sphereOfInfluence)
     base.caution =
-      '月の重力圏を出る軌道：この先は母星のまわりの道すじです（「全体」で見えます）。月の近点と遠点は月の近くだけの値です';
+      body.id === 'planet'
+        ? '母星の重力圏を出る軌道：この先は太陽のまわりの道すじです（「太陽」で見えます）'
+        : named(
+            'モナカの重力圏を出る軌道：この先は母星のまわりの道すじです（「全体」で見えます）。モナカの近点と遠点はモナカの近くだけの値です',
+            body.id
+          );
   if (!valid) return base;
   if (e < 1e-4 && o.energy < 0) return {...base, kind: 'circular'};
   const rp = body.radius + o.periapsis,
@@ -105,5 +111,7 @@ export function formatDuration(seconds: number): string {
   const s = Math.round(seconds),
     h = Math.floor(s / 3600),
     m = Math.floor((s % 3600) / 60);
+  // About the Sun the minutes of a thousand hours say nothing.
+  if (h >= 1000) return `${h}時間`;
   return h ? `${h}時間 ${m}分 ${s % 60}秒` : `${m}分 ${s % 60}秒`;
 }

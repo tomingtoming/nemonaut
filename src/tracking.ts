@@ -1,14 +1,16 @@
+import type {Shaped} from './shape.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import {pendingBurns} from './burn-schedule.js';
 import {center} from './planet.js';
 import {orbitSegments} from './tracking-orbits.js';
 import {centerOfMass} from './center-of-mass.js';
 import {recoveryStatus} from './vessel-recovery.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {loadFlight, saveFlight, type SavedFlight} from './flight-save.js';
 import {fleet, canControl, selectVessel} from './fleet.js';
-const anchor = (v: {parts: readonly {id: string; type: string}[]}): string =>
-  (v.parts.find(p => PARTS[p.type].control) || v.parts[0]).id;
+import {playerName} from './player-name.js';
+const anchor = (v: {parts: readonly (Shaped & {id: string})[]}): string =>
+  (v.parts.find(p => spec(p).control) || v.parts[0]).id;
 export interface TrackingOptions {
   includeOrbit?: boolean;
 }
@@ -22,7 +24,9 @@ export function trackingList(
   try {
     return fleet(root).map((v, i) => ({
       id: anchor(v),
-      name: (v.vesselName || record.meta?.name || '飛行') + (i === 0 ? ' / 操作中' : ''),
+      /** The name alone, as it can be changed. */
+      vesselName: playerName(v.vesselName) || '飛行',
+      name: (playerName(v.vesselName) || '飛行') + (i === 0 ? ' / 操作中' : ''),
       bodyName: v.orbit.body.name,
       universalTime: v.universalTime,
       position: includeOrbit ? centerOfMass(v).sub(center).toArray() : undefined,

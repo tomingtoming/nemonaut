@@ -1,3 +1,4 @@
+import {cutText, NAME_LIMIT} from './craft-name.js';
 export interface SeparationVessel {
   vesselName?: string;
   separationCount: number;
@@ -5,7 +6,7 @@ export interface SeparationVessel {
 export function separationName(name: string | null | undefined, number: number): string {
   if (!name) return '';
   const suffix = ' / 分離 ' + number;
-  return name.slice(0, 80 - suffix.length) + suffix;
+  return cutText(name, NAME_LIMIT - suffix.length) + suffix;
 }
 // Older saves have no counter; derive a floor from names without renaming vessels.
 export function restoreSeparationCounters(vessels: readonly SeparationVessel[]): void {

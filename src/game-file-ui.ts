@@ -27,6 +27,7 @@ import {storageKey} from './app-id.js';
 import {state} from './app-state.js';
 import {$, errorMessage, showModal} from './ui-common.js';
 import {persistWorkspace} from './workspace-ui.js';
+import {playerName} from './player-name.js';
 
 const IMPORTED_KEY = storageKey('game-file-imported');
 const describe = (s: GameFileSummary): string =>
@@ -269,7 +270,7 @@ function confirmImport(name: string, content: GameFileContent) {
     'このファイルのゲームに置き換えますか？',
     [
       'ファイル：' +
-        name.slice(0, 80) +
+        playerName(name.slice(0, 80)) +
         (written ? ' · 書き出し ' + written : '') +
         (content.build ? ' · ビルド ' + content.build : ''),
       'ファイルの内容：' + describe(gameFileSummary(content)),

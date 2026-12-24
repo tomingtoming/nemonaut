@@ -227,8 +227,8 @@ test('autopilots that command thrust refuse over a solid motor, and say why', as
   const pad = new Flight([...rocket, strap], 'land'),
     plain = new Flight(preset('launcher'), 'land');
   try {
-    assert.match(ascentReadiness(pad) ?? '', /固体モーター/);
-    assert.doesNotMatch(ascentReadiness(plain) ?? '', /固体モーター/);
+    assert.match(ascentReadiness(pad) ?? '', /固体ブースター/);
+    assert.doesNotMatch(ascentReadiness(plain) ?? '', /固体ブースター/);
   } finally {
     pad.dispose();
     plain.dispose();
@@ -252,4 +252,21 @@ test('spent solid boosters are due for separation; unspent ones and craft withou
   assert.equal(separationDue(parts, fuel, 1), false, 'nothing further to drop');
   const stock = preset('launcher');
   assert.equal(spentSolidsDue(stock, createFuel(stock), 0), false);
+});
+
+test('on the pad the goal names the boosters instead of offering an ascent that would be refused', async () => {
+  const {flightGoal} = await import('../dist/flight-guide.js'),
+    pad = {
+      rocket: true,
+      aircraft: false,
+      fromHome: true,
+      started: false,
+      onGround: true,
+      maxAltitude: 0,
+      chute: 'none'
+    };
+  assert.equal(flightGoal(pad).action, 'ascent');
+  const goal = flightGoal({...pad, boosters: true});
+  assert.equal(goal.action, null);
+  assert.match(goal.text, /固体ブースターを切り離してから/);
 });

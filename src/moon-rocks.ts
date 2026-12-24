@@ -13,8 +13,8 @@
 //    opaque one is right and costs no blending.
 import * as T from 'three';
 import {SUN_LIGHT} from './atmosphere.js';
-import {MOON} from './celestial.js';
-import {SUN_DIRECTION} from './power.js';
+import {MOON, type Satellite} from './bodies.js';
+import {SUNLIGHT} from './sunlight.js';
 import type {RenderTier} from './render-quality.js';
 import {noiseTextures} from './sky-noise.js';
 import {terrainView} from './terrain-view.js';
@@ -100,9 +100,9 @@ export type MoonRocks = {
   mesh: T.Group;
   /**
    * Places the fields for this frame: `eye` and `craft` are the camera and the craft from the Moon's
-   * centre (world axes, metres). The fields empty out as the eye climbs.
+   * centre (world axes, metres), `moon` the one it is. The fields empty out as the eye climbs.
    */
-  view(eye: T.Vector3, craft: T.Vector3): void;
+  view(eye: T.Vector3, craft: T.Vector3, moon?: Satellite): void;
 };
 /**
  * The rock fields for a tier (none on `low`: null). `noiseFrame` takes world axes to the frame the Moon's
@@ -118,9 +118,13 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       rkAlt: {value: 0},
       rkCraft: {value: new T.Vector3()},
       rkEye: {value: new T.Vector3()},
-      rkSun: {value: SUN_DIRECTION},
+      rkSun: {value: SUNLIGHT},
       rkLook: terrainView.look,
       rkNoise: {value: noiseFrame},
+      rkBody: {value: new T.Vector3()},
+      rkAlbedo: {value: new T.Vector2()},
+      rkPlains: {value: new T.Vector2()},
+      rkTint: {value: new T.Vector3()},
       noiseA: {value: noiseTextures().gradient}
     },
     group = new T.Group(),
@@ -131,13 +135,13 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       geometry = rockGeometry(tier === 'high' ? field.detail : 0, count, field.tile, 7331 + index * 97),
       material = new T.MeshLambertMaterial(),
       S = glsl(field.tile),
-      H = glsl(field.tile / 2),
-      R = glsl(MOON.radius);
+      H = glsl(field.tile / 2);
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader =
         `attribute vec4 rock;attribute float shade;
         uniform mat3 rkAxes,rkBasis,rkNoise;uniform vec2 rkTile,rkLook;uniform vec3 rkUp,rkCraft,rkEye,rkSun;
+        uniform vec3 rkBody,rkTint;uniform vec2 rkAlbedo,rkPlains;
         uniform float rkAlt;uniform highp sampler3D noiseA;
         varying vec3 vRockSun,vRockFill;
         vec3 rkRel;\n` +
@@ -147,7 +151,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             `// The rock's place: its tile offset wrapped into the field centred on the eye, in the two of the
             // Moon's axes that lie flattest here; the third follows from the sphere under the eye.
             vec2 dq=mod(rock.xy-rkTile+${H},${S})-${H};
-            float two=2.*(${R}+rkAlt),fall=rkAlt*(2.*${R}+rkAlt);
+            float two=2.*(rkBody.x+rkAlt),fall=rkAlt*(2.*rkBody.x+rkAlt);
             float da=(-(fall+dot(dq,dq))/two-dot(rkUp.xy,dq))/rkUp.z;
             da=(-(fall+dot(dq,dq)+da*da)/two-dot(rkUp.xy,dq))/rkUp.z;
             vec3 root=rkAxes*vec3(dq,da),up=rkBasis[1];
@@ -173,7 +177,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             // The ground's albedo here (the Moon shader's mare and highland), a shade lighter or darker.
             vec3 pn=rkNoise*normalize(rkEye+root);
             float m1=textureLod(noiseA,(pn*1.1+vec3(.2,.6,.4))*.125,0.).x,m2=textureLod(noiseA,(pn*9.+vec3(4.4,1.2,7.7))*.125,0.).x;
-            float ground=mix(.2,.115,smoothstep(.48,.56,m1+(m2-.5)*.18))*(.8+.4*m2);
+            float ground=mix(rkAlbedo.x,rkAlbedo.y,smoothstep(rkPlains.x,rkPlains.y,m1+(m2-.5)*.18))*(.8+.4*m2);
             float albedo=ground*mix(1.,1.55,fract(rock.w*29.3));
             vec3 V=normalize(-rkRel);
             float ndl=max(dot(Nw,rkSun),0.)*smoothstep(-.015,.03,mus),ndv=max(.5*(dot(Nw,V)+dot(up,V)),.05);
@@ -181,8 +185,10 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             // Feet in the dust and in their own shade; faces turned from the sun take the lit ground's bounce.
             float foot=mix(.6,1.,smoothstep(0.,.5*size*squat,local.y));
             float sunlit=${glsl(SUN_LIGHT / Math.PI)}*rkLook.x;
-            vRockSun=vec3(1.,.965,.92)*(albedo*sunlit*diffuse*surge*foot*(1.-shade));
-            vRockFill=vec3(albedo*(ground*sunlit*max(mus,0.)*(.5-.5*dot(Nw,up))*1.2*foot+.0015)*(1.-shade)+.0006*shade);`
+            vRockSun=rkTint*(albedo*sunlit*diffuse*surge*foot*(1.-shade));
+            vRockFill=vec3(albedo*(ground*sunlit*max(mus,0.)*(.5-.5*dot(Nw,up))*1.2*foot+.0015)*(1.-shade)+.0006*shade)
+              // (a block of ice is lit through)
+              +rkBody.z*vec3(.035,.115,.145)*(sunlit*smoothstep(-.02,.25,mus)*(1.-shade)+.04*shade);`
           )
           .replace('#include <worldpos_vertex>', 'vec4 worldPosition=vec4(cameraPosition+rkRel,1.);');
       shader.fragmentShader =
@@ -194,7 +200,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             DirectionalLightShadow rockLight=directionalLightShadows[0];
             rockShadow=getShadow(directionalShadowMap[0],rockLight.shadowMapSize,rockLight.shadowIntensity,rockLight.shadowBias,rockLight.shadowRadius,vDirectionalShadowCoord[0]);
           #endif
-          outgoingLight=vRockSun*rockShadow+vRockFill;
+          outgoingLight=max(vRockSun*rockShadow+vRockFill,0.);
           #include <opaque_fragment>`
         );
     };
@@ -214,8 +220,13 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
     wrap = (v: number) => ((v % PERIOD) + PERIOD) % PERIOD;
   return {
     mesh: group,
-    view(eye, craft) {
-      const height = eye.length() - MOON.radius;
+    view(eye, craft, moon = MOON) {
+      const {radius, surface} = moon,
+        height = eye.length() - radius;
+      uniforms.rkBody.value.set(radius, surface.rocks, surface.look === 'ice' ? 1 : 0);
+      uniforms.rkAlbedo.value.set(...surface.albedo);
+      uniforms.rkPlains.value.set(...surface.plains);
+      uniforms.rkTint.value.set(...surface.tint[0]);
       up.copy(eye).normalize();
       // The lattice lies in the two axes the ground is flattest in; the third is solved from the sphere.
       const parts = up.toArray(),
@@ -245,6 +256,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       for (const field of fields)
         field.geometry.instanceCount = Math.ceil(
           field.count *
+            Math.min(1, surface.rocks) *
             (1 - T.MathUtils.smoothstep(height, Math.min(field.tile, 100), Math.min(field.tile * 2.5, 200)))
         );
     }

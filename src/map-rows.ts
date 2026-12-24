@@ -3,12 +3,15 @@
 // those panels share. No import-time side effects.
 import {setText, setTitle} from './dom.js';
 import {formatDuration} from './orbit-plan.js';
+import {formatAltitude} from './orbit-readout.js';
 
 export type RowTone = '' | 'warn' | 'ok' | 'danger';
 export interface MapRows {
   element: HTMLElement;
   set(key: string, value: string, tone?: RowTone, title?: string): void;
   show(key: string, shown: boolean): void;
+  /** Another name for the row: the moon it is about. */
+  label(key: string, name: string): void;
 }
 export function mapRows(specs: readonly (readonly [key: string, label: string, title?: string])[]): MapRows {
   const list = document.createElement('dl'),
@@ -37,6 +40,9 @@ export function mapRows(specs: readonly (readonly [key: string, label: string, t
       if (cell.dataset.tone !== tone) cell.dataset.tone = tone;
       setTitle(cell, title);
     },
+    label(key, name) {
+      setText(row(key).name, name);
+    },
     show(key, shown) {
       const {name, value} = row(key);
       if (name.hidden === shown) name.hidden = value.hidden = !shown;
@@ -46,7 +52,7 @@ export function mapRows(specs: readonly (readonly [key: string, label: string, t
 /** An altitude as the instruments read it: metres below 10 km, kilometres with one decimal above. */
 export function altitudeText(metres: number): string {
   if (!Number.isFinite(metres)) return '—';
-  return Math.abs(metres) < 9999.5 ? Math.round(metres) + ' m' : (metres / 1000).toFixed(1) + ' km';
+  return formatAltitude(metres).join(' ');
 }
 /** A time to go: tenths under ten seconds, no "0分", "—" when there is none. */
 export function untilText(seconds: number | null | undefined): string {

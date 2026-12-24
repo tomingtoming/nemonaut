@@ -1,8 +1,8 @@
 import * as T from 'three';
-import {VACUUM, atmosphere} from './planet.js';
+import {bodyAir} from './planet.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import {createBodyAerodynamics, bodyDrag} from './body-drag.js';
-import {PARTS, type Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 import {captureBurnEstimate, type BurnEstimateVessel} from './lunar-capture.js';
 import {fuelNetworks, engineBurn} from './resources.js';
 import {coastDrift} from './coast-orbit.js';
@@ -68,10 +68,7 @@ export function finiteBurnPreview(
   )
     throw Error('噴射条件が不正です');
   if (vessel.throttle !== 0) throw Error('スロットルを0にしてから比較してください');
-  if (
-    vessel.parts.some(p => PARTS[p.type].wing) ||
-    [...(vessel.chutes?.values() ?? [])].some(c => c.fraction > 0)
-  )
+  if (vessel.parts.some(p => spec(p).wing) || [...(vessel.chutes?.values() ?? [])].some(c => c.fraction > 0))
     throw Error('翼・展開中のパラシュートを持つ機体は未対応です');
   const estimate = captureBurnEstimate(vessel, deltaV);
   if (!estimate.enough) throw Error('現在の点火段の燃料が不足しています');
@@ -87,9 +84,7 @@ export function finiteBurnPreview(
     networks = fuelNetworks(vessel.parts),
     active = new Set(
       vessel.parts
-        .filter(
-          p => vessel.active.has(p.id) && PARTS[p.type].thrust && PARTS[p.type].thrustMedium === 'independent'
-        )
+        .filter(p => vessel.active.has(p.id) && spec(p).thrust && spec(p).thrustMedium === 'independent')
         .map(p => p.id)
     ),
     direction = impulse.clone().normalize();
@@ -105,10 +100,10 @@ export function finiteBurnPreview(
     let count = 0;
     while (delivered < deltaV - tolerance - 1e-9) {
       const orbit = bodyOrbitState(pos, vel, time);
-      if ((orbit.altitude < 50000 && orbit.bodyId === 'planet') || orbit.altitude < 1000)
+      if ((orbit.altitude < 50000 && orbit.body.atmosphereTop > 0) || orbit.altitude < 1000)
         throw Error('噴射中に低高度へ入るため熱・接地を含む予測が必要です');
       atmospheric ||= orbit.altitude < orbit.body.atmosphereTop;
-      const air = orbit.bodyId === 'planet' ? atmosphere(orbit.altitude) : VACUUM,
+      const air = bodyAir(orbit.body, orbit.altitude),
         relative = surfaceRelativeVelocity(pos, vel, time, orbit.body);
       const before = new Map<string, number>(fuel),
         beforeMass = sum(fuel),
@@ -144,7 +139,7 @@ export function finiteBurnPreview(
       if (time - startTime > 1200) throw Error('噴射の計算時間上限に達しました');
     }
     const orbit = bodyOrbitState(pos, vel, time);
-    if ((orbit.altitude < 50000 && orbit.bodyId === 'planet') || orbit.altitude < 1000)
+    if ((orbit.altitude < 50000 && orbit.body.atmosphereTop > 0) || orbit.altitude < 1000)
       throw Error('噴射中に低高度へ入るため熱・接地を含む予測が必要です');
     points.push(pos.clone());
     return {

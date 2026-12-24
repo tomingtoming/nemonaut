@@ -11,7 +11,7 @@ import {solidBurning, SOLID_BURNING} from './resources.js';
 import * as T from 'three';
 import {transferBurnTiming} from './timed-rendezvous.js';
 import {canControl} from './fleet.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {attitudeTarget} from './navigation.js';
 import {bodyOrbitState} from './celestial.js';
 import {terminalBurnDuration} from './maneuver-thrust-profile.js';
@@ -411,9 +411,9 @@ export class ManeuverSession {
     const engines = f.parts.filter(
       p =>
         f.active.has(p.id) &&
-        PARTS[p.type].thrust &&
-        PARTS[p.type].thrustMedium !== 'air' &&
-        PARTS[p.type].thrustMedium !== 'water'
+        spec(p).thrust &&
+        spec(p).thrustMedium !== 'air' &&
+        spec(p).thrustMedium !== 'water'
     );
     if (!engines.some(p => f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0))) {
       this.stop('failed', '燃料切れ · 噴射未達');

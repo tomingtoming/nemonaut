@@ -9,7 +9,7 @@ import {angularAcceleration, attitudeAuthority, turnTimeLeft} from './attitude-a
 import {wheelsFallShort} from './autopilot-power.js';
 import {SEPARATE, forecastEntry, airIn, type Capsule, type EntryForecast} from './capsule-forecast.js';
 import {aimEntry, planEntry, type EntryPlan} from './capsule-plan.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {PRIMARY, bodyState, referenceBody} from './celestial.js';
 import type {Flight} from './core.js';
 import {availableEngineForce} from './descent.js';
@@ -222,7 +222,7 @@ export class CapsuleLanding {
   private lit(f: Flight): boolean {
     for (let i = 0; i < 9 && !availableEngineForce(f, 0, 0).lengthSq(); i++) {
       if (!this.stages || !this.stages.presses) break;
-      const ahead = f.parts.some(p => PARTS[p.type].thrust && p.stage > f.stage);
+      const ahead = f.parts.some(p => spec(p).thrust && p.stage > f.stage);
       if (f.started && !ahead) break;
       const before = f.stage;
       f.stageNext();

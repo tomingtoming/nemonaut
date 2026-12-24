@@ -29,7 +29,7 @@ test('surface descent removes planetary rotation and accounts for pressure and f
       f.stats = statistics(f.parts, f.fuel, f.ballast, f.thermal);
       d = descentTelemetry(f);
       assert.ok(d.hoverThrottle < heavy);
-      assert.doesNotMatch(descentGuidance(d), /月/);
+      assert.doesNotMatch(descentGuidance(d), /モナカ/);
     } finally {
       f.dispose();
     }

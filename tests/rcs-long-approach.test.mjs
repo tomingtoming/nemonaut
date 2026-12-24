@@ -6,6 +6,7 @@ import {preset} from '../dist/catalog.js';
 import {undockVessel, dockVessels, dockingStatus} from '../dist/docking.js';
 import {portGuidance} from '../dist/port-navigation.js';
 import {setTarget} from '../dist/relative-navigation.js';
+import '../dist/practice-craft.js';
 test('RCS forces approach from 56 m with lateral offset and dock without teleporting', () => {
   let f = new Flight(preset('docking'), 'orbit');
   f = undockVessel(f, f.parts.find(p => p.dockPartner).id);
@@ -39,7 +40,7 @@ test('RCS forces approach from 56 m with lateral offset and dock without telepor
     assert.ok(g.speed < 0.03);
     assert.ok([...f.fuel.values()].reduce((a, b) => a + b, 0) < 48);
     f = dockVessels(f, b, ai, bi);
-    assert.equal(f.parts.length, 14);
+    assert.equal(f.parts.length, 18);
     assert.equal(f.detached.length, 0);
   } finally {
     f.dispose();

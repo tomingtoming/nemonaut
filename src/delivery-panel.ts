@@ -18,6 +18,7 @@ import {
 } from './delivery-sites.js';
 import {deliveryTelemetry} from './surface-delivery.js';
 import {element, missing, setText} from './dom.js';
+import {playerName} from './player-name.js';
 const key = storageKey('delivery-guide');
 export type DeliveryStationVessel = import('./surface-survey.js').SurveyVessel &
   import('./observation.js').ObservationStatusVessel &
@@ -279,7 +280,7 @@ export function mountDeliveryPanel(
       element(window.content, '.deliveryConditions', 'details').hidden = precise;
       if (station)
         text.textContent = station.vessel
-          ? (station.vessel.vesselName || '観測機') +
+          ? (playerName(station.vessel.vesselName) || '観測機') +
             ' · ' +
             (station.damaged ? '損傷' : station.landed ? '接地' : '飛行中') +
             ' · 観測点から ' +

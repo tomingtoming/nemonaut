@@ -3,10 +3,10 @@
 // Nothing is estimated here: the day is run through with the functions that fly it (the sun's direction and
 // the shadow and the panels of power.ts, the heat loop of vessel-heat.ts). The air of this planet is equally
 // warm by day and by night, and at the equator both are equally long: neither is in the table. Pure: no DOM.
-import {Quaternion, Vector3} from 'three';
+import {Quaternion} from 'three';
 import {deliverySitePosition, type DeliverySite} from './delivery-sites.js';
-import {bodyUp} from './celestial.js';
-import {inEclipse, solarGeneration, SUN_DIRECTION, type PowerPart} from './power.js';
+import {bodyUp, sunward} from './celestial.js';
+import {inEclipse, solarGeneration, type PowerPart} from './power.js';
 import {atmosphere} from './planet.js';
 import {OBSERVATION_POWER} from './observation.js';
 import {PRIMARY_ROTATION_PERIOD, surfaceOrientation} from './surface-frame.js';
@@ -54,7 +54,7 @@ export function dayAndNight(site: DeliverySite, observer: Observer | null, now: 
         airTemperature: air.temperature
       }).temperature;
     if (i < STEPS) continue;
-    const sun = 90 - (bodyUp(at, time).angleTo(new Vector3().copy(SUN_DIRECTION)) * 180) / Math.PI,
+    const sun = 90 - (bodyUp(at, time).angleTo(sunward(at, time)) * 180) / Math.PI,
       more = dark ? Math.min : Math.max;
     period.sun = more(period.sun, sun);
     if (!observer || !q) continue;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {preset} from '../dist/catalog.js';
+import {preset, spec} from '../dist/catalog.js';
 import {launchWorld} from '../dist/world-operations.js';
 import {worldFromFlight, flightFromWorld, validateWorld} from '../dist/world-save.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
@@ -9,7 +9,9 @@ import {deliverySitePosition, DELIVERY_SITE, DELIVERY_SITES} from '../dist/deliv
 import {recordFlightChallenges} from '../dist/precision-landing.js';
 import {surfaceRelativeVelocity, PRIMARY_ROTATION_PERIOD} from '../dist/surface-frame.js';
 import {descentTelemetry} from '../dist/descent.js';
+import {engineMaxThrust} from '../dist/resources.js';
 import {center} from '../dist/planet.js';
+import '../dist/practice-craft.js';
 // Test-only guidance supplies SAS attitude targets and throttle, never position or velocity.
 for (const [site, epoch] of [
   [DELIVERY_SITE, 0],
@@ -28,6 +30,7 @@ for (const [site, epoch] of [
       max = 0;
     f.stageNext();
     f.sas = true;
+    const full = engineMaxThrust(f.parts.find(p => spec(p).thrust));
     try {
       for (let i = 0; i < 120 * 360 && !f.crashed; i++) {
         const com = f.pos.clone().add(f.stats.com.clone().applyQuaternion(f.q)),
@@ -57,7 +60,7 @@ for (const [site, epoch] of [
           new T.Vector3(0, 1, 0),
           acceleration.clone().normalize()
         );
-        f.throttle = T.MathUtils.clamp((acceleration.length() * f.stats.mass) / 45000, 0, 1);
+        f.throttle = T.MathUtils.clamp((acceleration.length() * f.stats.mass) / full, 0, 1);
         if (phase === 'descend' && f.telemetry.groundContact) f.throttle = 0;
         f.step(1 / 120);
         history = recordFlightChallenges(history, f);

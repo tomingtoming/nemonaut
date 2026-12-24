@@ -1,13 +1,13 @@
 // Longitudinal trim for the approach: the steady speed, angle of attack, elevator and throttle on a
 // 3° descent, searched over speed. An estimate, not an admission or safety guarantee.
 import * as T from 'three';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {partRotation, partCenter, aeroPoint, craftSurfaceForces, controlDeflection} from './aero.js';
 import {engineMaxThrust, fuelNetworks, thrustLapse, thrustMachFactor} from './resources.js';
 import {bodyDrag, type BodyAerodynamics} from './body-drag.js';
 import {wingAspects, type WingSurface} from './wing-aspect.js';
 import {AOA_LIMIT, mainWings, wingAngleOfAttack} from './aoa-protection.js';
-import {wingSections, sectionCamberLift} from './wing-section.js';
+import {wingSections, deflected, sectionCamberLift} from './wing-section.js';
 import {
   hasStabilizerTrim,
   stabilizerDeflection,
@@ -38,8 +38,12 @@ export interface TrimAir {
   flapStage?: number;
 }
 /** The sections of `parts` with the flaps at `stage` and the spoilers in. */
-function stageSections(parts: LandingTrimFlight['parts'], stage: number): Map<string, WingSectionState> {
-  return wingSections(parts, p => PARTS[p.type].flapAngles?.[stage - 1] ?? 0);
+function stageSections(
+  parts: LandingTrimFlight['parts'],
+  stage: number,
+  aspects?: ReadonlyMap<string, number>
+): Map<string, WingSectionState> {
+  return wingSections(parts, p => spec(p).flapAngles?.[stage - 1] ?? 0, 0, aspects);
 }
 export interface TrimPoint extends TrimAir {
   speed: number;
@@ -76,8 +80,8 @@ export function planLandingTrim(
 ): LandingPlan | null {
   if (flapStage !== undefined) return planAtStage(f, density, gravity, flapStage, Infinity);
   let best = planAtStage(f, density, gravity, 0, Infinity);
-  const settings = f.parts.find(p => PARTS[p.type].fowler)?.type;
-  const stages = settings ? (PARTS[settings].flapAngles?.length ?? 0) : 0;
+  const settings = f.parts.find(p => spec(p).fowler);
+  const stages = settings ? (spec(settings).flapAngles?.length ?? 0) : 0;
   for (let stage = stages; stage >= 1; stage--) {
     const plan = planAtStage(f, density, gravity, stage, best?.speed ?? Infinity);
     if (plan && (!best || plan.speed < best.speed)) best = plan;
@@ -105,7 +109,7 @@ function planAtStage(
   let area = 0,
     lift = 0;
   for (const p of f.parts) {
-    const wing = PARTS[p.type].wing;
+    const wing = spec(p).wing;
     if (!wing || trimmedBy(p, byId)) continue;
     const w = wing * new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2,
       s = sections.get(p.id);
@@ -172,7 +176,7 @@ export function trimForces(
   for (const group of fuelNetworks(f.parts).groups) {
     if (!group.tanks.some(p => (f.fuel.get(p.id) || 0) > 0)) continue;
     for (const p of group.engines) {
-      if (PARTS[p.type].thrustMedium !== 'air' || !f.active.has(p.id)) continue;
+      if (spec(p).thrustMedium !== 'air' || !f.active.has(p.id)) continue;
       const engine = new T.Vector3(0, 1, 0)
         .applyQuaternion(partRotation(p))
         // A turbofan's thrust falls with Mach even on the approach (resources.ts thrustMachFactor): take it at
@@ -204,27 +208,28 @@ export function trimForces(
   let stalled = false;
   // The flight keeps its surfaces' aspect ratios; a bare part list is grouped here.
   const aspects = f.wingAspect ?? wingAspects(f.parts);
-  const sections = stageSections(f.parts, flapStage);
+  const sections = stageSections(f.parts, flapStage, aspects);
   const wings = new T.Vector3(),
     byId = new Map(f.parts.map(p => [p.id, p]));
+  const deflection = (p: (typeof f.parts)[number]) =>
+    controlDeflection(p, f.stats.com, {pitch: pitchCommand}) + stabilizerDeflection(p, byId, stabilizer);
   // The surfaces' forces with the downwash between them, as the flight has them.
   const forces = craftSurfaceForces(f.parts, {
     velocity,
     density,
     soundSpeed: Infinity,
-    deflection: p =>
-      controlDeflection(p, f.stats.com, {pitch: pitchCommand}) + stabilizerDeflection(p, byId, stabilizer),
+    deflection,
     aspects,
     surfaces: f.wingSurface,
     sections
   });
   for (const p of f.parts) {
-    const d = PARTS[p.type],
+    const d = spec(p),
       a = forces.get(p.id);
     // craftSurfaceForces gives every wing part its force.
     if (!d.wing || !a) continue;
     const rotation = partRotation(p),
-      section = sections.get(p.id);
+      {section} = deflected(p, deflection(p), sections.get(p.id), (density * velocity.lengthSq()) / 2);
     wings.add(a.force);
     torque.add(aeroPoint(p).sub(f.stats.com).cross(a.force));
     // A cambered section's added lift acts a quarter chord behind the panel's aerodynamic centre.
@@ -311,11 +316,11 @@ export function takeoffStabilizer(
   // The engines the craft takes off on: every air-breathing engine, lit or not yet.
   f = {
     ...f,
-    active: new Set(f.parts.filter(p => PARTS[p.type].thrustMedium === 'air').map(p => p.id))
+    active: new Set(f.parts.filter(p => spec(p).thrustMedium === 'air').map(p => p.id))
   };
   let area = 0;
   for (const p of f.parts) {
-    const wing = PARTS[p.type].wing;
+    const wing = spec(p).wing;
     if (wing) area += wing * new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2;
   }
   const speed = Math.sqrt((2 * f.stats.mass * gravity) / (density * Math.max(area, 1e-6) * 4.5 * 12 * rad));

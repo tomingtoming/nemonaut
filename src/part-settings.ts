@@ -1,5 +1,5 @@
 import {axisLabel, pitchKeys, yawKeys} from './flight-keyboard.js';
-import {PARTS, type Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 // These per-part switches also have an independent vessel-wide master switch.
 export const equipmentSwitches = [
   {key: 'reactionEnabled', capability: 'reactionTorque', label: 'リアクションホイール', keys: ''},
@@ -18,6 +18,7 @@ export type PartToggleKey =
   | 'controlPitch'
   | 'controlYaw'
   | 'controlRoll'
+  | 'steeringReverse'
   | EquipmentKey;
 export type SettablePart = Part &
   Partial<Record<PartToggleKey, boolean>> & {thrustLimit?: number; fuelLoad?: number; controlLimit?: number};
@@ -25,7 +26,7 @@ export type PartSettingRow =
   | {key: string; label: string; type: 'boolean'; value: boolean}
   | {key: string; label: string; type: 'number'; value: number; max: number; step: number; unit: string};
 export function partSettings(p: SettablePart): PartSettingRow[] {
-  const d = PARTS[p.type];
+  const d = spec(p);
   const toggles: [unknown, PartToggleKey, string][] = [
     // A solid motor's grain is not a tank to switch off: that would be a way to stop it.
     [(d.fuel || d.monoprop) && !d.solidMotor, 'fuelEnabled', '燃料使用'],
@@ -39,7 +40,8 @@ export function partSettings(p: SettablePart): PartSettingRow[] {
       d[capability],
       key,
       label
-    ])
+    ]),
+    [d.steer, 'steeringReverse', '逆向きに操舵']
   ];
   const rows: PartSettingRow[] = toggles
     .filter(([yes]) => yes)
@@ -47,15 +49,18 @@ export function partSettings(p: SettablePart): PartSettingRow[] {
       key,
       label,
       type: 'boolean',
-      // A separator passes fuel only once it is switched on; every other switch defaults to on.
+      // A separator passes fuel and a wheel steers against the others only once switched on; every other switch
+      // defaults to on.
       value:
         p[key] ??
         (key.startsWith('control') && key !== 'controlEnabled'
           ? d.controlAxis === 'auto' || d.controlAxis === key.slice(7).toLowerCase()
-          : !(key === 'fuelCrossfeed' && d.decoupler))
+          : key !== 'steeringReverse' && !(key === 'fuelCrossfeed' && d.decoupler))
     }));
   if (d.cargoBay)
     rows.push({key: 'cargoOpen', label: '貨物扉を開く', type: 'boolean', value: p.cargoOpen === true});
+  if (d.solarPanels)
+    rows.push({key: 'solarOpen', label: '太陽翼をひらく', type: 'boolean', value: p.solarOpen !== false});
   if (d.thrust)
     rows.push({
       key: 'thrustLimit',

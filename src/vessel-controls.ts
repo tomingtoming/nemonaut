@@ -12,6 +12,7 @@ import {
   armChutes,
   toggleRcs,
   landingGear,
+  solarWings,
   wheelBrake,
   axisLabel,
   pitchKeys,
@@ -22,7 +23,7 @@ import {
 // surfaces, reaction wheels, RCS, parachutes, docking ports), so a plane with powered wheels gets the drive
 // rows and a rocket with a ballast tank gets the ballast row. Keys on a keyboard, on-screen names on touch
 // (touch-flight.ts). Pure: no DOM, no import-time side effects.
-import {PARTS, type Part} from './catalog.js';
+import {PARTS, spec, type Part} from './catalog.js';
 import {hasRetractableGear} from './landing-gear.js';
 
 /** One row of the panel: what it does and how (keys, or the on-screen control on touch). */
@@ -30,15 +31,18 @@ export interface ControlRow {
   action: string;
   how: string;
 }
-export type VesselParts = readonly Pick<Part, 'type' | 'stage' | 'driveEnabled' | 'steeringEnabled'>[];
+export type VesselParts = readonly Pick<
+  Part,
+  'type' | 'shape' | 'stage' | 'driveEnabled' | 'steeringEnabled'
+>[];
 
 /** A wheel with a motor capability and its own drive switch not off. */
 export function hasPoweredWheel(parts: VesselParts): boolean {
-  return parts.some(p => PARTS[p.type].poweredWheel === true && p.driveEnabled !== false);
+  return parts.some(p => spec(p).poweredWheel === true && p.driveEnabled !== false);
 }
 /** Whether a part acts when its stage runs (engine, separation, parachute). */
-const staged = (p: Pick<Part, 'type'>) => {
-  const d = PARTS[p.type];
+const staged = (p: Pick<Part, 'type' | 'shape'>) => {
+  const d = spec(p);
   return !!(d.thrust || d.decoupler || d.parachute);
 };
 /** Whether Space still has something to run: a staged part in a later stage than the current one. */
@@ -82,7 +86,7 @@ export function onSteeredWheels(v: {
   return (
     !!v.telemetry.groundContact &&
     v.steeringEnabled &&
-    v.parts.some(p => PARTS[p.type].steer && p.steeringEnabled !== false)
+    v.parts.some(p => spec(p).steer && p.steeringEnabled !== false)
   );
 }
 
@@ -99,14 +103,12 @@ export function vesselControls(
   parts: VesselParts,
   {touch = false, stage = -1, driveEnabled = true, steeringEnabled = true}: ControlOptions = {}
 ): ControlRow[] {
-  const has = (test: (d: (typeof PARTS)[string]) => unknown) => parts.some(p => test(PARTS[p.type])),
+  const has = (test: (d: (typeof PARTS)[string]) => unknown) => parts.some(p => test(spec(p))),
     rows: ControlRow[] = [],
     powered = driveEnabled && hasPoweredWheel(parts),
-    steerable = steeringEnabled && parts.some(p => PARTS[p.type].steer && p.steeringEnabled !== false),
+    steerable = steeringEnabled && parts.some(p => spec(p).steer && p.steeringEnabled !== false),
     // The touch stick is captioned 走行 whenever a drive wheel is fitted (touch-flight.ts).
-    stick = parts.some(p => PARTS[p.type].poweredWheel === true)
-      ? '「走行」スティック'
-      : '「姿勢」スティック';
+    stick = parts.some(p => spec(p).poweredWheel === true) ? '「走行」スティック' : '「姿勢」スティック';
   if (powered) {
     rows.push({action: '前後に走る', how: touch ? stick + 'を上下' : axisLabel(pitchKeys)});
     if (steerable) rows.push({action: '曲がる', how: touch ? stick + 'を左右' : axisLabel(yawKeys)});
@@ -130,6 +132,11 @@ export function vesselControls(
     rows.push({
       action: landingGear.action,
       how: touch ? '「ギア上げ」「ギア下げ」ボタン' : landingGear.code.slice(3)
+    });
+  if (has(d => d.solarPanels))
+    rows.push({
+      action: solarWings.action,
+      how: touch ? '「翼ひらく」「翼たたむ」ボタン' : solarWings.code.slice(3)
     });
   if (has(d => d.cargoBay))
     rows.push({action: '貨物扉', how: touch ? '貨物胴体を長押し' : '貨物胴体を右クリック'});
@@ -179,7 +186,7 @@ export function vesselControls(
 /** The launch toast: how this vessel starts, from its parts (empty when the panel says it all). */
 export function launchHint(parts: VesselParts, touch = false, driveEnabled = true): string {
   const powered = driveEnabled && hasPoweredWheel(parts),
-    engine = parts.some(p => PARTS[p.type].thrust);
+    engine = parts.some(p => spec(p).thrust);
   const drive = powered
       ? touch
         ? '「走行」スティックで走れます'

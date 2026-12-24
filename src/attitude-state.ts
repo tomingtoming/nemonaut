@@ -11,7 +11,7 @@ import {
   turnTime,
   turnTimeLeft
 } from './attitude-authority.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import type {Flight, FlightPart} from './core.js';
 import {noseOff} from './node-timing.js';
 import {formatDuration} from './orbit-plan.js';
@@ -19,7 +19,7 @@ import type {Prompt} from './flight-prompt.js';
 import {powerTotals} from './power.js';
 import {powerReport} from './power-report.js';
 import type {SpeedMode} from './speed-frame.js';
-import {atmosphere} from './planet.js';
+import {bodyAir} from './planet.js';
 import {flightGrip, UNSTABLE} from './aero-stability.js';
 import {instrumentForward} from './command-frame.js';
 import {noseRate, pushText, thrustTurn, TURN_EARLIEST, turnWithin} from './thrust-turn.js';
@@ -84,7 +84,7 @@ interface Memory {
   flowAngle: number | null;
 }
 const memories = new WeakMap<object, Memory>();
-const wheel = (p: FlightPart) => !!PARTS[p.type].reactionTorque && p.reactionEnabled !== false;
+const wheel = (p: FlightPart) => !!spec(p).reactionTorque && p.reactionEnabled !== false;
 /**
  * Seconds over which the battery's rate is smoothed: a turn uses the full power, none and half of it one after
  * the other, and what is told is how long the charge lasts, not how long it would at this moment's use.
@@ -179,7 +179,7 @@ export function readAttitude(f: Flight, {manual, rails}: AttitudeContext): Attit
     arrival: number | null = null,
     runsOut = false;
   // Fins hold a rocket in dense air, and the ground holds any craft that stands on it.
-  const density = f.orbit?.bodyId === 'planet' ? atmosphere(f.orbit.altitude).density : 0,
+  const density = f.orbit ? bodyAir(f.orbit.body, f.orbit.altitude).density : 0,
     air = (density * (f.telemetry.surfaceSpeed ?? 0) ** 2) / 2,
     judged = f.sas && !rails && !manual && !inAirAsAircraft(f) && !grounded && air < 50;
   if (judged && (sas === 'turning' || charge?.empty)) {
@@ -205,7 +205,7 @@ export function readAttitude(f: Flight, {manual, rails}: AttitudeContext): Attit
         return Math.min(...axes.map(i => a.getComponent(i)));
       },
       // With an empty store the wheels turn on what the panels make at this moment.
-      full = f.parts.reduce((sum, p) => sum + (wheel(p) ? (PARTS[p.type].reactionTorque ?? 0) : 0), 0) / 1000,
+      full = f.parts.reduce((sum, p) => sum + (wheel(p) ? (spec(p).reactionTorque ?? 0) : 0), 0) / 1000,
       supplied = charge?.empty && full ? Math.min(1, (f.telemetry.power?.generation ?? 0) / full) : 1;
     // An engine that swivels turns the nose, not the craft about its length: that rotation is no reason to
     // say that it does not steer.
@@ -385,14 +385,14 @@ const pushSteers = (f: Flight): boolean =>
   f.throttle === 0 &&
   f.parts.some(
     p =>
-      PARTS[p.type].gimbal &&
+      spec(p).gimbal &&
       p.gimbalEnabled !== false &&
       f.active.has(p.id) &&
       !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) ?? 0) > 0.001)
   );
 const rcsReady = (f: Flight): boolean =>
   !f.rcsEnabled &&
-  f.parts.some(p => PARTS[p.type].rcsThrust && p.fuelEnabled !== false && (f.fuel.get(p.id) ?? 0) > 0);
+  f.parts.some(p => spec(p).rcsThrust && p.fuelEnabled !== false && (f.fuel.get(p.id) ?? 0) > 0);
 const PUSH = '弱い噴射';
 /** The nose is off where the SAS points it, or on its way out of there: there is something to turn. */
 export const needsTurn = (r: AttitudeReading | null): boolean =>
@@ -430,7 +430,8 @@ export function attitudeWays(f: Flight, power = true): string[] {
           ? 'そのまま待てば向く'
           : '',
     pushWay(f),
-    sun === 'edge' ? 'パネルが太陽を向けば充電' : ''
+    sun === 'edge' ? 'パネルが太陽を向けば充電' : '',
+    sun === 'folded' ? '太陽翼をひらいて充電' : ''
   ].filter(Boolean);
 }
 /** The hint about an SAS that cannot hold the craft: why, and what helps. Null while the SAS does its work. */

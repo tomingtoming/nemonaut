@@ -4,7 +4,7 @@ import {AscentPrototype, type AscentTarget} from './ascent-prototype.js';
 import {LunarLaunchPilot} from './lunar-launch-pilot.js';
 import {onMoon, planLunarLaunch} from './lunar-launch.js';
 import {lunarLaunchSettings} from './lunar-launch-settings.js';
-import {PARTS} from './catalog.js';
+import {spec} from './catalog.js';
 import {ascentReadiness, inFlight} from './ascent-readiness.js';
 import {ascentPlane, joinedPlane} from './ascent-plane.js';
 import {bodyUp} from './celestial.js';
@@ -42,9 +42,10 @@ export class AscentSession {
   /** `plane`: the normal of the orbital plane to steer into, a target's; else one of the inclination asked for. */
   start(f: Flight, settings?: AscentTarget, plane: T.Vector3 | null = null): void {
     if (this.owner) throw Error('Stop the current ascent first');
-    if (onMoon(f)) {
+    const moon = onMoon(f);
+    if (moon) {
       // Another target there (lunar-launch-settings.ts): `settings` is the one for home.
-      const plan = planLunarLaunch(f, lunarLaunchSettings(f));
+      const plan = planLunarLaunch(f, lunarLaunchSettings(f, moon));
       this.take(f, plan.pilot, plan.joined);
       return;
     }
@@ -101,7 +102,7 @@ export class AscentSession {
       return;
     }
     if (dt === 0) return;
-    if (f.crashed || !f.parts.some(p => PARTS[p.type].control)) {
+    if (f.crashed || !f.parts.some(p => spec(p).control)) {
       this.stop('failed', '機体の制御を失いました');
       return;
     }

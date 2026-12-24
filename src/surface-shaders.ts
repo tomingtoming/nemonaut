@@ -9,7 +9,7 @@
 //    which every such octave's tile divides; coarser octaves use the unit direction from the centre.
 //  - The volumes are mip-mapped, so an octave fades by itself as it shrinks below a pixel: nothing
 //    shimmers and nothing needs a distance test.
-import {MOON} from './celestial.js';
+import {iceReliefGLSL} from './ice-ground.js';
 import {RELIEF_SLOPE_RANGE} from './ground-texture.js';
 
 /**
@@ -42,6 +42,13 @@ float footprintOf(vec3 x){
 }
 // Noise at k cells per unit of x; lod0 is log2(pixel size in units of x) + 4 (16 texels per cell).
 #define NOISE(x,k,offset,lod0) fbm3((x)*(k)+(offset),(lod0)+log2(k))
+// The same a mip level coarser (NOISE_SOFT: the planet's ground on medium): at a texel to a pixel the volume is
+// far larger than a phone's texture cache. Magnified noise keeps its level, and what it draws its place.
+#ifdef NOISE_SOFT
+#define NOISE_FINE(x,k,offset,lod0) fbm3((x)*(k)+(offset),(lod0)+log2(k)+clamp((lod0)+log2(k),0.,1.))
+#else
+#define NOISE_FINE NOISE
+#endif
 // A volume magnified is trilinear, and a level line of it a chain of creased facets. Easing each texel's
 // fraction rounds the creases off; it applies below level 0 only (the levels above are not magnified).
 vec3 easeTexel(vec3 u,float size){
@@ -517,7 +524,7 @@ export const planetGLSL = `
   float shoreM=-coastValue*RP/max(length(coastSlope),RP*.05);
   float siteM=(length(p-seaCenter)-seaChord)*RP;
   // The drawn waterline wanders a few metres about the true one and breathes with the swash.
-  vec4 n5=NOISE(det,.01,vec3(.5,.25,.75),lm),n6=NOISE(det,.08,vec3(.1,.6,.3),lm);
+  vec4 n5=NOISE(det,.01,vec3(.5,.25,.75),lm),n6=NOISE_FINE(det,.08,vec3(.1,.6,.3),lm);
   float close=1.-smoothstep(.5,4.,pixel);
   // Sines, not noise: a level line of the noise volume magnified this far is a polyline.
   vec3 along=det*${((2 * Math.PI) / DETAIL_PERIOD).toFixed(9)};
@@ -549,7 +556,7 @@ export const planetGLSL = `
   if(wet<1.){
     vec4 n1=NOISE(p,1.43,vec3(.31,.77,.12),max(lp,-2.6));
     vec4 n2=NOISE(p+cross(p,n1.yzw)*.012,11.7,vec3(3.1,7.9,1.7),lp);
-    vec4 n7=NOISE(det,.64,vec3(.7,.2,.9),lm),n8=vec4(.5,0.,0.,0.),n9=n8;
+    vec4 n7=NOISE_FINE(det,.64,vec3(.7,.2,.9),lm),n8=vec4(.5,0.,0.,0.),n9=n8;
 #ifdef GROUND_DETAIL
     // Blades and grit from the 2D tiles: turf at 3 m, the bare-ground relief at 25 m (hummocks, hollows
     // and stones a stride across: what the ground shows from a tower or a low pass) and at 1.6 m (grit).
@@ -674,7 +681,7 @@ export const planetGLSL = `
 #endif
     if(film>0.){
       vec3 R=reflect(rdF,p);
-      colour=mix(colour,amb*(1.3+3.4*pow(1.-max(dot(R,p),0.),3.)),(.02+.98*pow(1.-max(dot(V,p),0.),5.))*film*.85);
+      colour=mix(colour,amb*(1.3+3.4*pow(1.-clamp(dot(R,p),0.,1.),3.)),(.02+.98*pow(1.-clamp(dot(V,p),0.,1.),5.))*film*.85);
     }
   }
   if(wet>0.){
@@ -705,26 +712,26 @@ export const planetGLSL = `
       // From below: the sky fills Snell's window, total reflection of the deep surrounds it.
       float ci=dot(rdF,N),window=smoothstep(.6,.7,ci);
       vec3 through=refract(rdF,-N,1.333);
-      float up=max(dot(through,p),0.);
+      float up=clamp(dot(through,p),0.,1.);
       vec3 sky=amb*(1.5+2.7*pow(1.-up,3.))+sunT*pow(max(dot(through,sunF),0.),900.)*40.;
       water=mix(waterColor*.55,sky*.9+waterColor*.4,window);
     }else{
-      float ndv=max(dot(N,V),.02),fresnel=.02+.98*pow(1.-ndv,5.);
+      float ndv=clamp(dot(N,V),.02,1.),fresnel=.02+.98*pow(1.-ndv,5.);
       vec3 R=reflect(rdF,N);R=normalize(R+p*max(-dot(R,p),0.)*1.02);
-      float up=max(dot(R,p),0.);
+      float up=clamp(dot(R,p),0.,1.);
       // The reflected sky: mean radiance brightening toward the horizon, plus the sun's haze glow.
       vec3 sky=amb*(1.3+3.4*pow(1.-up,3.))+sunT*miePhase(dot(R,sunF))*(skyGain*SUN_E*BM*HM/(up+.15));
       // Sun glitter; waves smaller than a pixel widen the lobe instead of vanishing.
       float alpha=mix(.03,.2,smoothstep(.01,2.5,pixel)),a2=alpha*alpha;
       vec3 H=normalize(V+sunF);float ndh=max(dot(N,H),0.),den=ndh*ndh*(a2-1.)+1.;
-      float glint=a2/(3.14159*den*den)*(.02+.98*pow(1.-max(dot(V,H),0.),5.))/(4.*ndv);
+      float glint=a2/(3.14159*den*den)*(.02+.98*pow(1.-clamp(dot(V,H),0.,1.),5.))/(4.*ndv);
       vec3 spec=sunT*min(SUN_E*glint,28.)*step(0.,dot(N,sunF))*shadow;
 #if WATER_DETAIL>1
       // From orbit a pixel holds a whole sea state: the sun's glitter is a broad sheen about its mirror
       // point, brightest toward the limb.
       if(orbit>0.){
         float aw=.34,aw2=aw*aw,nh=max(dot(p,H),0.),dw=nh*nh*(aw2-1.)+1.;
-        spec+=sunT*(SUN_E*aw2/(3.14159*dw*dw)*(.02+.98*pow(1.-max(dot(V,H),0.),5.))/(4.*max(dot(p,V),.08))*orbit*shadow*step(0.,mus)*1.2);
+        spec+=sunT*(SUN_E*aw2/(3.14159*dw*dw)*(.02+.98*pow(1.-clamp(dot(V,H),0.,1.),5.))/(4.*max(dot(p,V),.08))*orbit*shadow*step(0.,mus)*1.2);
       }
 #endif
       // The bottom falls away unevenly: shelves, bars and reef patches reach far out from some shores,
@@ -829,11 +836,11 @@ export const planetGLSL = `
 `;
 
 /**
- * The Moon: maria, crater fields at up to fourteen scales from the cell volume, regolith grain, airless
+ * A body without air, by the numbers of its SatelliteSurface (bodies.ts): maria, crater fields at up to fourteen scales from the cell volume, regolith grain, airless
  * lighting (a Lambert / Lommel-Seeliger blend with an opposition surge), the planet's light on the night
  * side and the planet's air in front of it when seen from the ground.
  */
-export const moonGLSL = `
+export const airlessGLSL = `
 {
   mat3 toWorld=transpose(mat3(viewMatrix));
   vec3 rel=toWorld*(-vViewPosition),rd;float dist;
@@ -843,9 +850,9 @@ export const moonGLSL = `
   p=surfaceRotation*p;
   vec3 relF=surfaceRotation*rel;
   // The metre-scale detail is laid out on the sphere: hills that rise or level out carry it along.
-  float risen=length(rel-moonRel)-${MOON.radius.toFixed(1)};risen*=smoothstep(.1,1.,abs(risen));
+  float risen=length(rel-moonRel)-bodyR;risen*=smoothstep(.1,1.,abs(risen));
   vec3 det=camDetail+relF-p*risen,sunF=surfaceRotation*sunDir,V=-(surfaceRotation*rd);
-  float footprint=footprintOf(rel),lm=log2(footprint)+4.,lp=lm-log2(${MOON.radius.toFixed(1)});
+  float footprint=footprintOf(rel),lm=log2(footprint)+4.,lp=lm-log2(bodyR);
   vec4 m1=NOISE(p,1.1,vec3(.2,.6,.4),lp);
   vec4 m2=NOISE(p,9.,vec3(4.4,1.2,7.7),lp);
   // (the hills' slope wants this octave no finer than its level ${RELIEF_SHADE_LOD.moon}: off the ground one lookup serves both)
@@ -854,47 +861,47 @@ export const moonGLSL = `
 #else
   vec4 m3=NOISE(p,75.,vec3(2.8,9.1,3.3),lp);
 #endif
-  float mare=smoothstep(.48,.56,m1.x+(m2.x-.5)*.18);
+  float mare=smoothstep(bodyPlains.x,bodyPlains.y,m1.x+(m2.x-.5)*.18);
   // Regolith is dark; the frame is exposed for it by the harsh, unfilled sunlight.
-  float albedo=mix(.2,.115,mare)*(.8+.4*m2.x)*(.88+.24*m3.x);
+  float albedo=mix(bodyAlbedo.x,bodyAlbedo.y,mare)*(.8+.4*m2.x)*(.88+.24*m3.x);
   vec3 G=(m2.yzw*.08+m3.yzw*.2)*(1.-.6*mare);
   // The far hills' own slope: their flanks take or lose the sun, and steep ground is younger and lighter.
   vec3 pm=p;
 #ifdef BODY_RELIEF
   if(vLift.x+vLift.y>0.){
-    vec3 hill=reliefSlope(p,m2,m3,vLift,lp);
+    vec3 hill=reliefSlope(p,m2,m3,vLift,lp)*(1.-bodyPlains.z*mare);
     hill-=p*dot(hill,p);
     pm=normalize(p-hill*.7);
     albedo*=1.+.07*min(length(hill),1.);
   }
 #endif
-  float fresh=1.-.55*mare;
+  float fresh=(1.-.55*mare)*bodyLoose.x;
   vec3 sunFlat=sunF-p*dot(sunF,p);
-  crEye=max(length(moonRel)-${MOON.radius.toFixed(1)},2.);
+  crEye=max(length(moonRel)-bodyR,2.);
   crUp=p;crSun=sunFlat/max(length(sunFlat),1e-4);crTan=dot(sunF,p)/max(length(sunFlat),1e-4);
-  G+=craters(p*3.+vec3(.3,.1,.7),${(MOON.radius / 3).toFixed(1)},footprint,albedo)*fresh;
-  G+=craters(p*14.+vec3(5.7,2.3,.9),${(MOON.radius / 14).toFixed(1)},footprint,albedo)*fresh;
-  G+=craters(p*65.+vec3(1.1,7.4,3.6),${(MOON.radius / 65).toFixed(1)},footprint,albedo);
-  G+=craters(p*300.+vec3(8.2,4.9,6.3),${(MOON.radius / 300).toFixed(1)},footprint,albedo);
+  G+=craters(p*3.+vec3(.3,.1,.7),bodyR/3.,footprint,albedo)*fresh;
+  G+=craters(p*14.+vec3(5.7,2.3,.9),bodyR/14.,footprint,albedo)*fresh;
+  G+=craters(p*65.+vec3(1.1,7.4,3.6),bodyR/65.,footprint,albedo)*bodyLoose.x;
+  G+=craters(p*300.+vec3(8.2,4.9,6.3),bodyR/300.,footprint,albedo)*bodyLoose.x;
 #ifdef CRATER_SHADOWS
-  G+=craters(p*30.+vec3(7.7,3.5,1.6),${(MOON.radius / 30).toFixed(1)},footprint,albedo);
-  G+=craters(p*140.+vec3(4.6,8.8,2.9),${(MOON.radius / 140).toFixed(1)},footprint,albedo);
+  G+=craters(p*30.+vec3(7.7,3.5,1.6),bodyR/30.,footprint,albedo)*bodyLoose.x;
+  G+=craters(p*140.+vec3(4.6,8.8,2.9),bodyR/140.,footprint,albedo)*bodyLoose.x;
 #endif
-  G+=craters(det*.01+vec3(.1,.7,.4),100.,footprint,albedo);
-  G+=craters(det*.08+vec3(.6,.4,.8),12.5,footprint,albedo);
+  G+=craters(det*.01+vec3(.1,.7,.4),100.,footprint,albedo)*bodyLoose.x;
+  G+=craters(det*.08+vec3(.6,.4,.8),12.5,footprint,albedo)*bodyLoose.x;
 #ifndef GROUND_DETAIL
-  G+=craters(det*.64+vec3(.9,.2,.6),1.5625,footprint,albedo)*.7;
+  G+=craters(det*.64+vec3(.9,.2,.6),1.5625,footprint,albedo)*bodyLoose.x*.7;
 #endif
 #if TERRAIN_OCTAVES>6
-  G+=craters(p*6.5+vec3(2.2,6.1,4.3),${(MOON.radius / 6.5).toFixed(1)},footprint,albedo)*fresh;
-  G+=craters(p*640.+vec3(3.3,.8,2.1),${(MOON.radius / 640).toFixed(1)},footprint,albedo);
-  G+=craters(det*.025+vec3(.5,.3,.1),40.,footprint,albedo);
+  G+=craters(p*6.5+vec3(2.2,6.1,4.3),bodyR/6.5,footprint,albedo)*fresh;
+  G+=craters(p*640.+vec3(3.3,.8,2.1),bodyR/640.,footprint,albedo)*bodyLoose.x;
+  G+=craters(det*.025+vec3(.5,.3,.1),40.,footprint,albedo)*bodyLoose.x;
 #if !defined(GROUND_DETAIL)||GROUND_DETAIL<2
-  G+=craters(det*.2+vec3(.2,.9,.5),5.,footprint,albedo)*.85;
+  G+=craters(det*.2+vec3(.2,.9,.5),5.,footprint,albedo)*bodyLoose.x*.85;
 #endif
 #ifndef GROUND_DETAIL
-  G+=craters(det*1.6+vec3(.7,.6,.2),.625,footprint,albedo)*.6;
-  G+=rocks(det*.8+vec3(.4,.1,.8),1.25,footprint,albedo);
+  G+=craters(det*1.6+vec3(.7,.6,.2),.625,footprint,albedo)*bodyLoose.x*.6;
+  G+=rocks(det*.8+vec3(.4,.1,.8),1.25,footprint,albedo)*bodyLoose.y;
 #endif
 #endif
   vec4 r1=NOISE(det,.32,vec3(.2,.5,.9),lm);
@@ -924,7 +931,7 @@ export const moonGLSL = `
   albedo*=mix(1.,mix(.9,1.1,reach.a),reachW);
 #endif
 #else
-  G+=rocks(det*3.2+vec3(.6,.7,.3),.3125,footprint,albedo);
+  G+=rocks(det*3.2+vec3(.6,.7,.3),.3125,footprint,albedo)*bodyLoose.y;
   vec4 r2=NOISE(det,2.56,vec3(.8,.1,.3),lm);
   vec4 r3=NOISE(det,20.48,vec3(.5,.9,.2),lm);
   G+=r1.yzw*.2+r2.yzw*.2+r3.yzw*.18;
@@ -951,7 +958,7 @@ export const moonGLSL = `
 #endif
   float diffuse=mix(ndl,2.*ndl/(ndl+ndv),.3);
   float surge=1.+.5*exp(-sqrt(2.*max(1.-dot(sunF,V),0.))/.11);
-  vec3 tint=mix(vec3(1.,.965,.92),vec3(.94,.96,1.),m2.x);
+  vec3 tint=mix(mix(bodyTintA,bodyTintB,m2.x),bodyTintC.rgb,bodyTintC.a*mare);
   vec3 colour=albedo*tint*SUN_L*lookGain.x*diffuse*surge*shadow;
   // The planet's light: a faint blue fill, strongest when the planet is full in the Moon's sky.
   vec3 toPlanet=normalize(planetRel-rel);
@@ -969,17 +976,14 @@ export const moonGLSL = `
  * (full at 3.5 times that). Visual only, like the hills: 0 here switches them off.
  */
 export const MOON_SWELL_FROM = 400;
-/** The swells' mean height in metres. */
-export const MOON_SWELL_MEAN = 21.5;
-/**
- * The mean height in metres of the Moon's hills and swells without the broad highlands, and of those the
- * highest (the first term of reliefHeight; moonHighland in flight-scenery.ts reads it on the CPU).
- */
-export const MOON_HILL_MEAN = 291;
-export const MOON_HIGHLAND = 1100;
+/** The numbers of the body that is drawn (flight-scenery.ts airlessUniforms), for both stages. */
+const airlessParsGLSL = `
+uniform float bodyR;uniform vec3 bodyHills,bodySwells,bodyPlains;
+`;
 
 /** One scale of craters, and of rocks; declared for the Moon's shader only. */
-export const craterGLSL = `
+export const craterGLSL = `${airlessParsGLSL}
+uniform vec2 bodyAlbedo,bodyLoose;uniform vec3 bodyTintA,bodyTintB;uniform vec4 bodyTintC;
 // The sun's direction along the ground (unit, noise frame) and the tangent of its height: set before craters().
 vec3 crSun,crUp;float crTan,crEye;
 #ifdef GROUND_DETAIL
@@ -1079,7 +1083,7 @@ export const skyVertexGLSL =
  */
 export const skyFragmentGLSL = `
 varying vec3 direction;
-uniform vec3 sunDir,up,planetRel,moonRel,waterColor,hazeColor;
+uniform vec3 sunDir,up,planetRel,moonRel,waterColor,hazeColor;uniform vec4 moonGlow;
 uniform float air,day,waterDepth,starVis,skyTime,skyGain,hazeDensity;
 // The Milky Way: a narrow bright lane with dust in it inside a much fainter wide one, brighter toward the
 // galaxy's centre. It fades to nothing before it is left out, so it has no edge.
@@ -1111,16 +1115,26 @@ void main(){
     float tmax=ground?-b-sqrt(RP*RP-i2):1e9;
     vec3 trans;colour=scatter(o,d,tmax,sunDir,trans)*skyGain;
 #ifdef ENV_PASS
-    vec3 om=-moonRel;float bm=dot(om,d);vec3 pm=om-d*bm;float im=${(MOON.radius ** 2).toFixed(1)}-dot(pm,pm);
+    vec3 om=-moonRel;float bm=dot(om,d);vec3 pm=om-d*bm;float im=moonGlow.w-dot(pm,pm);
     if(bm<0.&&im>0.){
       // The Moon's lit ground is what fills the craft's shadows there.
-      colour=vec3(.27,.26,.25)*SUN_L*max(dot(normalize(om+d*(-bm-sqrt(im))),sunDir),0.);
+      colour=moonGlow.rgb*SUN_L*max(dot(normalize(om+d*(-bm-sqrt(im))),sunDir),0.);
     }else
 #endif
     if(ground){
       vec3 n=normalize(o+d*tmax);float mu=dot(n,sunDir);
       colour+=trans*vec3(.2,.2,.15)*(pow(sunTransmittance(RP,mu),vec3(.6))*SUN_L*max(mu,0.)+skyAmbient(mu)*2.+vec3(.012,.017,.028));
+#ifdef ENV_PASS
+      // Close to the ground a craft does not mirror an open plain. Trees and buildings stand dark along the
+      // horizon, and underneath lie its own shadow and the pad: without them bare metal in the shade showed
+      // one pale even colour, like clay.
+      float low=1.-smoothstep(60.,2500.,ro-RP),down=-dot(d,o/ro);
+      colour*=1.-low*(.62*(1.-smoothstep(.03,.2,down))+.55*smoothstep(.6,.95,down));
+#endif
     }else{
+#ifdef ENV_PASS
+      colour*=1.-.5*(1.-smoothstep(60.,2500.,ro-RP))*(1.-smoothstep(.02,.09,dot(d,o/ro)));
+#endif
       float s=max(dot(d,sunDir),0.);
 #ifndef ENV_PASS
       // The disc is clamped far below the sun's real radiance: bloom carries the glare.
@@ -1156,7 +1170,9 @@ void main(){
     }
 #ifndef ENV_PASS
     // The sky sinks into the same low haze the ground fades to, so the two meet softly.
-    float low=1.-abs(dot(d,normalize(o)));
+    // (straight up the two are one direction, and their product may round to more than 1: a negative base, and
+    // the zenith's pixel is not a number. One such pixel in the mirrored surroundings blackened every craft.)
+    float low=max(1.-abs(dot(d,normalize(o))),0.);
     colour=mix(colour,hazeColor,min(hazeDensity*4500.,1.)*pow(low,30.)*.65);
 #endif
   }
@@ -1206,11 +1222,24 @@ export const CAP_SPOKES = 144,
  * only the shapes it can hold still. The fragment's normal takes the hills' slope per pixel, from the same
  * field in the body's own frame (planetReliefSlopeGLSL, moonReliefSlopeGLSL): it cannot move against the ground.
  */
-export const reliefParsGLSL = (planet: boolean, slopes: boolean): string => `
+export const reliefParsGLSL = (
+  planet: boolean,
+  slopes: boolean,
+  ice = false
+): string => `${planet ? '' : airlessParsGLSL}${ice ? iceReliefGLSL : ''}
 uniform mat3 surfaceRotation,noiseToFixed;uniform vec3 planetRel,moonRel,patchDir;uniform float reliefLod;uniform vec4 reliefNear;uniform vec3 reliefShade;uniform highp sampler3D noiseA;
 // x: how much of the hills stands at this vertex (before the shore takes its share), y: how much of the
 // Moon's swells the fragment is to shade.
 ${slopes ? 'varying vec2 vLift;' : ''}
+${
+  planet
+    ? ''
+    : `// The plains lie level where the body has them so: the same field as the fragment's dark ground.
+float hilly(vec3 p,float b,float lod){
+  if(bodyPlains.z<=0.)return 1.;
+  return 1.-bodyPlains.z*smoothstep(bodyPlains.x,bodyPlains.y,textureLod(noiseA,(p*1.1+vec3(.2,.6,.4))*.125,max(lod+.138,0.)).x+(b-.5)*.18);
+}`
+}
 float reliefHeight(vec3 p,float lod){
 ${
   planet
@@ -1220,13 +1249,19 @@ ${
   return 2400.*mount*mount*(.5+c.x)+(300.*smoothstep(.4,.8,c.x)+90.*d.x)*(.4+1.2*b.x);`
     : `  vec4 b=textureLod(noiseA,(p*9.+vec3(4.4,1.2,7.7))*.125,max(lod+3.170,0.)),c=textureLod(noiseA,(p*75.+vec3(2.8,9.1,3.3))*.125,max(lod+6.229,0.));
   vec4 d=textureLod(noiseA,(p*260.+vec3(6.3,2.9,4.1))*.125,max(lod+8.022,1.));
-  return ${MOON_HIGHLAND.toFixed(1)}*smoothstep(.4,.8,b.x)+420.*c.x+120.*d.x;
+  float high=bodyHills.x*smoothstep(.4,.8,b.x)+bodyHills.y*c.x+bodyHills.z*d.x;
+${
+  ice
+    ? '  vec4 a=textureLod(noiseA,(p*1.1+vec3(.2,.6,.4))*.125,max(lod+.138,0.));\n  return high*hilly(p,b.x,lod)+iceRidge(p,a,b,c.x);'
+    : '  return high*hilly(p,b.x,lod);'
+}
 }
 // Low swells nearer than the hills (the Moon only: nothing is built there): from MOON_SWELL_FROM metres
 // they lift the plain's horizon out of its ruler line. Like the hills they flatten as one approaches.
 float swellHeight(vec3 p,float lod){
   vec4 d=textureLod(noiseA,(p*260.+vec3(6.3,2.9,4.1))*.125,max(lod+8.022,0.)),e=textureLod(noiseA,(p*1100.+vec3(1.3,7.7,5.2))*.125,max(lod+10.103,0.));
-  return 34.*d.x+9.*e.x;`
+  float high=bodySwells.x*d.x+bodySwells.y*e.x;
+  return bodyPlains.z>0.?high*hilly(p,textureLod(noiseA,(p*9.+vec3(4.4,1.2,7.7))*.125,max(lod+3.170,0.)).x,lod):high;`
 }
 }
 `;
@@ -1290,7 +1325,7 @@ ${slopes ? '  vLift=vec2(mix(liftV,1.,reliefShade.x),reliefShade.x*reliefShade.y
 }
 `
     : `
-#define RELIEF_RADIUS ${MOON.radius.toFixed(1)}
+#define RELIEF_RADIUS bodyR
 {
   vec3 relV=transpose(mat3(viewMatrix))*mvPosition.xyz,upV=normalize(relV-moonRel);
   float fromCraftV=length(position.xz);
@@ -1308,7 +1343,7 @@ ${
   // (close to the ground the fragment shades them only where the mesh still holds their broader octave)
   vLift=vec2(mix(lift,1.,reliefShade.x),mix(swellV*(1.-smoothstep(2.,4.,lodV+8.022)),1.,reliefShade.x)*reliefShade.y);
   swellV=mix(mix(reliefNear.x,1.,swellV),standV,reliefNear.w);
-  if(swellV>0.)highV+=swellV*mix(swellHeight(pV,lodV),${MOON_SWELL_MEAN.toFixed(1)},reliefNear.w);`
+  if(swellV>0.)highV+=swellV*mix(swellHeight(pV,lodV),bodySwells.z,reliefNear.w);`
     : ''
 }
   mvPosition.xyz+=mat3(viewMatrix)*upV*highV;
@@ -1325,21 +1360,21 @@ attribute vec3 cornerA,cornerB,cornerC,fold;
 uniform float groundFold,groundCut;
 vec3 groundPoint(vec3 at,out float lift){
   // (from the Moon's centre as the eye has it: in the world's coordinates a float is a metre wide here)
-  vec3 up=normalize(mat3(modelMatrix)*(cornerA*at.x+cornerB*at.y+cornerC*at.z)),rel=moonRel+up*${MOON.radius.toFixed(1)};
-  lift=smoothstep(4000.,9000.,min(length(up-patchDir)*${MOON.radius.toFixed(1)},length(rel)));
+  vec3 up=normalize(mat3(modelMatrix)*(cornerA*at.x+cornerB*at.y+cornerC*at.z)),rel=moonRel+up*bodyR;
+  lift=smoothstep(4000.,9000.,min(length(up-patchDir)*bodyR,length(rel)));
   float inner=reliefNear.x*(1.-lift),stand=inner+lift;
   // Under the cap, which reaches to groundCut metres from the craft, the ground is drawn out of its way (not
   // cut out: with a discard the GPU could no longer reject hidden pixels before it shades them; with a
   // logarithmic depth buffer it never could, and there it is cut: moonGroundCutGLSL).
-  float under=300.*(1.-smoothstep(groundCut-1400.,groundCut-600.,length(up-patchDir)*${MOON.radius.toFixed(1)}));
-  return rel+up*(-under+stand*(reliefHeight(surfaceRotation*up,reliefLod)${slopes ? `+${MOON_SWELL_MEAN.toFixed(1)}` : ''})-inner*reliefNear.y-lift*reliefShade.z-reliefNear.z);
+  float under=300.*(1.-smoothstep(groundCut-1400.,groundCut-600.,length(up-patchDir)*bodyR));
+  return rel+up*(-under+stand*(reliefHeight(surfaceRotation*up,reliefLod)${slopes ? '+bodySwells.z' : ''})-inner*reliefNear.y-lift*reliefShade.z-reliefNear.z);
 }
 `;
 export const reliefVertexGLSL = (planet: boolean, slopes: boolean, ground = false): string =>
   planet ? planetReliefVertexGLSL(slopes) : moonReliefVertexGLSL(slopes, ground);
 /** First thing in the fragment shader of the standing ground with a logarithmic depth buffer: nothing where the cap covers it. */
 export const moonGroundCutGLSL = `
-  if(length(normalize(transpose(mat3(viewMatrix))*(-vViewPosition)-moonRel)-patchDir)*${MOON.radius.toFixed(1)}<groundCut-600.)discard;
+  if(length(normalize(transpose(mat3(viewMatrix))*(-vViewPosition)-moonRel)-patchDir)*bodyR<groundCut-600.)discard;
 `;
 /**
  * The slope of the same hills for the fragment's normal (rise per metre in the noise frame, pointing
@@ -1362,12 +1397,18 @@ vec3 reliefSlope(vec3 p,vec4 a,float lp){
 `;
 export const moonReliefSlopeGLSL = `
 uniform vec3 reliefShade;
+// (At a texel to a pixel the volume misses every cache: the ice moon, which has more to draw, reads a level on.)
+#ifdef ICE_GROUND
+#define SWELL_LOD(l) max((l)+clamp(l,0.,1.),0.)
+#else
+#define SWELL_LOD(l) max(l,0.)
+#endif
 vec3 reliefSlope(vec3 p,vec4 b,vec4 c,vec2 lift,float lp){
   if(reliefShade.x<1.)c=fbm3(p*75.+vec3(2.8,9.1,3.3),max(lp+6.229,${RELIEF_SHADE_LOD.moon.toFixed(1)}));
   float u=clamp((b.x-.4)/.4,0.,1.);
-  vec3 slope=lift.x*(${MOON_HIGHLAND.toFixed(1)}*(6.*u*(1.-u)/.4)*9.*b.yzw+420.*75.*c.yzw);
+  vec3 slope=lift.x*(bodyHills.x*(6.*u*(1.-u)/.4)*9.*b.yzw+bodyHills.y*75.*c.yzw);
   // The near swells, as far as a pixel tells them apart.
-  if(lift.y>0.&&lp<-3.)slope+=lift.y*(34.*260.*fbm3(p*260.+vec3(6.3,2.9,4.1),max(lp+8.022,0.)).yzw+9.*1100.*fbm3(p*1100.+vec3(1.3,7.7,5.2),max(lp+10.103,0.)).yzw);
-  return slope/${MOON.radius.toFixed(1)};
+  if(lift.y>0.&&lp<-3.)slope+=lift.y*(bodySwells.x*260.*fbm3(p*260.+vec3(6.3,2.9,4.1),SWELL_LOD(lp+8.022)).yzw+bodySwells.y*1100.*fbm3(p*1100.+vec3(1.3,7.7,5.2),SWELL_LOD(lp+10.103)).yzw);
+  return slope/bodyR;
 }
 `;

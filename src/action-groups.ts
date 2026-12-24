@@ -1,8 +1,9 @@
+import type {Shaped} from './shape.js';
 // Action groups: part operations assigned to the ten numbered groups (keys 1…9, 0) and fired together.
 // This module is the model only: which operations a part offers, the assignments stored on the part
 // (`actionGroups`: operation id → list of group numbers), their validation, and the texts that describe a
 // group. Firing is in action-group-fire.ts. Pure: no DOM, no import-time side effects.
-import {PARTS, type Part, type PartDefinition} from './catalog.js';
+import {type Part, type PartDefinition, spec} from './catalog.js';
 import {symmetryTargets, validateSymmetry} from './symmetry.js';
 
 /** Group numbers in the order they are shown and the order of their keys: 1…9, then 0. */
@@ -22,7 +23,7 @@ export interface OperationSpec {
   readonly off: string;
   readonly applies: (d: PartDefinition) => boolean;
 }
-const spec = (
+const operationOf = (
   id: string,
   kind: OperationKind,
   name: string,
@@ -32,8 +33,15 @@ const spec = (
 ): OperationSpec => ({id, kind, name, on, off, applies});
 // The order here is the order of the rows, of the summary and of the firing notice.
 export const OPERATIONS: readonly OperationSpec[] = [
-  spec('engine', 'toggle', 'エンジン', 'エンジン始動', 'エンジン停止', d => !!d.thrust && !d.solidMotor),
-  spec(
+  operationOf(
+    'engine',
+    'toggle',
+    'エンジン',
+    'エンジン始動',
+    'エンジン停止',
+    d => !!d.thrust && !d.solidMotor
+  ),
+  operationOf(
     'fuelEnabled',
     'toggle',
     '燃料使用',
@@ -41,7 +49,7 @@ export const OPERATIONS: readonly OperationSpec[] = [
     '燃料使用 切',
     d => !!(d.fuel || d.monoprop) && !d.solidMotor
   ),
-  spec(
+  operationOf(
     'fuelCrossfeed',
     'toggle',
     '燃料通過',
@@ -49,9 +57,9 @@ export const OPERATIONS: readonly OperationSpec[] = [
     '燃料通過 切',
     d => !!(d.docking || d.decoupler)
   ),
-  spec('gimbalEnabled', 'toggle', 'ジンバル', 'ジンバル 入', 'ジンバル 切', d => !!d.gimbal),
-  spec('controlEnabled', 'toggle', '操舵面', '操舵面 入', '操舵面 切', d => !!d.controlAxis),
-  spec(
+  operationOf('gimbalEnabled', 'toggle', 'ジンバル', 'ジンバル 入', 'ジンバル 切', d => !!d.gimbal),
+  operationOf('controlEnabled', 'toggle', '操舵面', '操舵面 入', '操舵面 切', d => !!d.controlAxis),
+  operationOf(
     'reactionEnabled',
     'toggle',
     'リアクションホイール',
@@ -59,13 +67,21 @@ export const OPERATIONS: readonly OperationSpec[] = [
     'リアクションホイール 切',
     d => !!d.reactionTorque
   ),
-  spec('steeringEnabled', 'toggle', '車輪操舵', '車輪操舵 入', '車輪操舵 切', d => !!d.steer),
-  spec('driveEnabled', 'toggle', '車輪駆動', '車輪駆動 入', '車輪駆動 切', d => !!d.poweredWheel),
-  spec('cargoOpen', 'toggle', '貨物扉', '貨物扉 開', '貨物扉 閉', d => !!d.cargoBay),
-  spec('observation', 'toggle', '地表観測', '地表観測 入', '地表観測 切', d => d.surfaceObservation === true),
-  spec('chuteArm', 'once', '開傘待機', '開傘待機', '開傘待機', d => !!d.parachute),
-  spec('chuteDisarm', 'once', '待機解除', '待機解除', '待機解除', d => !!d.parachute),
-  spec(
+  operationOf('steeringEnabled', 'toggle', '車輪操舵', '車輪操舵 入', '車輪操舵 切', d => !!d.steer),
+  operationOf('driveEnabled', 'toggle', '車輪駆動', '車輪駆動 入', '車輪駆動 切', d => !!d.poweredWheel),
+  operationOf('cargoOpen', 'toggle', '貨物扉', '貨物扉 開', '貨物扉 閉', d => !!d.cargoBay),
+  operationOf('solarOpen', 'toggle', '太陽翼', '太陽翼 展開', '太陽翼 格納', d => !!d.solarPanels),
+  operationOf(
+    'observation',
+    'toggle',
+    '地表観測',
+    '地表観測 入',
+    '地表観測 切',
+    d => d.surfaceObservation === true
+  ),
+  operationOf('chuteArm', 'once', '開傘待機', '開傘待機', '開傘待機', d => !!d.parachute),
+  operationOf('chuteDisarm', 'once', '待機解除', '待機解除', '待機解除', d => !!d.parachute),
+  operationOf(
     'chuteCut',
     'once',
     'パラシュート切離し',
@@ -73,31 +89,31 @@ export const OPERATIONS: readonly OperationSpec[] = [
     'パラシュート切離し',
     d => !!d.parachute
   ),
-  spec('decouple', 'once', '切離し', '切離し', '切離し', d => !!d.decoupler),
-  spec('undock', 'once', 'ポート分離', 'ポート分離', 'ポート分離', d => !!d.docking)
+  operationOf('decouple', 'once', '切離し', '切離し', '切離し', d => !!d.decoupler),
+  operationOf('undock', 'once', 'ポート分離', 'ポート分離', 'ポート分離', d => !!d.docking)
 ];
 /** Operation id → the groups it belongs to. A part without assignments has no such field. */
 export type ActionGroupAssignments = Record<string, number[]>;
-type GroupPart = Pick<Part, 'id' | 'type' | 'actionGroups'>;
+type GroupPart = Pick<Part, 'id' | 'type' | 'shape' | 'actionGroups'>;
 
 export function operationSpec(id: string): OperationSpec | undefined {
   return OPERATIONS.find(o => o.id === id);
 }
 /** The operations a part of this type can be given a group for. */
-export function partOperations(type: string): OperationSpec[] {
-  const d = PARTS[type];
+export function partOperations(part: Shaped): OperationSpec[] {
+  const d = spec(part);
   return d ? OPERATIONS.filter(o => o.applies(d)) : [];
 }
 const validGroup = (n: unknown): n is number =>
   typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 9;
 /** Rejects anything but: a non-empty object of this part type's operations, each with 1…10 distinct groups 0…9. */
-export function validateActionGroups(p: {type: string; actionGroups?: unknown}): void {
+export function validateActionGroups(p: Shaped & {actionGroups?: unknown}): void {
   const a = p.actionGroups;
   if (a === undefined) return;
   if (!a || typeof a !== 'object' || Array.isArray(a))
     throw Error('アクショングループの割り当てが不正です。');
   const entries = Object.entries(a),
-    allowed = partOperations(p.type);
+    allowed = partOperations(p);
   if (!entries.length) throw Error('アクショングループの割り当てが不正です。');
   for (const [operation, groups] of entries) {
     if (!allowed.some(o => o.id === operation)) throw Error('この部品にはない操作の割り当てです。');
@@ -117,8 +133,7 @@ export function operationGroups(p: Pick<Part, 'actionGroups'>, operation: string
 }
 /** Replaces the groups of one operation on this part; an empty list removes the assignment. */
 export function setOperationGroups(p: GroupPart, operation: string, groups: readonly number[]): void {
-  if (!partOperations(p.type).some(o => o.id === operation))
-    throw Error('この部品にはない操作の割り当てです。');
+  if (!partOperations(p).some(o => o.id === operation)) throw Error('この部品にはない操作の割り当てです。');
   if (!groups.every(validGroup)) throw Error('アクショングループの番号は0〜9です。');
   const next: ActionGroupAssignments = {};
   for (const [key, value] of Object.entries(p.actionGroups ?? {})) if (key !== operation) next[key] = value;

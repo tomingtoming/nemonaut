@@ -1,10 +1,14 @@
+import {partName} from './shape-names.js';
+import * as T from 'three';
+import {poseSolarWing} from './solar-wing-visual.js';
+import {isFolded} from './solar-wings.js';
 import {equipmentSwitches, isEquipmentKey} from './part-settings.js';
 // Workshop selection and inspector: selecting a part, the edit
 // modes with the transform gizmo, the inspector with pose, stage and equipment settings (linked across a
 // symmetry group), deleting a branch. app.ts calls wireSelection at the original place. Calls up into app.ts
 // through app-hooks. No import-time side effects.
 import {selectReference} from './command-frame.js';
-import {PARTS, nodes} from './catalog.js';
+import {PARTS, spec, nodes} from './catalog.js';
 import {attachmentProfile} from './attachment-profile.js';
 import {attachmentProfileLabel, attachmentSizeLabel} from './attachment-label.js';
 import {descendants, type FlightPart} from './core.js';
@@ -24,6 +28,7 @@ import {updateWorkshop} from './workshop-bay.js';
 import {checkpoint} from './workshop-undo.js';
 import {workshopOverlays, clearInterferenceHighlight, renderAssemblyTree} from './workshop-panels.js';
 import {cancelPlacement, beginPlacement, pickUp} from './workshop-place.js';
+import {closeCut} from './shape-edit.js';
 import {wirePaint} from './workshop-paint.js';
 export function select(id: string | null) {
   const {gizmo} = editorMarkers();
@@ -58,28 +63,26 @@ function renderInspector() {
   const p = state.parts.find(p => p.id === state.selected),
     root = $('#selection', 'div');
   if (!p) {
-    root.innerHTML = '<p class="muted">機体の部品をクリックすると<br>位置・回転・段を編集できます。</p>';
+    root.innerHTML = '<p class="muted">機体の部品をクリックすると<br>ここで細かく直せます。</p>';
     return;
   }
-  const d = PARTS[p.type],
+  const d = spec(p),
     group = symmetryTargets(state.parts, p.id),
     connection = nodeConnection(state.parts, p),
     usedNodes = occupiedNodes(state.parts),
-    openNodes = nodes(p.type).filter((_, i) => nodeAvailable(usedNodes, p.id, i)).length;
+    openNodes = nodes(p).filter((_, i) => nodeAvailable(usedNodes, p.id, i)).length;
   const parent = state.parts.find(part => part.id === p.parent),
     fitLabel =
-      connection && parent
-        ? attachmentSizeLabel(parent.type, connection.parentNode, p.type, connection.ownNode)
-        : '',
+      connection && parent ? attachmentSizeLabel(parent, connection.parentNode, p, connection.ownNode) : '',
     endLabels = [0, 1]
       .map(i => {
         // A part may declare fewer than two nodes (a fairing half has one).
-        const profile = nodes(p.type)[i] ? attachmentProfile(p.type, i) : null;
+        const profile = nodes(p)[i] ? attachmentProfile(p, i) : null;
         return profile ? (i === 0 ? '+Y' : '−Y') + ' ' + attachmentProfileLabel(profile) + ' m' : '';
       })
       .filter(Boolean)
       .join(' · ');
-  root.innerHTML = `<div class="parttitle"><b>${d.name}</b><small>${d.code}</small></div><p class="desc">${d.desc}</p>${endLabels ? `<p class="muted" data-stack-diameters>${endLabels}</p>` : ''}<p class="muted">付けられる所：${openNodes} / ${nodes(p.type).length} 空き${fitLabel ? ` · つなぎ目 ${fitLabel}` : ''}</p>${group.length > 1 ? `<label class="field">対称 ${group.length} 部品を連動<input id="linkSymmetry" type="checkbox" ${state.linkSymmetry ? 'checked' : ''}></label><p class="muted">${hasSymmetryGeometry(state.parts, p.id) ? '位置・回転・作動段・装備設定を連動。子部品も追従します。' : 'この旧グループは作動段・装備設定のみ連動。位置・回転は個別です。'}</p>` : ''}${equipmentSwitches
+  root.innerHTML = `<div class="parttitle"><b>${partName(p)}</b><small>${d.code}</small></div><p class="desc">${d.desc}</p>${endLabels ? `<p class="muted" data-stack-diameters>${endLabels}</p>` : ''}<p class="muted">付けられる所：${openNodes} / ${nodes(p).length} 空き${fitLabel ? ` · つなぎ目 ${fitLabel}` : ''}</p>${group.length > 1 ? `<label class="field">対称 ${group.length} 部品を連動<input id="linkSymmetry" type="checkbox" ${state.linkSymmetry ? 'checked' : ''}></label><p class="muted">${hasSymmetryGeometry(state.parts, p.id) ? '位置・回転・作動段・装備設定を連動。子部品も追従します。' : 'この旧グループは作動段・装備設定のみ連動。位置・回転は個別です。'}</p>` : ''}${equipmentSwitches
     .filter(({capability}) => d[capability])
     .map(
       ({key, label, keys}) =>
@@ -140,7 +143,7 @@ function renderInspector() {
   if (symmetryTargets(state.parts, p.id, state.linkSymmetry).some(q => q.stage !== p.stage))
     $('#partStage', 'select').insertAdjacentHTML('afterend', '<small>段が混在</small>');
   $('#partStage', 'select').onchange = () => applySetting('stage', +$('#partStage', 'select').value);
-  $('#duplicate', 'button').onclick = () => beginPlacement(p.type);
+  $('#duplicate', 'button').onclick = () => beginPlacement({type: p.type, shape: p.shape});
   $('#duplicateBranch', 'button').onclick = () => {
     pickUp(p.id, true);
   };
@@ -179,7 +182,12 @@ export function applySetting(
     if (key === 'cargoOpen')
       for (const p of state.parts) {
         const o = objects.get(p.id);
-        if (o) syncCargoVisual(o, p, PARTS[p.type]);
+        if (o) syncCargoVisual(o, p, spec(p));
+      }
+    if (key === 'solarOpen')
+      for (const p of state.parts) {
+        const wing: unknown = objects.get(p.id)?.userData.solarWing;
+        if (wing instanceof T.Object3D) poseSolarWing(wing, isFolded(p) ? 0 : 1);
       }
     renderInspector();
     hooks.updateInfo();
@@ -209,6 +217,8 @@ export function shelvePart(id: string) {
 }
 export function deleteSelected() {
   if (!state.selected || state.flight) return;
+  // A control surface goes by closing its cut in the wing: it would grow back otherwise.
+  if (closeCut(state.selected)) return;
   checkpoint();
   const ids = descendants(state.parts, state.selected);
   state.parts = normalizeSymmetry(state.parts.filter(p => !ids.has(p.id)));

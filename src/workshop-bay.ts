@@ -18,7 +18,9 @@ import {workshopLayout, workshopFrame, type WorkshopLayout} from './workshop-lay
 import {state} from './app-state.js';
 import {sceneCore, editorMarkers, mainRenderQuality, setWorkshopFog} from './scene.js';
 import {surfaceNoise} from './surface-noise.js';
-import {sunPenumbra} from './flight-shadows.js';
+import {MIRRORED_LAYER, PlaceEnvironment} from './place-environment.js';
+import {contentTier} from './render-quality.js';
+import {shadowBias, sunPenumbra} from './flight-shadows.js';
 import {buildProps, PROP_KINDS, type PropKind} from './hangar-props.js';
 
 /** Interior of the hall in bay space: x within ±halfW, z within ±halfD, floor to `height`. */
@@ -156,7 +158,7 @@ const HALL_FRAGMENT = /* glsl */ `
     // Lamps mirrored in the polished slab: the view ray, reflected, meets the lamp plane; each lamp is a
     // soft box there, blurred with roughness and distance, weighted by Fresnel.
     vec3 toEye = normalize(cameraPosition - hallOrigin - p);
-    float climb = max(toEye.y, 0.02);
+    float climb = clamp(toEye.y, 0.02, 1.0);
     vec2 hit = p.xz - toEye.xz * (hallLamps.z / climb);
     vec2 lamp = abs((fract((hit + hallSize.xz) / hallLamps.xy) - 0.5) * hallLamps.xy);
     float blur = (0.25 + 2.2 * rough) * hallLamps.z / climb * 0.12;
@@ -447,7 +449,7 @@ export function buildWorkshopBay() {
     shaftGeometry: new T.PlaneGeometry(1, 1),
     structureMaterial: stepsAside(new T.MeshStandardMaterial({roughness: 0.62, metalness: 0.35}), clear),
     glowMaterial: stepsAside(new T.MeshBasicMaterial(), clear),
-    shaftMaterial: stepsAside(shaftMaterial(uniforms.hallNoise.value), clear),
+    shaftMaterial: shaftMaterial(uniforms.hallNoise.value),
     openingMaterial: stepsAside(openingMaterial(uniforms.hallNoise.value), clear),
     propGeometries: buildProps(),
     propMaterial: stepsAside(
@@ -940,7 +942,7 @@ function layoutHall(parts: Bay, hall: Hall) {
  * when a flight ends.
  */
 function lightWorkshop(bounds: T.Box3) {
-  const {scene, sun, ambient} = sceneCore(),
+  const {scene, sun, ambient, pipeline} = sceneCore(),
     empty = bounds.isEmpty(),
     centre = empty ? new T.Vector3(0, 2, 0) : bounds.getCenter(new T.Vector3()),
     radius = empty ? 6 : Math.max(2.5, bounds.getSize(new T.Vector3()).length() / 2 + 0.5),
@@ -948,8 +950,9 @@ function lightWorkshop(bounds: T.Box3) {
     shadow = sun.shadow;
   sun.target.position.copy(centre);
   sun.position.copy(centre).addScaledVector(KEY_DIRECTION, reach);
+  pipeline.contactLight.copy(KEY_DIRECTION).normalize();
   sun.intensity = 3.1;
-  ambient.intensity = 0.22;
+  ambient.groundColor.set('#8f887c');
   for (const [name, intensity] of STUDIO_LIGHTS) {
     const light = scene.getObjectByName(name);
     if (light instanceof T.DirectionalLight) {
@@ -966,16 +969,115 @@ function lightWorkshop(bounds: T.Box3) {
     far: reach + radius * 3.5 + 5
   });
   shadow.camera.updateProjectionMatrix();
-  // One texel of the map, in metres: the bias that hides acne scales with it.
+  // One texel of the map, in metres: the bias scales with it.
   const texel = (2 * radius) / shadow.mapSize.x;
-  // Thin double-sided fins at a grazing angle to the key need both generously.
-  shadow.bias = -Math.max(0.02, 5 * texel) / (shadow.camera.far - shadow.camera.near);
-  shadow.normalBias = Math.max(0.012, texel * 3);
+  Object.assign(shadow, shadowBias(texel, shadow.camera.far - shadow.camera.near));
   // The key is a softbox, wider than the sun: shadows open up with distance from what casts them.
   sunPenumbra(sun, KEY_TANGENT);
-  if (scene.background instanceof T.Color) scene.background.set(HALL_BACKGROUND);
+  toneHall();
 }
-const HALL_BACKGROUND = '#0b1217';
+/** Whether the craft is looked at from below: no floor and no hall in the way, as on a drawing board. */
+let under = false;
+export const seenFromBelow = (): boolean => under;
+export function showUnderside(on: boolean): void {
+  if (on === under) return;
+  under = on;
+  sceneCore().bay.visible = !on;
+  toneHall();
+}
+/** Background and ambient light, by whether the hall is there: whoever changes either comes through here. */
+function toneHall(): void {
+  const {scene, ambient} = sceneCore();
+  // (without the hall's floor nothing throws light up at the craft)
+  ambient.intensity = under ? 0.65 : 0.26;
+  if (scene.background instanceof T.Color) scene.background.set(under ? BOARD : HALL_BACKGROUND);
+}
+const FILL_FROM = new T.Vector3(-14, 9, 10).normalize(),
+  fillTo = new T.Vector3(),
+  fillAside = new T.Vector3();
+/**
+ * The soft fill, every frame: from its place at the side, and the further the camera goes below the craft the
+ * more it comes with it, a little from the left and stronger. All other lamps hang above.
+ */
+export function followFill(): void {
+  const {scene, camera, controls} = sceneCore(),
+    fill = scene.getObjectByName('workshopFill');
+  if (!(fill instanceof T.DirectionalLight)) return;
+  fillTo.copy(camera.position).sub(controls.target).normalize();
+  const share = T.MathUtils.smoothstep(-fillTo.y, 0.03, 0.4);
+  fillAside.set(-1, 0, 0).applyQuaternion(camera.quaternion);
+  fillTo.addScaledVector(fillAside, 0.45).normalize();
+  fill.position.copy(FILL_FROM).lerp(fillTo, share).normalize().multiplyScalar(20);
+  fill.intensity = T.MathUtils.lerp(FILL, FILL_BELOW, share);
+}
+/** The hall as the craft mirrors it (not on `low`, which keeps the plain box of hangar-environment.ts). */
+let mirror: PlaceEnvironment | null = null,
+  mirrored: {key: string; map: T.Texture} | null = null;
+/**
+ * Draws the hall round the craft into its environment map: its lamps, walls, floor and door, and the two
+ * studio softboxes that only reflections see. Anew when the hall was laid out differently.
+ */
+function mirrorHall(key: string, centre: T.Vector3, floor: number) {
+  const {scene, camera, sun, bay, renderer, canvas} = sceneCore();
+  if (contentTier() === 'low') return;
+  if (!mirror) {
+    mirror = new PlaceEnvironment(renderer);
+    canvas.addEventListener('webglcontextrestored', () => {
+      mirror = new PlaceEnvironment(renderer);
+      mirrored = null;
+    });
+  }
+  if (mirrored?.key !== key) {
+    const eye = new T.Vector3(centre.x, Math.max(floor + 2.2, Math.min(centre.y, floor + 6)), centre.z),
+      panels = studioPanels();
+    panels.position.set(centre.x, floor, centre.z);
+    bay.add(panels);
+    // (seen from below the hall is put away, but a craft always mirrors it)
+    const {visible} = bay;
+    bay.visible = true;
+    const {environment, environmentIntensity} = scene;
+    const map = mirror.now({scene, camera, sun, shown: [bay]}, eye);
+    bay.visible = visible;
+    bay.remove(panels);
+    Object.assign(scene, {environment, environmentIntensity});
+    if (map) mirrored = {key, map};
+  }
+  if (mirrored) scene.environment = mirrored.map;
+}
+let panels: T.Group | null = null;
+/** Softboxes over the turntable: the key's, the cool rim's behind, and strip lights along the hall. */
+function studioPanels(): T.Group {
+  if (panels) return panels;
+  panels = new T.Group();
+  const geometry = new T.PlaneGeometry(1, 1),
+    add = (size: [number, number], at: T.Vector3Tuple, rgb: T.Vector3Tuple) => {
+      const material = new T.MeshBasicMaterial({side: T.DoubleSide, fog: false});
+      material.color.setRGB(...rgb);
+      const mesh = new T.Mesh(geometry, material);
+      mesh.scale.set(size[0], size[1], 1);
+      mesh.position.set(...at);
+      mesh.lookAt(panels?.localToWorld(new T.Vector3(0, 3, 0)) ?? mesh.position);
+      mesh.layers.set(MIRRORED_LAYER);
+      panels?.add(mesh);
+    };
+  add([5, 3], [8, 12, 9], [5.5, 5.0, 4.3]);
+  add([1.2, 9], [-9, 6.5, -11], [2.6, 3.6, 4.8]);
+  // The floor's bounce, as if the turntable were a pale sheet: it is what lights a powerhead from below.
+  const sheet = new T.Mesh(
+    new T.CircleGeometry(3.4, 32).rotateX(-Math.PI / 2),
+    new T.MeshBasicMaterial({color: new T.Color(0.44, 0.42, 0.38), fog: false})
+  );
+  sheet.position.y = 0.25;
+  sheet.layers.set(MIRRORED_LAYER);
+  panels.add(sheet);
+  for (const x of [-5.5, 0, 5.5]) add([0.5, 16], [x, 13, 0], [6, 5.4, 4.5]);
+  return panels;
+}
+const HALL_BACKGROUND = '#0b1217',
+  BOARD = '#22333d';
+/** The fill's intensity from its place at the side, and from beside a camera under the craft. */
+const FILL = 0.32,
+  FILL_BELOW = 1.2;
 /** Tangent of the key softbox's half-angle (its shadows' penumbra; flight-shadows.ts). */
 const KEY_TANGENT = 0.045;
 /**
@@ -984,7 +1086,7 @@ const KEY_TANGENT = 0.045;
  * lights anyway, so lit programs differ between the two light sets whatever these do; three.js keeps both.
  */
 const STUDIO_LIGHTS: [name: string, intensity: number][] = [
-  ['workshopFill', 0.32],
+  ['workshopFill', FILL],
   ['workshopRim', 2.3]
 ];
 /**
@@ -994,6 +1096,7 @@ const STUDIO_LIGHTS: [name: string, intensity: number][] = [
  */
 export function leaveWorkshopLighting() {
   const {scene, sun} = sceneCore();
+  under = false;
   for (const [name] of STUDIO_LIGHTS) {
     const light = scene.getObjectByName(name);
     if (light instanceof T.DirectionalLight) {
@@ -1044,6 +1147,11 @@ export function updateWorkshop() {
       Math.max(0.7, (bounds.max.z - bounds.min.z) / 2 + 0.35)
     );
   lightWorkshop(bounds);
+  mirrorHall(
+    key,
+    bounds.isEmpty() ? new T.Vector3(...layout.origin) : bounds.getCenter(new T.Vector3()),
+    layout.origin[1]
+  );
   if (state.workshopGridSize !== layout.gridSize) {
     parts.grid.removeFromParent();
     parts.grid.geometry.dispose();

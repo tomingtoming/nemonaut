@@ -6,7 +6,9 @@
 // computed anew for it there; a hand-shaped one keeps its Δv along the path, across it and outwards.
 // Pure: no DOM; the vessel is only the key.
 import * as T from 'three';
-import {bodyOrbitState, bodyState, MOON, type OrbitState} from './celestial.js';
+import {satelliteById} from './bodies.js';
+import {named} from './body-names.js';
+import {bodyOrbitState, bodyState, type OrbitState} from './celestial.js';
 import {coastDrift} from './coast-orbit.js';
 import {maneuverPreview, mapPointEpoch, type ManeuverComponents} from './maneuver.js';
 import {
@@ -161,11 +163,12 @@ export function moonArrival(o: OrbitState): {
   velocity: T.Vector3;
   inside: OrbitState;
 } | null {
-  const enter = followEncounter(o)?.enter;
-  if (enter == null) return null;
+  const met = followEncounter(o);
+  if (met?.enter == null) return null;
+  const {enter} = met;
   const {position, velocity} = orbitPoint(o),
     at = coastDrift(position, velocity, o.universalTime, enter - o.universalTime),
-    inside = bodyOrbitState(at.position, at.velocity, enter, MOON),
+    inside = bodyOrbitState(at.position, at.velocity, enter, met.body),
     wait = apsisPlan(inside).periapsis?.time ?? 0,
     low = coastDrift(at.position, at.velocity, enter, wait);
   return {enter, epoch: enter + wait, ...low, inside};
@@ -186,17 +189,18 @@ export interface PlacedBurn {
 /** The burn into a round orbit at the lowest point of the pass of the Moon that `base` leads to. */
 export function captureEstimate(base: OrbitState): PlacedBurn {
   const pass = moonArrival(base);
-  if (!pass) throw Error('この軌道は月の重力圏に入りません');
+  if (!pass) throw Error('この軌道は衛星の重力圏に入りません');
   const {position, velocity, epoch, inside} = pass;
   if (inside.periapsis < 1000)
     throw Error(
       inside.periapsis < 0
-        ? '月面に衝突する軌道です。先に近点を上げてください'
-        : '月の近点が低すぎます（1 km未満）'
+        ? named('モナカに衝突する軌道です。先に近点を上げてください', inside.body)
+        : named('モナカの近点が低すぎます（1 km未満）', inside.body)
     );
-  const local = velocity.clone().sub(bodyState(MOON, epoch).velocity),
+  const {body} = inside,
+    local = velocity.clone().sub(bodyState(body, epoch).velocity),
     speed = local.length(),
-    impulse = local.multiplyScalar(Math.sqrt(MOON.mu / (MOON.radius + inside.periapsis)) / speed - 1),
+    impulse = local.multiplyScalar(Math.sqrt(body.mu / (body.radius + inside.periapsis)) / speed - 1),
     afterVel = velocity.clone().add(impulse);
   return {
     universalTime: epoch,
@@ -206,7 +210,7 @@ export function captureEstimate(base: OrbitState): PlacedBurn {
     burnVel: velocity,
     afterVel,
     impulse,
-    orbit: bodyOrbitState(position, afterVel, epoch, MOON),
+    orbit: bodyOrbitState(position, afterVel, epoch, body),
     moved: false
   };
 }
@@ -259,7 +263,9 @@ export function placeLater(
   if (!components) throw Error('噴射の内容がありません');
   const pass = followEncounter(base);
   if (pass?.enter != null && now + wait >= pass.enter)
-    throw Error('その前に月の重力圏に入ります。月の重力圏に入る前の時刻にしてください');
+    throw Error(
+      named('その前にモナカの重力圏に入ります。モナカの重力圏に入る前の時刻にしてください', pass.body)
+    );
   const {position, velocity} = orbitPoint(base),
     preview = maneuverPreview(
       position,
@@ -303,7 +309,7 @@ export function followChain(
       continue;
     }
     // Its numbers count on the pass of the Moon, whose burn cannot be worked out exactly from here.
-    estimate ||= plan.place.at === 'moon' || (base?.bodyId === 'planet' && from.bodyId === 'moon');
+    estimate ||= plan.place.at === 'moon' || (!!satelliteById(from.bodyId) && from.bodyId !== base?.bodyId);
     plan.estimate = estimate;
     try {
       const placed = placeLater(from, plan, from === base ? {elapsed} : {});
