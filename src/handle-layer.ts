@@ -6,8 +6,8 @@ import {layGrips, type Room} from './grip-layout.js';
 import {sceneCore} from './scene.js';
 
 /** The sign on a handle's grip where its mark does not say enough. */
-export type Glyph = 'across' | 'upright' | 'corner' | 'nose' | 'tail';
-export type Mark = 'ring' | 'arrow' | 'dot' | 'knob' | 'strip' | 'more' | 'plus';
+export type Glyph = 'across' | 'upright' | 'corner' | 'nose' | 'tail' | 'flow' | 'size' | 'free';
+export type Mark = 'ring' | 'arrow' | 'dot' | 'knob' | 'strip' | 'more' | 'plus' | 'link';
 /** A grab as the pointer goes on: the screen point, and the keys held. */
 export interface Pull {
   x: number;
@@ -16,6 +16,8 @@ export interface Pull {
   free: boolean;
   /** Shift: fine steps. */
   fine: boolean;
+  /** Ctrl or Cmd: what is near comes along. */
+  wide: boolean;
   ray: T.Ray;
 }
 export interface Handle {
@@ -43,9 +45,18 @@ export interface Handle {
 const SVG = 'http://www.w3.org/2000/svg',
   OFF = 30,
   /** Reach of a mark (px) for a mouse; a finger has twice that. */
-  REACH: Record<Mark, number> = {dot: 11, knob: 12, arrow: 14, ring: 8, strip: 9, more: 14, plus: 13},
+  REACH: Record<Mark, number> = {
+    dot: 11,
+    knob: 12,
+    arrow: 14,
+    ring: 8,
+    strip: 9,
+    more: 14,
+    plus: 13,
+    link: 12
+  },
   /** Of two marks in reach the smaller one is meant. */
-  RANK: Record<Mark, number> = {dot: 0, knob: 0, arrow: 0, ring: 6, strip: 8, more: 0, plus: 0},
+  RANK: Record<Mark, number> = {dot: 0, knob: 0, arrow: 0, ring: 6, strip: 8, more: 0, plus: 0, link: 1},
   /** How near a grip a finger may land. */
   FINGER = 25;
 interface Drawn {
@@ -77,7 +88,7 @@ function svg(): SVGSVGElement {
   }
   return layer;
 }
-function make(mark: Mark): SVGElement {
+function make({mark, glyph}: Handle): SVGElement {
   const tag = mark === 'ring' || mark === 'strip' ? 'path' : mark === 'dot' ? 'circle' : 'g',
     e = document.createElementNS(SVG, tag);
   e.classList.add('handle', mark);
@@ -89,6 +100,14 @@ function make(mark: Mark): SVGElement {
     disc.setAttribute('r', '9');
     cross.setAttribute('d', 'M-4.5 0H4.5M0 -4.5V4.5');
     e.append(disc, cross);
+  }
+  if (mark === 'link') {
+    const disc = document.createElementNS(SVG, 'circle'),
+      sign = document.createElementNS(SVG, 'path');
+    disc.setAttribute('r', '10');
+    sign.setAttribute('d', GLYPHS[glyph ?? 'link']);
+    sign.setAttribute('transform', 'scale(.72)');
+    e.append(disc, sign);
   }
   if (mark === 'arrow') {
     const shaft = document.createElementNS(SVG, 'path');
@@ -116,6 +135,11 @@ const GLYPHS: Record<Mark | Glyph, string> = {
   knob: 'M0 -8V8M-8 0H8M-3 -5L0 -8L3 -5M-3 5L0 8L3 5M-5 -3L-8 0L-5 3M5 -3L8 0L5 3',
   strip: 'M-8 0H8',
   plus: 'M-7 0H7M0 -7V7',
+  link: 'M-8 0H8',
+  // The outline across the joint: one curve, a corner, two ends.
+  flow: 'M-9 6C-3 6 3 -6 9 -6M0 -9V-6M0 6V9',
+  size: 'M-9 6L0 -3H9M0 -9V-6M0 6V9',
+  free: 'M-9 6H-2M2 -6H9M0 -9V-5M0 5V9',
   more: 'M-8 -5H8M-8 0H8M-8 5H8M-3 -7V-3M4 -2V2M-1 3V7'
 };
 function makeGrip({mark, glyph: sign}: Handle): {element: SVGElement; line: SVGElement} {
@@ -174,7 +198,8 @@ export function drawHandles(handles: readonly Handle[], room: Room | null = null
     seen = new Set<string>();
   for (const handle of handles) {
     const old = drawn.get(handle.key),
-      element = old?.handle.mark === handle.mark ? old.element : make(handle.mark),
+      element =
+        old?.handle.mark === handle.mark && old.handle.glyph === handle.glyph ? old.element : make(handle),
       spots = (handle.path ?? [handle.at]).map(toScreen);
     if (old && old.element !== element) drop(old);
     if (!spots.every(p => p.ahead)) continue;

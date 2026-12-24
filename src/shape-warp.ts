@@ -24,6 +24,8 @@ function pattern(shape: PartShape): unknown {
     ];
   }
   if (shape.kind === 'shell') return ['shell', shape.form];
+  // A cover is made anew each time: how it lies depends on the hull.
+  if (shape.kind === 'cover') return shape;
   if (shape.kind === 'cut') {
     const {panel, ...cut} = shape,
       {span: _s, root: _r, tip: _t, sweep: _w, thick: _k, ...form} = panel;
@@ -268,4 +270,6 @@ class WingWarp implements Warp {
 export const warpFrom = (base: PartShape, position: Float32Array, normal: Float32Array): Warp =>
   base.kind === 'body' || base.kind === 'shell'
     ? new StackWarp(base, position, normal)
-    : new WingWarp(base, position, normal);
+    : base.kind === 'cover'
+      ? {to: (_shape, p, n) => (p.set(position), n.set(normal))}
+      : new WingWarp(base, position, normal);

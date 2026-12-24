@@ -5,7 +5,7 @@
 // Pure: no DOM, no flight state.
 import * as T from 'three';
 import {bodyState, bodyOrbitState, type OrbitState} from './celestial.js';
-import type {Satellite} from './bodies.js';
+import {satelliteById, type Satellite} from './bodies.js';
 import {coastDrift} from './coast-orbit.js';
 import {moonEncounter, type MoonEncounter} from './moon-encounter.js';
 
@@ -28,10 +28,10 @@ const CLOSE = 0.05,
   CLOSE_AT_LEAST = 1000;
 
 /** Whether the pass is one to go on with. */
-export const goodPass = (pass: Pick<MoonEncounter, 'body' | 'enter' | 'altitude'>): boolean =>
-  pass.enter !== null &&
-  pass.altitude >= pass.body.guide.mend.low &&
-  pass.altitude <= pass.body.guide.mend.high;
+export function goodPass(pass: Pick<MoonEncounter, 'body' | 'enter' | 'altitude'>): boolean {
+  const mend = satelliteById(pass.body.id)?.guide.mend;
+  return pass.enter !== null && !!mend && pass.altitude >= mend.low && pass.altitude <= mend.high;
+}
 
 interface Moment {
   time: number;

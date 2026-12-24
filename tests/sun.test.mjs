@@ -21,7 +21,6 @@ import {predictTrajectory} from '../dist/trajectory.js';
 import {inEclipse} from '../dist/power.js';
 import {PRIMARY_ROTATION_PERIOD, surfaceOrientation} from '../dist/surface-frame.js';
 import {milestonesNow} from '../dist/flight-milestones.js';
-import {homeStep, moonStep} from '../dist/moon-mission.js';
 import {homeNeed} from '../dist/way-home.js';
 import {formatAltitude} from '../dist/orbit-readout.js';
 import {formatDuration} from '../dist/orbit-plan.js';
@@ -161,20 +160,10 @@ test('A craft coasts out over the edge, goes round the Sun, and a save holds it'
   back.dispose();
   f.dispose();
 });
-test('Far numbers stay short: millions of kilometres and whole hours', () => {
+test('Far numbers stay short: millions of kilometres, and days of six hours', () => {
   assert.deepEqual(formatAltitude(9.9994e8), ['999940.0', 'km']);
   assert.deepEqual(formatAltitude(4.6574e9), ['4.657', 'Gm']);
   assert.deepEqual(formatAltitude(1.33372e10), ['13.34', 'Gm']);
-  assert.equal(formatDuration(3600 * 137.6), '137時間 36分 0秒');
-  assert.equal(formatDuration(3600 * 1431.5), '1431時間');
-});
-test('Asked for the way home from the Sun, the planner says what still works', () => {
-  const {pos, vel} = escape(2500),
-    out = followOut(bodyOrbitState(pos, vel, 0)).orbit,
-    f = {parts: preset('orbiter'), landed: false, maneuver: null, throttle: 0},
-    home = homeStep(f, out);
-  assert.equal(home.kind, 'return');
-  assert.match(home.refusal, /太陽を回っています.*まだ探せません.*「手動」.*宇宙センター/);
-  assert.equal(moonStep(f, out).kind, 'departure');
-  assert.match(moonStep(f, out).refusal, /ここからモナカへは行けません/);
+  assert.equal(formatDuration(3600 * 47.5), '47時間 30分 0秒');
+  assert.equal(formatDuration(3600 * 1455.5), '242日 3時間');
 });

@@ -17,6 +17,18 @@ const arch = (a: number, b: number, v: number): number => {
   const t = 1 - Math.min(1, Math.max(0, (v - a) / (b - a)));
   return 1 - t * t;
 };
+/** How far out (1: on its edge) a place on the hull lies in a blister's outline, which is rounded all round. */
+const outward = (b: Blister, along: number, angle: number): number => {
+  const low = b.rear - b.fadeRear,
+    high = b.front + b.fadeFront;
+  return Math.cbrt(Math.abs((2 * along - low - high) / (high - low)) ** 3 + (angle / b.edge) ** 3);
+};
+/** The angle from its pole to a blister's edge at a place along the hull. */
+export const edgeOf = (b: Blister, along: number): number => {
+  const low = b.rear - b.fadeRear,
+    high = b.front + b.fadeFront;
+  return b.edge * Math.cbrt(Math.max(0, 1 - Math.abs((2 * along - low - high) / (high - low)) ** 3));
+};
 interface Placed {
   skin: BodySkin;
   toBody: T.Matrix4;
@@ -37,7 +49,7 @@ export interface Blister {
   front: number;
   fadeRear: number;
   fadeFront: number;
-  /** Unit direction (wing axes) from the hull's middle to the side it covers, and the angle from there to its edge. */
+  /** Unit direction (wing axes) from the hull's middle to the side it covers, and the angle from there to its edge where it is widest. */
   pole: T.Vector3;
   edge: number;
 }
@@ -94,9 +106,8 @@ export class Hull {
     const b = this.blister;
     if (!b) return 0;
     const cos = Math.min(1, Math.max(-1, direction.dot(b.pole))),
-      share = arch(b.rear - b.fadeRear, b.rear, along) * arch(b.front + b.fadeFront, b.front, along),
-      inside = Math.acos(cos) < b.edge && share > 0;
-    if (!inside) return 0;
+      share = arch(1, 0.5, outward(b, along, Math.acos(cos)));
+    if (share <= 0) return 0;
     // Straight sides, a flat bottom, a round corner between them.
     const sin = Math.sqrt(1 - cos * cos),
       p = 5,
@@ -139,7 +150,7 @@ export class Hull {
     if (!b) return p;
     const out = this.direction(p),
       cos = Math.min(1, Math.max(-1, out.dot(b.pole))),
-      most = b.edge - 0.1 / b.wide;
+      most = Math.max(0, edgeOf(b, this.along(p)) - 0.1 / b.wide);
     if (Math.acos(cos) <= most) return p;
     return this.around(this.along(p), most, b.pole, out.addScaledVector(b.pole, -cos).normalize());
   }
@@ -174,6 +185,27 @@ export class Hull {
     return this.project(
       middle.addScaledVector(pole, Math.cos(angle)).addScaledVector(toward, Math.sin(angle))
     );
+  }
+  /** Points all over the blister, no farther apart than `step`; `out`: toward the wing. */
+  covered(out: T.Vector3, step: number): T.Vector3[] {
+    const b = this.blister,
+      points: T.Vector3[] = [];
+    if (!b) return points;
+    const low = b.rear - b.fadeRear,
+      high = b.front + b.fadeFront,
+      side = out
+        .clone()
+        .addScaledVector(b.pole, -out.dot(b.pole))
+        .addScaledVector(this.axis, -out.dot(this.axis))
+        .normalize(),
+      along = Math.ceil((high - low) / step),
+      round = Math.ceil((b.edge * Math.max(b.wide, b.deep)) / step);
+    for (let i = 0; i <= along; i++)
+      for (let j = 0; j <= round; j++) {
+        const at = low + ((high - low) * i) / along;
+        points.push(this.around(at, (edgeOf(b, at) * j) / round, b.pole, side));
+      }
+    return points;
   }
   /** From the axis through the wing's origin to the first body's own. */
   private offAxis(): T.Vector3 {

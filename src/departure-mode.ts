@@ -1,4 +1,4 @@
-import {MOON, SATELLITES} from './bodies.js';
+import {MOON, WORLDS} from './bodies.js';
 import {moonStart} from './flight-environments.js';
 import {named} from './body-names.js';
 import {deliverySite} from './delivery-sites.js';
@@ -15,7 +15,7 @@ export interface HistoryLabelEvent {
 }
 const environments: Readonly<Record<string, readonly [DepartureMode, string]>> = {
   ...Object.fromEntries(
-    SATELLITES.flatMap((moon): [string, readonly [DepartureMode, string]][] => [
+    WORLDS.flatMap((moon): [string, readonly [DepartureMode, string]][] => [
       [moonStart(moon, 'orbit'), ['practice', moon.name + ' ' + moon.guide.start / 1000 + ' km円軌道']],
       [moonStart(moon, 'surface'), ['practice', named('モナカの地表', moon)]]
     ])
@@ -74,7 +74,7 @@ export function historyActionLabel(
 export function addMoonStarts(select: HTMLSelectElement): void {
   for (const place of ['surface', 'orbit'] as const) {
     let after = [...select.options].find(o => o.value === moonStart(MOON, place));
-    for (const moon of SATELLITES) {
+    for (const moon of WORLDS) {
       const value = moonStart(moon, place);
       if (moon === MOON || !after || [...select.options].some(o => o.value === value)) continue;
       const option = new Option(

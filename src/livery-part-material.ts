@@ -5,13 +5,13 @@ import type * as T from 'three';
 import {PartMaterial} from './part-materials.js';
 import type {PaintRole} from './paint.js';
 import {LIVERY_UNIFORMS, type LiveryLook} from './livery-look.js';
-import {PAINT_FRAGMENT_PARS, PAINT_VERTEX, PAINT_VERTEX_PARS} from './skin-material.js';
+import {GRAZING, PAINT_FRAGMENT_PARS, PAINT_VERTEX, PAINT_VERTEX_PARS} from './skin-material.js';
 
 const LIVERY_PAINT = /* glsl */ `
 float partCoat = 1.0;
 {
   Paint paint = liveryPaint(vPaint.xyz, vPaint.w, int(vPaintInfo.x + 0.5) & 15, 1.0);
-  float soot = paintSoot(vPaint.xyz, 0.5);
+  float soot = paintSoot(vPaint.xyz, 0.5) * mix(0.35, 1.5, liveryWear);
   diffuseColor.rgb *= mix(paint.color, vec3(0.02, 0.018, 0.016), clamp(soot, 0.0, 0.75));
   roughnessFactor = mix(paint.coat.x, 0.9, soot * 0.7);
   metalnessFactor = paint.coat.y * (1.0 - 0.7 * soot);
@@ -41,7 +41,7 @@ export class LiveryPartMaterial extends PartMaterial {
     shader.fragmentShader = after(
       shader.fragmentShader,
       '#include <lights_physical_fragment>',
-      '#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= partCoat;\n#endif'
+      '#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= partCoat;\n#endif' + GRAZING
     );
   }
   customProgramCacheKey() {

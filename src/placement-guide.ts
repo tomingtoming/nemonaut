@@ -62,6 +62,8 @@ export function showGuides(marks: readonly SnapMark[], at: {clientX: number; cli
   text.textContent = words.join(' · ');
   text.style.transform = `translate(${Math.round(at.clientX - r.left + 18)}px,${Math.round(at.clientY - r.top + 16)}px)`;
 }
+/** The lines as they stand in the scene: as wide as the main view wants them. */
+export const guideLines = (): readonly T.Object3D[] => lines;
 export function hideGuides(): void {
   for (const line of lines) line.visible = false;
   if (tag) tag.hidden = true;

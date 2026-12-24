@@ -41,7 +41,8 @@ import {dropSettling} from './shape-edit.js';
 import {updatePaint} from './workshop-paint.js';
 import {renderAside} from './workshop-aside.js';
 import {settleShapes} from './shape-settle.js';
-import {wireShapeHandles} from './shape-handles.js';
+import {wireEngineOffer} from './engine-cover-offer.js';
+import {wireShapeHandles, toggleOutline} from './shape-handles.js';
 import {mountShelf, shelve} from './part-shelf.js';
 import {lookAtPart} from './workshop-view.js';
 import {updateExploration} from './exploration-ui.js';
@@ -49,14 +50,8 @@ import {openTracking} from './tracking-recovery.js';
 import {requestSave, openLaunchLibrary} from './design-library-ui.js';
 import {checkpoint} from './workshop-undo.js';
 import {createWorkshopOverlays, renderInterferences} from './workshop-panels.js';
-import {
-  cancelPlacement,
-  pointer,
-  hitPart,
-  wirePlacement,
-  refreshPlacement,
-  warmPlacement
-} from './workshop-place.js';
+import {hitPart, pointer} from './workshop-pick.js';
+import {cancelPlacement, wirePlacement, refreshPlacement, warmPlacement} from './workshop-place.js';
 import {select, wireSelection} from './workshop-select.js';
 import {loadData, setBay, wireWorkshopToolbar, catalog, wireCatalog} from './workshop-toolbar.js';
 import {initDockingUi, wireDockingPorts, updateDocking} from './docking-ui.js';
@@ -123,7 +118,8 @@ wireHooks({
   updateWorkshop,
   renderInterferences,
   shelve,
-  partWindow: id => openDesignWindow(id, innerWidth / 2, innerHeight / 2)
+  partWindow: id => openDesignWindow(id, innerWidth / 2, innerHeight / 2),
+  outline: () => toggleOutline()
 });
 // Touch devices get body.touch (touch controls and layout); a mouse keeps the desktop layout.
 watchTouchDevice();
@@ -192,12 +188,12 @@ function rebuild() {
 }
 /** What stands round the craft, after its objects were made anew. */
 function followCraft() {
-  renderAside();
   if (state.selected && !objects.has(state.selected)) state.selected = null;
   select(state.selected);
   updateInfo();
   renderInterferences();
   updateWorkshop();
+  renderAside();
   refreshPlacement();
   updatePaint();
 }
@@ -223,6 +219,7 @@ function* settle() {
 createSelectionOverlays();
 wireSelection();
 wireShapeHandles();
+wireEngineOffer();
 wirePlacement();
 const {partWindows, designPartWindows} = mountPartWindowPanels();
 const canOpenPartWindow = () => !state.atCenter && !state.placing && !state.movingBranch && !gizmo.dragging;

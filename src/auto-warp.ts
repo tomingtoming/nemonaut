@@ -19,9 +19,11 @@ import {turnLead} from './thrust-turn.js';
 /** Where the player's setting is stored ('1' on, '0' off). */
 export const AUTO_WARP_KEY = storageKey('auto-warp');
 /** The entries of the warp list (#warp). */
-export const WARP_LEVELS: readonly number[] = [1, 2, 4, 10, 50, 100, 1000, 10000];
+export const WARP_LEVELS: readonly number[] = [1, 2, 4, 10, 50, 100, 1000, 10000, 100000, 1000000];
 /** A level is selected while the wait left lasts at least this long (real seconds) at that level. */
 export const LEVEL_SECONDS = 0.5;
+/** The same for 100,000x and more: a way to the moons is still seen going by, the months between planets are not. */
+const FAR_SECONDS = 3;
 /** With the burn attitude held, physical warp (2×/4×) runs until this long before the burn starts (s). */
 export const PHYSICAL_LEAD = 10;
 /**
@@ -273,7 +275,8 @@ export function autoWarpLevel(
         : allowed.refusal || (level > 50 && (phase.rails || allowed.railsBlocker))
     )
       continue;
-    if ((physical ? phase.physical : phase.coast) >= level * LEVEL_SECONDS) best = level;
+    if ((physical ? phase.physical : phase.coast) >= level * (level > 10000 ? FAR_SECONDS : LEVEL_SECONDS))
+      best = level;
   }
   return best;
 }

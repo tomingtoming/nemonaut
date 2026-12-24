@@ -9,7 +9,7 @@ export const ATLAS = {width: 1024, height: 512} as const;
 /** Distance (texels) that the full range of a channel spans to either side of an edge. */
 export const ATLAS_SPREAD = 8;
 const CAP = 118,
-  /** Strokes of each letter in a box 10 high; `*` rounds a corner, `z` closes; the number is the advance width. */
+  /** Strokes of each letter in a box 10 high; `*` rounds a corner, `~` one of a small bowl, `z` closes; the number is the advance width. */
   GLYPHS: Record<string, readonly [width: number, ...strokes: string[]]> = {
     A: [7.2, '0,10 0,0* 7.2,0* 7.2,10', '0,6 7.2,6'],
     B: [7, '0,0 6.6,0* 6.6,4.8* 0,4.8', '0,4.8 7,4.8* 7,10* 0,10', '0,-1.05 0,11.05'],
@@ -45,7 +45,8 @@ const CAP = 118,
     5: [6.7, '6.9,0 0,0 0,4.4 6.7,4.4* 6.7,10* -.2,10'],
     6: [6.7, '6.4,0 0,0* 0,10* 6.7,10* 6.7,4.7* 0,4.7'],
     7: [6.5, '-.3,0 6.6,0 2.6,10.7'],
-    8: [6.8, '0,0* 6.8,0* 6.8,10* 0,10* z', '0,4.8 6.8,4.8'],
+    // Two bowls, the upper one smaller: a nought with a bar across reads as one crossed out.
+    8: [6.8, '.75,0~ 6.05,0~ 6.05,4.75~ .75,4.75~ z', '0,4.75~ 6.8,4.75~ 6.8,10~ 0,10~ z'],
     9: [6.7, '.3,10 6.7,10* 6.7,0* 0,0* 0,5.3* 6.7,5.3'],
     '-': [3.6, '-.2,5.2 3.8,5.2'],
     '.': [0, '0,9.1 0,11.05'],
@@ -67,9 +68,9 @@ function stroke(pen: Pen, path: string, x: number, y: number, unit: number) {
     pts = tokens
       .filter(t => t !== 'z')
       .map(t => {
-        const round = t.endsWith('*'),
+        const round = /[*~]$/.test(t),
           [px, py] = (round ? t.slice(0, -1) : t).split(',').map(Number);
-        return {x: x + px * unit, y: y + py * unit, r: round ? 2.5 * unit : 0};
+        return {x: x + px * unit, y: y + py * unit, r: t.endsWith('*') ? 2.5 * unit : round ? 2.2 * unit : 0};
       });
   pen.beginPath();
   if (closed) {
@@ -108,6 +109,9 @@ function lineWidth(pen: Pen, text: string): number {
   }
   return Math.max(1, x - GAP + WEIGHT);
 }
+/** Width over cap height of a line as a pen draws it, letters of the system's font as wide as they come. */
+export const lineWidthOf = (pen: Pen, text: string): number =>
+  lineWidth(pen, text.toUpperCase()) / (10 + WEIGHT);
 /** Width over cap height of a line of the game's lettering, without a canvas: other characters count as square. */
 export function letteringAspect(text: string): number {
   let x = 0;
@@ -374,7 +378,7 @@ export interface LetteringAtlas {
   number: AtlasBox;
   emblem: AtlasBox;
 }
-const EMBLEM: AtlasBox = {x: 716, y: 168, w: Math.round(192 * EMBLEM_ASPECT), h: 192},
+export const EMBLEM: AtlasBox = {x: 716, y: 168, w: Math.round(192 * EMBLEM_ASPECT), h: 192},
   ROW = 152,
   M = 10;
 function sheet(w: number, h: number): Pen | null {

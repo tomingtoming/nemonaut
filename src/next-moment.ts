@@ -3,7 +3,7 @@
 // minute before the air, the touchdown under the parachute. Of several the one that comes first. The warp itself
 // and its end are auto-warp.ts and auto-warp-ui.ts. Pure: no DOM, no flight state.
 import {satelliteById} from './bodies.js';
-import {named} from './body-names.js';
+import {named, namedPlace} from './body-names.js';
 import type {OrbitState} from './celestial.js';
 import {airEntry, airLead} from './air-entry.js';
 import {apsisPlan} from './orbit-plan.js';
@@ -105,16 +105,16 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
       found.push({
         ...{
           kind: 'sphere',
-          label: named(SPHERE_WARP, met?.body),
+          label: namedPlace(SPHERE_WARP, met?.body),
           short: '重力圏まで加速',
           time: enter - now,
           refusal: ''
         },
         point: {
-          event: named('モナカの重力圏まで', met?.body),
+          event: namedPlace('モナカの重力圏まで', met?.body),
           universalTime: enter + 5,
           lead: 0,
-          reached: named('モナカの重力圏に入りました：1倍へ戻しました', met?.body)
+          reached: namedPlace('モナカの重力圏に入りました：1倍へ戻しました', met?.body)
         }
       });
   }

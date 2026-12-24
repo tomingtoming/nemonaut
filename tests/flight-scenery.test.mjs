@@ -4,8 +4,8 @@ import * as T from 'three';
 import {ICE_MOON, MOON} from '../dist/bodies.js';
 import {sunward} from '../dist/celestial.js';
 import {FlightScenery, moonMaterial, surfaceMaterial} from '../dist/flight-scenery.js';
-import {planetGLSL, skyFragmentGLSL} from '../dist/surface-shaders.js';
-import {iceGLSL} from '../dist/ice-ground.js';
+import {DETAIL_PERIOD, planetGLSL, skyFragmentGLSL} from '../dist/surface-shaders.js';
+import {ICE_PERIOD, iceGLSL} from '../dist/ice-ground.js';
 import {center, PLANET} from '../dist/planet.js';
 const SUN_DIRECTION = sunward();
 test('Sky follows the camera, fades with altitude and keeps stars on the night side', () => {
@@ -42,6 +42,7 @@ test('Sky follows the camera, fades with altitude and keeps stars on the night s
   }
 });
 test('The ice moon has a ground of its own, and the Moon keeps hers', () => {
+  assert.equal(ICE_PERIOD, DETAIL_PERIOD, 'or the cracks jump where the place wraps');
   const key = new Set();
   for (const tier of ['low', 'medium', 'high'])
     for (const moon of [MOON, ICE_MOON]) {

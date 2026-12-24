@@ -33,7 +33,7 @@ import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 import {frame} from './scene.js';
 import {undo, redo} from './workshop-undo.js';
-import {deleteSection} from './shape-handles.js';
+import {deleteSection, toggleOutline} from './shape-handles.js';
 import {cancelPlacement, discardCarried, freePlacement, pickUp, turnPlacement} from './workshop-place.js';
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
@@ -208,6 +208,7 @@ export function wireKeyboard() {
     } else if (e.code === 'Escape') {
       if (cancelPull() || cancelGizmoDrag()) return;
       if (!state.placing && partWindowPanels().designPartWindows.closeLast()) return;
+      if (!state.placing && toggleOutline(true)) return;
       cancelPlacement();
       setMode('select');
     } else if (command && e.code === 'KeyD' && state.selected) {
@@ -228,6 +229,7 @@ export function wireKeyboard() {
       applySnap();
     } else if (e.code === 'KeyE') setMode('rotate');
     else if (e.code === 'KeyF') frameCraft();
+    else if (!command && !e.altKey && e.code === 'KeyO') toggleOutline();
     else if (!command && !e.altKey && e.code in VIEW_KEYS) showView(VIEW_KEYS[e.code]);
     else if (e.code === 'Delete' && !discardCarried() && !deleteSection()) deleteSelected();
   });

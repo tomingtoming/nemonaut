@@ -28,6 +28,7 @@ import {
   heroFinishTables
 } from './hero-finishes.js';
 import type {PaintRole} from './paint.js';
+import {FLOWN_FRAGMENT_PARS, FLOWN_VERTEX, FLOWN_VERTEX_PARS} from './flown-look.js';
 /** Detail pattern of a surface (the z of `detail`). */
 const PATTERN = {none: 0, solar: 1, fabric: 2, foil: 3, tile: 4, /** Lane C. */ pane: 20};
 const VERTEX_PARS = /* glsl */ `
@@ -86,7 +87,7 @@ uniform vec4 partDetail; // x panel seams, y brushing, z pattern, w grime
 #define vPartTone clamp( vPartTone, 0.0, 1.0 )
 #ifdef PART_HERO
 #define vHeroSurface clamp( vHeroSurface, vec4( 0.0 ), vec4( 3.0, 3.0, 3.0, 1.0 ) ) // (a lamp's lens is brighter than white)
-#define vHeroDetail max( vHeroDetail, 0.0 )
+#define vHeroDetail clamp( vHeroDetail, vec4( 0.0 ), vec4( 1.0, 1.0, 1000.0, 1.0 ) ) // (more dirt than all is light below none)
 #endif
 uniform sampler2D partNoise;
 ${FOIL_GLSL}
@@ -117,6 +118,12 @@ float partGrid(vec2 q, float cell, float width, float px) {
   return (1.0 - smoothstep(0.5 * w, 1.5 * w, min(a.x, a.y))) * (width / w);
 }
 `;
+const FLOWN_MAIN = /* glsl */ `
+{
+  float unused = 0.0;
+  flownOn(vec2(vPartPos.x + 0.71 * vPartPos.z, vPartPos.y), diffuseColor.rgb, roughnessFactor, metalnessFactor, unused);
+}
+`;
 const FRAGMENT_DETAIL = /* glsl */ `
 {
   vec3 pp = vPartPos;
@@ -126,6 +133,9 @@ const FRAGMENT_DETAIL = /* glsl */ `
   diffuseColor.rgb *= vHeroSurface.rgb * 1.25;
   // A little of a metal's light is scattered by its grain: machinery in the shade does not go black.
   metalnessFactor = vHeroSurface.a * 0.86;
+  // (Lane B: only a lamp's lens is brighter than white. A metal that gives back more than it gets, as beside the edge of a
+  // sliver, leaves less than nothing for its diffuse light.)
+  if (metalnessFactor > 0.01) diffuseColor.rgb = min(diffuseColor.rgb, 1.0);
   roughnessFactor = vHeroDetail.x;
   #endif
   vec3 pn = normalize(vPartNrm);
@@ -257,10 +267,14 @@ export class PartMaterial extends T.MeshPhysicalMaterial {
     shader.uniforms.partDetail = {value: this.detail};
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>' + VERTEX_PARS)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>' + VERTEX_MAIN);
+      .replace('#include <batching_pars_vertex>', '#include <batching_pars_vertex>' + FLOWN_VERTEX_PARS)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>' + VERTEX_MAIN + FLOWN_VERTEX);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>' + FRAGMENT_PARS)
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + FRAGMENT_DETAIL)
+      .replace('#include <common>', '#include <common>' + FRAGMENT_PARS + FLOWN_FRAGMENT_PARS)
+      .replace(
+        '#include <normal_fragment_maps>',
+        '#include <normal_fragment_maps>' + FRAGMENT_DETAIL + (this.clear ? '' : FLOWN_MAIN)
+      )
       .replace('#include <aomap_fragment>', OPENNESS_FRAGMENT)
       .replace('#include <lights_fragment_begin>', CAPPED_LIGHTS);
     if (this.clear)

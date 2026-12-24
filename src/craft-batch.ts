@@ -8,7 +8,7 @@
 // A stage that separates brings new objects over the same geometry: they join the pools that hold it already, and
 // nothing is built or sent anew.
 import * as T from 'three';
-import {CraftPool, PAINT_ROWS, type PoolItem, type PoolRange} from './craft-pool.js';
+import {CraftPool, FLOWN_ROW, PAINT_ROWS, type PoolItem, type PoolRange} from './craft-pool.js';
 import {drawnLevels} from './drawn-levels.js';
 import {swungOut} from './engine-flex.js';
 import {PartMaterial} from './part-materials.js';
@@ -151,10 +151,19 @@ function hold({pool, held}: Kind, geometry: T.BufferGeometry): Held {
   known.uses++;
   return known;
 }
-/** The five rows dressing gave the mesh (dress.ts), one after the other; null for a mesh without paint. */
-function paintOf({attributes}: T.BufferGeometry): Float32Array | null {
-  if (!attributes.paintX) return null;
+/** The history of a part (flown.ts) on one of its meshes: its two rows. */
+export function wearHistory(mesh: T.Mesh, rows: Float32Array) {
+  mesh.userData.flown = rows;
+  const entry = entries.get(mesh);
+  if (entry) entry.kind.pool.rewrite(entry.item, FLOWN_ROW, rows);
+}
+/** The rows of a mesh: those dressing gave it (dress.ts), then its history; null for one that has neither. */
+function paintOf({geometry: {attributes}, userData}: T.Mesh): Float32Array | null {
+  const flown: unknown = userData.flown;
+  if (!attributes.paintX && !(flown instanceof Float32Array)) return null;
   const rows = new Float32Array(PAINT_ROWS * 4);
+  rows[FLOWN_ROW * 4 + 3] = 1;
+  if (flown instanceof Float32Array) rows.set(flown, FLOWN_ROW * 4);
   for (const [i, name] of PAINT.entries()) {
     const row = attributes[name];
     if (row) for (let k = 0; k < 4; k++) rows[4 * i + k] = row.getComponent(0, k);
@@ -337,7 +346,7 @@ function enter() {
       entry: Entry = {
         mesh,
         kind,
-        item: kind.pool.join(paintOf(geometry)),
+        item: kind.pool.join(paintOf(mesh)),
         geometry,
         material,
         version: versionOf(geometry.attributes.position),
@@ -358,7 +367,7 @@ function enter() {
  */
 export function trialPool(mesh: T.Mesh, material: T.Material): CraftPool {
   const pool = new CraftPool(material, layoutOf(material));
-  pool.show(pool.join(paintOf(mesh.geometry)), pool.admit(mesh.geometry));
+  pool.show(pool.join(paintOf(mesh)), pool.admit(mesh.geometry));
   pool.settle();
   return pool;
 }

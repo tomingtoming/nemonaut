@@ -13,7 +13,7 @@ export const weldRadius = (shape: BodyShape): number =>
   Math.min(0.5, 0.14 * Math.min(shape.front.w, shape.front.h, shape.rear.w, shape.rear.h) + 0.01);
 
 /** The two directions round a body's section at which it leaves the hull, the arc between them (rising) outside. */
-function crossings(skin: BodySkin, hull: Hull, y: number): readonly [number, number] | null {
+export function crossings(skin: BodySkin, hull: Hull, y: number): readonly [number, number] | null {
   const n = 48,
     out = (a: number) => hull.outside(skin.point(y, a)) > 0,
     found: {a: number; leaves: boolean}[] = [];

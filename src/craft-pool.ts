@@ -6,8 +6,10 @@
 // Pure three.js, no game state; craft-batch.ts decides what is in which pool.
 import * as T from 'three';
 
-/** Rows of a mesh in the texture beside its matrix: paintX, paintY, paintZ, paintInfo, paintStain. */
-export const PAINT_ROWS = 5;
+/** Rows of a mesh in the texture beside its matrix: paintX, paintY, paintZ, paintInfo, paintStain; flownA, flownB (flown-look.ts). */
+export const PAINT_ROWS = 7,
+  /** The first of the rows of its history, and how many there are. */
+  FLOWN_ROW = 5;
 /** How a pool keeps an attribute: fewer bytes than the models' floats where that shows nowhere. */
 type Kind = 'float' | 'normal';
 const PACKED: Record<string, Kind> = {normal: 'normal', partNrm: 'normal'};
@@ -213,11 +215,20 @@ export class CraftPool extends T.Mesh<T.BufferGeometry, T.Material> {
     const data = floats(this._matricesTexture),
       at = paintAt(this.capacity, slot);
     if (paint) data.set(paint, at);
-    else data.fill(0, at, at + PAINT_ROWS * 4);
+    else {
+      data.fill(0, at, at + PAINT_ROWS * 4);
+      // (Clean: flown-look.ts.)
+      data[at + FLOWN_ROW * 4 + 3] = 1;
+    }
     this._matricesTexture.needsUpdate = true;
     const item: PoolItem = {slot, shown: null};
     this.items.add(item);
     return item;
+  }
+  /** Writes rows of a mesh anew, from row `first` on. */
+  rewrite(item: PoolItem, first: number, rows: Float32Array) {
+    floats(this._matricesTexture).set(rows, paintAt(this.capacity, item.slot) + first * 4);
+    this._matricesTexture.needsUpdate = true;
   }
   leave(item: PoolItem) {
     if (!this.items.delete(item)) return;

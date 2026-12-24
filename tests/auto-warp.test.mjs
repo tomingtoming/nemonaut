@@ -52,7 +52,10 @@ test('it selects only what the player could select at that moment', () => {
   const long = {...wait(0), coast: 1e6, physical: 1e6};
   assert.equal(autoWarpLevel(long, {...free, railsBlocker: 'スロットルが入ったまま'}), 50);
   assert.equal(autoWarpLevel(long, {...free, refusal: '高度 70 km より下では 4× までです'}), 4);
-  assert.equal(autoWarpLevel(long, {...free, physicalStop: '着地'}), 10000, 'fast time has its own rule');
+  assert.equal(autoWarpLevel(long, {...free, physicalStop: '着地'}), 100000, 'fast time has its own rule');
+  // A day and a half to a moon is still seen going by; the months between planets are not.
+  assert.equal(autoWarpLevel({...long, coast: 120000}, free), 10000);
+  assert.equal(autoWarpLevel({...long, coast: 5e6}, free), 1000000);
   assert.equal(
     autoWarpLevel(long, {physicalStop: '操縦入力', refusal: '操縦キーを押しています', railsBlocker: ''}),
     1

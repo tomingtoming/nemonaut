@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight, validateCraft} from '../dist/core.js';
+import {wingsShutIn} from '../dist/enclosed.js';
 import {preset, PARTS, spec as specOf} from '../dist/catalog.js';
 import {examples} from '../dist/examples.js';
 import {
@@ -302,7 +303,9 @@ test('Each two-state operation flips, and kinds in one group are aligned indepen
   for (const [kind, operation] of cases) {
     const parts = preset(kind),
       spec = OPERATIONS.find(o => o.id === operation),
-      targets = parts.filter(p => spec.applies(specOf(p)));
+      // (A wing behind closed doors cannot open.)
+      shut = wingsShutIn(parts),
+      targets = parts.filter(p => spec.applies(specOf(p)) && !shut.has(p.id));
     assert.ok(targets.length, kind + ' has no part for ' + operation);
     for (const p of targets) setOperationGroups(p, operation, [4]);
     const f = new Flight(parts, kind === 'rover' ? 'land' : 'orbit');

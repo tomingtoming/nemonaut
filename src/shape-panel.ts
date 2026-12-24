@@ -7,6 +7,7 @@ import {
   applyShape,
   commitShape,
   editingShape,
+  joinEnd,
   previewShape,
   previewTurn,
   type EditOptions
@@ -15,8 +16,9 @@ import {limitCut, limitShape, roomForSection, withEnd, withSection, type StackSh
 import {weldRadius} from './skin-weld.js';
 import {stationAt} from './shape-skin.js';
 import {wingAngles} from './wing-angles.js';
+import {hooks} from './app-hooks.js';
 import {ROLE_NAMES, partName} from './shape-names.js';
-import {neighbourAt, sameSection} from './shape-neighbours.js';
+import {jointOf, neighbourAt, sameSection} from './shape-neighbours.js';
 import {
   SHAPE_LIMITS,
   exponentOf,
@@ -26,6 +28,7 @@ import {
   type Bay,
   type BodyEnd,
   type BodyShape,
+  type CoverShape,
   type Cut,
   type CutRole,
   type PartShape,
@@ -175,9 +178,9 @@ export function mountShapePanel(
     host: HTMLElement,
     label: string,
     entries: readonly (readonly [V, string])[],
-    current: V,
+    current: V | 'none',
     pick: (v: V) => void
-  ) => {
+  ): HTMLElement => {
     const line = document.createElement('div'),
       name = document.createElement('span'),
       group = document.createElement('div');
@@ -196,6 +199,7 @@ export function mountShapePanel(
     }
     line.append(...(label ? [name] : []), group);
     host.append(line);
+    return line;
   };
   const button = (host: HTMLElement, text: string, title: string, run: () => void) => {
     const b = document.createElement('button');
@@ -270,18 +274,38 @@ export function mountShapePanel(
             : !section
               ? '隣の「' + partName(next.part) + '」には、合わせる太さがありません'
               : same
-                ? 'もう隣と同じ太さです'
+                ? '隣は「' + partName(next.part) + '」'
                 : '隣は「' + partName(next.part) + '」 · 太さ ' + section.w.toFixed(2) + ' m',
-      b = button(
+      note = document.createElement('small');
+    note.className = 'shapeNote';
+    note.textContent = why;
+    if (first.kind === 'body') {
+      // How this end goes with the part at it. (The row stays, greyed, where there is none.)
+      const joint = own ? jointOf(parts(), own, end) : null,
+        group = choice(
+          element,
+          '隣とのつなぎ',
+          [
+            ['flow', '流れるように'],
+            ['size', '太さだけ'],
+            ['free', '自由']
+          ] as const,
+          joint ?? 'none',
+          to => joinEnd(id, end, to, linked())
+        );
+      group.title = section
+        ? '流れるように：太さも傾きも続けます。太さだけ：太さがいっしょに変わります'
+        : why;
+      for (const b of group.querySelectorAll('button')) b.disabled = !section || !joint;
+    } else {
+      const b = button(
         line,
         same ? '✓ 隣とぴったり' : '隣の太さに合わせる',
         section && !same ? 'この端を、付いている部品の太さと断面に合わせます' : why,
         () => section && applyShape(id, withEnd(now(), end, section), options())
-      ),
-      note = document.createElement('small');
-    b.disabled = !section || same;
-    note.className = 'shapeNote';
-    note.textContent = why;
+      );
+      b.disabled = !section || same;
+    }
     element.append(line, note);
     return line;
   }
@@ -561,6 +585,10 @@ export function mountShapePanel(
         shownSection = (s.sections ?? []).filter(q => q.at < to).length;
         applyShape(id, withStation(s, stationAt(s, to)), options());
       });
+    if (!document.body.classList.contains('touch'))
+      button(line, '輪郭を引く O', 'つながった胴体ぜんぶの輪郭を、横と上から引いて直します', () =>
+        hooks.outline()
+      );
     if (all.length)
       button(line, 'この断面をなくす', 'となりの断面どうしを、なめらかにつなぎます', () =>
         applyShape(id, withoutStation(now(), i), options())
@@ -685,6 +713,40 @@ export function mountShapePanel(
       );
     }
     sections(first, now, set, first.form === 'fairing' ? ['胴の太さ', '付け根'] : ['前の端', 'うしろの端']);
+  }
+
+  // ── Covers (lane E) ────────────────────────────────────────────────────────────────────────────
+  function cover(first: CoverShape) {
+    const now = (): CoverShape => {
+        const s = shape();
+        return s?.kind === 'cover' ? s : first;
+      },
+      set = (change: Partial<CoverShape>) => {
+        const s = editStart?.kind === 'cover' ? editStart : now();
+        editStart = s;
+        previewShape(id, {...s, ...change}, options());
+      },
+      {length, width, height} = SHAPE_LIMITS.cover,
+      metres = (
+        label: string,
+        key: 'length' | 'width' | 'height' | 'front' | 'rear',
+        to: number,
+        step = 0.01
+      ) =>
+        row(
+          element,
+          label,
+          'm',
+          [{length: length[0], width: width[0], height: height[0], front: 0, rear: 0}[key], to, step],
+          () => now()[key],
+          v => set({[key]: v}),
+          true
+        );
+    metres('長さ', 'length', length[1], 0.05);
+    metres('幅', 'width', width[1]);
+    metres('高さ', 'height', height[1]);
+    metres('前の先細り', 'front', 6, 0.05);
+    metres('うしろの先細り', 'rear', 6, 0.05);
   }
 
   // ── Wings ──────────────────────────────────────────────────────────────────────────────────────
@@ -926,6 +988,7 @@ export function mountShapePanel(
     editStart = null;
     if (p.shape?.kind === 'body') body(p.shape);
     else if (p.shape?.kind === 'shell') shell(p.shape);
+    else if (p.shape?.kind === 'cover') cover(p.shape);
     else if (p.shape?.kind === 'wing') wing(p.id, p.shape);
     else if (p.shape?.kind === 'cut') {
       const own = parts().find(q => q.id === p.parent);
@@ -948,7 +1011,13 @@ export function mountShapePanel(
             ]
           : [s.form]),
         shownEnd,
-        editingShape() ? '' : JSON.stringify([neighbourAt(parts(), p, shownEnd)?.section, s[shownEnd]])
+        editingShape()
+          ? ''
+          : JSON.stringify([
+              neighbourAt(parts(), p, shownEnd)?.section,
+              jointOf(parts(), p, shownEnd),
+              s[shownEnd]
+            ])
       ].join();
     if (s?.kind === 'wing')
       return [
@@ -958,6 +1027,7 @@ export function mountShapePanel(
         ...s.cuts.map(c => c.key + c.role),
         wingAngles(p).lying
       ].join();
+    if (s?.kind === 'cover') return s.form;
     return s?.kind === 'cut' ? s.role : '';
   }
   function update() {

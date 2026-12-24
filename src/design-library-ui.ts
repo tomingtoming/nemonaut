@@ -12,6 +12,7 @@ import {
 } from './design-library.js';
 import {BEGINNER_NAME, beginnerRocket} from './beginner-craft.js';
 import type {FlightPart} from './core.js';
+import {readSave, saveText} from './paint-save.js';
 import {loadCraft} from './craft-save.js';
 import {partsPicture} from './part-picture.js';
 import {designDresser} from './workshop-livery.js';
@@ -25,11 +26,11 @@ export function loadDesigns(): import('./design-library.js').DesignLibrary {
   const raw = localStorage.getItem(DESIGN_LIBRARY_KEY);
   if (raw) {
     if (raw.length > MAX_DESIGN_LIBRARY_LENGTH) throw Error('設計一覧が大きすぎます');
-    return readDesignLibrary(JSON.parse(raw));
+    return readDesignLibrary(readSave(raw));
   }
   const legacy = localStorage.getItem(storageKey('craft'));
   if (!legacy) return readDesignLibrary({version: 1, designs: []});
-  const old = JSON.parse(legacy);
+  const old = readSave(legacy);
   return appendDesign(
     {version: 1, designs: []},
     {
@@ -55,7 +56,7 @@ export function saveDesign() {
       bay: state.bayMode,
       environment: $('#environment', 'select').value
     });
-    localStorage.setItem(DESIGN_LIBRARY_KEY, JSON.stringify(library));
+    localStorage.setItem(DESIGN_LIBRARY_KEY, saveText(library));
     if (state.atCenter) hooks.refreshCenter();
     notify(
       (name !== typed ? '見本機と区別するため「' + playerName(name) + '」の名前にしました · ' : '') +

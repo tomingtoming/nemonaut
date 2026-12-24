@@ -14,7 +14,7 @@ import {
   type LiveryFrame
 } from './livery-plan.js';
 import {paintMatrix, partFamily} from './livery-frame.js';
-import {fitted, type CraftDress} from './craft-livery.js';
+import {fewFittings, fitted, type CraftDress} from './craft-livery.js';
 import type {CraftDetails} from './livery-details.js';
 import {BUILD, BUILDS, liveryLook, onLookDropped, LiveryLook} from './livery-look.js';
 import {liveryScheme} from './livery-schemes.js';
@@ -24,21 +24,30 @@ import {partRotation} from './part-frame.js';
 import {SkinMaterial, type SkinDetail} from './skin-material.js';
 import {
   completeSkin,
+  DETAIL,
   detailGeometry,
   wingDetailGeometry,
   wingDetails,
   type DetailStyle,
+  markGeometry,
+  type LaidMark,
   type SkinDetailPatch,
   type WingDetailPatch
 } from './skin-details.js';
 import {letteringAspect} from './livery-atlas.js';
+import {markLine} from './mark-letters.js';
+import {coverOf} from './skin-cover.js';
+import {marksOf, takesMarks, type Mark} from './marks.js';
 import {wingSkin} from './shape-skin.js';
 import type {WingShape} from './shape.js';
 import type {PaintRole} from './paint.js';
+import {flownRows, type Flown} from './flown.js';
+import {wearHistory} from './craft-batch.js';
 import type {RenderTier} from './render-quality.js';
 
 const PAINT_ROWS = ['paintX', 'paintY', 'paintZ'] as const,
   PAINT_ATTRIBUTES = [...PAINT_ROWS, 'paintInfo', 'paintStain'] as const,
+  OWN_ATTRIBUTES: readonly string[] = [...PAINT_ATTRIBUTES, 'flownA', 'flownB'],
   /** Zone of a rocket's raceway (skin-grid.ts ZONE). */
   RACEWAY = 9;
 /** The materials of a look, made as they are needed; they go with it. */
@@ -120,6 +129,8 @@ export interface Dresser {
   /** Exits of engines and thrusters in paint space, with the size of the soot they leave. */
   soot: {id: string; at: T.Vector3; size: number}[];
   style: DetailStyle;
+  /** A mark that is in the hand is not on its part meanwhile. */
+  lifted?: {id: string; index: number} | null;
   /** Landing gear legs that hang from a wing (lane E): their own door wears the wing's paint. */
   onWing: ReadonlySet<string>;
   /** The fittings of each body. */
@@ -155,11 +166,13 @@ export function craftDresser(
     tier,
     onWing,
     details:
-      tier === 'low' || !parts.length
+      !parts.length || (tier === 'low' && style !== 'ship')
         ? new Map()
         : asBefore
           ? carriedBy(parts)
-          : detailsOf(parts, dress, style),
+          : tier === 'low'
+            ? fewFittings(parts, dress.livery)
+            : detailsOf(parts, dress, style),
     look,
     index: new Map(parts.map((p, i) => [p.id, i])),
     soot,
@@ -233,15 +246,17 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
     seed = craft.index.get(p.id) ?? 0,
     skin = skinMaterial(look, craft.tier),
     toPaint = paintMatrix(frame).multiply(paintPlace(p));
-  if ((d.shape?.kind === 'body' || d.shape?.kind === 'wing') && craft.tier !== 'low') {
-    const list = craft.details.get(p.id) ?? [],
-      key =
-        JSON.stringify(d.shape) +
-        craft.style +
-        (seed % 5) +
-        family +
-        JSON.stringify(list) +
-        (d.shape.kind === 'wing' ? JSON.stringify([toPaint.elements, frame.marks, livery.number]) : '');
+  // (Lane B: on low nothing but the windows a ship's deck house looks ahead through.)
+  const low = craft.tier === 'low',
+    list = (craft.details.get(p.id) ?? []).filter(e => !low || (e.end && e.zone === DETAIL.window));
+  if ((d.shape?.kind === 'body' || d.shape?.kind === 'wing') && (!low || list.length)) {
+    const key =
+      JSON.stringify(d.shape) +
+      craft.style +
+      (seed % 5) +
+      family +
+      JSON.stringify(list) +
+      (d.shape.kind === 'wing' ? JSON.stringify([toPaint.elements, frame.marks, livery.number]) : '');
     let geometry = detailModels.get(key);
     if (geometry === undefined) {
       if (detailModels.size > 96) {
@@ -267,7 +282,24 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
       visual.add(mesh);
     }
   }
-  if (d.shape?.kind === 'body') visual.userData.fitted = p.id;
+  const laid = d.shape ? laidMarks(p, livery, craft.lifted?.id === p.id ? craft.lifted.index : -1) : [];
+  if (d.shape && laid.length) {
+    const cover = coverOf(whole),
+      // (Lane E: how a cover lies depends on its hull.)
+      key = 'marks' + JSON.stringify([d.shape, laid, cover?.point(0, 0), cover?.point(0, 0.4 * d.size[0])]);
+    let geometry = detailModels.get(key);
+    if (geometry === undefined)
+      detailModels.set(key, (geometry = markGeometry(d.shape, laid, undefined, cover)));
+    if (geometry) {
+      const mesh = new T.Mesh(geometry, skin);
+      mesh.name = 'marks';
+      mesh.userData.laid = laid;
+      mesh.receiveShadow = true;
+      mesh.userData.sharedAsset = true;
+      visual.add(mesh);
+    }
+  }
+  if (takesMarks(d.shape)) visual.userData.fitted = p.id;
   wear(visual, toPaint, look, skin, structural, d.shape, {
     about: info(p, craft, frame, family, seed, liveryScheme(livery.scheme).kind, hasRuns(whole)),
     soot: stain(p, craft, toPaint),
@@ -279,20 +311,84 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
 }
 /** Changes the fittings of a body that is dressed already for those its craft has now; `root` is the part's object. */
 export function refit(root: T.Object3D, p: Part, craft: Dresser) {
-  let visual: T.Object3D | undefined;
-  root.traverse(o => {
-    if (o.userData.fitted === p.id) visual = o;
-  });
+  const visual = fittedIn(root, p);
   if (!visual) return;
-  const old = visual.children.find(o => o.name === 'details'),
-    model = new T.Group();
+  const model = new T.Group();
   dressPart(model, p, craft, visual);
-  if (old) {
+  for (const old of visual.children.filter(o => o.name === 'details' || o.name === 'marks')) {
     undress(old);
     visual.remove(old);
   }
-  const fresh = model.children[0];
-  if (fresh) visual.add(fresh);
+  for (const fresh of [...model.children]) visual.add(fresh);
+}
+/** The model of a part, in the part's own axes, on which its fittings and marks lie. */
+export function fittedIn(root: T.Object3D, p: Pick<Part, 'id'>): T.Object3D | null {
+  let visual: T.Object3D | null = null;
+  root.traverse(o => {
+    if (o.userData.fitted === p.id) visual = o;
+  });
+  return visual;
+}
+/** The marks of a part as they are painted in a livery: with their words, and what the shader needs of each. */
+function laidMarks(p: Part, livery: Livery, without = -1): LaidMark[] {
+  return marksOf(p).flatMap((mark, i) => (i === without ? [] : layMark(mark, livery)));
+}
+const IN_HAND = 1,
+  NO_PLACE = 2;
+function layMark(mark: Mark, livery: Livery, flags = 0): LaidMark[] {
+  const words = wordsOf(mark, livery),
+    lettered = mark.kind === 'number' || mark.kind === 'name' || mark.kind === 'text';
+  if (lettered && !words) return [];
+  const {cell, aspect} = lettered ? markLine(words) : {cell: 0, aspect: 1};
+  return [{mark, aspect, code: cell + 64 * mark.ink + 512 * flags}];
+}
+/** What a mark says on a craft in this livery. */
+export const wordsOf = (mark: Mark, livery: Livery): string =>
+  (mark.text || (mark.kind === 'number' ? livery.number : mark.kind === 'name' ? livery.name : '')).trim();
+/** Width over height of a mark's words. */
+export const wordsAspect = (mark: Mark, livery: Livery): number => {
+  const words = wordsOf(mark, livery);
+  return words ? markLine(words).aspect : 1;
+};
+/** Shows a mark in the hand on a part, as it will be painted there, red where it cannot stay; replaces the last one. */
+export function showMark(root: T.Object3D, p: Part, craft: Dresser, mark: Mark, fits: boolean) {
+  const visual = fittedIn(root, p),
+    {shape} = spec(p);
+  if (!visual || !shape) return;
+  hideMark(root, p);
+  const {livery, frame} = craft.dress.of(p),
+    look = craft.look && livery === craft.dress.livery ? craft.look : liveryLook(livery, frame),
+    laid = layMark(mark, livery, IN_HAND + (fits ? 0 : NO_PLACE)),
+    geometry = markGeometry(shape, laid, 0.006, coverOf(visual));
+  if (!geometry) return;
+  const model = new T.Group(),
+    mesh = new T.Mesh(geometry, skinMaterial(look, craft.tier));
+  model.add(mesh);
+  wear(model, paintMatrix(frame).multiply(paintPlace(p)), look, skinMaterial(look, craft.tier), true, shape, {
+    about: info(
+      p,
+      craft,
+      frame,
+      partFamily(p, frame.axis),
+      craft.index.get(p.id) ?? 0,
+      liveryScheme(livery.scheme).kind,
+      hasRuns(visual)
+    ),
+    soot: stain(p, craft, paintMatrix(frame).multiply(paintPlace(p)))
+  });
+  mesh.name = 'markInHand';
+  mesh.userData.geometry = geometry;
+  mesh.raycast = () => {};
+  visual.add(mesh);
+}
+export function hideMark(root: T.Object3D, p: Pick<Part, 'id'>) {
+  const visual = fittedIn(root, p),
+    old = visual?.children.find(o => o.name === 'markInHand');
+  if (!visual || !old) return;
+  const {geometry} = old.userData;
+  undress(old);
+  visual.remove(old);
+  if (geometry instanceof T.BufferGeometry) geometry.dispose();
 }
 /** Dresses the cover that hides an engine between two stages: it stands in the engine's own axes. */
 export function dressCover(cover: T.Object3D, engine: Part, craft: Dresser) {
@@ -340,7 +436,8 @@ function wear(
     const material: T.Material | T.Material[] = mesh.material;
     mesh.material = Array.isArray(material) ? material.map(swap) : swap(material);
     if (!painted) continue;
-    if (shape && mesh.name !== 'details') completeSkin(mesh.geometry, shape);
+    if (shape && mesh.name !== 'details' && mesh.name !== 'marks' && mesh.name !== 'markInHand')
+      completeSkin(mesh.geometry, shape);
     let node: T.Object3D = mesh;
     while (family && node.parent && node.parent !== root) node = node.parent;
     hang(
@@ -483,15 +580,32 @@ function hang(mesh: T.Mesh, m: T.Matrix4, about: T.Vector4Tuple, soot: T.Vector4
     own.setAttribute(name, new T.InstancedBufferAttribute(new Float32Array(rows[i]), 4))
   );
   mesh.geometry = own;
+  // (Its history, flown-look.ts, for as long as no pool draws it.)
+  own.setAttribute('flownA', new T.InstancedBufferAttribute(Float32Array.of(0, 0, 0, 1), 4));
+  own.setAttribute('flownB', new T.InstancedBufferAttribute(new Float32Array(4), 4));
   mesh.userData.dressed = true;
+}
+/** Shows what a part has been through (flown.ts) on all of its meshes. `root`: its object. */
+export function showFlown(root: T.Object3D, flown: Flown) {
+  root.updateWorldMatrix(true, true);
+  const back = root.matrixWorld.clone().invert(),
+    m = new T.Matrix4();
+  root.traverse(o => {
+    if (!(o instanceof T.Mesh)) return;
+    const rows = flownRows(flown, m.multiplyMatrices(back, o.matrixWorld).elements);
+    wearHistory(o, rows);
+    if (!o.userData.dressed) return;
+    const g: T.BufferGeometry = o.geometry;
+    g.setAttribute('flownA', new T.InstancedBufferAttribute(rows.slice(0, 4), 4));
+    g.setAttribute('flownB', new T.InstancedBufferAttribute(rows.slice(4), 4));
+  });
 }
 /** Frees what dressing made for the meshes under `root`; the shared buffers stay with their owners. */
 export function undress(root: T.Object3D) {
   root.traverse(o => {
     if (!(o instanceof T.Mesh) || !o.userData.dressed) return;
     const g: T.BufferGeometry = o.geometry;
-    for (const name of Object.keys(g.attributes))
-      if (!PAINT_ATTRIBUTES.some(own => own === name)) g.deleteAttribute(name);
+    for (const name of Object.keys(g.attributes)) if (!OWN_ATTRIBUTES.includes(name)) g.deleteAttribute(name);
     g.setIndex(null);
     g.dispose();
     delete o.userData.dressed;

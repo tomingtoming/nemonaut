@@ -3,6 +3,7 @@
 import * as T from 'three';
 import type {BodyEnd, BodyShape, EdgeLine} from './shape.js';
 import {bodySkin, type BodySkin} from './shape-skin.js';
+import type {Bow} from './skin-bow.js';
 import {Grid, ZONE, smooth, steps, type Pair, type SkinVertex} from './skin-grid.js';
 import type {Lod} from './skin-foil.js';
 
@@ -23,7 +24,9 @@ class Round {
   private readonly rear: number[];
   private readonly front: number[];
   /** The columns that keep to the edges along the body: which, toward which direction, and for which edge. */
-  readonly keep: {column: number; angle: number; edge: EdgeLine}[] = [];
+  readonly keep: {column: number; angle: number; edge?: EdgeLine}[] = [];
+  /** The column that keeps to the square edge of a ship's deck, to starboard. */
+  private corner = 0;
   constructor(
     private readonly skin: BodySkin,
     readonly count: number
@@ -39,6 +42,14 @@ class Round {
           if (Math.abs(a - angle) < Math.abs(directions[column] - angle)) column = i;
         this.keep.push({column, angle, edge});
       }
+    }
+    if (skin.bow) {
+      const y = skin.bow.from + skin.bow.slope,
+        directions = this.led(y),
+        angle = skin.bow.toward(y, 1);
+      for (const [i, a] of directions.entries())
+        if (Math.abs(a - angle) < Math.abs(directions[this.corner] - angle)) this.corner = i;
+      for (const column of [this.corner, count - this.corner]) this.keep.push({column, angle});
     }
   }
   /** Directions at equal steps of girth and of turning, so that a tight corner has its share; from the bottom round by +X over the top to the bottom again. */
@@ -83,6 +94,7 @@ class Round {
   at(y: number): number[] {
     const out = this.led(y);
     for (const {column, angle, edge} of this.keep) {
+      if (!edge) continue;
       const by = (angle - out[column]) * Math.min(1, 6 * this.skin.edgeAt(edge, y));
       // Its neighbours go along with it a little.
       for (const [near, share] of [
@@ -97,7 +109,34 @@ class Round {
   }
   private led(y: number): number[] {
     const t = Math.min(1, Math.max(0, (y - this.skin.y0) / (this.skin.y1 - this.skin.y0)));
-    return this.rear.map((a, i) => a + (this.front[i] - a) * t);
+    const out = this.rear.map((a, i) => a + (this.front[i] - a) * t),
+      {bow} = this.skin,
+      square = bow && this.corner ? bow.side(y).square : 0;
+    if (!bow || !square) return out;
+    // The columns of the deck draw together with its edge, those of the side follow down to the middle.
+    const own = out[this.corner],
+      quarter = Math.PI / 2;
+    return out.map(a => {
+      const v = Math.abs(a);
+      if (v >= quarter) return a;
+      const to = bow.toward(y, v <= own ? v / own : 1 + (v - own) / (quarter - own));
+      return Math.sign(a) * (v + (to - v) * square);
+    });
+  }
+  /** The direction at a column between two of the ring's `directions`: hard by a deck's square edge, at that. */
+  between(y: number, directions: readonly number[], column: number): number {
+    const plain = directionOf(directions, column),
+      {bow} = this.skin,
+      off = Math.abs(plain) - Math.abs(directions[Math.round(column)]),
+      close = this.keep.some(k => !k.edge && Math.abs(k.column - column) < 0.05);
+    if (!bow || !close || !off) return plain;
+    // Abaft the bulwark, where the edge is still round, the two stand on either side of the rounding.
+    const {deck, square} = bow.side(y),
+      round = square < 0.98 ? 1 - 0.25 ** (1 / (this.skin.at(y).n / (1 - square) - 1)) : 0,
+      hair = Math.max(0.003 / deck, Math.min(round, 0.5 / Math.abs(this.count / 2 - this.corner)));
+    return (
+      plain + (Math.sign(plain) * bow.toward(y, 1 + Math.sign(off) * hair) - plain) * Math.min(1, 10 * square)
+    );
   }
 }
 /** Columns round every body and shell: the same for all, so that two that meet share the points of their joint. */
@@ -194,7 +233,10 @@ function heights(shape: BodyShape, skin: BodySkin, lod: Lod, wrapped = false): n
       bent
         ? Math.max(
             4,
-            Math.min([24, 12, 7][lod], Math.ceil(((skin.y1 - skin.y0) * [6, 3, 1.5][lod]) / skin.size[0]) + 4)
+            Math.min(
+              (shape.sections ? [44, 20, 7] : [24, 12, 7])[lod],
+              Math.ceil(((skin.y1 - skin.y0) * [14, 6, 1.5][lod]) / skin.size[0]) + 4
+            )
           )
         : // Long triangles shade badly in the vertex attributes: a ring every few metres.
           Math.max(1, Math.ceil((skin.y1 - skin.y0) / [2.5, 4, 8][lod]))
@@ -229,7 +271,8 @@ export function bodyFeatures(shape: BodyShape): SkinFeature[] {
     nose = shape.use === 'cabin' ? shape.caps?.front : undefined,
     size = Math.min(shape.front.w, shape.front.h),
     deck: SkinFeature[] = [];
-  if (nose && size > 0.9) {
+  // (Not in the rounded edge round a flat wall.)
+  if (nose && !nose.face && size > 0.9) {
     const halfH = Math.min(0.75, 0.36 * nose.length);
     deck.push({
       kind: 'deck',
@@ -282,7 +325,7 @@ export function quarterGirth(skin: BodySkin, y: number): number {
   return sum;
 }
 /** The direction (radians from the top) at a place round the girth. */
-function directionAt(skin: BodySkin, y: number, girth: number): number {
+export function directionAt(skin: BodySkin, y: number, girth: number): number {
   let left = Math.abs(girth),
     k = 0;
   const step = Math.PI / 180,
@@ -298,6 +341,27 @@ function directionAt(skin: BodySkin, y: number, girth: number): number {
   }
   return Math.sign(girth) * Math.PI;
 }
+/** Heights with others let in, which take the place of what stands close to them. */
+function withEdges(list: number[], edges: number[], near: number): number[] {
+  const own = [...new Set(edges.map(v => Math.round(v * 1e5) / 1e5))];
+  return [
+    ...list.filter((v, i) => i === 0 || i === list.length - 1 || !own.some(e => Math.abs(e - v) < near)),
+    ...own
+  ].sort((a, b) => a - b);
+}
+/** A middle section has a ring of its own; one with an edge a ring on either side of it; the slope of a bulwark two. */
+const ownRings = ({knots, bow}: BodySkin): number[] => [
+  ...knots.slice(1, -1).flatMap(k => (k.crease ? [k.y - 0.0015, k.y + 0.0015] : [k.y])),
+  // (And some abaft it, where the round edge of the deck turns into the square one.)
+  ...(bow
+    ? [...[0.8, 0.6, 0.4, 0.2, 0.08].map(t => bow.from - t * bow.turn), bow.from, bow.from + bow.slope]
+    : [])
+];
+/** The rings of a ship's hull from the after end of its bulwark forward: the plate stands on the same ones. */
+export const bowRings = (shape: BodyShape, bow: Bow, lod: Lod): number[] =>
+  withEdges(heights(shape, bodySkin(shape), lod), ownRings(bodySkin(shape)), 0.03).filter(
+    y => y > bow.from - 1e-4
+  );
 /**
  * The outer skin: rings along the length, columns round them. A feature's edges are rings and columns of the whole
  * body, so that nothing gapes where its patch meets the plain skin; the patch's vertices know where they are in it.
@@ -307,7 +371,6 @@ function barrel(grid: Grid, shape: BodyShape, skin: BodySkin, lod: Lod, wrapped 
     around = COLUMNS[lod],
     ring = new Round(skin, around),
     features = bodyFeatures(shape).filter(f => lod < 2 || f.kind !== 'hatch'),
-    ys = heights(shape, skin, lod, wrapped),
     mouth = shape.intake ? new Mouth(skin) : null,
     // A patch's edge that all but falls on a column is that column.
     near = (c: number) => (Math.abs(c - Math.round(c)) < 0.05 ? Math.round(c) : c),
@@ -318,21 +381,9 @@ function barrel(grid: Grid, shape: BodyShape, skin: BodySkin, lod: Lod, wrapped 
       left: near(ring.place(f.y, f.girth + f.halfW + PATCH)),
       right: near(ring.place(f.y, f.girth - f.halfW - PATCH))
     })),
-    // Edges take the place of what stands close to them.
-    withEdges = (list: number[], edges: number[], near: number) => {
-      const own = [...new Set(edges.map(v => Math.round(v * 1e5) / 1e5))];
-      return [
-        ...list.filter((v, i) => i === 0 || i === list.length - 1 || !own.some(e => Math.abs(e - v) < near)),
-        ...own
-      ].sort((a, b) => a - b);
-    },
     levels = withEdges(
-      ys,
-      [
-        ...patches.flatMap(p => [p.low, p.high]),
-        // A middle section has a ring of its own; one with an edge a ring on either side of it.
-        ...skin.knots.slice(1, -1).flatMap(k => (k.crease ? [k.y - 0.0015, k.y + 0.0015] : [k.y]))
-      ],
+      heights(shape, skin, lod, wrapped),
+      [...patches.flatMap(p => [p.low, p.high]), ...ownRings(skin)],
       0.03
     ),
     // Every column of the ring stays, whatever is let in between: the neighbour at a joint has the same.
@@ -360,7 +411,7 @@ function barrel(grid: Grid, shape: BodyShape, skin: BodySkin, lod: Lod, wrapped 
     ),
     rows = levels.map(y => {
       const directions = ring.at(y),
-        thetas = columns.map(c => directionOf(directions, c)),
+        thetas = columns.map(c => ring.between(y, directions, c)),
         // (Past the lean of an intake's mouth, each point lies on the skin where it comes to be.)
         places = thetas.map(a => (mouth ? mouth.lean(y, skin.point(y, a).z) : y)),
         points = thetas.map((a, i) => skin.point(places[i], a)),

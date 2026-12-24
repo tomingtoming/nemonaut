@@ -5,7 +5,8 @@ import {ascentPlane, joinedPlane} from './ascent-plane.js';
 import {ignitionReadiness, inFlight} from './ascent-readiness.js';
 import {formatAltitude} from './ascent-status.js';
 import {burnStages} from './burn-estimate.js';
-import {MOON, satelliteById, type Satellite} from './bodies.js';
+import {MOON, PRIMARY, SUN, satelliteById, type Satellite} from './bodies.js';
+import {nextWindow} from './planet-transfer.js';
 import {named} from './body-names.js';
 import {bodyState, bodyUp, referenceBody} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
@@ -100,8 +101,12 @@ export interface WayHome {
 }
 /** The burn for home from a circle in that plane, by the search the map makes its plan with. */
 export function wayHome(normal: T.Vector3, altitude: number, time: number, body: Satellite = MOON): WayHome {
-  const ready = time + HOME_AFTER,
-    shut =
+  const ready = time + HOME_AFTER;
+  if (body.parent === SUN.id) {
+    const window = nextWindow(body, PRIMARY, ready, body.radius + altitude, normal);
+    return window ? {deltaV: window.burn, wait: window.departure - time} : {deltaV: NaN, wait: Infinity};
+  }
+  const shut =
       homewardAngle(normal, ready, body) > body.guide.homeward.open ? homewardIn(normal, ready, body) : 0,
     wait = shut > 0 ? HOME_AFTER + shut : 0,
     // A little into the opening the burn is no longer the dearest one of it.

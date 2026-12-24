@@ -41,6 +41,8 @@ export type AppHooks = {
   shelve: (branch: PartBranch) => void;
   /** Opens the window of a part in the workshop. */
   partWindow: (id: string) => void;
+  /** The outline of the row the selected body stands in, to be pulled as a whole. */
+  outline: () => void;
 };
 const unwired = (name: string) => () => {
   throw Error('app-hooks: ' + name + ' is not wired');
@@ -75,7 +77,8 @@ export const hooks: AppHooks = {
   updateWorkshop: unwired('updateWorkshop'),
   renderInterferences: unwired('renderInterferences'),
   shelve: unwired('shelve'),
-  partWindow: unwired('partWindow')
+  partWindow: unwired('partWindow'),
+  outline: unwired('outline')
 };
 /** Called once by app.ts with its real functions; the object type makes it list every slot. */
 export function wireHooks(real: AppHooks) {

@@ -34,7 +34,6 @@ const SAMPLES = [
   // Four turbofans and four bogies near by: lighter models of them for the lighter tiers would do.
   MORE = {
     'moon-lander, low, near': 70000,
-    'heavy-lifter, low, near': 82000,
     'heavy-lifter, medium, near': 140000
   };
 // The page's paths, read from the built site: the detailed models are fetched by the parts themselves.
@@ -191,7 +190,8 @@ test('sample craft stay within the triangles and the draw calls of each tier', a
           calls + SHADOW_PASSES[tier] * shadowCalls <= CALLS,
           `${name}: ${calls} + ${shadowCalls} calls`
         );
-        assert.ok(calls > 1 && sum > 3000, name + ' is drawn');
+        // (Near Halcyon only the stack's own skin is in the picture: one call.)
+        assert.ok(calls > 0 && sum > 3000, name + ' is drawn');
       }
   }
 });

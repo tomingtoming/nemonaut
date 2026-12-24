@@ -11,13 +11,22 @@ import {
 } from '../dist/surface-frame.js';
 import {LandingPrototype} from '../dist/landing-prototype.js';
 import {extendWheelTrack} from '../dist/runway-wheel-track.js';
-export function landingFixture({kind = 'plane-large', offset = 200, headingOffset = 0, fuelLoad = 0.5} = {}) {
-  const parts = preset(kind);
-  for (const p of parts) if (PARTS[p.type].fuel) p.fuelLoad = fuelLoad;
+export function landingFixture({
+  kind = 'plane-large',
+  offset = 200,
+  headingOffset = 0,
+  fuelLoad = 0.5,
+  craft = null,
+  speed = 90,
+  behind = 6150
+} = {}) {
+  const parts = craft ?? preset(kind);
+  // (A craft that is handed over comes with the fuel it has.)
+  for (const p of parts) if (!craft && PARTS[p.type].fuel) p.fuelLoad = fuelLoad;
   const f = new Flight(parts, 'runway', 161700);
   f.stageNext();
   f.throttle = 0.5;
-  const local = new T.Vector3(offset, PRIMARY.radius, -6150)
+  const local = new T.Vector3(offset, PRIMARY.radius, -behind)
     .normalize()
     .multiplyScalar(PRIMARY.radius + 350)
     .applyQuaternion(launchSiteOrientation('runway'));
@@ -31,7 +40,7 @@ export function landingFixture({kind = 'plane-large', offset = 200, headingOffse
   f.q.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), (-4 * Math.PI) / 180));
   f.holdQ = f.q.clone();
   f.pos.copy(center).sub(f.stats.com.clone().applyQuaternion(f.q));
-  f.vel.copy(surfaceVelocity(center, f.universalTime)).addScaledVector(east, 90);
+  f.vel.copy(surfaceVelocity(center, f.universalTime)).addScaledVector(east, speed);
   return f;
 }
 export function runLandingProfile({
@@ -49,9 +58,13 @@ export function runLandingProfile({
   fuelLoad = 0.5,
   // Fly the pilot's commands as the game does (assemblyAttitude), through the angle-of-attack protection.
   guided = false,
+  // Another craft than the kind's: its parts, how fast it comes, and from how far before the start point.
+  craft = null,
+  speed = 90,
+  behind = 6150,
   log = () => {}
 } = {}) {
-  const f = landingFixture({kind, offset, headingOffset, fuelLoad});
+  const f = landingFixture({kind, offset, headingOffset, fuelLoad, craft, speed, behind});
   const pilot = new LandingPrototype(f, {
     rollIntegral,
     lateralMode,

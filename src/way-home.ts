@@ -1,6 +1,6 @@
 // What the way home takes and whether the craft still has it: for the plan that was not found, which says
 // what is missing, and for the goal line, which does not recommend what cannot be done. Pure.
-import {MOON, satelliteById, type Satellite} from './bodies.js';
+import {MOON, satelliteById, type Satellite, homeMoonById} from './bodies.js';
 import {named} from './body-names.js';
 import {PRIMARY, type OrbitState} from './celestial.js';
 import {burnStages} from './burn-estimate.js';
@@ -21,7 +21,7 @@ export const deltaVLeft = (f: Parameters<typeof burnStages>[0]): number =>
 /** The least Δv (m/s) that brings the craft home from this path; null where there is no simple answer. */
 export function homeNeed(o: OrbitState): number | null {
   const {mu, radius} = o.body,
-    moon = satelliteById(o.bodyId);
+    moon = homeMoonById(o.bodyId);
   if (moon) {
     if (o.energy >= 0) {
       const exit = lunarEscape(
@@ -63,7 +63,7 @@ export function strandedBy(
   f: Parameters<typeof burnStages>[0] & {landed?: boolean},
   o: OrbitState
 ): Shortfall | null {
-  const moon = f.landed ? satelliteById(o.bodyId) : null,
+  const moon = f.landed ? homeMoonById(o.bodyId) : null,
     need = moon ? groundNeed(moon) : homeNeed(o);
   if (!need || need < 1) return null;
   const have = deltaVLeft(f);
@@ -77,7 +77,7 @@ export interface Flyby {
   home: number | null;
 }
 export function flyby(f: Parameters<typeof burnStages>[0], o: OrbitState): Flyby | null {
-  const moon = satelliteById(o.bodyId);
+  const moon = homeMoonById(o.bodyId);
   if (!moon || o.energy <= 0) return null;
   const {mu, radius} = moon,
     low = Math.max(o.periapsis, 0) + radius,

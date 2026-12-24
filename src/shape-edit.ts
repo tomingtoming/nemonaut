@@ -11,8 +11,8 @@ import {reshape, type ReshapeOptions} from './reshape.js';
 import {objects, sceneCore, selectionOverlays} from './scene.js';
 import {PulledPart} from './shape-draft.js';
 import {limitShape} from './shape-fit.js';
-import {followers} from './shape-neighbours.js';
-import {shapeKey, type PartShape} from './shape.js';
+import {followers, withJoint, type Joint} from './shape-neighbours.js';
+import {shapeKey, type BodyEnd, type PartShape} from './shape.js';
 import {canWarp} from './shape-warp.js';
 import {wingAngles} from './wing-angles.js';
 import {definitionMount} from './surface-mount.js';
@@ -139,7 +139,7 @@ function figure() {
   figuresAt = performance.now();
   figuresTook = figuresAt - now;
 }
-export interface EditOptions extends Pick<ReshapeOptions, 'hold'> {
+export interface EditOptions extends Pick<ReshapeOptions, 'hold' | 'also' | 'carried'> {
   /** The symmetric counterparts too; as set in the workshop when left out. */
   linked?: boolean;
   /** Bodies that were flush with this one stay flush. */
@@ -161,7 +161,7 @@ export interface WingTurn {
 export function previewShape(
   id: string,
   shape: PartShape,
-  {linked = state.linkSymmetry, follow = false, hold, slide = 0, turn}: EditOptions = {}
+  {linked = state.linkSymmetry, follow = false, hold, also, carried, slide = 0, turn}: EditOptions = {}
 ): boolean {
   const start = performance.now(),
     {base, made} = open(id);
@@ -169,6 +169,8 @@ export function previewShape(
   const options: ReshapeOptions = {
     linked,
     ...(hold && {hold}),
+    ...(also && {also}),
+    ...(carried && {carried}),
     makeId: () => (made[n++] ??= randomId()),
     live: true
   };
@@ -208,6 +210,12 @@ function moved(
     at = new T.Vector3(...p.p).sub(root).applyQuaternion(turn).add(root).addScaledVector(chord, slide),
     e = new T.Euler().setFromQuaternion(turn.multiply(q));
   return editSymmetryPose([...parts], id, {position: at.toArray(), rotation: [e.x, e.y, e.z]}, linked);
+}
+/** Makes a body's end go with the part at it: by size and slope, by size alone, or by neither. One undo step. */
+export function joinEnd(id: string, end: BodyEnd, to: Joint, linked = state.linkSymmetry): void {
+  const p = state.parts.find(q => q.id === id),
+    made = p && withJoint(state.parts, p, end, to);
+  if (made) applyShape(id, made.shape, {linked, also: made.also});
 }
 /** Turns a wing about its root, from the state the edit began in. */
 export function previewTurn(id: string, turn: WingTurn, linked = state.linkSymmetry): boolean {

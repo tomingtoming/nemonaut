@@ -220,7 +220,7 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
   };
   const q = (selector: string) => document.querySelector(selector);
   const viewToggles = [...document.querySelectorAll('.viewactions > button')].filter(
-    b => !['undo', 'redo', 'frame', 'viewButton', 'photoButton'].includes(b.id)
+    b => !['undo', 'redo', 'frame', 'viewButton', 'photoButton', 'showButton'].includes(b.id)
   );
   // A touch screen has no keys: these labels lose their key letters there (the list of keys under them
   // is hidden by style.css). [selector, with a keyboard, on touch]; the text is the element's last node.

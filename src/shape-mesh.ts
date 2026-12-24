@@ -9,6 +9,8 @@ import {bodySkins, type Runs} from './skin-body.js';
 import {Grid, ZONE} from './skin-grid.js';
 import {diverterSheets} from './skin-diverter.js';
 import {strapSheet, type Stacked} from './skin-joint.js';
+import {coverSheets} from './skin-cover.js';
+import {bulwarkSheets, coamingSheets} from './skin-ship.js';
 import {weldSheets} from './skin-weld.js';
 import type {HullBody} from './skin-hull.js';
 import type {Behind} from './skin-root.js';
@@ -64,9 +66,17 @@ export function buildSkin(shape: PartShape, around: SkinSurroundings = {}, lod: 
       ...piece('fillet', joint)
     ];
   }
+  if (shape.kind === 'cover') {
+    // (Lane E: an add-on that lies on the hull.)
+    const cover = new Grid();
+    coverSheets(cover, shape, around.bodies ?? [], lod);
+    return piece('fillet', cover);
+  }
   if (shape.kind === 'body') {
     const weld = new Grid();
-    weldSheets(weld, shape, around.bodies ?? [], lod);
+    if (!coamingSheets(weld, shape, around.bodies ?? [], lod))
+      weldSheets(weld, shape, around.bodies ?? [], lod);
+    bulwarkSheets(weld, shape, lod);
     diverterSheets(weld, shape, around.bodies ?? [], lod);
     if (around.above) strapSheet(weld, shape, around.above, lod);
     if (!shape.bay)

@@ -3,11 +3,20 @@
 import * as T from 'three';
 import type {WingShape} from './shape.js';
 import {wingSkin, type WingSkin} from './shape-skin.js';
-import {besideRoot, contour, normalAt, ordered, tipLength, type Lod, type Place} from './skin-foil.js';
+import {
+  LEADING,
+  besideRoot,
+  contour,
+  normalAt,
+  ordered,
+  tipLength,
+  type Lod,
+  type Place
+} from './skin-foil.js';
 import {spoilerRun} from './skin-spoiler.js';
 import {Grid, ZONE, bolt, smooth, steps, type SkinVertex} from './skin-grid.js';
 import type {Beside} from './skin-blend.js';
-import {Hull, type HullBody} from './skin-hull.js';
+import {Hull, edgeOf, type HullBody} from './skin-hull.js';
 
 // --- Roots ----------------------------------------------------------------------------------------------------
 export interface Root {
@@ -84,6 +93,8 @@ export function fairingSheet(grid: Grid, skin: WingSkin, hull: Hull, lod: Lod) {
   const b = hull.blister;
   if (!b) return;
   const side = toward(hull, b.pole, hull.direction(skin.point(0, 0.4))),
+    // Its sheets are as wide as the hull's.
+    panels = 2 * Math.PI * Math.max(b.wide, b.deep),
     along = [40, 20, 11][lod],
     round = [26, 14, 8][lod],
     // Just inside the blister's edge, and that edge once more. Closer together at the ends, where it curves.
@@ -91,12 +102,12 @@ export function fairingSheet(grid: Grid, skin: WingSkin, hull: Hull, lod: Lod) {
     low = b.rear - b.fadeRear + inside,
     high = b.front + b.fadeFront - inside,
     ys = steps(0, 1, along).map(
-      t => low + (high - low) * (t - (0.55 * Math.sin(2 * Math.PI * t)) / (2 * Math.PI))
+      t => low + (high - low) * (t - (0.9 * Math.sin(2 * Math.PI * t)) / (2 * Math.PI))
     ),
-    angles = steps(0, b.edge - 0.02, round),
+    shares = steps(0, 1, round),
     rows = [ys[0], ...ys, ys[along]].map((y, row) => {
       let girth = 0;
-      const points = [...angles, angles[round]].map(a => hull.around(y, a, b.pole, side)),
+      const points = [...shares, 1].map(t => hull.around(y, t * 0.985 * edgeOf(b, y), b.pole, side)),
         whole = points.reduce((sum, p, i) => sum + (i ? p.distanceTo(points[i - 1]) : 0), 0);
       return points.map((p, k): SkinVertex => {
         if (k) girth += p.distanceTo(points[k - 1]);
@@ -104,7 +115,13 @@ export function fairingSheet(grid: Grid, skin: WingSkin, hull: Hull, lod: Lod) {
           rim = row === 0 || row === along + 2 || k === round + 1,
           // It stands a finger's breadth off the hull along its edge (Blister.lip), with a rim turned down to it.
           v = p.clone().addScaledVector(n, rim ? -b.lip - 0.008 : 0);
-        return {p: v, n, skin: [girth, y], seam: rim ? [0, 0] : [whole - girth, Math.min(y - low, high - y)]};
+        return {
+          p: v,
+          n,
+          skin: [girth, y],
+          girth: panels,
+          seam: rim ? [0, 0] : [whole - girth, Math.min(y - low, high - y)]
+        };
       });
     });
   // Which way round is outward depends on the wing's side of the body: ask the sheet's own middle.
@@ -115,7 +132,48 @@ export function fairingSheet(grid: Grid, skin: WingSkin, hull: Hull, lod: Lod) {
       .clone()
       .sub(row[k].p)
       .cross(row[k + 1].p.clone().sub(row[k].p));
-  grid.sheet(rows, ZONE.fillet, face.dot(row[k].n ?? face) < 0);
+  const turned = face.dot(row[k].n ?? face) < 0;
+  grid.sheet(rows, ZONE.fillet, turned);
+  // A flange all round its edge, screwed to the hull.
+  const brim = [ys[0] - inside, ...ys, ys[along] + inside].map(y =>
+      hull.around(y, edgeOf(b, y), b.pole, side)
+    ),
+    broad = Math.min(0.13, 0.03 + 0.02 * b.wide),
+    high_ = b.lip + 0.004,
+    // Square to the edge, away from the blister; at the ends the edge runs straight across the hull's middle.
+    square = (i: number, n: T.Vector3) =>
+      (i === 0
+        ? side.clone()
+        : i === brim.length - 1
+          ? side.clone().negate()
+          : brim[i + 1]
+              .clone()
+              .sub(brim[i - 1])
+              .normalize()
+      )
+        .cross(n)
+        .normalize(),
+    middle = brim.length >> 1,
+    way = square(middle, hull.normal(brim[middle])).dot(b.pole) < 0 ? 1 : -1;
+  grid.sheet(
+    [
+      [broad, -0.012, 0],
+      [broad, high_ - 0.003, 0],
+      [broad - 0.003, high_, 0.003],
+      [0, high_, broad],
+      [-0.6 * broad, high_ + 0.002, broad]
+    ].map(([out, up, from]) =>
+      brim.map((p, i): SkinVertex => {
+        const n = hull.normal(p),
+          away = square(i, n).multiplyScalar(way),
+          q = hull.project(p.clone().addScaledVector(away, out)),
+          own = hull.normal(q);
+        return {p: q.addScaledVector(own, up), n: from ? own : away, seam: [from, 9]};
+      })
+    ),
+    ZONE.fillet,
+    turned
+  );
 }
 /** Finds how the wing meets its hull; null where it does not stand on it all round. */
 function findRoot(
@@ -149,6 +207,8 @@ export interface FilletCurve {
   nb: T.Vector3;
   nq: T.Vector3;
   under: T.Vector3;
+  /** Its place in the wing's chord. */
+  x: number;
 }
 export const onFillet = ({b, h, q}: FilletCurve, t: number): T.Vector3 =>
   b
@@ -216,7 +276,8 @@ export function filletCurves(skin: WingSkin, root: Root, line: readonly Place[],
       under: b
         .clone()
         .addScaledVector(out, 0.003)
-        .addScaledVector(nb, -lip - 0.01)
+        .addScaledVector(nb, -lip - 0.01),
+      x: line[i].x
     });
   }
   return ring;
@@ -247,6 +308,7 @@ function between(curves: readonly FilletCurve[], hull: Hull, lod: Lod): FilletCu
         h: bend('h', i, t),
         q: c.q.clone().lerp(next.q, t),
         nb,
+        x: c.x + (next.x - c.x) * t,
         nq: c.nq.clone().lerp(next.nq, t).normalize(),
         under: b.clone().add(c.under.clone().sub(c.b).lerp(next.under.clone().sub(next.b), t))
       };
@@ -282,7 +344,21 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
       })
     );
   sheet.unshift(round.map(({under, nb}, i) => ({...sheet[0][i], p: under, n: nb, seam: [0, 9] as const})));
-  grid.sheet(sheet, ZONE.fillet);
+  // The bare sheath of the leading edge runs on into the fillet and ends there, round the curve of the root.
+  const front = round.map(({x}) => x <= LEADING + 1e-9),
+    nose = [front.indexOf(true), front.lastIndexOf(true)],
+    end = 1 + Math.ceil(0.45 * rows),
+    part = (from: number, to: number, left: number, right: number, zone: number) => {
+      if (right > left)
+        grid.sheet(
+          sheet.slice(from, to + 1).map(row => row.slice(left, right + 1)),
+          zone
+        );
+    };
+  part(0, end, 0, round.length - 1, ZONE.fillet);
+  part(end, sheet.length - 1, 0, nose[0], ZONE.fillet);
+  part(end, sheet.length - 1, nose[0], nose[1], ZONE.leading);
+  part(end, sheet.length - 1, nose[1], round.length - 1, ZONE.fillet);
   // The thin edge itself, between the two sides.
   const back = new T.Vector3(0, -1, 0);
   grid.sheet(
@@ -365,6 +441,98 @@ export function shoeSheets(grid: Grid, skin: WingSkin, root: Root, line: readonl
     }
   }
 }
+/**
+ * The seat of a rocket's fin that turns as a whole: a streamlined block on the stage, bolted down by a flange, with a flat top
+ * the fin turns over. Gives the span fraction the fin itself begins at; 0 where there is no seat.
+ */
+export function seatSheets(
+  grid: Grid,
+  skin: WingSkin,
+  bodies: readonly HullBody[],
+  line: readonly Place[],
+  lod: Lod
+): number {
+  const hull = new Hull(bodies),
+    {span, root} = skin.panel,
+    cross = line.map(place => leaves(skin, hull, place)).filter(s => s !== null);
+  if (cross.length < line.length) return 0;
+  const high = 0.075 * root,
+    low = Math.max(...cross),
+    top = low + high / span,
+    wide = Math.min(0.4, Math.max(0.03, 1.1 * skin.thickness(0) * root)),
+    lip = hull.lip(lod),
+    xs = steps(0, 1, [14, 8, 4][lod]),
+    turn = steps(0, Math.PI / 2, [7, 4, 2][lod]),
+    /** Round the fin's section at a height, `d` clear of it, drawn out ahead of it and behind; `flat`: only its middle line. */
+    outline = (s: number, d: number, flat = false): T.Vector3[] => {
+      const middle = (x: number) => skin.point(s, x, 1).lerp(skin.point(s, x, -1), 0.5),
+        across = skin
+          .point(s, 0.4, 1)
+          .sub(skin.point(s, 0.4, -1))
+          .normalize(),
+        half = (x: number) => 0.5 * skin.point(s, x, 1).distanceTo(skin.point(s, x, -1)),
+        at = (x: number, along: number, out: number) =>
+          middle(x)
+            .add(new T.Vector3(0, along, 0))
+            .addScaledVector(across, flat ? 0 : out),
+        oneSide = (way: number) => [
+          ...turn.map(t => at(0, 2.4 * d * Math.cos(t), way * (half(0.02) + d) * Math.sin(t))),
+          ...xs.slice(1, -1).map(x => at(x, 0, way * (half(x) + d))),
+          ...turn.map(t => at(1, -1.3 * d * Math.sin(t), way * (half(1) + d) * Math.cos(t)))
+        ];
+      return [...oneSide(1), ...oneSide(-1).reverse().slice(1)];
+    },
+    onHull = (d: number, up: number): T.Vector3[] =>
+      outline(low, d).map(p => {
+        const q = hull.project(p);
+        return q.addScaledVector(hull.normal(q), up);
+      }),
+    // From the flange up a hollow foot into the side, over a rounded edge onto the top.
+    row = (d: number, share: number, ao: number): SkinVertex[] => {
+      const foot = onHull(d, lip + 0.012),
+        head = outline(top, d);
+      return foot.map((p, i) => ({p: p.lerp(head[i], share), ao, seam: [9, 9]}));
+    },
+    plain = (points: readonly T.Vector3[], ao = 1): SkinVertex[] => points.map(p => ({p, ao, seam: [9, 9]})),
+    hand = skin.panel.hand === 1,
+    foot = row(1.12 * wide, 0, 0.8),
+    side = [
+      foot,
+      ...(lod > 1
+        ? [row(0.75 * wide, 0.3, 0.9)]
+        : [row(0.95 * wide, 0.06, 0.8), row(0.82 * wide, 0.18, 0.85), row(0.74 * wide, 0.36, 0.95)]),
+      row(0.64 * wide, 0.9, 1),
+      ...(lod > 1 ? [] : [row(0.61 * wide, 0.975, 1)]),
+      row(0.52 * wide, 1, 1)
+    ];
+  grid.sheet([plain(onHull(2 * wide, -0.012)), plain(onHull(2 * wide, lip + 0.008))], ZONE.fillet, !hand);
+  grid.sheet(
+    [plain(onHull(2 * wide, lip + 0.008)), plain(onHull(1.96 * wide, lip + 0.012)), foot],
+    ZONE.fillet,
+    !hand
+  );
+  grid.sheet(side, ZONE.fillet, !hand);
+  // The top, darker under the fin.
+  grid.sheet(
+    [side[side.length - 1], row(0.12 * wide, 1, 0.55), plain(outline(top, 0, true), 0.3)],
+    ZONE.fillet,
+    !hand
+  );
+  if (lod < 2) {
+    const path = onHull(1.55 * wide, lip + 0.012),
+      pitch = Math.max(0.07, 0.55 * wide);
+    let left = pitch / 2;
+    for (let i = 1; i < path.length; i++) {
+      const length = path[i].distanceTo(path[i - 1]);
+      for (; left < length; left += pitch) {
+        const p = path[i - 1].clone().lerp(path[i], left / length);
+        bolt(grid, p, hull.normal(p), 0.075 * wide, 0.05 * wide);
+      }
+      left -= length;
+    }
+  }
+  return top + Math.max(0.008, 0.06 * wide) / span;
+}
 /** The wing a strake runs into, and how that stands on the craft. */
 export interface Behind extends Beside {
   on: Footing;
@@ -417,8 +585,11 @@ export function standing(shape: WingShape, {bodies = [], paired, shoe, bullet}: 
  * move clear of the body, whatever part of the span they are reckoned with.
  */
 export function rootClear(shape: WingShape, on: Footing): number {
-  const {root} = shape.cuts.length ? standing(shape, on, 0) : {root: null};
-  return root ? Math.max(...root.start) + 0.012 / shape.span : 0;
+  if (!shape.cuts.length) return 0;
+  // Clear at every level of detail: the coarser ones stand off the hull a little farther.
+  const lods: Lod[] = [0, 1, 2],
+    ends = lods.flatMap(lod => standing(shape, on, lod).root?.start ?? []);
+  return ends.length ? Math.max(...ends) + 0.012 / shape.span : 0;
 }
 /** Without the blister, or with a smaller fillet, where the first try does not close. */
 function retry(

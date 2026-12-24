@@ -13,6 +13,21 @@ const EVERYDAY: readonly (readonly [words: string, parts: readonly PartType[]])[
     '航空灯 翼端灯 舷灯 点滅 beacon strobe navigation',
     ['navLightRed', 'navLightGreen', 'navLightWhite', 'strobe']
   ],
+  [
+    '液体燃料ロケット liquid rocket engine',
+    [
+      'engineSeaSmall',
+      'engine',
+      'engineSeaMedium',
+      'engineSeaLarge',
+      'engineSeaXL',
+      'engineCluster',
+      'engineVacSmall',
+      'engineVacMedium',
+      'engineVacLarge',
+      'engineVacXL'
+    ]
+  ],
   ['まる 球 丸いタンク sphere ball', ['tankSphere']],
   ['手すり 柵 さく 欄干 rail fence', ['railing']],
   ['アンカー いかり 錨 anchor', ['anchorPocket', 'windlass']],

@@ -1,6 +1,8 @@
 // Part visuals: a part's 3D object (model, hinge, gimbal, wheel, RCS plumes,
 // cargo) and the rebuild of the craft's objects under craftRoot. No import-time side effects.
 import * as T from 'three';
+import {LaidCover, lieOn} from './skin-cover.js';
+import {markGeometry, type LaidMark} from './skin-details.js';
 import {makeSurfaceHinge} from './surface-hinge.js';
 import {fitSpoilers, trackFlap, updateWingVisual} from './wing-spoilers.js';
 import {flapSetting} from './aero.js';
@@ -243,6 +245,38 @@ function hullShape(part: Shaped): BodyShape | null {
 }
 /** The surroundings of the parts drawn last, by part: a part that breaks off keeps the skin it had. */
 const drawnWith = new Map<string, SkinSurroundings>();
+/** Lane E: a cover in the hand takes the curve of the hull it is held to; `ghost` is its picture there. */
+export function layCover(ghost: T.Object3D, held: FlightPart, parts: readonly FlightPart[]): void {
+  if (held.shape?.kind !== 'cover') return;
+  const around = skinSurroundings(held, parts),
+    key = aroundKey(around);
+  if (ghost.userData.lies === key) return;
+  ghost.userData.lies = key;
+  const lod = skinLod(mainRenderQuality().tier),
+    {shape} = held,
+    cover = new LaidCover(shape, around.bodies ?? [], lod),
+    [laid] = buildSkin(shape, around, lod);
+  ghost.traverse(o => {
+    if (!(o instanceof T.Mesh)) return;
+    const marks: readonly LaidMark[] | undefined = o.userData.laid,
+      now = marks ? markGeometry(shape, marks, undefined, cover) : laid.geometry;
+    if (!now) return;
+    // (The points are the same ones, elsewhere: it keeps its paint. The first time they become its own.)
+    if (!ghost.userData.own && !o.userData.dressed) o.geometry = o.geometry.clone();
+    const g: T.BufferGeometry = o.geometry;
+    for (const name of ['position', 'normal']) {
+      const from = now.getAttribute(name),
+        to = g.getAttribute(name);
+      if (from.count !== to.count) return;
+      if (ghost.userData.own && to instanceof T.BufferAttribute) {
+        to.array.set(from.array);
+        to.needsUpdate = true;
+      } else g.setAttribute(name, from);
+    }
+    g.boundingSphere = g.boundingBox = null;
+  });
+  ghost.userData.own = true;
+}
 /** Lane D: a part drawn anew looks again at what stands against it. */
 export const forgetSkin = (id: string): boolean => drawnWith.delete(id);
 /** What stands against a part and shows in its skin (shape-mesh.ts). */
@@ -254,6 +288,12 @@ export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): S
     if (wing?.shape?.kind !== 'wing') return {};
     const clear = rootClear(wing.shape, drawnWith.get(wing.id) ?? skinSurroundings(wing, parts));
     return clear > p.shape.from ? {clear} : {};
+  }
+  if (p.shape.kind === 'cover') {
+    // Lane E: it lies on the body it stands on and those joined to it (skin-cover.ts).
+    const mother = parts.find(q => q.id === p.parent),
+      hull = mother && hullShape(mother);
+    return hull ? {bodies: chainOf(p, mother, hull, p.shape.length / 2 + 0.1, parts)} : {};
   }
   const runs = stageRuns(p, parts),
     above = stackedOn(p, parts),
@@ -572,6 +612,8 @@ export function partModel(part: Shaped & SolarPart, around: SkinSurroundings = {
     m.castShadow = m.receiveShadow = true;
     m.userData.sharedAsset = true;
   });
+  if (shape.kind === 'cover')
+    lieOn(model, new LaidCover(shape, around.bodies ?? [], skinLod(mainRenderQuality().tier)));
   return model;
 }
 /** Lane D: the skins of a craft that are still to be made, a piece of work each; the rebuild then finds them ready. */

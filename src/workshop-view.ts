@@ -144,6 +144,10 @@ export function showView(view: NamedView): void {
   if (view === 'below') showUnderside(true);
   look(viewDirection(view, direction()));
 }
+/** A named view itself, never the one opposite. */
+export function faceView(view: NamedView): void {
+  if (inWorkshop()) look(viewDirection(view, new T.Vector3()));
+}
 /** Puts the floor back once the view is over the craft again, or the workshop is left. */
 function mindFloor() {
   if (!seenFromBelow()) return;
@@ -202,6 +206,11 @@ export function keepInView(ids: Iterable<string>): void {
   }
 }
 /** The picture of the hall and the craft alone, drawn onto a sheet with the craft's name. */
+/** Whatever else the photo is to leave out. */
+let besides: () => readonly T.Object3D[] = () => [];
+export function leaveOut(what: typeof besides): void {
+  besides = what;
+}
 export function takePhoto(): void {
   if (!inWorkshop()) return;
   if (!state.parts.length) {
@@ -224,6 +233,7 @@ export function takePhoto(): void {
       interferenceOverlay
     ];
   hideGuides();
+  put.push(...besides());
   if (state.ghost) put.push(state.ghost);
   const shown = put.filter(o => o.visible);
   for (const o of shown) o.visible = false;
@@ -268,7 +278,7 @@ export function takePhoto(): void {
   });
 }
 /** The 視点 button and its list of views; on touch the list stands in the ☰ menu (phone-ui.ts). */
-export function mountWorkshopView(): void {
+export function mountWorkshopView(lookAt: () => void, reference: () => void): void {
   const actions = $('.viewactions', 'div'),
     frame = $('#frame', 'button'),
     open = document.createElement('button'),
@@ -281,6 +291,17 @@ export function mountWorkshopView(): void {
   photo.innerHTML =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>';
   photo.onclick = takePhoto;
+  const turntable = document.createElement('button');
+  turntable.type = 'button';
+  turntable.id = 'showButton';
+  turntable.title = '機体をながめる：パネルをしまい、ゆっくり回して見ます L';
+  turntable.setAttribute('aria-label', '機体をながめる');
+  turntable.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l3 5v6H9V8z"/><path d="M6.5 14.6C4.3 15.3 3 16.2 3 17.2 3 19.3 7 21 12 21s9-1.7 9-3.800c0-1-1.3-1.9-3.500-2.600"/></svg>';
+  turntable.onclick = () => {
+    turntable.blur();
+    lookAt();
+  };
   open.type = 'button';
   open.id = 'viewButton';
   open.textContent = '視点';
@@ -299,6 +320,8 @@ export function mountWorkshopView(): void {
     ['ななめから', '4', 'もう一度押すとうしろななめから', () => showView('hero')],
     ['下から', '5', '床を消して腹側を見ます。もう一度押すとななめ下から', () => showView('below')],
     ['機体全体', 'F', 'いまの角度のまま、機体全体が入るところへ', frameCraft],
+    ['機体をながめる', 'L', 'パネルをしまい、ゆっくり回して見ます。光もえらべます', lookAt],
+    ['下絵', '', '三面図や写真を機体のうしろに置いて、なぞります', reference],
     ['写真をとる', '', 'パネルや印のない絵をPNGで保存します', takePhoto],
     ['パネルをかくす', 'H', 'もう一度 H か Esc でもどります', hideInterface]
   ] as const) {
@@ -321,7 +344,7 @@ export function mountWorkshopView(): void {
   open.onclick = () => show(!list.classList.contains('open'));
   frame.onclick = frameCraft;
   frame.title = '機体全体（角度はそのまま） F';
-  frame.after(open, photo);
+  frame.after(open, photo, turntable);
   actions.append(list);
   const {canvas} = sceneCore();
   // Any hand on the view takes it over from a move under way.

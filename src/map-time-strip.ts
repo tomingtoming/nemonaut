@@ -143,6 +143,16 @@ export function mountMapTimeStrip(overlay: HTMLElement): MapTimeStrip {
     },
     placing = new ResizeObserver(place);
   for (const part of [header, strip, chips, element(overlay, '#mapThrottle', 'div')]) placing.observe(part);
+  // The autopilot's bar is made after the map; a sheet in portrait ends under it.
+  let pilotFound = false;
+  onInstrumentTick(() => {
+    const pilot = pilotFound ? null : document.getElementById('autopilotBar');
+    if (!pilot) return;
+    pilotFound = true;
+    new ResizeObserver(() =>
+      document.documentElement.style.setProperty('--map-pilot', pilot.offsetHeight + 'px')
+    ).observe(pilot);
+  });
   return {
     update(readings) {
       refresh();

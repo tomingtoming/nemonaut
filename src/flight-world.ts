@@ -3,7 +3,7 @@
 // side effects.
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
-import {SATELLITES, type Satellite} from './bodies.js';
+import {WORLDS, type Satellite} from './bodies.js';
 import {bodyState, bodyUp, bodyOrbitState} from './celestial.js';
 import {
   FlightScenery,
@@ -45,6 +45,8 @@ interface MoonView {
 }
 const moonViews: MoonView[] = [];
 /** Brings the moons to where they are now, turned as they are. */
+/** Farther off (m) no globe is more than a point, which the sky draws. */
+const FAR_GLOBE = 5e8;
 function placeMoons(time: number): void {
   for (const {moon, globe} of moonViews) {
     globe.position.copy(bodyState(moon, time).position);
@@ -193,7 +195,7 @@ function* worldStages(time: number): Generator<void, void, void> {
   const scenery = new FlightScenery(testWorld, tier);
   state.flightScenery = scenery;
   moonViews.length = 0;
-  for (const moon of SATELLITES) {
+  for (const moon of WORLDS) {
     const globeMaterial = moonMaterial({tier, ground: true, moon}),
       patchMaterial = moonMaterial({tier, relief: true, moon}),
       ground = bodyGround(moon.radius, globeMaterial, moon.surface.highest),
@@ -268,7 +270,7 @@ export function updateWorldGeometry() {
     own = o.bodyId === 'planet';
   surfacePatch.visible = own;
   setSurfacePatch(planetMaterial, own ? up : null, PATCH_CUT);
-  planetGlobe.visible = true;
+  planetGlobe.visible = eye.distanceTo(center) < FAR_GLOBE;
   if (own) {
     placeCap(surfacePatch, up, o.body.radius, o.center);
     const height = eye.distanceTo(o.center) - o.body.radius;
@@ -306,6 +308,10 @@ function updateMoonGround(
     center = globe.position,
     height = craft.distanceTo(center) - moon.radius,
     eyeHeight = camera.position.distanceTo(center) - moon.radius;
+  if (eyeHeight > FAR_GLOBE) {
+    patch.visible = globe.visible = false;
+    return;
+  }
   let ring = -1;
   if (up) {
     const reach = MOON_CAP * Math.max(0, 1 - Math.max(0, height - 100) / 2400) ** 2.5;

@@ -185,7 +185,7 @@ export function bodyTarget(parent: SurfaceBody, point: T.Vector3, normal: T.Vect
   if (d.shape) {
     if (d.shape.kind === 'shell') shellLanding(d.shape, p, n);
     else if (d.shape.kind === 'body') bodyLanding(bodySkin(d.shape), p, n);
-    else wingLanding(wingSkin(d.shape), p, n);
+    else if (d.shape.kind !== 'cover') wingLanding(wingSkin(d.shape), p, n);
     return {
       point: p.applyQuaternion(parent.rotation).add(parent.position),
       normal: n.applyQuaternion(parent.rotation)

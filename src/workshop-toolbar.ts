@@ -1,3 +1,4 @@
+import {mountSecondView} from './second-view.js';
 import {forgetStart, mountStartPlace} from './start-place.js';
 // Workshop toolbar, craft I/O and parts catalog: new craft, example
 // craft, VAB/SPH bay, markers, edit modes, snap, symmetry, craft JSON save/load/export/import and the catalog
@@ -8,6 +9,7 @@ import {mountWorkshopSymmetry, type WorkshopSymmetry} from './workshop-symmetry.
 import {updateDepartureButton} from './departure-mode.js';
 import {PARTS, CATEGORIES, preset, typeOnly, type PartType} from './catalog.js';
 import {loadCraft, saveCraft, type SavedCraftInput} from './craft-save.js';
+import {readSave, saveText} from './paint-save.js';
 import {metrics, exampleId} from './metrics.js';
 import {isStarterCraft} from './beginner-craft.js';
 import {orbitCapability} from './orbit-capability.js';
@@ -19,12 +21,16 @@ import {editorMarkers, frame} from './scene.js';
 import {THUMBNAIL_PLACEHOLDER, assetThumbnail} from './asset-loader.js';
 import {checkpoint, undo, redo} from './workshop-undo.js';
 import {showNodes, cancelPlacement, beginPlacement, dragOut} from './workshop-place.js';
-import {mountWorkshopView} from './workshop-view.js';
+import {leaveOut, mountWorkshopView} from './workshop-view.js';
+import {openReferences, referenceSheets} from './reference-picture.js';
+import {engineGhost} from './engine-cover-offer.js';
+import {mountShowView} from './show-view.js';
 import {SHAPE_CARDS, type ShapeCard} from './shape-cards.js';
 import {completeShapes} from './reshape.js';
 import {partsPicture} from './part-picture.js';
-import {cardWords, finds, inGroup, plain, wordsOf} from './part-search.js';
-import {RETIRED, SHAPES_SHELF, formerNames, onShelves, shapesOnly} from './library-plan.js';
+import {cardWords, finds, inGroup, plain} from './part-search.js';
+import {asShown} from './i18n.js';
+import {RETIRED, SHAPES_SHELF, formerNames, onShelves, searchText, shapesOnly} from './library-plan.js';
 import {isEditMode, setMode} from './workshop-select.js';
 import {playerName} from './player-name.js';
 const exampleTable: Record<string, string[]> = examples;
@@ -217,7 +223,9 @@ export function wireWorkshopToolbar() {
     setBay('sph');
     offerAircraftSamples();
   };
-  mountWorkshopView();
+  mountWorkshopView(mountShowView(), openReferences);
+  leaveOut(() => [referenceSheets(), engineGhost()].filter(o => o !== null));
+  mountSecondView();
   $('#com', 'button').onclick = () => {
     comMarker.visible = !comMarker.visible;
     $('#com', 'button').classList.toggle('active', comMarker.visible);
@@ -245,9 +253,7 @@ export function wireWorkshopToolbar() {
       return;
     }
     const a = document.createElement('a');
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(craftData(), null, 2)], {type: 'application/json'})
-    );
+    const url = URL.createObjectURL(new Blob([saveText(craftData(), 2)], {type: 'application/json'}));
     a.href = url;
     a.download = ($('#craftName', 'input').value.replace(/[^\p{L}\p{N}_-]/gu, '_') || 'craft') + '.json';
     a.click();
@@ -264,7 +270,7 @@ export function wireWorkshopToolbar() {
       const file = files[0];
       if (!file) return;
       if (file.size > 1000000) throw Error('機体ファイルが大きすぎます');
-      loadData(JSON.parse(await file.text()));
+      loadData(readSave(await file.text()));
       metrics.craftFile('import', state.parts.length);
       notify('機体を読み込みました');
     } catch (e) {
@@ -338,11 +344,14 @@ export function catalog() {
     all = group === 'すべて',
     found = Object.entries(PARTS).filter(
       ([k, d]) =>
-        !d.hidden && !(lean && RETIRED.has(k)) && finds(`${d.name} ${d.code} ${k} ${wordsOf(k)}`, word)
+        !d.hidden && !(lean && RETIRED.has(k)) && isPartType(k) && finds(searchText(k, asShown), word)
     ),
     shown = found.filter(([k, d]) => all || inGroup(k, d.cat, group)),
     foundCards = SHAPE_CARDS.filter(c =>
-      finds(`${c.name} ${c.words} ${c.id} ${cardWords(c.id)} ${lean ? formerNames(c.id) : ''}`, word)
+      finds(
+        `${c.name} ${asShown(c.name)} ${c.words} ${c.id} ${cardWords(c.id)} ${lean ? formerNames(c.id) : ''}`,
+        word
+      )
     ),
     cards = foundCards.filter(c => all || c.cat === group),
     // A search goes on in the other groups, after the chosen one.
@@ -401,10 +410,11 @@ export function wireCatalog() {
   $('#categories', 'div').innerHTML = CATEGORIES.map(
     c => `<button ${c === state.category ? 'class="active"' : ''}>${c}</button>`
   ).join('');
+  // Never by the words on it: in English they are not the group's name.
   $$('#categories button', 'button').forEach(
-    b =>
+    (b, i) =>
       (b.onclick = () => {
-        state.category = b.textContent;
+        state.category = CATEGORIES[i];
         $$('#categories button', 'button').forEach(x => x.classList.toggle('active', x === b));
         catalog();
       })

@@ -12,7 +12,7 @@ import {burnCoach} from './burn-coach.js';
 import {AIR_LEAD} from './air-entry.js';
 import type {Flyby} from './way-home.js';
 import type {HomeBurnState} from './moon-mission.js';
-import {altitudeText} from './map-rows.js';
+import {altitudeText, untilText} from './map-rows.js';
 import {deedText, deedsAt, SPACE_ALTITUDE, type Milestone} from './flight-milestones.js';
 export {SPACE_ALTITUDE} from './flight-milestones.js';
 export {turnTilt} from './climb-coach.js';
@@ -103,6 +103,8 @@ export interface GuideInput {
     altitude: number;
     /** The map offers a burn that puts it right. */ mend?: boolean;
   } | null;
+  /** Between the planets, or leaving one for another (null on every other way). */
+  voyage?: Voyage | null;
   /** On a pass by the Moon: what the craft can afford there and where the path goes on to (way-home.ts). */
   flyby?: Flyby | null;
   /** Whether the map's 「母星へ帰る」 finds a burn from this path (moon-mission.ts); null where it is not offered. */
@@ -423,6 +425,38 @@ function returnPrompt(i: GuideInput, stageKey: string): GuidePrompt | null {
     return {key: '', text: 'パラシュートがありません。エンジンで減速しないと着地できません', level: 'warn'};
   return null;
 }
+/** The way round the Sun: where it leads to, how long still, and what the map offers for it now. */
+export interface Voyage {
+  /** The world it leads to; 'home'; null: to none. */
+  to: Satellite | 'home' | null;
+  /** Seconds until it enters its sphere; null while it only passes near. */
+  arriveIn: number | null;
+  /** The craft is about the Sun already, not still beside the planet it leaves. */
+  underWay: boolean;
+  /** The map has a burn for it that can be made now. */
+  mend: boolean;
+  /** The path comes too near to the Sun. */
+  burns?: boolean;
+}
+/** Every tool named here is one that answers now: what cannot be made yet is not asked for. */
+function voyageGoal(i: GuideInput, {to, arriveIn, underWay, mend, burns}: Voyage): Goal {
+  const map = i.touch ? '軌道マップ' : '軌道マップ（M）',
+    say = (text: string, done = false): Goal => ({
+      text: to && to !== 'home' ? named(text, to) : text,
+      action: null,
+      done
+    }),
+    left = arriveIn === null ? '' : '着くまで あと ' + untilText(arriveIn);
+  if (i.pending || i.between) return say('目標：マニューバで道すじをなおす');
+  if (burns) return say('太陽に燃えつきる道すじです。目標：SAS「順行」で噴いて、近点を1.2 Gmより高く上げる');
+  if (to === null)
+    return say(
+      mend ? '太陽を回っています。行き先へのマニューバは' + map + 'で作れます' : '太陽を回っています。'
+    );
+  const bound = to === 'home' ? '母星へ向かっています！ ' : 'モナカへ向かっています！ ';
+  if (!underWay) return say(bound + '道すじは、重力圏を出てから直せます', true);
+  return mend ? say(bound + '道すじを直すマニューバは' + map + 'で作れます') : say(bound + left, true);
+}
 export interface Goal {
   text: string;
   /**
@@ -623,6 +657,7 @@ export function flightGoal(i: GuideInput): Goal | null {
 }
 function goalFor(i: GuideInput): Goal | null {
   const reached = i.reached ?? new Set<Milestone>();
+  if (i.voyage && !i.crashed && i.rocket && !i.thrusting) return voyageGoal(i, i.voyage);
   if (i.moon && !i.crashed && i.rocket)
     return (i.moon !== 'falling' && strandedGoal(i, reached)) || moonGoal(i, reached);
   if (i.screwsDry && !i.crashed)

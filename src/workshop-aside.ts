@@ -17,7 +17,12 @@ function asideRoot(): T.Group {
 export function renderAside(): void {
   const group = asideRoot();
   for (const piece of [...group.children]) disposeGhost(piece);
-  for (const branch of state.aside) group.add(ghostOf(partModels(branch.parts), 0.5));
+  for (const branch of state.aside) {
+    const piece = ghostOf(partModels(branch.parts), 0.5);
+    // On the floor, wherever that has gone since the piece was laid down.
+    piece.position.y += state.workshopFloor + 0.2 - new T.Box3().setFromObject(piece).min.y;
+    group.add(piece);
+  }
 }
 /** Hides one piece (it is in the hand) or shows all; everything in flight. */
 export function showAside(shown: boolean, except = -1): void {

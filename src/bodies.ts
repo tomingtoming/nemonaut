@@ -4,7 +4,7 @@
 import {PLANET} from './planet.js';
 
 /** What saves and files name a body by. */
-export type SatelliteId = 'moon' | 'icemoon';
+export type SatelliteId = 'moon' | 'icemoon' | 'azuki';
 export type PlanetId = 'planet';
 export type CelestialBodyId = 'sun' | PlanetId | SatelliteId;
 /** The orbit of a body about its parent; angles in radians, from the parent's equator (YZ) and from +Y. */
@@ -48,7 +48,10 @@ export interface OrbitingBody extends CelestialBody {
   readonly orbitRadius: number;
   readonly sphereOfInfluence: number;
 }
-/** A moon: what the moon missions, the rocks and the airless ground know how to deal with. */
+/**
+ * A world to land on away from home, a moon or a planet: what the ground's shader, the landing, the ascent and the
+ * burns into its orbit know how to deal with.
+ */
 export interface Satellite extends OrbitingBody {
   readonly id: SatelliteId;
   /** Why one goes there, in one line: for its card on the map. */
@@ -130,6 +133,9 @@ export const SUN = Object.freeze({
   rotationPeriod: 0,
   orbit: null
 } as const) satisfies CelestialBody;
+
+/** Nearer to the Sun's surface than this (m) its light alone, a hundred times that at home, burns any craft. */
+export const SUN_FIRE = 1.1e9;
 
 /** Where the Sun stands at UT 0, from the home planet: mid-morning at the launch pad, 24.1 degrees north. */
 const [NORTH, UP, EAST] = [12, 24, 12].map(n => n / Math.sqrt(864));
@@ -287,9 +293,75 @@ export const ICE_MOON: Satellite = satellite({
   }
 });
 
-/** The moons, nearest first; the planets, from the Sun outwards; and all bodies, the root first. */
+/**
+ * The red planet, the first one beyond home. For now a bare ball: its thin air, its day and its two moons are
+ * still to come. The numbers are this game's own:
+ *  - a third of home's pull on 330 km of radius: a low circle goes 970 m/s, and what lands on the Moon can come
+ *    up again from here.
+ *  - 1.5 times as far from the Sun as home, on a slightly long orbit 0.3 degrees off home's: some 300 days of six
+ *    hours on the way, 1,080 m/s to leave a low orbit for it, a window every 900 days.
+ *  - It stands so that the first window opens in the first days, when the way out lies near home's equator (home's
+ *    axis leans against the planets' orbits; at UT 0 it leans along the way of home's own motion).
+ */
+export const AZUKI: Satellite = satellite({
+  id: 'azuki',
+  name: 'アズキ',
+  english: 'Azuki',
+  parent: 'sun',
+  reason: 'はじめて行く、よその惑星。重力は地上の3分の1で、降りても、また飛び立てる',
+  radius: 330000,
+  mu: 3.5937e11,
+  atmosphereTop: 0,
+  rotationPeriod: 0,
+  orbit: {
+    radius: 20.9e9,
+    eccentricity: 0.05,
+    inclination: PRIMARY.orbit.inclination + (0.3 * Math.PI) / 180,
+    node: PRIMARY.orbit.node,
+    periapsisArgument: 1.05,
+    phase: 4.54
+  },
+  // 20.9e9 m times (mu / the Sun's)^(2/5).
+  sphereOfInfluence: 51800000,
+  guide: {
+    // (Of the search for a moon's departure: the way here is found by transfer windows.)
+    durations: [],
+    aims: [],
+    pass: [15000, 20000000],
+    mend: {low: 15000, high: 1000000, aim: 80000},
+    homeSpeed: 840,
+    homeward: {good: 10, open: 18, shut: 90},
+    start: 40000,
+    ascent: {least: 15000, usual: 40000, most: 1000000}
+  },
+  surface: {
+    disc: ['#d08a63', '#7c4230'],
+    mark: '#c87a55',
+    hills: [900, 380, 100],
+    hillMean: 260,
+    highest: 3000,
+    swells: [30, 9, 20],
+    plains: [0.45, 0.58],
+    level: 0,
+    albedo: [0.22, 0.13],
+    tint: [
+      [1.15, 0.72, 0.48],
+      [1.02, 0.62, 0.42]
+    ],
+    plainTint: [0.62, 0.4, 0.32, 0.4],
+    craters: 0.55,
+    rocks: 0.9,
+    glow: [0.36, 0.2, 0.13]
+  }
+});
+
+/**
+ * The moons of the home planet, nearest first; all worlds one can land on away from home; the planets, from the
+ * Sun outwards; and all bodies, the root first.
+ */
 export const SATELLITES: readonly Satellite[] = [MOON, ICE_MOON];
-export const PLANETS: readonly OrbitingBody[] = [PRIMARY];
+export const WORLDS: readonly Satellite[] = [...SATELLITES, AZUKI];
+export const PLANETS: readonly OrbitingBody[] = [PRIMARY, AZUKI];
 export const BODIES: readonly CelestialBody[] = [SUN, ...PLANETS, ...SATELLITES];
 
 const ORBITING: readonly OrbitingBody[] = [...PLANETS, ...SATELLITES],
@@ -298,7 +370,7 @@ const ORBITING: readonly OrbitingBody[] = [...PLANETS, ...SATELLITES],
     BODIES.map(b => [b.id, ORBITING.filter(s => s.parent === b.id)])
   ),
   satellites = new Map<string, readonly Satellite[]>(
-    BODIES.map(b => [b.id, SATELLITES.filter(s => s.parent === b.id)])
+    PLANETS.map(b => [b.id, WORLDS.filter(s => s.parent === b.id)])
   );
 /** Whether a value read from a file names a body. */
 export const isBodyId = (id: unknown): id is CelestialBodyId => typeof id === 'string' && byId.has(id);
@@ -315,14 +387,16 @@ export const orbitingById = (id: string | null | undefined): OrbitingBody | null
 /** What goes round a body: of the Sun the planets, of a planet its moons. */
 export const circlingBodies = (body: {readonly id: string}): readonly OrbitingBody[] =>
   circling.get(body.id) ?? [];
-/** The moon of that id; null for the Sun, for a planet and for what is no body. */
+/** The world to land on of that id; null for the Sun, for the home planet and for what is no body. */
 export const satelliteById = (id: string | null | undefined): Satellite | null =>
+  WORLDS.find(s => s.id === id) ?? null;
+/** The same only of a moon of the home planet, from where a single burn leads home. */
+export const homeMoonById = (id: string | null | undefined): Satellite | null =>
   SATELLITES.find(s => s.id === id) ?? null;
-/** The moons of a planet, nearest first; none of the Sun. */
+/** The moons of a planet, nearest first; none of the Sun: what goes round it are planets. */
 export const moonsOf = (body: {readonly id: string}): readonly Satellite[] => satellites.get(body.id) ?? [];
 /** Whether a body goes round the home planet: what a craft comes home from. */
-export const aroundHome = (id: string | null | undefined): boolean =>
-  satelliteById(id)?.parent === PRIMARY.id;
+export const aroundHome = (id: string | null | undefined): boolean => !!homeMoonById(id);
 /** Whether there is air about it, of which the curves are planet.ts's. */
 export const hasAir = (body: Pick<BodyPhysics, 'atmosphereTop'>): boolean => body.atmosphereTop > 0;
 
@@ -353,4 +427,5 @@ export function orbitShape(moon: Pick<OrbitingBody, 'id'>): OrbitShape {
   return shape;
 }
 /** An orbit about the parent that stays lower than this (m from its centre) never meets the moon. */
-export const reachOf = (moon: Satellite): number => orbitShape(moon).nearest - 2.2 * moon.sphereOfInfluence;
+export const reachOf = (moon: OrbitingBody): number =>
+  orbitShape(moon).nearest - 2.2 * moon.sphereOfInfluence;

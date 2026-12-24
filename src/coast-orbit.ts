@@ -1,7 +1,7 @@
 import RAPIER, {sharedPhysics} from './physics.js';
 import * as T from 'three';
-import {circlingBodies, orbitShape, orbitingById, type OrbitingBody} from './bodies.js';
-import {bodyState, relativeMotion} from './celestial.js';
+import {SUN_FIRE, circlingBodies, orbitShape, orbitingById, type OrbitingBody} from './bodies.js';
+import {bodyState, relativeMotion, type RelativeMotion} from './celestial.js';
 
 await RAPIER.init();
 
@@ -19,6 +19,10 @@ export interface CoastStepLimitOptions {
   deadline?: number;
   margin?: number;
   surfaceMargin?: number;
+  /** The longest step (s). */
+  longest?: number;
+  /** A closed orbit that meets nothing on its way round is not held to steps in which it could not even fall. */
+  settled?: boolean;
 }
 
 export function stumpff(z: number): StumpffValues {
@@ -111,11 +115,38 @@ export function nearEdges(body: {
   const own = orbitingById(body.id);
   return own ? [own, ...circlingBodies(own)] : circlingBodies(body);
 }
+/** On a closed orbit that keeps `margin` from the ground, from the edge of its body and from all that goes round it. */
+function meetsNothing(local: RelativeMotion, lowest: number, margin: number): boolean {
+  const {mu} = local.body,
+    r = local.r.length(),
+    energy = local.velocity.lengthSq() / 2 - mu / r;
+  if (energy >= 0) return false;
+  const a = -mu / (2 * energy),
+    e = Math.sqrt(Math.max(0, 1 - local.r.clone().cross(local.velocity).lengthSq() / (mu * a))),
+    low = a * (1 - e),
+    high = a * (1 + e);
+  return (
+    low > lowest &&
+    high < (local.body.sphereOfInfluence ?? Infinity) - margin &&
+    circlingBodies(local.body).every(body => {
+      const {nearest, farthest} = orbitShape(body),
+        reach = body.sphereOfInfluence + margin;
+      return high < nearest - reach || low > farthest + reach;
+    })
+  );
+}
 export function coastStepLimit(
   position: T.Vector3,
   velocity: T.Vector3,
   time: number,
-  {requested = 30, deadline = Infinity, margin = 1000, surfaceMargin = margin}: CoastStepLimitOptions = {}
+  {
+    requested = 30,
+    deadline = Infinity,
+    margin = 1000,
+    surfaceMargin = margin,
+    longest = 30,
+    settled = false
+  }: CoastStepLimitOptions = {}
 ): CoastStepLimit {
   if (
     ![...position.toArray(), ...velocity.toArray(), time, requested, margin, surfaceMargin].every(
@@ -129,10 +160,15 @@ export function coastStepLimit(
   )
     throw Error('時間加速の条件が不正です');
   const local = relativeMotion(position, velocity, time),
-    surface = local.body.radius + Math.max(1000, local.body.atmosphereTop),
+    surface =
+      local.body.radius + (local.body.id === 'sun' ? SUN_FIRE : Math.max(1000, local.body.atmosphereTop)),
     clearance = local.r.length() - surface - surfaceMargin;
   if (clearance <= 0) return {dt: 0, reason: 'surface'};
   if (deadline - time <= 15) return {dt: 0, reason: 'maneuver'};
+  if (settled && meetsNothing(local, surface + surfaceMargin, margin)) {
+    const dt = Math.min(requested, longest);
+    return deadline - time - 15 < dt ? {dt: deadline - time - 15, reason: 'maneuver'} : {dt, reason: null};
+  }
   const gravityBound = local.body.mu / (surface * surface),
     surfaceTime = travelTime(clearance, local.velocity.length(), gravityBound) * 0.5;
   let soiTime = Infinity;
@@ -149,7 +185,7 @@ export function coastStepLimit(
   }
   const bounds: CoastStepLimit[] = [
     {dt: requested, reason: null},
-    {dt: 30, reason: null},
+    {dt: longest, reason: null},
     {dt: deadline - time - 15, reason: 'maneuver'},
     {dt: surfaceTime, reason: 'surface'},
     {dt: soiTime, reason: 'soi'}

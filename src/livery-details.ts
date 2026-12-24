@@ -5,12 +5,13 @@
 // (livery-layout.ts). Pure (vector maths of three.js only).
 import {Matrix4, Vector3} from 'three';
 import type {BodyShape} from './shape.js';
-import {spec} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 import {STENCILS, stencilAspect} from './livery-atlas.js';
 import type {PlacedMark} from './livery-plan.js';
-import {finish, type CraftSurfaces, type Field} from './livery-layout.js';
+import {finish, onMark, type CraftSurfaces, type Field} from './livery-layout.js';
+import {bodyFeatures, directionAt} from './skin-body.js';
 import {bodyDetails, DETAIL, type DetailStyle, type SkinDetailPatch} from './skin-details.js';
-import {bodySkin} from './shape-skin.js';
+import {bodySkin, type BodySkin} from './shape-skin.js';
 
 export type CraftDetails = ReadonlyMap<string, readonly SkinDetailPatch[]>;
 const DEGREE = Math.PI / 180;
@@ -312,6 +313,98 @@ function house(shape: BodyShape, m: Matrix4): SkinDetailPatch[] {
   }
   return list;
 }
+/** Metres round a section from its crown to a direction, + toward +X. */
+function girthAt(skin: BodySkin, y: number, theta: number): number {
+  const round = theta - 2 * Math.PI * Math.round(theta / (2 * Math.PI)),
+    n = Math.max(1, Math.ceil(Math.abs(round) / (Math.PI / 60)));
+  let sum = 0;
+  for (let k = 1; k <= n; k++)
+    sum += skin.point(y, (round * k) / n).distanceTo(skin.point(y, (round * (k - 1)) / n));
+  return Math.sign(round) * sum;
+}
+/** Where a fitting that is in the way may go instead (m): first along the body, then round it, over or under a row of windows. */
+const MOVES: readonly (readonly [along: number, round: number])[] = [
+  ...[0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5, 0.8, -0.8].map(along => [along, 0] as const),
+  ...[0.35, -0.35, 0.6, -0.6].flatMap(round => [0, 0.4, -0.4].map(along => [along, round] as const))
+];
+/** Air (m) round a window, a door or a mark in which nothing else is put. */
+const AIR = 0.05;
+/**
+ * The one rule for all that is put on a body, wherever it came from: nothing over a window, a door or a hatch cut
+ * into it, over a mark, or over another fitting. What is in the way moves along the body to where it is free, or goes.
+ */
+function tidy(
+  hull: CraftSurfaces,
+  p: Part,
+  shape: BodyShape,
+  wishes: readonly SkinDetailPatch[],
+  marks: readonly PlacedMark[]
+): SkinDetailPatch[] {
+  const skin = bodySkin(shape),
+    m = hull.place(p),
+    openings = bodyFeatures(shape).map(f => ({y: f.y, girth: f.girth, half: [f.halfW, f.halfH] as const})),
+    own = hull.byHand(p),
+    kept: SkinDetailPatch[] = [],
+    there: {y: number; girth: number; half: readonly [number, number]}[] = [],
+    free = (d: SkinDetailPatch, moved = false): boolean => {
+      const girth = girthAt(skin, d.y, d.theta),
+        whole = 2 * Math.abs(girthAt(skin, d.y, Math.PI)),
+        apart = (o: (typeof there)[number], air: number) => {
+          const round = Math.abs(girth - o.girth);
+          return (
+            Math.abs(d.y - o.y) > d.half[1] + o.half[1] + air ||
+            Math.min(round, whole - round) > d.half[0] + o.half[0] + air
+          );
+        };
+      if (!openings.every(o => apart(o, AIR)) || !there.every(o => apart(o, 0.005))) return false;
+      const n = [0, 1].map(i => Math.max(2, Math.ceil(d.half[i] / 0.05))),
+        ground = hull.colourAt(skin.point(d.y, d.theta).applyMatrix4(m));
+      for (let i = -n[0]; i <= n[0]; i++) {
+        const theta = directionAt(skin, d.y, girth + (d.half[0] * i) / n[0]);
+        for (let j = -n[1]; j <= n[1]; j++) {
+          const q = skin.point(d.y + (d.half[1] * j) / n[1], theta).applyMatrix4(m);
+          // (Where it was wished the edges of colour have been asked already.)
+          if (moved && hull.colourAt(q) !== ground) return false;
+          if (marks.some(k => onMark(k, hull.livery, q, AIR))) return false;
+          if (own.some(o => o.q.distanceTo(q) < o.room)) return false;
+        }
+      }
+      there.push({y: d.y, girth, half: d.half});
+      return true;
+    };
+  for (const d of wishes) {
+    if (d.end) {
+      kept.push(d);
+      continue;
+    }
+    const moved = MOVES.map(([along, round]): SkinDetailPatch =>
+      along || round
+        ? {
+            ...d,
+            y: d.y + along,
+            ...(round && {theta: directionAt(skin, d.y, girthAt(skin, d.y, d.theta) + round)})
+          }
+        : d
+    ).find(
+      at => at.y - at.half[1] > skin.y0 + 0.07 && at.y + at.half[1] < skin.y1 - 0.07 && free(at, at !== d)
+    );
+    // (What is cut into a nose or a tail beyond the barrel's ends was put there on purpose.)
+    const past = d.y - d.half[1] <= skin.y0 + 0.07 || d.y + d.half[1] >= skin.y1 - 0.07;
+    if (moved) kept.push(moved);
+    else if (past && free(d)) kept.push(d);
+  }
+  return kept;
+}
+/** Nothing but the windows its deck houses look ahead through (lane B: what a ship keeps of its fittings on low). */
+export const windowsAhead = (hull: CraftSurfaces): CraftDetails =>
+  new Map(
+    hull.parts.flatMap((p): [string, readonly SkinDetailPatch[]][] => {
+      const {shape} = spec(p);
+      return shape?.kind === 'body' && shape.use === 'cabin'
+        ? [[p.id, house(shape, hull.place(p)).filter(d => d.zone === DETAIL.window)]]
+        : [];
+    })
+  );
 /** The fittings of every body of the craft. */
 export const layoutDetails = (
   hull: CraftSurfaces,
@@ -361,6 +454,13 @@ export function* fitting(
         );
       }
     }
+  }
+  for (const p of hull.parts) {
+    const list = fit.out.get(p.id),
+      {shape} = spec(p);
+    if (!list || shape?.kind !== 'body') continue;
+    yield;
+    fit.out.set(p.id, tidy(hull, p, shape, list, marks));
   }
   return fit.out;
 }

@@ -15,13 +15,21 @@ export interface WorkshopFrame {
 }
 /** How much farther off the camera stands for the panels that cover the picture. */
 const PANELS = 1.2;
-export function workshopLayout(bounds: T.Box3, fov = 40, aspect = 1): WorkshopLayout {
+/** `under`: height of the stand under the craft; `lift`: the floor comes up to it, however high it was begun. */
+export function workshopLayout(
+  bounds: T.Box3,
+  fov = 40,
+  aspect = 1,
+  under = 0,
+  lift = false
+): WorkshopLayout {
   if (bounds.isEmpty()) return {origin: [0, 0, 0], roomScale: [1, 1, 1], platformScale: 1, gridSize: 80};
   const size = bounds.getSize(new T.Vector3()),
     center = bounds.getCenter(new T.Vector3());
   const x = Math.round(center.x),
     z = Math.round(center.z),
-    floor = Math.min(0, bounds.min.y - 0.2);
+    foot = bounds.min.y - under - 0.2,
+    floor = lift ? foot : Math.min(0, foot);
   const width = 2 * Math.max(Math.abs(bounds.min.x - x), Math.abs(bounds.max.x - x));
   const depth = 2 * Math.max(Math.abs(bounds.min.z - z), Math.abs(bounds.max.z - z));
   // Keep the framing camera inside the hangar, including the narrower viewport axis.

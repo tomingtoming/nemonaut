@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
-import {SATELLITES, satelliteById, type CelestialBodyId} from './bodies.js';
+import {WORLDS, satelliteById, type CelestialBodyId} from './bodies.js';
 import {bodyState} from './celestial.js';
 import {moonMaterial, surfaceMaterial, viewBody} from './flight-scenery.js';
 
@@ -39,7 +39,7 @@ export class MapBodies {
     const planet = surfaceMaterial({tier: 'medium', clouds: false});
     this.materials = new Map<MapBodyKind, T.MeshStandardMaterial>([
       ['planet', planet],
-      ...SATELLITES.map((moon): [MapBodyKind, T.MeshStandardMaterial] => [
+      ...WORLDS.map((moon): [MapBodyKind, T.MeshStandardMaterial] => [
         moon.id,
         moonMaterial({tier: 'medium', moon})
       ])

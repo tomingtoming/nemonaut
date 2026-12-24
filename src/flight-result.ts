@@ -1,7 +1,7 @@
 // How a flight ended, in plain words, for the result card (flight-flow-ui.ts): what broke and why, or
 // that the craft is down safe, with the height and time of the flight. Pure: no DOM, no state.
 import {PLANET} from './planet.js';
-import {MOON, type Satellite} from './bodies.js';
+import {MOON, PRIMARY, type Satellite} from './bodies.js';
 import {named} from './body-names.js';
 import {spec, typeOnly, type PartType} from './catalog.js';
 import {formatDuration} from './orbit-plan.js';
@@ -33,6 +33,8 @@ export interface OutcomeInput {
   flew: boolean;
   /** What the flight has reached (flight-milestones.ts). */
   reached: ReadonlySet<Milestone>;
+  /** It came too near to the Sun. */
+  atSun?: boolean;
   /** The moon it is at rest on, not at home. */
   onMoon?: Satellite | null;
   /** Highest point (m above sea level) and flight time (s). */
@@ -81,10 +83,12 @@ function nextStep(best: Milestone | null): string[] {
 const standing = (moon: Satellite): string =>
   moon.id === MOON.id
     ? '母星から1万1400 km、モナカの上に立っています。飛び立って、母星へ帰りましょう。'
-    : '母星までの距離 ' +
-      (Math.round((moon.orbitRadius - PLANET.radius) / 1e5) * 100).toLocaleString('en-US') +
-      ' km' +
-      named('。モナカの上に立っています。飛び立って、母星へ帰りましょう。', moon);
+    : moon.parent !== PRIMARY.id
+      ? named('モナカの上に立っています。太陽を回る、もうひとつの惑星です。', moon)
+      : '母星までの距離 ' +
+        (Math.round((moon.orbitRadius - PLANET.radius) / 1e5) * 100).toLocaleString('en-US') +
+        ' km' +
+        named('。モナカの上に立っています。飛び立って、母星へ帰りましょう。', moon);
 /** What to try after breaking a craft that does not launch upright. */
 function groundAdvice(i: OutcomeInput): string {
   if (i.craft !== 'aircraft') return '段差や岸の手前では、速度を落としましょう。';
@@ -113,6 +117,16 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
       ].join(' · ') +
       ' · 飛行時間 ' +
       duration(i.time);
+  if (i.crashed && i.atSun)
+    return {
+      kind: 'crashed',
+      title: '太陽に燃えつきました',
+      lines: [
+        '太陽に近づきすぎて、光の熱だけで燃えつきました。',
+        '飛行時間 ' + duration(i.time),
+        '太陽を回る道すじでは、近点を1.2 Gm（120万 km）より高く保ちましょう。'
+      ]
+    };
   // Down and at rest, but after losing parts to a failure: that is a break-up, not a landing.
   if (i.crashed || (i.settled && i.failure)) {
     const name = i.failure ? spec(typeOnly(i.failure.type)).name : '機体',

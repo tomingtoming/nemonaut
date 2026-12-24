@@ -250,6 +250,32 @@ export function crookedWheels(parts: readonly FigurePart[]): {id: string; angle:
   });
 }
 
+/** How far (rad) a craft can lean on its wheels before it falls: to a side, onto its tail, onto its nose. */
+export interface Stance {
+  side: number;
+  back: number;
+  fore: number;
+}
+/** How a craft stands on its wheels; null with fewer than three, or all in a line. */
+export function stanceOf(parts: readonly FigurePart[], {com}: Weight): Stance | null {
+  const wheels = parts.filter(p => spec(p).wheel),
+    ground = Math.min(...wheels.map(p => p.p[1] - spec(p).size[1] / 2)),
+    lean: Stance = {side: Infinity, back: Infinity, fore: Infinity};
+  // Over each line between two wheels that has all others on one side.
+  for (const {p: a} of wheels)
+    for (const {p: b} of wheels) {
+      const x = b[2] - a[2],
+        z = a[0] - b[0],
+        long = Math.hypot(x, z);
+      if (long < 0.05) continue;
+      const out = (q: readonly number[]) => ((q[0] - a[0]) * x + (q[2] - a[2]) * z) / long;
+      if (wheels.some(({p}) => out(p) > 1e-3) || wheels.every(({p}) => out(p) > -1e-3)) continue;
+      const way = Math.abs(x / long) > 0.5 ? 'side' : z < 0 ? 'back' : 'fore';
+      lean[way] = Math.min(lean[way], Math.atan2(-out(com.toArray()), com.y - ground));
+    }
+  return lean.side < Infinity ? lean : null;
+}
+
 export interface Waterline {
   /** Up in the craft's axes as it floats at rest, and the height of the water's surface along it from the origin. */
   up: T.Vector3;

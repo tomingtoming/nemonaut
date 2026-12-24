@@ -6,6 +6,7 @@ import * as T from 'three';
 import type {
   BodyEnd,
   BodyShape,
+  CoverShape,
   Cut,
   CutShape,
   EdgeLine,
@@ -17,6 +18,7 @@ import type {
   WingPanel,
   WingShape
 } from './shape.js';
+import {Bow, camber} from './skin-bow.js';
 
 /** A cross-section at a height of a body, with its centre [x, z] in the part's axes. */
 export interface SectionAt extends Section {
@@ -91,6 +93,8 @@ export class BodySkin {
   private readonly runs: {behind: Slope; ahead: Slope}[];
   /** End slopes per metre, as drawn: the shared joint slope, or the straight line to the next section. */
   readonly slopes: Record<BodyEnd, Slope>;
+  /** What a ship's bow has instead of its rounded upper edges. */
+  readonly bow: Bow | null;
   constructor(readonly shape: BodyShape) {
     const {length, front, rear, shift = [0, 0], caps, sections = []} = shape,
       low = [Math.min(-rear.w / 2, shift[0] - front.w / 2), Math.min(-rear.h / 2, shift[1] - front.h / 2)],
@@ -133,6 +137,7 @@ export class BodySkin {
       const both = between(behind, ahead);
       return {behind: both, ahead: both};
     });
+    this.bow = Bow.of(shape, y => this.at(y));
   }
   /** Change per metre of the straight line from one knot to the next. */
   private straight(i: number): Slope {
@@ -233,16 +238,29 @@ export class BodySkin {
   }
   /** What the skin's distance from the middle is multiplied by, for the edges that run along the body. */
   private edged(y: number, theta: number): number {
-    const {edges} = this.shape;
-    if (!edges) return 1;
+    const {edges, use} = this.shape,
+      a = Math.abs(Math.atan2(Math.sin(theta), Math.cos(theta)));
     let share = 1;
-    const a = Math.abs(Math.atan2(Math.sin(theta), Math.cos(theta)));
+    // A ship's deck is cambered: it stands higher amidships than at its edges.
+    if (use === 'hull' && a < 1.4) {
+      const {w, h} = this.at(y);
+      share += camber(w, (Math.tan(a) * h) / w) / (h / 2);
+    }
+    if (!edges) return share;
     for (const e of edges) {
       const t = Math.abs(a - e.angle) / BESIDE;
       // Nought at the edge itself with a slope to either side, a third of the way out the deepest, then level.
       if (t < 1) share -= e.depth * this.edgeAt(e, y) * 6.75 * t * (1 - t) ** 2;
     }
     return share;
+  }
+  /** Distance from the middle of the section `s` at a height to the skin. */
+  private reach(s: SectionAt, y: number, sin: number, cos: number): number {
+    const square = this.bow && cos > 0 ? this.bow.side(y).square : 0;
+    if (this.bow && square > 0.98) return this.bow.radius(y, sin, cos);
+    // (Abaft the bulwark the corner of the section grows rounder to what was drawn.)
+    const section = square ? {...s, n: s.n / (1 - square)} : s;
+    return sectionRadius(section, sin, cos) * this.edged(y, Math.atan2(sin, cos));
   }
   /** Whether an end is closed by a cap: it has no face to join. */
   capped(end: BodyEnd): boolean {
@@ -257,7 +275,7 @@ export class BodySkin {
     const s = this.at(y),
       sin = Math.sin(theta),
       cos = Math.cos(theta),
-      reach = sectionRadius(s, sin, cos) * this.edged(y, theta);
+      reach = this.reach(s, y, sin, cos);
     return target.set(
       s.x + reach * sin,
       Math.max(-this.size[1] / 2, Math.min(this.size[1] / 2, y)),
@@ -271,7 +289,9 @@ export class BodySkin {
       // Not across the break where a cap meets a creased slope, nor onto the very tip.
       inside = Math.max(-half + step, Math.min(half - step, y)),
       up = this.point(inside + step, theta).sub(this.point(inside - step, theta)),
-      round = this.point(inside, theta + 1e-3).sub(this.point(inside, theta - 1e-3));
+      // (Closer where the deck has a square edge: each side of it keeps its own.)
+      turn = this.bow ? 3e-5 : 1e-3,
+      round = this.point(inside, theta + turn).sub(this.point(inside, theta - turn));
     target.crossVectors(round, up);
     return target.lengthSq() > 0 ? target.normalize() : target.set(Math.sin(theta), 0, Math.cos(theta));
   }
@@ -301,14 +321,14 @@ export class BodySkin {
     return {
       t: p.y / this.shape.length + 0.5,
       angle: Math.atan2(sin / s.w, cos / s.h),
-      out: distance - sectionRadius(s, sin, cos) * this.edged(p.y, Math.atan2(sin, cos))
+      out: distance - this.reach(s, p.y, sin, cos)
     };
   }
   place({t, angle, out}: SkinPlace): {point: T.Vector3; theta: number; y: number} {
     const y = (t - 0.5) * this.shape.length,
       s = this.at(y),
       theta = Math.atan2(Math.sin(angle) * s.w, Math.cos(angle) * s.h),
-      reach = Math.max(0, sectionRadius(s, Math.sin(theta), Math.cos(theta)) * this.edged(y, theta) + out);
+      reach = Math.max(0, this.reach(s, y, Math.sin(theta), Math.cos(theta)) + out);
     return {
       point: new T.Vector3(s.x + reach * Math.sin(theta), y, s.z + reach * Math.cos(theta)),
       theta,
@@ -472,9 +492,15 @@ export function wingSkin(shape: WingShape | CutShape): WingSkin {
     wings.set(shape, (skin = shape.kind === 'wing' ? new WingSkin(shape) : new WingSkin(shape.panel, shape)));
   return skin;
 }
+function coverBody({length, width, height}: CoverShape): BodyShape {
+  const section = {w: width, h: height, n: 2};
+  return {kind: 'body', length, front: section, rear: section, use: 'empty'};
+}
 /** The skin of any shape. */
 export function shapeSkin(shape: PartShape): BodySkin | WingSkin {
   if (shape.kind === 'shell') return shellSkin(shape);
+  // (A cover's own skin depends on what it lies on: skin-cover.ts. Its measures are those of a flat ellipse.)
+  if (shape.kind === 'cover') return bodySkin(coverBody(shape));
   return shape.kind === 'body' ? bodySkin(shape) : wingSkin(shape);
 }
 /** Where the datum of a wing's control surface lies in the wing's own axes (their axes are parallel). */

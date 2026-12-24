@@ -2,6 +2,7 @@
 // each with a name that says what it is for. What is placed is an ordinary shaped part; the card leaves no trace.
 import type {PictureLook} from './part-picture.js';
 import type {CATEGORIES, PartType} from './catalog.js';
+import {COVER_FORMS} from './shape-spec.js';
 import {
   normalizeShape,
   type BodyShape,
@@ -314,6 +315,43 @@ export const SHAPE_CARDS: readonly ShapeCard[] = [
       section: 'wedge'
     }),
     words: 'moving steerable grid fin 可動'
+  },
+  // Lane E: add-ons that take the hull's curve.
+  {
+    id: 'spine',
+    type: 'shapedCover',
+    name: '背びれカバー',
+    cat: '装備',
+    desc: '胴体の背に沿って走る低い峰。配管や配線を覆い、操縦室と尾翼をひとつの線につなぎます。',
+    shape: COVER_FORMS.spine,
+    words: 'spine dorsal fairing せびれ 背中 カバー'
+  },
+  {
+    id: 'blister',
+    type: 'shapedCover',
+    name: 'アンテナのふくらみ',
+    cat: '装備',
+    desc: '胴体に貼りつく小さなふくらみ。アンテナやカメラの覆いに見える飾りです。',
+    shape: COVER_FORMS.blister,
+    words: 'blister antenna radome ふくらみ こぶ カバー'
+  },
+  {
+    id: 'duct',
+    type: 'shapedCover',
+    name: '配線ダクト',
+    cat: '装備',
+    desc: '機体の外を通る配線の覆い。長さを変えて、段の端から端まで通せます。',
+    shape: COVER_FORMS.duct,
+    words: 'duct cable raceway conduit はいせん 配管 カバー'
+  },
+  {
+    id: 'strake',
+    type: 'shapedCover',
+    name: 'ストレーキ',
+    cat: '装備',
+    desc: '胴体から低く張り出す細長い板。機首から翼の付け根へ続く線を作ります。飾りなので揚力は生みません。',
+    shape: COVER_FORMS.strake,
+    words: 'strake chine すじ 板 カバー'
   },
   {
     id: 'lightWing',

@@ -2,12 +2,14 @@ import * as T from 'three';
 import RAPIER, {sharedPhysics} from './physics.js';
 
 import {spec, type Part} from './catalog.js';
+import {PLANETS, PRIMARY, SATELLITES} from './bodies.js';
+import {center} from './planet.js';
 import {isFolded} from './solar-wings.js';
-import {PLANETS, SATELLITES} from './bodies.js';
 import {bodyState, sunStrength, sunward} from './celestial.js';
 await RAPIER.init();
 let chargeBuffer: Float64Array | undefined;
-const SHADING = [...PLANETS, ...SATELLITES];
+const AT_HOME = [PRIMARY, ...SATELLITES],
+  ABOUT_SUN = PLANETS.filter(b => b !== PRIMARY);
 /** The part fields the electric model reads (a catalog Part satisfies it). */
 export type PowerPart = Pick<Part, 'id' | 'type' | 'shape' | 'r' | 'reactionEnabled' | 'solarOpen'>;
 /** Stored charge (EC) by battery part id. */
@@ -48,8 +50,9 @@ export function powerTotals(
 }
 /** In the shadow of a planet or a moon, which is as wide as the body and ends with its sphere of influence. */
 export function inEclipse(pos: T.Vector3, time = 0): boolean {
-  const sun = sunward(pos, time);
-  return SHADING.some(body => {
+  const sun = sunward(pos, time),
+    near = pos.distanceToSquared(center) < PRIMARY.sphereOfInfluence ** 2 ? AT_HOME : ABOUT_SUN;
+  return near.some(body => {
     const r = pos.clone().sub(bodyState(body, time).position),
       along = r.dot(sun);
     return along < 0 && along > -body.sphereOfInfluence && r.lengthSq() - along * along < body.radius ** 2;

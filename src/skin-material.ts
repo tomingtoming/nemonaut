@@ -15,7 +15,9 @@ import {FOIL_GLSL} from './foil.js';
 import {surfaceNoise} from './surface-noise.js';
 import {POOLED_PAINT} from './craft-pool.js';
 import {LIVERY_UNIFORMS, type LiveryLook} from './livery-look.js';
-import {ATLAS, STENCIL_CELL} from './livery-atlas.js';
+import {ATLAS, EMBLEM, STENCIL_CELL} from './livery-atlas.js';
+import {FLOWN_FRAGMENT_PARS, FLOWN_VERTEX, FLOWN_VERTEX_PARS} from './flown-look.js';
+import {MARK_GLSL, markLetters} from './mark-letters.js';
 
 export type SkinDetail = 'full' | 'plain';
 /** What the vertex stage of every material that wears a livery needs: the place in paint space (dress.ts). */
@@ -48,6 +50,18 @@ float paintSoot(vec3 q, float broken) {
   float wide = 0.3 + 0.28 * max(d.x, 0.0), off = length(d.yz) / wide;
   return smoothstep(-0.25, 0.1, d.x) * exp(-max(d.x, 0.0) * 0.8 - off * off) * (0.45 + 0.75 * broken);
 }
+`;
+/**
+ * Paint keeps its colour however flat one looks along it. The mirror that every smooth surface becomes at the very
+ * edge is held back for paint and glass: the coat and the paint under it both turned to sky, and black went grey.
+ */
+export const GRAZING = /* glsl */ `
+#ifdef USE_CLEARCOAT
+material.specularF90 = mix(0.16, 1.0, metalnessFactor);
+material.clearcoatF90 = 0.42;
+#else
+material.specularF90 = mix(0.38, 1.0, metalnessFactor);
+#endif
 `;
 const VERTEX_PARS = /* glsl */ `
 attribute vec2 skin;
@@ -84,6 +98,9 @@ varying vec4 vZone;
 varying vec4 vFeature;
 varying vec3 vAlong;
 uniform sampler2D partNoise;
+uniform sampler2D markWordsMap;
+${MARK_GLSL}
+${FLOWN_FRAGMENT_PARS}
 ${FOIL_GLSL}
 float skinCoat = 0.0, skinOpen = 1.0;
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
@@ -160,7 +177,7 @@ const DETAIL = /* glsl */ `
   bool panel = int(vPaintInfo.x + 0.5) > 15; // a wing's skin, not a body's
   // A fairing belongs to the body it grows out of.
   if (zone == 3 || zone == 9) { family = 1; panel = false; } // (lane B: and a raceway is one duct all along)
-  skinOpen = vZone.y > 0.0 ? min(vZone.y, 1.0) : 1.0; // (a sample outside its sliver reads anything)
+  skinOpen = vZone.y > 0.0 && zone < 80 ? min(vZone.y, 1.0) : 1.0; // (a sample outside its sliver reads anything)
   float strips = max(1.0, abs(vPaintInfo.y)), aftward = vPaintInfo.y < 0.0 ? -1.0 : 1.0, seed = fract(vPaintInfo.z),
     pitch = max(0.2, vPaintInfo.w);
   int extras = int(vPaintInfo.z); // 1 cold tank, 2 a raceway and a feed line run over it
@@ -262,8 +279,11 @@ const DETAIL = /* glsl */ `
     float mine = hash21(vec2(strip * 3.1 + seed * 17.0, piece));
     // Each sheet took the paint, or the rolling mill, a little differently.
     float vary = (mine - 0.5) * seams * (pattern > 0.5 ? 0.3 : 1.0);
-    color *= 1.0 + vary * mix(0.055, 0.06, metal);
-    rough += vary * mix(0.15, 0.045, metal);
+    color *= 1.0 + vary * mix((craftBuild.x < 0.5 ? 0.09 : 0.05) + 0.11 * liveryWear, 0.02, metal);
+    rough += vary * mix(0.12 + 0.22 * liveryWear, 0.015, metal);
+    // A sheet or two of a craft that has been about was replaced, and has not faded with the rest.
+    float fresh = step(0.965, hash21(vec2(mine, seed + 3.3))) * liveryWear * seams * (1.0 - metal) * step(pattern, 0.5);
+    color *= 1.0 + 0.07 * fresh;
     float weld = buildSeam.z, bold = craftBuild.x > 0.5 && craftBuild.x < 1.5 ? 2.2 : 1.0,
       gap = max(boldCover(dU, buildSeam.x, pxU, bold), boldCover(dV, buildSeam.x, pxV, bold)) * seams;
     dark = max(dark, gap * buildSeam.y);
@@ -385,7 +405,8 @@ const DETAIL = /* glsl */ `
       glass = inside(d, pxF);
       #ifndef SKIN_PLAIN
       room = cabin(p, h, v, upward, own, lit);
-      slope += normalize(p + 1e-5) * 0.5 * smoothstep(0.022, 0.016, d) * smoothstep(0.004, 0.01, d);
+      // (Only where the reveal is wider than a pixel: aslant it was a row of black and white dots.)
+      slope += normalize(p + 1e-5) * 0.5 * smoothstep(0.022, 0.016, d) * smoothstep(0.004, 0.01, d) * clamp(0.014 / pxF - 1.0, 0.0, 1.0);
       vec3 r = rivets(d - 0.034, atan(p.y, p.x) * (h.x + h.y) * 0.5, 0.028, pxF);
       dark = max(dark, r.x);
       #endif
@@ -400,6 +421,11 @@ const DETAIL = /* glsl */ `
       dark = max(dark, 0.85 * line_);
       dark = max(dark, 0.4 * seamCover(d - 0.05, 0.002, pxF));
       #ifndef SKIN_PLAIN
+      // Where hands have been: a film of grease and dust round the edge that is opened, thickest at the catch.
+      float grip_ = exp(-abs(d) / 0.05) * smoothstep(0.35, 0.75, cloud.g * 0.5 + grain.g * 0.5 + 0.35 * exp(-length(p - vec2(0.0, -h.y * aftward)) / 0.2));
+      color *= 1.0 - liveryWear * 0.42 * grip_ * vec3(0.85, 0.95, 1.0); rough += 0.25 * liveryWear * grip_; coat *= 1.0 - 0.7 * liveryWear * grip_;
+      #endif
+      #ifndef SKIN_PLAIN
       dark += 0.12 * exp(-abs(d) / 0.006) * clamp(0.012 / pxF, 0.0, 1.0);
       vec2 way = abs(p.x) - h.x > abs(p.y) - h.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
       vec3 r = rivets((zone == 31 ? d - 0.03 : d + 0.016), way.x > 0.0 ? p.y : p.x, zone == 31 ? 0.028 : 0.05, pxF);
@@ -407,7 +433,7 @@ const DETAIL = /* glsl */ `
       slope += way.x > 0.0 ? r.yz * sign(p.x) : r.zy * sign(p.y);
       // Paint is knocked off where hands and tools go in: a few flakes at a corner, seen from close by on light paint.
       float flake = texture2D(partNoise, s * 2.6).g, corner_ = length(max(vec2(0.0), abs(p) - h + 0.09));
-      float chip = smoothstep(0.66, 0.69, flake) * smoothstep(0.012, 0.002, abs(d + 0.003)) * smoothstep(0.0, 0.03, corner_)
+      float chip = smoothstep(0.75 - 0.2 * liveryWear, 0.78 - 0.2 * liveryWear, flake) * smoothstep(0.012, 0.002, abs(d + 0.003)) * smoothstep(0.0, 0.03, corner_)
         * clamp(1.6 - pxF / 0.0025, 0.0, 1.0) * step(0.25, dot(color, vec3(0.333))) * (1.0 - step(0.5, pattern));
       color = mix(color, vec3(0.3, 0.31, 0.29), 0.8 * chip); rough = mix(rough, 0.6, chip); coat *= 1.0 - chip;
       if (zone == 31) {
@@ -502,6 +528,47 @@ const DETAIL = /* glsl */ `
       dark = max(dark, 0.5 * inside(r - 0.4 * R, pxF));
       color = mix(color, vec3(0.5), wheel); metal = mix(metal, 1.0, wheel); dark *= 1.0 - wheel;
       #endif
+    } else if (zone >= 80) {
+      // What the player put on: words, the flag, a roundel, a stripe, a warning. p reads along x, up is y.
+      int what = zone - 80, code = int(vZone.y + 0.5), slot = (code >> 6) & 7, flags = code >> 9;
+      vec3 ink = liveryColor[min(slot, 4)];
+      float cover = 0.0, box_ = max(abs(p.x) - h.x, abs(p.y) - h.y);
+      if (what < 3) cover = markWords(markWordsMap, code & 63, p, h, pxF);
+      else if (what == 3) {
+        vec2 at = vec2(${EMBLEM.x + EMBLEM.w / 2}, ${EMBLEM.y + EMBLEM.h / 2}) + vec2(p.x, -p.y) * float(${EMBLEM.h}) / (2.0 * h.y);
+        float perPixel = pxF * float(${EMBLEM.h}) / (2.0 * h.y);
+        vec4 field = textureLod(lettering, at / vec2(${ATLAS.width}, ${ATLAS.height}), log2(max(perPixel, 1.0)));
+        vec2 two = clamp((field.rb - 0.47) * 16.0 / max(perPixel, 0.5) + 0.5, 0.0, 1.0);
+        cover = box_ < 0.02 ? two.x : 0.0;
+        if (slot != 2 && distance(liveryColor[2], color) > 0.16) ink = mix(ink, liveryColor[2], two.y);
+      } else if (what == 4) {
+        // Three rounds: the ink, white, and the livery's third colour (its second where the ink is that).
+        float r = length(p);
+        cover = inside(r - h.y, pxF);
+        ink = mix(ink, slot == 3 ? liveryColor[1] : liveryColor[3], inside(r - 0.7 * h.y, pxF));
+        ink = mix(ink, slot == 2 ? liveryColor[1] : liveryColor[2], inside(r - 0.38 * h.y, pxF));
+      } else if (what == 5) cover = inside(box_, pxF);
+      else {
+        // A warning triangle: yellow, its edge and its sign black.
+        vec2 q3 = vec2(abs(p.x), p.y + 0.94 * h.y) / (2.0 * h.y);
+        float slant = dot(q3 - vec2(0.55, 0.0), normalize(vec2(0.92, 0.52))), tri = max(slant, -q3.y) - 0.03, s3 = pxF / (2.0 * h.y);
+        cover = inside(tri, s3);
+        ink = mix(vec3(0.015), vec3(0.75, 0.47, 0.02), inside(tri + 0.075, s3));
+        float sign_ = min(roundBox(q3 - vec2(0.0, 0.42), vec2(0.05 + 0.1 * (q3.y - 0.42), 0.17), 0.03), length(q3 - vec2(0.0, 0.17)) - 0.055);
+        ink = mix(ink, vec3(0.015), inside(sign_, s3));
+      }
+      // Where it cannot be: red, over all of its room.
+      if ((flags & 2) != 0) { ink = vec3(0.72, 0.03, 0.02); cover = max(cover, 0.28 * inside(box_, pxF)); }
+      color = mix(color, ink, cover);
+      metal *= 1.0 - cover; pattern *= 1.0 - step(0.5, cover); rough = mix(rough, min(liveryCoat[0].x, 0.5), cover);
+      dark *= 1.0 - 0.6 * cover;
+      if ((flags & 1) != 0) {
+        // The one in the hand: its corners are marked.
+        vec2 corner = abs(p) - h + min(0.3 * h.y, 0.12);
+        float line_ = inside(abs(box_ - 0.012 - 2.0 * pxF) - max(0.0025, 1.1 * pxF), pxF) * step(0.0, min(corner.x, corner.y));
+        color = mix(color, vec3(0.0), line_);
+        totalEmissiveRadiance += ((flags & 2) != 0 ? vec3(1.6, 0.12, 0.08) : vec3(0.1, 1.1, 1.5)) * line_;
+      }
     } else if (zone >= 40) {
       int number = zone - 40;
       vec2 cell = vec2(${STENCIL_CELL.width}.0, ${STENCIL_CELL.height}.0), inner = vec2(p.x, p.y);
@@ -523,9 +590,13 @@ const DETAIL = /* glsl */ `
     #ifndef SKIN_PLAIN
     if (zone >= 32 && zone <= 35) {
       // What leaves a vent or a drain runs aft and thins out: a few soft threads, not a stain.
-      float behind = -p.y * aftward - h.y, thread = texture2D(partNoise, vec2(p.x * 3.1 + own, own * 7.0)).g;
-      float trace_ = smoothstep(0.0, 0.02, behind) * exp(-behind / 0.42) * smoothstep(1.05, 0.6, abs(p.x) / h.x) * smoothstep(0.42, 0.72, thread);
-      color *= 1.0 - 0.3 * trace_; rough += 0.18 * trace_; coat *= 1.0 - 0.6 * trace_;
+      // (How far its patch goes on behind it is carried by the openness, over 1: the threads are gone by then.)
+      float behind = -p.y * aftward - h.y, run_ = max(vZone.y - 1.0, 0.05), share_ = behind / run_;
+      float thread = texture2D(partNoise, vec2(p.x * 2.3 + own + 0.05 * behind, own * 7.0 + 0.12 * behind)).g;
+      float trace_ = 2.4 * liveryWear * smoothstep(0.0, 0.02, behind) * exp(-2.0 * share_) * smoothstep(1.0, 0.55, share_)
+        * smoothstep(1.05, 0.55, abs(p.x) / h.x) * smoothstep(0.38, 0.7, thread);
+      trace_ = min(trace_, 1.0);
+      color *= 1.0 - 0.42 * trace_ * vec3(0.85, 0.95, 1.0); rough += 0.2 * trace_; coat *= 1.0 - 0.7 * trace_;
     }
     #endif
     if (glass > 0.0) {
@@ -534,6 +605,12 @@ const DETAIL = /* glsl */ `
       rough = mix(rough, 0.05, glass); metal = mix(metal, 0.0, glass); coat = mix(coat, 1.0, glass);
       dark *= 1.0 - glass; slope = mix(slope, flat_, glass); pattern *= 1.0 - glass;
     }
+    // (Lane B: looked at along the wall a window is a dark slit. Its bright rim and its glass, a pixel wide and mirroring
+    // the sky, fell into dashes paler than the wall.)
+    float squarely = smoothstep(0.03, 0.34, abs(v.z)), fitted = max(glass, metal) * (1.0 - squarely);
+    slope *= squarely;
+    rough = mix(rough, max(rough, 0.5), fitted); coat *= 1.0 - 0.85 * fitted;
+    color = mix(color, vec3(0.03), fitted * metal); metal *= 1.0 - fitted;
   }
 
   // ---- stuffs with a pattern of their own
@@ -553,31 +630,80 @@ const DETAIL = /* glsl */ `
     color = mix(color, vec3(0.5, 0.3, 0.1), film.tape); metal = mix(metal, 0.1, film.tape); rough = mix(rough, 0.42, film.tape);
   }
   #else
-  if (pattern > 0.5 && pattern < 1.5) { rough = 0.46; metal = 0.8; }
+  if (pattern > 0.5 && pattern < 1.5) {
+    // The film of foil.ts for the price of two reads: sheets that lie each its own way, slack with folds, a lap between them.
+    vec2 g = s / vec2(0.46, 0.74); g.y += hash11(floor(g.x) + seed * 31.0) * 0.9;
+    vec2 cell = floor(g), f = (g - cell) * vec2(0.46, 0.74);
+    float lot = hash21(cell + seed * 17.0), near_ = clamp(0.03 / px - 0.35, 0.0, 1.0), lap = min(f.x, f.y);
+    vec4 fold = texture2D(partNoise, s * vec2(1.15, 0.85) + lot * 3.0), crease = texture2D(partNoise, s.yx * vec2(2.9, 3.7) + lot * 5.0);
+    slope += (fold.ra - 0.5) * 1.1 + (crease.gr - 0.5) * 0.75 * near_ + (vec2(lot, fract(lot * 7.0)) - 0.5) * 0.22;
+    rough = 0.3 + 0.12 * (1.0 - near_); metal = 0.86;
+    color *= (0.94 + 0.14 * lot) * (0.92 + 0.16 * fold.g);
+    dark = max(dark, 0.45 * smoothstep(0.012, 0.0, lap) * clamp(0.02 / px, 0.0, 1.0));
+    normal = normalize(normal - slope.x * across - slope.y * along);
+    nonPerturbedNormal = normal;
+  }
   #endif
   #ifndef SKIN_PLAIN
-  // ---- wear with a cause: a few streaks from the seams, drawn aft (down, on a standing rocket)
-  if (seams > 0.0 && zone < 4) {
-    float way = panel ? edges.x : s.y * -aftward, column = panel ? s.x : s.x;
-    float lane = floor(column / 0.035), chance = hash21(vec2(lane, floor(V * 0.34) + seed * 50.0));
-    float from = fract(V * 0.34 * -aftward + chance), side = abs(fract(column / 0.035) - 0.5) * 2.0;
-    float streak = step(0.945, chance) * exp(-from * 7.0) * (1.0 - side * side) * clamp(0.02 / pxU, 0.0, 1.0);
-    if (!panel) { color *= 1.0 - 0.13 * streak * (0.5 + grain.g); rough += 0.12 * streak; }
+  // ---- wear with a cause
+  if (zone < 9 || zone == 11 || zone >= 30 && zone < 72) {
     rough += (cloud.r - 0.5) * 0.04 + (grain.g - 0.5) * 0.03;
+    // What the wash never quite takes off: along the seams, where the filler holds it, and in a film below and aft.
+    float held = seams > 0.0 && buildPanel.y > 0.0 ? exp(-abs(U - floor(U + 0.5)) * stripWide / 0.045) + exp(-abs(V - floor(V + 0.5)) * pitch / 0.045) : 0.0;
+    float film = panel ? smoothstep(0.55, 1.0, edges.x / chord) : smoothstep(0.35, -0.85, vPaint.w) * (craftBuild.x < 0.5 ? 0.0 : 1.0);
+    float grime = liveryWear * (1.0 - 0.6 * metal) * step(pattern, 0.5) * (0.34 * min(held, 1.0) * smoothstep(0.35, 0.7, cloud.g * 0.55 + grain.g * 0.45) + 0.24 * film * (0.45 + cloud.g));
+    color *= 1.0 - grime * vec3(0.82, 0.93, 1.05); rough += 0.35 * grime; coat *= 1.0 - min(1.0, 1.5 * grime);
+    // The gloss goes with the years, in the sun first.
+    coat *= 1.0 - 0.5 * liveryWear * smoothstep(-0.2, 0.9, vPaint.w); rough += 0.1 * liveryWear * smoothstep(0.35, 0.65, cloud.g);
+    if (craftBuild.x > 1.5 && craftBuild.x < 2.5) {
+      if (!panel && family == 1) {
+        // A ship: rust weeps from the deck's edge down the side, and where feet go the deck is worn to its primer.
+        float wander = s.y + 0.03 * (texture2D(partNoise, vec2(s.y * 0.4, s.x * 0.35)).g - 0.5), lane = floor(wander / 0.03), chance = hash11(lane + seed * 311.0), side_ = abs(fract(wander / 0.03) - 0.5) * 2.0;
+        float under = max(0.0, abs(s.x) - 0.25 * whole), edge_ = smoothstep(0.75, 0.2, vPaint.w);
+        float weep = step(0.985 - 0.05 * liveryWear, chance) * (0.35 + 0.65 * fract(chance * 91.0)) * exp(-under / (0.1 + 0.5 * fract(chance * 57.0))) * (1.0 - side_ * side_) * edge_ * step(-0.2, vPaint.w);
+        color *= 1.0 - liveryWear * 0.8 * weep * vec3(0.35, 0.65, 0.85); rough += 0.2 * weep; coat *= 1.0 - weep;
+        float trod = smoothstep(0.9, 0.95, vPaint.w) * smoothstep(0.4, 0.62, grain.g * 0.45 + cloud.g * 0.55);
+        color = mix(color, vec3(0.27, 0.27, 0.25), 0.4 * liveryWear * trod);
+      }
+    } else if (panel) {
+      // A wing: what the air carries strips the paint behind the leading edge; by the root one steps up.
+      float nick = smoothstep(0.62, 0.7, texture2D(partNoise, s * vec2(3.1, 1.7)).g) * exp(-edges.x / (0.03 + 0.05 * liveryWear)) * clamp(1.6 - px / 0.006, 0.0, 1.0);
+      color = mix(color, vec3(0.36, 0.36, 0.34), 0.85 * liveryWear * nick * (1.0 - metal)); rough += 0.2 * nick * liveryWear;
+      if (family == 2 && craftBuild.x > 0.5 && craftBuild.x < 1.5) {
+        float step_ = smoothstep(0.55, 0.3, abs(abs(q.y) - craftBuild.y - 0.65)) * smoothstep(0.25, 0.35, edges.x / chord) * smoothstep(0.9, 0.8, edges.x / chord) * step(0.0, vPaint.w);
+        float shoes = smoothstep(0.42, 0.66, grain.g * 0.6 + cloud.g * 0.4) * step_ * liveryWear;
+        color *= 1.0 - 0.3 * shoes; rough += 0.22 * shoes; coat *= 1.0 - 0.8 * shoes;
+      }
+    } else if (seams > 0.0) {
+      // Under a joint that runs across the way the air or the rain goes: what leaks from its screws, drawn aft.
+      float joint = aftward > 0.0 ? edges.x : edges.y, lane = floor(s.x / 0.036), chance = hash21(vec2(lane, seed * 97.0));
+      float side_ = abs(fract(s.x / 0.036) - 0.5) * 2.0;
+      float thread_ = step(0.93 - 0.12 * liveryWear, chance) * exp(-joint / (0.12 + 0.7 * liveryWear * fract(chance * 41.0))) * (1.0 - side_ * side_) * clamp(0.03 / pxU, 0.0, 1.0);
+      color *= 1.0 - 0.5 * liveryWear * thread_ * (0.4 + grain.g) * vec3(0.8, 0.92, 1.0); rough += 0.2 * liveryWear * thread_; coat *= 1.0 - thread_ * liveryWear;
+    }
   }
-  if (craftBuild.x < 0.5 && !panel && family == 1) {
+  #else
+  // (Low: a film of dirt for all of it.)
+  color *= 1.0 - 0.3 * liveryWear * step(pattern, 0.5) * (1.0 - 0.6 * metal) * smoothstep(0.35, 0.75, cloud.g * 0.6 + 0.35 * dark + 0.1);
+  #endif
+  if (craftBuild.x < 0.5 && family != 8) {
     // The foot of a stage stands in its own fire: scorched from below, in licks, brown before it is black.
-    float from = (q.x - craftEnds.y) / max(craftBuild.y, 0.3), lick = texture2D(partNoise, vec2(s.x * 0.7, s.y * 0.11)).g;
-    float burnt = smoothstep(-1.5, 0.5, from + (lick - 0.5) * 1.6);
-    color *= mix(vec3(1.0), vec3(0.62, 0.52, 0.42), 0.55 * burnt); rough += 0.2 * burnt; coat *= 1.0 - 0.7 * burnt;
+    float from = (q.x - craftEnds.y) / max(craftBuild.y, 0.3), lick = mix(0.5, texture2D(partNoise, panel ? vec2(s.x * 0.6, s.y * 0.07) : vec2(s.x * 0.7, s.y * 0.11)).g, panel ? 0.55 : 1.0);
+    // (What its engines have burnt since it was built counts like years.)
+    float worn_ = max(liveryWear, vFlownOf.y), reach = 1.3 + 2.4 * worn_, burnt = smoothstep(-reach, 0.4, from + (lick - 0.5) * 1.6) * min(1.0, 0.25 + 1.4 * worn_);
+    float black_ = smoothstep(-0.75 * reach, 0.35, from + (lick - 0.5) * 1.9 + (panel ? 0.0 : (cloud.g - 0.5) * 0.5)) * min(1.0, (panel ? 1.2 : 1.7) * worn_);
+    color *= mix(vec3(1.0), vec3(0.58, 0.47, 0.37), 0.8 * burnt);
+    color = mix(color, vec3(0.03, 0.027, 0.024), min(0.85, 1.1 * black_)); metal *= 1.0 - 0.7 * black_;
+    rough = mix(rough, 0.85, min(1.0, 0.5 * burnt + black_)); coat *= 1.0 - burnt;
   } else if (craftBuild.x > 3.5 && zone < 40) {
     // Dust: thrown up by the wheels, or by the engine on landing; it lies low, and in what faces up.
     float low = craftBuild.x < 4.5 ? smoothstep(1.0, -1.1, q.z / max(craftEnds.z, 0.1)) : smoothstep(-1.2, 0.3, (q.x - craftEnds.y) / max(craftBuild.y, 0.3));
-    float lies = smoothstep(0.32, 0.72, cloud.r * 0.5 + grain.g * 0.35 + low * 0.45) * low;
+    float lies = min(1.0, 0.3 + 1.6 * liveryWear) * smoothstep(0.32, 0.72, cloud.r * 0.5 + grain.g * 0.35 + low * 0.45) * low;
     color = mix(color, craftBuild.x < 4.5 ? vec3(0.3, 0.215, 0.14) : vec3(0.2, 0.195, 0.185), 0.5 * lies);
     rough = mix(rough, 0.9, 0.7 * lies); metal *= 1.0 - 0.6 * lies; coat *= 1.0 - lies;
   }
-  if (frosted && !panel && (zone < 2 || zone >= 30 && zone < 39 || zone >= 40 && zone < 72)) {
+  #ifndef SKIN_PLAIN
+  if (frosted && !panel && (zone < 2 || zone >= 30 && zone < 39 || zone >= 40 && zone < 72 || zone >= 80)) {
     // Cold tank: rime up to where the propellant stands, thickest at that line, run down in tears; dull below it,
     // the paint's own gloss above.
     float tear = texture2D(partNoise, vec2(s.x * 0.55, s.y * 0.045 + seed)).g, fine = texture2D(partNoise, s * vec2(1.7, 0.5)).r;
@@ -592,9 +718,11 @@ const DETAIL = /* glsl */ `
     rough = mix(rough, 0.78, 0.6 * below); coat *= 1.0 - 0.75 * below;
   }
   #endif
-  float soot = paintSoot(q, cloud.g);
+  float soot = paintSoot(q, cloud.g) * mix(0.35, 1.5, liveryWear);
   color = mix(color, vec3(0.02, 0.018, 0.016), clamp(soot, 0.0, 0.75));
   rough = mix(rough, 0.9, soot * 0.7); metal *= 1.0 - 0.7 * soot; coat *= 1.0 - soot;
+
+  flownOn(s, color, rough, metal, coat);
 
   // The material's own colour tints: white, darker on a wreck.
   diffuseColor.rgb *= color * (1.0 - clamp(dark, 0.0, 0.95));
@@ -639,16 +767,19 @@ export class SkinMaterial extends T.MeshPhysicalMaterial {
   }
   onBeforeCompile(shader: T.WebGLProgramParametersWithUniforms) {
     if (!this.look) throw Error('塗装のない外板は描けません');
-    Object.assign(shader.uniforms, this.look.uniforms, {partNoise: {value: surfaceNoise()}});
+    Object.assign(shader.uniforms, this.look.uniforms, {
+      partNoise: {value: surfaceNoise()},
+      markWordsMap: markLetters
+    });
     const define = this.detail === 'plain' ? '#define SKIN_PLAIN\n' : '';
     const lumps = this.glossy ? '\n#define SKIN_LUMPS\nuniform vec4 craftEnds;\n' + FOIL_GLSL : '';
     shader.vertexShader = shader.vertexShader
       // (Lane B: behind the lines by which a pool finds a mesh's place and its paint.)
       .replace(
         '#include <batching_pars_vertex>',
-        '#include <batching_pars_vertex>' + PAINT_VERTEX_PARS + VERTEX_PARS + lumps
+        '#include <batching_pars_vertex>' + PAINT_VERTEX_PARS + FLOWN_VERTEX_PARS + VERTEX_PARS + lumps
       )
-      .replace('#include <begin_vertex>', '#include <begin_vertex>' + PAINT_VERTEX + VERTEX);
+      .replace('#include <begin_vertex>', '#include <begin_vertex>' + PAINT_VERTEX + FLOWN_VERTEX + VERTEX);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -657,7 +788,8 @@ export class SkinMaterial extends T.MeshPhysicalMaterial {
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + DETAIL)
       .replace(
         '#include <lights_physical_fragment>',
-        '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= skinCoat;\n#endif'
+        '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= skinCoat;\n#endif' +
+          GRAZING
       )
       .replace('#include <aomap_fragment>', OPENNESS)
       // (Lane G: the lamp of an exhaust, a metre from the skirt, made every edge that looks at it a white dot.)

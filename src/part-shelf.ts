@@ -6,6 +6,8 @@ import type {PartBranch} from './assembly-branch.js';
 import {spec} from './catalog.js';
 import {partName} from './shape-names.js';
 import {MAX_SHELF_LENGTH, SHELF_LIMIT, readShelf, type ShelfItem} from './part-shelf-store.js';
+import {neverFlown} from './flown.js';
+import {saveText} from './paint-save.js';
 import {partsPicture} from './part-picture.js';
 import {randomId} from './random-id.js';
 import {state} from './app-state.js';
@@ -16,7 +18,7 @@ import {playerName} from './player-name.js';
 const KEY = storageKey('shelf-v1');
 let items: ShelfItem[] = [];
 function store(next: ShelfItem[]) {
-  const text = JSON.stringify(next);
+  const text = saveText(next.map(i => ({...i, branch: {...i.branch, parts: neverFlown(i.branch.parts)}})));
   if (text.length > MAX_SHELF_LENGTH) throw Error('棚がいっぱいです。使わないものを棚から消してください');
   localStorage.setItem(KEY, text);
   items = next;

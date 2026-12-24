@@ -7,6 +7,8 @@ import * as T from 'three';
 import type {BodyShape, PartShape, WingShape} from './shape.js';
 import {bodySkin, wingSkin, type BodySkin} from './shape-skin.js';
 import {STENCILS, stencilAspect} from './livery-atlas.js';
+import type {LaidCover} from './skin-cover.js';
+import {MARK_KINDS, markAspect, markAxes, outwardOf, roundSkin, type Mark} from './marks.js';
 
 /** Zone ids of the patches (a2-attributes.md). */
 export const DETAIL = {
@@ -25,6 +27,8 @@ export const DETAIL = {
   lamp: 73,
   stencil: 40
 } as const;
+/** Zone of the first kind of mark (marks.ts); the others follow. */
+export const MARK_ZONE = 80;
 export interface SkinDetailPatch {
   zone: number;
   /** Middle: height on the part, and direction round the section (0 the top line, a quarter turn toward +X). */
@@ -233,6 +237,133 @@ export function wingDetailGeometry(
   }
   return data.geometry();
 }
+/** A mark ready to be laid on a skin: the code its patch carries (skin-material.ts) and the shape of its words. */
+export interface LaidMark {
+  mark: Mark;
+  aspect: number;
+  code: number;
+}
+/** The marks of a part as one geometry over its skin, like detailGeometry(); `lift` stands them prouder (a ghost). */
+export function markGeometry(
+  shape: PartShape,
+  marks: readonly LaidMark[],
+  lift = 0.0009,
+  /** Of a cover (lane E): how it lies. */
+  cover?: LaidCover
+): T.BufferGeometry | null {
+  const round = roundSkin(shape),
+    data = new PatchData();
+  let any = false;
+  // Each lies over the ones put on before it, so that two that cross do not flicker into each other.
+  let over = lift;
+  for (const {mark, aspect, code} of marks) {
+    const above = over;
+    over += 0.0005;
+    const half = [(markAspect(mark, aspect) * mark.size) / 2, mark.size / 2] as const,
+      margin = Math.min(MARGIN, 0.03 + 0.1 * mark.size),
+      wide = half[0] + margin,
+      tall = half[1] + margin,
+      cells = (long: number) => 2 + Math.min(64, Math.max(3, Math.ceil(long / 0.05))),
+      nx = cells(wide),
+      ny = cells(tall),
+      zone = MARK_ZONE + MARK_KINDS.indexOf(mark.kind),
+      place = {feature: half, zone, open: code};
+    if (round && shape.kind !== 'wing' && shape.kind !== 'cut') {
+      any = true;
+      const {read, up} = markAxes(mark),
+        [y0, theta0] = mark.at,
+        reach = Math.abs(read[1]) * wide + Math.abs(up[1]) * tall,
+        // How far round it is, at a few heights: between them it changes evenly.
+        tables = [-1, -0.5, 0, 0.5, 1].map(t => girths(round, y0 + t * reach, AROUND)),
+        middle = tables[2],
+        at0 = at(middle, theta0),
+        whole = middle[AROUND] - middle[0],
+        end = shape.length / 2 - 0.001;
+      data.sheet(nx, ny, (i, j) => {
+        const u = spread(j, nx, wide),
+          v = spread(i, ny, tall),
+          across = u * read[0] + v * up[0],
+          y = Math.max(-end, Math.min(end, y0 + u * read[1] + v * up[1]));
+        // Round the part and on: the table ends at the bottom line.
+        let g = at0 + across;
+        const turns = Math.floor((g - middle[0]) / whole);
+        g -= turns * whole;
+        const direction = directionAt(placeOf(middle, g)) + turns * 2 * Math.PI,
+          rim = i === 0 || i === ny || j === 0 || j === nx,
+          normal = round.normal(y, direction),
+          t = ((y - y0) / Math.max(reach, 1e-6) + 1) * 2,
+          k = Math.max(0, Math.min(3, Math.floor(t))),
+          along = (table: Float64Array) => at(table, placeAngle(direction)),
+          own = along(tables[k]) + (along(tables[k + 1]) - along(tables[k])) * Math.min(1, t - k);
+        return {
+          point: round.point(y, direction).addScaledVector(normal, rim ? SUNK : PROUD + above),
+          normal,
+          skin: [own + turns * whole, y],
+          seam: [shape.length / 2 - y, y + shape.length / 2],
+          girth: whole,
+          ...place,
+          feature: [u, v, half[0], half[1]]
+        };
+      });
+    } else if (cover) {
+      any = true;
+      const {read, up} = markAxes(mark),
+        [y0, s0] = mark.at;
+      data.sheet(nx, ny, (i, j) => {
+        const u = spread(j, nx, wide),
+          v = spread(i, ny, tall),
+          s = s0 + u * read[0] + v * up[0],
+          y = y0 + u * read[1] + v * up[1],
+          rim = i === 0 || i === ny || j === 0 || j === nx,
+          normal = cover.normal(y, s);
+        return {
+          point: cover.point(y, s).addScaledVector(normal, rim ? SUNK : PROUD + above + cover.over),
+          normal,
+          skin: [s, y],
+          seam: [9, 9],
+          girth: 0,
+          ...place,
+          feature: [u, v, half[0], half[1]]
+        };
+      });
+    } else if (shape.kind === 'wing') {
+      any = true;
+      const skin = wingSkin(shape),
+        outward = outwardOf(shape, mark.side),
+        {read, up} = markAxes(mark, outward),
+        middle = skin.point(mark.at[0], mark.at[1]),
+        p = new T.Vector3(),
+        spot = (s: number, x: number) => skin.point(s, Math.max(1e-4, Math.min(1, x)), mark.side);
+      data.sheet(nx, ny, (i, j) => {
+        const u = spread(j, nx, wide),
+          v = spread(i, ny, tall),
+          {s, x} = skin.locate(
+            p.set(middle.x + u * read[0] + v * up[0], middle.y + u * read[1] + v * up[1], 0)
+          ),
+          n = spot(s + 0.002, x)
+            .sub(spot(s - 0.002, x))
+            .cross(spot(s, x - 0.005).sub(spot(s, x + 0.005)))
+            .normalize(),
+          rim = i === 0 || i === ny || j === 0 || j === nx,
+          chord = skin.chord(s);
+        if (n.z * outward < 0) n.negate();
+        const point = spot(s, x);
+        return {
+          point: point.clone().addScaledVector(n, rim ? SUNK : PROUD + above),
+          normal: n,
+          skin: [s * shape.span, point.y],
+          seam: [x * chord, (1 - x) * chord],
+          girth: chord,
+          ...place,
+          feature: [u, v, half[0], half[1]]
+        };
+      });
+    }
+  }
+  return any ? data.geometry() : null;
+}
+/** A direction as the tables of girths() count it, from -pi to pi. */
+const placeAngle = (a: number): number => a - 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Math.PI));
 /** Collects patches with the attributes the skin's material reads. */
 class PatchData {
   private readonly data: Record<(typeof PATCH_ATTRIBUTES)[number][0], number[]> = {
@@ -260,6 +391,8 @@ class PatchData {
       feature: readonly number[];
       girth: number;
       zone: number;
+      /** Openness; for a mark what its patch carries. */
+      open?: number;
     },
     hand: 1 | -1 = 1
   ) {
@@ -273,7 +406,7 @@ class PatchData {
         data.normal.push(...v.normal.toArray());
         data.skin.push(...v.skin);
         data.seam.push(...v.seam);
-        data.tone.push(v.zone, 1);
+        data.tone.push(v.zone, v.open ?? 1);
         data.feature.push(...v.feature);
         data.girth.push(v.girth);
       }
@@ -574,7 +707,9 @@ export function detailGeometry(
         seam: [shape.length / 2 - y - v, y + v + shape.length / 2],
         feature: [u, v, half[0], half[1]],
         girth: table[AROUND] - table[0],
-        zone
+        zone,
+        // What it leaves behind it, for the material to draw.
+        open: 1 + trace
       };
     });
   }

@@ -86,23 +86,51 @@ export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
   };
 }
 
+/** What happens to one craft: recovered (with what it brings home) or removed. */
+export type RetireMode = 'recover' | 'terminate';
+export interface Retired {
+  name: string;
+  parts: number;
+  bodyId: string;
+  action: string;
+}
 // Work on an independent copy: rejection never mutates the caller's world.
+export interface RetiredVessels {
+  record: SavedFlight | null;
+  /** In the order asked for. */
+  removed: Retired[];
+}
 export interface RetiredVessel {
   record: SavedFlight | null;
-  removed: {name: string; parts: number; bodyId: string; action: string};
+  removed: Retired;
 }
-export function retireVessel(record: SavedFlight, partId: string, mode: string): RetiredVessel {
+/** Takes craft (each named by one of its parts) out of a flight in one step: all of them, or none and an error. */
+export function retireVessels(
+  record: SavedFlight,
+  items: readonly {partId: string; mode: string}[]
+): RetiredVessels {
   const root = loadFlight(record);
   let vessels: import('./core.js').Flight[] = [];
   try {
     vessels = fleet(root);
-    const target = vessels.find(v => v.parts.some(p => p.id === partId));
-    if (!target) throw Error('対象の機体が見つかりません');
-    if (!['recover', 'terminate'].includes(mode)) throw Error('片づける操作が不正です');
-    const status = recoveryStatus(target);
-    if (mode === 'recover' && !status.recoverable)
-      throw Error('回収には損傷のない着地・着水状態と停止が必要です');
-    const remaining = vessels.filter(v => v !== target),
+    const owners = new Map(vessels.flatMap(v => v.parts.map(p => [p.id, v] as const))),
+      gone = new Set<import('./core.js').Flight>(),
+      removed = items.map(({partId, mode}): Retired => {
+        const target = owners.get(partId);
+        if (!target || gone.has(target)) throw Error('対象の機体が見つかりません');
+        if (!['recover', 'terminate'].includes(mode)) throw Error('片づける操作が不正です');
+        const status = recoveryStatus(target);
+        if (mode === 'recover' && !status.recoverable)
+          throw Error('回収には損傷のない着地・着水状態と停止が必要です');
+        gone.add(target);
+        return {
+          name: playerName(target.vesselName) || '機体',
+          parts: target.parts.length,
+          bodyId: status.bodyId,
+          action: mode === 'recover' ? '回収' : '片づける'
+        };
+      }),
+      remaining = vessels.filter(v => !gone.has(v)),
       next = remaining.includes(root) ? root : remaining.find(canControl) || remaining[0];
     for (const v of vessels) v.detached = [];
     if (next) {
@@ -112,15 +140,7 @@ export function retireVessel(record: SavedFlight, partId: string, mode: string):
     const result = next
       ? saveFlight(next, {...record.meta, name: next.vesselName || record.meta?.name, pilot: null})
       : null;
-    return {
-      record: result,
-      removed: {
-        name: playerName(target.vesselName) || '機体',
-        parts: target.parts.length,
-        bodyId: status.bodyId,
-        action: mode === 'recover' ? '回収' : '片づける'
-      }
-    };
+    return {record: result, removed};
   } finally {
     // Dispose each physics world exactly once after detaching the ownership tree.
     if (vessels.length) {
@@ -128,4 +148,9 @@ export function retireVessel(record: SavedFlight, partId: string, mode: string):
       for (const v of vessels) v.dispose();
     } else root.dispose();
   }
+}
+/** One craft of them. */
+export function retireVessel(record: SavedFlight, partId: string, mode: string): RetiredVessel {
+  const {record: rest, removed} = retireVessels(record, [{partId, mode}]);
+  return {record: rest, removed: removed[0]};
 }

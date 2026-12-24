@@ -15,6 +15,7 @@ import {stage} from './flight-lifecycle.js';
 import {shownSpeedMode, targetDistance, updateNavigation, updateTransferGuide} from './flight-hud.js';
 import {endSteering, steer} from './steered-attitude.js';
 import {setGear} from './landing-gear.js';
+import {SHUT_IN, wingsShutIn} from './enclosed.js';
 import {setSolarWings, wingsState} from './solar-wings.js';
 import {flapControl, solarWings, spoilerControl, armChutes} from './flight-keyboard.js';
 import {showBrakeState, updateFlightControls, nextSpoilerMode} from './flight-controls.js';
@@ -113,7 +114,12 @@ export function wireFlightControls() {
   $('#' + solarWings.button, 'button').onclick = () => {
     const f = state.flight;
     if (!f || !canControl(f)) return;
-    setSolarWings(f, wingsState(f.parts) !== 'open');
+    // What still waits behind closed doors is left out: the others open and fold without it.
+    const shut = wingsShutIn(f.parts),
+      free = f.parts.filter(p => !shut.has(p.id)),
+      spread = wingsState(free);
+    if (spread) setSolarWings(f, spread !== 'open', new Set(free.map(p => p.id)));
+    else if (shut.size) notify(SHUT_IN);
     updateFlightControls(document, f);
     blurActive();
   };

@@ -8,6 +8,7 @@ Parts of a deck stand on -Z with +Y forward (as a ship lies); they are modelled 
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nemonaut_hero import *
+from nemonaut_crew import crew, display
 
 reset_scene()
 V = Vector
@@ -56,6 +57,21 @@ def hatch(p, s, u, v, w, h, corner=.03, width=.006, bolts=0):
         a, b = out[int(i * len(out) / bolts)]
         q, n, _, _ = surface_frame(s, u + (a - u) * .93, v + (b - v) * .93)
         p.bolt(along(n, q), .006)
+
+
+def slot(p, s, u, v, w, h, m='void', rim=None):
+    """An opening cut into a hull: dark, flush, following the skin (`w` round it, `h` along it), in a bright rim."""
+    if not p.fine:
+        return
+    if rim:
+        seam_line(p, s, [(u, v + h * t) for t in (-.56, -.25, .25, .56)], w * 1.22, rim, .0003)
+    seam_line(p, s, [(u, v + h * t) for t in (-.5, -.25, 0, .25, .5)], w, m, .0009)
+
+
+def on_skin(s, u, v):
+    """Frame on a skin that leans with it: Y along the hull, Z out."""
+    q, nn, _, _ = surface_frame(s, u, v)
+    return frame_between(q, s(u, v + .01) - s(u, v - .01), nn)
 
 
 def quad(p, a, b, c, d, m, want=None):
@@ -110,24 +126,19 @@ def rail_run(p, pts, height, m='gloss', rails=3, r=.017, post=.02, feet=True, sp
             p.bolts(.034, .008, 4, 'galvanised', .006, at=move(*q), phase=.78)
 
 
-def person(p, at_, suit='suit', seated=True, helmet='helmet'):
+def person(p, at_, suit='suit', seated=True, trim='accent'):
     """A crew member facing -Z (forward) in a frame with Y up; `at_`: the seat's top or the feet."""
     with p.at(at_):
-        hip = 0 if seated else .88
-        rings = [((0, hip, .02), .17, .12), ((0, hip + .2, .02), .16, .11), ((0, hip + .4, .0), .2, .12), ((0, hip + .5, .0), .17, .1), ((0, hip + .56, .0), .06, .06)]
-        k = 14 if p.fine else 7
-        p.loft([[V(c) + V((a * math.cos(TAU * i / k), 0, b * math.sin(TAU * i / k))) for i in range(k)] for c, a, b in rings], suit)
-        p.sphere((0, hip + .69, -.01), (.095, .125, .11), helmet, p.seg(16), p.seg(10))
-        if p.fine:
-            p.sphere((0, hip + .685, -.032), (.087, .072, .098), 'darkGlass', 20, 12)
-        n = 10 if p.fine else 5
-        for s in (-1, 1):
-            sh = V((s * .2, hip + .46, 0))
-            p.taper([sh, sh + V((s * .05, -.2, -.1)), sh + V((0, -.22, -.36))], [.055, .045, .035], suit, n)
-            if seated:
-                p.taper([V((s * .09, hip + .02, 0)), V((s * .11, hip + .04, -.42)), V((s * .11, hip - .4, -.46))], [.08, .065, .05], suit, n)
-            else:
-                p.taper([V((s * .09, hip, 0)), V((s * .1, .45, 0)), V((s * .1, .02, 0))], [.085, .065, .05], suit, n)
+        if seated:
+            crew(p, (0, .095, .035), (0, .515, .055), (0, .05, -1),
+                 [((-.262, .24, -.045), (-.155, .185, -.255), (.12, -.10, -1), (.05, -1, .05)), ((.275, .23, -.07), (.215, .16, -.315), (-.05, .02, -1), (-1, -.15, 0))],
+                 [((-.115, .115, -.40), (-.125, -.445, -.385), (-.08, 0, -1)), ((.115, .115, -.40), (.125, -.445, -.385), (.08, 0, -1))], suit, trim, (0, -.05, -1))
+            # What the right hand holds.
+            p.taper([V((.158, .02, -.385)), V((.158, .14, -.385)), V((.158, .235, -.40))], [.016, .015, .019], 'anodBlack', 10 if p.fine else 5)
+        else:
+            crew(p, (0, .93, .02), (0, 1.385, .0), (0, 0, -1),
+                 [((-.285, 1.08, .0), (-.185, 1.03, -.235), (.02, .05, -1), (.95, -.3, 0)), ((.285, 1.08, .0), (.185, 1.03, -.235), (-.02, .05, -1), (-.95, -.3, 0))],
+                 [((-.11, .50, -.01), (-.12, .085, .03), (-.12, 0, -1)), ((.11, .50, -.01), (.12, .085, .03), (.12, 0, -1))], suit, trim, (0, -.04, -1), False, False)
 
 
 def swivel_chair(p, at_):
@@ -180,11 +191,11 @@ def bow_research(ident='bowResearch', level=0):
         slab(p, [(.70 * math.cos(a), .70 * math.sin(a)) for a in angles(p.seg(28))], -.68, -.63, 'deckGrey', .01)
         for sx in (-1, 1):
             swivel_chair(p, move(sx * .34, -.64, .18))
-            person(p, move(sx * .34, -.10, .12), 'suit' if sx < 0 else 'rescue')
+            person(p, move(sx * .34, -.10, .12), 'suit' if sx < 0 else 'rescue', True, 'accent' if sx < 0 else 'white')
         p.box((0, -.25, -.52), (.95, .1, .22), 'anodBlack', .02, turn('X', -.0))
         for x in (-.32, 0, .32):
-            p.box((x, -.19, -.53), (.26, .03, .2), 'anodBlack', .006, turn('X', 0))
-            p.box((x, -.172, -.53), (.22, .004, .15), 'screen', 0)
+            p.box((x, -.185, -.545), (.25, .06, .14), 'anodBlack', .012)
+            display(p, move(x, -.125, -.535) @ turn('X', -math.pi / 2 + .75), .23, .15, {-.32: 'map', 0: 'flight', .32: 'systems'}[x])
         for sx in (-1, 1):
             p.box((sx * .68, -.18, .0), (.1, .26, .5), 'graphite', .02)
             for i in range(4) if p.fine else ():
@@ -229,8 +240,8 @@ def bow_research(ident='bowResearch', level=0):
             hatch(p, s, put(.45), -1.05, .5, .55, .06, .007, 14)
             hatch(p, s, put(-.32), -1.15, .32, .3, .05, .006, 8)
             for i in range(5):
-                q, nn, _, _ = surface_frame(s, put(-.95), -1.35 + i * .1)
-                p.box((0, 0, 0), (.22, .035, .004), 'void', 0, frame_between(q, (0, 1, 0), nn))
+                a, w = put(-.95), .11 / s.r(-1.35 + i * .1)
+                seam_line(p, s, [(a - w, -1.35 + i * .1), (a, -1.35 + i * .1), (a + w, -1.35 + i * .1)], .035, 'void', .0009, .03)
     # Side thruster tunnels, flush.
     for sx in (-1, 1):
         f = move(sx * 1.2465, -.72, -.05) @ turn('Z', -sx * math.pi / 2)
@@ -273,8 +284,7 @@ def bow_sonar(ident='bowSonar', level=0):
             p.box((0, 0, 0), (.05, .02, .006), 'steel', .001, frame_between(q, (0, 1, 0), nn))
         for row in (0, 1):
             for i in range(7):
-                q, nn, _, _ = surface_frame(s, put(-.85 - .16 * row), -1.62 + i * .17)
-                p.box((0, 0, 0), (.05, .11, .004), 'void', 0, frame_between(q, (0, 1, 0), nn))
+                slot(p, s, put(-.85 - .16 * row), -1.62 + i * .17, .05, .11, rim='graphite')
         c = put(.12)
         seam_line(p, s, [(c + a, y) for a, y in ((-.07, -1.6), (-.07, -.2), (.07, -.2), (.07, -1.6), (-.07, -1.6))], .007)
     for i, y in enumerate((-1.45, -1.1, -.75, -.4)):
@@ -510,16 +520,47 @@ def stern_sub(ident='sternSub', level=0):
         put = lambda a: a if sx == 0 else math.pi - a
         for row in (0, 1):
             for i in range(6):
-                q, nn, _, _ = surface_frame(s, put(-.95 - .2 * row), .25 + i * .2)
-                p.box((0, 0, 0), (.05, .11, .004), 'void', 0, frame_between(q, (0, 1, 0), nn))
+                slot(p, s, put(-.95 - .2 * row), .25 + i * .2, .05, .11, rim='graphite')
         for y in (-1.25, -.95):
-            q, nn, _, _ = surface_frame(s, put(.0), y)
-            p.box((0, 0, .012), (.07, .2, .028), 'galvanised', .011, frame_between(q, (0, 1, 0), nn))
-    q, nn, _, _ = surface_frame(s, math.pi / 2, .55)
-    f = along(nn, q - nn * .012)
-    p.lathe([(-.03, .33), (.014, .33), (.014, .30), (-.03, .30)], 'white', 48, (False, False), f)
-    p.lathe([(-.03, .29), (.012, .29), (.012, 0)], 'graphite', 48, (False, True), f)
-    p.lathe([(0, .045), (.018, .04, .004), (.018, 0)], 'steel', 20, (False, True), f)
+            p.box((0, 0, .012), (.07, .2, .028), 'galvanised', .011, on_skin(s, put(.0), y))
+    q, nn, _, _ = surface_frame(s, math.pi / 2, .40)
+    # The hatch: a coaming cut to the hull's curve carries a level seat; on it a domed lid with a hinge, two dogs, a hand wheel.
+    f = along(nn, q)
+    _, _, su, sv = surface_frame(s, math.pi / 2, .40)
+    flat = .052
+
+    def foot(r, a, up):
+        """On the hull at `r` from the middle, `up` over its skin."""
+        d = f.to_3x3() @ V((math.cos(a) * r, 0, math.sin(a) * r))
+        e = 1e-3
+        du, dv = s(math.pi / 2 + e, .40) - q, s(math.pi / 2, .40 + e) - q
+        w, n_, _, _ = surface_frame(s, math.pi / 2 + d.dot(du.normalized()) / su, .40 + d.dot(dv.normalized()) / sv)
+        return w + n_ * up
+
+    def level(r, a, y):
+        return f @ V((math.cos(a) * r, y, math.sin(a) * r))
+
+    ring = [TAU * i / 48 for i in range(48)]
+    low = lambda r, up: [foot(r, a, up) for a in ring]
+    high = lambda r, y: [level(r, a, y) for a in ring]
+    mix = lambda r, t: [foot(r, a, .012).lerp(level(r, a, flat), t) for a in ring]
+    coaming = [low(.445, -.006), low(.445, .008), low(.438, .011), low(.385, .012), mix(.362, .16), mix(.347, .5), mix(.342, .88), high(.334, flat), high(.27, flat)]
+    if (coaming[4][1] - coaming[4][0]).cross(coaming[6][0] - coaming[4][0]).dot(coaming[4][0] - q) < 0:
+        coaming = [r_[::-1] for r_ in coaming]
+    p.loft(coaming, 'cowl', (False, False))
+    for a in angles(16, TAU / 32):
+        o = foot(.412, a, .011)
+        p.bolt(along(nn, o), .007)
+    p.lathe([(flat - .004, .30), (flat + .004, .30)], 'rubber', 48, (False, False), f)
+    p.lathe([(flat + .003, .312, .004), (flat + .026, .312, .008), (flat + .034, .285), (flat + .058, .16), (flat + .064, 0)], 'graphite', 48, (True, True), f)
+    p.lathe([(flat + .06, .035), (flat + .092, .03, .004), (flat + .092, 0)], 'steel', 20, (False, True), f)
+    p.torus(.10, .010, flat + .092, 'yellow', 36, 8, f)
+    for i in range(3):
+        a = TAU * i / 3
+        tube(p, [f @ V((0, flat + .086, 0)), f @ V((math.cos(a) * .10, flat + .092, math.sin(a) * .10))], .006, 'yellow', 8)
+    for a in (0, math.pi / 2, math.pi):
+        p.box((0, 0, 0), (.05, .03, .07), 'steel', .006, f @ turn('Y', -a) @ move(.318, flat + .022, 0))
+    p.box((0, 0, 0), (.10, .05, .16), 'graphite', .01, f @ turn('Y', math.pi / 2) @ move(.33, flat + .012, 0))
     q, nn, _, _ = surface_frame(s, math.pi / 2, -.55)
     g = along(nn, q)
     p.lathe([(-.02, .06), (.02, .055, .006), (.05, .035)], 'graphite', 24, (False, False), g)
@@ -636,8 +677,7 @@ def wheelhouse(ident='wheelhouse', level=0):
         p.box((0, floor + 1.02, -.57), (2.1, .05, .5), 'anodBlack', .015)
         for x in (-.78, -.32, .32, .78):
             f = move(x, floor + 1.16, -.66) @ turn('X', -.35)
-            p.box((0, 0, 0), (.38, .25, .03), 'anodBlack', .006, f)
-            p.box((0, 0, .017), (.33, .2, .002), 'screen', 0, f)
+            display(p, f @ move(0, 0, .008), .33, .2, {-.78: 'systems', -.32: 'map', .32: 'flight', .78: 'text'}[x])
         f = move(0, floor + 1.08, -.24) @ turn('X', math.pi / 2 - .35)
         p.torus(.2, .013, 0, 'steel', p.seg(36), 8, f)
         p.lathe([(-.12, .025), (.01, .03, .004), (.01, 0)], 'steel', 14, (False, True), f)
@@ -917,7 +957,7 @@ def rescue_boat(ident='rescueBoat', level=0):
         p.loft([[V((bx + x * (1 - .06 * abs(k)), yb + .02 + h, z)) for z, h in prof] for k, x in ((-1, -.27), (1, .27))], 'white')
         f = move(bx, yb + .615, .045) @ turn('X', .86)
         p.box((0, 0, 0), (.46, .02, .17), 'anodBlack', .004, f)
-        p.box((.09, .012, 0), (.2, .004, .12), 'screen', 0, f)
+        display(p, f @ move(.09, .012, 0) @ turn('X', -math.pi / 2), .19, .12, 'map')
         for x in (-.16, -.07) if p.fine else ():
             p.lathe([(0, .034), (.016, .034, .002), (.017, 0)], 'steel', 16, (False, True), f @ move(x, .008, 0))
         lean_ = move(bx, yb + .68, -.24) @ turn('X', .3)

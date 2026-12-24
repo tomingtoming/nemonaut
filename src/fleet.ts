@@ -17,6 +17,10 @@ export const CONTROL_REFUSAL = '制御装置のない機体・損傷した機体
 export function canControl(vessel: ControllableVessel): boolean {
   return !vessel.crashed && vessel.parts.some(p => spec(p).control);
 }
+/** Someone sits in it: it has a cabin, cockpit or bridge, not only a probe core, and is not a wreck. */
+export function crewed(vessel: ControllableVessel): boolean {
+  return !vessel.crashed && vessel.parts.some(p => spec(p).control && p.type !== 'probe');
+}
 export function selectVessel<V extends FleetNode<V> & ControllableVessel>(root: V, target: V): V {
   const vessels = fleet(root);
   if (!vessels.includes(target)) throw Error('現在の飛行に含まれない機体です');

@@ -9,7 +9,7 @@ import {
 import {launchIntoFleet, type LaunchRequest} from './launch-fleet.js';
 import {saveFlight} from './flight-save.js';
 import {trackingList, type TrackingOptions, type TrackingRow} from './tracking.js';
-import {retireVessel} from './vessel-recovery.js';
+import {retireVessels} from './vessel-recovery.js';
 import {canControl} from './fleet.js';
 import {renameCraft} from './craft-name.js';
 
@@ -72,21 +72,35 @@ export function worldTrackingList(
     id: owners.get(row.id)
   }));
 }
+export type RetiredWorldVessel = import('./vessel-recovery.js').Retired & {vesselId: string};
+/**
+ * Takes vessels out of the world in one step, each with its own entry in the operations record, in the order
+ * given: exactly the world that taking them out one after the other would leave.
+ */
+export function retireWorldVessels(
+  value: SavedWorld,
+  items: readonly {id: string; mode: string}[]
+): {world: SavedWorld; removed: RetiredWorldVessel[]} {
+  const world = validateWorld(value),
+    targets = items.map(({id, mode}) => ({target: vessel(world, id), mode})),
+    saved = flightFromWorld(world);
+  if (!saved) throw Error('世界に機体がありません');
+  const result = retireVessels(
+      saved,
+      targets.map(({target, mode}) => ({partId: target.parts[0].id, mode}))
+    ),
+    next = worldFromFlight(result.record, {universalTime: world.universalTime, history: world.history});
+  for (const [i, {target, mode}] of targets.entries())
+    next.history = appendHistory(next, mode, target, {bodyId: result.removed[i].bodyId});
+  if (world.activeVesselId === null) next.activeVesselId = null;
+  return {world: next, removed: result.removed.map((r, i) => ({...r, vesselId: items[i].id}))};
+}
+/** One of them. */
 export function retireWorldVessel(
   value: SavedWorld,
   id: string,
   mode: string
-): {
-  world: SavedWorld;
-  removed: import('./vessel-recovery.js').RetiredVessel['removed'] & {vesselId: string};
-} {
-  const world = validateWorld(value),
-    target = vessel(world, id);
-  const saved = flightFromWorld(world);
-  if (!saved) throw Error('世界に機体がありません');
-  const result = retireVessel(saved, target.parts[0].id, mode);
-  const next = worldFromFlight(result.record, {universalTime: world.universalTime, history: world.history});
-  next.history = appendHistory(next, mode, target, {bodyId: result.removed.bodyId});
-  if (world.activeVesselId === null) next.activeVesselId = null;
-  return {world: next, removed: {...result.removed, vesselId: id}};
+): {world: SavedWorld; removed: RetiredWorldVessel} {
+  const {world, removed} = retireWorldVessels(value, [{id, mode}]);
+  return {world, removed: removed[0]};
 }

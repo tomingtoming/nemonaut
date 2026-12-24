@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {terminalBurnThrottle} from './maneuver-thrust-profile.js';
-import {orbitingById, satelliteById} from './bodies.js';
+import {orbitingById, satelliteById, homeMoonById} from './bodies.js';
 import {named} from './body-names.js';
 import {
   bodyState,
@@ -100,7 +100,7 @@ export function lunarEscape(position: T.Vector3, velocity: T.Vector3, time: numb
  * leave or does not come back to it.
  */
 export function homePeriapsis(o: OrbitState): number | null {
-  if (!satelliteById(o.bodyId) || o.energy <= 0) return null;
+  if (!homeMoonById(o.bodyId) || o.energy <= 0) return null;
   const exit = lunarEscape(
     o.r.clone().add(o.center),
     o.relativeVelocity.clone().add(o.bodyVelocity),
@@ -119,7 +119,7 @@ export function returnCandidate(
 ): ReturnCandidate | null {
   if (!Number.isFinite(deltaV) || deltaV <= 0) throw Error('帰還噴射量が不正です');
   const orbit = bodyOrbitState(position, velocity, time);
-  if (!satelliteById(orbit.bodyId)) return null;
+  if (!homeMoonById(orbit.bodyId)) return null;
   const impulse = orbit.relativeVelocity.clone().normalize().multiplyScalar(deltaV),
     afterVelocity = velocity.clone().add(impulse),
     exit = lunarEscape(position, afterVelocity, time);

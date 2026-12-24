@@ -386,11 +386,12 @@ def turbofan(ident, level, size, blades, f, chevrons):
             p.add(verts, faces, m, flip=inside)
             loops[inside] = verts[rows * k:]
         p.add(loops[False] + loops[True], [(i, (i + 1) % k, k + (i + 1) % k, k + i) for i in range(k)], m_out)
-    depth = .022 * L if chevrons else 0
+    depth = .017 * L if chevrons else 0
     y_t = Y(f) + .055 * L
     p.lathe([(y_t, skin.r(y_t)), *[q for q in outer if q[0] > y_t]], 'cowl', n, (False, False))
     duct = Rev(pts([(f, .8835), (f - .08, .868), (.4, .858), (.3, .856)]))
-    trailing(y_t, skin, duct, 18 if chevrons else 0, depth, 'cowl', 'liner', .016 * R)
+    # (Dark inside: the far teeth, seen through between the near ones, would read as scraps of white.)
+    trailing(y_t, skin, duct, 18 if chevrons else 0, depth, 'cowl', 'graphite', .016 * R)
     p.lathe([(y_t, duct.r(y_t)), *[q for q in duct.profile if q[0] > y_t]][::-1], 'liner', n, (False, False))
     p.soften[ident] = .75
     if p.fine:

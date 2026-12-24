@@ -13,7 +13,7 @@ import {
   withEnd,
   wrapEngine
 } from '../dist/shape-fit.js';
-import {followers, neighbourAt} from '../dist/shape-neighbours.js';
+import {followers, jointOf, neighbourAt, withJoint} from '../dist/shape-neighbours.js';
 import {withStation} from '../dist/shape.js';
 import {stationAt} from '../dist/shape-skin.js';
 import {roomForSection, withSection} from '../dist/shape-fit.js';
@@ -32,7 +32,8 @@ test('every card is a sound part with a name, and flies what it says', () => {
     assert.doesNotThrow(() => assertShape(c.shape), c.id);
     assert.equal(shapeKey(normalizeShape(c.shape)), shapeKey(c.shape), c.id + ' is in canonical form');
     const d = spec({type: c.type, shape: c.shape});
-    assert.ok(d.mass > 1 && d.mass < 20000, c.id);
+    // (A blister is less than a kilogram of glass fibre.)
+    assert.ok(d.mass > 0.5 && d.mass < 20000, c.id);
     assert.ok(partName({type: c.type, shape: c.shape}).length > 1);
   }
   assert.ok(spec({type: 'shapedBody', shape: card('tank').shape}).fuel > 1000);
@@ -240,4 +241,42 @@ test('nothing joins the front of a bow, a propeller or an escape tower; their ot
   for (const type of ['engine', 'capsule', 'pressureHull', 'dockingPort'])
     assert.equal(closedEnd({type}, 0), false, type);
   assert.equal(closedEnd({type: 'engine'}, 1), false, 'a ring hangs under an engine');
+});
+test('a joint is one curve, a corner of one size, or two ends that go their own ways', () => {
+  const tank = (length, front, rear) =>
+      normalizeShape({
+        kind: 'body',
+        length,
+        front: {w: front, h: front, n: 2},
+        rear: {w: rear, h: rear, n: 2},
+        use: 'tank'
+      }),
+    upper = {...part('shapedBody', [0, 4, 0]), shape: tank(2, 1, 1.5)},
+    ring = part('decoupler', [0, 5.11, 0], [0, 0, 0], upper.id),
+    lower = {...part('shapedBody', [0, 1.5, 0], [0, 0, 0], upper.id), shape: tank(3, 1.5, 2)};
+  lower.attachment = {mode: 'node', parentNode: 1, ownNode: 0};
+  ring.attachment = {mode: 'node', parentNode: 0, ownNode: 1};
+  upper.shape = tank(2, 1.25, 1.5);
+  const at = parts => id => parts.find(p => p.id === id),
+    join = (parts, id, end, to) => {
+      const {shape, also} = withJoint(parts, at(parts)(id), end, to);
+      return reshape(parts, id, shape, {also});
+    };
+  let parts = completeShapes([upper, ring, lower]);
+  assert.equal(jointOf(parts, at(parts)(upper.id), 'rear'), 'flow');
+  assert.ok(at(parts)(lower.id).shape.slope?.front, 'both take one slope');
+  parts = join(parts, upper.id, 'rear', 'size');
+  assert.equal(jointOf(parts, at(parts)(lower.id), 'front'), 'size');
+  assert.equal(at(parts)(lower.id).shape.slope, undefined);
+  parts = join(parts, lower.id, 'front', 'free');
+  assert.equal(jointOf(parts, at(parts)(upper.id), 'rear'), 'free');
+  const wide = withEnd(at(parts)(upper.id).shape, 'rear', {w: 1.8, h: 1.8, n: 2});
+  assert.deepEqual(followers(parts, upper.id, wide), []);
+  parts = join(reshape(parts, upper.id, wide), lower.id, 'front', 'flow');
+  assert.equal(at(parts)(lower.id).shape.front.w, 1.8, 'joined again it takes the size of the other');
+  assert.equal(jointOf(parts, at(parts)(upper.id), 'rear'), 'flow');
+  // Beside a stock ring a body runs out straight when it is told to flow.
+  assert.equal(jointOf(parts, at(parts)(upper.id), 'front'), 'size');
+  parts = join(parts, upper.id, 'front', 'flow');
+  assert.deepEqual(at(parts)(upper.id).shape.slope.front, {w: 0, h: 0, x: 0, z: 0});
 });

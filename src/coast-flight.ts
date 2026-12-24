@@ -30,7 +30,12 @@ import {PRIMARY, hasAir} from './bodies.js';
 import {named} from './body-names.js';
 import {nearEdges} from './coast-orbit.js';
 import {bodyOrbitState, bodyState, referenceBody, type BodyState, type OrbitState} from './celestial.js';
-import {coastDrift, coastStepLimit, type CoastLimitReason} from './coast-orbit.js';
+import {
+  coastDrift,
+  coastStepLimit,
+  type CoastLimitReason,
+  type CoastStepLimitOptions
+} from './coast-orbit.js';
 import {powerStep, type PowerPart, type PowerReading, type ChargeMap} from './power.js';
 import {THERMAL, type ThermalState, type ThermalMap} from './thermal.js';
 import {atmosphere} from './planet.js';
@@ -119,6 +124,12 @@ export interface CoastOptions {
    * whose time has passed does not stop it either; without it every pending plan does.
    */
   passed?: (plan: object) => boolean;
+  /**
+   * The longest step (s), 5 when left out. With a longer one craft on orbits that meet nothing are carried in
+   * steps of that length, their light and charge are looked at four times a step, and only the flown craft is
+   * watched for meetings: the others pass each other on their rails untouched.
+   */
+  stride?: number;
 }
 export interface CoastResult {
   universalTime: number;
@@ -269,6 +280,9 @@ function watched(
     (steered(a) || steered(b))
   );
 }
+/** With a long stride only the flown craft is watched, and for others that can be flown: a dropped stage goes by untouched. */
+const meetsPilot = (a: CoastVessel, b: CoastVessel, active: CoastVessel): boolean =>
+  (a === active || b === active) && [a, b].every(v => v === active || v.parts.some(p => spec(p).control));
 /** The vessel too near for the rails right now, which only the first coast step would find out; else null. */
 export function coastProximity(root: CoastVessel): CoastBlocker | null {
   const vessels = fleet(root);
@@ -362,11 +376,22 @@ function parkedMemo(active: CoastVessel): {(v: CoastVessel): boolean | undefined
   };
   return Object.assign(parked, {clear: () => known.clear()});
 }
+/** How far from the ground a vessel's rails end, and with a long stride how they are laid (coast-orbit.ts). */
+function marginsFor(v: CoastVessel, active: CoastVessel, stride: number): CoastStepLimitOptions {
+  if (stride <= 5) return {surfaceMargin: coastSurfaceMargin(v)};
+  return {
+    ...{longest: stride, settled: true},
+    // What nobody can steer needs no room to brake in: a stage left on a low orbit does not hold up the years.
+    ...(v !== active && !v.parts.some(p => spec(p).control)
+      ? {margin: 1, surfaceMargin: 1}
+      : {surfaceMargin: coastSurfaceMargin(v)})
+  };
+}
 function worldCoastBlocker(
   vessels: readonly CoastVessel[],
   universalTime: number,
   active: CoastVessel,
-  {input = false, passed}: CoastOptions = {},
+  {input = false, passed, stride = 5}: CoastOptions = {},
   parked: (v: CoastVessel) => boolean | undefined = stillFor(active)
 ): CoastBlocker | null {
   if (input) return blocker('操作中', active, 'input');
@@ -383,7 +408,7 @@ function worldCoastBlocker(
     if (parked(v)) continue;
     const limit = coastStepLimit(center(v), v.vel, v.universalTime, {
       deadline: deadline(v, passed),
-      surfaceMargin: coastSurfaceMargin(v)
+      ...marginsFor(v, active, stride)
     });
     if (limit.dt < 0.05)
       return blocker(
@@ -404,7 +429,7 @@ export function coastEligibility(root: CoastVessel, options?: CoastOptions): str
 // All vessels advance together or none do. SAS/RCS torques are suspended in
 // this coast mode. Attitude is frozen; stored angular velocity is retained for
 // resuming normal physics. UI must explicitly describe this on-rails contract.
-// Max 5 seconds per resource sample bounds eclipse/solar sampling error.
+// Max 5 seconds per resource sample bounds eclipse/solar sampling error (`stride`: only its average is kept).
 export function advanceCoastFleet(
   root: CoastVessel,
   requested: number,
@@ -417,7 +442,7 @@ export function advanceWorldCoast(
   universalTime: number,
   activeVesselId: string,
   requested: number,
-  {input = false, maxSteps = 64, passed}: CoastOptions = {}
+  {input = false, maxSteps = 64, passed, stride = 5}: CoastOptions = {}
 ): CoastResult {
   const active = vessels.find(v => v.vesselId === activeVesselId);
   if (
@@ -434,15 +459,17 @@ export function advanceWorldCoast(
     maxSteps > 10000
   )
     throw Error('時間加速の要求が不正です');
+  if (!(stride >= 5) || !Number.isFinite(stride)) throw Error('時間加速の要求が不正です');
+  const far = stride > 5;
   // Vessel state changes only where the updates are applied below; the memo is cleared there.
   const parkedOf = parkedMemo(active);
   let advanced = 0,
     steps = 0,
-    blocked = worldCoastBlocker(vessels, universalTime, active, {input, passed}, parkedOf),
+    blocked = worldCoastBlocker(vessels, universalTime, active, {input, passed, stride}, parkedOf),
     reason = blocked?.reason ?? null;
 
   while (!reason && advanced < requested && steps < maxSteps) {
-    let dt = Math.min(5, requested - advanced),
+    let dt = Math.min(stride, requested - advanced),
       limiting: CoastLimitReason | 'proximity' | null = null,
       limitingVessel: CoastVessel | null = null,
       nearby: CoastVessel | null = null,
@@ -452,7 +479,7 @@ export function advanceWorldCoast(
       const limit = coastStepLimit(center(v), v.vel, v.universalTime, {
         requested: dt,
         deadline: deadline(v, passed),
-        surfaceMargin: coastSurfaceMargin(v)
+        ...marginsFor(v, active, stride)
       });
       if (limit.dt < dt) {
         dt = limit.dt;
@@ -466,7 +493,7 @@ export function advanceWorldCoast(
       for (let j = i + 1; j < vessels.length; j++) {
         const a = vessels[i],
           b = vessels[j];
-        if (!watched(a, b, active, parkedOf)) continue;
+        if (!watched(a, b, active, parkedOf) || (far && !meetsPilot(a, b, active))) continue;
         const apart = separation(a, b);
         if (apart.step < dt) {
           dt = apart.step;
@@ -517,54 +544,62 @@ export function advanceWorldCoast(
         return {position, velocity};
       };
       const next = drift(dt),
-        mid = drift(dt / 2),
         turn = parked ? surfaceOrientation(dt, body) : new T.Quaternion(),
         q = v.q.clone().premultiply(turn),
-        midQ = parked ? v.q.clone().premultiply(surfaceOrientation(dt / 2, body)) : q,
         air =
           parked && body.id === 'planet'
             ? atmosphere(c.distanceTo(start.position) - body.radius)
             : {density: 0, pressure: 0, temperature: 3};
       const charge = new Map<string, number>(v.charge),
-        thermal = new Map<string, ThermalState>([...v.thermal].map(([id, s]) => [id, {...s}]));
-      const power = powerStep(
-        v.parts,
-        charge,
-        mid.position,
-        midQ,
-        commands,
-        false,
-        dt,
-        time + dt / 2,
-        observationDemand(v)
-      );
-      const observations = new Map<string, ObservationState>(
-        [...v.observations].map(([id, s]) => [id, structuredClone(s)])
-      );
-      advanceObservations(
-        {
-          ...v,
-          landed: parked,
-          pos: mid.position.clone().sub(v.stats.com.clone().applyQuaternion(midQ)),
-          q: midQ,
-          vel: mid.velocity,
-          universalTime: time + dt / 2
-        },
-        observations,
-        power,
-        dt
-      );
+        thermal = new Map<string, ThermalState>([...v.thermal].map(([id, s]) => [id, {...s}])),
+        observations = new Map<string, ObservationState>(
+          [...v.observations].map(([id, s]) => [id, structuredClone(s)])
+        );
       coolStationary(v.parts, thermal, dt, air);
-      // The heat loop over the same span: no engines in a coast; sunlight and the power drawn as sampled
-      // at mid-step. Equipment does not fail inside a coast step; the flight's own steps decide that.
-      const heat = vesselHeatStep(v.parts, v.loopTemperature, dt, {
-        thrust: new Map(),
-        consumption: power.consumption,
-        eclipse: power.eclipse,
-        density: air.density,
-        airTemperature: air.temperature,
-        failed: id => !!thermal.get(id)?.failed
-      });
+      // Light, charge and warmth at the middle of the step, or of each quarter of a long one.
+      const looks = dt > 5 ? 4 : 1,
+        span = dt / looks;
+      let power: PowerReading | undefined, heat: VesselHeatReading | undefined;
+      for (let k = 0; k < looks; k++) {
+        const after = (k + 0.5) * span,
+          mid = drift(after),
+          midQ = parked ? v.q.clone().premultiply(surfaceOrientation(after, body)) : q;
+        power = powerStep(
+          v.parts,
+          charge,
+          mid.position,
+          midQ,
+          commands,
+          false,
+          span,
+          time + after,
+          observationDemand(v)
+        );
+        advanceObservations(
+          {
+            ...v,
+            landed: parked,
+            pos: mid.position.clone().sub(v.stats.com.clone().applyQuaternion(midQ)),
+            q: midQ,
+            vel: mid.velocity,
+            universalTime: time + after
+          },
+          observations,
+          power,
+          span
+        );
+        // The heat loop over the same span: no engines in a coast; sunlight and the power drawn as sampled.
+        // Equipment does not fail inside a coast step; the flight's own steps decide that.
+        heat = vesselHeatStep(v.parts, heat?.temperature ?? v.loopTemperature, span, {
+          thrust: new Map(),
+          consumption: power.consumption,
+          eclipse: power.eclipse,
+          density: air.density,
+          airTemperature: air.temperature,
+          failed: id => !!thermal.get(id)?.failed
+        });
+      }
+      if (!power || !heat) throw Error('時間加速の要求が不正です');
       return {
         heat,
         kind: 'live',
@@ -611,7 +646,7 @@ export function advanceWorldCoast(
       v.lastThrust = 0;
       v.engineThrust.clear();
       v.rcsJets = [];
-      v.maxAltitude = Math.max(v.maxAltitude, u.orbit.altitude);
+      if (u.orbit.bodyId !== 'sun') v.maxAltitude = Math.max(v.maxAltitude, u.orbit.altitude);
       updateNavigationFrame(v);
       v.telemetry = {
         power: u.power,
@@ -629,7 +664,7 @@ export function advanceWorldCoast(
     universalTime = end;
     advanced += dt;
     steps++;
-    blocked = worldCoastBlocker(vessels, universalTime, active, {passed}, parkedOf);
+    blocked = worldCoastBlocker(vessels, universalTime, active, {passed, stride}, parkedOf);
     reason = blocked?.reason ?? null;
   }
   return {

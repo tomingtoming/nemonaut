@@ -8,6 +8,7 @@ import {
   type CenteredGame,
   type WorkshopDraft
 } from './game-save.js';
+import {readSave, saveText} from './paint-save.js';
 import {worldFromFlight} from './world-save.js';
 import type {SavedFlight} from './flight-save.js';
 
@@ -51,10 +52,10 @@ export function readStoredGame(storage: GameStorage): CenteredGame | null {
   known.set(storage, {game: raw, autosave: storage.getItem(AUTOSAVE_KEY)});
   if (raw === null) return null;
   if (raw.length > MAX_SAVE_LENGTH) throw Error('保存データが大きすぎます');
-  return validateGame(JSON.parse(raw) as SavedGame);
+  return validateGame(readSave(raw));
 }
 export function writeStoredGame(storage: GameStorage, value: SavedGame): void {
-  const serialized = JSON.stringify(writeGame(value));
+  const serialized = saveText(writeGame(value));
   if (serialized.length > MAX_SAVE_LENGTH) throw Error('保存データが大きすぎます');
   if (storedGameChanged(storage)) throw new StaleSaveError();
   // localStorage.setItem is atomic: a failed write leaves the previous save in place.
@@ -88,7 +89,7 @@ export interface AutosaveInput {
 export function writeAutosave(storage: GameStorage, {flight, workshop}: AutosaveInput): void {
   const game = storage.getItem(GAME_KEY);
   if (storedGameChanged(storage, game)) throw new StaleSaveError();
-  const serialized = JSON.stringify({
+  const serialized = saveText({
     kind: saveKind('autosave'),
     version: 1,
     base: textMark(game),
@@ -109,7 +110,7 @@ export function readAutosave(storage: GameStorage, game: CenteredGame | null): C
   const raw = storage.getItem(AUTOSAVE_KEY);
   if (raw === null) return null;
   if (raw.length > MAX_SAVE_LENGTH) throw Error('保存データが大きすぎます');
-  const value: {kind?: unknown; version?: unknown; base?: unknown} & Partial<AutosaveInput> = JSON.parse(raw);
+  const value: {kind?: unknown; version?: unknown; base?: unknown} & Partial<AutosaveInput> = readSave(raw);
   if (
     !isSaveKind(value?.kind, 'autosave') ||
     value.version !== 1 ||

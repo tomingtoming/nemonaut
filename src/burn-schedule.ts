@@ -54,7 +54,8 @@ export function pendingBurns(v: BurnScheduleVessel): PendingBurn[] {
     list.push({
       kind,
       label: {
-        departure: named('モナカ遷移', moonOf(node.departure)),
+        departure:
+          moonOf(node.departure) === 'planet' ? '母星帰還' : named('モナカ遷移', moonOf(node.departure)),
         capture: named('モナカ捕獲', bodyOfCapture(node)),
         return: '母星帰還',
         maneuver: 'マニューバ'

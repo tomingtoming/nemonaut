@@ -9,7 +9,8 @@ import {CraftBuilder, body, oval, panel, round} from '../dist/craft-builder.js';
 import {skinSurroundings} from '../dist/part-visuals.js';
 import {buildSkin} from '../dist/shape-mesh.js';
 import {ZONE} from '../dist/skin-grid.js';
-import {bodySkin} from '../dist/shape-skin.js';
+import {bodySkin, wingSkin} from '../dist/shape-skin.js';
+import {standing} from '../dist/skin-root.js';
 
 const SAMPLES = ['sport-jet', 'regional-twin', 'crew-launcher', 'first-rocket'];
 /** Aircraft of chance: a tube of three bodies, a wing at any height, a fin and tail planes. */
@@ -352,4 +353,85 @@ test('a strap lies over each joint of a stage, clear of both skins, and the race
     }
     if (kind !== 'moon-expedition') assert.ok(straps > 0, kind);
   }
+});
+test('a deckhouse stands on a ship in a coaming, not in a fillet, and the bow has its bulwark', () => {
+  const parts = preset('research-ship'),
+    house = parts.find(p => p.shape?.use === 'cabin'),
+    around = skinSurroundings(house, parts),
+    foot = buildSkin(house.shape, around)
+      .filter(s => s.role === 'fillet')
+      .map(s => s.geometry);
+  assert.equal(foot.length, 1);
+  // All round: before and behind it as well as at its sides, close to its walls and low.
+  const box = new T.Box3().setFromBufferAttribute(foot[0].attributes.position),
+    size = bodySkin(house.shape).size;
+  assert.ok(box.max.y > size[1] / 2 && box.min.y < -size[1] / 2);
+  assert.ok(box.max.x - box.min.x < size[0] + 0.5 && box.max.z < -size[2] / 2 + 0.5);
+  const hulls = parts.filter(p => p.shape?.use === 'hull'),
+    bow = hulls.find(p => p.shape.caps?.front),
+    rail = p =>
+      buildSkin(p.shape, {})
+        .filter(s => s.role === 'fillet')
+        .map(s => new T.Box3().setFromBufferAttribute(s.geometry.attributes.position));
+  assert.ok(rail(bow)[0].max.z > bodySkin(bow.shape).size[2] / 2 + 0.3);
+  assert.ok(Math.abs(rail(bow)[0].max.x + rail(bow)[0].min.x) < 1e-6);
+  // The plate is the side carried on upward: at the edge of the deck both are in one place and face one way, and the
+  // deck runs flat out to there. Its top rises in one sweep, about as high over the deck everywhere.
+  const skin = bodySkin(bow.shape),
+    plate = skin.bow,
+    begins = plate.from + plate.slope;
+  let last = -9;
+  for (let y = begins; y < 4.7; y += 0.1) {
+    const deck = skin.at(y).z + skin.at(y).h / 2,
+      foot = plate.plate(y, deck),
+      corner = plate.toward(y, 1),
+      side = plate.toward(y, 1.01),
+      top = plate.top(y);
+    assert.ok(foot.p.distanceTo(skin.point(y, corner)) < 1e-6, `foot at ${y}`);
+    assert.ok(foot.out.dot(skin.normal(y, side)) > 0.9995, `flush at ${y}`);
+    assert.ok(skin.normal(y, plate.toward(y, 0.99)).z > 0.98, `flat deck at ${y}`);
+    assert.ok(top > last && top - deck > 0.5 && top - deck < 1.1, `top at ${y}: ${top - deck}`);
+    last = top;
+  }
+  for (const lod of [0, 1, 2]) {
+    const box = new T.Box3().setFromBufferAttribute(
+      buildSkin(bow.shape, {}, lod).find(s => s.role === 'fillet').geometry.attributes.position
+    );
+    assert.ok(Math.abs(box.max.z - plate.top(bow.shape.length / 2)) < 0.06, `lod ${lod}`);
+  }
+  for (const other of hulls) if (other !== bow) assert.equal(rail(other).length, 0);
+});
+test("a ship's deck is cambered, and no other body is", () => {
+  for (const use of ['hull', 'empty']) {
+    const skin = bodySkin(body(8, oval(6, 3, 7), oval(6, 3, 7), {use})),
+      up = skin.point(0, 0).z - skin.point(0, 0.9).z;
+    assert.ok(use === 'hull' ? up > 0.04 && up < 0.12 : up < 0.01, `${use} ${up}`);
+  }
+});
+test('a wing goes on where its root fillet ends, at every level of detail', () => {
+  let checked = 0;
+  for (const kind of ['heavy-lifter', 'regional-twin', 'sport-jet']) {
+    const parts = preset(kind);
+    for (const p of parts) {
+      if (p.shape?.kind !== 'wing' || !p.shape.cuts.length) continue;
+      const around = skinSurroundings(p, parts);
+      if (around.behind || around.bend) continue;
+      for (const lod of [0, 1, 2]) {
+        const {root, line} = standing(p.shape, around, lod);
+        if (!root || p.shape.fillet <= 0.004) continue;
+        const position = buildSkin(p.shape, around, lod).find(s => s.role === 'skin').geometry.attributes
+            .position,
+          at = new T.Vector3();
+        for (const [i, {x, side}] of line.entries()) {
+          const end = wingSkin(p.shape).point(root.start[i], x, side);
+          let near = Infinity;
+          for (let k = 0; k < position.count; k++)
+            near = Math.min(near, at.fromBufferAttribute(position, k).distanceTo(end));
+          assert.ok(near < 1e-3, `${kind} ${p.id} level ${lod}: ${near} at ${x}`);
+          checked++;
+        }
+      }
+    }
+  }
+  assert.ok(checked > 100);
 });

@@ -3,6 +3,7 @@
 // player can move. Pure data and arithmetic: no three.js, no DOM.
 import {
   FAMILY,
+  USUAL_WEAR,
   type Livery,
   type LiveryClass,
   type LiveryFinish,
@@ -701,7 +702,8 @@ export function schemeLivery(scheme: LiveryScheme, name = ''): Livery {
     places: [0.5, 0.5, 0.5],
     name,
     number: scheme.number,
-    shows: {name: true, number: true, emblem: true}
+    shows: {name: true, number: true, emblem: true},
+    wear: USUAL_WEAR
   };
 }
 /** The areas and marks of a livery on a craft of these measures. */

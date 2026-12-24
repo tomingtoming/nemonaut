@@ -4,6 +4,7 @@
 // and pointer vector are plain values; no import-time side effects.
 import * as T from 'three';
 import {paintClick, painting} from './workshop-paint.js';
+import {hitPart, pointer, raycaster} from './workshop-pick.js';
 import {attachmentSizeLabel, attachmentMismatch} from './attachment-label.js';
 import {attachmentFit} from './attachment-profile.js';
 import {
@@ -88,7 +89,7 @@ import {
   setEmptyPressTest
 } from './scene.js';
 import {workshopEmptyPress, workshopClick} from './camera-up.js';
-import {cloneModel} from './part-visuals.js';
+import {cloneModel, layCover} from './part-visuals.js';
 import {shapeKey, type PartShape, type Section, type Shaped, type ShellShape} from './shape.js';
 import {closedEnd, fitBody, fitShell, sectionAt, withEnd, wrapEngine} from './shape-fit.js';
 import {neighbourAt, sameSection} from './shape-neighbours.js';
@@ -97,9 +98,7 @@ import {snapshot, checkpoint} from './workshop-undo.js';
 import {partById, clearInterferenceHighlight} from './workshop-panels.js';
 import {bayRotation} from './bay-pose.js';
 import {TouchPlacementTaps, wireTouchGizmoSize} from './touch-placement.js';
-const raycaster = new T.Raycaster(),
-  mouse = new T.Vector2(),
-  touchTaps = new TouchPlacementTaps();
+const touchTaps = new TouchPlacementTaps();
 function placementLabel() {
   const label = $('#placement', 'div').firstChild;
   if (!label) throw Error('画面要素が見つかりません: #placement の文言');
@@ -343,8 +342,15 @@ export function updatePlacementCopies() {
     }
     model.position.copy(copy.pos);
     model.quaternion.copy(copy.q);
+    lie(model, {type: held.type, shape: copy.shape}, copy.pos, copy.q, copy.parent ?? pose.parent);
     model.visible = true;
   }
+}
+/** A cover in the hand takes the curve of the hull it is held to (lane E). */
+function lie(ghost: T.Object3D, own: PlacedPart, at: T.Vector3, q: T.Quaternion, parent: string | null) {
+  if (own.shape?.kind !== 'cover') return;
+  const {x, y, z} = new T.Euler().setFromQuaternion(q);
+  layCover(ghost, {...own, id: '·held', p: at.toArray(), r: [x, y, z], parent, stage: 0}, state.parts);
 }
 /** Takes a copy off the view: a shaped part's has materials of its own, a stock part's shares the ghost's. */
 function dropCopy(copy: T.Object3D) {
@@ -533,31 +539,6 @@ function layAside() {
     'わきに置きました（重さ・出発・保存には入りません）' +
       (others ? ' · 対称の残り ' + others + ' 部品は外しました' : '')
   );
-}
-export function pointer(e: {clientX: number; clientY: number}) {
-  const {canvas, camera} = sceneCore();
-  const r = canvas.getBoundingClientRect();
-  mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, (-(e.clientY - r.top) / r.height) * 2 + 1);
-  raycaster.setFromCamera(mouse, camera);
-}
-/** The nearest part under the pointer; `outside` skips faces seen from behind (the inside of a hollow part). */
-export function hitPart(outside = false) {
-  const hits = raycaster.intersectObjects(
-    [...objects.values()].filter(o => !state.movingBranch?.ids.has(o.userData.partId)),
-    true
-  );
-  for (const h of hits) {
-    if (
-      outside &&
-      h.face &&
-      h.face.normal.clone().transformDirection(h.object.matrixWorld).dot(raycaster.ray.direction) > 0
-    )
-      continue;
-    let o: T.Object3D | null = h.object;
-    while (o && !o.userData.partId) o = o.parent;
-    if (o) return {...h, id: o.userData.partId, root: o};
-  }
-  return null;
 }
 type GhostTone = 'fits' | 'mismatch' | 'refused';
 /** Orange: it goes on, but something is odd (another size, it stands in a neighbour). Red: it cannot go there. */
@@ -1408,6 +1389,7 @@ function posePlacement(e: Aim) {
   shape.position.copy(pos);
   shape.quaternion.copy(q);
   shape.visible = true;
+  if (!draft) lie(shape, {type: state.placing, shape: state.placingShape}, pos, q, parent);
   // What goes on the far side of the hull shows through it.
   seeThrough(shape, facesAway(placed, q));
   refusal = '';

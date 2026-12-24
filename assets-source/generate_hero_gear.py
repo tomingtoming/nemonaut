@@ -113,7 +113,7 @@ def wheel(p, x, R, w, rim, brake_side):
     plain = (lambda prof: [q[:2] for q in prof]) if many else (lambda prof: prof)  # without the small chamfers
     h = w / 2 - (.0014 if p.fine else 0)  # the lettering stands proud of the widest line
     f = move(x, 0, 0) @ turn('Z', -math.pi / 2)  # local Y = X
-    n = (40 if getattr(p, 'many', False) else 72 if .3 < R < .5 else 64) if p.fine else 24 if getattr(p, 'many', False) else 32
+    n = (40 if getattr(p, 'many', False) else 72 if .3 < R < .5 else 64) if p.fine else 16 if getattr(p, 'many', False) else 32
     side = R - rim
     if p.fine:
         half = [(-h * .60, rim * .985), (-h * .74, rim * 1.02), (-h * .90, rim + side * .13), (-h, rim + side * .45), (-h * .97, rim + side * .72), (-h * .925, rim + side * .83),
@@ -155,8 +155,8 @@ def wheel(p, x, R, w, rim, brake_side):
         paint = 'hub'
         r0, r1 = rim * .40, rim * .845
         if not p.fine:
-            lathe(p, [(h * .66, rim * 1.13), (yw(r1) + .001, rim * .87), (yw(r0), r0), (h * .62, rim * .25), (h * .62, 0)] if outer and many else [(h * .60, rim), (h * .66, rim * 1.13), (yw(r1) + .001, rim * .87), (yw(r0), r0), (h * .52, rim * .33), (h * .66, rim * .2), (h * .66, 0)] if outer else [(h * .60, rim), (h * .66, rim * 1.13), (h * .3, rim * .85), (h * .3, 0)],
-                  paint, 12 if many else 16, (False, True), g)
+            lathe(p, [(h * .66, rim * 1.13), (yw(r1) + .001, rim * .80), (h * .62, rim * .30), (h * .62, 0)] if outer and many else [(h * .66, rim * 1.13), (h * .3, rim * .85), (h * .3, 0)] if many else [(h * .60, rim), (h * .66, rim * 1.13), (yw(r1) + .001, rim * .87), (yw(r0), r0), (h * .52, rim * .33), (h * .66, rim * .2), (h * .66, 0)] if outer else [(h * .60, rim), (h * .66, rim * 1.13), (h * .3, rim * .85), (h * .3, 0)],
+                  paint, 10 if many else 16, (False, True), g)
             continue
         # Rim: bead seat, flange, the drop to the web.
         lathe(p, plain([(h * .52, rim * 1.0), (h * .64, rim * 1.055, .002), (h * .70, rim * 1.045, .002), (h * .70, rim * 1.0), (h * .60, rim * .935), (yw(r1) + h * .10, rim * .895), (yw(r1) + .001, r1)])[::-1], paint, p.seg(72), (False, False), g, flip=False)
@@ -229,6 +229,9 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
         p.thrift = .44
         p.cull = True
         p.many = True  # six wheels: each a little plainer
+    if not p.fine:
+        # The small chamfers of pins and axles are not seen from where this level is drawn.
+        p.cyl = lambda c, r, h, m, n=24, chamfer=0, axis='Y', **kw: Part.cyl(p, c, r, h, m, n, 0, axis, **kw)
     rim = R * rim_ratio
     k = strut / .05
     top = reach + sink
@@ -239,12 +242,13 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
     gland = R * 1.12 + travel * .15 if kind != 'nose' or track else R * 1.32
     gland = max(gland, reach * .36)
     low = gland + travel * .1  # foot of the outer cylinder at rest
+    lean = len(axles) > 1 and not p.fine  # what a light bogie does without
     # ---------------- outer cylinder
     n = p.seg(36)
     # Oil and dust gather at the gland, the brakes' dust on what stands below it.
     grime = lambda v: .55 * max(0, 1 - abs(v.y - low) / (2.2 * strut)) ** 1.5
     with p.at(move(lx, 0, 0)), p.tone(soot=grime):
-        p.lathe([(low, strut * .82), (low, strut * 1.22, .003 * k), (low + .5 * strut, strut * 1.22, .003 * k), (low + .55 * strut, strut * 1.08), (low + 1.5 * strut, strut * 1.0), (reach - strut * 1.2, strut), (reach - strut * .4, strut * 1.15),
+        p.lathe([(low, strut * .82), (low, strut * 1.22), (low + .55 * strut, strut * 1.08), (reach - strut * 1.2, strut), (top - strut * .5, strut * 1.35)] if lean else [(low, strut * .82), (low, strut * 1.22, .003 * k), (low + .5 * strut, strut * 1.22, .003 * k), (low + .55 * strut, strut * 1.08), (low + 1.5 * strut, strut * 1.0), (reach - strut * 1.2, strut), (reach - strut * .4, strut * 1.15),
                  (top - strut * .9, strut * 1.2), (top - strut * .5, strut * 1.35)], 'gloss', n, (False, False))
         # Trunnion: a cross tube in two bearing caps, webbed into the cylinder.
         tw = strut * (3.6 if kind == 'nose' else 3.2)
@@ -254,7 +258,7 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
               p.cyl((s * tw, top, 0), strut * .62, strut * .9, 'cadmium', p.seg(20), .002 * k, 'X')
               p.prism([(0, -strut * 2.4), (strut * 1.0, -strut * 2.2), (strut * 2.7, -strut * .4), (strut * 2.7, strut * .5), (0, strut * .5)], strut * .4, 'gloss', at=move(0, top, 0) @ (turn('Y', math.pi) if s < 0 else Matrix.Identity(4)))
         # Bands: jacking lug, collar for the lines, serial plate, two safety stripes.
-        for y in (low + 2.2 * strut, reach - 2.4 * strut):
+        for y in () if lean else (low + 2.2 * strut, reach - 2.4 * strut):
             p.lathe([(y - .25 * strut, strut), (y - .25 * strut, strut * 1.1, .001), (y + .25 * strut, strut * 1.1, .001), (y + .25 * strut, strut)], 'steel', n, (False, False))
         if p.fine:
             yy = (low + reach) / 2
@@ -273,13 +277,14 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
             if kind == 'bogie':
                 beam = axles[0] - axles[-1]
                 bw, bh = strut * 1.75, strut * 2.5
-                rings = [[(x * s_, y * s_ - (0 if abs(z) < beam * .3 else strut * .1), z) for x, y in rounded_rect(bw, bh, strut * .4, 2)] for z, s_ in ((-beam / 2 - strut, .8), (-beam / 2, 1), (-beam * .22, .92), (0, 1.12), (beam * .22, .92), (beam / 2, 1), (beam / 2 + strut, .8))]
+                rings = [[(x * s_, y * s_ - (0 if abs(z) < beam * .3 else strut * .1), z) for x, y in rounded_rect(bw, bh, strut * .4, 2)] for z, s_ in (((-beam / 2 - strut, .8), (0, 1.12), (beam / 2 + strut, .8)) if lean else ((-beam / 2 - strut, .8), (-beam / 2, 1), (-beam * .22, .92), (0, 1.12), (beam * .22, .92), (beam / 2, 1), (beam / 2 + strut, .8)))]
                 p.loft(rings, 'gloss')
                 p.lathe([(strut * .4, strut * 1.3), (strut * 1.3, strut * 1.15, .005), (strut * 1.6, strut * .9)], 'gloss', n, (False, False))
                 p.cyl((0, strut * .55, 0), strut * .45, bw * 1.5, 'steel', p.seg(18), .003, 'X')
                 # Pitch trimmer between the beam's nose and the cylinder's foot rides with the slide.
                 a, b = V((0, strut * 1.0, beam * .40)), V((0, strut * 2.3, strut * .5))
-                p.lathe([(strut * 1.5, strut * .95), (strut * 1.6, strut * 1.12, .004), (strut * 2.8, strut * 1.12, .004), (strut * 2.95, strut * .74)], 'forged', n, (False, False))
+                if not lean:
+                  p.lathe([(strut * 1.5, strut * .95), (strut * 1.6, strut * 1.12, .004), (strut * 2.8, strut * 1.12, .004), (strut * 2.95, strut * .74)], 'forged', n, (False, False))
                 p.pipe([a, a.lerp(b, .55)], strut * .34, 'gloss', 18, 0, ('lug', 'outlet'))
                 p.pipe([a.lerp(b, .5), b], strut * .2, 'chrome', 16, 0, ('in', 'lug'))
                 # Brake rods: each axle's housing held to the beam.
@@ -658,11 +663,12 @@ def opening(p, rects, reach, corner=.045):
     near = lambda q: V((-out[min(range(n), key=lambda i: (pts[i][0] - q.x) ** 2 + (pts[i][1] - q.z) ** 2)][0], 0, -out[min(range(n), key=lambda i: (pts[i][0] - q.x) ** 2 + (pts[i][1] - q.z) ** 2)][1]))
     with p.node('GearBay'):
         down = lambda q: V((0, -1, 0))
-        strip(p, row(.013, -.0002), row(.012, -.0018), 'cowl', near and (lambda q: -near(q)))
         strip(p, row(.012, -.0018), row(.0, -.0018), 'cowl', down)
-        strip(p, row(0, -.0018), row(0, .03), 'bayPaint', near)
-        levels = (.03, .034, .4, .8, 1) if p.fine else (.03, 1)
-        rows = [[V((x, reach + (.03 if t == .03 else .034 if t == .034 else .034 + (depth_at(x) - .034) * t), z)) for x, z in pts] for t in levels]
+        if p.fine:
+            strip(p, row(.013, -.0002), row(.012, -.0018), 'cowl', near and (lambda q: -near(q)))
+            strip(p, row(0, -.0018), row(0, .03), 'bayPaint', near)
+        levels = (.03, .034, .4, .8, 1) if p.fine else (-.0018, 1)
+        rows = [[V((x, reach + (t if t < 0 else .03 if t == .03 else .034 if t == .034 else .034 + (depth_at(x) - .034) * t), z)) for x, z in pts] for t in levels]
         with p.tone(soot=lambda v: .12):
             for a, b in zip(rows, rows[1:]):
                 strip(p, a, b, 'bayPaint', near)

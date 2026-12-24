@@ -7,13 +7,15 @@ import {
   SATELLITES,
   SUN,
   bodyById,
+  isBodyId,
+  moonsOf,
   orbitShape,
   satelliteById,
   type CelestialBodyId,
   type OrbitingBody,
   type Satellite
 } from './bodies.js';
-import {named} from './body-names.js';
+import {named, namedPlace} from './body-names.js';
 import {RendezvousPlanBinding, type RendezvousPreview} from './rendezvous-burn.js';
 import {centerOfVessel} from './relative-navigation.js';
 import {launchPlaneGuide} from './launch-plane.js';
@@ -52,8 +54,8 @@ import {groundMarks, groundPicked, pickingGround} from './landing-map.js';
 import {pointBelow, pointPosition, type SurfacePoint} from './surface-point.js';
 import {warpingToPoint, warpToPoint} from './auto-warp-ui.js';
 import {POINT_LEAD, type WarpPoint} from './auto-warp.js';
-import {edgeWords, followOut, homeText, leavingWarp, type MoonLeaving} from './moon-leaving.js';
-import {followEncounter, type MoonEncounter} from './moon-encounter.js';
+import {edgeWords, followOut, homeText, leavingWarp, passAhead, type MoonLeaving} from './moon-leaving.js';
+import type {EncounterPoint, MoonEncounter} from './moon-encounter.js';
 import {MOON_WARP, passText, type MoonWarp} from './moon-panel.js';
 import type {MoonStep, MoonStepKind} from './moon-mission.js';
 import {coastDrift} from './coast-orbit.js';
@@ -70,7 +72,9 @@ import {formatDistance} from './orbit-readout.js';
 import {clampExtent, hitRadius, DoubleTap, Pinch} from './touch-map.js';
 import {nameField} from './name-field.js';
 import {
+  type ScreenBox,
   clearCard,
+  fitCard,
   pickVessels,
   isDrag,
   cycleSelection,
@@ -445,6 +449,22 @@ export function mountFlightMap(
     yaw = next.yaw;
     pitch = next.pitch;
   };
+  /** Centres the map: on a body, the craft, its target, the whole of home's moons or the site. */
+  const lookAt = (key: string) => {
+    const fromSite = focus === 'site';
+    focus = key;
+    extent = null;
+    wide = null;
+    if (fromSite || key === 'system' || key === SUN.id) tiltView(fromSite);
+    if (key === 'site') {
+      const view = deliveryMapView(current?.universalTime ?? 0, selectedDeliverySite());
+      yaw = view.yaw;
+      pitch = view.pitch;
+    }
+    // A world is a place to go to: its card says how.
+    const moon = satelliteById(key);
+    openPlace(moon && {kind: 'body', id: moon.id});
+  };
   const overlay = element(document, '#orbitOverlay', 'section'),
     header = element(overlay, '.mapHeader', 'div');
   const toolbar = document.createElement('div');
@@ -453,32 +473,39 @@ export function mountFlightMap(
     ['body', '現在の天体'],
     ['craft', '機体'],
     ['target', '目標'],
-    [PRIMARY.id, PRIMARY.name],
-    ...SATELLITES.map(moon => [moon.id, moon.name]),
     ['system', '全体'],
-    [SUN.id, SUN.name],
     ['site', selectedDeliverySite().name]
   ]) {
     const b = document.createElement('button');
     b.textContent = name;
     b.dataset.focus = key;
-    b.onclick = () => {
-      const fromSite = focus === 'site';
-      focus = key;
-      extent = null;
-      wide = null;
-      if (fromSite || key === 'system' || key === SUN.id) tiltView(fromSite);
-      if (key === 'site') {
-        const view = deliveryMapView(current?.universalTime ?? 0, selectedDeliverySite());
-        yaw = view.yaw;
-        pitch = view.pitch;
-      }
-      // The Moon is a place to go to: its card says how.
-      const moon = satelliteById(key);
-      openPlace(moon && {kind: 'body', id: moon.id});
-    };
+    b.onclick = () => lookAt(key);
     toolbar.append(b);
   }
+  // The bodies in one chooser: the Sun and its planets, then the moons of each.
+  const bodyChoice = document.createElement('select');
+  bodyChoice.className = 'mapBodyChoice';
+  bodyChoice.setAttribute('aria-label', '地図の中心にする天体');
+  bodyChoice.append(new Option('天体', ''));
+  for (const [name, list] of [
+    ['太陽と惑星', [SUN, ...PLANETS]],
+    ...PLANETS.map((p): [string, readonly CelestialBody[]] => [p.name + 'の衛星', moonsOf(p)])
+  ] as const) {
+    if (!list.length) continue;
+    const group = document.createElement('optgroup');
+    group.label = name;
+    for (const b of list) group.append(new Option(b.name, b.id));
+    bodyChoice.append(group);
+  }
+  // (A phone held upright has no room for these two as buttons: style.css.)
+  const siteChoice = new Option(selectedDeliverySite().name, 'site');
+  bodyChoice.append(new Option('全体', 'system'), siteChoice);
+  bodyChoice.onchange = () => {
+    if (bodyChoice.value) lookAt(bodyChoice.value);
+    // (The arrow keys turn the map again.)
+    bodyChoice.blur();
+  };
+  toolbar.children[2].after(bodyChoice);
   header.append(toolbar);
   const targetPanel = document.createElement('details');
   targetPanel.className = 'mapTargets';
@@ -1034,9 +1061,9 @@ export function mountFlightMap(
         body = bodyById(place.id),
         step = moonWay.step(true, moon ?? undefined),
         // Of several burns the one that goes there: the next is flown at the Moon.
-        way = [burn, ...standing].find(b => b && followEncounter(b.preview.orbit)?.enter != null) ?? burn,
+        way = [burn, ...standing].find(b => b && passAhead(b.preview.orbit)?.enter != null) ?? burn,
         shown = way && (way.preview.deltaV ?? 0) >= 0.5 ? way : null,
-        pass = shown ? followEncounter(shown.preview.orbit) : followEncounter(o);
+        pass = shown ? passAhead(shown.preview.orbit) : passAhead(o);
       setText(placeName, body.name);
       placeReason.hidden = !moon;
       setText(placeReason, moon?.reason ?? '');
@@ -1153,7 +1180,10 @@ export function mountFlightMap(
   const showCard = (points: ReadonlyMap<string, {x: number; y: number}>) => {
     const v = vessels.find(x => x.id === selected),
       listed = choices.flatMap(id => vessels.filter(x => x.id === id)),
-      anchor = points.get(v?.id ?? listed[0]?.id ?? '');
+      // As with the card of a place: a phone's open sheet is all there is room for.
+      covered =
+        document.body.classList.contains('touch') && !!overlay.querySelector('.mapReadings>details[open]'),
+      anchor = covered ? undefined : points.get(v?.id ?? listed[0]?.id ?? '');
     card.hidden = !anchor;
     if (!anchor || !v) cardCraft.leave();
     if (!anchor) return;
@@ -1198,7 +1228,8 @@ export function mountFlightMap(
     const rect = canvas.getBoundingClientRect(),
       host = overlay.getBoundingClientRect(),
       cw = e.offsetWidth,
-      ch = e.offsetHeight,
+      // The whole of it, also where it stands lowered.
+      ch = e.scrollHeight + e.offsetHeight - e.clientHeight,
       x = rect.left - host.left + anchor.x,
       y = rect.top - host.top + anchor.y,
       // Clear of the panels on the right where the map is wide enough: rather under the marker than on the
@@ -1214,30 +1245,66 @@ export function mountFlightMap(
     const field = e.querySelector<HTMLElement>('.nameField input:not([hidden])')?.getBoundingClientRect(),
       strip = element(overlay, '.mapTimeStrip', 'div').getBoundingClientRect(),
       view = window.visualViewport,
-      put = clearCard(
-        {
-          left: Math.max(8, Math.min(host.width - cw - 8, left)),
-          top: Math.max(70, Math.min(host.height - ch - 8, top)),
-          width: cw,
-          height: ch
-        },
-        {
-          width: host.width,
-          bottom: Math.min(host.height, view ? view.offsetTop + view.height - host.top : Infinity),
-          strip: strip.width
-            ? {
-                left: strip.left - host.left,
-                top: strip.top - host.top,
-                right: strip.right - host.left,
-                bottom: strip.bottom - host.top
-              }
-            : null
-        },
-        field && field.bottom - e.getBoundingClientRect().top
-      );
+      seen = Math.min(host.height, view ? view.offsetTop + view.height - host.top : Infinity),
+      need = field && field.bottom - e.getBoundingClientRect().top + e.scrollTop,
+      wanted = {
+        left: Math.max(8, Math.min(host.width - cw - 8, left)),
+        top: Math.max(70, Math.min(host.height - ch - 8, top)),
+        width: cw,
+        height: ch
+      },
+      fitted = document.body.classList.contains('touch')
+        ? fitCard(
+            wanted,
+            {left: 8, top: 8, right: host.width - 8, bottom: seen - 8},
+            cardObstacles(host),
+            {x, y},
+            Math.max(96, need ?? 0)
+          )
+        : null,
+      put =
+        fitted ??
+        clearCard(
+          wanted,
+          {
+            width: host.width,
+            bottom: seen,
+            strip: strip.width
+              ? {
+                  left: strip.left - host.left,
+                  top: strip.top - host.top,
+                  right: strip.right - host.left,
+                  bottom: strip.bottom - host.top
+                }
+              : null
+          },
+          need
+        );
     e.style.left = put.left + 'px';
     e.style.top = put.top + 'px';
+    e.style.maxHeight = fitted && fitted.height < ch ? fitted.height + 'px' : '';
   };
+  /** What a card on a phone's map must not cover. */
+  const cardObstacles = (host: DOMRect): ScreenBox[] =>
+    [
+      ...overlay.querySelectorAll<HTMLElement>(
+        '.mapToolbar,#closeOrbitMap,.mapTimeStrip,.mapReadings>details:not([open]),#mapThrottle>button,' +
+          '#mapFlightState,#orbitCaution,#groundHint:not([hidden])'
+      ),
+      ...document.querySelectorAll<HTMLElement>('#autopilotBar:not([hidden])')
+    ].flatMap(o => {
+      const r = o.getBoundingClientRect();
+      return r.width && r.height
+        ? [
+            {
+              left: r.left - host.left,
+              top: r.top - host.top,
+              right: r.right - host.left,
+              bottom: r.bottom - host.top
+            }
+          ]
+        : [];
+    });
   // Touch: two fingers pinch-zoom like the wheel, a double tap re-centres like dblclick.
   const pinch = new Pinch(),
     doubleTap = new DoubleTap();
@@ -1700,6 +1767,11 @@ export function mountFlightMap(
   };
   function draw() {
     element(toolbar, '[data-focus=site]', 'button').textContent = selectedDeliverySite().name;
+    // (Compared with the site, not with the text: the English display has another one.)
+    if (siteChoice.dataset.site !== selectedDeliverySite().id) {
+      siteChoice.dataset.site = selectedDeliverySite().id;
+      siteChoice.text = selectedDeliverySite().name;
+    }
     if (!current || overlay.hidden) return;
     const o = current,
       time = o.universalTime ?? 0,
@@ -1731,9 +1803,9 @@ export function mountFlightMap(
     // By itself it follows an orbit that outgrows it (or the one a burn leads to), until the player zooms.
     const first = burn && (burn.preview.deltaV ?? 0) >= 0.5 ? burn : (standing[0] ?? null),
       // Of several plans the one that leads to the Moon, whichever has the handles.
-      leading = [first, ...standing].find(b => b && followEncounter(b.preview.orbit)?.enter != null) ?? first,
-      freePass = getFlight()?.landed ? null : followEncounter(o),
-      planPass = leading ? followEncounter(leading.preview.orbit) : null;
+      leading = [first, ...standing].find(b => b && passAhead(b.preview.orbit)?.enter != null) ?? first,
+      freePass = getFlight()?.landed ? null : passAhead(o),
+      planPass = leading ? passAhead(leading.preview.orbit) : null;
     const sized = (focus.startsWith('vessel:') && vessels.find(v => 'vessel:' + v.id === focus)?.orbit) || o;
     if (extent === null) fitted = true;
     if (!drag) {
@@ -1761,7 +1833,7 @@ export function mountFlightMap(
           focus === 'system'
             ? (wide ?? SATELLITES[SATELLITES.length - 1]).orbitRadius * 1.25
             : focus === SUN.id
-              ? PLANETS[PLANETS.length - 1].orbitRadius * 1.15
+              ? orbitShape(PLANETS[PLANETS.length - 1]).farthest * 1.1
               : centred
                 ? centred.radius * 3
                 : focus === 'site'
@@ -2028,10 +2100,14 @@ export function mountFlightMap(
       pick: number | null = null,
       who = ''
     ) => {
+      // (About the Sun a place is drawn as seen from there: the frame of the map goes round with the planet.)
+      const from = e.body.parent === SUN.id ? SUN : null,
+        there = (p: EncounterPoint): T.Vector3 =>
+          from ? p.position.clone().sub(bodyState(from, p.time).position).add(place3(from.id)) : p.position;
       // On the part before the Moon's sphere of influence a burn can be put.
       if (pick !== null && focus !== e.body.id && e.enter !== null)
         path(
-          e.path.map(p => (p.time < (e.enter ?? 0) - 60 ? p.position : null)),
+          e.path.map(p => (p.time < (e.enter ?? 0) - 60 ? there(p) : null)),
           color,
           style,
           {pick, alpha: 0}
@@ -2040,22 +2116,17 @@ export function mountFlightMap(
       const about = focus === e.body.id,
         enter = e.enter ?? Infinity,
         inside = e.path.filter(p => p.time >= enter);
-      if (!about || e.enter === null)
-        path(
-          e.path.filter(p => p.time <= enter).map(p => p.position),
-          color,
-          style
-        );
+      if (!about || e.enter === null) path(e.path.filter(p => p.time <= enter).map(there), color, style);
       if (!inside.length) return;
       path(
-        inside.map(p => (about ? p.position.clone().sub(p.moon).add(place3(e.body.id)) : p.position)),
+        inside.map(p => (about ? p.position.clone().sub(p.moon).add(place3(e.body.id)) : there(p))),
         patchColor(color, 'inside'),
         style
       );
       patches.push([
         patchColor(color, 'inside'),
         styleName(style),
-        who + named('モナカの重力圏の中', e.body)
+        who + namedPlace('モナカの重力圏の中', e.body)
       ]);
     };
     /** The way on from the Moon around the planet; close to the Moon there is no room for it. */
@@ -2071,15 +2142,18 @@ export function mountFlightMap(
       if (!way || focus === orbit.bodyId || size < (orbit.body.sphereOfInfluence ?? 0)) return;
       // Up to the edge of its sphere the path about the Moon is drawn; seen from the planet it is another curve.
       // (About the Sun it is drawn as seen from there: the frame of the map goes round with the planet.)
-      const about = place3(way.orbit.bodyId);
-      path(
-        way.path
-          .filter(p => p.time >= way.exit)
-          .map(p => p.position.clone().sub(bodyState(way.orbit.body, p.time).position).add(about)),
-        patchColor(color, 'after'),
-        style,
-        {air: way.orbit}
-      );
+      const about = place3(way.orbit.bodyId),
+        next = way.orbit.bodyId === SUN.id ? passAhead(way.orbit) : null;
+      if (next?.enter != null) flight(next, patchColor(color, 'after'), style, null, who);
+      else
+        path(
+          way.path
+            .filter(p => p.time >= way.exit)
+            .map(p => p.position.clone().sub(bodyState(way.orbit.body, p.time).position).add(about)),
+          patchColor(color, 'after'),
+          style,
+          {air: way.orbit}
+        );
       patches.push([patchColor(color, 'after'), styleName(style), who + edgeWords(orbit.body).beyond]);
       if (way.orbit.bodyId === PRIMARY.id) homeward.push({way, color: patchColor(color, 'after'), name});
     };
@@ -2091,9 +2165,12 @@ export function mountFlightMap(
     path(ahead, FREE_COLOR, false, {
       pick: 0,
       air: o,
-      alpha: freePass?.enter != null ? 0.3 : 1
+      alpha: freePass?.enter != null && freePass.body.parent === o.bodyId ? 0.3 : 1
     });
-    if (freePass?.enter != null) flight(freePass, FREE_COLOR, false);
+    // (One beyond the edge of the planet is drawn with the way out.)
+    const direct = (pass: MoonEncounter | null, orbit: OrbitState): pass is MoonEncounter =>
+      pass?.enter != null && pass.body.parent === orbit.bodyId;
+    if (direct(freePass, o)) flight(freePass, FREE_COLOR, false);
     leave(o, FREE_COLOR, false, '');
     const own = 1 + patches.length;
     lines.unshift([FREE_COLOR, 'solid', '現在の軌道'], ...patches.splice(0));
@@ -2105,10 +2182,10 @@ export function mountFlightMap(
       pick: number | null = null
     ) => {
       const orbit = here(b.preview.orbit),
-        pass = b === leading ? planPass : followEncounter(b.preview.orbit);
+        pass = b === leading ? planPass : passAhead(b.preview.orbit);
       if (pick !== null) tracks.set(pick, orbit);
       const who = b.kind === 'draft' ? '案：' : b.number ? '◇ ' + b.number + '：' : '噴射後：';
-      if (pass?.enter != null) flight(pass, color, style, pick, who);
+      if (direct(pass, orbit)) flight(pass, color, style, pick, who);
       else path(mapConic(orbit, FARTHEST, conicPoint), color, style, {air: orbit, pick});
       leave(b.preview.orbit, color, style, b.kind === 'draft' ? '案の ' : '', who);
     };
@@ -2156,7 +2233,7 @@ export function mountFlightMap(
       ...SATELLITES.filter(s => s.orbitRadius * scale < Math.hypot(w, h) && s.orbitRadius * scale > 12).map(
         s => named('モナカの軌道', s)
       ),
-      ...(solar ? ['母星の軌道'] : [])
+      ...(solar ? ['惑星の軌道'] : [])
     ];
     if (near.length) lines.push(['#6d7784', 'solid', near.join('・')]);
     const finite = burn?.preview.finite;
@@ -2295,11 +2372,14 @@ export function mountFlightMap(
         leading?.kind === 'draft' ? '案のモナカ最接近 ' : 'モナカ最接近 '
       ]
     ] as const) {
-      if (!e || solar) continue;
+      if (!e || solar !== (e.body.parent === SUN.id)) continue;
       const seen = focus === e.body.id,
         moon = place3(e.body.id),
-        [mx, my] = project(seen ? moon : e.moon),
-        own = seen ? e.position.clone().sub(e.moon).add(moon) : e.position;
+        // Both as seen from the Sun, where they meet there.
+        shift = solar ? place3(SUN.id).clone().sub(bodyState(SUN, e.time).position) : new T.Vector3(),
+        then = e.moon.clone().add(shift),
+        [mx, my] = project(seen ? moon : then),
+        own = seen ? e.position.clone().sub(e.moon).add(moon) : e.position.clone().add(shift);
       if (seen && e.enter === null) continue;
       if (!seen) {
         ctx.strokeStyle = '#c9ced6';
@@ -2309,19 +2389,25 @@ export function mountFlightMap(
         ctx.arc(mx, my, Math.max(5, e.body.radius * scale), 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
-        if (e.enter === null) path([own, e.moon], color, true);
+        if (e.enter === null) path([own, then], color, true);
         want(
           'moon-then',
           mx,
           my + Math.max(5, e.body.radius * scale) + 3,
-          named('そのときのモナカ', e.body),
+          namedPlace('そのときのモナカ', e.body),
           '#c9ced6',
           0,
           1,
           4
         );
       }
-      marker(own, named(name, e.body) + passText(e) + '\nあと ' + untilText(e.time - time), color, null, 1.8);
+      marker(
+        own,
+        namedPlace(name, e.body) + passText(e) + '\nあと ' + untilText(e.time - time),
+        color,
+        null,
+        1.8
+      );
     }
     for (const {way, color, name} of homeward.slice(-1)) {
       const {position, time: when} = way;
@@ -2606,6 +2692,9 @@ export function mountFlightMap(
       b.setAttribute('aria-pressed', String(b.dataset.focus === focus));
       if (b.dataset.focus === 'target') b.disabled = !vessels.some(v => v.target);
     }
+    const centredOn = isBodyId(focus) || focus === 'system' || focus === 'site' ? focus : '';
+    if (bodyChoice.value !== centredOn) bodyChoice.value = centredOn;
+    bodyChoice.classList.toggle('chosen', !!centredOn);
   }
   return {
     moonWarp,

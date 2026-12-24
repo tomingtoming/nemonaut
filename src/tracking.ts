@@ -7,7 +7,7 @@ import {centerOfMass} from './center-of-mass.js';
 import {recoveryStatus} from './vessel-recovery.js';
 import {spec} from './catalog.js';
 import {loadFlight, saveFlight, type SavedFlight} from './flight-save.js';
-import {fleet, canControl, selectVessel} from './fleet.js';
+import {fleet, canControl, crewed, selectVessel} from './fleet.js';
 import {playerName} from './player-name.js';
 const anchor = (v: {parts: readonly (Shaped & {id: string})[]}): string =>
   (v.parts.find(p => spec(p).control) || v.parts[0]).id;
@@ -39,6 +39,11 @@ export function trackingList(
       surfaceSpeed: surfaceRelativeVelocity(centerOfMass(v), v.vel, v.universalTime).length(),
       time: v.time,
       controllable: canControl(v),
+      /** The craft that is flown, or was last. */
+      active: i === 0,
+      crewed: crewed(v),
+      stable: v.orbit.stable && !v.landed && !v.crashed,
+      landed: v.landed,
       pendingBurns: pendingBurns(v),
       recovery: recoveryStatus(v),
       status: v.crashed ? '損傷' : v.landed ? '着地' : v.orbit.stable ? '周回軌道' : '飛行中'

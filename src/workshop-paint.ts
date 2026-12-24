@@ -18,12 +18,15 @@ import {
 import {LIVERY_SCHEMES, lettered, liveryScheme, schemeLivery} from './livery-schemes.js';
 import {drawLiveryPicture} from './livery-picture.js';
 import {previewLivery} from './workshop-livery.js';
+import {descendants} from './core.js';
+import {partName} from './shape-names.js';
 import {symmetryTargets} from './symmetry.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, notify, errorMessage} from './ui-common.js';
 import {checkpoint} from './workshop-undo.js';
 import {playerName} from './player-name.js';
+import {markClick, marking, markPage, marksRebuilt, openMarks} from './workshop-marks.js';
 
 const FINISH_NAMES: Record<LiveryFinish, string> = {
     gloss: '艶あり',
@@ -38,6 +41,8 @@ interface PaintTool {
   open: HTMLButtonElement;
   /** The part whose own paint is edited; null: the craft's. */
   part: string | null;
+  /** With everything that is joined on to it, away from the craft's first part. */
+  onward: boolean;
   update(): void;
 }
 let tool: PaintTool | null = null;
@@ -50,6 +55,11 @@ function current(): Livery {
     own = part ? readLivery(part.paint) : null;
   return own?.own ? own.livery : (craftLivery(state.parts)?.livery ?? unpainted(state.parts));
 }
+/** The parts the panel paints when one is chosen: it and its symmetry group, and what is joined on to them. */
+function reached(id: string): Set<string> {
+  const own = symmetryTargets(state.parts, id, state.linkSymmetry).map(p => p.id);
+  return new Set(tool?.onward ? own.flatMap(key => [...descendants(state.parts, key)]) : own);
+}
 /** Puts a livery on the craft, or on the chosen part and its symmetry group (null: back to the craft's). */
 function commit(livery: Livery | null) {
   if (state.flight || state.atCenter || !state.parts.length) return;
@@ -57,11 +67,7 @@ function commit(livery: Livery | null) {
     const id = tool?.part ?? null,
       next =
         id && partOf(id)
-          ? paintParts(
-              state.parts,
-              new Set(symmetryTargets(state.parts, id, state.linkSymmetry).map(p => p.id)),
-              livery
-            )
+          ? paintParts(state.parts, reached(id), livery)
           : livery
             ? paintCraft(state.parts, livery)
             : state.parts;
@@ -76,10 +82,14 @@ function commit(livery: Livery | null) {
   tool?.update();
 }
 /** Whether the paint panel is open on single parts: a press on a part then chooses it and does not lift it. */
-export const painting = (): boolean => !!tool && showing() && tool.part !== null;
+export const painting = (): boolean => !!tool && showing() && (marking() || tool.part !== null);
 /** While painting() a click on a part chooses it. Returns whether the click was taken. */
 export function paintClick(id: string | null): boolean {
   if (!tool || !painting()) return false;
+  if (marking()) {
+    markClick();
+    return true;
+  }
   if (id !== null) {
     tool.part = id;
     tool.update();
@@ -90,6 +100,7 @@ export function paintClick(id: string | null): boolean {
 export function openPaint(id: string) {
   if (!tool || state.flight) return;
   tool.part = id;
+  openMarks(false);
   if (tool.panel.hidden) tool.open.click();
   tool.update();
 }
@@ -107,6 +118,11 @@ export function wirePaint() {
     scope = make('div', 'paintScope'),
     whole = make('button', '', '機体全体'),
     single = make('button', '', '部品ごと'),
+    byHand = make('button', '', 'マーク'),
+    handPage = markPage(),
+    reach = make('div', 'paintReach'),
+    justOne = make('button', '', 'この部品だけ'),
+    onward = make('button', '', '先につながる全部'),
     subject = make('small', 'paintSubject'),
     back = make('button', 'paintBack', '機体の塗装に戻す'),
     body = make('div', 'paintBody'),
@@ -117,14 +133,19 @@ export function wirePaint() {
     finishes = make('div', 'paintFinish'),
     places = make('div', 'paintPlaces'),
     letters = make('div', 'paintLetters');
-  open.type = whole.type = single.type = back.type = reset.type = others.type = 'button';
+  open.type = whole.type = byHand.type = single.type = back.type = reset.type = others.type = 'button';
   open.id = 'paintTool';
   open.setAttribute('aria-expanded', 'false');
   panel.id = 'paintPanel';
   panel.hidden = true;
   scope.setAttribute('role', 'group');
   scope.setAttribute('aria-label', '塗る範囲');
-  scope.append(whole, single);
+  scope.append(whole, single, byHand);
+  justOne.type = onward.type = 'button';
+  onward.title = 'この部品と、この部品に付いている部品をぜんぶ塗ります';
+  reach.setAttribute('role', 'group');
+  reach.setAttribute('aria-label', '部品の範囲');
+  reach.append(justOne, onward);
   schemes.setAttribute('role', 'group');
   schemes.setAttribute('aria-label', '塗装のデザイン');
   finishes.setAttribute('role', 'group');
@@ -143,6 +164,7 @@ export function wirePaint() {
       commit({
         ...schemeLivery(s, was.name),
         shows: was.shows,
+        wear: was.wear,
         number: was.number && was.number !== liveryScheme(was.scheme).number ? was.number : s.number
       });
     };
@@ -194,6 +216,15 @@ export function wirePaint() {
     places.append(label);
     return {label, text, input};
   });
+  // How much it has been through: from the works to the end of a long career.
+  const worn = make('label', 'paintWear'),
+    wear = make('input');
+  wear.type = 'range';
+  wear.min = '0';
+  wear.max = '100';
+  wear.oninput = () => preview({...current(), wear: Number(wear.value) / 100});
+  wear.onchange = () => commit({...current(), wear: Number(wear.value) / 100});
+  worn.append(make('span', '', '使い込み'), wear);
   const mark = (key: 'name' | 'number' | 'emblem', title: string, length: number) => {
     const row = make('div'),
       label = make('label'),
@@ -237,8 +268,8 @@ export function wirePaint() {
     number: mark('number', '番号', NUMBER_LENGTH),
     emblem: mark('emblem', '宇宙機関の旗', 0)
   };
-  body.append(schemes, others, colors, reset, finishes, places, letters);
-  panel.append(scope, subject, back, body);
+  body.append(schemes, others, colors, reset, finishes, places, worn, letters);
+  panel.append(scope, reach, subject, back, body, handPage);
   let all = false;
   others.onclick = () => {
     all = true;
@@ -256,12 +287,24 @@ export function wirePaint() {
       s = liveryScheme(l.scheme),
       kind = state.parts.length ? craftKind(state.parts) : 'rocket',
       code = liveryCode({...l, name: '', number: ''});
-    whole.setAttribute('aria-pressed', String(!alone));
-    single.setAttribute('aria-pressed', String(alone));
-    subject.hidden = !alone || !!one;
-    subject.textContent = document.body.classList.contains('touch')
-      ? '塗る部品をタップしてください'
-      : '塗る部品をクリックしてください';
+    const marks_ = marking();
+    whole.setAttribute('aria-pressed', String(!alone && !marks_));
+    single.setAttribute('aria-pressed', String(alone && !marks_));
+    byHand.setAttribute('aria-pressed', String(marks_));
+    handPage.hidden = !marks_;
+    if (marks_) {
+      reach.hidden = subject.hidden = back.hidden = body.hidden = true;
+      return;
+    }
+    reach.hidden = !alone;
+    justOne.setAttribute('aria-pressed', String(!tool.onward));
+    onward.setAttribute('aria-pressed', String(tool.onward));
+    subject.hidden = !alone || (!!one && !tool.onward);
+    subject.textContent = one
+      ? '「' + partName(one) + '」から先の ' + reached(one.id).size + ' 部品を塗ります'
+      : document.body.classList.contains('touch')
+        ? '塗る部品をタップしてください'
+        : '塗る部品をクリックしてください';
     back.hidden = !(one && readLivery(one.paint)?.own);
     body.hidden = alone && !one;
     if (body.hidden) return;
@@ -289,6 +332,7 @@ export function wirePaint() {
       text.textContent = s.lines[i] ?? '';
       input.value = String(Math.round(l.places[i] * 100));
     });
+    wear.value = String(Math.round(l.wear * 100));
     letters.hidden = alone || !state.parts.length;
     if (letters.hidden) return;
     marks.name.text.placeholder = playerName(lettersOf($('#craftName', 'input').value)) || '機名なし';
@@ -303,12 +347,27 @@ export function wirePaint() {
           key === 'number' ? lettered(l, lettersOf($('#craftName', 'input').value)).number : l[key];
     }
   }
-  tool = {panel, open, part: null, update};
+  tool = {panel, open, part: null, onward: false, update};
+  for (const [button, all] of [
+    [justOne, false],
+    [onward, true]
+  ] as const)
+    button.onclick = () => {
+      if (tool) tool.onward = all;
+      update();
+    };
   whole.onclick = () => {
+    openMarks(false);
     if (tool) tool.part = null;
     update();
   };
+  byHand.onclick = () => {
+    if (tool) tool.part = null;
+    openMarks(true);
+    update();
+  };
   single.onclick = () => {
+    openMarks(false);
     if (tool) tool.part = state.selected && partOf(state.selected) ? state.selected : '';
     update();
   };
@@ -316,6 +375,8 @@ export function wirePaint() {
   open.onclick = () => {
     if (state.flight) return;
     panel.hidden = !panel.hidden;
+    // Closed, the panel lets go of the marks too.
+    if (panel.hidden) openMarks(false);
     open.classList.toggle('active', !panel.hidden);
     open.setAttribute('aria-expanded', String(!panel.hidden));
     update();
@@ -328,5 +389,6 @@ export function wirePaint() {
 }
 /** Brings the panel up to date with the craft (undo, another craft, a part placed). */
 export function updatePaint() {
+  marksRebuilt();
   if (showing()) tool?.update();
 }

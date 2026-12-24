@@ -31,6 +31,7 @@ import {
   type WingShape
 } from './shape.js';
 import {bodySkin, cutOffset, fromEdges, shellSkin, toEdges, wingSkin, type BodySkin} from './shape-skin.js';
+import {WALLS, sectionAt} from './shape-fit.js';
 import {definitionMount} from './surface-mount.js';
 import {
   hasSymmetryGeometry,
@@ -48,6 +49,8 @@ export interface ReshapeOptions {
    * -Y; of a wing, root and tip). The joints hold either way: then the rest of the craft makes way.
    */
   hold?: 'parent' | 'middle' | 'front' | 'rear';
+  /** How far the held point goes itself (m, in the craft's axes), where it does not hold quite still. */
+  carried?: readonly [number, number, number];
   makeId?: () => string;
   /** Bodies that change in the same stroke: the neighbours that stay flush at a joint. */
   also?: readonly {id: string; shape: PartShape}[];
@@ -71,7 +74,14 @@ export function reshape(
   parts: readonly FlightPart[],
   id: string,
   shape: PartShape,
-  {linked = true, hold = 'parent', makeId = () => randomId(), live = false, also = []}: ReshapeOptions = {}
+  {
+    linked = true,
+    hold = 'parent',
+    carried = [0, 0, 0],
+    makeId = () => randomId(),
+    live = false,
+    also = []
+  }: ReshapeOptions = {}
 ): FlightPart[] {
   const copy = live ? parts.map(p => ({...p})) : validateCraft({version: 1, parts: [...parts]}),
     selected = copy.find(p => p.id === id);
@@ -113,7 +123,7 @@ export function reshape(
   }
   editor.blend();
   if (hold !== 'parent') {
-    const motion = new T.Matrix4().makeTranslation(before.sub(held()));
+    const motion = new T.Matrix4().makeTranslation(before.sub(held()).add(new T.Vector3(...carried)));
     for (const p of editor.parts) {
       p.p = new T.Vector3(...p.p).applyMatrix4(motion).toArray();
       transformSymmetryFrames([p], motion);
@@ -292,6 +302,8 @@ class Editor {
     if (shape.kind === 'body' || shape.kind === 'shell')
       return this.onStack(p, child, shape, touch, local, inward);
     if (shape.kind === 'wing') return this.onWing(p, shape, touch, local);
+    // What stands on a cover (lane E) stays where it is.
+    if (shape.kind === 'cover') return () => {};
     // On a control surface: with its hinge.
     const old = nodePoint(nodes(p)[0]);
     return q => {
@@ -438,7 +450,7 @@ class Editor {
   blend() {
     const slopes = new Map<FlightPart, {front?: Slope; rear?: Slope}>();
     for (const child of this.parts) {
-      const joint = child.shape?.kind === 'body' ? nodeConnection(this.parts, child) : null,
+      const joint = nodeConnection(this.parts, child),
         parent = joint && this.parts.find(p => p.id === joint.parent);
       if (!joint || !parent || joint.ownNode > 1 || joint.parentNode > 1) continue;
       const shared = sharedSlope(
@@ -485,6 +497,38 @@ function turnedBetween(a: FlightPart, b: FlightPart): Turned | null {
 }
 const flush = (a: Section, b: Section) =>
   Math.abs(a.w - b.w) < FLUSH && Math.abs(a.h - b.h) < FLUSH && Math.abs(a.n - b.n) < 0.05;
+/**
+ * The slope a body takes from a neighbour that cannot give way (lane D: joint 'flow'): that of the neighbour's wall, a
+ * stage's shell or a stock part between its two diameters; level where nothing more is known of it.
+ */
+function givenSlope(
+  p: FlightPart,
+  end: BodyEnd,
+  from: FlightPart,
+  fromEnd: BodyEnd
+): [FlightPart, BodyEnd, Slope][] | null {
+  if (p.shape?.kind !== 'body' || p.shape.joint?.[end] !== 'flow' || p.shape.crease?.[end]) return null;
+  const turned = turnedBetween(p, from),
+    theirs = sectionAt(from, fromEnd === 'front' ? 0 : 1);
+  if (!turned || !theirs || bodySkin(p.shape).capped(end) || !flush(p.shape[end], theirs)) return null;
+  const {stackDiameters, size} = spec(from),
+    [front, rear] = stackDiameters ?? [null, null],
+    cone = front !== null && rear !== null ? (front - rear) / size[1] : (WALLS[from.type] ?? 0),
+    own: Slope =
+      from.shape?.kind === 'shell' ? shellSkin(from.shape).chord(fromEnd) : {w: cone, h: cone, x: 0, z: 0};
+  return [
+    [
+      p,
+      end,
+      {
+        w: own.w * turned.y,
+        h: own.h * turned.y,
+        x: own.x * turned.y * turned.x,
+        z: own.z * turned.y * turned.z
+      }
+    ]
+  ];
+}
 /** The slope both skins take at a joint, in each part's own axes; null where the joint is not a smooth one. */
 function sharedSlope(
   a: FlightPart,
@@ -492,8 +536,10 @@ function sharedSlope(
   b: FlightPart,
   bEnd: BodyEnd
 ): [FlightPart, BodyEnd, Slope][] | null {
-  if (a.shape?.kind !== 'body' || b.shape?.kind !== 'body') return null;
+  if (a.shape?.kind !== 'body') return b.shape?.kind === 'body' ? givenSlope(b, bEnd, a, aEnd) : null;
+  if (b.shape?.kind !== 'body') return givenSlope(a, aEnd, b, bEnd);
   if (a.shape.crease?.[aEnd] || b.shape.crease?.[bEnd]) return null;
+  if (a.shape.joint?.[aEnd] === 'free' || b.shape.joint?.[bEnd] === 'free') return null;
   const one = bodySkin(a.shape),
     two = bodySkin(b.shape),
     turned = turnedBetween(a, b);

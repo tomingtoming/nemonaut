@@ -616,8 +616,8 @@ def engine_sea_medium(ident='engineSeaMedium', level=0, D=1.25, H=1.4):
     p = Hero(ident, (D, H, D), 'EngineMount', level)
     top, pivot, y0 = H / 2, .15 * H, -H / 2
     plate = thrust_section(p, D, top, .115, (.215, .14, .5))
-    rt, re = .1, .4125
-    contour = bell_contour(pivot, rt, y0, re, 16, entry=34, exit=7)
+    rt, re = .1, .50
+    contour = bell_contour(pivot, rt, y0, re, 18, entry=37, exit=8)
     chamber = [(pivot, rt), (pivot + .02, rt + .003), (pivot + .07, .14), (pivot + .095, .15), (pivot + .175, .15)]
     y_inj = chamber[-1][0]
     ym = .075  # fuel manifold on the upper bell
@@ -998,7 +998,7 @@ def engine_sea_large(ident='engineSeaLarge', level=0, D=2.5, H=2.4):
     top, pivot, y0 = H / 2, .15 * H, -H / 2
     plate = thrust_section(p, D, top, .17, (.37, .25, .93), spokes=16, bolts=48)
     rt = .19
-    contour = bell_contour(pivot, rt, y0, .825, 18, entry=37, exit=7)
+    contour = bell_contour(pivot, rt, y0, 1.0, 19, entry=40, exit=9)
     chamber = [(pivot, rt), (pivot + .03, rt + .005), (pivot + .11, .265), (pivot + .15, .285), (pivot + .24, .285)]
     y_inj = chamber[-1][0]
     ends = [math.radians(35), math.radians(215)]

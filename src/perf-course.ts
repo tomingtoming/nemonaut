@@ -7,6 +7,7 @@
 // The player's game is saved first and nothing is written while the round is on; the page is loaded anew after it.
 import * as T from 'three';
 import {preset} from './catalog.js';
+import {poolGroup} from './craft-batch.js';
 import {Flight} from './core.js';
 import {frozenLivery} from './craft-livery.js';
 import {setSkinDetail, skinDetailNow} from './dress.js';
@@ -170,7 +171,8 @@ async function pictureCosts(): Promise<Pick<CourseRow, Kind | 'cpu'>> {
   pipeline.governor.restart(performance.now());
   const draw = (kind: Kind, n: number) => {
     setSkinDetail(kind === 'plain' ? 'plain' : 'full');
-    craftRoot.visible = kind !== 'empty';
+    // (its parts are drawn by the pools, not by the craft's own objects)
+    craftRoot.visible = poolGroup().visible = kind !== 'empty';
     // Once unseen: programs, and whatever the last frame left to be done.
     pipeline.render(scene, camera);
     finished();
@@ -178,7 +180,7 @@ async function pictureCosts(): Promise<Pick<CourseRow, Kind | 'cpu'>> {
     for (let i = 0; i < n; i++) pipeline.render(scene, camera);
     const sent = performance.now();
     finished();
-    craftRoot.visible = true;
+    craftRoot.visible = poolGroup().visible = true;
     return {whole: (performance.now() - start) / n, cpu: (sent - start) / n};
   };
   const first = Math.max(draw('full', 2).whole, 1),

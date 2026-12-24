@@ -212,7 +212,10 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
   const selectedPart = () => page.evaluate(() => !!document.querySelector('#selection .parttitle'));
   progress(`${name}: load`);
   await page.goto(url);
-  await page.waitForTimeout(7000);
+  await page.waitForFunction(() => document.getElementById('boot')?.classList.contains('done'), null, {
+    timeout: 60000
+  });
+  await page.waitForTimeout(1500);
   const renderer = await page.evaluate(() => {
     const gl = document.createElement('canvas').getContext('webgl2'),
       info = gl?.getExtension('WEBGL_debug_renderer_info');

@@ -1,5 +1,6 @@
 // The shelf of sub-assemblies as it is stored in the browser (part-shelf.ts shows it). Pure.
 import {placeBranch, type PartBranch} from './assembly-branch.js';
+import {readSave} from './paint-save.js';
 import {validateCraft} from './core.js';
 
 export const SHELF_LIMIT = 40,
@@ -15,7 +16,7 @@ export function readShelf(raw: string | null): ShelfItem[] {
   if (!raw || raw.length > MAX_SHELF_LENGTH) return [];
   let stored: unknown;
   try {
-    stored = JSON.parse(raw);
+    stored = readSave(raw);
   } catch {
     return [];
   }

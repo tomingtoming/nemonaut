@@ -60,8 +60,9 @@ export function untilText(seconds: number | null | undefined): string {
   if (seconds < 59.5) return seconds.toFixed(seconds < 9.95 ? 1 : 0) + '秒';
   return formatDuration(seconds);
 }
-/** Mission time, h:mm:ss. */
+/** Mission time, h:mm:ss; a long one in days. */
 export function clockText(seconds: number): string {
+  if (seconds >= 48 * 3600) return formatDuration(seconds);
   const s = Math.max(0, Math.floor(seconds)),
     two = (n: number) => String(n).padStart(2, '0');
   return Math.floor(s / 3600) + ':' + two(Math.floor(s / 60) % 60) + ':' + two(s % 60);

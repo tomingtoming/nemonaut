@@ -3,8 +3,9 @@
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
 import {targetMoon, targetMoonOrbit} from './moon-target.js';
-import {MOON, satelliteById, type Satellite} from './bodies.js';
-import {named} from './body-names.js';
+import {AZUKI, MOON, PRIMARY, SUN, satelliteById, type Satellite} from './bodies.js';
+import {passAhead} from './moon-leaving.js';
+import {named, namedPlace} from './body-names.js';
 import * as T from 'three';
 import {inWater} from './flight-situation.js';
 import {transit} from './transition-veil.js';
@@ -130,7 +131,9 @@ export function updateOrbit() {
           : o.energy >= 0
             ? '脱出軌道'
             : o.periapsis < 0
-              ? 'このままだと地表へもどる道すじ'
+              ? o.bodyId === SUN.id
+                ? 'このままだと太陽に落ちる道すじ'
+                : 'このままだと地表へもどる道すじ'
               : 'このままだと大気へもどる道すじ');
   showOrbitDetail(o);
   if (!$('#orbitOverlay', 'section').hidden) updateOrbitPlan(o);
@@ -398,7 +401,7 @@ function draftPreview(f: Flight, base: DraftBase): ManeuverPreview {
   const met = followEncounter(orbit);
   if (met?.enter != null && preview.universalTime >= met.enter)
     throw Error(
-      named('その前にモナカの重力圏に入ります。モナカの重力圏に入る前の時刻にしてください', met.body)
+      namedPlace('その前にモナカの重力圏に入ります。モナカの重力圏に入る前の時刻にしてください', met.body)
     );
   return preview;
 }
@@ -673,10 +676,11 @@ function followPlans(): void {
 }
 /** The moon a flight is on its way to: its path meets it, or its next plan goes there; else the targeted one, or the first. */
 function moonAhead(f: Flight, o: OrbitState): Satellite {
-  const met = followEncounter(o),
+  const met = passAhead(o),
     to = pending(f) ? f.maneuver?.departure : undefined;
   return (
-    (met?.enter != null ? met.body : null) ?? (to ? (satelliteById(to.body) ?? MOON) : (targetMoon() ?? MOON))
+    (met?.enter != null ? satelliteById(met.body.id) : null) ??
+    (to ? (satelliteById(to.body) ?? MOON) : (targetMoon() ?? MOON))
   );
 }
 /** The way to a moon and back, for the map's card of the moon, its panel and the planner. */
@@ -686,7 +690,9 @@ const moonDoor = {
     const f = state.flight;
     if (!f) return null;
     const o = orbitOf(f);
-    const to = goal ?? moonAhead(f, o),
+    // About the Sun there is no way to the moons of home: what lies ahead there is a planet.
+    const wanted = goal ?? moonAhead(f, o),
+      to = o.bodyId === SUN.id && wanted.parent !== SUN.id ? AZUKI : wanted,
       later = chained ? laterMoonStep(f, o) : null,
       step = later && (!goal || later.moon === goal) ? later : moonStep(f, o, to);
     // On the way there, with the burn into its orbit planned already.
@@ -731,7 +737,9 @@ const moonDoor = {
         followFlight(f);
         selected = chainOf(f).later.length;
       } else {
-        const node = moonStepNode(f, o, wanted, goal ?? moonAhead(f, o));
+        const ahead = goal ?? moonAhead(f, o),
+          to = o.bodyId === SUN.id && ahead.parent !== SUN.id ? AZUKI : ahead,
+          node = moonStepNode(f, o, wanted, to);
         stopBurnExecution('マニューバの変更');
         if (fixPlan(f, node)) said = '今までのマニューバと入れ替えました。';
       }
@@ -755,8 +763,8 @@ function laterMoonStep(f: Flight, o: OrbitState): MoonStep | null {
   if (!planCount(f) || (!pending(f) && !later.length) || later.some(p => p.place.at === 'moon')) return null;
   const base = lastOrbit(f, o),
     met = base && followEncounter(base);
-  if (!base || met?.enter == null) return null;
-  const moon = met.body;
+  const moon = met?.enter != null ? satelliteById(met.body.id) : null;
+  if (!base || !moon) return null;
   let refusal = planCount(f) >= CHAIN_LIMIT ? 'マニューバは' + CHAIN_LIMIT + '件までです' : '';
   try {
     captureEstimate(base);
@@ -1113,7 +1121,7 @@ function replanPreview(f: Flight, node: ManeuverNodeRecord, ahead: PlanForecast)
   return {preview: at({universalTime}, components), recomputed: false};
 }
 const moonKind = (node: ManeuverNodeRecord): MoonStepKind =>
-  node.departure ? 'departure' : node.capture ? 'capture' : 'return';
+  node.departure && node.departure.body !== PRIMARY.id ? 'departure' : node.capture ? 'capture' : 'return';
 function replanChoice(ahead: PlanForecast): RetimeChoice | null {
   const f = state.flight,
     node = f?.maneuver;

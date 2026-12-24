@@ -7,6 +7,7 @@
 //   listBackups(...)     the backups in the browser, one entry per moment; readBackup checks one,
 //                        restoreBackup puts one back through applyGameFile, backupFiles writes one out.
 // A bare game save (the text under GAME_KEY, as an older build stores it) is accepted as a file too.
+import {readSave, saveText} from './paint-save.js';
 import {saveKind, isSaveKind} from './app-id.js';
 import {validateGame, type CenteredGame, type SavedGame} from './game-save.js';
 import {
@@ -144,14 +145,14 @@ export function readGameFile(source: string): GameFileContent {
     throw Error('ファイルが大きすぎます');
   let data: GameFileInput | null;
   try {
-    data = JSON.parse(source, plain);
+    data = readSave(source);
   } catch {
     throw Error('ファイルを読めません（JSONではありません）');
   }
   if (!isRecord(data)) throw Error('Nemonautのゲームファイルではありません');
   // A bare game save, as it lies in the browser's storage.
   if (isSaveKind(data.kind, 'game')) {
-    const bare: SavedGame = JSON.parse(source, plain);
+    const bare: SavedGame = readSave(source);
     return {
       build: '',
       exportedAt: '',
@@ -268,10 +269,10 @@ export function applyGameFile(
     consume = []
   }: {stamp?: number; keepBackup?: boolean; consume?: readonly string[]} = {}
 ): {backups: string[]} {
-  const game = JSON.stringify(content.game),
+  const game = saveText(content.game),
     next: [key: string, value: string][] = [];
-  if (content.designs) next.push([DESIGN_LIBRARY_KEY, JSON.stringify(content.designs)]);
-  if (content.quickSave) next.push([QUICK_SAVE_KEY, JSON.stringify(content.quickSave)]);
+  if (content.designs) next.push([DESIGN_LIBRARY_KEY, saveText(content.designs)]);
+  if (content.quickSave) next.push([QUICK_SAVE_KEY, saveText(content.quickSave)]);
   if (content.language) next.push([LANG_KEY, content.language]);
   if (content.audio) next.push([AUDIO_KEY, JSON.stringify(content.audio)]);
   if (content.autoWarp !== null) next.push([AUTO_WARP_KEY, content.autoWarp ? '1' : '0']);
@@ -353,7 +354,7 @@ function backupText(storage: Pick<Storage, 'getItem'>, key: string, max: number)
 // JSON.parse gives `any`, as everywhere a stored text is read; the caller names what it is checked as.
 function parsedBackup(raw: string) {
   try {
-    return JSON.parse(raw, plain);
+    return readSave(raw);
   } catch {
     throw Error('JSONではありません');
   }
@@ -406,7 +407,7 @@ export function restoreBackup(
     const raw = storage.getItem(GAME_KEY);
     try {
       if (raw === null || raw.length > MAX_SAVE_LENGTH) throw Error();
-      const saved: SavedGame = JSON.parse(raw, plain);
+      const saved: SavedGame = readSave(raw);
       game = validateGame(saved);
     } catch {
       throw Error('現在のゲームの保存を読めないため、設計一覧だけのバックアップは戻せません');

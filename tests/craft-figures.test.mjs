@@ -7,6 +7,7 @@ import {bodyUp} from '../dist/celestial.js';
 import {preset, spec} from '../dist/catalog.js';
 import {
   crookedWheels,
+  stanceOf,
   liftOffOf,
   strengthOf,
   waterlineOf,
@@ -137,4 +138,18 @@ test('an aircraft holds its nose in the wind with its fin, not without', () => {
   for (const name of ['sport-jet', 'regional-twin', 'plane']) assert.ok(hold(preset(name)) > 1, name);
   const upright = p => Math.abs(new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y) < 0.5;
   assert.ok(hold(preset('sport-jet').filter(p => !(spec(p).wing && upright(p)))) < 0.8);
+});
+test('how far a craft leans on its wheels before it falls', () => {
+  const lean = parts => stanceOf(parts, weightOf(parts)),
+    deg = v => (v * 180) / Math.PI;
+  for (const name of ['sport-jet', 'regional-twin', 'heavy-lifter', 'plane', 'scout-rover']) {
+    const s = lean(preset(name));
+    assert.ok(deg(s.side) > 16 && deg(Math.min(s.back, s.fore)) > 3, name + ' ' + JSON.stringify(s));
+  }
+  const jet = preset('sport-jet'),
+    narrow = jet.map(p => (p.type === 'gearMainLight' ? {...p, p: [p.p[0] * 0.3, p.p[1], p.p[2]]} : p)),
+    early = jet.map(p => (p.type === 'gearMainLight' ? {...p, p: [p.p[0], p.p[1], p.p[2] + 1.5]} : p));
+  assert.ok(deg(lean(narrow).side) < 16);
+  assert.ok(lean(early).back < 0, 'its weight lies behind the wheels');
+  assert.equal(lean(jet.filter(p => !spec(p).wheel)), null);
 });

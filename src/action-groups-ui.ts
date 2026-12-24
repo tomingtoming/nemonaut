@@ -4,6 +4,7 @@
 // time warp alone. No import-time side effects.
 import {groupMembers} from './action-groups.js';
 import {fireActionGroup, groupNotice} from './action-group-fire.js';
+import {SHUT_IN, wingsShutIn} from './enclosed.js';
 import {canControl} from './fleet.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -14,6 +15,8 @@ import {beforePartOperation, partWindowPanels} from './flight-panels.js';
 export function fireGroup(group: number): void {
   const f = state.flight;
   if (!f || state.atCenter || !canControl(f) || !groupMembers(f.parts, group).length) return;
+  const members = groupMembers(f.parts, group),
+    shut = wingsShutIn(f.parts);
   beforePartOperation();
   const result = fireActionGroup(f, group);
   if (result.separated) {
@@ -23,5 +26,10 @@ export function fireGroup(group: number): void {
     partWindowPanels().partWindows.update();
     if (result.ran.length) gameAudio().play('click');
   }
-  notify(groupNotice(group, result.ran));
+  // Nothing done, and a solar wing among them has no room: that is why.
+  notify(
+    !result.ran.length && members.some(m => m.operation === 'solarOpen' && shut.has(m.id))
+      ? SHUT_IN
+      : groupNotice(group, result.ran)
+  );
 }

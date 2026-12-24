@@ -88,7 +88,7 @@ function twinProbes(thrusting: boolean): Part[] {
 /** The Moon ship on the ground, its descent done: one press of Space lifts the upper stage off the lower. */
 function moonAscent(): Part[] {
   const c = new CraftBuilder('vab'),
-    motor = moonShip(c, returnPod(c, 5.74, 2, 3), 0);
+    motor = moonShip(c, returnPod(c, 6.6, 2, 3), 0);
   // Without the engine that brought it down, the first stage is the way up.
   return foil(
     c

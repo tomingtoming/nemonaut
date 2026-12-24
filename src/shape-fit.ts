@@ -9,6 +9,7 @@ import {
   type Bay,
   type BodyEnd,
   type BodyShape,
+  type CoverShape,
   type Cap,
   type Cut,
   type PartShape,
@@ -182,16 +183,58 @@ export function limitCut(wing: WingShape, cut: Cut): Cut {
     chord: within(cut.chord, CUT.chord)
   };
 }
+/** A cover within its limits: tapers that would meet give way alike. */
+export function limitCover(s: CoverShape): CoverShape {
+  const {cover} = SHAPE_LIMITS,
+    length = within(s.length, cover.length),
+    front = within(s.front, [0, length]),
+    rear = within(s.rear, [0, length]),
+    k = Math.min(1, length / Math.max(1e-6, front + rear));
+  return {
+    ...s,
+    length,
+    width: within(s.width, cover.width),
+    height: within(s.height, cover.height),
+    // (Rounded down: the canonical form's millimetres must not add up to more than the whole.)
+    front: k < 1 ? Math.floor(front * k * 1000) / 1000 : front,
+    rear: k < 1 ? Math.floor(rear * k * 1000) / 1000 : rear
+  };
+}
 export function limitShape(shape: PartShape): PartShape {
   if (shape.kind === 'body') return normalizeShape(limitBody(shape));
   if (shape.kind === 'shell') return normalizeShape(limitShell(shape));
+  if (shape.kind === 'cover') return normalizeShape(limitCover(shape));
   return normalizeShape(shape.kind === 'wing' ? limitWing(shape) : shape);
 }
 
+/** How much a pod's wall narrows forward at its foot (m of width per m): what flows on from it goes on at that. */
+export const WALLS: Readonly<Record<string, number>> = {capsule: -0.35};
+/**
+ * Round ends (front, rear; m) of stock parts whose interface the catalogue leaves open: what is put on them, or told to
+ * go with them, takes this size.
+ */
+const ROUND_ENDS: Readonly<Record<string, readonly [number | null, number | null]>> = {
+  capsule: [null, 1.25],
+  probe: [1.25, 1.25],
+  cockpit: [null, 1.25],
+  lightCabin: [null, 1.25],
+  cockpitFighter: [null, 1.25],
+  cockpitLarge: [null, 3.75],
+  transportCockpit: [null, 6],
+  heatShieldSmall: [1.25, 1.25],
+  heatShield: [2, 2],
+  heatShieldLarge: [2.5, 2.5],
+  dockingPortSmall: [0.625, 0.625],
+  dockingPort: [1.25, 1.25],
+  cargoBay: [6, 6]
+};
 /** The cross-section a part offers at an end, whatever kind of part it is; null where it declares none. */
 export function sectionAt(part: Shaped, node: number): Section | null {
   const profile = attachmentProfile(part, node);
-  if (!profile) return null;
+  if (!profile) {
+    const round = part.shape ? null : (ROUND_ENDS[part.type]?.[node] ?? null);
+    return round === null ? null : {w: round, h: round, n: 2};
+  }
   if (profile.shape === 'circle') return {w: profile.diameter, h: profile.diameter, n: 2};
   if (profile.shape === 'rectangle') return {w: profile.width, h: profile.height, n: SECTION.round[1]};
   return {w: profile.width, h: profile.height, n: profile.round};

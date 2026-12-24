@@ -3,8 +3,8 @@
 
 /** Zoom limits of the map extent (metres), shared by the wheel and the pinch. */
 export const MAP_EXTENT_MIN = 10000,
-  /** Three times as far out as the outermost orbit about the Sun. */
-  MAP_EXTENT_MAX = 4e10;
+  /** Beyond the outermost orbit about the Sun. */
+  MAP_EXTENT_MAX = 6e10;
 
 export function clampExtent(extent: number): number {
   return Math.min(MAP_EXTENT_MAX, Math.max(MAP_EXTENT_MIN, extent));

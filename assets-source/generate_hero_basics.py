@@ -143,16 +143,35 @@ def probe(ident='probe', level=0):
         # Posts between the bays.
         p.box((0, 0, .575), (.028, .292, .06), 'aluminium', .004, f @ turn('Y', math.pi / 8))
         if kind == 0:
-            p.box((0, 0, .545), (w, .25, .09), 'graphite', .008, f)
-            for j in range(7 if p.fine else 3):
-                p.box((0, -.09 + j * (.03 if p.fine else .09), .594), (w * .84, .018, .006), 'white', 0, f @ move(0, 0, 0))
+            # Louvres over a radiator, some of them open, in a frame.
+            p.box((0, 0, .540), (w, .25, .08), 'graphite', .008, f)
+            for s_ in (-1, 1):
+                p.box((s_ * (w / 2 - .012), 0, .589), (.024, .25, .022), 'aluminium', .003, f)
+                p.box((0, s_ * .1145, .589), (w - .04, .021, .022), 'aluminium', .003, f)
+            count = 8 if p.fine else 3
+            for j in range(count):
+                y = -.09 + (j + .5) * .18 / count
+                p.box((0, y, .588), (w - .05, .185 / count, .0025), 'white', 0, f @ move(0, y, .588) @ turn('X', -.62 if j in (3, 4, 5) else -.22) @ move(0, -y, -.588))
         elif kind == 1:
-            p.box((-.07, 0, .54), (.20, .24, .10), 'anodBlack', .008, f)
-            p.box((.10, -.03, .53), (.10, .17, .08), 'gloss', .008, f)
+            # A computer in a milled case on its flange, connectors along the foot; beside it a unit in foil.
+            p.box((-.072, .012, .536), (.196, .205, .085), 'anodBlack', .006, f)
+            p.box((-.072, .012, .500), (.214, .223, .018), 'aluminium', .002, f)
+            p.box((.108, -.004, .530), (.118, .185, .075), 'foilGold', .014, f)
             if p.fine:
-                for y in (-.07, 0, .07):
-                    p.lathe([(0, .016), (.008, .016, .001), (.008, .011), (.022, .011), (.022, 0)], 'steel', 16, (False, True), f @ move(-.11, y, .588) @ turn('X', math.pi / 2))
-                p.box((-.03, 0, .592), (.07, .15, .003), 'tag', 0, f)
+                for j in range(9):
+                    p.box((-.072 + (j - 4) * .0195, .036, .583), (.0055, .135, .012), 'anodBlack', .001, f)
+                p.box((-.072, -.060, .580), (.17, .028, .004), 'liner', .001, f)
+                for x, long in ((-.135, .05), (-.075, .035), (-.03, .025)):
+                    p.box((x + long / 2, -.060, .5822), (long, .0045, .001), 'graphite', 0, f)
+                for sx in (-1, 1):
+                    for y in (-.088, .112):
+                        p.bolt(f @ move(-.072 + sx * .100, y, .509) @ turn('X', math.pi / 2), .0045)
+                    p.box((.108, sx * .058 - .004, .530), (.121, .012, .078), 'ptfe', .004, f)
+                for x in (-.135, -.093, -.051, -.009, .108):
+                    # Connector, its backshell and the pigtail down to the loom.
+                    y = -.0905 if x < .05 else -.0965
+                    p.box((x, y - .004, .545), (.030, .014, .020), 'steel', .003, f)
+                    p.pipe([f @ V((x, y - .008, .545)), f @ V((x, y - .022, .552)), f @ V((x + .012, -.125, .588))], .0055, 'cable', 7, .012, ('in', 'in'))
         elif kind == 2:
             p.box((0, 0, .535), (w, .23, .07), 'ceramic', .012, f)
             for x in (-.09, .09):
@@ -160,19 +179,30 @@ def probe(ident='probe', level=0):
                 p.lathe([(0, .052), (.05, .048, .003), (.064, .058, .002), (.064, .05), (.03, .035), (.03, 0)], 'anodBlack', p.seg(28), (False, True), g)
                 p.lathe([(.034, .032), (.044, .018), (.046, 0)], 'darkGlass', p.seg(20), (False, True), g)
         else:
+            # Access panel under a quarter-turn latch each side, a grounding strap.
             p.box((0, 0, .54), (w, .25, .085), 'aluminium', .008, f)
-            p.box((0, 0, .584), (w * .82, .19, .006), 'gloss', .002, f)
+            p.box((0, 0, .584), (w * .86, .205, .006), 'gloss', .002, f)
             if p.fine:
                 for sx in (-1, 1):
-                    for y in (-.085, 0, .085):
-                        p.bolt(f @ move(sx * w * .38, y, .587) @ turn('X', math.pi / 2), .0055)
-                p.box((.08, .03, .588), (.07, .035, .002), 'accent', 0, f)
-        if p.fine:
-            # Loom along the lower edge, from bay to bay.
-            q = [f @ V((x, -.128, z)) for x, z in ((-.17, .588), (0, .598), (.17, .588))]
-            tube(p, q, .008, 'kapton', 8, .05)
-            for x in (-.11, .11):
-                p.box((x, -.128, .594), (.012, .024, .022), 'steel', .002, f)
+                    for y in (-.088, 0, .088):
+                        g = f @ move(sx * w * .39, y, .587) @ turn('X', math.pi / 2)
+                        p.lathe([(0, .0085), (.002, .0085, .0006), (.002, .006), (.0035, .006), (.0035, 0)], 'steel', 14, (False, True), g)
+                        p.box((0, .0036, 0), (.010, .0012, .002), 'void', 0, g)
+                p.box((-.045, .052, .5882), (.13, .030, .0012), 'liner', 0, f)
+                for y, long in ((.060, .10), (.052, .07), (.044, .085)):
+                    p.box((-.105 + long / 2, y, .5892), (long, .0035, .0006), 'graphite', 0, f)
+                p.box((.09, -.035, .5882), (.05, .05, .0012), 'yellow', 0, f)
+                p.box((.09, -.035, .5892), (.038, .006, .0006), 'graphite', 0, f @ move(.09, -.035, 0) @ turn('Z', .785) @ move(-.09, .035, 0))
+    if p.fine:
+        # The loom runs all the way round past the posts: a main bundle and a thinner one, laced and clamped.
+        p.torus(.606, .0115, -.127, 'cable', 96, 10)
+        p.torus(.609, .0060, -.1105, 'ptfe', 96, 7)
+        for a in angles(48, .02):
+            q = V((math.sin(a) * .606, -.127, math.cos(a) * .606))
+            p.lathe([(-.0022, .0112), (-.0022, .0130), (.0022, .0130), (.0022, .0112)], 'liner', 10, (False, False), along((math.cos(a), 0, -math.sin(a)), q))
+        for a in angles(8, math.pi / 8):
+            p.box((0, -.119, .608), (.020, .040, .030), 'aluminium', .004, turn('Y', a))
+            p.bolt(turn('Y', a) @ move(0, -.119, .6235) @ turn('X', math.pi / 2), .0045)
     return p
 
 
@@ -189,21 +219,36 @@ def battery(ident='battery', level=0):
     for s in (-1, 1):
         for i in range(15 if p.fine else 5):
             p.box((-.30 + i * (.6 / (14 if p.fine else 4)), y0 + .11, s * .208), (.012, .15, .022), 'graphite', 0)
-    p.box((0, y0 + .224, 0), (.70, .032, .42), 'cowl', .008)
-    p.box((0, y0 + .243, 0), (.60, .008, .32), 'white', .003)
-    for x in (-.2, .2):
-        p.box((x, y0 + .13, 0), (.035, .242, .436), 'strap', .004)
+    p.box((0, y0 + .222, 0), (.70, .030, .42), 'cowl', .008)
+    p.box((0, y0 + .239, 0), (.62, .006, .34), 'white', .002)
+    # Clamping bars across it with their captive bolts, a handrail along one side.
+    for x in (-.235, .235):
+        p.box((x, y0 + .243, 0), (.045, .016, .43), 'aluminium', .004)
+        for s in (-1, 1):
+            p.box((x, y0 + .13, s * .222), (.045, .225, .016), 'aluminium', .004)
+            p.lathe([(0, .017), (.004, .017, .001), (.004, .012), (.016, .012, .001), (.016, 0)], 'steel', p.seg(18), (False, True), move(x, y0 + .250, s * .155))
+            if p.fine:
+                p.lathe([(0, .0215), (.0015, .0215), (.0015, .016)], 'yellow', 24, (False, False), move(x, y0 + .2512, s * .155))
+    p.pipe([(-.15, y0 + .238, .125), (-.15, y0 + .3 - (.0085 if p.fine else .011), .125), (.15, y0 + .3 - (.0085 if p.fine else .011), .125), (.15, y0 + .238, .125)], .0085 if p.fine else .011, 'yellow', 10, .022, ('in', 'in'))
+    # Power connectors: locking rings, backshells, cables led down the case to the hull.
+    for s in (-1, 1):
+        f = move(s * .085, y0 + .241, -.055)
+        p.lathe([(0, .034), (.006, .034, .002), (.006, .026), (.020, .026, .002), (.022, .021), (.022, 0)], 'anodBlack', p.seg(24), (False, True), f)
         if p.fine:
-            p.box((x, y0 + .16, .222), (.05, .035, .012), 'steel', .003)
-    for s, m in ((-1, 'tag'), (1, 'anodBlack')):
-        f = move(s * .10, y0 + .246, -.09)
-        p.lathe([(0, .034), (.01, .034, .002), (.012, .026), (.040, .024, .004), (.054, .012), (.054, 0)], m, p.seg(24), (False, True), f)
-        if p.fine:
-            tube(p, [(s * .10, y0 + .275, -.10), (s * .10, y0 + .28, -.17), (s * .11, y0 + .20, -.232), (s * .11, y0 + .03, -.232)], .011, m if m == 'tag' else 'cable', 10, .04)
-    p.box((.06, y0 + .256, .09), (.13, .026, .08), 'anodBlack', .004)
-    p.box((.06, y0 + .270, .09), (.10, .003, .05), 'screen', 0)
-    p.box((-.09, y0 + .254, .09), (.09, .012, .06), 'accent', .002)
-    p.box((-.09, y0 + .280, .09), (.02, .040, .028), 'gloss', .004)
+            for a in angles(12):
+                p.box((0, 0, 0), (.006, .010, .004), 'steel', .001, f @ polar(a, .026, .013))
+            tube(p, [(s * .085, y0 + .255, -.055), (s * .085, y0 + .282, -.075), (s * .090, y0 + .262, -.215), (s * .095, y0 + .19, -.236), (s * .095, y0 + .02, -.236)], .0125, 'cable', 10, .035)
+            for y in (.17, .07):
+                p.box((s * .095, y0 + y, -.232), (.045, .016, .034), 'aluminium', .003)
+    if p.fine:
+        # Data plate, lifting points and the relief valve.
+        p.box((0, y0 + .2425, .045), (.17, .0015, .055), 'liner', 0)
+        for i, long in enumerate((.12, .09, .14, .07)):
+            p.box((-.075 + long / 2, y0 + .2435, .026 + i * .0125), (long, .0008, .004), 'graphite', 0)
+        p.lathe([(0, .016), (.008, .016, .002), (.012, .010), (.020, .010, .002), (.020, 0)], 'steel', 16, (False, True), move(.17, y0 + .242, -.02))
+        for x in (-.29, .29):
+            for z in (-.15, 0, .15):
+                p.bolt(move(x, y0 + .242, z), .006)
     return p
 
 

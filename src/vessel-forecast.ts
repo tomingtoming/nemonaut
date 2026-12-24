@@ -10,11 +10,14 @@ import {MOON, satelliteById} from './bodies.js';
 import {followCorrection} from './moon-correction.js';
 import {followEncounter} from './moon-encounter.js';
 import {homePeriapsis} from './lunar-return.js';
+import {boundFor, planetById} from './planet-mission.js';
 import {nodeTiming, spendsPlan} from './node-timing.js';
 import {planForecast, type BurnStrength, type PlanDrift, type PlanForecast} from './plan-forecast.js';
 /** The way to the Moon still passes it, and the way home still ends in the air: the limits its search keeps, and some more. */
 function stillArrives(node: ManeuverNodeRecord, after: OrbitState): boolean {
   if (node.departure) {
+    const planet = planetById(node.departure.body);
+    if (planet) return boundFor(after, planet) !== null;
     const pass = followEncounter(after);
     if (node.departure.mend !== undefined) {
       const moon = satelliteById(node.departure.body) ?? MOON,

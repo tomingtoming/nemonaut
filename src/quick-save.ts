@@ -3,6 +3,7 @@ import {showBrakeState} from './flight-controls.js';
 // session's temporary save, the browser save slot, and restoring a saved flight with its controls and
 // autopilot. No import-time side effects (the storage key is a constant string); app.ts calls wireQuickSave.
 import {QUICK_SAVE_KEY as flightSaveKey, MAX_QUICK_SAVE_LENGTH} from './game-storage.js';
+import {readSave, saveText} from './paint-save.js';
 import {worldFromFlight} from './world-save.js';
 import {loadFlight, type SavedFlight} from './flight-save.js';
 import {savedDemo, stoppedPilots} from './pilot-release.js';
@@ -28,7 +29,7 @@ export function quickSave() {
       notify('練習中の飛行を一時保存しました。練習終了・再読込で破棄されます。');
       return;
     }
-    localStorage.setItem(flightSaveKey, JSON.stringify(flightRecord()));
+    localStorage.setItem(flightSaveKey, saveText(flightRecord()));
     notify('飛行を保存しました · T+ ' + formatDuration(state.flight.time));
   } catch (e) {
     notify('飛行を保存できませんでした：' + errorMessage(e));
@@ -60,7 +61,7 @@ export function quickLoad() {
     // The restored flight is usually earlier than the game save. It becomes the game save here, as at
     // every other screen change: an autosave counts only as a continuation of the game save, never as a
     // step back in time, so without this a page that ends after F9 would lose the flight since F9.
-    if (restoreFlight(JSON.parse(raw))) persistWorkspace();
+    if (restoreFlight(readSave(raw))) persistWorkspace();
   } catch (e) {
     notify(errorMessage(e));
   } finally {

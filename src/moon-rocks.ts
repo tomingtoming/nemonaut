@@ -7,6 +7,10 @@
 //    while the rocks stay put on the ground.
 //  - The Moon is millions of metres from the world's origin, so the vertex stage works relative to the
 //    eye: the foot of a rock is solved on the sphere from the eye's height, in metres from the eye.
+//  - A rock is a block broken off something (broken-stone.ts), lying any way it fell. They lie in clusters, small
+//    ones round large ones, with little between; on the ice moon along the great cracks, which threw them up.
+//  - A block of ice is blue where it broke, white with frost on what faces up and along its worn edges, and lets
+//    some of the sun through.
 //  - A rock is lit in the vertex stage like the ground it lies on (airless: the sun, the sunlit ground's
 //    bounce on its shaded faces), with flat faces. Its shadow is the rock itself, drawn a second time flat
 //    on the ground along the sun's rays and all but black: a lunar shadow has no fill to speak of, so an
@@ -14,6 +18,8 @@
 import * as T from 'three';
 import {SUN_LIGHT} from './atmosphere.js';
 import {MOON, type Satellite} from './bodies.js';
+import {brokenBlock} from './broken-stone.js';
+import {iceWavesGLSL} from './ice-ground.js';
 import {SUNLIGHT} from './sunlight.js';
 import type {RenderTier} from './render-quality.js';
 import {noiseTextures} from './sky-noise.js';
@@ -22,71 +28,70 @@ import {terrainView} from './terrain-view.js';
 /** Period of the eye's wrapped position: every field's tile divides it (the ground tiles' DETAIL_PERIOD). */
 const PERIOD = 3200;
 /**
- * The two fields: tile width and the field's radius in metres (half a tile), rocks on `high` and on
- * `medium`, the range of sizes (half-widths in metres; small ones are by far the most), and the
- * subdivision of the rock's icosahedron on `high`.
+ * The two fields: tile width and the field's radius in metres (half a tile), rocks on `high` and on `medium` (most
+ * places stay empty: see `lies` in the shader), the range of sizes (half-widths in metres; small ones are by far
+ * the most).
  */
 const FIELDS = [
-  {tile: 50, high: 850, medium: 350, size: [0.035, 0.34], detail: 1},
-  {tile: 400, high: 1000, medium: 400, size: [0.22, 1.05], detail: 0}
+  {tile: 50, high: 1050, medium: 480, size: [0.03, 0.3]},
+  {tile: 400, high: 1350, medium: 660, size: [0.18, 1.1]}
 ] as const;
+/** Three blocks to a field, by their half-widths: a lump, a slab, a splinter. */
+const SHAPES: readonly (readonly [number, number, number])[] = [
+  [0.95, 0.72, 0.8],
+  [1, 0.42, 0.78],
+  [1.1, 0.5, 0.48]
+];
 const seeded = (seed: number) => () => {
   seed = (1664525 * seed + 1013904223) >>> 0;
   return seed / 4294967296;
 };
 /**
- * A lumpy stone of unit size, flat faces, its copy for the shadow in the same buffer (`shade` 1). The
- * lumps come from the vertex's own direction, so the corners shared by faces move together.
+ * A broken block of unit size with flat faces, and its copy for the shadow in the same buffer (`shade` 1).
+ * `rim`: 0 along a face's edges, 1 in its middle.
  */
-function rockGeometry(detail: number, count: number, tile: number, seed: number): T.InstancedBufferGeometry {
-  const source = new T.IcosahedronGeometry(1, detail).attributes.position,
-    lump = (x: number, y: number, z: number) => {
-      const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719 + seed) * 43758.5453;
-      return s - Math.floor(s);
-    },
-    positions: number[] = [],
+function rockGeometry(shape: number, cuts: number, count: number, tile: number, seed: number) {
+  const positions: number[] = [],
     normals: number[] = [],
-    shades: number[] = [],
-    a = new T.Vector3(),
-    b = new T.Vector3(),
-    c = new T.Vector3(),
-    face = new T.Vector3();
-  for (const shade of [1, 0])
-    for (let i = 0; i < source.count; i += 3) {
-      const corners = [a, b, c].map((v, k) => {
-        v.fromBufferAttribute(source, i + k);
-        const q = v.clone().multiplyScalar(4).round();
-        return v.multiplyScalar(0.72 + 0.5 * lump(q.x, q.y, q.z));
-      });
-      face.subVectors(b, a).cross(c.clone().sub(a)).normalize();
-      for (const v of corners) {
-        positions.push(v.x, v.y, v.z);
-        // Mostly the face's own normal: chipped stone, with the corners a little rounded.
-        const n = v.clone().normalize().multiplyScalar(0.35).addScaledVector(face, 0.65).normalize();
-        normals.push(n.x, n.y, n.z);
-        shades.push(shade);
-      }
-    }
+    marks: number[] = [],
+    random = seeded(seed + 31 * shape + 7),
+    put = (p: T.Vector3, n: T.Vector3, shade: number, rim: number) => {
+      positions.push(p.x, p.y, p.z);
+      normals.push(n.x, n.y, n.z);
+      marks.push(shade, rim);
+    };
+  const faces = brokenBlock(random, cuts, SHAPES[shape]);
+  for (const face of faces) {
+    const n = face[1].clone().sub(face[0]).cross(face[2].clone().sub(face[0])).normalize(),
+      middle = face.reduce((sum, p) => sum.add(p), new T.Vector3()).divideScalar(face.length);
+    for (let i = 1; i + 1 < face.length; i++)
+      for (const p of [face[0], face[i], face[i + 1]]) put(p, n, 1, 0);
+    face.forEach((p, i) => {
+      put(middle, n, 0, 1);
+      put(p, n, 0, 0);
+      put(face[(i + 1) % face.length], n, 0, 0);
+    });
+  }
   const geometry = new T.InstancedBufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute('shade', new T.Float32BufferAttribute(shades, 1));
+  geometry.setAttribute('mark', new T.Float32BufferAttribute(marks, 2));
   // Places on a jittered grid (no clumps, no rows), in an order that is random: a prefix thins evenly.
-  const random = seeded(seed),
+  const place = seeded(seed + 977 * shape),
     side = Math.ceil(Math.sqrt(count)),
     cells = Array.from({length: side * side}, (_, i) => i);
   for (let i = cells.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
+    const j = Math.floor(place() * (i + 1));
     [cells[i], cells[j]] = [cells[j], cells[i]];
   }
   const seeds = new Float32Array(count * 4);
   for (let i = 0; i < count; i++)
     seeds.set(
       [
-        (((cells[i] % side) + random()) / side) * tile,
-        ((Math.floor(cells[i] / side) + random()) / side) * tile,
-        random(),
-        random()
+        (((cells[i] % side) + place()) / side) * tile,
+        ((Math.floor(cells[i] / side) + place()) / side) * tile,
+        place(),
+        place()
       ],
       i * 4
     );
@@ -128,27 +133,43 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       noiseA: {value: noiseTextures().gradient}
     },
     group = new T.Group(),
-    fields: {geometry: T.InstancedBufferGeometry; count: number; tile: number}[] = [];
+    fields: {geometry: T.InstancedBufferGeometry; count: number; tile: number; share: {value: number}}[] = [];
   group.name = 'Moon rocks';
-  for (const [index, field] of FIELDS.entries()) {
-    const count = field[tier],
-      geometry = rockGeometry(tier === 'high' ? field.detail : 0, count, field.tile, 7331 + index * 97),
-      material = new T.MeshLambertMaterial(),
-      S = glsl(field.tile),
-      H = glsl(field.tile / 2);
-    material.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms, uniforms);
-      shader.vertexShader =
-        `attribute vec4 rock;attribute float shade;
+  for (const [index, field] of FIELDS.entries())
+    for (const shape of SHAPES.keys()) {
+      const count = Math.ceil(field[tier] / SHAPES.length),
+        geometry = rockGeometry(shape, tier === 'high' ? 5 : 3, count, field.tile, 7331 + index * 97),
+        material = new T.MeshLambertMaterial(),
+        share = {value: 1},
+        S = glsl(field.tile),
+        H = glsl(field.tile / 2);
+      material.onBeforeCompile = shader => {
+        Object.assign(shader.uniforms, uniforms, {rkShare: share});
+        shader.vertexShader =
+          `attribute vec4 rock;attribute vec2 mark;
         uniform mat3 rkAxes,rkBasis,rkNoise;uniform vec2 rkTile,rkLook;uniform vec3 rkUp,rkCraft,rkEye,rkSun;
         uniform vec3 rkBody,rkTint;uniform vec2 rkAlbedo,rkPlains;
-        uniform float rkAlt;uniform highp sampler3D noiseA;
-        varying vec3 vRockSun,vRockFill;
+        uniform float rkAlt,rkShare;uniform highp sampler3D noiseA;
+        ${iceWavesGLSL}
+        // How many of a place's stones are there: in clusters, and on ice along the great cracks.
+        float lies(vec3 pn){
+          vec3 at=pn*(rkBody.x/46.);
+          float heap=textureLod(noiseA,at*.125,0.).x*.6+textureLod(noiseA,(at*.31+vec3(3.,7.,1.))*.125,0.).x*.4;
+          float many=.05+.95*smoothstep(.53,.68,heap);
+          if(rkBody.z>.5&&heap>.4){
+            vec4 one,two;seamPair(pn,6.4,1.,one,two);
+            vec2 off=abs(vec2(one.x,two.x)-.5)*(rkBody.x/6.4)/max(vec2(length(one.yzw-pn*dot(one.yzw,pn)),length(two.yzw-pn*dot(two.yzw,pn))),vec2(.2));
+            float close=min(off.x,off.y);
+            many=max(many*.6,(1.-smoothstep(180.,520.,close))*smoothstep(.4,.55,heap));
+          }
+          return many;
+        }
+        varying vec3 vRockAlbedo;varying vec4 vRockLit;varying vec3 vRockFace;
         vec3 rkRel;\n` +
-        shader.vertexShader
-          .replace(
-            '#include <project_vertex>',
-            `// The rock's place: its tile offset wrapped into the field centred on the eye, in the two of the
+          shader.vertexShader
+            .replace(
+              '#include <project_vertex>',
+              `// The rock's place: its tile offset wrapped into the field centred on the eye, in the two of the
             // Moon's axes that lie flattest here; the third follows from the sphere under the eye.
             vec2 dq=mod(rock.xy-rkTile+${H},${S})-${H};
             float two=2.*(rkBody.x+rkAlt),fall=rkAlt*(2.*rkBody.x+rkAlt);
@@ -156,14 +177,20 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             da=(-(fall+dot(dq,dq)+da*da)/two-dot(rkUp.xy,dq))/rkUp.z;
             vec3 root=rkAxes*vec3(dq,da),up=rkBasis[1];
             // Small stones are many, boulders few; none at the field's rim or where the craft stands.
-            float size=mix(${glsl(field.size[0])},${glsl(field.size[1])},pow(rock.z,4.));
+            vec3 pn=rkNoise*normalize(rkEye+root);
+            float shade=mark.x,many=lies(pn),size=mix(${glsl(field.size[0])},${glsl(field.size[1])},pow(rock.z,4.));
             size*=(1.-smoothstep(${glsl(field.tile * 0.36)},${H},length(dq)))*smoothstep(2.5+3.*size,6.+6.*size,length(root-rkCraft));
-            float turn=rock.w*6.2832,squat=.45+.4*fract(rock.w*7.31),wide=.8+.5*fract(rock.w*13.7);
-            mat2 yaw=mat2(cos(turn),sin(turn),-sin(turn),cos(turn));
-            vec3 local=vec3(yaw*(position.xz*vec2(wide,1.)),position.y*squat+.3*squat)*size;
-            local=vec3(local.x,max(local.z,-.02),local.y);
-            vec3 nl=vec3(yaw*(normal.xz/vec2(wide,1.)),normal.y/squat);
-            vec3 Nw=normalize(rkBasis*vec3(nl.x,nl.z,nl.y));
+            // (which of a cluster's stones there are is by chance, and its large ones lie in its middle)
+            size*=smoothstep(0.,.06,many-fract(rock.w*57.31))*mix(.7,1.25,many);
+            // (as the eye climbs they go one after the other, each growing small first: none is switched off)
+            size*=smoothstep(0.,.15,rkShare*1.15-float(gl_InstanceID)/float(${count}));
+            // Turned any way, and sunk in a little.
+            vec3 spin=fract(rock.w*vec3(7.31,13.7,29.3))*vec3(6.2832,1.3,6.2832)-vec3(0.,.65,0.),sn=sin(spin),cs=cos(spin);
+            mat3 lie=mat3(cs.x,0.,-sn.x,0.,1.,0.,sn.x,0.,cs.x)*mat3(1.,0.,0.,0.,cs.y,sn.y,0.,-sn.y,cs.y)*mat3(cs.z,0.,-sn.z,0.,1.,0.,sn.z,0.,cs.z);
+            vec3 local=(lie*position+vec3(0.,.3,0.))*size;
+            local.y=max(local.y,-.02);
+            vec3 nl=normalize(lie*normal);
+            vec3 Nw=normalize(rkBasis*nl);
             float mus=dot(up,rkSun);
             if(shade>.5){
               // The shadow: the same stone laid on the ground along the sun's rays.
@@ -175,7 +202,6 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             vec4 mvPosition=vec4(mat3(viewMatrix)*rkRel,1.);
             gl_Position=projectionMatrix*mvPosition;
             // The ground's albedo here (the Moon shader's mare and highland), a shade lighter or darker.
-            vec3 pn=rkNoise*normalize(rkEye+root);
             float m1=textureLod(noiseA,(pn*1.1+vec3(.2,.6,.4))*.125,0.).x,m2=textureLod(noiseA,(pn*9.+vec3(4.4,1.2,7.7))*.125,0.).x;
             float ground=mix(rkAlbedo.x,rkAlbedo.y,smoothstep(rkPlains.x,rkPlains.y,m1+(m2-.5)*.18))*(.8+.4*m2);
             float albedo=ground*mix(1.,1.55,fract(rock.w*29.3));
@@ -183,36 +209,45 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             float ndl=max(dot(Nw,rkSun),0.)*smoothstep(-.015,.03,mus),ndv=max(.5*(dot(Nw,V)+dot(up,V)),.05);
             float diffuse=mix(ndl,2.*ndl/(ndl+ndv),.3),surge=1.+.5*exp(-sqrt(2.*max(1.-dot(rkSun,V),0.))/.11);
             // Feet in the dust and in their own shade; faces turned from the sun take the lit ground's bounce.
-            float foot=mix(.6,1.,smoothstep(0.,.5*size*squat,local.y));
-            float sunlit=${glsl(SUN_LIGHT / Math.PI)}*rkLook.x;
-            vRockSun=rkTint*(albedo*sunlit*diffuse*surge*foot*(1.-shade));
-            vRockFill=vec3(albedo*(ground*sunlit*max(mus,0.)*(.5-.5*dot(Nw,up))*1.2*foot+.0015)*(1.-shade)+.0006*shade)
-              // (a block of ice is lit through)
-              +rkBody.z*vec3(.035,.115,.145)*(sunlit*smoothstep(-.02,.25,mus)*(1.-shade)+.04*shade);`
-          )
-          .replace('#include <worldpos_vertex>', 'vec4 worldPosition=vec4(cameraPosition+rkRel,1.);');
-      shader.fragmentShader =
-        'varying vec3 vRockSun,vRockFill;\n' +
-        shader.fragmentShader.replace(
-          '#include <opaque_fragment>',
-          `float rockShadow=1.;
+            float foot=mix(.6,1.,smoothstep(0.,.35*size,local.y));
+            float sunlit=${glsl(SUN_LIGHT / Math.PI)}*rkLook.x,day=smoothstep(-.02,.25,mus);
+            vRockAlbedo=rkTint*albedo;
+            // The sun's light, the light of the ground, what comes through a block from its far side; the shadow.
+            vRockLit=vec4(sunlit*diffuse*surge*foot,ground*sunlit*max(mus,0.)*(.5-.5*dot(Nw,up))*1.2*foot+.0015,
+              sunlit*day*(.35+.65*pow(max(.5-.5*dot(rkSun,Nw),0.),2.)*(1.+max(dot(-V,rkSun),0.))),shade);
+            vRockFace=vec3(mark.y,dot(Nw,up),fract(rock.w*91.7));`
+            )
+            .replace('#include <worldpos_vertex>', 'vec4 worldPosition=vec4(cameraPosition+rkRel,1.);');
+        shader.fragmentShader =
+          'uniform vec3 rkBody;varying vec3 vRockAlbedo;varying vec4 vRockLit;varying vec3 vRockFace;\n' +
+          shader.fragmentShader.replace(
+            '#include <opaque_fragment>',
+            `float rockShadow=1.;
           #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
             DirectionalLightShadow rockLight=directionalLightShadows[0];
             rockShadow=getShadow(directionalShadowMap[0],rockLight.shadowMapSize,rockLight.shadowIntensity,rockLight.shadowBias,rockLight.shadowRadius,vDirectionalShadowCoord[0]);
           #endif
-          outgoingLight=max(vRockSun*rockShadow+vRockFill,0.);
+          float rim=clamp(vRockFace.x,0.,1.),fine=fwidth(vRockFace.x),worn=1.-smoothstep(.05,.09+1.5*fine,rim);
+          vec3 stone=vRockAlbedo,through=vec3(0.);
+          if(rkBody.z>.5){
+            // Broken ice: blue, the bluer the thicker it is behind the face; frost lies on top and on the edges.
+            float frost=smoothstep(.45,.8,vRockFace.y+.25*(vRockFace.z-.5)-.12*rim);
+            stone=mix(mix(vec3(.42,.68,.75),vec3(.2,.47,.58),rim),vec3(.8,.87,.9),max(frost,.75*worn));
+            through=mix(vec3(.05,.17,.2),vec3(.02,.1,.13),rim)*vRockLit.z*(1.-.8*frost);
+          }else stone*=1.+.35*worn*(1.-fine);
+          outgoingLight=vRockLit.w>.5?vec3(.0006)+(rkBody.z>.5?vec3(.0015,.005,.006):vec3(0.)):max(stone*(vRockLit.x*rockShadow+vRockLit.y)+through,0.);
           #include <opaque_fragment>`
-        );
-    };
-    material.customProgramCacheKey = () => `moon-rocks:${index}`;
-    const mesh = new T.Mesh(geometry, material);
-    mesh.frustumCulled = false;
-    mesh.receiveShadow = true;
-    mesh.userData.sharedAsset = true;
-    mesh.name = 'Moon rocks';
-    group.add(mesh);
-    fields.push({geometry, count, tile: field.tile});
-  }
+          );
+      };
+      material.customProgramCacheKey = () => `moon-rocks:${index}:${count}`;
+      const mesh = new T.Mesh(geometry, material);
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = true;
+      mesh.userData.sharedAsset = true;
+      mesh.name = 'Moon rocks';
+      group.add(mesh);
+      fields.push({geometry, count, tile: field.tile, share});
+    }
   const up = new T.Vector3(),
     e1 = new T.Vector3(),
     e2 = new T.Vector3(),
@@ -253,12 +288,12 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       uniforms.rkCraft.value.copy(craft).sub(eye);
       uniforms.rkEye.value.copy(eye);
       // By instance count, not visibility: the programs compile with the Moon's ground.
-      for (const field of fields)
-        field.geometry.instanceCount = Math.ceil(
-          field.count *
-            Math.min(1, surface.rocks) *
-            (1 - T.MathUtils.smoothstep(height, Math.min(field.tile, 100), Math.min(field.tile * 2.5, 200)))
-        );
+      for (const {geometry, count, tile, share} of fields) {
+        share.value =
+          Math.min(1, surface.rocks) *
+          (1 - T.MathUtils.smoothstep(height, Math.min(tile, 100), Math.min(tile * 2.5, 200)));
+        geometry.instanceCount = Math.ceil(count * Math.min(1, share.value * 1.15));
+      }
     }
   };
 }

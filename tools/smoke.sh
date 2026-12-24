@@ -12,13 +12,17 @@ ev(){ "$P" -s=$S eval "$1" 2>&1 | grep -A1 "### Result" | tail -1; }
 expect(){ local label=$1 value=$2 pattern=$3; if [[ $value =~ $pattern ]]; then echo "ok   $label: $value"; else echo "FAIL $label: $value (expected /$pattern/)"; fail=1; fi; }
 click(){ ev "()=>{const b=[...document.querySelectorAll('button')].find(b=>b.offsetParent&&!b.disabled&&b.textContent.trim().startsWith('$1'));b?.click();return b?b.textContent.trim().slice(0,24):'none'}"; }
 altitude(){ ev "()=>document.body.innerText.match(/(高度|Altitude)\\s*([\\d.]+)\\s*(k?m)/)?.slice(2).join('')??'none'"; }
+# The game has started when the boot screen is gone: 2 s on a quiet machine, 12 s on a busy one. A page about to be left
+# is marked, so that the wait is for the next one.
+booted(){ local i; for i in $(seq 60); do [[ $(ev "()=>!window.smokeLeft&&!!document.getElementById('boot')?.classList.contains('done')") == *true* ]] && { sleep 1; return; }; sleep 1; done; echo "FAIL boot: no start within 60 s"; fail=1; }
 # A change of screen runs behind the veil (transition-veil.ts): it is over when body has no data-transit.
 arrived(){ ev "()=>new Promise(r=>{const t=()=>document.body.dataset.transit?setTimeout(t,50):r(1);t()})" >/dev/null; }
-"$P" -s=$S open "$URL" >/dev/null 2>&1; sleep 7
-ev "()=>{localStorage.clear();location.reload();return 1}" >/dev/null; sleep 7
+"$P" -s=$S open "$URL" >/dev/null 2>&1; booted
+ev "()=>{window.smokeLeft=1;localStorage.clear();location.reload();return 1}" >/dev/null; booted
 expect "first steps" "$(ev "()=>document.getElementById('centerFirstSteps')?.hidden===false")" '^"?true"?$'
 expect "tracking opens" "$(ev "()=>{document.getElementById('centerTracking').click();const o=document.getElementById('modal').open;document.getElementById('modal').close();return o}")" 'true'
 ev "()=>{document.getElementById('enterVAB').click();return 1}" >/dev/null; arrived; sleep 3
+expect "every group of parts has parts" "$(ev "()=>{const g=[...document.querySelectorAll('#categories button')],n=b=>{b.click();return document.querySelectorAll('.partcard').length},all=n(g[0]),each=g.slice(1).map(n),again=n(g[0]);return each.length>6&&each.every(x=>x>0&&x<all)&&again===all}")" 'true'
 expect "part selected" "$(ev "()=>{const c=[...document.querySelectorAll('.partcard')][1];c.click();return document.querySelector('.partcard.active, .partcard[aria-pressed=\"true\"]')?'yes':c?'clicked':'none'}")" 'yes|clicked'
 "$P" -s=$S press Escape >/dev/null 2>&1
 # A new player starts with the rocket that comes home; the checks below place on top of it.
@@ -63,7 +67,7 @@ expect "resume from tracking" "$(click 観察を再開)" '観察'
 arrived; sleep 3
 expect "resumed flight" "$(altitude)" '^"?[0-9.]+k?m"?$'
 click 探査計画 >/dev/null; sleep 1
-ev "()=>{localStorage.setItem('nemonaut-lang','en');location.reload();return 1}" >/dev/null; sleep 7
+ev "()=>{window.smokeLeft=1;localStorage.setItem('nemonaut-lang','en');location.reload();return 1}" >/dev/null; booted
 expect "english center" "$(ev "()=>{const JA=/[぀-ヿ㐀-鿿]/;const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);let n,c=0;while(n=w.nextNode())if(JA.test(n.data)&&n.parentNode.tagName!=='SCRIPT')c++;return c}")" '^"?0"?$'
 ev "()=>{localStorage.setItem('nemonaut-lang','ja');return 1}" >/dev/null
 errors=$("$P" -s=$S console 2>&1 | grep -o "Errors: [0-9]*" | head -1)

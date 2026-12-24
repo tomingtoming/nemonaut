@@ -65,6 +65,7 @@ export interface Station extends Section {
   crease?: true;
 }
 export type BodyEnd = 'front' | 'rear';
+export type JointMode = 'flow' | 'free';
 export interface BodyShape {
   kind: 'body';
   /** Overall length along Y, caps included. */
@@ -100,6 +101,12 @@ export interface BodyShape {
   fill?: number;
   /** Ends whose skin does not run on smoothly into a neighbour of the same section. */
   crease?: {front?: true; rear?: true};
+  /**
+   * Lane D: how an end goes with its neighbour where that is not left to itself. 'flow': it takes the slope of a
+   * neighbour that has no shape to give way (a pod, a ring, a stage's shell); 'free': it neither shares a slope nor
+   * follows the neighbour's size.
+   */
+  joint?: {front?: JointMode; rear?: JointMode};
   /**
    * DERIVED by reshape.ts (blendJoints) where a smooth joint meets a neighbour of the same section: the slope
    * both skins share there. Stored, so that a body's surface never depends on what else is still attached.
@@ -177,7 +184,23 @@ export interface ShellShape {
   /** Only on a fairing. */
   nose?: Cap;
 }
-export type PartShape = BodyShape | WingShape | CutShape | ShellShape;
+export type CoverForm = 'spine' | 'blister' | 'duct' | 'strake';
+/**
+ * An add-on that lies on a hull and takes its curve: a ridge along the back, a drop over an antenna, a duct over
+ * cables, a blade. +Z looks away from the hull. It is drawn over the bodies it stands on (skin-cover.ts); its figures
+ * are those of the flat one.
+ */
+export interface CoverShape {
+  kind: 'cover';
+  form: CoverForm;
+  length: number;
+  width: number;
+  height: number;
+  /** Length (m) over which it runs out to the hull ahead and behind; nought: a blunt end. */
+  front: number;
+  rear: number;
+}
+export type PartShape = BodyShape | WingShape | CutShape | ShellShape | CoverShape;
 export type ShapeKind = PartShape['kind'];
 /**
  * What catalog.ts spec() takes. The `shape` key is required on purpose: an object that copies a part's type and
@@ -213,6 +236,7 @@ export const SHAPE_LIMITS = {
   cut: {count: 6, width: 0.05, chord: [0.08, 0.5]},
   intake: {rake: [-1, 1]},
   bay: {half: [0.5, 1.45], margin: 0.04, length: 0.3},
+  cover: {length: [0.2, 20], width: [0.04, 3], height: [0.02, 1.5]},
   /** A shell's inset against its length. */
   shell: {inset: 0.9}
 } as const;
@@ -237,6 +261,7 @@ const SECTION_KEYS = ['w', 'h', 'n'],
     'use',
     'fill',
     'crease',
+    'joint',
     'slope',
     'bay',
     'intake',
@@ -249,6 +274,8 @@ const SECTION_KEYS = ['w', 'h', 'n'],
   SHELL_KEYS = ['kind', 'form', 'length', 'front', 'rear', 'inset', 'nose'],
   PANEL_KEYS = ['span', 'root', 'tip', 'sweep', 'thick', 'camber', 'hand', 'section', 'light'],
   WING_KEYS = ['kind', ...PANEL_KEYS, 'tipStyle', 'fillet', 'cuts', 'moves', 'spoilers', 'fill'],
+  COVER_KEYS = ['kind', 'form', 'length', 'width', 'height', 'front', 'rear'],
+  COVER_FORMS: readonly unknown[] = ['spine', 'blister', 'duct', 'strake'],
   CUT_KEYS = ['key', 'role', 'from', 'to', 'chord'],
   ROLES: readonly unknown[] = ['aileron', 'flap', 'flaperon', 'elevator', 'rudder'];
 
@@ -382,6 +409,10 @@ class Checker {
       const crease = this.record(v.crease, ['front', 'rear'], '継ぎ目');
       for (const c of Object.values(crease)) if (c !== true) this.fail('継ぎ目');
     }
+    if (v.joint !== undefined) {
+      const joint = this.record(v.joint, ['front', 'rear'], '継ぎ目');
+      for (const mode of Object.values(joint)) if (mode !== 'flow' && mode !== 'free') this.fail('継ぎ目');
+    }
     if (v.slope !== undefined) {
       const slope = this.record(v.slope, ['front', 'rear'], '継ぎ目の傾き');
       for (const s of Object.values(slope)) this.slope(s, '継ぎ目の傾き');
@@ -430,10 +461,22 @@ class Checker {
     if (to - from < cut.width - 1e-6) this.fail('動翼の範囲');
     this.within(v.chord, cut.chord, '動翼の翼弦');
   }
+  cover(v: Record<string, unknown>) {
+    this.record(v, COVER_KEYS, 'カバー');
+    const {length, width, height} = SHAPE_LIMITS.cover,
+      long = this.within(v.length, length, '長さ');
+    if (!COVER_FORMS.includes(v.form)) this.fail('カバーの種類');
+    this.within(v.width, width, '幅');
+    this.within(v.height, height, '高さ');
+    const front = this.within(v.front, [0, long], '先細り'),
+      rear = this.within(v.rear, [0, long], '先細り');
+    if (front + rear > long + 1e-6) this.fail('先細り');
+  }
   shape(v: unknown): ShapeKind {
     if (!isRecord(v)) return this.fail('種類');
     if (v.kind === 'body') this.body(v);
     else if (v.kind === 'shell') this.shell(v);
+    else if (v.kind === 'cover') this.cover(v);
     else if (v.kind === 'wing') {
       this.record(v, WING_KEYS, '翼');
       this.panel(v);
@@ -552,6 +595,7 @@ export function normalizeShape(s: PartShape): PartShape {
   if (s.kind === 'body') {
     const caps = ends(s.caps, cap),
       crease = ends<true, true>(s.crease, () => true),
+      joint = ends(s.joint, mode => mode),
       slopes = ends(s.slope, slope);
     return {
       kind: 'body',
@@ -568,11 +612,22 @@ export function normalizeShape(s: PartShape): PartShape {
       ...(s.light && {light: s.light}),
       ...(s.use === 'tank' && s.fill !== undefined && fine(s.fill) !== 1 && {fill: fine(s.fill)}),
       ...(crease && {crease}),
+      ...(joint && {joint}),
       ...(slopes && {slope: slopes}),
       ...(s.bay && {bay: {from: fine(s.bay.from), to: fine(s.bay.to), half: fine(s.bay.half)}}),
       ...(s.intake && {intake: {rake: fine(s.intake.rake)}})
     };
   }
+  if (s.kind === 'cover')
+    return {
+      kind: 'cover',
+      form: s.form,
+      length: mm(s.length),
+      width: mm(s.width),
+      height: mm(s.height),
+      front: mm(s.front),
+      rear: mm(s.rear)
+    };
   if (s.kind === 'shell')
     return {
       kind: 'shell',
@@ -615,7 +670,7 @@ export function mirrorShape(s: PartShape): PartShape {
       slope: ends(s.slope, v => ({...v, x: -v.x}))
     });
   // A shell is its own mirror image: the other half of a fairing is this one turned half round.
-  if (s.kind === 'shell') return s;
+  if (s.kind === 'shell' || s.kind === 'cover') return s;
   const hand = (h: 1 | -1) => (h === 1 ? -1 : 1);
   return normalizeShape(
     s.kind === 'wing' ? {...s, hand: hand(s.hand)} : {...s, panel: {...s.panel, hand: hand(s.panel.hand)}}

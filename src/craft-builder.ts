@@ -24,6 +24,7 @@ import {
   type Cap,
   type Cut,
   type Section,
+  type CoverShape,
   type ShellShape,
   type WingShape
 } from './shape.js';
@@ -38,6 +39,12 @@ const DEGREE = Math.PI / 180;
 /** Nose forward, a part's +Z up: how fuselages and cockpits lie in the horizontal bay. */
 const LEVEL: PartVector = [Math.PI / 2, Math.PI, 0];
 
+/** The lowest point of the box around a part (m). */
+const lowest = (p: Part): number => {
+  const turn = new T.Matrix4().makeRotationFromQuaternion(partRotation(p)).elements,
+    size = spec(p).size;
+  return p.p[1] - size.reduce((sum, along, i) => sum + Math.abs(turn[4 * i + 1]) * along, 0) / 2;
+};
 export const round = (d: number): Section => ({w: d, h: d, n: 2});
 export const oval = (w: number, h: number, n = 2): Section => ({w, h, n});
 export const cap = (length: number, blunt = 1, droop = 0): Cap => ({length, blunt, droop});
@@ -95,8 +102,8 @@ export const skirt = (length: number, front: Section, rear: Section = front, ins
   rear,
   inset
 });
-type What = PartType | BodyShape | WingShape | ShellShape;
-const TYPES = {body: 'shapedBody', wing: 'shapedWing', shell: 'shapedShell'} as const;
+type What = PartType | BodyShape | WingShape | ShellShape | CoverShape;
+const TYPES = {body: 'shapedBody', wing: 'shapedWing', shell: 'shapedShell', cover: 'shapedCover'} as const;
 const placed = (what: What): PlacedPart =>
   typeof what === 'string' ? typeOnly(what) : {type: TYPES[what.kind], shape: normalizeShape(what)};
 
@@ -250,10 +257,17 @@ export class CraftBuilder {
     on: Part,
     what: What,
     at: PartVector,
-    {copies = '1', lying = false, ...settings}: Settings & {copies?: Side; lying?: boolean} = {}
+    {
+      copies = '1',
+      lying = false,
+      across = false,
+      ...settings
+    }: Settings & {copies?: Side; lying?: boolean; across?: boolean} = {}
   ): Part[] {
     const q = new T.Quaternion();
     if (lying) q.setFromEuler(new T.Euler(...LEVEL));
+    // Turned a quarter: its length across the craft.
+    if (across) q.premultiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2));
     const made = symmetricParts(
       this.parts,
       placed(what),
@@ -264,15 +278,45 @@ export class CraftBuilder {
     for (const p of made) this.keep(p, settings);
     return made;
   }
+  /** How far (m) the lower skin of a wing lies under its chord plane at a share of its span, at its thickest. */
+  underWing(on: Part, along: number): number {
+    if (on.shape?.kind !== 'wing') throw Error('Not a shaped wing');
+    const skin = wingSkin(on.shape);
+    return (skin.thickness(along) * skin.chord(along)) / 2;
+  }
+  /** A round strut of `d` metres from `from`, on the part it hangs on, to `to`. */
+  strut(on: Part, from: PartVector, to: PartVector, d: number, copies: Side = '1'): Part[] {
+    const a = new T.Vector3(...from),
+      way = new T.Vector3(...to).sub(a),
+      made = symmetricParts(
+        this.parts,
+        placed(body(way.length(), round(d))),
+        {
+          pos: a.addScaledVector(way, 0.5),
+          q: new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), way.clone().normalize()),
+          parent: on.id,
+          attachment: {mode: 'surface'}
+        },
+        copies,
+        this.bay
+      );
+    for (const p of made) this.keep(p, {});
+    return made;
+  }
   /** The finished craft: control surfaces cut from their wings, smooth joints blended. */
   done(): Part[] {
     // Rounding noise and negative zeros would not survive a stored design unchanged.
     const tidy = (n: number) => (Math.abs(n) < 1e-12 ? 0 : n);
+    // It stands on the floor: the hall draws none under what hangs above it.
+    const above = Math.max(0, Math.min(...this.parts.map(lowest)));
+    // A copy's frame maps the craft onto itself: about the same axis after the craft has come down.
+    const moved = (m: number[]) =>
+      m.map((n, i) => (i > 11 && i < 15 ? n + above * (m[i - 8] - (i === 13 ? 1 : 0)) : n));
     return completeShapes(this.parts).map(p => ({
       ...p,
-      p: [tidy(p.p[0]), tidy(p.p[1]), tidy(p.p[2])],
+      p: [tidy(p.p[0]), tidy(p.p[1] - above), tidy(p.p[2])],
       r: [tidy(p.r[0]), tidy(p.r[1]), tidy(p.r[2])],
-      ...(p.symmetryFrame && {symmetryFrame: p.symmetryFrame.map(tidy)})
+      ...(p.symmetryFrame && {symmetryFrame: moved(p.symmetryFrame).map(tidy)})
     }));
   }
   mass(): number {

@@ -1,7 +1,7 @@
 // Looks for pixels that burn a hole into the picture: every sample craft in its hall, seen from many sides, and in each
-// picture the scene as it is before bloom and tone mapping. A value that is no number, infinite or above the limit is
+// picture the scene as it is before bloom and tone mapping. A value that is no number, infinite, less than none or above the limit is
 // reported with its place and with what stands there (part, mesh, zone of a skin). Ends with 1 when there is one.
-// Usage: node tools/burnt-pixels.mjs [--dist dir] [--tiers high,medium] [--craft key,key…] [--limit 40] [--shots dir]
+// Usage: node tools/burnt-pixels.mjs [--dist dir] [--tiers high,medium] [--craft key,key…] [--limit 40] [--step 30] [--shots dir]
 //   NODE_PATH must reach a `playwright` package (see shots-common.mjs).
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
@@ -14,6 +14,7 @@ const {values: options} = parseArgs({
       tiers: {type: 'string', default: 'high,medium'},
       craft: {type: 'string', default: ''},
       limit: {type: 'string', default: '40'},
+      step: {type: 'string', default: '30'},
       shots: {type: 'string'}
     }
   }),
@@ -47,13 +48,15 @@ async function look({azimuth, elevation, near, limit}) {
     [a, e] = [azimuth, elevation].map(v => (v * Math.PI) / 180),
     away = near * ball.radius + 1.2;
   pipeline.adaptive = false;
+  // From well below the floor is taken away and other lamps burn.
+  (await import(new URL('workshop-bay.js', location.href).href)).showUnderside(elevation < -20);
   controls.enableDamping = false;
   controls.minDistance = 0.1;
   controls.maxDistance = 1e5;
   controls.target.copy(ball.center);
   camera.position.set(
     ball.center.x + away * Math.sin(a) * Math.cos(e),
-    Math.max(0.4, ball.center.y + away * Math.sin(e)),
+    elevation < -20 ? ball.center.y + away * Math.sin(e) : Math.max(0.4, ball.center.y + away * Math.sin(e)),
     ball.center.z + away * Math.cos(a) * Math.cos(e)
   );
   controls.update();
@@ -64,13 +67,15 @@ async function look({azimuth, elevation, near, limit}) {
   renderer.readRenderTargetPixels(target, 0, 0, width, height, data);
   renderer.setRenderTarget(null);
   const most = T.DataUtils.toHalfFloat(limit),
+    least = T.DataUtils.toHalfFloat(0.001),
     found = [];
   let count = 0;
   for (let i = 0; i < data.length; i += 4)
     for (let k = 0; k < 3; k++) {
       // (Above infinity in this order of bits: no number.)
-      const v = data[i + k] & 0x7fff;
-      if (v <= most) continue;
+      const v = data[i + k] & 0x7fff,
+        negative = data[i + k] > 0x8000 && v > least;
+      if (v <= most && !negative) continue;
       count++;
       if (found.length < 3) {
         const [x, y] = [(i / 4) % width, Math.floor(i / 4 / width)],
@@ -83,7 +88,7 @@ async function look({azimuth, elevation, near, limit}) {
         while (o && o.parent !== craftRoot) o = o.parent;
         const part = state.parts.find(p => p.id === o?.userData.partId);
         found.push(
-          `${v > 0x7c00 ? 'NaN' : v === 0x7c00 ? 'infinite' : T.DataUtils.fromHalfFloat(v).toFixed(0)} at ${x},${height - 1 - y}: ` +
+          `${v > 0x7c00 ? 'NaN' : v === 0x7c00 ? 'infinite' : (negative ? '-' : '') + T.DataUtils.fromHalfFloat(v).toFixed(negative ? 3 : 0)} at ${x},${height - 1 - y}: ` +
             (hit
               ? `${part?.type} ${part?.shape?.kind ?? ''} mesh "${hit.object.name}" ${hit.object.material.name}${tone ? ' zone ' + tone.getX(hit.face.a) : ''} at ${hit.point
                   .toArray()
@@ -98,16 +103,7 @@ async function look({azimuth, elevation, near, limit}) {
 }
 const KEYS = options.craft
   ? options.craft.split(',')
-  : [
-      'sport-jet',
-      'regional-twin',
-      'heavy-lifter',
-      'crew-launcher',
-      'first-rocket',
-      'moon-expedition',
-      'moon-lander',
-      'scout-rover'
-    ];
+  : Object.keys((await import(path.join(path.resolve(options.dist), 'examples.js'))).examples);
 let burnt = 0,
   views = 0;
 for (const tier of options.tiers.split(',')) {
@@ -127,8 +123,8 @@ for (const tier of options.tiers.split(',')) {
     if (!(await page.evaluate(show, key))) continue;
     await page.waitForTimeout(tier === 'high' ? 6000 : 2500);
     for (const near of [2.6, 1.3])
-      for (const elevation of [-4, 14, 40])
-        for (let azimuth = 5; azimuth < 360; azimuth += 30) {
+      for (const elevation of [-50, -4, 14, 40])
+        for (let azimuth = 5; azimuth < 360; azimuth += +options.step) {
           const {count, found} = await page.evaluate(look, {azimuth, elevation, near, limit: +options.limit});
           views++;
           if (!count) continue;

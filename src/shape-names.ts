@@ -1,7 +1,7 @@
 // What a shaped part is called: a tank, a nose, a rudder, read from its shape. Every other part has its
 // catalogue name.
 import {spec} from './catalog.js';
-import type {CutRole, Shaped, ShellForm} from './shape.js';
+import type {CoverForm, CutRole, Shaped, ShellForm} from './shape.js';
 
 export const ROLE_NAMES: Readonly<Record<CutRole, string>> = {
   aileron: 'エルロン',
@@ -15,11 +15,18 @@ const SHELL_NAMES: Readonly<Record<ShellForm, string>> = {
   skirt: 'エンジンスカート',
   fairing: 'フェアリング'
 };
+export const COVER_NAMES: Readonly<Record<CoverForm, string>> = {
+  spine: '背びれカバー',
+  blister: 'アンテナのふくらみ',
+  duct: '配線ダクト',
+  strake: 'ストレーキ'
+};
 export function partName(part: Shaped): string {
   const d = spec(part),
     {shape} = d;
   if (!shape) return d.name;
   if (shape.kind === 'shell') return SHELL_NAMES[shape.form];
+  if (shape.kind === 'cover') return COVER_NAMES[shape.form];
   if (shape.kind === 'body') {
     if (shape.use === 'bay') return '荷室';
     if (shape.use === 'hull') return '船体';

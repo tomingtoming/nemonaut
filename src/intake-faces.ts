@@ -1,7 +1,7 @@
 // The end of an air duct: a body with an intake (shape.ts) shows the first stage of a compressor where its duct ends
 // in the dark, with a wall that leads from the duct's section to the round casing. Only drawn (intake-face.glb).
 import * as T from 'three';
-import type {Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 import {edgeOf} from './engine-bays.js';
 import type {BodyShape, Section} from './shape.js';
 import {bodySkin} from './shape-skin.js';
@@ -49,12 +49,30 @@ export function layIntakeFace(face: T.Object3D, shape: BodyShape): T.Object3D {
   });
   return face;
 }
-/** Every open intake of a craft gets its compressor; `objectOf` gives a part's object. */
+/**
+ * Whether an engine stands right behind the duct. An intake on the flank of a fuselage leads round a bend to an engine
+ * elsewhere: there nobody sees a compressor from the front, only the dark.
+ */
+export function feedsStraight(intake: Part, parts: readonly Part[]): boolean {
+  const seen = new Set<string>();
+  let row = [intake.id];
+  while (row.length) {
+    for (const id of row) seen.add(id);
+    const next = parts.filter(
+      p => !seen.has(p.id) && p.parent && row.includes(p.parent) && p.attachment?.mode === 'node'
+    );
+    if (next.some(p => spec(p).thrustMedium === 'air')) return true;
+    row = next.map(p => p.id);
+  }
+  return false;
+}
+/** The open intakes of a craft that lead straight to an engine get its compressor; `objectOf` gives a part's object. */
 export function fitIntakeFaces(
   parts: readonly Part[],
   objectOf: (id: string) => T.Object3D | undefined,
   model: () => T.Object3D
 ) {
   for (const p of parts)
-    if (p.shape?.kind === 'body' && p.shape.intake) objectOf(p.id)?.add(layIntakeFace(model(), p.shape));
+    if (p.shape?.kind === 'body' && p.shape.intake && feedsStraight(p, parts))
+      objectOf(p.id)?.add(layIntakeFace(model(), p.shape));
 }

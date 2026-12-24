@@ -1,11 +1,12 @@
 // What the parts of a craft wear: its livery, measured and laid out on it as it stands, or frozen as it took off.
 // Pure (vector maths of three.js only).
+import {marksOf, overLivery} from './marks.js';
 import type {Part} from './catalog.js';
-import {lettersOf, liveryCode, readLivery, type Livery, type LiveryFrame} from './livery-plan.js';
+import {USUAL_WEAR, lettersOf, liveryCode, readLivery, type Livery, type LiveryFrame} from './livery-plan.js';
 import {lettered} from './livery-schemes.js';
 import {craftLivery, measureCraft, unpainted} from './livery-frame.js';
 import {CraftSurfaces, layingMarks, layoutMarks, type Terrain} from './livery-layout.js';
-import {fitting, layoutDetails, type CraftDetails} from './livery-details.js';
+import {fitting, layoutDetails, windowsAhead, type CraftDetails} from './livery-details.js';
 import type {DetailStyle, SkinDetailPatch} from './skin-details.js';
 
 /**
@@ -38,7 +39,15 @@ function about(parts: readonly Part[]): Known {
     craft = kept(
       known,
       JSON.stringify(
-        parts.map(p => [p.type, p.p, p.r, at.get(p.parent ?? '') ?? -1, p.attachment?.mode, p.shape])
+        parts.map(p => [
+          p.type,
+          p.p,
+          p.r,
+          at.get(p.parent ?? '') ?? -1,
+          p.attachment?.mode,
+          p.shape,
+          marksOf(p)
+        ])
       ),
       6,
       (): Known => ({ids, terrain: {taken: new Map()}, marks: new Map(), details: new Map()})
@@ -48,10 +57,13 @@ function about(parts: readonly Part[]): Known {
 }
 const surfaces = (parts: readonly Part[], livery: Livery, {terrain}: Known) =>
   new CraftSurfaces(parts, livery, (terrain.measured ??= measureCraft(parts)), terrain);
+/** What the places of marks and fittings depend on: all of a livery but its wear. */
+const layoutKey = (livery: Livery, frame: LiveryFrame | null = null): string =>
+  liveryCode({...livery, wear: USUAL_WEAR}, false, frame);
 /** The frame of a craft with the marks of a livery in their places. */
 export function laidOut(parts: readonly Part[], livery: Livery): LiveryFrame {
   const craft = about(parts);
-  return kept(craft.marks, liveryCode(livery), 8, () => {
+  return kept(craft.marks, layoutKey(livery), 8, () => {
     const hull = surfaces(parts, livery, craft);
     return {...hull.measured.frame, marks: layoutMarks(hull)};
   });
@@ -59,7 +71,7 @@ export function laidOut(parts: readonly Part[], livery: Livery): LiveryFrame {
 /** Its frame with the marks of what it looked like before, while the new ones have not been laid out; else null. */
 export function provisional(parts: readonly Part[], livery: Livery, before: LiveryFrame): LiveryFrame | null {
   const craft = about(parts);
-  return craft.marks.has(liveryCode(livery))
+  return craft.marks.has(layoutKey(livery))
     ? null
     : {...(craft.terrain.measured ??= measureCraft(parts)).frame, marks: before.marks};
 }
@@ -74,10 +86,13 @@ export function* layingOut(
   yield;
   const marks = yield* layingMarks(hull),
     frame = {...hull.measured.frame, marks};
-  kept(craft.marks, liveryCode(livery), 8, () => frame);
+  kept(craft.marks, layoutKey(livery), 8, () => frame);
   const details = yield* fitting(hull, marks, style);
-  kept(craft.details, style + liveryCode(livery, false, frame), 4, () => parts.map(p => details.get(p.id)));
+  kept(craft.details, style + layoutKey(livery, frame), 4, () => parts.map(p => details.get(p.id)));
 }
+/** The few fittings a ship has on low (lane B): nothing has to be laid out for them. */
+export const fewFittings = (parts: readonly Part[], livery: Livery): CraftDetails =>
+  windowsAhead(surfaces(parts, livery, about(parts)));
 /** The fittings of a craft in a livery whose marks have been laid out. */
 export function fitted(
   parts: readonly Part[],
@@ -85,7 +100,7 @@ export function fitted(
   style: DetailStyle
 ): CraftDetails {
   const craft = about(parts),
-    lists = kept(craft.details, style + liveryCode(livery, false, frame), 4, () => {
+    lists = kept(craft.details, style + layoutKey(livery, frame), 4, () => {
       const details = layoutDetails(surfaces(parts, livery, craft), frame.marks ?? [], style);
       return parts.map(p => details.get(p.id));
     });
@@ -135,6 +150,9 @@ export function frozenLivery<P extends Part>(parts: readonly P[], craftName: str
   const dress = craftDress(parts, true, craftName);
   return parts.map(p => {
     const {livery, frame} = dress.of(p);
-    return {...p, paint: liveryCode(livery, readLivery(p.paint)?.own ?? false, frame)};
+    return {
+      ...p,
+      paint: overLivery(liveryCode(livery, readLivery(p.paint)?.own ?? false, frame), p.paint)
+    };
   });
 }

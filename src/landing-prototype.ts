@@ -312,7 +312,10 @@ export class LandingPrototype {
       if (this.trimPlan)
         this.commandedSpeed += clamp(selectedSpeed - this.commandedSpeed, -0.5 * elapsed, 0.5 * elapsed);
       const approachSpeed = this.trimPlan ? this.commandedSpeed : selectedSpeed;
-      const desiredHeight = groundHeight + Math.max(0, (r.remaining + 180) * Math.tan(3 * rad));
+      // The glide path meets the ground 180 m behind the threshold. A craft that comes in fast floats further
+      // than the stop leaves room for: it aims shorter, and touches down on the first metres of the runway.
+      const aim = 180 - 22 * clamp((this.trimPlan?.speed ?? 0) - 97, 0, 24),
+        desiredHeight = groundHeight + Math.max(0, (r.remaining + aim) * Math.tan(3 * rad));
       // The flare starts two seconds of approach sink above the ground, so a faster approach starts higher.
       const flareHeight = Math.max(8, 2 * speed * Math.tan(3 * rad)),
         sink =

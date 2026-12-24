@@ -6,7 +6,7 @@
 // a strut, so a gear-up landing rests on the belly. Statistics and the solver share that mass centre. Deployed
 // gear keeps the drag the body-drag model already gave it. Retracting is refused while the vessel touches the
 // ground. No DOM, no import-time side effects.
-import {SATELLITES} from './bodies.js';
+import {WORLDS} from './bodies.js';
 import {moonStart} from './flight-environments.js';
 import type {Shaped} from './shape.js';
 import * as T from 'three';
@@ -26,7 +26,7 @@ export function suspensionTravel(type: string): number {
 const GROUND_STARTS: ReadonlySet<string> = new Set([
   'land',
   'runway',
-  ...SATELLITES.map(moon => moonStart(moon, 'surface'))
+  ...WORLDS.map(moon => moonStart(moon, 'surface'))
 ]);
 
 /** Whether a part type is landing gear that folds away. */

@@ -4,14 +4,14 @@
 // the same conics the flight coasts on. Pure apart from the remembered answers: no DOM, no flight state.
 import type {WarpPoint} from './auto-warp.js';
 import type * as T from 'three';
-import {PRIMARY, orbitingById, orbitShape, satelliteById} from './bodies.js';
+import {PRIMARY, SUN, orbitingById, orbitShape, homeMoonById} from './bodies.js';
 import {named} from './body-names.js';
 import {bodyState, type OrbitState} from './celestial.js';
 import {coastDrift} from './coast-orbit.js';
 import {lunarEscape} from './lunar-return.js';
 import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
 import {altitudeText} from './map-rows.js';
-import type {EncounterPoint} from './moon-encounter.js';
+import {followEncounter, type EncounterPoint, type MoonEncounter} from './moon-encounter.js';
 export interface MoonLeaving {
   /** When it leaves the Moon's sphere of influence, and its orbit about the planet from there. */
   exit: number;
@@ -63,7 +63,7 @@ function leaving(o: OrbitState): MoonLeaving | null {
 let known: {key: string; at: number; found: MoonLeaving | null}[] = [];
 /** The way on after the Moon; null for a path that stays there, and for one about the planet. */
 export const followLeaving = (o: OrbitState): MoonLeaving | null =>
-  satelliteById(o.bodyId) ? followOut(o) : null;
+  homeMoonById(o.bodyId) ? followOut(o) : null;
 /** The same of any body with an edge, remembered while the orbit stays what it is. */
 export function followOut(o: OrbitState): MoonLeaving | null {
   if (!orbitingById(o.bodyId) || o.energy <= 0) return null;
@@ -83,6 +83,13 @@ export function followOut(o: OrbitState): MoonLeaving | null {
   }
   known = [{key, at: o.universalTime, found}, ...known.filter(k => k.key !== key)].slice(0, 4);
   return found;
+}
+/** The next meeting on the way: of the orbit itself, or, where that leaves a planet, of the one about the Sun after it. */
+export function passAhead(o: OrbitState): MoonEncounter | null {
+  const own = followEncounter(o);
+  if (own?.enter != null || o.energy <= 0) return own;
+  const after = followOut(o)?.orbit;
+  return (after?.bodyId === SUN.id ? followEncounter(after) : null) ?? own;
 }
 /** What the lowest point over the planet means, in the numbers of a plan. */
 export function homeText(way: MoonLeaving): string {

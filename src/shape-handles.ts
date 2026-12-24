@@ -24,6 +24,7 @@ import {stagePerformance} from './resources.js';
 import {editorMarkers, objects, sceneCore, selectionOverlays} from './scene.js';
 import {
   applyShape,
+  joinEnd,
   cancelShape,
   commitShape,
   editBase,
@@ -34,6 +35,7 @@ import {
 } from './shape-edit.js';
 import {
   STANDARD_DIAMETERS,
+  limitCover,
   limitCut,
   limitWing,
   roomForSection,
@@ -43,7 +45,7 @@ import {
 } from './shape-fit.js';
 import {weldRadius} from './skin-weld.js';
 import {ROLE_NAMES} from './shape-names.js';
-import {neighbourAt, sameSection} from './shape-neighbours.js';
+import {jointOf, neighbourAt, sameSection} from './shape-neighbours.js';
 import {leadOf, newCut} from './shape-panel.js';
 import {wingAngles} from './wing-angles.js';
 import {
@@ -53,6 +55,7 @@ import {
   withoutStation,
   type BodyEnd,
   type BodyShape,
+  type CoverShape,
   type Cut,
   type PartShape,
   type Section,
@@ -66,6 +69,15 @@ import {hooks} from './app-hooks.js';
 import {freeView} from './workshop-free-view.js';
 import type {Room} from './grip-layout.js';
 import {painting} from './workshop-paint.js';
+import {
+  dropKnot,
+  inRow,
+  outlineHandles,
+  outlineMode,
+  outlining,
+  pullDone,
+  widenPull
+} from './outline-handles.js';
 
 /** Pixels within which a size or a line attracts. */
 const ATTRACT = 9;
@@ -74,6 +86,8 @@ const SLOP = 7;
 /** Steps of a pull, and with Shift (m; rad). */
 const LENGTH = [0.1, 0.01] as const,
   WIDTH = [0.05, 0.005] as const,
+  /** Of a cover, which is small. */
+  FINE = [0.01, 0.005] as const,
   ANGLE = [Math.PI / 180, Math.PI / 1800] as const;
 const round = (v: number, [coarse, fine]: readonly [number, number], pull: Pull) => {
   const step = pull.fine || pull.free ? fine : coarse;
@@ -359,7 +373,13 @@ function stackHandles(p: FlightPart, shape: StackShape): Handle[] {
         }
       });
   }
-  if (!shell) handles.push(...stationHandles(p, shape), ...weldHandles(p, shape), ...plusHandles(p, shape));
+  if (!shell)
+    handles.push(
+      ...stationHandles(p, shape),
+      ...weldHandles(p, shape),
+      ...plusHandles(p, shape),
+      ...jointHandles(p, shape)
+    );
   if (shell && shape.form !== 'fairing') {
     // How deep the plate that carries the engine lies inside: a knob on the wall beside it.
     const own = shape,
@@ -386,6 +406,94 @@ function stackHandles(p: FlightPart, shape: StackShape): Handle[] {
   return handles;
 }
 
+/** A cover (lane E): arrows at its ends, each leaving the other where it is; dots for its width and height. */
+function coverHandles(p: FlightPart, shape: CoverShape): Handle[] {
+  const turn = partRotation(p),
+    way = (x: number, y: number, z: number) => new T.Vector3(x, y, z).applyQuaternion(turn),
+    foot = -shape.height / 2,
+    // The middle of its full stretch between the tapers.
+    y = (shape.rear - shape.front) / 2,
+    pull = (
+      key: string,
+      label: string,
+      at: T.Vector3,
+      toward: T.Vector3,
+      mark: 'arrow' | 'dot',
+      give: (by: number, pull: Pull) => void
+    ): Handle => ({
+      key,
+      mark,
+      label,
+      at,
+      ...(mark === 'arrow' ? {toward} : {glyph: key === 'width' ? 'across' : 'upright'}),
+      grab: from => {
+        const start = along(from.ray, at, toward);
+        return pull => give(along(pull.ray, at, toward) - start, pull);
+      }
+    }),
+    now = (): CoverShape => {
+      const s = reached(p.id);
+      return s?.kind === 'cover' ? s : shape;
+    };
+  return [
+    ...[1, -1].map(sign =>
+      pull(
+        (sign > 0 ? 'front' : 'rear') + ' arrow',
+        '長さ',
+        partPointToVessel(p, [0, (sign * shape.length) / 2, foot]),
+        way(0, sign, 0),
+        'arrow',
+        (by, pull) => {
+          const next = limitCover({...shape, length: round(shape.length + by, LENGTH, pull)});
+          previewShape(p.id, next, {slide: (sign * (next.length - shape.length)) / 2});
+          say(metres(now().length));
+        }
+      )
+    ),
+    pull('width', '幅', partPointToVessel(p, [shape.width / 2, y, foot]), way(1, 0, 0), 'dot', (by, pull) => {
+      previewShape(p.id, {...shape, width: round(shape.width + 2 * by, FINE, pull)});
+      say('幅 ' + metres(now().width));
+    }),
+    pull('height', '高さ', partPointToVessel(p, [0, y, -foot]), way(0, 0, 1), 'dot', (by, pull) => {
+      previewShape(p.id, {...shape, height: round(shape.height + by, FINE, pull)});
+      say('高さ ' + metres(now().height));
+    })
+  ];
+}
+const JOINT_WORDS = {flow: 'つなぎ：流れるように', size: 'つなぎ：太さだけ', free: 'つなぎ：自由'} as const,
+  NEXT_JOINT = {flow: 'size', size: 'free', free: 'flow'} as const;
+/** On each joint a sign that says how the two go together; a click takes the next way. */
+function jointHandles(p: FlightPart, shape: BodyShape): Handle[] {
+  const skin = bodySkin(shape);
+  return (['front', 'rear'] as const).flatMap((end): Handle[] => {
+    const joint = jointOf(state.parts, p, end);
+    if (!joint) return [];
+    const y = end === 'front' ? skin.y1 : skin.y0,
+      ring = Array.from({length: 24}, (_, i) =>
+        partPointToVessel(p, skin.point(y, (i / 24) * 2 * Math.PI).toArray())
+      ),
+      {camera} = sceneCore(),
+      aside = new T.Vector3(-1, 0, 0).applyQuaternion(camera.quaternion),
+      // Beside the outline, on the side where the "+" is not.
+      side = ring.reduce((a, b) => (toScreen(b).x < toScreen(a).x ? b : a)),
+      tap = () => {
+        joinEnd(p.id, end, NEXT_JOINT[joint]);
+        say(JOINT_WORDS[NEXT_JOINT[joint]]);
+        shown = null;
+      };
+    return [
+      {
+        key: end + ' joint',
+        mark: 'link',
+        glyph: joint,
+        label: JOINT_WORDS[joint] + ' · クリックで切り替え',
+        at: side.clone().addScaledVector(aside, 20 * pixel(side)),
+        tap,
+        grab: () => () => {}
+      }
+    ];
+  });
+}
 /** Where the pointer offers to put another section into the selected body, as a share of its barrel. */
 let offered: {id: string; at: number} | null = null;
 const addSection = (p: FlightPart, shape: BodyShape, at: number) => {
@@ -416,9 +524,23 @@ function plusHandles(p: FlightPart, shape: BodyShape): Handle[] {
     }
   ];
 }
+/** In the outline of a row any of its bodies is offered another section. */
+function rowPlus(p: FlightPart): Handle[] {
+  const q = state.parts.find(b => b.id === offered?.id) ?? p;
+  return q.shape?.kind === 'body' ? plusHandles(q, q.shape) : [];
+}
+function bodyUnder(e: PointerEvent): FlightPart | null {
+  const p = shapedSelection();
+  raycaster.set(pullOf(e).ray.origin, pullOf(e).ray.direction);
+  for (const q of state.parts) {
+    const object = q.shape?.kind === 'body' && objects.get(q.id);
+    if (p && object && inRow(p, q.id) && raycaster.intersectObject(object, true).length) return q;
+  }
+  return null;
+}
 /** Follows the pointer over the selected body; false: there is nothing to offer here. */
 function offerSection(e: PointerEvent) {
-  const p = shapedSelection(),
+  const p = outlining() ? (bodyUnder(e) ?? shapedSelection()) : shapedSelection(),
     shape = p?.shape,
     before = offered;
   if (!p || shape?.kind !== 'body' || (shape.sections?.length ?? 0) >= SHAPE_LIMITS.station.count)
@@ -445,6 +567,11 @@ function offerSection(e: PointerEvent) {
 }
 /** Delete with the pointer on a section between the ends, or with its handles open: the section goes, not the part. */
 export function deleteSection(): boolean {
+  if (outlining() && dropKnot(hoveredHandle())) {
+    hoverHandle('');
+    shown = null;
+    return true;
+  }
   const p = shapedSelection(),
     key = /^s\d+/.exec(hoveredHandle())?.[0] ?? (opened && /^s\d+$/.exec(opened)?.[0]);
   if (!key || p?.shape?.kind !== 'body') return false;
@@ -851,7 +978,8 @@ function stackGrips(all: Handle[]): Handle[] {
 }
 /** What a finger gets of a part's handles: few enough to be told apart, and the way to its window. */
 function forFingers(p: FlightPart, all: Handle[]): Handle[] {
-  const few = p.shape?.kind === 'wing' ? wingGrips(p.shape, all) : stackGrips(all);
+  const few =
+    p.shape?.kind === 'wing' ? wingGrips(p.shape, all) : p.shape?.kind === 'cover' ? all : stackGrips(all);
   if (!few.length) return few;
   const foot = few.reduce((low, h) => (toScreen(h.at).y > toScreen(low.at).y ? h : low));
   return [
@@ -908,17 +1036,21 @@ export function updateShapeHandles(): void {
     opened = null;
   }
   // (With the view too: the fillet's and the "+" stand where they face the viewer.)
-  current =
-    p.shape.kind === 'body' || p.shape.kind === 'shell'
+  if (outlining() && p.shape.kind !== 'body') outlineMode(true);
+  current = outlining()
+    ? [...outlineHandles(p, {pixel, along, say}), ...rowPlus(p)]
+    : p.shape.kind === 'body' || p.shape.kind === 'shell'
       ? stackHandles(p, p.shape)
       : p.shape.kind === 'wing'
         ? wingHandles(p, p.shape)
-        : [];
+        : p.shape.kind === 'cover'
+          ? coverHandles(p, p.shape)
+          : [];
   shown = {parts: state.parts, id: p.id, view};
   // While one is pulled the others stand aside.
   if (pulling) {
     const {key} = pulling.handle;
-    drawHandles(current.filter(h => h.key === key || h.mark === 'ring'));
+    drawHandles(current.filter(h => h.key === key || h.mark === 'ring' || h.key.startsWith('line ')));
   } else if (touchUi())
     // With its window open the sliders do it all, and the picture shows the part.
     drawHandles(document.body.classList.contains('sheet-open') ? [] : forFingers(p, current), gripRoom());
@@ -961,7 +1093,7 @@ function pullOf(e: PointerEvent): Pull {
     x = slow(e.clientX, from?.x) - r.left,
     y = slow(e.clientY, from?.y) - r.top;
   raycaster.setFromCamera(new T.Vector2((x / r.width) * 2 - 1, 1 - (y / r.height) * 2), camera);
-  return {x, y, free: e.altKey, fine: e.shiftKey, ray: raycaster.ray.clone()};
+  return {x, y, free: e.altKey, fine: e.shiftKey, wide: e.ctrlKey || e.metaKey, ray: raycaster.ray.clone()};
 }
 const tonnes = (kg: number) => (kg >= 1000 ? (kg / 1000).toFixed(2) + ' t' : Math.round(kg) + ' kg'),
   deltaV = (parts: readonly FlightPart[]) =>
@@ -1071,6 +1203,7 @@ const hideReadout = () => {
   if (tag) tag.hidden = true;
 };
 function letGo() {
+  pullDone();
   pulling = null;
   baseDeltaV = null;
   hideCentres?.();
@@ -1080,6 +1213,13 @@ function letGo() {
   hideGuides();
   hideReadout();
   sceneCore().canvas.classList.remove('shaping');
+}
+/** The outline of the whole row (key O): in, to its other side; Escape leaves it. */
+export function toggleOutline(off = false): boolean {
+  const was = outlining();
+  outlineMode(off);
+  shown = null;
+  return was;
 }
 /** Escape in the middle of a pull puts the part back. */
 export function cancelPull(): boolean {
@@ -1151,6 +1291,19 @@ export function wireShapeHandles(): void {
     },
     true
   );
+  // With Ctrl held the wheel says how far a pull on the outline takes the rest along; the view stays where it is.
+  canvas.addEventListener(
+    'wheel',
+    e => {
+      if (!pulling || !outlining()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.ctrlKey && !e.metaKey) return;
+      widenPull(-Math.sign(e.deltaY));
+      due ||= requestAnimationFrame(step);
+    },
+    {capture: true, passive: false}
+  );
   for (const type of ['pointerup', 'pointercancel'] as const)
     canvas.addEventListener(
       type,
@@ -1167,7 +1320,8 @@ export function wireShapeHandles(): void {
           lastTap = {key: handle.key, at: again ? -Infinity : e.timeStamp};
           if (again && handle.doubleTap) handle.doubleTap();
           else if (e.shiftKey && handle.shiftTap) handle.shiftTap();
-          else if (e.pointerType === 'touch' || handle.mark === 'plus') handle.tap?.();
+          else if (e.pointerType === 'touch' || handle.mark === 'plus' || handle.mark === 'link')
+            handle.tap?.();
           return;
         }
         if (type === 'pointerup') {

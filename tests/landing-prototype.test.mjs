@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runLandingProfile} from '../tools/landing-profile.mjs';
+import {readFile} from 'node:fs/promises';
+import {loadCraft} from '../dist/craft-save.js';
 import {RUNWAY} from '../dist/runway-navigation.js';
 test('centered cargo landing and the retained-integral counterexample remain distinct outcomes', () => {
   const center = runLandingProfile({kind: 'transport-cargo', offset: 0});
@@ -36,6 +38,15 @@ for (const kind of ['plane', 'plane-large', 'transport-cargo'])
         assert.ok(r.final.speed < 0.5);
         assert.ok(Math.abs(r.final.heading - 90) < 5, 'rollout must not spin the aircraft');
       });
+test('a fast jet put together by hand touches down early enough to stop, at its first approach', async () => {
+  const file = new URL('./fixtures/jet-by-hand.json', import.meta.url),
+    craft = loadCraft(JSON.parse(await readFile(file, 'utf8'))),
+    r = runLandingProfile({craft, offset: 0, speed: 122, behind: 9500, guided: true, seconds: 240});
+  assert.ok(r.touch?.speed > 110, 'it lands fast: ' + r.touch?.speed);
+  assert.equal(r.result, 'stopped');
+  assert.equal(r.crashed, false);
+  assert.ok(r.track.minAlong >= 0 && r.track.maxAlong < RUNWAY.length - 100, JSON.stringify(r.track));
+});
 for (const kind of ['plane', 'plane-large'])
   test(`${kind} full-fuel lateral counterexample is isolated from speed and flare`, () => {
     const options = {kind, offset: 200, headingOffset: 10, fuelLoad: 1, useTrimPlan: false};

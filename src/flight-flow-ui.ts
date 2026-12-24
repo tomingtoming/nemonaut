@@ -4,7 +4,9 @@
 // menu. The texts and decisions come from flight-guide.ts and flight-result.ts; this module samples the
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
-import {MOON, moonsOf, satelliteById, type Satellite} from './bodies.js';
+import {AZUKI, MOON, PRIMARY, SUN_FIRE, moonsOf, satelliteById, type Satellite} from './bodies.js';
+import {boundFor, goodArrival, planetById} from './planet-mission.js';
+import {passAhead} from './moon-leaving.js';
 import * as T from 'three';
 import {orbitCapability} from './orbit-capability.js';
 import {spec} from './catalog.js';
@@ -120,6 +122,8 @@ interface Memory {
   } | null;
   /** Where a path to the Moon's distance meets it, and when (performance.now()) that was last worked out. */
   moonward: {found: GuideInput['moonward']; body: Satellite | null; at: number} | null;
+  /** The way between the planets, and when (performance.now()) that was last looked at. */
+  voyage: {found: GuideInput['voyage']; at: number} | null;
   /** The plan the engine burns by hand. */
   burning: ManeuverNodeRecord | null;
   /** The view that is offered now, and those the pilot has looked at. */
@@ -165,6 +169,7 @@ function memory(f: Flight): Memory {
       ascent: null,
       home: null,
       moonward: null,
+      voyage: null,
       burning: null,
       offered: null,
       viewed: new Set(),
@@ -321,19 +326,46 @@ function moonward(f: Flight, m: Memory): GuideInput['moonward'] {
   }
   const now = performance.now();
   if (!m.moonward || now - m.moonward.at >= MOONWARD_FOR) {
-    const pass = followEncounter(o);
+    const pass = followEncounter(o),
+      body = satelliteById(pass?.body.id);
     m.moonward = {
       at: now,
       found: pass && {
         meets: pass.enter !== null,
         altitude: pass.altitude,
         // What the map would put right (moon-mission.ts); under a burn nothing is decided yet.
-        mend: f.throttle === 0 && moonStep(f, o, pass.body).kind === 'correction'
+        mend: f.throttle === 0 && moonStep(f, o, body ?? undefined).kind === 'correction'
       },
-      body: pass?.body ?? null
+      body
     };
   }
   return m.moonward.found;
+}
+/** The way between the planets, looked at again after a second. */
+function voyage(f: Flight, m: Memory): GuideInput['voyage'] {
+  const o = f.orbit;
+  if (!o || f.landed || f.crashed || !(o.bodyId === 'sun' || (o.energy >= 0 && o.vertical > 0))) return null;
+  const now = performance.now();
+  if (m.voyage && now - m.voyage.at < 1000) return m.voyage.found;
+  const underWay = o.bodyId === 'sun',
+    pass = passAhead(o),
+    planet = pass && planetById(pass.body.id),
+    bound = planet && boundFor(o, planet),
+    to = !bound ? null : bound.body.id === PRIMARY.id ? 'home' : satelliteById(bound.body.id);
+  let found: GuideInput['voyage'] = null;
+  if (underWay || to) {
+    const good = !!bound && goodArrival(bound),
+      step = !underWay || good ? null : to === 'home' ? homeStep(f, o) : moonStep(f, o, to ?? AZUKI);
+    found = {
+      to,
+      arriveIn: bound?.enter != null ? bound.enter - f.universalTime : null,
+      underWay,
+      mend: !!step && !step.refusal && !step.planned,
+      burns: underWay && o.periapsis < SUN_FIRE && o.vertical < 0
+    };
+  }
+  m.voyage = {at: now, found};
+  return found;
 }
 /**
  * The moon the flight is about: the one it is at, the one its plan or its path leads to, the one it comes from,
@@ -569,6 +601,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     legs: f.parts.some(p => spec(p).landingLeg),
     ...wayHome(f, m),
     moonward: moonward(f, m),
+    voyage: voyage(f, m),
     about: aboutMoon(f, m),
     capturing: !!f.maneuver?.capture && !f.maneuver.complete,
     ...entry(f),
@@ -883,7 +916,7 @@ export function mountFlightFlow(): void {
     if (restart.hidden !== !canRestart(f)) restart.hidden = !canRestart(f);
     followMilestones(f, m);
     // A flight that was saved and loaded brings its greatest height along.
-    m.maxAltitude = Math.max(m.maxAltitude ?? f.maxAltitude, altitude);
+    m.maxAltitude = Math.max(m.maxAltitude ?? f.maxAltitude, f.orbit?.bodyId === 'sun' ? 0 : altitude);
     if (!f.landed && (f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE) m.orbited = true;
     // A flight that begins in the air (a drop test) has flown once it has fallen as well.
     if (!f.landed && !f.telemetry.groundContact && Math.abs(altitude - m.startAltitude) > 15) m.flew = true;
@@ -939,6 +972,7 @@ export function mountFlightFlow(): void {
               : null,
           flew: m.flew,
           reached: m.reached ?? new Set(),
+          atSun: f.orbit?.bodyId === 'sun',
           onMoon: satelliteById(f.orbit?.bodyId),
           maxAltitude: m.maxAltitude ?? 0,
           maxDepth: greatestDepth(f),

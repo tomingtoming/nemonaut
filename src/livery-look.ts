@@ -43,8 +43,8 @@ export const BUILDS: readonly {seam: T.Vector4Tuple; panel: T.Vector4Tuple}[] = 
 const SLOTS = {base: 0, second: 1, accent: 2} as const,
   /** (roughness, metalness, clear coat, bump pattern: 0 none, 1 foil, 2 weave) of paint by its finish. */
   FINISH: Record<Livery['finish'], readonly [number, number, number, number]> = {
-    gloss: [0.3, 0, 1, 0],
-    satin: [0.47, 0, 0.35, 0],
+    gloss: [0.32, 0, 0.5, 0],
+    satin: [0.47, 0, 0.2, 0],
     matt: [0.72, 0, 0, 0],
     metal: [0.34, 1, 0, 0]
   },
@@ -83,7 +83,8 @@ export class LiveryLook {
     /** x where the crew's cabin or glass ends (the nose), y where the body ends, before its engines, z half its height, w where it is wrapped in foil. */
     craftEnds: {value: new T.Vector4()},
     buildSeam: {value: new T.Vector4()},
-    buildPanel: {value: new T.Vector4()}
+    buildPanel: {value: new T.Vector4()},
+    liveryWear: {value: 0}
   };
   private atlas: LetteringAtlas | null = null;
   private written = '';
@@ -101,6 +102,7 @@ export class LiveryLook {
       u.liveryColor.value[i].fromArray(linearColor(c));
       u.liveryCoat.value[i].fromArray(coats[i]);
     });
+    u.liveryWear.value = livery.wear;
     u.zoneCount.value = Math.min(MAX_ZONES, zones.length);
     zones.slice(0, MAX_ZONES).forEach((z, i) => {
       const {bend, between} = z;
@@ -199,6 +201,7 @@ uniform vec4 craftBuild;
 uniform vec4 craftEnds;
 uniform vec4 buildSeam;
 uniform vec4 buildPanel;
+uniform float liveryWear; // 0 new, 1 worn
 struct Paint { vec3 color; vec4 coat; };
 float paintEdge(float d) { return clamp(0.5 + d / max(fwidth(d), 1e-5), 0.0, 1.0); }
 /** The paint at a point of paint space: q (a, s, h), up its normal's h (on a fin its s), family one of 1, 2, 4, 8; marks 0: none. */
@@ -250,13 +253,28 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
     vec2 room = use.y >= ${PLATE}.0 ? 1.0 + 0.36 * box.w / box.zw : vec2(1.0);
     if (abs(uv.x) < room.x && abs(uv.y) < room.y) { hit = i; at = uv; }
   }
-  float texel = length(fwidth(q)) * ${ATLAS.width}.0;
+  // How the picture's pixels lie on the lettering: seen aslant they are long and narrow.
+  vec2 atX = dFdx(at), atY = dFdy(at);
   if (hit >= 0 && marks > 0.0) {
     vec4 uv = markUv[hit];
-    float perPixel = max(texel * uv.z / markBox[hit].z, 1e-3);
-    vec4 field = textureLod(lettering, uv.xy + at * uv.zw, log2(perPixel) - 1.0);
-    // Cut a little bolder than drawn, and bolder still as it gets small: thin strokes are the first to go.
-    vec4 cover = clamp((field - 0.45 + 0.012 * min(perPixel, 5.0)) * 16.0 / perPixel + 0.5, 0.0, 1.0);
+    vec2 texels = uv.zw * vec2(${ATLAS.width}.0, ${ATLAS.height}.0);
+    // (At the edge of a mark the neighbours are elsewhere: then as far as the skin itself goes in a pixel.)
+    float most = 1.5 * length(fwidth(q)) / markBox[hit].z * texels.x;
+    vec2 tX = atX * texels, tY = atY * texels;
+    float lX = length(tX), lY = length(tY);
+    if (lX > most) { tX = vec2(0.0); lX = most * 0.5; }
+    if (lY > most) { tY = vec2(0.0); lY = most * 0.5; }
+    vec2 longWay = lX > lY ? atX : atY;
+    float long_ = max(lX, lY), perPixel = max(max(min(lX, lY), long_ / 4.0), 1e-3);
+    if (lX > most * 0.49 && tX == vec2(0.0) || lY > most * 0.49 && tY == vec2(0.0)) longWay = vec2(0.0);
+    float lod = max(log2(perPixel) - 1.0, 0.0);
+    // Half as wide as the field reaches at the most: far outside a letter there is never a trace of it.
+    float soft = min(perPixel / 16.0, 0.72), bolder = 0.45 - 0.012 * min(perPixel, 5.0);
+    vec4 cover = vec4(0.0);
+    for (int k = 0; k < 4; k++) {
+      vec2 tap = clamp(at + longWay * (float(k) - 1.5) / 4.0, -1.0, 1.0);
+      cover += 0.25 * clamp((textureLod(lettering, uv.xy + tap * uv.zw, lod) - bolder) / soft + 0.5, 0.0, 1.0);
+    }
     // Letters of a few pixels fade into the paint instead of crawling.
     cover *= clamp(3.0 - perPixel * 0.12, 0.0, 1.0) * marks;
     // The far side of a rocket may stand on another colour, and be lettered in another.

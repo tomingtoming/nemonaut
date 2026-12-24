@@ -1,5 +1,6 @@
 import {captureBurnEstimate, type BurnEstimateVessel, type CaptureBurnEstimate} from './lunar-capture.js';
 import {canControl, type ControllableVessel} from './fleet.js';
+import {setText} from './dom.js';
 import {formatDuration} from './orbit-plan.js';
 /** Flight fields the map throttle row reads. */
 export interface MapThrottleFlight extends BurnEstimateVessel, ControllableVessel {
@@ -25,15 +26,21 @@ export function mountMapThrottle(
   cutoff.before(row);
   row.append(cutoff);
   const buttons = [1, 10, 100].map(value => {
-    const button = document.createElement('button');
-    button.textContent = value + '%';
+    // On a phone the burn time stands under the figure, and ◇ for the planned one (style.css).
+    const button = document.createElement('button'),
+      figure = document.createElement('span'),
+      planned = document.createElement('span'),
+      time = document.createElement('small');
+    figure.textContent = value + '%';
+    planned.className = 'planned';
+    button.append(figure, planned, time);
     button.setAttribute('aria-label', '推力 ' + value + '%');
     button.onclick = () => {
       const f = getFlight();
       if (f && canControl(f)) onSet(value / 100);
     };
     row.append(button);
-    return [button, value] as const;
+    return [button, value, planned, time] as const;
   });
   function update(deltaV: number | null = null) {
     const f = getFlight();
@@ -41,25 +48,23 @@ export function mountMapThrottle(
     try {
       if (f && deltaV !== null && deltaV > 0) estimate = captureBurnEstimate(f, deltaV);
     } catch {}
-    for (const [button, value] of buttons) {
+    for (const [button, value, mark, time] of buttons) {
       const duration = (estimate?.duration ?? NaN) / (value / 100),
         period = f?.orbit?.period,
         long = estimate && typeof period === 'number' && Number.isFinite(period) && duration > period * 0.05;
       const planned = !!f?.maneuver && !f.maneuver.complete && f.maneuver.plannedThrottle === value / 100;
       button.dataset.planned = String(planned);
-      button.textContent =
-        value +
-        '%' +
-        (planned ? '［予定］' : '') +
-        (estimate
-          ? ' · ' +
-            (estimate.enough
+      setText(mark, planned ? '［予定］' : '');
+      setText(
+        time,
+        estimate
+          ? (estimate.enough
               ? duration < 60
                 ? duration.toFixed(1) + '秒'
                 : formatDuration(duration)
-              : '燃料不足') +
-            (long ? ' ⚠' : '')
-          : '');
+              : '燃料不足') + (long ? ' ⚠' : '')
+          : ''
+      );
       button.title = estimate
         ? estimate.enough
           ? '残りΔvをこの推力で噴射する真空での概算。姿勢ずれ・重力・段切替は含みません。' +

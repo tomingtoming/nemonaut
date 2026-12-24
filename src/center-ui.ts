@@ -138,8 +138,7 @@ export function refreshCenter() {
         active.state.time.toFixed(1) +
         's · ' +
         active.parts.length +
-        '部品' +
-        (others ? ' · ほかに ' + others + '機' : '') +
+        (others ? '部品 · ほかに ' + others + '機' : '部品') +
         ' · 一時停止中'
       : '進行中の飛行はありません。';
   $('#centerFlightInfo', 'p').textContent = flightInfo;

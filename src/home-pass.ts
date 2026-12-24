@@ -4,7 +4,7 @@
 // so that a search over the moments and directions of the burn takes some milliseconds. lunar-return.ts does the
 // same for an orbit about the Moon, along its velocity only. Pure: no DOM, no flight state.
 import * as T from 'three';
-import {SATELLITES, satelliteById, type Satellite} from './bodies.js';
+import {SATELLITES, satelliteById, type Satellite, homeMoonById} from './bodies.js';
 import {PRIMARY, bodyOrbitState, bodyState, type OrbitState} from './celestial.js';
 import {coastDrift} from './coast-orbit.js';
 import {apsisPlan} from './orbit-plan.js';
@@ -34,7 +34,7 @@ const CLEAR = 10000;
 const FARTHEST = 1.9;
 /** The moon a path belongs to: the one it is at, or the one from whose distance it comes down. */
 export function moonOfPath(o: OrbitState): Satellite {
-  const at = satelliteById(o.bodyId);
+  const at = homeMoonById(o.bodyId);
   if (at) return at;
   const out = o.energy < 0 ? o.body.radius + o.apoapsis : o.radius;
   return (
@@ -138,6 +138,8 @@ interface Moment {
   /** The moon it is at, or comes down from; `inside` its sphere of influence. */
   moon: Satellite;
   inside: boolean;
+  /** It falls in from round the Sun: the air alone ends that way, whatever its speed. */
+  falling?: boolean;
   time: number;
   r: T.Vector3;
   v: T.Vector3;
@@ -245,7 +247,7 @@ function burnAt(at: Moment, aim: number, starts: readonly T.Vector3[]): T.Vector
     broken = (dv: T.Vector3): Limit[] => {
       const o = outcome(at, dv);
       return [
-        ...(!o || o.energy > targetEnergy(at.moon) + 1000 ? (['energy'] as const) : []),
+        ...(!o || (!at.falling && o.energy > targetEnergy(at.moon) + 1000) ? (['energy'] as const) : []),
         ...(at.inside && (!o || o.moon < at.moon.radius + CLEAR - 100) ? (['moon'] as const) : [])
       ];
     };
@@ -298,6 +300,7 @@ export function searchHome(o: OrbitState, search: HomeSearch): HomeBurn | null {
   if (!span) return null;
   const moon = moonOfPath(o),
     inside = moon.id === o.bodyId,
+    falling = !inside && o.energy >= 0 && o.vertical < 0,
     now = o.universalTime,
     from = o.r.clone().add(o.center),
     velocity = o.relativeVelocity.clone().add(o.bodyVelocity),
@@ -308,6 +311,7 @@ export function searchHome(o: OrbitState, search: HomeSearch): HomeBurn | null {
         return {
           moon,
           inside,
+          falling,
           time: now + wait,
           r: at.position.sub(body.position),
           v: at.velocity.sub(body.velocity)

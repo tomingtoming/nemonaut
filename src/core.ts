@@ -96,6 +96,7 @@ import {
   type AeroAnalysis
 } from './aero.js';
 import {PLANET, bodyAir, type atmosphere} from './planet.js';
+import {SUN_FIRE} from './bodies.js';
 import {
   referenceBody,
   bodyState,
@@ -2002,6 +2003,8 @@ export class Flight {
       cookedState.failed = true;
       thermal.failed.push(cooked);
     }
+    if (this.orbit.bodyId === 'sun' && this.orbit.altitude < SUN_FIRE && !this.crashed)
+      thermal.failed.push(...this.parts.slice(0, 1).map(p => p.id));
     if (thermal.failed.length) {
       for (const id of thermal.failed) {
         failedParts.add(id);
@@ -2011,7 +2014,8 @@ export class Flight {
       this.crashed = true;
       this.throttle = 0;
     }
-    this.maxAltitude = Math.max(this.maxAltitude, bodyAltitude(this.pos, this.universalTime) - this.floor);
+    if (this.orbit.bodyId !== 'sun')
+      this.maxAltitude = Math.max(this.maxAltitude, bodyAltitude(this.pos, this.universalTime) - this.floor);
     if (failedParts.size && !this.failureDynamics)
       fractureVessel(
         this,

@@ -1,4 +1,4 @@
-import {MOON, satelliteById} from './bodies.js';
+import {AZUKI, MOON, PRIMARY, SUN, satelliteById} from './bodies.js';
 import {validateRendezvousBurn} from './rendezvous-burn.js';
 import {relativeMotion} from './celestial.js';
 import * as T from 'three';
@@ -250,7 +250,9 @@ export function validateManeuverNode(
   if (value.departure !== undefined) {
     const d = value.departure,
       moon = d?.body === undefined ? MOON : satelliteById(d.body),
-      [lowest, highest] = moon?.guide.pass ?? [NaN, NaN];
+      // From another planet the way home is a departure like the way there.
+      between = d?.body === PRIMARY.id || moon?.parent === SUN.id,
+      [lowest, highest] = d?.body === PRIMARY.id ? AZUKI.guide.pass : (moon?.guide.pass ?? [NaN, NaN]);
     if (
       value.capture !== undefined ||
       value.returnPlan !== undefined ||
@@ -260,7 +262,7 @@ export function validateManeuverNode(
       d.duration <= 0 ||
       d.duration > 1200 ||
       d.deltaV < 0.5 ||
-      d.deltaV > 1500 ||
+      d.deltaV > (between ? 10000 : 1500) ||
       (d.mend !== undefined && !(d.mend >= 0 && d.mend <= 1000)) ||
       !(d.periapsis >= lowest) ||
       !(d.periapsis <= highest) ||

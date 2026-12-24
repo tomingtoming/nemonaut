@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {drawInPools, poolCost, syncPools} from '../dist/craft-batch.js';
-import {CraftPool, Ranges} from '../dist/craft-pool.js';
+import {CraftPool, FLOWN_ROW, PAINT_ROWS, Ranges} from '../dist/craft-pool.js';
 import {drawnLevels} from '../dist/drawn-levels.js';
 import {clustered} from '../dist/mesh-cluster.js';
 import {SkinMaterial} from '../dist/skin-material.js';
@@ -56,11 +56,23 @@ test('a pool keeps each geometry where it is while it grows', () => {
 });
 test('the paint of a mesh stays its own when the table of places grows', () => {
   const pool = new CraftPool(new T.MeshBasicMaterial(), [{name: 'position', size: 3}]),
-    paint = i => new Float32Array(20).fill(i + 1),
+    size = PAINT_ROWS * 4,
+    paint = i => new Float32Array(size).fill(i + 1),
     items = Array.from({length: 200}, (_, i) => pool.join(paint(i))),
     {data, width} = pool._matricesTexture.image;
   for (const [i, {slot}] of items.entries())
-    for (let k = 0; k < 20; k++) assert.equal(data[(width * width + slot * 5) * 4 + k], i + 1);
+    for (let k = 0; k < size; k++) assert.equal(data[(width * width + slot * PAINT_ROWS) * 4 + k], i + 1);
+  // What a part goes through is written over its own rows only.
+  const at = i => (width * width + items[i].slot * PAINT_ROWS) * 4;
+  pool.rewrite(items[7], FLOWN_ROW, new Float32Array(8).fill(-1));
+  assert.equal(data[at(7) + FLOWN_ROW * 4 - 1], 8);
+  assert.equal(data[at(7) + FLOWN_ROW * 4], -1);
+  assert.equal(data[at(7) + size - 1], -1);
+  assert.equal(data[at(8)], 9);
+  // One that comes without paint is clean, also in a place that had some.
+  pool.leave(items[7]);
+  const bare = pool.join(null).slot;
+  assert.equal(data[(width * width + bare * PAINT_ROWS + FLOWN_ROW) * 4 + 3], 1);
 });
 test('clustering keeps the box of a mesh and leaves few triangles', () => {
   const ball = new T.SphereGeometry(2, 64, 48),

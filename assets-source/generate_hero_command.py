@@ -6,6 +6,7 @@ Run with  blender --background --python assets-source/generate_hero_command.py
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nemonaut_hero import *
+from nemonaut_crew import crew, display
 
 reset_scene()
 V = Vector
@@ -336,12 +337,7 @@ def cockpit(p, hull, planform, u_of, y0, y1):
                         o = (i - 2) * .026
                         q = (x + sx * (a / 2 + .006) + (o if sx == 0 else 0), y + sy * (a / 2 + .006) + (o if sy == 0 else 0), .018)
                         p.box(q, (.007, .007, .004), 'interior', 0)
-            p.box((x, y, .0135), (a, a, .010), 'darkGlass', .001)
-            if p.fine:
-                # What the displays show: horizon, tape, map ring as lit lines.
-                z = .0192
-                for dx, dy, lx, ly in ((0, .012, .10, .002), (-.055, 0, .002, .10), (.055, 0, .002, .10), (0, -.03, .05, .002), (0, .045, .03, .002)):
-                    p.box((x + dx, y + dy, z), (lx, ly, .0006), 'screen', 0)
+            display(p, move(x, y, .0165), a, a, {-.185: 'map', 0: 'flight', .185: 'systems'}[x], 'graphite')
         if p.fine:
             p.box((0, -.068, .012), (.13, .06, .014), 'graphite', .003)
             for i in range(4):
@@ -395,37 +391,13 @@ def cockpit(p, hull, planform, u_of, y0, y1):
 
 
 def pilot(p, foot):
-    """A pilot in the seat's frame: helmet with visor and mask, torso with vest, arms to stick and throttle, legs ahead."""
+    """A pilot in the seat's frame, one hand on the stick, one on the throttle, feet on the pedals."""
     f = Matrix.Translation(foot) @ turn('X', math.radians(16))
-    fine = p.fine
-    a, b = p.seg(20), p.seg(12)
-    with p.at(f):
-        torso = [((0, -.09, .15), .165, .115), ((0, -.10, .26), .150, .105), ((0, -.105, .40), .172, .115), ((0, -.11, .50), .185, .110), ((0, -.12, .57), .13, .085), ((0, -.12, .625), .062, .06)]
-        n = 20 if fine else 8
-        p.loft([[V(c) + V((rx * math.cos(TAU * i / n), ry * math.sin(TAU * i / n), 0)) for i in range(n)] for c, rx, ry in torso], 'suit')
-        vest = [((0, -.095, .28), .160, .122), ((0, -.10, .40), .180, .132), ((0, -.108, .505), .165, .124)]
-        p.loft([[V(c) + V((rx * math.cos(TAU * i / n), ry * math.sin(TAU * i / n), 0)) for i in range(n)] for c, rx, ry in vest], 'canvas')
-        head = V((0, -.10, .755))
-        p.sphere(tuple(head), (.112, .13, .122), 'helmet', a, b, turn('X', 0))
-        # Visor: a dark shell over the front of the helmet.
-        vis = []
-        for j in range(7 if fine else 4):
-            e = math.radians(-22 + 62 * j / (6 if fine else 3))
-            vis.append([head + V((.117 * math.cos(e) * math.sin(t), .136 * math.cos(e) * math.cos(t), .127 * math.sin(e))) for t in [math.radians(-78 + 156 * i / (14 if fine else 6)) for i in range(15 if fine else 7)]])
-        p.loft(vis, 'darkGlass', closed=False, flip=True)
-        if fine:
-            band(p, [(head + V((.0, .1305 * math.cos(e), .1225 * math.sin(e))), V((0, math.cos(e), math.sin(e)))) for e in [math.radians(48 + 110 * i / 12) for i in range(13)]], .035, .001, 'rescue')
-        p.sphere((0, .015, .695), (.045, .05, .045), 'anodBlack', 12, 8)
-        if fine:
-            p.pipe([(0, .05, .685), (.03, .09, .62), (.06, .06, .48), (.09, .02, .38)], .014, 'rubber', 8, .05, ('in', 'outlet'))
-    # Limbs in the fuselage's own axes.
-    q = lambda v: V(f @ V(v))
-    for s, hand in ((-1, V((-.205, -.575, .055))), (1, V((.212, -.655, .075)))):
-        shoulder, elbow = q((s * .185, -.11, .50)), V((s * .255, -.80, .08))
-        p.taper([shoulder, shoulder.lerp(elbow, .5), elbow, elbow.lerp(hand, .6), hand - (hand - elbow).normalized() * .04], [.062, .056, .046, .04, .032], 'suit', 12 if fine else 6)
-        p.sphere(tuple(hand), (.036, .048, .034), 'graphite', 10 if fine else 6, 6)
-        hip, knee, foot_ = q((s * .085, -.02, .19)), V((s * .13, -.46, -.06)), V((s * .12, -.22, -.27))
-        p.taper([hip, hip.lerp(knee, .5), knee, knee.lerp(foot_, .5), foot_], [.085, .078, .062, .055, .045], 'suit', 12 if fine else 6)
+    q = lambda *v: f @ V(v)
+    crew(p, q(0, -.085, .185), q(0, -.105, .605), (0, 1, .25),
+         [((-.262, -.86, .075), (-.208, -.668, .078), (.02, 1, -.12), (0, -.12, -1)), ((.268, -.90, .070), (.248, -.735, .078), (-.03, 1, .02), (-1, -.05, 0))],
+         [((-.125, -.47, -.035), (-.115, -.235, -.225), (0, .75, .66)), ((.125, -.47, -.035), (.115, -.235, -.225), (0, .75, .66))],
+         'suit', 'accent', (0, 1, -.06), True)
 
 
 def seat(p, foot):
@@ -675,22 +647,34 @@ def capsule(ident='capsule', level=0):
 
 
 def cabin(p):
-    """What the windows show: a dark shell, a lit console, one crew member on the couch."""
+    """What the windows show: a padded shell, the seat with one of the crew in it, the console under the windows."""
     ys = [-.32, .0, .3, .5]
     p.lathe([(y, cone_r(y) - .055) for y in ys], 'interior', 24, (False, False), flip=True)
     p.lathe([(-.32, 0), (-.32, cone_r(-.32) - .055)], 'interior', 24, (False, False))
     p.lathe([(.5, cone_r(.5) - .055), (.5, 0)], 'interior', 24, (False, False))
-    f = move(0, .40, .02) @ turn('X', math.radians(100))
-    with p.at(move(0, .36, -.02)):
-        p.box((0, 0, 0), (.42, .06, .26), 'anodBlack', .01)
-        for x in (-.12, 0, .12):
-            p.box((x, -.031, .03), (.09, .002, .11), 'screen', 0)
-    p.box((0, -.13, -.03), (.44, .08, .5), 'canvas', .03)
-    p.sphere((0, .06, .13), (.115, .12, .115), 'helmet', 20, 12)
-    p.lathe([(.0, .085), (.02, .078), (.05, .05), (.06, 0)], 'darkGlass', 18, (False, True), move(0, .125, .13))
-    p.sphere((0, .0, -.06), (.2, .09, .15), 'rescue', 18, 10)
-    for s in (-1, 1):
-        p.taper([V((s * .17, .01, .0)), V((s * .21, .08, -.02)), V((s * .13, .24, -.02))], [.05, .045, .032], 'rescue', 10)
+    # Quilted pads between the frames of the wall.
+    for i, a in enumerate(angles(10, .31)):
+        q = polar(a, cone_r(-.02) - .062, -.02) @ turn('X', -math.atan(.2584))
+        if min(abs((a - t + math.pi) % TAU - math.pi) for t in (math.pi / 2 - .48, math.pi / 2 + .48, -math.pi / 2)) > .36:
+            p.box((0, .06, 0), (.20, .34, .016), 'fabric', .006, q)
+            p.box((.115, .06, .004), (.012, .40, .02), 'aluminium', .002, q)
+    # Console: three displays and rows of switches, leaning toward the seat.
+    f = move(0, -.085, .285) @ turn('Y', math.pi) @ turn('X', -.75)
+    p.box((0, 0, -.03), (.54, .20, .05), 'graphite', .01, f)
+    for x, kind in ((-.17, 'systems'), (0, 'flight'), (.17, 'map')):
+        display(p, f @ move(x, .018, .004), .13, .115, kind)
+    for i in range(14):
+        p.box((-.234 + i * .036, -.078, .001), (.016, .012, .010), 'interior' if i % 5 else 'yellow', .002, f)
+    # Seat: a shell with cushions; its occupant is somewhat reduced, as the pod is.
+    with p.at(move(0, -.43, -.10) @ Matrix.Scale(.80, 4)):
+        p.box((0, .035, .10), (.44, .06, .46), 'graphite', .02)
+        p.box((0, .33, -.165), (.46, .56, .05), 'graphite', .02, turn('X', -.10))
+        p.box((0, .30, -.13), (.36, .44, .05), 'canvas', .022, turn('X', -.10))
+        p.box((0, .665, -.20), (.24, .16, .06), 'canvas', .022, turn('X', -.10))
+        crew(p, (0, .125, .01), (0, .535, -.045), (0, 0, 1),
+             [((-.265, .26, .15), (-.185, .29, .375), (.1, .12, 1), (.1, -1, .1)), ((.265, .26, .15), (.185, .29, .375), (-.1, .12, 1), (-.1, -1, .1))],
+             [((-.115, .19, .40), (-.115, .03, .45), (0, 0, 1)), ((.115, .19, .40), (.115, .03, .45), (0, 0, 1))],
+             'rescue', 'white', (0, .02, 1))
 
 
 def shield(ident='heatShieldSmall', level=0, D=1.25, H=.2):

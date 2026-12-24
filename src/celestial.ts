@@ -4,8 +4,8 @@ import {center} from './planet.js';
 import {
   MOON,
   PRIMARY,
-  SATELLITES,
   SUN,
+  WORLDS,
   bodyById,
   circlingBodies,
   orbitShape,
@@ -186,12 +186,12 @@ export function referenceBody(position: T.Vector3, time = 0): CelestialBody {
     else return body;
   }
 }
-/** The moon a point is nearest to, by the height over its ground. */
+/** The world away from home a point is nearest to, by the height over its ground. */
 export function nearestMoon(
   position: T.Vector3,
   time = 0
 ): {moon: Satellite; center: T.Vector3; height: number} {
-  return SATELLITES.map(moon => {
+  return WORLDS.map(moon => {
     const {position: at} = bodyState(moon, time);
     return {moon, center: at, height: position.distanceTo(at) - moon.radius};
   }).reduce((a, b) => (b.height < a.height ? b : a));

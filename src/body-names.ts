@@ -3,25 +3,34 @@
 // English because the dictionary holds the same phrases for every further moon (withBodyNames, i18n.ts). So a
 // new body needs no new strings. What is true of any moon says 衛星 (a moon); home is 母星 in guidance, its name
 // ラムネ (Ramune) stands where a place is named. Pure.
-import {MOON, SATELLITES, satelliteById, type Satellite} from './bodies.js';
+import {MOON, PRIMARY, WORLDS, satelliteById, type Satellite} from './bodies.js';
 
 /** A text written for the Moon, about the body it is really about; the home planet and that moon change nothing. */
 export function named(text: string, body: {readonly id: string} | string | null | undefined): string {
   const moon = satelliteById(typeof body === 'string' ? body : body?.id);
   return !moon || moon.id === MOON.id || !text.includes(MOON.name) ? text : renamed(text, moon.name);
 }
+/** What the game calls the home planet where a text about a world is about it: 母星, home. */
+const HOME = {name: '母星', english: 'home'};
+/** The same for a place a path comes to, which may be the home planet. */
+export const namedPlace = (text: string, body: {readonly id: string} | null | undefined): string =>
+  body?.id === PRIMARY.id ? renamed(text, HOME.name) : named(text, body);
 const renamed = (text: string, name: string): string => text.replaceAll(MOON.name, name);
 /** An English text about the first moon with another moon's name in it. */
-export const namedEnglish = (text: string, moon: Pick<Satellite, 'english'>): string =>
+export const namedEnglish = (text: string, moon: {readonly english: string}): string =>
   text.replaceAll(MOON.english, moon.english);
 /** The dictionary with the phrases about the Moon for every other moon as well; what it says itself comes first. */
 export function withBodyNames(dictionary: Record<string, string>): Record<string, string> {
   const all: Record<string, string> = {};
-  for (const moon of SATELLITES) {
+  for (const moon of WORLDS) {
     if (moon.id === MOON.id) continue;
     for (const [key, text] of Object.entries(dictionary))
       if (key.includes(MOON.name)) all[renamed(key, moon.name)] = namedEnglish(text, moon);
   }
+  // Coming home from another planet.
+  for (const [key, text] of Object.entries(dictionary))
+    if (/モナカ(の重力圏|最接近|に衝突)|そのときのモナカ/.test(key))
+      all[renamed(key, HOME.name)] = namedEnglish(text, HOME);
   return {...all, ...dictionary};
 }
 /**

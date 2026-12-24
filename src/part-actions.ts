@@ -4,6 +4,7 @@ import {usesTankPropellant, fuelNetworks, type FuelNetworks} from './resources.j
 import {isEquipmentKey, partSettings, type SettablePart, type PartToggleKey} from './part-settings.js';
 import {spec} from './catalog.js';
 import {canControl} from './fleet.js';
+import {wingsShutIn} from './enclosed.js';
 import {isFolded, setSolarWings} from './solar-wings.js';
 /** The flight fields the part action menu reads and changes. */
 export interface PartActionFlight extends MediumFlight {
@@ -108,6 +109,7 @@ export function setPartAction(
     return true;
   }
   // The mass of a wing moves with it (solar-wings.ts).
+  if (key === 'solarOpen' && on && wingsShutIn(f.parts).has(id)) return false;
   if (key === 'solarOpen') return setSolarWings(f, on, new Set([id])) || isFolded(p ?? {type: ''}) !== on;
   if (key === 'engine') {
     if (on && f.thermal.get(id)?.failed) return false;

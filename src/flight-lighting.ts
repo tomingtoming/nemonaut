@@ -17,6 +17,7 @@ import {nearestMoon} from './celestial.js';
 import {SUNLIGHT} from './sunlight.js';
 import {overWater} from './surface-frame.js';
 import {contentTier} from './render-quality.js';
+import {hallLight} from './hall-light.js';
 import type {RenderPipeline} from './render-pipeline.js';
 
 export type FlightLook = {
@@ -256,5 +257,6 @@ export function lightWorkshop(pipeline: RenderPipeline, scene: T.Scene): void {
   pipeline.contactReach = 0.07;
   if (pool) pool.visible = false;
   if (pipeline.exposure !== 1) pipeline.setExposure(1);
-  if (scene.environmentIntensity !== 1) scene.environmentIntensity = 1;
+  // (Lane D: the light the finished craft is looked at in.)
+  scene.environmentIntensity = hallLight().mirrored;
 }

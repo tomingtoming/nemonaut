@@ -2,6 +2,8 @@ import {partName} from './shape-names.js';
 import {selectReference} from './command-frame.js';
 import {referenceSelect} from './reference-select.js';
 import {cargoReleaseAllowed} from './cargo-access.js';
+import {SHUT_IN, wingsShutIn} from './enclosed.js';
+import {notify} from './ui-common.js';
 import {observationStatus, observationData, observationSite} from './observation.js';
 import {portWindowState, operatePort, guideFromPort, setPortTranslation} from './port-window.js';
 import {chuteNames, parachuteWaitReason} from './recovery.js';
@@ -338,7 +340,12 @@ export function mountPartWindows(
       input.onchange = () => {
         if (getFlight() !== f) return;
         beforeAction();
-        setPartAction(f, id, a.key, input.checked);
+        if (
+          !setPartAction(f, id, a.key, input.checked) &&
+          a.key === 'solarOpen' &&
+          wingsShutIn(f.parts).has(id)
+        )
+          notify(SHUT_IN);
         update();
       };
     }

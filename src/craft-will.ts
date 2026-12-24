@@ -7,6 +7,7 @@ import {usesAxialControls} from './command-frame.js';
 import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
 import {
   crookedWheels,
+  stanceOf,
   fouledScrews,
   liftOffOf,
   rudderStrengthOf,
@@ -33,6 +34,12 @@ const PAUSE = 220,
    */
   STEADY = 1,
   ROUND = 0.8,
+  /**
+   * A craft falls onto a wing on the runway where it can lean less than NARROW on its wheels: at 11 degrees it did from
+   * 60 m/s on, the samples (21 and more) never do. Below TIPS it sits down on its tail or its nose at rest.
+   */
+  NARROW = (16 * Math.PI) / 180,
+  TIPS = (3 * Math.PI) / 180,
   /** No wing breaks and no jet pulls on beyond this (m/s): not worth a warning. */
   STRONG = 400,
   /** No ship goes faster than this (m/s). */
@@ -263,6 +270,7 @@ function work() {
     }
     try {
       const crooked = Math.max(0, ...crookedWheels(parts).map(w => Math.abs(w.angle))),
+        stance = stanceOf(parts, weight),
         hold = yawHoldOf(parts, weight, (flow, density, sound) =>
           bodyDrag(body, new T.Quaternion(), flow, density, sound, weight.com)
         );
@@ -289,6 +297,13 @@ function work() {
           note: '車輪が ' + (crooked / (Math.PI / 180)).toFixed(1) + '° 横を向いている · 押すと直す',
           bad: true
         };
+      else if (stance && Math.min(stance.back, stance.fore) < TIPS)
+        runway =
+          stance.back < TIPS
+            ? {value: '尻もちをつく', note: '主脚をうしろへ動かす', bad: true}
+            : {value: '前にのめる', note: '前脚を前へ動かす', bad: true};
+      else if (runway && stance && stance.side < NARROW)
+        runway = {value: '横に倒れやすい', note: '左右の車輪の間をひろげる', bad: true};
     } finally {
       body.dispose();
     }

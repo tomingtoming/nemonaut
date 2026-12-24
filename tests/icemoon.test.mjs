@@ -190,7 +190,7 @@ test('the plan names its moon, is flown, saved and read again', () => {
     assert.equal(lunarLaunchSettings(back, ICE_MOON).altitude, 12000);
     assert.equal(lunarLaunchSettings(back, MOON).altitude, 30000);
     back.dispose();
-    for (const wrong of ['sun', 'planet', 5]) {
+    for (const wrong of ['sun', 'pluto', 5]) {
       const bad = structuredClone(saved);
       bad.maneuver.departure.body = wrong;
       assert.throws(() => loadFlight(bad));

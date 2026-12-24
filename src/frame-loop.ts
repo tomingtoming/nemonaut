@@ -44,11 +44,13 @@ import {failureCaption} from './failure-events.js';
 import {syncCargoVisual} from './cargo-geometry.js';
 import {setGimbal} from './actuators.js';
 import {updateDetail} from './detail-levels.js';
-import {hiddenIn} from './enclosed.js';
+import {hiddenIn, shellAbout, stowedLeg} from './enclosed.js';
+import {updateStowedLeg} from './leg-stow.js';
 import {awaitShaders, drawWhenReady, pictureShown, shadersPending} from './shader-gate.js';
 import {syncPools} from './craft-batch.js';
 import {engineShrouds, syncEngineShrouds, drawnGimbal, type EngineShroudSpec} from './engine-shrouds.js';
 import {updateFlightEffects} from './flight-fx.js';
+import {showHistory} from './flown-show.js';
 import {chuteNames} from './recovery.js';
 import {
   constrainSurfaceCamera,
@@ -74,6 +76,8 @@ import {formatDuration} from './orbit-plan.js';
 import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
 import {state} from './app-state.js';
 import {stayInHall, stepView} from './workshop-view.js';
+import {showing, stepShow} from './show-view.js';
+import {updateSecondView} from './second-view.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
 import {sceneCore, selectionOverlays, objects, flightFocus, setCameraUp} from './scene.js';
@@ -96,6 +100,9 @@ import {
 import {updateFlightChallenges} from './exploration-ui.js';
 import {asideInHand, updatePlacementCopies} from './workshop-place.js';
 import {showAside} from './workshop-aside.js';
+import {updateEngineOffer} from './engine-cover-offer.js';
+import {updateReferences} from './reference-picture.js';
+import {fadeRest} from './outline-fade.js';
 import {updateShapeHandles} from './shape-handles.js';
 import {dockingPilot} from './docking-ui.js';
 import {updateOrbit, updateOrbitDetail, orbitMapOpen, moveOrbitMapByKeys} from './orbit-map-ui.js';
@@ -414,6 +421,8 @@ export function startFrameLoop(
               {
                 input: keys.size > 0,
                 maxSteps: 64,
+                // From 100,000x on in long steps, on orbits that meet nothing (coast-flight.ts).
+                ...(selectedWarp > 10000 && {stride: 600}),
                 passed
               }
             );
@@ -537,11 +546,13 @@ export function startFrameLoop(
         o.visible = partById.has(id);
         if (o.visible) markWreckVisual(o, state.flight);
       }
-      for (const p of state.flight.parts) {
+      const {flight} = state;
+      for (const p of flight.parts) {
         const o = objects.get(p.id);
         updateRCSVisual(o, state.flight);
         updateScrewVisual(o, state.flight, p);
         updateGearVisual(o, state.flight);
+        updateStowedLeg(o, p, stowedLeg(flight.parts, p), flight.universalTime, () => shellAbout(flight, p));
         updateSolarVisual(o, state.flight, p);
         if (o) syncCargoVisual(o, p, spec(p));
         if (o?.userData.hinge) o.userData.hinge.rotation.x = state.flight.deflections.get(p.id) || 0;
@@ -627,6 +638,7 @@ export function startFrameLoop(
         );
       }
       updateFlightEffects(state.flight);
+      showHistory(state.flight);
       followDive(state.flight);
       // Under water the altimeter reads the depth, by its name.
       const depth = waterDepth(state.flight),
@@ -736,9 +748,12 @@ export function startFrameLoop(
         targetAltitude < 0 && overWater(controls.target, time, body)
       );
     } else controls.maxPolarAngle = Math.PI;
-    if (state.flight || state.atCenter) centreWhole(camera);
+    if (state.flight || state.atCenter || showing()) centreWhole(camera);
     else centreView(camera, sceneCore().viewport);
-    if (!state.flight) stepView();
+    if (!state.flight) {
+      stepView();
+      stepShow(now);
+    }
     controls.update();
     if (!state.flight) stayInHall();
     if (state.flight) {
@@ -747,8 +762,11 @@ export function startFrameLoop(
         constrainSurfaceCamera(controls, bodyState(body, state.flight.universalTime).position, body.radius);
     }
     if (!state.flight) updatePlacementCopies();
-    showAside(!state.flight, asideInHand());
+    showAside(!state.flight && !showing(), asideInHand());
     updateShapeHandles();
+    updateEngineOffer();
+    fadeRest();
+    updateReferences();
     if (!state.flight) warmFlightWorld();
     if (state.flight) updateWorldGeometry();
     if (state.flight)
@@ -786,6 +804,7 @@ export function startFrameLoop(
       !state.flight
     );
     if (!state.flight) restingShadow(sun, camera, scene);
+    if (!shadersPending()) updateSecondView(now);
     drawWhenReady(pipeline, renderer, scene, camera, now);
   }
   requestAnimationFrame(animate);

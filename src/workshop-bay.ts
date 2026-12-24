@@ -16,11 +16,13 @@ import {clearView, lookAtCraft, stepsAside} from './clear-view.js';
 import * as T from 'three';
 import {workshopLayout, workshopFrame, type WorkshopLayout} from './workshop-layout.js';
 import {state} from './app-state.js';
-import {sceneCore, editorMarkers, mainRenderQuality, setWorkshopFog} from './scene.js';
+import {sceneCore, editorMarkers, mainRenderQuality, objects, setWorkshopFog} from './scene.js';
 import {surfaceNoise} from './surface-noise.js';
 import {MIRRORED_LAYER, PlaceEnvironment} from './place-environment.js';
 import {contentTier} from './render-quality.js';
 import {shadowBias, sunPenumbra} from './flight-shadows.js';
+import {LEG, beamsOf, standKind, STAND_HEIGHT, type Beam} from './craft-stand.js';
+import {hallLight} from './hall-light.js';
 import {buildProps, PROP_KINDS, type PropKind} from './hangar-props.js';
 
 /** Interior of the hall in bay space: x within ±halfW, z within ±halfD, floor to `height`. */
@@ -49,12 +51,14 @@ type HallUniforms = {
   hallCraft: {value: T.Vector4};
   /** Spacing of the floor joints: the building grid's step (1 m but in the largest halls). */
   hallGrid: {value: number};
+  /** Strength of the hall's own lamps and daylight (hall-light.ts). */
+  hallDim: {value: number};
 };
 // The layout puts the floor 0.2 m under the craft's lowest point; the turntable rises to just under it, so
 // the craft stands on the deck instead of hovering over it.
 const FLOOR_TOP = -0.175,
   DECK_TOP = 0.19,
-  KEY_DIRECTION = new T.Vector3(12, 24, 12).normalize(),
+  KEY_DIRECTION = new T.Vector3(),
   SURFACE = {floor: 0, deck: 1, shell: 2};
 const HALL_VERTEX_PARS = /* glsl */ `
 uniform vec3 hallOrigin;
@@ -72,6 +76,9 @@ uniform vec4 hallLamps;
 uniform vec4 hallDeck;
 uniform vec4 hallCraft;
 uniform float hallGrid;
+uniform float hallDim;
+// What is left of the mirrored hall under the craft.
+float hallShade = 1.0;
 uniform float hallKind;
 uniform vec3 hallOrigin;
 varying vec3 vHallPos;
@@ -134,13 +141,14 @@ const HALL_FRAGMENT = /* glsl */ `
       // Turntable: turned steel plate with segment seams.
       float around = atan(p.z, p.x) * 0.15915;
       float brush = texture2D(hallNoise, vec2(around * 3.0, r * 2.9)).g;
-      base = vec3(0.05, 0.056, 0.06) * (0.92 + 0.16 * brush) * (0.9 + 0.2 * n2.r);
+      base = vec3(0.082, 0.09, 0.095) * (0.92 + 0.16 * brush) * (0.9 + 0.2 * n2.r);
       rough = 0.44 + 0.1 * (brush - 0.5) + 0.08 * n2.a;
       float seam = hallLine((fract(around * 12.0) - 0.5) * r * 0.5236, 0.02, px) * step(0.25 * R, r);
       seam = max(seam, hallLine(r - 0.25 * R, 0.02, px));
       seam = max(seam, hallLine(r - 0.62 * R, 0.02, px));
       base *= 1.0 - 0.6 * seam;
-      metalnessFactor = 0.8;
+      // Worn dull: a mirror shows no shadow, and the shadow is what sets a craft on its wheels.
+      metalnessFactor = 0.15;
     }
     // Light the real lamps cannot give: pools under the lamp rows, the key as a spot on the turntable,
     // daylight spilling in from the door, and the craft's contact darkening.
@@ -166,8 +174,8 @@ const HALL_FRAGMENT = /* glsl */ `
       * (1.0 - smoothstep(0.25 * u - blur, 0.25 * u + blur, lamp.y));
     float fresnel = 0.04 + 0.96 * pow(1.0 - climb, 5.0);
     float inside = step(abs(hit.x), hallSize.x) * step(abs(hit.y), hallSize.z);
-    totalEmissiveRadiance += vec3(6.4, 5.5, 4.1) * mirrored * fresnel * inside * min(1.0, 0.5 * u / blur) * (1.0 - rough);
-    totalEmissiveRadiance += base * (vec3(0.5, 0.72, 1.0) * spill * mix(4.2, 2.6, sph)
+    totalEmissiveRadiance += hallDim * vec3(6.4, 5.5, 4.1) * mirrored * fresnel * inside * min(1.0, 0.5 * u / blur) * (1.0 - rough);
+    totalEmissiveRadiance += hallDim * base * (vec3(0.5, 0.72, 1.0) * spill * mix(4.2, 2.6, sph)
       + vec3(1.0, 0.86, 0.7) * pool * contrast * 1.1);
     // Contact darkening: the craft's footprint as a rounded box, soft over a quarter of its width.
     float corner = 0.6 * min(hallCraft.z, hallCraft.w);
@@ -175,7 +183,9 @@ const HALL_FRAGMENT = /* glsl */ `
     float outside = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
     float soft = 0.35 + 0.3 * min(hallCraft.z, hallCraft.w);
     float occlusion = 1.0 - smoothstep(-soft, soft, outside);
-    diffuseColor.rgb = base * lit * (1.0 - 0.5 * occlusion);
+    diffuseColor.rgb = base * lit * (1.0 - 0.3 * occlusion);
+    hallShade = 1.0 - 0.8 * occlusion;
+    totalEmissiveRadiance *= hallShade;
     roughnessFactor = clamp(rough, 0.06, 1.0);
   } else {
     // Shell: shaded here, not by the scene's lights (the key would wash every wall evenly).
@@ -216,7 +226,7 @@ const HALL_FRAGMENT = /* glsl */ `
     }
     diffuseColor.rgb = vec3(0.004);
     roughnessFactor = 0.9;
-    totalEmissiveRadiance += radiance;
+    totalEmissiveRadiance += radiance * hallDim;
   }
 }
 `;
@@ -230,11 +240,17 @@ function hallSurface(uniforms: HallUniforms, kind: number, side: T.Side): T.Mesh
       .replace('#include <project_vertex>', '#include <project_vertex>' + HALL_VERTEX);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>' + HALL_FRAGMENT_PARS)
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + HALL_FRAGMENT);
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + HALL_FRAGMENT)
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+        reflectedLight.indirectDiffuse *= hallShade;
+        reflectedLight.indirectSpecular *= hallShade;`
+      );
   };
   material.customProgramCacheKey = () => 'hall-surface';
   // The environment's softboxes are there for the craft: on the floor they would read as a wet patch.
-  material.envMapIntensity = kind === SURFACE.floor ? 0.45 : 0.6;
+  material.envMapIntensity = kind === SURFACE.floor ? 0.45 : kind === SURFACE.deck ? 0.25 : 0.6;
   return material;
 }
 const OPENING_VERTEX = /* glsl */ `
@@ -294,10 +310,11 @@ function shaftMaterial(noise: T.Texture): T.ShaderMaterial {
 function openingMaterial(noise: T.Texture): T.ShaderMaterial {
   return new T.ShaderMaterial({
     side: T.DoubleSide,
-    uniforms: {hallNoise: {value: noise}},
+    uniforms: {hallNoise: {value: noise}, doorLight: {value: 1}},
     vertexShader: OPENING_VERTEX,
     fragmentShader: /* glsl */ `
       uniform sampler2D hallNoise;
+      uniform float doorLight;
       varying vec2 vUv;
       varying vec3 vInstance;
       #include <common>
@@ -329,7 +346,7 @@ function openingMaterial(noise: T.Texture): T.ShaderMaterial {
         vec2 edge = min(vUv, 1.0 - vUv) * vec2(aspect, 1.0);
         color *= 0.55 + 0.45 * smoothstep(0.0, 0.06, min(edge.x, edge.y));
         // Well under the bloom threshold: the exterior must read as a picture, not as a light.
-        gl_FragColor = vec4(min(color * vInstance.g, vec3(1.3)), 1.0);
+        gl_FragColor = vec4(min(color * vInstance.g, vec3(1.3)) * (vInstance.r < 0.5 ? doorLight : 1.0), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
@@ -354,6 +371,10 @@ type Bay = {
   /** The instanced meshes of the current layout. */
   fitted: T.InstancedMesh[];
   hallKey: string;
+  /** What the craft stands on: boxes and rounds of one material, which is never cut away before the craft. */
+  stand: T.Group;
+  standMaterial: T.MeshStandardMaterial;
+  standKey: string;
 };
 let built: Bay | null = null;
 /** The craft as the camera sees it, for what stands before it. */
@@ -365,7 +386,8 @@ export function buildWorkshopBay() {
     workshopDeck = new T.Group();
   // The room's own y = 0 is the floor.
   room.position.y = FLOOR_TOP;
-  bay.add(room, workshopDeck);
+  const stand = new T.Group();
+  bay.add(room, workshopDeck, stand);
   const uniforms: HallUniforms = {
     hallNoise: {value: surfaceNoise()},
     hallOrigin: {value: new T.Vector3()},
@@ -373,7 +395,8 @@ export function buildWorkshopBay() {
     hallLamps: {value: new T.Vector4(9, 8, 18, 6)},
     hallDeck: {value: new T.Vector4(4.9, 5, 0, 3)},
     hallCraft: {value: new T.Vector4(0, 0, 1, 1)},
-    hallGrid: {value: 1}
+    hallGrid: {value: 1},
+    hallDim: {value: 1}
   };
   const floor = new T.Mesh(
     new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
@@ -393,6 +416,8 @@ export function buildWorkshopBay() {
     }
     // The placement grid shows only while it is needed; at rest the floor's joints stand in for it.
     built.grid.visible = !!state.placing || !!state.movingBranch || editorMarkers().gizmo.dragging;
+    // The stand stays out of the way of the hand.
+    built.stand.visible = !built.grid.visible;
   };
   bay.add(floor);
   const shell = new T.Mesh(
@@ -457,7 +482,10 @@ export function buildWorkshopBay() {
       clear
     ),
     fitted: [],
-    hallKey: ''
+    hallKey: '',
+    stand,
+    standMaterial: new T.MeshStandardMaterial({roughness: 0.55, metalness: 0.2}),
+    standKey: ''
   };
 }
 let shownBay = '';
@@ -948,18 +976,28 @@ function lightWorkshop(bounds: T.Box3) {
     radius = empty ? 6 : Math.max(2.5, bounds.getSize(new T.Vector3()).length() / 2 + 0.5),
     reach = radius * 2 + 20,
     shadow = sun.shadow;
+  const light = hallLight();
+  KEY_DIRECTION.set(...light.from).normalize();
   sun.target.position.copy(centre);
   sun.position.copy(centre).addScaledVector(KEY_DIRECTION, reach);
   pipeline.contactLight.copy(KEY_DIRECTION).normalize();
-  sun.intensity = 3.1;
+  sun.color.set(light.key);
+  sun.intensity = light.keyPower;
   ambient.groundColor.set('#8f887c');
-  for (const [name, intensity] of STUDIO_LIGHTS) {
-    const light = scene.getObjectByName(name);
-    if (light instanceof T.DirectionalLight) {
-      light.intensity = intensity;
-      light.visible = true;
+  for (const name of STUDIO_LIGHTS) {
+    const lamp = scene.getObjectByName(name);
+    if (lamp instanceof T.DirectionalLight) {
+      if (name === 'workshopRim') {
+        lamp.color.set(light.rim);
+        lamp.intensity = light.rimPower;
+      }
+      lamp.visible = true;
     }
   }
+  const glow = workshopBay();
+  glow.uniforms.hallDim.value = light.lamps;
+  glow.glowMaterial.color.setScalar(light.lamps);
+  glow.openingMaterial.uniforms.doorLight.value = light.lamps;
   Object.assign(shadow.camera, {
     left: -radius,
     right: radius,
@@ -989,7 +1027,7 @@ export function showUnderside(on: boolean): void {
 function toneHall(): void {
   const {scene, ambient} = sceneCore();
   // (without the hall's floor nothing throws light up at the craft)
-  ambient.intensity = under ? 0.65 : 0.26;
+  ambient.intensity = (under ? 0.65 : 0.26) * hallLight().ambient;
   if (scene.background instanceof T.Color) scene.background.set(under ? BOARD : HALL_BACKGROUND);
 }
 const FILL_FROM = new T.Vector3(-14, 9, 10).normalize(),
@@ -1008,7 +1046,8 @@ export function followFill(): void {
   fillAside.set(-1, 0, 0).applyQuaternion(camera.quaternion);
   fillTo.addScaledVector(fillAside, 0.45).normalize();
   fill.position.copy(FILL_FROM).lerp(fillTo, share).normalize().multiplyScalar(20);
-  fill.intensity = T.MathUtils.lerp(FILL, FILL_BELOW, share);
+  fill.intensity = T.MathUtils.lerp(FILL, FILL_BELOW, share) * hallLight().fill;
+  glideFloor();
 }
 /** The hall as the craft mirrors it (not on `low`, which keeps the plain box of hangar-environment.ts). */
 let mirror: PlaceEnvironment | null = null,
@@ -1033,11 +1072,14 @@ function mirrorHall(key: string, centre: T.Vector3, floor: number) {
     panels.position.set(centre.x, floor, centre.z);
     bay.add(panels);
     // (seen from below the hall is put away, but a craft always mirrors it)
-    const {visible} = bay;
+    const {visible} = bay,
+      door = workshopBay().openingMaterial.uniforms.doorLight;
     bay.visible = true;
+    door.value = DOOR_MIRRORED;
     const {environment, environmentIntensity} = scene;
     const map = mirror.now({scene, camera, sun, shown: [bay]}, eye);
     bay.visible = visible;
+    door.value = hallLight().lamps;
     bay.remove(panels);
     Object.assign(scene, {environment, environmentIntensity});
     if (map) mirrored = {key, map};
@@ -1070,9 +1112,29 @@ function studioPanels(): T.Group {
   sheet.position.y = 0.25;
   sheet.layers.set(MIRRORED_LAYER);
   panels.add(sheet);
+  // The craft is left out of its own reflections, and with it the shade it stands in: the lit floor round it, seen
+  // along a flat side, turned a black intake grey. (From there the floor far off counts, so all of it is dimmed.)
+  const shade = new T.Mesh(
+    new T.CircleGeometry(1, 48).rotateX(-Math.PI / 2),
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      vertexShader:
+        'varying vec2 vAt;void main(){vAt=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader:
+        'varying vec2 vAt;void main(){gl_FragColor=vec4(0.,0.,0.,.62*(1.-smoothstep(.6,1.,length(vAt))));}'
+    })
+  );
+  shade.scale.setScalar(SHADED);
+  shade.position.y = 0.12;
+  shade.layers.set(MIRRORED_LAYER);
+  panels.add(shade);
   for (const x of [-5.5, 0, 5.5]) add([0.5, 16], [x, 13, 0], [6, 5.4, 4.5]);
   return panels;
 }
+/** Share of the open door's daylight that the craft mirrors, and metres to which the floor it mirrors is dimmed. */
+const DOOR_MIRRORED = 0.5,
+  SHADED = 120;
 const HALL_BACKGROUND = '#0b1217',
   BOARD = '#22333d';
 /** The fill's intensity from its place at the side, and from beside a camera under the craft. */
@@ -1081,14 +1143,11 @@ const FILL = 0.32,
 /** Tangent of the key softbox's half-angle (its shadows' penumbra; flight-shadows.ts). */
 const KEY_TANGENT = 0.045;
 /**
- * The workshop-only lights of scene.ts and their intensity in the workshop. In flight they leave the light
+ * The workshop-only lights of scene.ts (their strength: hall-light.ts and followFill). In flight they leave the light
  * list: dark, they still cost every lit pixel (0.17 ms on the pad, Radeon 780M). The flight adds its own
  * lights anyway, so lit programs differ between the two light sets whatever these do; three.js keeps both.
  */
-const STUDIO_LIGHTS: [name: string, intensity: number][] = [
-  ['workshopFill', FILL],
-  ['workshopRim', 2.3]
-];
+const STUDIO_LIGHTS = ['workshopFill', 'workshopRim'] as const;
 /**
  * Hands the shared lights back to the flight as they were before the workshop fitted them: the shadow
  * frustum the flight expects around the vessel, the studio lights dark. flight-lifecycle.ts calls it when a
@@ -1097,7 +1156,7 @@ const STUDIO_LIGHTS: [name: string, intensity: number][] = [
 export function leaveWorkshopLighting() {
   const {scene, sun} = sceneCore();
   under = false;
-  for (const [name] of STUDIO_LIGHTS) {
+  for (const name of STUDIO_LIGHTS) {
     const light = scene.getObjectByName(name);
     if (light instanceof T.DirectionalLight) {
       light.intensity = 0;
@@ -1109,6 +1168,68 @@ export function leaveWorkshopLighting() {
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0;
 }
+/** A craft that is looked at stands as low as its stand allows; while it is built the floor stays where it was. */
+let finished = false;
+export function showFinished(on: boolean): void {
+  finished = on;
+  updateWorkshop();
+}
+/** The lowest point that is drawn of some parts, exactly: the box of a leaning leg reaches far below its foot. */
+function lowestDrawn(ids: readonly string[]): number {
+  const at = new T.Vector3();
+  let low = Infinity;
+  for (const id of ids) {
+    const o = objects.get(id);
+    o?.updateWorldMatrix(true, true);
+    o?.traverseVisible(m => {
+      if (!(m instanceof T.Mesh)) return;
+      const points: unknown = m.geometry.getAttribute('position');
+      if (!(points instanceof T.BufferAttribute || points instanceof T.InterleavedBufferAttribute)) return;
+      for (let i = 0; i < points.count; i++)
+        low = Math.min(low, at.fromBufferAttribute(points, i).applyMatrix4(m.matrixWorld).y);
+    });
+  }
+  return low;
+}
+/** Seconds in which the floor comes to the craft's new foot. */
+const FLOOR_GLIDE = 0.35;
+let floorGlide = {from: 0, start: 0};
+function glideFloor(): void {
+  const {bay} = sceneCore(),
+    t = Math.min(1, (performance.now() - floorGlide.start) / 1000 / FLOOR_GLIDE);
+  bay.position.y = T.MathUtils.lerp(floorGlide.from, state.workshopFloor, t * t * (3 - 2 * t));
+  workshopBay().uniforms.hallOrigin.value.copy(bay.position);
+}
+const STAND_LOOK = {steel: STEEL, paint: SAFETY, pad: '#1b1e20'} as const;
+function drawStand(parts: Bay, beams: readonly Beam[], origin: readonly number[]): void {
+  const {stand, standMaterial, boxGeometry, roundGeometry} = parts,
+    key = JSON.stringify([beams, origin]);
+  if (key === parts.standKey) return;
+  parts.standKey = key;
+  for (const old of [...stand.children]) {
+    old.removeFromParent();
+    if (old instanceof T.InstancedMesh) old.dispose();
+  }
+  const [x, y, z] = origin,
+    place = new T.Object3D(),
+    colour = new T.Color();
+  place.rotation.order = 'YXZ';
+  for (const round of [false, true]) {
+    const list = beams.filter(b => !!b.round === round);
+    if (!list.length) continue;
+    const mesh = new T.InstancedMesh(round ? roundGeometry : boxGeometry, standMaterial, list.length);
+    for (const [i, {size, at, turn = 0, lean = 0, look}] of list.entries()) {
+      place.position.set(at[0] - x, at[1] - y, at[2] - z);
+      place.rotation.set(0, turn, lean);
+      place.scale.set(...size);
+      place.updateMatrix();
+      mesh.setMatrixAt(i, place.matrix);
+      mesh.setColorAt(i, colour.set(STAND_LOOK[look]));
+    }
+    mesh.castShadow = mesh.receiveShadow = true;
+    stand.add(mesh);
+  }
+}
 /** How far (m) the craft's middle may stand off the turntable's before the hall moves under it. */
 const HALL_SLACK = 3;
 export function updateWorkshop() {
@@ -1117,15 +1238,29 @@ export function updateWorkshop() {
     {workshopDeck, uniforms} = parts;
   if (state.flight) return;
   const bounds = new T.Box3().setFromObject(craftRoot),
-    layout = workshopLayout(bounds, camera.fov, camera.aspect);
+    kind = bounds.isEmpty() ? 'none' : standKind(state.parts),
+    onLegs = kind === 'own' && state.parts.some(p => LEG.test(p.type));
+  if (onLegs)
+    bounds.min.y = Math.max(bounds.min.y, Math.min(bounds.max.y, lowestDrawn(state.parts.map(p => p.id))));
+  const layout = workshopLayout(
+    bounds,
+    camera.fov,
+    camera.aspect,
+    STAND_HEIGHT[kind],
+    // On its own wheels it stands on the floor at once; a stand reaches up to it until the craft is looked at.
+    kind === 'own' || finished
+  );
   craftBounds.copy(bounds);
   // The hall stands still while the craft grows: it follows the craft's middle only when that has gone well
   // away from the turntable's, not at every metre.
   for (const [i, axis] of [[0, 'x'] as const, [2, 'z'] as const])
     if (!bounds.isEmpty() && Math.abs(layout.origin[i] - bay.position[axis]) < HALL_SLACK)
       layout.origin[i] = bay.position[axis];
+  const before = bay.position.y;
   bay.position.fromArray(layout.origin);
   state.workshopFloor = layout.origin[1];
+  floorGlide = {from: before, start: performance.now()};
+  drawStand(parts, beamsOf(state.parts, kind, layout.origin[1] + DECK_TOP), layout.origin);
   uniforms.hallOrigin.value.copy(bay.position);
   workshopDeck.scale.set(layout.platformScale, 1, layout.platformScale);
   const top = bounds.isEmpty() ? 5 : Math.max(5, Math.ceil((bounds.max.y - layout.origin[1]) / 2.5) * 2.5),

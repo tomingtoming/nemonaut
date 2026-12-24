@@ -7,7 +7,9 @@ import * as T from 'three';
 import {spec, type Part} from './catalog.js';
 import {partRotation} from './part-frame.js';
 import {bodySkin, wingSkin} from './shape-skin.js';
-import {bodyFeatures} from './skin-body.js';
+import {bodyFeatures, directionAt} from './skin-body.js';
+import {standing} from './skin-root.js';
+import type {WingShape} from './shape.js';
 import {
   FAMILY,
   PLATE,
@@ -21,6 +23,7 @@ import {
 import {liveryPlan} from './livery-schemes.js';
 import {measureCraft, paintMatrix, partFamily, type MeasuredCraft} from './livery-frame.js';
 import {EMBLEM_ASPECT, letteringAspect} from './livery-atlas.js';
+import {markAspect, markAxes, marksOf, outwardOf, roundSkin} from './marks.js';
 
 type LayoutPart = Part;
 const luminance = ([r, g, b]: readonly number[]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -85,7 +88,9 @@ export class Field {
     readonly du: number,
     readonly dv: number,
     readonly wide: number,
-    readonly high: number
+    readonly high: number,
+    /** `v` goes all round: what goes out at one end comes in at the other. */
+    private readonly round = false
   ) {
     this.taken = new Uint8Array(wide * high);
     this.slot = new Int8Array(wide * high);
@@ -107,6 +112,13 @@ export class Field {
   }
   /** Takes a rectangle (half sizes) out of what is free. */
   block(u: number, v: number, hu: number, hv: number) {
+    this.take(u, v, hu, hv);
+    if (!this.round) return;
+    const whole = this.high * this.dv;
+    if (v + hv > this.v0 + whole) this.take(u, v - whole, hu, hv);
+    if (v - hv < this.v0) this.take(u, v + whole, hu, hv);
+  }
+  private take(u: number, v: number, hu: number, hv: number) {
     const i0 = Math.max(0, Math.floor((u - hu - this.u0) / this.du)),
       i1 = Math.min(this.wide, Math.ceil((u + hu - this.u0) / this.du)),
       j0 = Math.max(0, Math.floor((v - hv - this.v0) / this.dv)),
@@ -116,6 +128,18 @@ export class Field {
   }
   /** What is under a free rectangle throughout (ground()); -1 when it is not free, or not of one colour. */
   clear(u: number, v: number, hu: number, hv: number, anyColour = false): number {
+    const over = this.round ? Math.max(this.v0 - (v - hv), v + hv - (this.v0 + this.high * this.dv)) : 0;
+    if (over <= 0 || hv >= (this.high * this.dv) / 2) return this.within(u, v, hu, hv, anyColour);
+    // Across the line where the sheet is cut open: the piece on either side of it.
+    const low = v - hv < this.v0,
+      end = this.v0 + this.high * this.dv,
+      edge = low ? this.v0 : end,
+      near = Math.max(0, hv - over / 2 - 1e-6),
+      here = this.within(u, low ? edge + near : edge - near, hu, near, anyColour),
+      there = this.within(u, low ? end - over / 2 : this.v0 + over / 2, hu, over / 2 - 1e-6, anyColour);
+    return here === there ? here : -1;
+  }
+  private within(u: number, v: number, hu: number, hv: number, anyColour: boolean): number {
     const i0 = Math.floor((u - hu - this.u0) / this.du),
       i1 = Math.ceil((u + hu - this.u0) / this.du),
       j0 = Math.floor((v - hv - this.v0) / this.dv),
@@ -361,8 +385,7 @@ export class CraftSurfaces {
       const skin = bodySkin(shape);
       for (const f of bodyFeatures(shape)) {
         const y = f.y,
-          section = skin.at(y),
-          theta = f.girth / ((section.w + section.h) / 4),
+          theta = directionAt(skin, y, f.girth),
           at = skin.point(y, theta).applyMatrix4(s.toPaint),
           hv = across(at.x, f.halfW + 0.09);
         field.block(at.x, angle(at), f.halfH + 0.09, hv);
@@ -374,6 +397,9 @@ export class CraftSurfaces {
           field.block(at.x, angle(at), shape.length / 2, 0.12 + across(at.x, 0.03));
         }
     }
+    // What the player put on by hand keeps its place: the design makes way.
+    for (const s of this.trunk)
+      for (const {q: at, room} of this.byHand(s.part)) field.block(at.x, angle(at), room, across(at.x, room));
     yield;
     if (!this.terrain.standing) {
       const standing: NonNullable<Terrain['standing']> = [];
@@ -402,7 +428,7 @@ export class CraftSurfaces {
     const {frame} = this.measured,
       zones = zonesOn(this.livery, frame, FAMILY.body),
       high = 120,
-      field = new Field(0, -Math.PI, this.step, (2 * Math.PI) / high, this.line.length, high);
+      field = new Field(0, -Math.PI, this.step, (2 * Math.PI) / high, this.line.length, high, true);
     yield* field.filling(a => {
       const {r, level} = this.onLine(a),
         s = this.stationAt(a);
@@ -493,8 +519,7 @@ export class CraftSurfaces {
       return bodyFeatures(shape)
         .filter(f => f.kind === kind)
         .map(f => {
-          const section = skin.at(f.y),
-            q = skin.point(f.y, f.girth / ((section.w + section.h) / 4)).applyMatrix4(s.toPaint);
+          const q = skin.point(f.y, directionAt(skin, f.y, f.girth)).applyMatrix4(s.toPaint);
           return {a: q.x, round: Math.atan2(q.y, q.z - this.level(q.x)), half: f.halfH};
         });
     });
@@ -521,6 +546,39 @@ export class CraftSurfaces {
   colourAt(q: T.Vector3): number {
     this.design ??= zonesOn(this.livery, this.measured.frame, FAMILY.body);
     return SLOT[slotAt(this.design, FAMILY.body, q.x, q.y, q.z)];
+  }
+  /** Points over the marks on a part (marks.ts), in paint space. */
+  byHand(p: Part): {q: T.Vector3; room: number}[] {
+    const {shape} = spec(p),
+      m = this.place(p),
+      round = roundSkin(shape);
+    return marksOf(p).flatMap(mark => {
+      const {name, number} = this.livery,
+        words = mark.text || (mark.kind === 'name' ? name : number),
+        wide = markAspect(mark, letteringAspect(words)) * mark.size,
+        out: {q: T.Vector3; room: number}[] = [],
+        n = Math.ceil(wide / 0.16),
+        k = Math.ceil(mark.size / 0.16);
+      for (let i = 0; i <= n; i++)
+        for (let j = 0; j <= k; j++) {
+          const u = (i / n - 0.5) * wide,
+            v = (j / k - 0.5) * mark.size;
+          if (round) {
+            const {read, up} = markAxes(mark),
+              y = mark.at[0] + u * read[1] + v * up[1],
+              {w, h} = round.at(y),
+              theta = mark.at[1] + (u * read[0] + v * up[0]) / ((w + h) / 4);
+            out.push({q: round.point(y, theta).applyMatrix4(m), room: 0.12});
+          } else if (shape?.kind === 'wing') {
+            const {read, up} = markAxes(mark, outwardOf(shape, mark.side)),
+              q = wingSkin(shape).point(mark.at[0], mark.at[1]);
+            q.x += u * read[0] + v * up[0];
+            q.y += u * read[1] + v * up[1];
+            out.push({q: q.applyMatrix4(m), room: 0.12});
+          }
+        }
+      return out;
+    });
   }
   /** Half the width of the hull at a station. */
   private sideAt(a: number): number {
@@ -555,6 +613,8 @@ export class CraftSurfaces {
       for (let s = 0; s <= 1; s += Math.min(0.2, 0.25 / shape.span))
         for (let x = -0.08; x <= 1.12; x += Math.min(0.1, 0.15 / shape.root))
           for (const side of [1, -1] as const) add(skin.point(s, Math.min(1, Math.max(0, x)), side), reach);
+      // The fairing laid over the hull from one wing to the other: a sheet of its own, whose edge cuts letters.
+      for (const q of this.blister(p, shape)) out.push({q: q.applyMatrix4(m), room: 0.14});
       return out;
     }
     if (shape?.kind === 'body') {
@@ -582,6 +642,26 @@ export class CraftSurfaces {
             0.14
           );
     return out;
+  }
+  /** Points of the fairing that a wing shares with its twin across the body, in the wing's axes. */
+  private blister(p: Part, shape: WingShape): T.Vector3[] {
+    const parent = this.trunk.find(s => s.part.id === p.parent),
+      twin = this.parts.some(
+        q =>
+          q.id !== p.id &&
+          q.parent === p.parent &&
+          spec(q).shape?.kind === 'wing' &&
+          Math.hypot(q.p[0] + p.p[0], q.p[1] - p.p[1], q.p[2] - p.p[2]) < 0.05
+      );
+    if (!parent || !twin) return [];
+    const own = this.place(p),
+      bodies = [parent, ...this.trunk.filter(s => s !== parent)].flatMap(s => {
+        const {shape: hull} = spec(s.part);
+        return hull?.kind === 'body' ? [{shape: hull, toBody: s.toPaint.clone().invert().multiply(own)}] : [];
+      });
+    if (!bodies.length) return [];
+    const {hull} = standing(shape, {bodies, paired: true}, 2);
+    return hull ? hull.covered(hull.direction(wingSkin(shape).point(0, 0.4)), 0.2) : [];
   }
   /** The flat of a fin (`v` its height) or of a wing (`v` the distance out), ahead of its control surfaces. */
   panel(id: string | null, up: 'h' | 's'): Field | null {
@@ -638,6 +718,8 @@ export class CraftSurfaces {
         return Math.abs(local.x) > 0.42 * size[0] || Math.abs(local.y) > 0.36 * size[1] ? -1 : slot;
       })
     );
+    for (const {q: at, room} of this.byHand(p))
+      field.block(at.x, up === 'h' ? at.z : Math.abs(at.y), room, room);
     // Another panel that stands on it: a tail plane at its tip, a strut.
     for (const other of this.parts) {
       if (other.parent !== p.id || spec(other).shape?.kind === 'cut') continue;
@@ -649,6 +731,31 @@ export class CraftSurfaces {
     }
     return field;
   }
+}
+/** Width over height of a placed mark. */
+const aspectIn = (m: PlacedMark, l: Livery): number =>
+  m.what === 'emblem' ? EMBLEM_ASPECT : letteringAspect(m.what === 'name' ? l.name : l.number);
+/**
+ * Whether a point of a body lies within `room` of a mark as livery-look.ts paints it there: the way it is wrapped or
+ * projected, on both of its sides.
+ */
+export function onMark(m: PlacedMark, livery: Livery, q: T.Vector3, room: number): boolean {
+  if (!(m.on & FAMILY.body) || m.face === 'wing') return false;
+  const up = q.z - m.level,
+    across = m.round
+      ? (m.face === 'flank'
+          ? Math.atan2(up, Math.abs(q.y))
+          : Math.atan2(q.y * Math.sign(up || 1), Math.abs(up))) * m.round
+      : m.face === 'flank'
+        ? q.z
+        : q.y * Math.sign(q.z || 1);
+  if (m.round && Math.hypot(q.y, up) > 1.2 * m.round + 0.08) return false;
+  // (A plate under the letters is a margin larger.)
+  const plate = m.ink >= PLATE ? 0.4 * m.size : 0,
+    long = (aspectIn(m, livery) * m.size) / 2 + plate + room,
+    tall = m.size / 2 + plate + room,
+    upright = m.face === 'upright';
+  return Math.abs(q.x - m.a) < (upright ? tall : long) && Math.abs(across - m.v) < (upright ? long : tall);
 }
 /** Least height (m) of letters on a plate: read from beside the craft. */
 const PLATED = 0.055;

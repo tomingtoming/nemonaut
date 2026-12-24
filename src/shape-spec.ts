@@ -4,7 +4,16 @@
 import * as T from 'three';
 import type {AttachmentNode, PartDefinition, PartVector} from './catalog.js';
 import {SLOTTED_FLAP} from './large-parts.js';
-import type {BodyEnd, BodyShape, CutRole, CutShape, PartShape, ShapeKind, WingShape} from './shape.js';
+import type {
+  BodyEnd,
+  BodyShape,
+  CutRole,
+  CoverShape,
+  CutShape,
+  PartShape,
+  ShapeKind,
+  WingShape
+} from './shape.js';
 import {normalizeShape} from './shape.js';
 import {bodySkin, sectionShare, wingSkin, type BodySkin} from './shape-skin.js';
 import {baySpec, holdNodes, shellSpec} from './shell-spec.js';
@@ -45,6 +54,45 @@ export const SHELL_FORMS = {
     rear: ring(2.5),
     inset: 1.1,
     nose: {length: 3.4, blunt: 0.35, droop: 0}
+  })
+} as const;
+/** Lane E: a cover of each form to start from. */
+export const COVER_FORMS = {
+  spine: normalizeShape({
+    kind: 'cover',
+    form: 'spine',
+    length: 3,
+    width: 0.6,
+    height: 0.22,
+    front: 1.1,
+    rear: 1.3
+  }),
+  blister: normalizeShape({
+    kind: 'cover',
+    form: 'blister',
+    length: 0.9,
+    width: 0.45,
+    height: 0.14,
+    front: 0.36,
+    rear: 0.54
+  }),
+  duct: normalizeShape({
+    kind: 'cover',
+    form: 'duct',
+    length: 3,
+    width: 0.24,
+    height: 0.09,
+    front: 0.2,
+    rear: 0.2
+  }),
+  strake: normalizeShape({
+    kind: 'cover',
+    form: 'strake',
+    length: 2.4,
+    width: 0.22,
+    height: 0.26,
+    front: 1.9,
+    rear: 0.25
   })
 } as const;
 export const SHAPED_PARTS = {
@@ -106,6 +154,15 @@ export const SHAPED_PARTS = {
     cat: '構造',
     desc: 'エンジンや荷物を囲む外殻。段間部・エンジンスカート・フェアリングの半分になる。',
     shape: SHELL_FORMS.interstage
+  },
+  // Lane E: add-ons that take the hull's curve (skin-cover.ts).
+  shapedCover: {
+    kind: 'cover',
+    name: '成形カバー',
+    code: 'SV',
+    cat: '装備',
+    desc: '胴体の丸みに沿って付くカバー。背びれ・アンテナのふくらみ・配線ダクト・ストレーキになる。',
+    shape: COVER_FORMS.spine
   }
 } as const satisfies Record<string, ShapedBase>;
 export type ShapedType = keyof typeof SHAPED_PARTS;
@@ -586,6 +643,33 @@ function cutSpec(base: ShapedBase, shape: CutShape): PartDefinition {
   };
 }
 
+/** Lane E: a thin glass-fibre skin on clips, kg per m² (a light aircraft's fairings: 2-4). */
+const COVER_SKIN = 3.5;
+function coverSpec(base: ShapedBase, shape: CoverShape): PartDefinition {
+  const {length, width, height, front, rear, form} = shape,
+    // Its tapers count for half.
+    long = length - (front + rear) / 2,
+    across = form === 'strake' ? 2 * height + 0.4 * width : width + 1.2 * height,
+    foot: PartVector = [0, 0, -height / 2];
+  return {
+    name: base.name,
+    code: base.code,
+    cat: base.cat,
+    desc: base.desc,
+    shape,
+    size: [width, length, height],
+    mass: Math.max(0.3, COVER_SKIN * across * long),
+    volume: 0.02 * across * long,
+    // What the air meets: a slim ridge, without the feet it runs out in.
+    dragBox: {
+      center: [0, (rear - front) / 4, -0.2 * height],
+      size: [(form === 'strake' ? 0.25 : 0.6) * width, long, 0.6 * height]
+    },
+    attachmentNodes: [[...foot, 0, 0, -1]],
+    surfaceMount: [...foot, 0, 0, -1],
+    surfaceUp: [0, 1, 0]
+  };
+}
 const freeze = <V>(value: V): V => {
   if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -616,6 +700,7 @@ function figures(base: ShapedBase, own: PartShape): PartDefinition {
     const plain = bodySpec(base, own);
     return own.use === 'bay' ? baySpec(plain, own) : plain;
   }
+  if (own.kind === 'cover') return coverSpec(base, own);
   return own.kind === 'wing' ? wingSpec(base, own) : cutSpec(base, own);
 }
 /** The definition of a shaped part; the default shape of the type when it has none. The shape becomes read-only. */

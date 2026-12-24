@@ -201,6 +201,18 @@ test('painting the craft leaves parts with paint of their own; giving a part bac
   assert.equal(dress.of({}).livery.base, kestrel.base);
 });
 
+test('how worn a craft is travels with its livery; codes from before are worn as usual', () => {
+  for (const wear of [0, 0.07, 0.5, 1])
+    assert.equal(readLivery(liveryCode({...kestrel, wear})).livery.wear, wear);
+  const usual = liveryCode({...kestrel, wear: 0.5});
+  assert.ok(!/w\d/.test(usual.split('|')[3]));
+  assert.equal(readLivery(usual.replace(/^(L1\|[^|]+\|[^|]+\|[^|]+)/, '$1w999')).livery.wear, 1);
+  assert.equal(readLivery(usual.replace(/^(L1\|[^|]+\|[^|]+\|[^|]+)/, '$1w-1')), null);
+  // Wear changes nothing about where the marks are.
+  const parts = preset('rocket'),
+    marks = wear => craftDress(paintCraft(parts, {...kestrel, wear}), true, 'x').frame.marks;
+  assert.deepEqual(marks(0), marks(1));
+});
 test('a craft keeps its paint through validation and the design save, and bad codes are rejected', () => {
   const parts = paintCraft(preset('rocket'), kestrel);
   assert.deepEqual(worn(validateCraft({version: 1, parts})), worn(parts));

@@ -19,7 +19,15 @@ import {
   type Lod,
   type Place
 } from './skin-foil.js';
-import {fairingSheet, filletSheet, rootClear, shoeSheets, standing, type Footing} from './skin-root.js';
+import {
+  fairingSheet,
+  filletSheet,
+  rootClear,
+  seatSheets,
+  shoeSheets,
+  standing,
+  type Footing
+} from './skin-root.js';
 
 /** A stretch of a wing between two stations, the first one possibly slanting (it follows a fillet). */
 interface Panel {
@@ -37,9 +45,7 @@ function panelSheet(
   rows: number,
   shade: (s: number) => number,
   /** Left out: a stretch of the upper side's chord, over a well. */
-  open?: {fore: number; aft: number},
-  /** Its nose is painted: the bare sheath of the leading edge starts farther out. */
-  painted = false
+  open?: {fore: number; aft: number}
 ) {
   const {span} = skin.panel,
     places = ordered(
@@ -65,7 +71,7 @@ function panelSheet(
   const zone = (a: Place, b: Place) => {
     const x = (a.x + b.x) / 2;
     if (open && a.side === 1 && b.side === 1 && x > open.fore && x < open.aft) return NONE;
-    return x < LEADING && !painted ? ZONE.leading : x > TRAILING ? ZONE.trailing : ZONE.skin;
+    return x < LEADING ? ZONE.leading : x > TRAILING ? ZONE.trailing : ZONE.skin;
   };
   let start = 0;
   for (let j = 1; j < places.length; j++) {
@@ -298,20 +304,16 @@ export function wingSkins(shape: WingShape, on: Footing, lod: Lod): WingGrids {
     else if (shape.fillet > 0.004) filletSheet(fillet, skin, root, line, lod);
     first = Math.max(...root.start);
   }
+  // (All-moving: only what the fin turns over is fixed to the stage.)
+  const seat =
+    on.shoe && shape.moves && on.bodies?.length ? seatSheets(fillet, skin, on.bodies, line, lod) : 0;
+  if (seat) first = seat;
   const spoilers = spoilerRun(shape, Math.max(clear, first)),
     {span} = shape,
     reach = Math.max(0.12, 1.2 * shape.fillet),
     shade = (s: number) => (root ? besideRoot((s - first) * span + 0.4 * reach, 1.4 * reach) : 1),
-    // The sheath ends in a straight cut clear of the fillet, not along its slanting edge.
-    sheath = root
-      ? Math.min(
-          tipStart,
-          Math.max(...line.map((p, i) => (p.x <= LEADING + 1e-9 ? root.start[i] : 0))) + 0.03 / span
-        )
-      : 0,
     edges = [
       first,
-      ...(sheath > first + 1e-4 ? [sheath] : []),
       ...cuts.flatMap(c => [c.from, c.to]).filter(s => s > first + 1e-4),
       tipStart,
       ...(spoilers ? [spoilers.from, spoilers.to] : [])
@@ -328,16 +330,7 @@ export function wingSkins(shape: WingShape, on: Footing, lod: Lod): WingGrids {
       places = cut ? line.filter(p => p.x <= end) : line,
       own = root && i === 0 && !cut ? root.start : null,
       open = spoilers && from > spoilers.from - 1e-6 && to < spoilers.to + 1e-6 ? spoilers : undefined;
-    panelSheet(
-      grid,
-      skin,
-      {from: k => own?.[k] ?? from, to, end},
-      places,
-      rowsFor(from, to),
-      shade,
-      open,
-      to <= sheath + 1e-9
-    );
+    panelSheet(grid, skin, {from: k => own?.[k] ?? from, to, end}, places, rowsFor(from, to), shade, open);
     if (cut) {
       hingeRound(grid, skin, from, to, end, h => 1.15 * h + GAP, true, [8, 6, 4][lod], [0.35, 0.12]);
       if (Math.abs(from - cut.from) < 1e-6 || i === 0) rib(grid, skin, from, end, 1, 1, ZONE.cove, 0.5, 4);
@@ -345,7 +338,7 @@ export function wingSkins(shape: WingShape, on: Footing, lod: Lod): WingGrids {
     }
   }
   if (spoilers) spoilerWell(grid, shape, spoilers, rowsFor(spoilers.from, spoilers.to));
-  if (!root && !on.bend) rib(grid, skin, 0, 0, 1, -1, ZONE.rib);
+  if (!root && !on.bend) rib(grid, skin, seat, 0, 1, -1, ZONE.rib);
   // (A winglet is bent out of the end: a rib behind it closes the wing should it break off.)
   if (on.folded) rib(grid, skin, tipStart, 0, 1, 1, ZONE.skin);
   else tip(grid, skin, shape, line, lod);

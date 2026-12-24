@@ -111,3 +111,64 @@ export function clearCard(
   }
   return {left, top: Math.max(8, Math.min(top, bottom - 8 - need))};
 }
+/** A box on the screen, px. */
+export interface ScreenBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+/**
+ * Where a card goes on a phone's map, where little is free: the place nearest to where it would stand
+ * (`card`), whole, that covers none of `taken` nor, if there is a choice, the marker it is about. Without
+ * room for all of it the card gets lower (its content then scrolls) down to `least`; null when even that
+ * fits nowhere.
+ */
+export function fitCard(
+  card: {left: number; top: number; width: number; height: number},
+  bounds: ScreenBox,
+  taken: readonly ScreenBox[],
+  marker: {x: number; y: number},
+  least: number
+): {left: number; top: number; height: number} | null {
+  const GAP = 6,
+    {width} = card,
+    lefts = [card.left, bounds.left, bounds.right - width, marker.x + 18, marker.x - 18 - width],
+    tops = [bounds.top, marker.y + 26];
+  for (const t of taken) {
+    lefts.push(t.right + GAP, t.left - GAP - width);
+    tops.push(t.bottom + GAP);
+  }
+  const columns = [...new Set(lefts)].filter(x => x >= bounds.left && x + width <= bounds.right);
+  for (let height = card.height; ; height = Math.max(least, height * 0.85)) {
+    const rows = [
+      ...new Set([
+        card.top,
+        ...tops,
+        bounds.bottom - height,
+        marker.y - 26 - height,
+        ...taken.map(t => t.top - GAP - height)
+      ])
+    ].filter(y => y >= bounds.top && y + height <= bounds.bottom);
+    let best: {left: number; top: number; height: number} | null = null,
+      cost = Infinity;
+    for (const left of columns)
+      for (const top of rows) {
+        const covers =
+            marker.x > left - 10 &&
+            marker.x < left + width + 10 &&
+            marker.y > top - 10 &&
+            marker.y < top + height + 10,
+          far = Math.hypot(left - card.left, top - card.top) + (covers ? 1000 : 0);
+        if (
+          far < cost &&
+          !taken.some(t => left < t.right && left + width > t.left && top < t.bottom && top + height > t.top)
+        ) {
+          best = {left, top, height};
+          cost = far;
+        }
+      }
+    if (best) return best;
+    if (height <= least) return null;
+  }
+}

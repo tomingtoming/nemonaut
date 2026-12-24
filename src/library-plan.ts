@@ -2,6 +2,7 @@
 // list and what stands in for it, the order of what stays, and the words it is all found by. One switch. A part that
 // has left the list still exists: craft that use it load, fly and can be edited.
 import {CATEGORIES, PARTS, type PartType} from './catalog.js';
+import {wordsOf} from './part-search.js';
 
 /** THE SWITCH. On: the stock bodies, wings and control surfaces are no longer offered (`RETIRED`). */
 const SHAPES_ONLY = true;
@@ -184,6 +185,15 @@ const SHELVES: readonly Shelf[] = [
     ]
   }
 ];
+const SHELF_OF: ReadonlyMap<string, string> = new Map(
+  SHELVES.flatMap(({name, types}) => types.map(type => [type, name] as const))
+);
+/** What a stock part is found by: its name and shelf, in Japanese and as shown, its code and everyday words. */
+export function searchText(type: PartType, asShown: (text: string) => string = text => text): string {
+  const {name, code} = PARTS[type],
+    own = `${name} ${SHELF_OF.get(type) ?? ''}`;
+  return `${own} ${asShown(own)} ${code} ${type} ${wordsOf(type)}`;
+}
 /** The heading over the cards of any shape. */
 export const SHAPES_SHELF = '形を変えられる部品';
 /** Heading of parts that no shelf names yet: new ones show without being entered here. */

@@ -3,8 +3,9 @@
 // × takes it out. Under it what all of them take against what the craft has, and the two ways to fly them, as
 // MechJeb's "Execute next node" and "Execute all nodes". It is there while there is more than one plan.
 import {Vector3} from 'three';
-import {referenceBody, type CelestialBody} from './celestial.js';
-import {named} from './body-names.js';
+import {PRIMARY, referenceBody, type CelestialBody} from './celestial.js';
+import {named, namedPlace} from './body-names.js';
+import {passAhead} from './moon-leaving.js';
 import {element, setText, setTitle, signatureChanged} from './dom.js';
 import type {OrbitState} from './celestial.js';
 import type {Flight} from './core.js';
@@ -33,7 +34,9 @@ export const moonOfCapture = (node: Pick<ManeuverNodeRecord, 'position' | 'captu
 /** What a plan does, as the planner's list calls it. */
 export const planKind = (node: ManeuverNodeRecord): string =>
   node.departure
-    ? named('モナカへ移る', node.departure.body)
+    ? node.departure.body === PRIMARY.id
+      ? '母星へ帰る'
+      : named('モナカへ移る', node.departure.body)
     : node.capture
       ? named('モナカ周回に入る', moonOfCapture(node))
       : node.returnPlan
@@ -79,8 +82,8 @@ export interface ChainPanel {
 }
 /** Where a plan leads, in a line. */
 function leadsTo(o: OrbitState): string {
-  const pass = followEncounter(o);
-  if (pass?.enter != null) return named('モナカ最接近 ', pass.body) + passText(pass);
+  const pass = passAhead(o);
+  if (pass?.enter != null) return namedPlace('モナカ最接近 ', pass.body) + passText(pass);
   return o.energy >= 0 ? '脱出軌道' : 'Ap ' + altitudeText(o.apoapsis) + ' / Pe ' + altitudeText(o.periapsis);
 }
 export function mountChainPanel(panel: HTMLElement, hooks: ChainPanelHooks): ChainPanel {

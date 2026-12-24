@@ -39,11 +39,16 @@ export function apsisPlan(o: ApsisInput): ApsisPlan {
   if (body.sphereOfInfluence && body.radius + o.apoapsis >= body.sphereOfInfluence)
     base.caution =
       body.id === 'planet'
-        ? '母星の重力圏を出る軌道：この先は太陽のまわりの道すじです（「太陽」で見えます）'
-        : named(
-            'モナカの重力圏を出る軌道：この先は母星のまわりの道すじです（「全体」で見えます）。モナカの近点と遠点はモナカの近くだけの値です',
-            body.id
-          );
+        ? '母星の重力圏を出る軌道：この先は太陽のまわりの道すじです（「天体」で「太陽」を選ぶと見えます）'
+        : body.id === 'azuki'
+          ? named(
+              'モナカの重力圏を出る軌道：この先は太陽のまわりの道すじです（「天体」で「太陽」を選ぶと見えます）',
+              body.id
+            )
+          : named(
+              'モナカの重力圏を出る軌道：この先は母星のまわりの道すじです（「全体」で見えます）。モナカの近点と遠点はモナカの近くだけの値です',
+              body.id
+            );
   if (!valid) return base;
   if (e < 1e-4 && o.energy < 0) return {...base, kind: 'circular'};
   const rp = body.radius + o.periapsis,
@@ -106,12 +111,14 @@ export function surfaceImpactTime(o: ApsisInput): number {
   if (!(o.periapsis < 0) || !(o.energy < 0)) return Infinity;
   return radiusPassTimes(o, (o.body || PLANET).radius)?.descending ?? Infinity;
 }
+/** Hours of a day at home, the day of every time to go in the game. */
+const DAY_HOURS = 6;
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '—';
   const s = Math.round(seconds),
     h = Math.floor(s / 3600),
     m = Math.floor((s % 3600) / 60);
-  // About the Sun the minutes of a thousand hours say nothing.
-  if (h >= 1000) return `${h}時間`;
+  // From two days of our own clock on, in days of the home planet (six hours), as in KSP.
+  if (h >= 48) return `${Math.floor(h / DAY_HOURS)}日 ${h % DAY_HOURS}時間`;
   return h ? `${h}時間 ${m}分 ${s % 60}秒` : `${m}分 ${s % 60}秒`;
 }

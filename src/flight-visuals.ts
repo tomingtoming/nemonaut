@@ -10,6 +10,9 @@ import {fitEngineBays} from './engine-bays.js';
 import {fitIntakeFaces} from './intake-faces.js';
 import {updateSolarVisual} from './solar-wing-visual.js';
 import {fitGearLegs} from './gear-legs.js';
+import {shellAbout, stowedLeg} from './enclosed.js';
+import {updateStowedLeg} from './leg-stow.js';
+import {cutPetals, opensInPetals, updatePetals} from './shroud-petals.js';
 import {fitSaddles} from './saddles.js';
 import {syncEngineShrouds, drawnGimbal} from './engine-shrouds.js';
 import {createEnginePlume, updateEnginePlume} from './engine-plume.js';
@@ -51,6 +54,7 @@ export function updateDebrisVisuals(root: Flight, now: number) {
           target.add(flame);
           o.userData.debrisFlame = flame;
         }
+        if (opensInPetals(f.parts, p)) cutPetals(o, p);
         group.add(o);
       }
       const built = group;
@@ -102,12 +106,14 @@ export function updateDebrisVisuals(root: Flight, now: number) {
     for (const o of group.children) {
       const id = o.userData.partId;
       o.visible = f.parts.some(p => p.id === id);
+      updatePetals(o, f.universalTime, f.pos.distanceToSquared(root.pos) > 2500);
       markWreckVisual(o, f);
       updateRCSVisual(o, f);
       const cp = f.parts.find(p => p.id === id);
       if (cp) syncCargoVisual(o, cp, spec(cp));
       if (cp) updateScrewVisual(o, f, cp);
       updateGearVisual(o, f);
+      if (cp) updateStowedLeg(o, cp, stowedLeg(f.parts, cp), f.universalTime, () => shellAbout(f, cp));
       if (cp) updateSolarVisual(o, f, cp);
       if (o.userData.debrisFlame) {
         updateEnginePlume(o.userData.debrisFlame, f.engineThrust.get(id) || 0, f.crashed);

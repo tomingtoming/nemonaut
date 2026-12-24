@@ -3,7 +3,7 @@
 // card; the records of the space centre are kept by exploration-history.ts and lunar-achievements.ts.
 // Pure apart from the small store at the end, which carries a flight's list over a reload.
 import {storageKey} from './app-id.js';
-import {SATELLITES, SUN, satelliteById, type Satellite, type SatelliteId} from './bodies.js';
+import {WORLDS, SUN, satelliteById, type Satellite, type SatelliteId} from './bodies.js';
 import {named} from './body-names.js';
 /** Space begins here on the home planet (its atmosphere ends). */
 export const SPACE_ALTITUDE = 70000;
@@ -17,11 +17,11 @@ export const moonMilestone = (moon: Pick<Satellite, 'id'>, deed: MoonDeed): Mile
 export const MILESTONES: readonly Milestone[] = [
   'space',
   'orbit',
-  ...AT_MOON.flatMap(deed => SATELLITES.map(moon => moonMilestone(moon, deed)))
+  ...AT_MOON.flatMap(deed => WORLDS.map(moon => moonMilestone(moon, deed)))
 ];
 /** The moon and the deed a milestone names; null for those of home. */
 export function atMoon(m: Milestone | null | undefined): {moon: Satellite; deed: MoonDeed} | null {
-  for (const moon of SATELLITES)
+  for (const moon of WORLDS)
     for (const deed of AT_MOON) if (m === moonMilestone(moon, deed)) return {moon, deed};
   return null;
 }

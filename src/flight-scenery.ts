@@ -452,6 +452,14 @@ export interface BodyMedium {
   moonDir: T.Vector3;
   moonLight: number;
 }
+/**
+ * A body's centre from the eye, for a shader. Its single precision loses a planet's limb from a million
+ * kilometres on; from there it is drawn a little nearer than it is, a point of light of one or two pixels.
+ */
+const FAR_OFF = 8e8;
+function fromEye(v: T.Vector3, body: T.Vector3, eye: T.Vector3): void {
+  if (v.copy(body).sub(eye).lengthSq() > FAR_OFF ** 2) v.setLength(FAR_OFF);
+}
 const wrap = (v: number, period: number): number => ((v % period) + period) % period;
 /**
  * Points a body material at an eye (world position) and a time: body centres relative to the eye, the
@@ -466,9 +474,9 @@ export function viewBody(
   const uniforms = bodyUniforms.get(material);
   if (!uniforms) return;
   const moon = bodyState(uniforms.moon, time).position;
-  uniforms.planetRel.value.copy(center).sub(eye);
+  fromEye(uniforms.planetRel.value, center, eye);
   uniforms.skyGain.value = skyGain(eye.distanceTo(center) - PLANET.radius);
-  uniforms.moonRel.value.copy(moon).sub(eye);
+  fromEye(uniforms.moonRel.value, moon, eye);
   uniforms.waterDepth.value = water?.depth ?? 0;
   if (water) {
     uniforms.waterColor.value.copy(water.color);
@@ -874,11 +882,11 @@ export class FlightScenery {
     u.up.value.copy(up);
     u.air.value = air;
     u.day.value = day;
-    u.planetRel.value.copy(center).sub(camera.position);
+    fromEye(u.planetRel.value, center, camera.position);
     const near = nearestMoon(camera.position, time),
       {radius: nearRadius, surface: nearGround} = near.moon;
     this.nearRadius = nearRadius;
-    u.moonRel.value.copy(near.center).sub(camera.position);
+    fromEye(u.moonRel.value, near.center, camera.position);
     u.moonGlow.value.set(...nearGround.glow, nearRadius ** 2);
     u.skyGain.value = skyGain(alt);
     u.skyTime.value = wrap(time, WAVE_PERIOD);

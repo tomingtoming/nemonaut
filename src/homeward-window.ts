@@ -6,16 +6,19 @@
 // twice in a month. Pure.
 import * as T from 'three';
 import {ascentPlane, orbitInclination} from './ascent-plane.js';
-import {MOON, orbitShape, type Satellite} from './bodies.js';
+import {MOON, SUN, orbitShape, type Satellite} from './bodies.js';
 import {bodyState} from './celestial.js';
 const DEG = 180 / Math.PI;
 /** Degrees off up to which the way home is as good as the best, is found, and beyond which none is. */
 export const {good: HOMEWARD_GOOD, open: HOMEWARD_OPEN, shut: HOMEWARD_SHUT} = MOON.guide.homeward;
 /** Degrees between the plane with this normal and the Moon's motion at a time. */
 export const homewardAngle = (normal: T.Vector3, time: number, moon: Satellite = MOON): number =>
-  Math.asin(
-    Math.min(1, Math.abs(bodyState(moon, time).velocity.normalize().dot(normal)) / (normal.length() || 1))
-  ) * DEG;
+  // From a planet the way home waits for its window, whatever the plane (planet-transfer.ts).
+  moon.parent === SUN.id
+    ? 0
+    : Math.asin(
+        Math.min(1, Math.abs(bodyState(moon, time).velocity.normalize().dot(normal)) / (normal.length() || 1))
+      ) * DEG;
 /** Seconds from `time` until the way home is open; 0 while it is. */
 export function homewardIn(normal: T.Vector3, time: number, moon: Satellite = MOON): number {
   const {period} = orbitShape(moon),

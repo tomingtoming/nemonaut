@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   TIE_DISTANCE,
+  fitCard,
   pickVessels,
   clickSlop,
   isDrag,
@@ -107,4 +108,35 @@ test('the situation line gives body, status, altitude and orbital speed', () => 
     '母星 · 飛行中 · 高度 81.2 km · 軌道速度 2301 m/s'
   );
   assert.match(vesselSituation({...row, landed: true, crashed: true}), / · 損傷 · /);
+});
+test('A card on a phone map covers nothing that is taken, and gets lower where it does not fit', () => {
+  const bounds = {left: 8, top: 8, right: 732, bottom: 352},
+    // A phone on its side: view buttons, warp panel with the throttle under it, panel chips.
+    taken = [
+      {left: 8, top: 8, right: 732, bottom: 62},
+      {left: 8, top: 68, right: 330, bottom: 294},
+      {left: 8, top: 304, right: 712, bottom: 350}
+    ],
+    clear = p =>
+      taken.every(
+        t => p.left >= t.right || p.left + 380 <= t.left || p.top >= t.bottom || p.top + p.height <= t.top
+      ) &&
+      p.left >= bounds.left &&
+      p.left + 380 <= bounds.right &&
+      p.top + p.height <= bounds.bottom;
+  const whole = fitCard({left: 100, top: 90, width: 380, height: 210}, bounds, taken, {x: 420, y: 180}, 96);
+  assert.ok(clear(whole), JSON.stringify(whole));
+  assert.equal(whole.height, 210);
+  const low = fitCard({left: 100, top: 90, width: 380, height: 300}, bounds, taken, {x: 420, y: 180}, 96);
+  assert.ok(clear(low) && low.height < 300 && low.height >= 96, JSON.stringify(low));
+  assert.equal(
+    fitCard({left: 100, top: 90, width: 500, height: 210}, bounds, taken, {x: 420, y: 180}, 96),
+    null
+  );
+  // With room the marker stays in sight and the card where it wanted to be.
+  assert.deepEqual(fitCard({left: 100, top: 100, width: 200, height: 100}, bounds, [], {x: 60, y: 150}, 96), {
+    left: 100,
+    top: 100,
+    height: 100
+  });
 });

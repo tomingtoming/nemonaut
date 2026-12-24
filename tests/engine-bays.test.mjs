@@ -6,8 +6,8 @@ import {readFile} from 'node:fs/promises';
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import '../dist/examples.js';
-import {preset, spec} from '../dist/catalog.js';
-import {facePlace} from '../dist/intake-faces.js';
+import {part, preset, spec} from '../dist/catalog.js';
+import {facePlace, feedsStraight} from '../dist/intake-faces.js';
 import {edgeOf, enginesOn, layEngineBay, plateOf} from '../dist/engine-bays.js';
 
 const data = await readFile(new URL('../dist/assets/parts/engine-bay.glb', import.meta.url)),
@@ -22,7 +22,7 @@ test('the model has every piece the layout asks for', () => {
 });
 for (const [kind, count, clustered] of [
   ['crew-launcher', 5, true],
-  ['moon-expedition', 5, true],
+  ['moon-expedition', 1, false],
   ['moon-lander', 1, false],
   ['first-rocket', 1, false]
 ])
@@ -65,4 +65,15 @@ test('a compressor stands in every duct, inside its walls and behind its lip', (
     assert.ok(radius > 0.12 && 2 * radius < Math.min(section.w, section.h));
     assert.ok(section.w < shape.front.w && middle.y < shape.length / 2 - 0.4 && middle.y > 0);
   }
+});
+test('a compressor shows where the engine stands behind the duct, not where the duct leads round a bend', () => {
+  const jet = preset('sport-jet');
+  for (const p of jet.filter(p => p.shape?.intake)) assert.equal(feedsStraight(p, jet), false);
+  const duct = {...jet.find(p => p.shape?.intake), id: 'duct', parent: null},
+    engine = {
+      ...part('jetAfterburner'),
+      parent: 'duct',
+      attachment: {mode: 'node', parentNode: 1, ownNode: 0}
+    };
+  assert.equal(feedsStraight(duct, [duct, engine]), true);
 });

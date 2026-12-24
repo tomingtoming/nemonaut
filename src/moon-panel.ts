@@ -2,17 +2,27 @@
 // when, and one press for the plan that comes next on the way there and back (moon-mission.ts). The card of
 // the Moon on the map says the same (flight-map.ts). The numbers follow the flight with every refresh.
 import {setText} from './dom.js';
-import {MOON, PRIMARY, satelliteById, type Satellite} from './bodies.js';
-import {named} from './body-names.js';
+import {MOON, PRIMARY, SUN, satelliteById, type Satellite} from './bodies.js';
+import {named, namedPlace} from './body-names.js';
 import {bodyState, type OrbitState} from './celestial.js';
 import {targetMoon} from './moon-target.js';
-import {followEncounter, type MoonEncounter} from './moon-encounter.js';
+import {passAhead} from './moon-leaving.js';
+import type {MoonEncounter} from './moon-encounter.js';
 import {altitudeText, mapRows, untilText} from './map-rows.js';
 import type {MoonDoor} from './orbit-map-ui.js';
 
 /** What a pass of the Moon is called: how high above its ground, or that it ends there. */
 export const passText = (e: MoonEncounter): string =>
-  e.altitude < 0 ? named('モナカに衝突', e.body) : altitudeText(e.altitude);
+  e.altitude >= 0
+    ? altitudeText(e.altitude)
+    : toMend(e)
+      ? 'ほぼ正面（着く前に直せます）'
+      : namedPlace('モナカに衝突', e.body);
+/** A pass of a planet days ahead: a small burn on the way shifts it as one likes, so it is no danger yet. */
+const toMend = (e: MoonEncounter): boolean =>
+  e.body.parent === SUN.id && e.time - (e.path[0]?.time ?? e.time) > 5 * 21600;
+/** A pass to be warned of: into the ground, or nearly. */
+export const closeCall = (e: MoonEncounter): boolean => e.altitude < 10000 && !toMend(e);
 /** The span that was searched, and what was not found in it. */
 export function searchText(
   e: MoonEncounter | null,
@@ -28,7 +38,7 @@ export function searchText(
     from +
     (orbit.energy < 0 ? '1周（' + untilText(e.horizon) + '）' : untilText(e.horizon)) +
     ' の範囲で計算' +
-    (e.enter === null ? named('：モナカの重力圏には入りません', e.body) : '') +
+    (e.enter === null ? namedPlace('：モナカの重力圏には入りません', e.body) : '') +
     (e.atEnd ? '（その先でさらに近づきます）' : '')
   );
 }
@@ -99,7 +109,7 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
     update(o, burn, name, warp) {
       // Closed it only names its moon.
       if (!panel.open) {
-        const moon = satelliteById(o.bodyId) ?? followEncounter(o)?.body ?? targetMoon() ?? MOON;
+        const moon = satelliteById(o.bodyId) ?? satelliteById(passAhead(o)?.body.id) ?? targetMoon() ?? MOON;
         setText(summary, named('モナカへの接近', moon));
         titled = null;
         return;
@@ -109,8 +119,8 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
         moon = step?.moon ?? satelliteById(o.bodyId) ?? MOON,
         about = !!satelliteById(o.bodyId),
         shown = burn && (burn.deltaV ?? 0) >= 0.5 ? burn : null,
-        free = followEncounter(o),
-        planned = shown ? followEncounter(shown.orbit) : null;
+        free = passAhead(o),
+        planned = shown ? passAhead(shown.orbit) : null;
       // The words of the panel are about the moon it is about.
       if (titled !== moon.id) {
         titled = moon.id;
@@ -123,9 +133,9 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
         altitudeText(craft.distanceTo(bodyState(moon, o.universalTime).position) - moon.radius)
       );
       rows.set('height', altitudeText(moon.orbitRadius - PRIMARY.radius));
-      rows.set('free', free ? passText(free) : '—', free && free.altitude < 10000 ? 'warn' : '');
+      rows.set('free', free ? passText(free) : '—', free && closeCall(free) ? 'warn' : '');
       rows.set('freeTime', free ? untilText(free.time - o.universalTime) : '—');
-      rows.set('burn', planned ? passText(planned) : '—', planned && planned.altitude < 10000 ? 'warn' : '');
+      rows.set('burn', planned ? passText(planned) : '—', planned && closeCall(planned) ? 'warn' : '');
       rows.set('burnTime', planned ? untilText(planned.time - o.universalTime) : '—');
       setText(
         note,

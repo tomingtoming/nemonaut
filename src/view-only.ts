@@ -44,7 +44,7 @@ export function mountViewOnly(body: HTMLElement = document.body): void {
     e => {
       const own = e.code === WORKSHOP_KEY && !state.flight && !e.ctrlKey && !e.metaKey && !e.altKey;
       if (e.code !== VIEW_ONLY_KEY && !own && !(e.code === 'Escape' && on())) return;
-      if (state.atCenter || busy()) return;
+      if (state.atCenter || busy() || body.classList.contains('showView')) return;
       if (own && e.target instanceof HTMLInputElement && !['checkbox', 'range'].includes(e.target.type))
         return;
       if (e.target instanceof HTMLSelectElement && isPopupOpen(e.target)) return;

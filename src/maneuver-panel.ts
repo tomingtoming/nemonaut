@@ -1,5 +1,5 @@
 import {satelliteById} from './bodies.js';
-import {named as aboutMoon} from './body-names.js';
+import {namedPlace as aboutMoon} from './body-names.js';
 import {HELD} from './attitude-hold.js';
 import {spec} from './catalog.js';
 import {canControl} from './fleet.js';

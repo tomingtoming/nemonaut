@@ -2,8 +2,11 @@
 // the engine in an interstage, the load of a hold with its doors shut. They are not drawn (detail-levels.ts); in
 // everything else they are there. Pure: from the parts alone.
 import * as T from 'three';
+import type {CargoBox} from './cargo-geometry.js';
 import {spec, type Part} from './catalog.js';
 import {foldedBox, isFolded} from './solar-wings.js';
+import {canStow, stowedFoot, stowPose} from './leg-stow.js';
+import {opensInPetals} from './shroud-petals.js';
 import {partRotation} from './part-frame.js';
 import {bodySkin, shellAxis, shellSkin, type BodySkin} from './shape-skin.js';
 
@@ -17,7 +20,8 @@ interface Room {
   /** The parts that make it. */
   walls: ReadonlySet<string>;
 }
-function rooms(parts: Vessel): Room[] {
+/** `open`: those that gape at an end as well. */
+function rooms(parts: Vessel, open = false): Room[] {
   const found: Room[] = [];
   for (const p of parts) {
     const {shape} = p;
@@ -56,6 +60,15 @@ function rooms(parts: Vessel): Room[] {
         const at = new T.Vector3(...q.p).applyMatrix4(toOwn),
           size = spec(q).size,
           wide = end > 0 ? shape.front.w : shape.rear.w;
+        // Or a stage reaches in through the opening and fills it with its shoulder.
+        const across = (end * shape.length) / 2 - at.y;
+        if (
+          q.shape?.kind === 'body' &&
+          Math.hypot(at.x, at.z) < 0.05 &&
+          Math.abs(across) < size[1] / 2 &&
+          bodySkin(q.shape).at(across).w > 0.94 * wide
+        )
+          return true;
         return (
           Math.hypot(at.x, at.z) < 0.05 &&
           Math.abs(end * at.y - shape.length / 2 - size[1] / 2) < 0.05 &&
@@ -63,7 +76,7 @@ function rooms(parts: Vessel): Room[] {
         );
       })
     );
-    if (closed) found.push({skin, toOwn, walls: new Set([p.id])});
+    if (closed || open) found.push({skin, toOwn, walls: new Set([p.id])});
   }
   return found;
 }
@@ -77,28 +90,100 @@ export function enclosedParts(parts: Vessel): Set<string> {
       if (walls.has(p.id) || hidden.has(p.id)) continue;
       // Wings and what unfolds reach beyond their boxes: only what is drawn within its box is judged by it.
       if (p.shape?.kind === 'wing' || spec(p).leg || spec(p).wheel) continue;
-      const own = toOwn.clone().multiply(placeOf(p)),
-        [w, h, d] = isFolded(p) ? foldedBox(p.type).size : spec(p).size;
-      if (isFolded(p)) own.multiply(new T.Matrix4().makeTranslation(...foldedBox(p.type).center));
-      let inside = true;
-      for (let i = 0; i < 8 && inside; i++) {
-        corner.set(i & 1 ? w / 2 : -w / 2, i & 2 ? h / 2 : -h / 2, i & 4 ? d / 2 : -d / 2).applyMatrix4(own);
-        // A round part fills no more of its box's corners than this.
-        const round = 0.75;
-        inside =
-          Math.abs(corner.y) < half &&
-          skin.locate(
-            corner.set(
-              corner.x * round + own.elements[12] * (1 - round),
-              corner.y,
-              corner.z * round + own.elements[14] * (1 - round)
-            )
-          ).out < 0;
+      const own = toOwn.clone().multiply(placeOf(p));
+      let boxes: CargoBox[] = [isFolded(p) ? foldedBox(p.type) : {center: [0, 0, 0], size: spec(p).size}];
+      // A lander's leg is folded in there, and fills little of the box around it.
+      if (canStow(p)) {
+        own.multiply(stowPose(p));
+        boxes = spec(p).collisionBoxes ?? boxes;
       }
+      const inside = boxes.every(
+        ({center, size: [w = 0, h = 0, d = 0], rotation: [x = 0, y = 0, z = 0] = []}) => {
+          const box = own
+            .clone()
+            .multiply(new T.Matrix4().makeTranslation(new T.Vector3().fromArray(center)));
+          box.multiply(new T.Matrix4().makeRotationFromEuler(new T.Euler(x, y, z)));
+          for (let i = 0; i < 8; i++) {
+            corner
+              .set(i & 1 ? w / 2 : -w / 2, i & 2 ? h / 2 : -h / 2, i & 4 ? d / 2 : -d / 2)
+              .applyMatrix4(box);
+            // A round part fills no more of its box's corners than this.
+            const round = 0.75;
+            if (Math.abs(corner.y) >= half) return false;
+            corner.x = corner.x * round + box.elements[12] * (1 - round);
+            corner.z = corner.z * round + box.elements[14] * (1 - round);
+            if (skin.locate(corner).out >= 0) return false;
+          }
+          return true;
+        }
+      );
       if (inside) hidden.add(p.id);
     }
   }
   return hidden;
+}
+/** What a player is told whose solar wing has no room to open. */
+export const SHUT_IN = '太陽翼は閉じた中にあります。フェアリングを外すか、荷室の扉を開いてください';
+/** Ids of the folded solar wings that cannot open: something closed stands round them (all, or of these ids). */
+export const wingsShutIn = (parts: Vessel): ReadonlySet<string> => {
+  const folded = parts.filter(isFolded);
+  if (!folded.length) return new Set();
+  const shut = enclosedParts(parts);
+  return new Set(folded.map(p => p.id).filter(id => shut.has(id)));
+};
+/**
+ * How far (m) a part that is carried inside something closed comes through its walls; not positive when it stays inside
+ * or is not carried there. `points`: its surface in its own axes, x y z after each other.
+ */
+export function payloadThroughShell(parts: Vessel, p: Part, points: ArrayLike<number>): number {
+  let most = -Infinity;
+  const at = new T.Vector3();
+  for (const {skin, toOwn, walls} of rooms(parts, true)) {
+    if (walls.has(p.id)) continue;
+    const half = skin.size[1] / 2,
+      own = toOwn.clone().multiply(placeOf(p));
+    // What stands on the shell is not carried in it, and landing gear draws up beside a hold.
+    if (spec(p).leg || spec(p).wheel) continue;
+    if (p.parent && walls.has(p.parent) && p.attachment?.mode === 'surface') continue;
+    let out = -Infinity,
+      inside = false;
+    for (let i = 0; i < points.length; i += 3) {
+      at.set(points[i], points[i + 1], points[i + 2]).applyMatrix4(own);
+      // What closes the room at its ends stands in the opening, not in the room.
+      if (Math.abs(at.y) > half - 0.05) continue;
+      const beyond = skin.locate(at).out;
+      inside ||= beyond < -0.1;
+      out = Math.max(out, beyond);
+    }
+    if (inside) most = Math.max(most, out);
+  }
+  return most;
+}
+/** Whether lander legs are folded now: those that stand inside something closed. */
+export const stowedLeg = (parts: Vessel, p: Part): boolean => canStow(p) && hiddenIn(parts).has(p.id);
+interface Placed {
+  parts: Vessel;
+  pos: T.Vector3;
+  q: T.Quaternion;
+}
+/** Height (m) over its foot at which the petals of an opened shroud are clear of legs that swing out. */
+const CLEAR = 1.2;
+/** Whether a shell that has been let go is still about the foot of a craft's folded leg: it would swing through it. */
+export function shellAbout(f: Placed & {detached: readonly Placed[]}, p: Part): boolean {
+  const foot = stowedFoot(p).applyMatrix4(placeOf(p)).applyQuaternion(f.q).add(f.pos);
+  return f.detached.some(v => {
+    if (v.pos.distanceToSquared(f.pos) > 900) return false;
+    const at = foot.clone().sub(v.pos).applyQuaternion(v.q.clone().invert());
+    return rooms(v.parts, true).some(({skin, toOwn, walls}) => {
+      const own = at.clone().applyMatrix4(toOwn);
+      // One that opens in petals is out of the way but for its foot.
+      if (own.y > CLEAR - skin.size[1] / 2 && v.parts.some(q => walls.has(q.id) && opensInPetals(v.parts, q)))
+        return false;
+      if (Math.abs(own.y) > skin.size[1] / 2 + 0.3) return false;
+      own.y = T.MathUtils.clamp(own.y, -skin.size[1] / 2, skin.size[1] / 2);
+      return skin.locate(own).out < 0.3;
+    });
+  });
 }
 const known = new WeakMap<Vessel, {state: number; hidden: ReadonlySet<string>}>();
 /** A number that changes when a part comes, goes, moves or is reshaped, or a hold is opened. */

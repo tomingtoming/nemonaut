@@ -75,6 +75,9 @@ export function makeTranslator(dictionary: Record<string, string>): Translator {
   };
   return (text: string) => (typeof text === 'string' ? aroundNames(text, one) : text);
 }
+let shownAs: Translator = text => text;
+/** A text of the game as the player reads it: what is searched for is what stands on the screen. */
+export const asShown = (text: string): string => shownAs(text);
 export function translateTree(root: Node, translate: Translator): void {
   const walk = (node: Node) => {
     if (isTextNode(node)) {
@@ -106,6 +109,7 @@ export async function installTranslation({
   const translate = makeTranslator(
     withBodyNames(await fetchJson(new URL('./i18n/en.json', import.meta.url)))
   );
+  shownAs = translate;
   translateTree(doc.documentElement, translate);
   new MutationObserver(records => {
     for (const r of records) {

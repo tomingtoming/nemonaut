@@ -20,6 +20,7 @@ import {solarGeneration} from '../dist/power.js';
 import {sunStrength, sunward} from '../dist/celestial.js';
 import {drainText, powerReport} from '../dist/power-report.js';
 import {flightAlerts} from '../dist/flight-prompt.js';
+import {SHUT_IN, wingsShutIn} from '../dist/enclosed.js';
 import {symmetricParts} from '../dist/symmetry-placement.js';
 import {makeSolarWing, poseSolarWing, updateSolarVisual} from '../dist/solar-wing-visual.js';
 import {
@@ -139,6 +140,35 @@ test('the part window and an action group work it, and it is saved', () => {
   }
   const kept = loadCraft(JSON.parse(JSON.stringify(saveCraft(craft(false), 'x'))));
   assert.equal(kept[1].solarOpen, false);
+});
+test('in a closed hold a wing stays folded and says why; with the doors open it opens', () => {
+  const round = {w: 3.2, h: 3.2, n: 2},
+    hold = {
+      ...part('shapedBody'),
+      shape: {
+        kind: 'body',
+        length: 8,
+        front: round,
+        rear: round,
+        use: 'bay',
+        bay: {from: 0.15, to: 0.85, half: 1.2}
+      }
+    },
+    probe = {...part('probe', [0, 0, 0], [0, 0, 0], hold.id)},
+    wing = {...part('solar', [1.63, 0, 0], [0, 0, 0], probe.id), solarOpen: false},
+    f = new Flight([hold, probe, wing], 'orbit');
+  try {
+    assert.deepEqual([...wingsShutIn(f.parts)], [wing.id]);
+    assert.match(SHUT_IN, /扉を開いて/);
+    assert.equal(setPartAction(f, wing.id, 'solarOpen', true), false);
+    assert.equal(wingsState(f.parts), 'folded');
+    assert.equal(setPartAction(f, hold.id, 'cargoOpen', true), true);
+    assert.equal(wingsShutIn(f.parts).size, 0);
+    assert.equal(setPartAction(f, wing.id, 'solarOpen', true), true);
+    assert.equal(wingsState(f.parts), 'open');
+  } finally {
+    f.dispose();
+  }
 });
 test('a wing put on a rocket starts folded, one built lying down starts open', () => {
   const tank = part('tank'),

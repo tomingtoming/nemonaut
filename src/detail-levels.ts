@@ -101,6 +101,7 @@ interface Model {
   /** Metres: the longest side of its box; nearly that of the whole part for a small piece of a large one. */
   size: number;
   /** Seen small, very small, as a few pixels, and as a shadow. */
+  mid: T.BufferGeometry | null;
   far: T.BufferGeometry | null;
   tiny: T.BufferGeometry | null;
   dot: T.BufferGeometry | null;
@@ -112,10 +113,10 @@ interface Model {
 }
 const models = new WeakMap<object, Model>(),
   /** Cells of the grid along a mesh's longest side. */
-  FAR_CELLS = {far: 30, tiny: 13, dot: 6},
+  FAR_CELLS = {mid: 56, far: 30, tiny: 13, dot: 6},
   SHADOW_CELLS = {high: 16, medium: 11, low: 9},
   /** What has fewer triangles is not worth a stand-in. */
-  PLAIN = {far: 300, tiny: 40, dot: 12, shadow: 60, near: 200},
+  PLAIN = {mid: 150, far: 300, tiny: 40, dot: 12, shadow: 60, near: 200},
   /** How much finer the grid of a shadow is that is seen from near by. */
   NEARER = 2.5;
 const KEPT = ['position', 'normal', 'partPos', 'partNrm', 'partTone', 'partGrid', 'partCell'];
@@ -132,6 +133,7 @@ function modelOf(own: T.BufferGeometry, part: number): Model {
       own: kept,
       triangles: trianglesOf(own),
       size: Math.max(box.x, box.y, box.z, 0.6 * part),
+      mid: null,
       far: null,
       tiny: null,
       dot: null,
@@ -143,12 +145,12 @@ function modelOf(own: T.BufferGeometry, part: number): Model {
   }
   return model;
 }
-function standIn(model: Model, which: 'far' | 'tiny' | 'dot' | 'shadow' | 'near'): T.BufferGeometry {
+function standIn(model: Model, which: 'mid' | 'far' | 'tiny' | 'dot' | 'shadow' | 'near'): T.BufferGeometry {
   if (model.triangles < PLAIN[which]) return model.own;
   const {tier} = mainRenderQuality();
   if (model.tier !== tier) Object.assign(model, {tier, shadow: null, near: null});
   return (model[which] ??=
-    which === 'far' || which === 'tiny' || which === 'dot'
+    which === 'mid' || which === 'far' || which === 'tiny' || which === 'dot'
       ? clustered(model.own, model.size / FAR_CELLS[which], KEPT, true)
       : clustered(
           model.own,
@@ -267,7 +269,12 @@ const MOST_PIXELS = {high: 110, medium: 130, low: 200};
 let smallest = FAR_PIXELS;
 /** What is drawn of a loaded mesh so many pixels large: nothing in its place, or the stand-in whose cells are no larger in the picture than those of the first at its limit. */
 function smallAs(model: Model, pixels: number): T.BufferGeometry | undefined {
-  if (pixels >= smallest) return undefined;
+  if (pixels >= smallest) {
+    // As far as that goes: on `low` a craft that is still too much has its larger pieces a little plainer as well.
+    const {tier} = mainRenderQuality(),
+      spent = tier === 'low' && smallest >= MOST_PIXELS.low;
+    return spent && pixels < (smallest * FAR_CELLS.mid) / FAR_CELLS.far ? standIn(model, 'mid') : undefined;
+  }
   const cells = (pixels / smallest) * FAR_CELLS.far;
   return standIn(model, cells < FAR_CELLS.dot ? 'dot' : cells < FAR_CELLS.tiny ? 'tiny' : 'far');
 }

@@ -60,6 +60,21 @@ export function prepareDresser(parts: readonly Part[]): void {
   if (ready?.parts === parts && own)
     ready.dresser = craftDresser(parts, ready.dress, mainRenderQuality().tier, own, ready.later);
 }
+/** Marks of parts were changed by hand: only they are drawn anew, and the design makes room between the next frames. */
+export function marksChanged(parts: readonly Part[], ids: readonly string[]) {
+  if (!own || !shown) return;
+  const {dress, later} = dressNow(parts);
+  standing = parts;
+  ready = null;
+  own.set(dress.livery, dress.frame);
+  shown = craftDresser(parts, dress, mainRenderQuality().tier, own, later);
+  for (const id of ids) {
+    const part = parts.find(p => p.id === id),
+      o = objects.get(id);
+    if (part && o) refit(o, part, shown);
+  }
+  if (later) settle(parts, shown);
+}
 /** Lays the craft out in the background and puts everything in its place, unless it has been changed again. */
 function settle(parts: readonly Part[], as: Dresser) {
   const work = layingOut(parts, as.dress.livery, as.style);

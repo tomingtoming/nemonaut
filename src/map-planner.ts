@@ -4,8 +4,8 @@
 // with its start and stop. An operation fills the hand-made plan's own fields (#planLocation, #planDeltaV,
 // #planNormal, #planRadial), so whatever reads those works for every operation, and dragging a handle of
 // an operation's plan goes on from its numbers. orbit-map-ui.ts owns the preview and the fixed node.
-import {MOON, SATELLITES, satelliteById, type Satellite} from './bodies.js';
-import {named} from './body-names.js';
+import {AZUKI, MOON, SATELLITES, satelliteById, type Satellite} from './bodies.js';
+import {named, namedPlace} from './body-names.js';
 import * as T from 'three';
 import {element, setText, setTitle, signatureChanged} from './dom.js';
 import {warpingToBurn, warpToBurn} from './auto-warp-ui.js';
@@ -50,10 +50,10 @@ import {TURN_LABEL} from './autopilot-indicator.js';
 import {pushText, thrustTurn, turnLead, turnWithin} from './thrust-turn.js';
 import {attitudeReading} from './attitude-state.js';
 import {followEncounter, type MoonEncounter} from './moon-encounter.js';
-import {followLeaving, homeText} from './moon-leaving.js';
+import {followLeaving, homeText, passAhead} from './moon-leaving.js';
 import {homePeriapsis} from './lunar-return.js';
 import type {MoonStep, MoonStepKind} from './moon-mission.js';
-import {passText} from './moon-panel.js';
+import {closeCall, passText} from './moon-panel.js';
 import {plannedOrbit, type PlanForecast} from './plan-forecast.js';
 import {altitudeText, mapRows, untilText, type RowTone} from './map-rows.js';
 import {airBelow} from './periapsis-watch.js';
@@ -78,8 +78,8 @@ const BY_HAND_TIP =
   '打ち上げのときと同じように、飛行画面の案内（目標・いま・点火まで・切る時）を見ながら自分で噴射します。点火の60秒前まで時間を進めます';
 /** The row of the nearest point to a moon, under that moon's name. */
 function showPass(rows: ReturnType<typeof mapRows>, pass: MoonEncounter): void {
-  rows.label('moon', named('噴射後のモナカ最接近', pass.body));
-  rows.set('moon', passText(pass), pass.altitude < 10000 ? 'warn' : '');
+  rows.label('moon', namedPlace('噴射後のモナカ最接近', pass.body));
+  rows.set('moon', passText(pass), closeCall(pass) ? 'warn' : '');
 }
 const HOME_TIP = 'モナカの重力圏を出たあと、母星にいちばん近づく高さ。70 kmより下は大気の中で、降りられます';
 export interface PlannerHooks {
@@ -195,7 +195,9 @@ const OPERATIONS: readonly (readonly [PlannerOperation | 'manual' | 'moon' | 'ho
   ['manual', '手動（Δvを直接入力）', '順行・軌道面・外向きのΔvを自分で決めます']
 ];
 /** The entry of each further moon beside 「モナカへ移る」. */
-const FURTHER = SATELLITES.filter(moon => moon !== MOON).map(moon => ({moon, value: 'moon:' + moon.id}));
+const FURTHER = [...SATELLITES, AZUKI]
+  .filter(moon => moon !== MOON)
+  .map(moon => ({moon, value: 'moon:' + moon.id}));
 const SCHEDULES: readonly (readonly [PlannerSchedule, string])[] = [
   ['apoapsis', '次の遠点'],
   ['periapsis', '次の近点'],
@@ -521,7 +523,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     if (plannedOrbit(node).bodyId !== f.orbit.bodyId) return;
     results.set(node, {
       orbit: f.orbit,
-      pass: followEncounter(f.orbit),
+      pass: passAhead(f.orbit),
       home: node.returnPlan ? homePeriapsis(f.orbit) : null
     });
   });
@@ -918,7 +920,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     else if (goal() !== MOON) setOperation('moon');
     for (const {value} of FURTHER) {
       const entry = operation.querySelector<HTMLOptionElement>('option[value="' + value + '"]');
-      if (entry) entry.hidden = entry.disabled = !leaves;
+      if (entry) entry.hidden = entry.disabled = !leaves || !o.body.parent;
     }
     homeNow = hooks.moon.home(chained);
     // Beside the next step while that is another one; else they are the same entry.
@@ -935,7 +937,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       return;
     }
     const moonEntry = operation.querySelector<HTMLOptionElement>('option[value=moon]');
-    if (moonEntry && moonNow) setText(moonEntry, leaves ? 'モナカへ移る' : moonNow.name);
+    if (moonEntry && moonNow) setText(moonEntry, leaves && o.body.parent ? 'モナカへ移る' : moonNow.name);
     if (isMoon()) {
       if (chained && (isHome() || !moonNow?.adds))
         refusal =
@@ -1080,7 +1082,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     plan.set('apoapsis', !orbit ? '—' : orbit.energy >= 0 ? 'なし（脱出）' : altitudeText(orbit.apoapsis));
     plan.set('periapsis', orbit ? altitudeText(orbit.periapsis) : '—', orbit ? periapsisTone(orbit) : '');
     plan.set('inclination', orbit ? inclinationText(orbit) : '—');
-    const pass = orbit && followEncounter(orbit),
+    const pass = orbit && passAhead(orbit),
       relative = orbit ? relativeText(orbit, target) : '';
     plan.show('moon', !!pass);
     if (pass) showPass(plan, pass);
@@ -1141,7 +1143,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       const relative = after ? relativeText(after, currentTarget) : '';
       result.set('relative', relative || '—');
       result.show('relative', !!currentTarget);
-      const pass = after && dv >= 0.5 ? followEncounter(after) : null;
+      const pass = after && dv >= 0.5 ? passAhead(after) : null;
       result.show('moon', !!pass);
       if (pass) showPass(result, pass);
       const way = after && dv >= 0.5 ? followLeaving(after) : null;
@@ -1405,7 +1407,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
               ? '（予定 ' + inclinationText(planned) + '）'
               : '')
       );
-      const pass = result ? result.pass : followEncounter(node.complete ? o : after);
+      const pass = result ? result.pass : passAhead(node.complete ? o : after);
       plan.show('moon', !!pass);
       if (pass) showPass(plan, pass);
       const home =
