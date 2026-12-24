@@ -116,12 +116,15 @@ export function weldSheets(grid: Grid, shape: BodyShape, bodies: readonly HullBo
             ao: 0.82 + 0.18 * Math.abs(2 * t - 1)
           };
         });
-      curve.unshift({
-        p: base.clone().addScaledVector(nBase, -0.01),
-        n: nBase,
-        skin: [0, y],
-        seam: [0, 9]
-      });
+      // The strip it laps over the hull with, screwed down, its edge let into the skin.
+      const lap = Math.min(0.06, 0.25 * r),
+        end = hull.project(c.clone().addScaledVector(d, r + lap)),
+        nEnd = hull.normal(end);
+      for (const v of curve) v.seam = [lap + (v.seam?.[0] ?? 0), 9];
+      curve.unshift(
+        {p: end.clone().addScaledVector(nEnd, -0.01), n: nEnd, skin: [0, y], seam: [0, 9]},
+        {p: end.clone().addScaledVector(nEnd, lift), n: nEnd, skin: [0, y], seam: [0.004, 9]}
+      );
       curve.push({p: foot.clone().addScaledVector(nFoot, -0.01), n: nFoot, skin: [r, y], seam: [9, 9]});
       rows[side].push(curve);
     }

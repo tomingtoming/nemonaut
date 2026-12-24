@@ -14,7 +14,9 @@ import {RocketLanding} from '../dist/rocket-landing.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
 import {inEclipse} from '../dist/power.js';
 import {sunward} from '../dist/celestial.js';
-import {flyLanding, orbit} from './fixtures/landing.mjs';
+import * as T from 'three';
+import '../dist/sample-craft.js';
+import {flyLanding, orbit, place} from './fixtures/landing.mjs';
 
 const about = f => bodyOrbitState(centerOfMass(f), f.vel, f.universalTime),
   craft = (body, height) => {
@@ -91,4 +93,33 @@ test('A lander comes down gently where it weighs next to nothing', () => {
   assert.equal(r.state, 'complete', r.message);
   assert.ok(!r.broken && r.touch < 1 && r.tilt < 8, JSON.stringify(r));
   assert.ok(landing.spent < planned * 1.2 + 5, landing.spent + ' of ' + planned);
+});
+test('A landing finds its way down to places all round them, though they turn', () => {
+  for (const [moon, low, high] of [
+    [KINAKO, 5000, 16000],
+    [GOMA, 4000, 12000]
+  ]) {
+    const f = new Flight(preset('moon-expedition'), 'orbit', 2000);
+    for (let i = 0; i < 3; i++) f.stageNext();
+    for (const top of [low, high])
+      for (const tilt of [0, 25]) {
+        const i = (tilt * Math.PI) / 180,
+          near = moon.radius + low,
+          far = moon.radius + top;
+        place(
+          f,
+          moon,
+          new T.Vector3(0, far, 0),
+          new T.Vector3(Math.sin(i), 0, Math.cos(i)).multiplyScalar(
+            Math.sqrt(moon.mu * (2 / far - 2 / (near + far)))
+          )
+        );
+        for (let k = 0; k < 8; k++) {
+          const target = {body: moon.id, latitude: [-20, -5, 5, 20][k % 4], longitude: -160 + 43 * k},
+            {plan} = RocketLanding.plan(f, {target, touchdown: 0.7});
+          assert.ok(plan.forecast.miss < 50, `${moon.id} ${top} ${tilt} ${k}`);
+        }
+      }
+    f.dispose();
+  }
 });

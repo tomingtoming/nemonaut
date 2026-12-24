@@ -31,7 +31,8 @@ import {createPlume, isPlume, releasePlume, setPlumePower, type PlumeMesh} from 
 import {state} from './app-state.js';
 import {sceneCore, editorMarkers, objects, partObject, mainRenderQuality} from './scene.js';
 import {buildSkin, type SkinLod, type SkinSurroundings} from './shape-mesh.js';
-import type {Runs} from './skin-body.js';
+import {bodyFeatures, type Runs, type SkinFeature} from './skin-body.js';
+import {deckPlace} from './skin-flightdeck.js';
 import {shapeSkin, wingSkin} from './shape-skin.js';
 import {rootClear} from './skin-root.js';
 import {SKIN_RATIO} from './surface-mount.js';
@@ -41,7 +42,7 @@ import {shapeKey, type BodyShape, type PartShape, type Shaped, type WingShape} f
 import type {Stacked} from './skin-joint.js';
 import type {Behind} from './skin-root.js';
 import type {HullBody} from './skin-hull.js';
-import {assetModel} from './asset-loader.js';
+import {assetModel, withFlightDeck} from './asset-loader.js';
 import {isClear, tunePartModel} from './part-materials.js';
 import {dressCover, dressPart, undress, type Dresser} from './dress.js';
 import {workshopDresser} from './workshop-livery.js';
@@ -120,6 +121,7 @@ function aroundKey(around: SkinSurroundings): string {
     around.folded ? shapeKey(around.folded) : '',
     around.wrapped ? 'wrapped' : '',
     around.fuselage ? 'fuselage' : '',
+    around.glazed ? 'glazed' : '',
     around.runs ? 'run' + JSON.stringify(around.runs) : '',
     around.above ? 'above' + shapeKey(around.above) : '',
     ...(around.mounts ?? []).map(m => [m.x, m.z, m.radius].map(v => Math.round(v * 1e3)).join()),
@@ -162,7 +164,9 @@ function assembled(shape: PartShape, around: SkinSurroundings, lod: SkinLod): T.
       own.add(frame);
       continue;
     }
-    const material = liveryMaterial(role),
+    // Lane E: tuned by its name as the canopy of any cockpit (part-materials.ts).
+    const material =
+        role === 'glass' ? new T.MeshStandardMaterial({name: 'Canopy glass'}) : liveryMaterial(role),
       known = meshes.get(material.name);
     if (known) known.geometries.push(geometry);
     else meshes.set(material.name, {material, geometries: [geometry]});
@@ -605,20 +609,45 @@ function tailJoint(p: FlightPart, fin: FlightPart, parts: readonly FlightPart[])
 }
 const placeOf = (p: Pick<FlightPart, 'p' | 'r'>): T.Matrix4 =>
   new T.Matrix4().compose(new T.Vector3(...p.p), partRotation(p), new T.Vector3(1, 1, 1));
+/** Lane E: the glazing of a body's nose, if it has one that is seen through; on `low` its panes are painted. */
+const flightDeck = (shape: PartShape): SkinFeature | undefined =>
+  shape.kind === 'body' && mainRenderQuality().tier !== 'low'
+    ? bodyFeatures(shape).find(f => f.kind === 'deck')
+    : undefined;
 /** The model of a part as it stands: the loaded one of its type, or the skin of its own shape. */
-export function partModel(part: Shaped & SolarPart, around: SkinSurroundings = {}): T.Object3D {
+export function partModel(
+  part: Shaped & SolarPart,
+  around: SkinSurroundings = {},
+  /** It belongs to a craft; for a picture or a part in the hand nothing is fetched. */
+  stands = false
+): T.Object3D {
   const {shape} = spec(part);
   if (!shape) {
     const model = cloneModel(part.type);
     makeSolarWing(model, part);
     return model;
   }
-  const model = shapeModel(shape, around).clone(true);
+  const deck = flightDeck(shape),
+    model = shapeModel(shape, deck ? {...around, glazed: true} : around).clone(true);
   model.traverse(m => {
     if (!(m instanceof T.Mesh)) return;
-    m.castShadow = m.receiveShadow = true;
+    m.castShadow = !isClear(m.material);
+    m.receiveShadow = true;
     m.userData.sharedAsset = true;
   });
+  // What stands behind the panes.
+  if (deck && shape.kind === 'body') {
+    const inside = new T.Group(),
+      {at, scale} = deckPlace(shape, deck);
+    // Modelled with +Y up and +Z forward; a body's up is +Z, its way forward +Y, its starboard side +X.
+    inside.quaternion.setFromRotationMatrix(
+      new T.Matrix4().makeBasis(new T.Vector3(-1, 0, 0), new T.Vector3(0, 0, 1), new T.Vector3(0, 1, 0))
+    );
+    inside.position.copy(at);
+    inside.scale.setScalar(scale);
+    model.add(inside);
+    withFlightDeck(() => inside.add(cloneModel('flight-deck')), stands);
+  }
   if (shape.kind === 'cover')
     lieOn(model, new LaidCover(shape, around.bodies ?? [], skinLod(mainRenderQuality().tier)));
   return model;
@@ -630,7 +659,8 @@ export const skinsToMake = (parts: readonly FlightPart[]): (() => void)[] =>
     if (!shape) return [];
     return [
       () => {
-        shapeModel(shape, skinSurroundings(p, parts));
+        const around = skinSurroundings(p, parts);
+        shapeModel(shape, flightDeck(shape) ? {...around, glazed: true} : around);
       }
     ];
   });
@@ -644,7 +674,7 @@ export function makePartVisual(
   if (p.shape) drawnWith.set(p.id, around);
   const o = new T.Group();
   o.userData.partId = p.id;
-  const visual = partModel(p, around),
+  const visual = partModel(p, around, true),
     skinHinge = hingeOf(visual),
     // The part's local +Z stands up in the craft: the face that carries spoilers, the way a flap drops.
     upward = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y >= 0;

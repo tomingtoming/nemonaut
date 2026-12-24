@@ -3,19 +3,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {preset, spec} from '../dist/catalog.js';
+import '../dist/sample-craft.js';
 import {Flight} from '../dist/core.js';
 import {AZUKI, MOON} from '../dist/bodies.js';
 import {CAPTURE_HIGH, LOW_ENOUGH, passThrough, reachOf} from '../dist/air-capture.js';
 import {AirCapture} from '../dist/air-capture-pilot.js';
-import {advanceCoastFleet} from '../dist/coast-flight.js';
 import {keplerDrift} from '../dist/coast-orbit.js';
 import {craftOf, motionOf} from '../dist/rocket-landing.js';
 import {landingPhase, landingWait, pilotForecast} from '../dist/landing-readout.js';
-import {orbit, place} from './fixtures/landing.mjs';
+import {orbit, place, warped} from './fixtures/landing.mjs';
 
 /** A lander that comes in from the Sun with this speed left far away, `before` seconds from its lowest point. */
-function arriving(speed, before, height = 71000) {
-  const f = new Flight(preset('moonlander'), 'orbit', 1000),
+function arriving(speed, before, height = 71000, craft = 'moonlander', drops = 1) {
+  const f = new Flight(preset(craft), 'orbit', 1000),
     low = AZUKI.radius + height,
     at = keplerDrift(
       new T.Vector3(0, low, 0),
@@ -23,7 +23,7 @@ function arriving(speed, before, height = 71000) {
       AZUKI.mu,
       -before
     );
-  f.stageNext();
+  for (let i = 0; i < drops; i++) f.stageNext();
   place(f, AZUKI, at.position, at.velocity);
   for (const c of f.detached) c.dispose();
   f.detached = [];
@@ -35,17 +35,7 @@ function flown(f, pilot) {
   for (let i = 0; i < 120 * 6000 && pilot.owner; i++) {
     const wait = landingWait(pilot, f);
     if (pilot.stage === 'air') assert.equal(wait, null, 'no warp in the air');
-    if (wait && !wait.rails && wait.coast > 5 && pilot.aim) {
-      const {advanced} = advanceCoastFleet(f, Math.min(wait.coast, 3000), {
-        maxSteps: 10000,
-        passed: () => true
-      });
-      if (advanced > 0) {
-        f.step(1 / 120, {});
-        pilot.step(f, 1 / 120);
-        continue;
-      }
-    }
+    if (warped(f, pilot)) continue;
     pilot.step(f, 1 / 120);
     if (!pilot.owner) break;
     assert.ok(landingPhase(pilot, f).phase);
@@ -125,4 +115,24 @@ test('The turning stays within the electricity that was told, and a craft withou
   empty.telemetry.power = {...empty.telemetry.power, generation: 0};
   assert.throws(() => AirCapture.look(empty, false), /電力が足りません/);
   empty.dispose();
+});
+test('A lander whose legs are still covered by the stage below is reckoned whole: no false alarm in the air', () => {
+  const f = arriving(640, 12000, 71000, 'moon-expedition', 2),
+    {plan} = AirCapture.look(f, false),
+    pilot = new AirCapture(),
+    parts = f.parts.length;
+  pilot.begin(f, false);
+  let alarm = false;
+  const step = pilot.step.bind(pilot);
+  pilot.step = (...a) => {
+    step(...a);
+    alarm ||= pilot.turned;
+  };
+  const {low, high} = flown(f, pilot);
+  assert.equal(pilot.state, 'complete', pilot.message);
+  assert.ok(!alarm, 'never pushed out of the air');
+  assert.equal(f.parts.length, parts);
+  assert.ok(low > AZUKI.radius + 70000 && high < AZUKI.radius + LOW_ENOUGH);
+  assert.ok(pilot.spent < (plan.engine + plan.lift) * 1.15, pilot.spent + ' m/s');
+  f.dispose();
 });

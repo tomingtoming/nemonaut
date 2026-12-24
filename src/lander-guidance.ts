@@ -150,8 +150,11 @@ export function velocityOver(
   }
   const below = low - radius * Math.cos(angle);
   if (!(below > 0) || radius < low) return null;
-  const e = (radius - low) / below,
-    p = low * (1 + e),
+  const e = (radius - low) / below;
+  // On its way out a path that leaves for good has its lowest point behind it. (About the least moons a few metres a
+  // second are enough for one.)
+  if (e >= 1 && angle > Math.PI) return null;
+  const p = low * (1 + e),
     k = Math.sqrt(mu / p),
     velocity = n
       .clone()

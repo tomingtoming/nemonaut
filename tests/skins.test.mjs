@@ -7,6 +7,9 @@ import {Hull} from '../dist/skin-hull.js';
 import {bodySkin, wingSkin} from '../dist/shape-skin.js';
 import {assertShape, cutShape} from '../dist/shape.js';
 import {bodyFeatures} from '../dist/skin-body.js';
+import {preset} from '../dist/catalog.js';
+import '../dist/examples.js';
+import {deckPlace, without} from '../dist/skin-flightdeck.js';
 import {SHELL_FORMS} from '../dist/shape-spec.js';
 
 const round = (d, n = 2) => ({w: d, h: d, n}),
@@ -295,5 +298,57 @@ test('the bulkhead behind an open end stays inside a body that is slimmer there'
     for (const [i, p] of vectors(geometry, 'position').entries())
       if ([ZONE.dome, ZONE.inside, ZONE.frame].includes(zones[i][0]))
         assert.ok(skin.locate(p).out < -1e-3, `${zones[i][0]} at ${p.toArray()}: ${skin.locate(p).out}`);
+  }
+});
+test('the panes of a flight deck are flat, lie under the skin, and what is behind them stays inside', () => {
+  const area = q =>
+    Math.abs(q.reduce((s, [u, v], i) => s + u * q[(i + 1) % q.length][1] - q[(i + 1) % q.length][0] * v, 0)) /
+    2;
+  const cell = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+      [0, 1]
+    ],
+    hole = [
+      [0.5, 0.25],
+      [1.5, 0.25],
+      [1.5, 0.75],
+      [0.5, 0.75]
+    ];
+  assert.ok(Math.abs(without(cell, [hole]).reduce((s, q) => s + area(q), 0) - 0.75) < 1e-9);
+  assert.ok(
+    Math.abs(without(cell, [hole.map(([u, v]) => [u + 2, v])]).reduce((s, q) => s + area(q), 0) - 1) < 1e-9
+  );
+  for (const {shape} of [...preset('heavy-lifter'), ...preset('regional-twin')]) {
+    if (shape?.kind !== 'body' || !bodyFeatures(shape).some(f => f.kind === 'deck')) continue;
+    const skin = bodySkin(shape),
+      [deck] = bodyFeatures(shape);
+    for (const lod of [0, 1, 2]) {
+      const pieces = buildSkin(shape, {glazed: true}, lod),
+        glass = pieces.find(p => p.role === 'glass').geometry,
+        p = vectors(glass, 'position'),
+        n = vectors(glass, 'normal'),
+        index = glass.getIndex().array;
+      for (const v of p) assert.ok(skin.locate(v).out < -0.003, `${lod}: glass ${skin.locate(v).out}`);
+      for (let i = 0; i < index.length; i += 3) {
+        const [a, b, c] = [index[i], index[i + 1], index[i + 2]],
+          face = p[b].clone().sub(p[a]).cross(p[c].clone().sub(p[a]));
+        if (face.length() > 1e-6)
+          assert.ok(face.normalize().dot(n[a]) > 0.999, 'flat, and seen from outside');
+      }
+      const [{geometry}] = pieces,
+        zones = each(geometry, 'tone');
+      for (const [i, v] of vectors(geometry, 'position').entries())
+        if (zones[i][0] === ZONE.inside) assert.ok(skin.locate(v).out < -0.01);
+      for (const v of vectors(geometry, 'normal'))
+        assert.ok(Math.abs(v.length() - 1) < 0.01, 'a normal everywhere');
+      assert.ok(!zones.some(z => z[0] === ZONE.deck), 'nothing painted under it');
+    }
+    const {at, scale} = deckPlace(shape, deck);
+    assert.ok(
+      skin.locate(at.clone().add({x: 0.56 * scale, y: 0, z: 0.16 * scale})).out < -0.05,
+      'room for a head'
+    );
   }
 });

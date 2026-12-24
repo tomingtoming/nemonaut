@@ -90,6 +90,29 @@ export function requestFineModel(type: string) {
 /** The detailed model of a part type, or null while it is not here. */
 export const fineModel = (type: string): T.Object3D | null =>
   fineModels.get(PARTS[type].model || type) ?? null;
+let deckAsked = false;
+const deckWaits: ((model: T.Object3D) => void)[] = [];
+/**
+ * What stands behind the panes of a flight deck (skin-flightdeck.ts), for `use` as soon as it is here: at once, or when
+ * it has been fetched, which the first craft with such a nose asks for. Without it the deck stays empty.
+ */
+export function withFlightDeck(use: (model: T.Object3D) => void, fetches = true) {
+  const known = assets.get('flight-deck');
+  if (known) return use(known);
+  if (!fetches) return;
+  deckWaits.push(use);
+  if (deckAsked) return;
+  deckAsked = true;
+  const fine = mainRenderQuality().tier === 'high';
+  void new GLTFLoader()
+    .loadAsync(`./assets/parts/flight-deck${fine ? '' : '.lod1'}.glb`)
+    .then(({scene}) => {
+      tunePartModel(scene, fine);
+      assets.set('flight-deck', scene);
+      for (const wait of deckWaits.splice(0)) wait(scene);
+    })
+    .catch((error: unknown) => console.warn('flight deck', error));
+}
 /**
  * Loads every part and scenery model. `onProgress` is called with the number of models loaded so far and
  * the total. The catalogue thumbnails are rendered later, by renderThumbnails().

@@ -929,7 +929,8 @@ export class Flight {
           .applyQuaternion(this.q);
         if (direction.lengthSq() < 1e-8) direction.set(0, -1, 0).applyQuaternion(this.q);
         direction.normalize();
-        const impulse = direction.multiplyScalar(0.5 / (1 / child.stats.mass + 1 / remaining.mass));
+        const speed = declared[children.indexOf(child)]?.speed ?? 0.5,
+          impulse = direction.multiplyScalar(speed / (1 / child.stats.mass + 1 / remaining.mass));
         child.vel.addScaledVector(impulse, 1 / child.stats.mass);
         this.vel.addScaledVector(impulse, -1 / remaining.mass);
         const spin = declared[children.indexOf(child)]?.spin;

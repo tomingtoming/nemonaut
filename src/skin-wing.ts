@@ -7,7 +7,7 @@ import {foil, wingSkin, type WingSkin} from './shape-skin.js';
 import {FOLD, foldEnd, foldSheet} from './skin-blend.js';
 import {strakeSheets} from './skin-strake.js';
 import {spoilerPlates, spoilerRun, spoilerWell} from './skin-spoiler.js';
-import {Grid, ZONE, smooth, steps, type SkinVertex} from './skin-grid.js';
+import {Grid, ZONE, bolt, smooth, steps, type SkinVertex} from './skin-grid.js';
 import {
   GAP,
   LEADING,
@@ -278,6 +278,69 @@ function tip(grid: Grid, skin: WingSkin, shape: WingShape, line: readonly Place[
   );
 }
 
+/**
+ * How a rocket's fin is built: along its two spars, where its flat faces break, and over two ribs its plates are held by straps
+ * with a row of bolts, on either side.
+ */
+function finStraps(grid: Grid, skin: WingSkin, from: number, to: number, lod: Lod) {
+  const {span} = skin.panel,
+    long = (to - from) * span,
+    root = skin.chord(from);
+  if (long < 0.45 || root < 0.6) return;
+  const wide = Math.min(0.03, 0.022 * root),
+    high = 0.0025 + 0.0015 * root,
+    /** Lines over the fin, from the root out and from the front aft. */
+    lines: ((t: number) => readonly [s: number, x: number])[] = [
+      t => [from + 0.01 + (to - from - 0.03) * t, 0.3],
+      t => [from + 0.01 + (to - from - 0.03) * t, 0.7],
+      ...[0.34, 0.67].map(
+        share => (t: number) => [from + (to - from) * share, LEADING + 0.06 + (0.88 - LEADING) * t] as const
+      )
+    ];
+  for (const side of [1, -1] as const)
+    for (const line of lines) {
+      const place = (t: number) => {
+          const [s, x] = line(t);
+          return {s, x, p: skin.point(s, x, side), n: normalAt(skin, s, {x, side})};
+        },
+        length = place(0).p.distanceTo(place(1).p),
+        rows = steps(0, 1, lod ? 4 : 8).map(t => {
+          const {s, x, p, n} = place(t),
+            run = place(Math.min(1, t + 0.01))
+              .p.sub(place(Math.max(0, t - 0.01)).p)
+              .normalize(),
+            across = run.cross(n).normalize(),
+            c = skin.chord(s);
+          return [
+            [-1, -0.001],
+            [-0.88, high],
+            [0.88, high],
+            [1, -0.001]
+          ].map(([u, up]): SkinVertex => ({
+            p: p
+              .clone()
+              .addScaledVector(across, u * wide)
+              .addScaledVector(n, up),
+            n: n
+              .clone()
+              .addScaledVector(across, up > 0 ? 0 : 1.2 * u)
+              .normalize(),
+            skin: [s * span, p.y],
+            seam: [x * c, (1 - x) * c],
+            girth: c,
+            ao: up > 0 ? 1 : 0.7
+          }));
+        }),
+        face = rows[1][1].p.clone().sub(rows[0][1].p).cross(rows[0][2].p.clone().sub(rows[0][1].p));
+      grid.sheet(rows, ZONE.skin, face.dot(place(0).n) < 0);
+      if (lod) continue;
+      const count = Math.max(2, Math.round(length / 0.17));
+      for (let i = 0; i < count; i++) {
+        const {p, n} = place((i + 0.5) / count);
+        bolt(grid, p.addScaledVector(n, high), n, 0.0085, 0.005);
+      }
+    }
+}
 export interface WingGrids {
   skin: Grid;
   fillet: Grid;
@@ -342,6 +405,7 @@ export function wingSkins(shape: WingShape, on: Footing, lod: Lod): WingGrids {
   // (A winglet is bent out of the end: a rib behind it closes the wing should it break off.)
   if (on.folded) rib(grid, skin, tipStart, 0, 1, 1, ZONE.skin);
   else tip(grid, skin, shape, line, lod);
+  if (shape.section === 'wedge' && lod < 2 && !cuts.length) finStraps(grid, skin, first, tipStart, lod);
   if (lod < 2)
     for (const cut of cuts)
       for (const {s, wide} of canoes(skin, cut)) canoe(grid, skin, cut, s, wide, false, lod);

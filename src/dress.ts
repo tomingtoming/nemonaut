@@ -5,14 +5,7 @@
 // over a mesh (divisor 1): the geometry behind them stays shared by all equal parts.
 import * as T from 'three';
 import {spec, type Part} from './catalog.js';
-import {
-  readLivery,
-  FAMILY,
-  type Family,
-  type Livery,
-  type LiveryClass,
-  type LiveryFrame
-} from './livery-plan.js';
+import {readLivery, FAMILY, type Family, type Livery, type LiveryFrame} from './livery-plan.js';
 import {paintMatrix, partFamily} from './livery-frame.js';
 import {fewFittings, fitted, type CraftDress} from './craft-livery.js';
 import type {CraftDetails} from './livery-details.js';
@@ -21,6 +14,7 @@ import {liveryScheme} from './livery-schemes.js';
 import {PartMaterial} from './part-materials.js';
 import {LiveryPartMaterial, liveryVariant} from './livery-part-material.js';
 import {partRotation} from './part-frame.js';
+import {stuffIn} from './skin-stuff.js';
 import {SkinMaterial, type SkinDetail} from './skin-material.js';
 import {
   completeSkin,
@@ -245,6 +239,24 @@ function clearOfMarks(
   });
 }
 const detailModels = new Map<string, T.BufferGeometry | null>();
+/** Lane B: a small thing fixed on a rocket's side, which is painted before it is put on: no edge of colour runs across it. */
+const standsAlone = (p: Part): boolean => {
+  const {shape} = spec(p);
+  return (
+    (shape?.kind === 'cover' && shape.form === 'blister') ||
+    (shape?.kind === 'body' && p.attachment?.mode === 'surface' && shape.length < 2.5)
+  );
+};
+/** Its place in the paint drawn together to its middle: it takes the colour that is there. */
+function inOneColour(toPaint: T.Matrix4): T.Matrix4 {
+  const at = new T.Vector3().setFromMatrixPosition(toPaint),
+    small = 0.01;
+  return new T.Matrix4()
+    .makeTranslation(at)
+    .scale(new T.Vector3(small, small, small))
+    .multiply(new T.Matrix4().makeTranslation(at.negate()))
+    .multiply(toPaint);
+}
 /** Dresses `visual`, the fresh model of `p` in its own axes, before anything in it is hung on a hinge. */
 export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = visual) {
   const {livery, frame} = craft.dress.of(p),
@@ -310,14 +322,22 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
     }
   }
   if (takesMarks(d.shape)) visual.userData.fitted = p.id;
-  wear(visual, toPaint, look, skin, structural, d.shape, {
-    about: info(p, craft, frame, family, seed, liveryScheme(livery.scheme).kind, hasRuns(whole)),
-    soot: stain(p, craft, toPaint),
-    // The doors of a leg wear the skin they lie in (lane E).
-    family: d.leg
-      ? name => FAMILY[craft.onWing.has(p.id) && /^Gear(Leg|Panel)/.test(name) ? 'wing' : 'body']
-      : undefined
-  });
+  wear(
+    visual,
+    craft.style === 'rocket' && standsAlone(p) ? inOneColour(toPaint) : toPaint,
+    look,
+    skin,
+    structural,
+    d.shape,
+    {
+      about: info(p, craft, frame, family, seed, livery, hasRuns(whole)),
+      soot: stain(p, craft, toPaint),
+      // The doors of a leg wear the skin they lie in (lane E).
+      family: d.leg
+        ? name => FAMILY[craft.onWing.has(p.id) && /^Gear(Leg|Panel)/.test(name) ? 'wing' : 'body']
+        : undefined
+    }
+  );
 }
 /** Changes the fittings of a body that is dressed already for those its craft has now; `root` is the part's object. */
 export function refit(root: T.Object3D, p: Part, craft: Dresser) {
@@ -381,7 +401,7 @@ export function showMark(root: T.Object3D, p: Part, craft: Dresser, mark: Mark, 
       frame,
       partFamily(p, frame.axis),
       craft.index.get(p.id) ?? 0,
-      liveryScheme(livery.scheme).kind,
+      livery,
       hasRuns(visual)
     ),
     soot: stain(p, craft, paintMatrix(frame).multiply(paintPlace(p)))
@@ -508,37 +528,49 @@ const hasZone = (visual: T.Object3D, wanted: number): boolean => {
   });
   return found;
 };
-/** Family (+16 on a wing's skin), strips of panels (negative: its nose points aft), seed (+1 a cold tank, +2 a raceway runs over it, +4 a payload fairing), frame pitch. */
+/** Family (+16 on a wing's skin, +32 times its stuff: skin-stuff.ts), strips of panels (negative: its nose points aft), seed (+1 a cold tank, +2 a raceway runs over it, +4 a payload fairing), frame pitch. */
 function info(
   p: Part,
   craft: Dresser,
   frame: LiveryFrame,
   family: Family,
   seed: number,
-  kind: LiveryClass,
+  livery: Livery,
   runs: boolean
 ): T.Vector4Tuple {
   const {shape} = spec(p),
+    {kind} = liveryScheme(livery.scheme),
+    home = paintMatrix(frame).multiply(paintPlace(p)).elements,
+    kin =
+      FAMILY[family] +
+      32 *
+        stuffIn(livery, p, family, {
+          upper: home[12] < frame.split,
+          aside:
+            kind === 'rocket'
+              ? Math.hypot(home[13], home[14]) > 1.3 * frame.width
+              : Math.abs(home[13]) > 0.4 * frame.width
+        }),
     [, , , strip] = BUILDS[BUILD[kind]].panel,
     wing = shape?.kind === 'wing' ? shape : shape?.kind === 'cut' ? shape.panel : null,
     chance = ((seed * 0.61803) % 1) * 0.98;
   if (wing)
     return [
-      FAMILY[family] + 16,
+      kin + 16,
       Math.max(1, Math.round((wing.root + wing.tip) / 2 / Math.min(0.6, strip))),
       chance,
       wing.span / Math.max(1, Math.round(wing.span / 0.5))
     ];
-  if (!shape) return [FAMILY[family], 4, chance, 0.5];
+  if (!shape) return [kin, 4, chance, 0.5];
   // Bodies and shells: strips round the middle, frames along the length.
   const [w, length, h] = spec(p).size,
     round = (Math.PI / 2) * (w + h),
     // Sheets grow with the hull they are laid on.
     large = craft.style === 'aircraft' ? Math.min(2, Math.max(1, (w + h) / 5.2)) : 1,
-    aft = paintMatrix(frame).multiply(paintPlace(p)).elements[4] <= 0 ? 1 : -1,
+    aft = home[4] <= 0 ? 1 : -1,
     cold = craft.style === 'rocket' && shape.kind === 'body' && shape.use === 'tank' && seed % 2 === 1;
   return [
-    FAMILY[family],
+    kin,
     aft * Math.max(2, Math.round(round / strip / large)),
     chance + (cold ? 1 : 0) + (runs ? 2 : 0) + (shape.kind === 'shell' && shape.form === 'fairing' ? 4 : 0),
     length / Math.max(1, Math.round(length / (0.5 * large)))

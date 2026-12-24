@@ -8,6 +8,7 @@ import {bodySkin, type BodySkin} from './shape-skin.js';
 import type {Bow} from './skin-bow.js';
 import {Grid, ZONE, smooth, steps, type Pair, type SkinVertex} from './skin-grid.js';
 import type {Lod} from './skin-foil.js';
+import {deckHoles, deckRoom, deckSheets, without} from './skin-flightdeck.js';
 
 /** Something let into a body's skin, in skin coordinates (metres round from the top centre line, and along Y). */
 export interface SkinFeature {
@@ -296,12 +297,13 @@ export function bodyFeatures(shape: BodyShape): SkinFeature[] {
     deck: SkinFeature[] = [];
   // (Not in the rounded edge round a flat wall.)
   if (nose && !nose.face && size > 0.9) {
-    const halfH = Math.min(0.75, 0.36 * nose.length);
+    // (Lane E: in a large nose a band of glass that reaches round to its sides.)
+    const halfH = Math.min(0.85, 0.36 * nose.length);
     deck.push({
       kind: 'deck',
       girth: 0,
       y: skin.y1 + 0.42 * nose.length - 0.3 * halfH,
-      halfW: Math.min(1.25, 0.6 * size),
+      halfW: Math.min(2, 0.6 * size),
       halfH
     });
   }
@@ -389,7 +391,15 @@ export const bowRings = (shape: BodyShape, bow: Bow, lod: Lod): number[] =>
  * The outer skin: rings along the length, columns round them. A feature's edges are rings and columns of the whole
  * body, so that nothing gapes where its patch meets the plain skin; the patch's vertices know where they are in it.
  */
-function barrel(grid: Grid, shape: BodyShape, skin: BodySkin, lod: Lod, wrapped = false) {
+function barrel(
+  grid: Grid,
+  shape: BodyShape,
+  skin: BodySkin,
+  lod: Lod,
+  wrapped = false,
+  /** Lane E: takes the panes of a flight deck, which then is let into the skin (skin-flightdeck.ts). */
+  glass?: Grid
+) {
   const half = shape.length / 2,
     around = COLUMNS[lod],
     ring = new Round(skin, around),
@@ -485,6 +495,30 @@ function barrel(grid: Grid, shape: BodyShape, skin: BodySkin, lod: Lod, wrapped 
       const patch = patchOf(i, j);
       let end = j + 1;
       while (end + 1 < columns.length && patchOf(i, end) === patch) end++;
+      if (glass && patch?.f.kind === 'deck') {
+        // Cell by cell, each without what lies under the frames.
+        const {f} = patch,
+          us = across.get(f) ?? [],
+          holes = deckHoles(f, lod);
+        for (let k = j; k < end; k++) {
+          const [u0, u1, v0, v1] = [us[k], us[k + 1], levels[i] - f.y, levels[i + 1] - f.y];
+          for (const piece of without(
+            [
+              [u0, v0],
+              [u0, v1],
+              [u1, v1],
+              [u1, v0]
+            ],
+            holes
+          ))
+            grid.fan(
+              piece.map(([u, v]) => between(rows, i, k, (v - v0) / (v1 - v0), (u - u0) / (u1 - u0))),
+              capped(i) ? ZONE.cap : ZONE.skin
+            );
+        }
+        j = end;
+        continue;
+      }
       const cells = [rows[i], rows[i + 1]].map(row =>
         row.slice(j, end + 1).map((v, k): SkinVertex => {
           if (!patch) return v;
@@ -500,6 +534,25 @@ function barrel(grid: Grid, shape: BodyShape, skin: BodySkin, lod: Lod, wrapped 
     }
     i++;
   }
+  const deck = patches.find(p => p.f.kind === 'deck');
+  if (!glass || !deck) return;
+  const {f} = deck,
+    us = across.get(f) ?? [];
+  deckSheets(
+    grid,
+    glass,
+    f,
+    (u, v) => {
+      let k = 0;
+      while (k + 2 < us.length && us[k + 1] > u) k++;
+      const y = f.y + v,
+        c = columns[k] + ((columns[k + 1] - columns[k]) * (us[k] - u)) / (us[k] - us[k + 1]),
+        a = ring.between(y, ring.at(y), c);
+      return {p: skin.point(y, a), n: skin.normal(y, a)};
+    },
+    lod
+  );
+  deckRoom(grid, skin, f, lod);
 }
 /** Which ends of a rocket's tank its raceway and its feed line run on over, into the next part of the stage. */
 export interface Runs {
@@ -513,6 +566,35 @@ export interface Runs {
 /** Directions of the two (from the top centre line), clear of parts set at the quarters. */
 export const RACEWAY = Math.PI / 2 + 0.42,
   FEED = RACEWAY - Math.PI;
+/** A vertex inside a cell of rows, level with its four corners. */
+function between(
+  rows: readonly (readonly SkinVertex[])[],
+  i: number,
+  j: number,
+  t: number,
+  s: number
+): SkinVertex {
+  const [a, b, c, d] = [rows[i][j], rows[i][j + 1], rows[i + 1][j], rows[i + 1][j + 1]],
+    mix = (get: (v: SkinVertex) => number) =>
+      (get(a) * (1 - s) + get(b) * s) * (1 - t) + (get(c) * (1 - s) + get(d) * s) * t,
+    vector = (get: (v: SkinVertex) => T.Vector3) =>
+      new T.Vector3(
+        mix(v => get(v).x),
+        mix(v => get(v).y),
+        mix(v => get(v).z)
+      ),
+    pair = (get: (v: SkinVertex) => Pair | undefined): Pair => [
+      mix(v => get(v)?.[0] ?? 0),
+      mix(v => get(v)?.[1] ?? 0)
+    ];
+  return {
+    p: vector(v => v.p),
+    n: vector(v => v.n ?? v.p).normalize(),
+    skin: pair(v => v.skin),
+    seam: pair(v => v.seam),
+    girth: mix(v => v.girth ?? 0)
+  };
+}
 /** From where to where a strip reaches, and the ends that do not sink into the skin over `fade`. */
 export interface Reach {
   from: number;
@@ -708,10 +790,17 @@ function flatEnd(grid: Grid, skin: BodySkin, end: BodyEnd, lod: Lod) {
       }));
   grid.sheet([row(1), row(0)], ZONE.cap, end === 'rear');
 }
-export function bodySkins(shape: BodyShape, lod: Lod, runs?: Runs, grid = new Grid(), wrapped = false): Grid {
+export function bodySkins(
+  shape: BodyShape,
+  lod: Lod,
+  runs?: Runs,
+  grid = new Grid(),
+  wrapped = false,
+  glass?: Grid
+): Grid {
   const skin = bodySkin(shape);
   // (A hold brings its own wall: skin-shell.ts.)
-  if (!shape.bay) barrel(grid, shape, skin, lod, wrapped);
+  if (!shape.bay) barrel(grid, shape, skin, lod, wrapped, glass);
   if (runs) runSkins(grid, skin, runs, lod);
   for (const end of ['front', 'rear'] as const)
     if (!skin.capped(end) && !(end === 'front' && shape.intake)) openEnd(grid, shape, skin, end, lod);

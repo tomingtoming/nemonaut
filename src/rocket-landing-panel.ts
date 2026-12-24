@@ -38,6 +38,7 @@ import {pickGround, pickingGround, registerGroundMarks, type GroundMark} from '.
 import {
   accuracyText,
   firstText,
+  waitText,
   homeWarning,
   landingPhase,
   landingRows,
@@ -189,7 +190,7 @@ export function mountRocketLanding(
           }
         };
       } else {
-        const {forecast, goal} = RocketLanding.plan(f, settings).plan,
+        const {forecast, goal, burns} = RocketLanding.plan(f, settings).plan,
           place = pointFromUnit(goal.body.id, forecast.place),
           moon = satelliteById(goal.body.id);
         expected = {
@@ -200,6 +201,7 @@ export function mountRocketLanding(
             miss: settings.target ? pointDistance(place, settings.target) : NaN,
             touchdown: forecast.touchdown,
             deltaV: forecast.deltaV,
+            first: settings.target ? waitText(burns[0]?.time ?? NaN, f.universalTime) : '',
             home: moon ? homeBudget(f, forecast.deltaV, forecast.place, forecast.touchdown, moon) : null
           }
         };
@@ -501,13 +503,15 @@ export function mountRocketLanding(
         return div;
       },
       reachRow = row('landingButtons', reachable),
+      /** Why the target cannot be flown to: beside the button that does not work, not below the fold. */
+      refused = make('small'),
       readout: ReadoutRows = readoutRows(root);
     touchdown.min = String(TOUCHDOWN.least);
     halt.className = 'apStop';
     target.className = 'landingTarget';
     target.append(targetName, targetText);
     output.setAttribute('role', 'status');
-    note.className = 'apLocked';
+    note.className = refused.className = 'apLocked';
     places.setAttribute('aria-label', '目標の場所');
     const option = (value: string, text: string) => {
       const o = make('option', text);
@@ -568,6 +572,7 @@ export function mountRocketLanding(
       coordinates,
       speedRow,
       row('landingButtons', near, aimed, halt),
+      refused,
       reachRow,
       giveBack,
       autoWarpToggle(root),
@@ -620,6 +625,13 @@ export function mountRocketLanding(
         aimed.disabled = near.disabled || !point || !!ahead?.refusal;
         setTitle(aimed, (point && ahead?.refusal) || AIMED_TIP);
         reachRow.hidden = !ahead?.near || !point;
+        // Or how long it waits first.
+        const why = (point && ahead?.refusal) || '',
+          beside = why || (point && ahead?.view?.first) || '';
+        refused.hidden = !beside;
+        refused.classList.toggle('landingRefused', !!why);
+        speedRow.hidden = !!why;
+        setText(refused, beside);
         halt.disabled = !own;
         giveBack.hidden = !!own || !plansAside(f);
         const told = own ? autopilotStatus() : null,
@@ -653,8 +665,8 @@ export function mountRocketLanding(
             ? PICKING
             : messageOf === f
               ? message
-              : !own && (homeWarning(expected?.home) || expected?.first)
-                ? homeWarning(expected?.home) || (expected?.first ?? '')
+              : !own && homeWarning(expected?.home)
+                ? homeWarning(expected?.home)
                 : !own && !grounded && planCount(f)
                   ? '着陸を始めると、残りのマニューバ' + planCount(f) + '件は外れます（停止すれば戻せます）'
                   : grounded && here !== PRIMARY.id

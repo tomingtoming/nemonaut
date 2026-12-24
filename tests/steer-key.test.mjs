@@ -265,6 +265,7 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
       orbited: m.orbited,
       crashed: f.crashed,
       seen,
+      rammed: [f, ...f.detached].flatMap(v => v.failureEvents).filter(e => e.origin).length,
       misled,
       first,
       periapsis: f.orbit.periapsis,
@@ -298,6 +299,7 @@ for (const name of LAUNCHERS)
         console.log(name, wrongKey, flown.first, flown.periapsis, flown.apoapsis, '\n' + told);
       assert.equal(flown.first, 'D', 'off the pad D is the way east');
       assert.deepEqual(flown.misled, [], 'an empty stage under a full one is named');
+      assert.equal(flown.rammed, 0, 'and no stage that is let go strikes the craft');
       assert.ok(flown.orbited && !flown.crashed, told);
       assert.ok(flown.periapsis >= 70000 && flown.apoapsis < 300000, told);
     }

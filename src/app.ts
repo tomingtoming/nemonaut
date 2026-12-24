@@ -11,7 +11,6 @@ import {mountCraftNames} from './craft-rename.js';
 import {mountToastPlace} from './toast-place.js';
 import {mountAutopilotIndicator} from './autopilot-indicator.js';
 import {mountFlightFlow} from './flight-flow-ui.js';
-import {FailureVisuals} from './failure-visuals.js';
 import './overlay-panels.js'; // import-time DOM setup (panel dock); keeps its original evaluation order
 import {mountThrustOverlay} from './thrust-overlay.js';
 import {beginnerRocket} from './beginner-craft.js';
@@ -171,7 +170,6 @@ mountWarpGuard();
 const canvas = $('#scene', 'canvas'),
   viewport = $('#viewport', 'section');
 const {scene} = createRenderer(canvas);
-const failureVisuals = new FailureVisuals(scene);
 createView(viewport);
 const thrustOverlay = mountThrustOverlay(scene);
 buildWorkshopBay();
@@ -280,7 +278,7 @@ new ResizeObserver(resize).observe(viewport);
 const failureLog = mountFailureLog(closest($('#flightStatus', 'span'), '.hudtop', 'div'));
 state.last = performance.now();
 mountFlightAudio();
-startFrameLoop(failureVisuals, failureLog);
+startFrameLoop(failureLog);
 wireCatalog();
 mountShelf();
 /**

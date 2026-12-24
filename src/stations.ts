@@ -27,9 +27,10 @@ const SIDES: readonly Station[] = [
 export function stationsOf(held: Shaped, lying: boolean): Stations | null {
   const d = spec(held),
     {type, shape} = held;
-  if (!lying) return type === 'radialDecoupler' ? {places: AXES, always: false} : null;
+  const seat = type === 'radialDecoupler' || type === 'radialDecouplerPush';
+  if (!lying) return seat ? {places: AXES, always: false} : null;
   if (type === 'intake' || (shape?.kind === 'body' && shape.intake)) return {places: SIDES, always: false};
-  if (type === 'radialDecoupler') return {places: [...SIDES, BELLY], always: false};
+  if (seat) return {places: [...SIDES, BELLY], always: false};
   if (type === 'keel') return {places: [BELLY], always: true};
   if (type === 'sail' || type === 'deckhouse') return {places: [TOP], always: true};
   // (A rover's driven wheels stand where they are put.)

@@ -3,7 +3,7 @@
 // each hint when it may be given at all.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chuteStays, guidePrompt, returning, turnTilt} from '../dist/flight-guide.js';
+import {chuteStays, flightGoal, guidePrompt, returning, turnTilt} from '../dist/flight-guide.js';
 import {examples} from '../dist/examples.js';
 import {preset, spec} from '../dist/catalog.js';
 import {stagePlan} from '../dist/staging.js';
@@ -364,4 +364,31 @@ test('with a plan fixed the climb hands over to the plan, and its burn is coache
   // About the Moon and in practice flights the same.
   assert.equal(guidePrompt({...burn, fromHome: false, nodeTime: 0.4}).key, 'X');
   assert.equal(guidePrompt({...plan, orbited: true, periapsis: 80 * km, ignitionIn: 4000}), null);
+});
+
+test('a capsule left over from an explosion is led home, not on to space', () => {
+  const left = {
+    ...base,
+    orbited: false,
+    altitude: 12 * km,
+    apoapsis: 15 * km,
+    periapsis: -597 * km,
+    maxAltitude: 12 * km,
+    vertical: 220,
+    throttled: false,
+    engineReady: false,
+    powerless: true,
+    rammed: true,
+    nextStage: [],
+    chute: 'stowed',
+    reachesOrbit: true
+  };
+  assert.match(flightGoal(left).text, /爆発からぬけ出しました.*ぶじに地上へ帰る/);
+  assert.equal(flightGoal(left).action, 'home');
+  assert.match(guidePrompt(left).text, /最高点 15 km を過ぎたら、パラシュート/);
+  assert.equal(guidePrompt({...left, vertical: -20}).key, 'H');
+  assert.equal(flightGoal({...left, vertical: -20}).text, '目標：ぶじに地上へ帰る');
+  // Burnt out on a path that still leads to space, it goes on there.
+  assert.match(flightGoal({...left, rammed: false, apoapsis: 100 * km}).text, /宇宙へ/);
+  assert.match(flightGoal({...left, chute: 'none'}).text, /残っていません/);
 });

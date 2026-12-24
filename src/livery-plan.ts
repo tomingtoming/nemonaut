@@ -70,6 +70,8 @@ export interface LiveryZone {
   quarters?: 1 | -1;
   /** Anti-glare: flat and darker than the colour itself. */
   flat?: true;
+  /** It lies in the water: a dull coat against growth, and what grows on it all the same along its edge. */
+  wet?: true;
 }
 /** Lettering or the emblem, projected flat from the side it is read from. */
 export interface LiveryMark {
@@ -123,7 +125,34 @@ export interface Livery {
   shows: {name: boolean; number: boolean; emblem: boolean};
   /** How long it has been flown: 0 as it left the works, 1 at the end of a long career. */
   wear: number;
+  /** What the first colour is made of (skin-stuff.ts); left out: as the design has it. */
+  stuff?: LiveryStuff;
 }
+/**
+ * 'paint': the first colour on everything. 'parts': every part shows what it is made of, a rocket the way it is built that
+ * suits it (WAYS). Then one material, for a part whose owner knows better. Then the ways of building a rocket by name: a
+ * craft that has taken off carries its own, whatever is left of it. (Saves hold the place in this list: add at its end.)
+ */
+export const LIVERY_STUFFS = [
+  'paint',
+  'parts',
+  'topcoat',
+  'foam',
+  'carbon',
+  'bare',
+  'thermal',
+  'steel',
+  'white',
+  'kerosene',
+  'balloon',
+  'wound',
+  'moon',
+  'cryogenic'
+] as const;
+/** Ways a rocket is built (skin-stuff.ts). */
+export const WAYS = ['kerosene', 'balloon', 'wound', 'moon', 'cryogenic'] as const;
+export type Way = (typeof WAYS)[number];
+export type LiveryStuff = (typeof LIVERY_STUFFS)[number];
 /** Of a craft nobody has said anything about: flown a few times and looked after. */
 export const USUAL_WEAR = 0.5;
 export const NAME_LENGTH = 18,
@@ -147,7 +176,7 @@ export function lettersOf(craftName: string): string {
 }
 /** The code of a livery; `own` marks paint of a single part, `frame` ties it to a craft that flies. */
 export function liveryCode(livery: Livery, own = false, frame: LiveryFrame | null = null): string {
-  const {scheme, base, second, accent, finish, places, name, number, shows, wear} = livery,
+  const {scheme, base, second, accent, finish, places, name, number, shows, wear, stuff} = livery,
     code = [
       (own ? '!' : '') + VERSION,
       scheme,
@@ -157,7 +186,8 @@ export function liveryCode(livery: Livery, own = false, frame: LiveryFrame | nul
         (shows.number ? 'u' : '') +
         (shows.emblem ? 'e' : '') +
         // (Left out where it is as usual: older codes stay as they are.)
-        (Math.round(wear * 100) === USUAL_WEAR * 100 ? '' : 'w' + Math.round(wear * 100)),
+        (Math.round(wear * 100) === USUAL_WEAR * 100 ? '' : 'w' + Math.round(wear * 100)) +
+        (stuff ? 's' + LIVERY_STUFFS.indexOf(stuff).toString(36) : ''),
       places.map(p => Math.round(p * 100)).join('.'),
       cleanLettering(name, NAME_LENGTH).trimEnd(),
       cleanLettering(number, NUMBER_LENGTH).trimEnd()
@@ -220,7 +250,7 @@ function readMark(code: string): PlacedMark | null {
   };
 }
 const CODE =
-  /^(!?)L1\|([a-z]{1,16})\|([0-9a-f]{18})\|([0-3])(n?u?e?)(?:w(\d{1,3}))?\|(\d{1,3})\.(\d{1,3})\.(\d{1,3})\|([^|\p{C}]{0,36})\|([^|\p{C}]{0,16})(?:\|(\d(?:\.-?\d{1,7}){18})((?:~\d(?:\.-?\d{1,6}){8}){0,4}))?$/u;
+  /^(!?)L1\|([a-z]{1,16})\|([0-9a-f]{18})\|([0-3])(n?u?e?)(?:w(\d{1,3}))?(?:s([0-9a-d]))?\|(\d{1,3})\.(\d{1,3})\.(\d{1,3})\|([^|\p{C}]{0,36})\|([^|\p{C}]{0,16})(?:\|(\d(?:\.-?\d{1,7}){18})((?:~\d(?:\.-?\d{1,6}){8}){0,4}))?$/u;
 export interface ReadLivery {
   livery: Livery;
   own: boolean;
@@ -244,7 +274,7 @@ function parse(paint: string): ReadLivery | null {
   const m = CODE.exec(paint);
   if (!m) return null;
   const color = (i: number) => parseInt(m[3].slice(i * 6, i * 6 + 6), 16),
-    place = (i: number) => Math.min(1, Number(m[7 + i]) / 100),
+    place = (i: number) => Math.min(1, Number(m[8 + i]) / 100),
     livery: Livery = {
       scheme: m[2],
       base: color(0),
@@ -252,14 +282,15 @@ function parse(paint: string): ReadLivery | null {
       accent: color(2),
       finish: LIVERY_FINISHES[Number(m[4])],
       places: [place(0), place(1), place(2)],
-      name: cleanLettering(m[10], NAME_LENGTH),
-      number: cleanLettering(m[11], NUMBER_LENGTH),
+      name: cleanLettering(m[11], NAME_LENGTH),
+      number: cleanLettering(m[12], NUMBER_LENGTH),
       shows: {name: m[5].includes('n'), number: m[5].includes('u'), emblem: m[5].includes('e')},
-      wear: m[6] === undefined ? USUAL_WEAR : Math.min(1, Number(m[6]) / 100)
+      wear: m[6] === undefined ? USUAL_WEAR : Math.min(1, Number(m[6]) / 100),
+      ...(m[7] !== undefined && {stuff: LIVERY_STUFFS[parseInt(m[7], 36)]})
     };
   let frame: LiveryFrame | null = null;
-  if (m[12]) {
-    const v = m[12].split('.').map(Number),
+  if (m[13]) {
+    const v = m[13].split('.').map(Number),
       at = (i: number) => v[i] / 100,
       axis = AXES[v[0]];
     // Measures of no craft: the frame is left out, and measured again.
@@ -282,7 +313,7 @@ function parse(paint: string): ReadLivery | null {
         wingA: at(16),
         wingS: at(17),
         wingChord: at(18),
-        marks: (m[13] ?? '')
+        marks: (m[14] ?? '')
           .split('~')
           .slice(1, 1 + MOST_MARKS)
           .flatMap(code => readMark(code) ?? [])

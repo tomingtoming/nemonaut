@@ -308,12 +308,13 @@ test('Reference performance of an asparagus rocket matches the hand computation 
       dry('engineSeaMedium') +
       dry('nose') +
       dry('fin') +
-      dry('radialDecoupler') +
+      dry('radialDecouplerPush') +
       dry('boom1'),
     core = dry('probe') + 8 * dry('tank') + dry('engineSeaMedium') + 2 * dry('fin'),
     m0 = core + 2 * booster + 24 * 1800,
     isp = 320;
-  assert.equal(m0, 50602);
+  // (With the motors in the two decouplers.)
+  assert.equal(m0, 50642);
   // No crossfeed: the three stacks burn side by side and nothing is dropped before burnout.
   const single = isp * G * Math.log(m0 / (m0 - 43200));
   const plain = stagePerformance(twin);
@@ -338,8 +339,8 @@ test('Reference performance of an asparagus rocket matches the hand computation 
   assert.ok(Math.abs(plan[1].twr - 270000 / (m1 * G)) < 1e-12);
   const gain = first + second - single;
   assert.ok(gain > 2600 && gain < 2700, String(gain));
-  assert.equal(Math.round(single), 6034);
-  assert.equal(Math.round(first + second), 8642);
+  assert.equal(Math.round(single), 6020);
+  assert.equal(Math.round(first + second), 8639);
   // Three tiers: stage 1 drops B, stage 2 drops A; each stage burns exactly the tier it is about to drop.
   assert.deepEqual(
     stagePerformance(chain()).map(p => [p.stage, p.thrust, p.fuel]),
@@ -378,7 +379,7 @@ test('Reference performance of an asparagus rocket matches the hand computation 
 
 test('The crossfeed switch is a separator setting: default off, symmetry-linked, validated and saved', () => {
   const parts = preset('asparagus'),
-    rings = parts.filter(p => p.type === 'radialDecoupler'),
+    rings = parts.filter(p => p.type === 'radialDecouplerPush'),
     tank = parts.find(p => p.type === 'tank');
   for (const type of ['decoupler', 'decouplerSmall', 'decouplerLarge']) {
     const row = partSettings({id: 'x', type, parent: null, stage: 0, p: [0, 0, 0], r: [0, 0, 0]}).find(
@@ -397,11 +398,11 @@ test('The crossfeed switch is a separator setting: default off, symmetry-linked,
   assert.ok(!validPartSetting(tank, 'fuelCrossfeed', true));
   for (const p of rings) p.symmetryGroup = 'boosters';
   const off = editSymmetrySetting(parts, rings[0].id, 'fuelCrossfeed', false);
-  assert.ok(off.filter(p => p.type === 'radialDecoupler').every(p => p.fuelCrossfeed === false));
+  assert.ok(off.filter(p => p.type === 'radialDecouplerPush').every(p => p.fuelCrossfeed === false));
   assert.equal(fuelNetworks(off).groups.length, 3);
   const one = editSymmetrySetting(off, rings[1].id, 'fuelCrossfeed', true, false);
   assert.deepEqual(
-    one.filter(p => p.type === 'radialDecoupler').map(p => p.fuelCrossfeed),
+    one.filter(p => p.type === 'radialDecouplerPush').map(p => p.fuelCrossfeed),
     [false, true]
   );
   assert.throws(() => editSymmetrySetting(parts, rings[0].id, 'fuelCrossfeed', 'on'));
@@ -411,14 +412,14 @@ test('The crossfeed switch is a separator setting: default off, symmetry-linked,
   assert.deepEqual(
     loaded.filter(p => p.fuelCrossfeed !== undefined).map(p => [p.type, p.fuelCrossfeed]),
     [
-      ['radialDecoupler', true],
-      ['radialDecoupler', true]
+      ['radialDecouplerPush', true],
+      ['radialDecouplerPush', true]
     ]
   );
   assert.equal(fuelNetworks(loaded).groups.length, 1);
   for (const value of ['true', 1, null]) {
     const bad = preset('asparagus');
-    bad.find(p => p.type === 'radialDecoupler').fuelCrossfeed = value;
+    bad.find(p => p.type === 'radialDecouplerPush').fuelCrossfeed = value;
     assert.throws(() => validateCraft({version: 1, parts: bad}), String(value));
   }
   const bad = preset('asparagus');
@@ -430,7 +431,7 @@ test('In flight the switch regroups the supply, transfers cross the separator, a
   const f = new Flight(preset('asparagus'), 'orbit');
   let restored;
   try {
-    const ring = f.parts.find(p => p.type === 'radialDecoupler'),
+    const ring = f.parts.find(p => p.type === 'radialDecouplerPush'),
       coreTank = f.parts.find(p => p.type === 'tank'),
       boosterTank = f.parts.find(p => p.parent === ring.id),
       boosterEngine = f.parts.find(p => p.parent === boosterTank.id && spec(p).thrust);

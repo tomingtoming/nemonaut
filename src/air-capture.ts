@@ -309,7 +309,9 @@ export function planAirCapture(
         Math.ceil(charge) +
         ' EC、残り ' +
         Math.round(stored) +
-        ' EC）。回数を減らすか、エンジンで減速してください'
+        (gently && turn * HELD * 3 < stored
+          ? ' EC）。回数を減らすか、エンジンで減速してください'
+          : ' EC）。エンジンで減速してください')
     };
   return {
     ...{low, goal, stay, passes, pressure, load, engine, lift, time, charge, drain},

@@ -2,8 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
+import {AZUKI} from '../dist/bodies.js';
 import {MOON, PRIMARY, bodyState, bodyUp, sunward} from '../dist/celestial.js';
-import {BodyView, bodyInView, bodyViewOffset, highOver} from '../dist/body-view.js';
+import {BodyView, bodyInView, bodyViewOffset, highOver, skylineOffset} from '../dist/body-view.js';
 const SUN_DIRECTION = sunward();
 
 const time = 1000;
@@ -110,4 +111,38 @@ test('on the way down the ground comes into the picture, also on the way back fr
   assert.equal(settle(20000, {falling: true}), false, 'his own view');
   step(24000, {falling: true, covered: true});
   assert.equal(settle(24100, {falling: true, covered: false}), true);
+});
+
+test('the last way down is seen toward the highest land, unless the player has turned the view', () => {
+  const {position, center, camera, up} = setup(AZUKI, 2500, new T.Vector3(0.2, 0.9, 0.3)),
+    wall = new T.Vector3(1, 0, 0).cross(up).normalize(),
+    skyline = way => (way.dot(wall) > 0.9 ? 0.3 : -0.01),
+    fly = touch => {
+      const view = new BodyView(),
+        craft = {},
+        step = (now, above) =>
+          view.update(
+            now,
+            craft,
+            {position, universalTime: time, altitude: 7000, warp: 1, falling: true, land: {above, skyline}},
+            camera,
+            position,
+            center,
+            SUN_DIRECTION
+          );
+      camera.position.copy(position).addScaledVector(up, 20);
+      step(0, 20000);
+      if (touch) view.turned(50);
+      for (let now = 100; now < 12000; now += 50) step(now, 2500);
+      return camera.position.clone().sub(position);
+    };
+  const offset = fly(false);
+  assert.ok(Math.abs(offset.length() - 20) < 1e-3);
+  assert.ok(offset.clone().normalize().dot(wall) < -0.85, 'the camera stands on the other side of the craft');
+  assert.ok(offset.normalize().dot(up) > 0.1 && offset.dot(up) < 0.3, 'a little over it');
+  assert.ok(fly(true).normalize().dot(up) > 0.99, 'left alone');
+  assert.ok(
+    skylineOffset(10, up, SUN_DIRECTION, () => 0).dot(SUN_DIRECTION) > 0,
+    'on level land the light is behind'
+  );
 });

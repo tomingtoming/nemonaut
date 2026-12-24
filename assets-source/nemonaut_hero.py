@@ -23,7 +23,9 @@ from nemonaut_kit import *
 FINISHES = [n for n in __import__('re').findall(r"^  \['(\w+)', \[", open(os.path.join(ROOT, 'src', 'hero-finishes.ts')).read(),
                                                 __import__('re').M)]
 PAINTS = {'cowl': ('Cowl enamel', (.78, .8, .8)), 'skin': ('Ceramic | warm white', (.78, .82, .82)), 'trim': ('Graphite alloy', (.045, .065, .085)),
-          'accent': ('Safety vermilion', (.95, .20, .035)), 'glass': ('Hero canopy', (.03, .04, .05))}
+          'accent': ('Safety vermilion', (.95, .20, .035)), 'glass': ('Hero canopy', (.03, .04, .05)),
+          # The thick acrylic of a diving sphere.
+          'dome': ('Dome clear glass', (.1, .24, .23))}
 LEVELS = [int(v) for v in os.environ.get('NEMONAUT_LEVELS', '0,1').split(',')]
 AO_RAYS = int(os.environ.get('NEMONAUT_AO', '72'))
 
@@ -774,7 +776,7 @@ class Hero(Part):
         for name, m in meshes.items():
             count = len(m['pos']) // 3
             points = [Vector(map(float, v)) for v in m['pos']]
-            clear = [i for i, s in enumerate(m['slots']) if s == 'glass']
+            clear = [i for i, s in enumerate(m['slots']) if s in ('glass', 'dome')]
             solid = [t for t in range(count) if m['slot'][3 * t] not in clear]
             tree = BVHTree.FromPolygons(points, [(3 * t, 3 * t + 1, 3 * t + 2) for t in solid], all_triangles=True)
             face = lambda t: (points[3 * t + 1] - points[3 * t]).cross(points[3 * t + 2] - points[3 * t])
@@ -790,7 +792,11 @@ class Hero(Part):
                     q = where + d * 1e-5
                 return True
             keep = np.ones(count, bool)
+            # (The walls of a cabin are large and seen through small windows: five places on each would miss them.)
+            walls = {i for i, s in enumerate(m['slots']) if s == 'cabinLit'}
             for t in range(count):
+                if m['slot'][3 * t] in walls:
+                    continue
                 a, b, c = points[3 * t:3 * t + 3]
                 n = normals[t]
                 if n.length < .5:
@@ -811,7 +817,7 @@ class Hero(Part):
         pos = np.concatenate([m['pos'] for m in meshes.values()])
         faces = np.arange(len(pos)).reshape(-1, 3)
         # A canopy lets the light through to what it covers.
-        clear = np.concatenate([np.isin(m['slot'], [i for i, s in enumerate(m['slots']) if s == 'glass'])[::3] for m in meshes.values()])
+        clear = np.concatenate([np.isin(m['slot'], [i for i, s in enumerate(m['slots']) if s in ('glass', 'dome')])[::3] for m in meshes.values()])
         names = np.concatenate([np.full(len(m['pos']) // 3, i) for i, m in enumerate(meshes.values())])
         points = [tuple(map(float, v)) for v in pos]
         apart = [i for i, n in enumerate(meshes) if n in self.apart]

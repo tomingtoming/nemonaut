@@ -15,6 +15,7 @@ import {
   FAMILY,
   PLATE,
   linearColor,
+  readLivery,
   slotAt,
   type Livery,
   type LiveryFrame,
@@ -22,6 +23,7 @@ import {
   type PlacedMark
 } from './livery-plan.js';
 import {liveryPlan} from './livery-schemes.js';
+import {STUFF, STUFF_COLOUR, byParts, liveryOf, stuffIn, takesLetters} from './skin-stuff.js';
 import {measureCraft, paintMatrix, partFamily, type MeasuredCraft} from './livery-frame.js';
 import {EMBLEM_ASPECT, letteringAspect} from './livery-atlas.js';
 import {markAspect, markAxes, marksOf, outwardOf, roundSkin} from './marks.js';
@@ -44,10 +46,27 @@ const inksOf = (l: Livery): readonly (readonly number[])[] => [
   INK_WHITE,
   INK_BLACK
 ];
+/** What a mark may stand on besides the three colours: a material (skin-stuff.ts) in place of the first one. */
+const UNDER: readonly number[] = [
+  STUFF.none,
+  -1,
+  -1,
+  STUFF.foam,
+  STUFF.carbon,
+  STUFF.bare,
+  STUFF.thermal,
+  STUFF.wing,
+  STUFF.steel,
+  STUFF.tiles,
+  STUFF.anodised
+];
+/** The colours of UNDER. */
+const groundsOf = (l: Livery): readonly (readonly number[])[] =>
+  UNDER.map((stuff, i) => STUFF_COLOUR.get(stuff) ?? inksOf(l)[i]);
 const SLOT = {base: 0, second: 1, accent: 2} as const;
 /** What is under a mark that is painted on two sides: the colour of each, as one number. */
-const ground = (one: number, other = one) => one * 3 + other,
-  coloursOf = (g: number): readonly number[] => [Math.floor(g / 3), g % 3];
+const ground = (one: number, other = one) => one * 11 + other,
+  coloursOf = (g: number): readonly number[] => [Math.floor(g / 11), g % 11];
 
 /** Sums over rectangles of a grid in four look-ups. */
 class Sums {
@@ -269,21 +288,35 @@ export class CraftSurfaces {
         s = this.stationAt(a);
       // A loaded model has panels and windows of its own that are not known here; old stock bodies are plain.
       // (Nor on a wall between stages: it is ribbed, and ends in rings and clamps.)
-      const kind = s && spec(s.part).shape?.kind;
-      if (!s || r < 0.12 || kind === 'shell' || (kind !== 'body' && spec(s.part).control)) return null;
+      const kind = s && spec(s.part).shape?.kind,
+        base = s ? this.under(s) : -1;
+      if (!s || r < 0.12 || kind === 'shell' || base < 0 || (kind !== 'body' && spec(s.part).control))
+        return null;
       // Letters are wrapped round a tube only where there is one: elsewhere they would be cut off at its flats.
       if (!this.tube(a)) return null;
       return angle => {
         const across = r * (facing === 'front' ? Math.sin(angle) : Math.cos(angle)),
           up = r * (facing === 'front' ? Math.cos(angle) : Math.sin(angle)),
           colour = (side: 1 | -1) =>
-            SLOT[slotAt(zones, FAMILY.body, a, side * across, level + (facing === 'front' ? side * up : up))];
+            SLOT[
+              slotAt(zones, FAMILY.body, a, side * across, level + (facing === 'front' ? side * up : up))
+            ] || base;
         const one = colour(1);
         return ground(one, alike ? one : colour(-1));
       };
     });
     yield* this.known(facing, field, () => this.obstacles(field, 2 * REACH, q => this.angle(q, facing)));
     return {field, radius: this.radius, level: this.level, facing};
+  }
+  /**
+   * What lies under the first colour of a part (UNDER): the paint itself, or the material its owner chose. -1: nobody letters
+   * there, for it is of a stuff by itself (skin-stuff.ts).
+   */
+  private under({part, front, aft}: Station): number {
+    const livery = liveryOf(part, this.livery),
+      stuff = stuffIn(livery, part, 'body', {upper: (front + aft) / 2 < this.measured.frame.split});
+    if (byParts(livery) && !takesLetters(stuff, livery)) return -1;
+    return Math.max(0, UNDER.indexOf(stuff));
   }
   /** Whether the section at a station is round enough to wrap letters round it. */
   private tube(a: number): boolean {
@@ -326,6 +359,8 @@ export class CraftSurfaces {
       const s = this.stationAt(a),
         shape = s && spec(s.part).shape;
       if (!s || shape?.kind !== 'body') return null;
+      const base = this.under(s);
+      if (base < 0) return null;
       const skin = bodySkin(shape),
         y = p.set(a, 0, 0).applyMatrix4(s.toPaint.clone().invert()).y,
         {level} = this.onLine(a),
@@ -347,7 +382,7 @@ export class CraftSurfaces {
             abeam
               ? slotAt(zones, FAMILY.body, a, 0.5 * side * width, v)
               : slotAt(zones, FAMILY.body, a, side * v, level + 0.5 * side * height)
-          ];
+          ] || base;
       return v => (stands[cell(v)] ? ground(colour(1, v), colour(-1, v)) : -1);
     });
     yield* this.known('side ' + facing, field, () =>
@@ -689,7 +724,9 @@ export class CraftSurfaces {
       {shape, size} = spec(p),
       m = this.place(p),
       inverse = m.clone().invert(),
-      family = FAMILY[partFamily(p, frame.axis)],
+      kin = partFamily(p, frame.axis),
+      family = FAMILY[kin],
+      base = Math.max(0, UNDER.indexOf(stuffIn(liveryOf(p, this.livery), p, kin, {}))),
       box = new T.Box3();
     for (const x of [-1, 1])
       for (const y of [-1, 1])
@@ -719,7 +756,7 @@ export class CraftSurfaces {
       field.filling(a => v => {
         if (up === 'h') q.set(a, middle.y, v);
         else q.set(a, sign * v, middle.z);
-        const slot = ground(SLOT[slotAt(zones, family, a, q.y, q.z)]);
+        const slot = ground(SLOT[slotAt(zones, family, a, q.y, q.z)] || base);
         // Straight through the panel, which may lean: onto its own plane.
         const local = q.applyMatrix4(inverse);
         if (Math.abs(axis.z) > 0.2) local.addScaledVector(axis, -local.z / axis.z);
@@ -916,6 +953,7 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
   const {livery, measured} = surfaces,
     {marks} = liveryPlan(livery, measured.frame),
     inks = inksOf(livery),
+    grounds = groundsOf(livery),
     hulls = new Map<string, HullField>(),
     panels = new Map<string, Field | null>(),
     placed: PlacedMark[] = [],
@@ -972,7 +1010,7 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
           what: m.what,
           face: m.face,
           on: m.on,
-          ink: inkFor(wanted, found.slot, inks),
+          ink: inkFor(wanted, found.slot, inks, grounds),
           a: found.u,
           v: found.v * r,
           size: size * found.scale,
@@ -999,7 +1037,8 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
       what: m.what,
       face: m.face,
       on: m.on,
-      ink: inkFor(wanted, found.slot, inks),
+      // (A wing of its own material is grey, whatever the first colour is.)
+      ink: inkFor(wanted, found.slot, inks, grounds),
       a: found.u,
       v: found.v,
       size: size * found.scale,
@@ -1018,15 +1057,20 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
   return placed;
 }
 /** The colour a mark is painted in on a ground: the design's own, if it can be read there. */
-function inkOn(wanted: number, under: number, inks: readonly (readonly number[])[]): number {
-  const reads = (i: number) => contrast(inks[i], inks[under]);
+function inkOn(
+  wanted: number,
+  under: number,
+  inks: readonly (readonly number[])[],
+  grounds: readonly (readonly number[])[]
+): number {
+  const reads = (i: number) => contrast(inks[i], grounds[under]);
   if (reads(wanted) >= READABLE) return wanted;
   let best = wanted;
   for (const i of [1, 0, 2, 3, 4]) if (reads(i) > reads(best) * 1.15) best = i;
   return best;
 }
 /** The inks of a mark on its two sides, as one number (PlacedMark.ink). */
-function inkFor(wanted: number, under: number, inks: readonly (readonly number[])[]): number {
+function inkFor(wanted: number, under: number, inks: readonly (readonly number[])[], grounds = inks): number {
   const [one, other] = coloursOf(under);
-  return inkOn(wanted, one, inks) + 5 * inkOn(wanted, other, inks);
+  return inkOn(wanted, one, inks, grounds) + 5 * inkOn(wanted, other, inks, grounds);
 }

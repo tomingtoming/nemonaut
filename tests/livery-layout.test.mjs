@@ -13,6 +13,7 @@ import {LIVERY_SCHEMES, liveryPlan, schemeLivery} from '../dist/livery-schemes.j
 import {craftKind, measureCraft} from '../dist/livery-frame.js';
 import {CraftSurfaces, contrast, layoutMarks, onMark} from '../dist/livery-layout.js';
 import {layoutDetails} from '../dist/livery-details.js';
+import {WING_GREY, byParts} from '../dist/skin-stuff.js';
 import {examples} from '../dist/examples.js';
 import {STRUCTURES} from '../dist/shape.js';
 import {sideAt} from '../dist/skin-structure.js';
@@ -240,7 +241,12 @@ test('no mark is cut or crossed, and every one can be read', () => {
         }
       }
       assert.equal(slots.size, m.round ? 2 : 1, at + ' stands on two colours');
-      const grounds = [...slots].map(k => colors[SLOTS[k.replace(/^-?1/, '')]]);
+      // (A wing in a design of materials is grey where the first colour would be.)
+      const grey = !(m.on & FAMILY.body) && byParts(livery) && scheme.kind === 'transport',
+        grounds = [...slots].map(k => {
+          const slot = SLOTS[k.replace(/^-?1/, '')];
+          return !slot && grey ? WING_GREY : colors[slot];
+        });
       // The flag has its own white border.
       if (m.what !== 'emblem')
         for (const [i, ground] of grounds.entries())

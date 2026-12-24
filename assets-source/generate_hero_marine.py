@@ -183,7 +183,13 @@ def bow_research(ident='bowResearch', level=0):
     p.lathe([(hoop + .06, rh + .02), (hoop + .10, math.sqrt(rs ** 2 - (hoop + .10 - cy) ** 2) + .004)], 'rubber', n, (False, False))
     k = 22 if p.fine else 8
     a0 = math.asin((hoop - cy) / rs)
-    p.lathe([(cy + rs * math.sin(a0 + (math.pi / 2 - a0) * i / k), rs * math.cos(a0 + (math.pi / 2 - a0) * i / k)) for i in range(k)] + [(cy + rs, 0)], 'glass', n, (False, True))
+    dome = lambda r: [(cy + r * math.sin(a0 + (math.pi / 2 - a0) * i / k), r * math.cos(a0 + (math.pi / 2 - a0) * i / k)) for i in range(k)] + [(cy + r, 0)]
+    p.lathe(dome(rs), 'dome', n, (False, True))
+    # The acrylic is six centimetres thick: its bevelled edge shows in the hoop, pale and bright.
+    ye = hoop + .115
+    at_r = lambda r: math.sqrt(r * r - (ye - cy) ** 2)
+    p.lathe([(ye - .02, at_r(rs) - .003), (ye, at_r(rs) - .012), (ye, at_r(rs) - .062), (ye - .03, at_r(rs) - .072)], 'ptfe', n, (False, False))
+    p.lathe([(ye - .03, at_r(rs) - .072), (ye - .03, at_r(rs) - .095), (hoop - .02, at_r(rs) - .10)], 'graphite', n, (False, False))
     # Cabin: rear shell, deck, two seats, a console.
     p.lathe([(cy - .72, 0), (cy - .7, .5), (cy - .5, .86), (hoop + .05, rh - .01)], 'cabinLit', p.seg(48), (False, False), flip=True)
     with p.at(move(0, cy, 0) @ turn('X', math.pi / 2)):
@@ -201,6 +207,44 @@ def bow_research(ident='bowResearch', level=0):
             for i in range(4) if p.fine else ():
                 p.box((sx * .628, -.1, -.16 + i * .1), (.004, .05, .06), 'screen' if i % 2 else 'lampAmber', 0)
         tube(p, [(0, -.65, -.4), (0, -.27, -.5)], .03, 'anodBlack', 10)
+        # The manned end: the hatch to the hull behind the two, cabinets with their lit panels, gas bottles, pipes, lamps.
+        back = move(0, .30, .665) @ turn('X', -math.pi / 2)  # its +Y looks forward
+        p.lathe([(-.02, .33), (.02, .33, .006), (.03, .31), (.03, .285)], 'aluminium', p.seg(48), (False, False), back)
+        p.lathe([(.01, .286), (.035, .27, .006), (.05, .20), (.055, 0)], 'white', p.seg(48), (False, True), back)
+        if p.fine:
+            p.torus(.13, .012, .10, 'yellow', 32, 8, at=back)
+            for a in angles(4, .4):
+                p.pipe([back @ V((0, .10, 0)), back @ V((.13 * math.cos(a), .10, .13 * math.sin(a)))], .008, 'yellow', 8, 0, ('in', 'in'))
+            p.cyl((0, .075, 0), .024, .07, 'steel', 16, .003, 'Y', back)
+            for a in angles(8):
+                p.box((0, 0, 0), (.05, .03, .06), 'steel', .004, back @ polar(a, .305, .04))
+        for sx in (-1, 1):
+            with p.at(move(sx * .60, .06, .47) @ turn('Y', sx * -.62)):
+                p.box((0, 0, 0), (.34, .78, .20), 'interior', .012 if p.fine else 0)
+                for i, (y, h) in enumerate(((.25, .22), (0, .22), (-.25, .22))):
+                    p.box((0, y, -.103), (.30, h, .012), 'graphite', .004 if p.fine else 0)
+                    if i == (0 if sx < 0 else 1):
+                        display(p, move(0, y, -.112) @ turn('Y', math.pi), .22, .14, 'systems' if sx < 0 else 'map')
+                    elif p.fine:
+                        for j in range(4):
+                            f = move(-.105 + j * .07, y + .04, -.110) @ turn('X', -math.pi / 2)
+                            p.lathe([(0, .027), (.012, .027, .002), (.012, .022)], 'aluminium', 18, (False, False), f)
+                            p.lathe([(.008, .023), (.008, 0)], 'white', 16, (False, True), f)
+                            p.box((-.105 + j * .07, y - .05, -.114), (.022, .022, .014), ('screen', 'lampAmber', 'interior', 'interior')[(i + j) % 4], .002)
+            # Bottles of oxygen under the cabinets, in their straps.
+            for t in (0, 1):
+                f = move(sx * (.50 + .15 * t), -.42, .52 - .14 * t)
+                p.lathe([(-.20, 0), (-.19, .045), (-.16, .064), (.13, .064), (.17, .040), (.19, .018), (.22, .018), (.22, 0)], 'white' if t else 'rescue', p.seg(24), (True, True), f)
+                if p.fine:
+                    for y in (-.1, .08):
+                        p.lathe([(y - .012, .0655), (y + .012, .0655)], 'steel', 24, (False, False), f)
+            if p.fine:
+                p.pipe([V((sx * .40, -.60, .62)), V((sx * .40, .62, .56)), V((sx * .16, .80, .34))], .014, 'steel', 10, .08, ('outlet', 'outlet'), clamps=.3)
+        # Overhead: a rail with switches and two lamps on the crew.
+        p.box((0, .80, .10), (.56, .05, .20), 'graphite', .012 if p.fine else 0)
+        for sx in (-1, 1):
+            p.lathe([(0, .055), (-.03, .055, .004), (-.03, .045)], 'anodBlack', p.seg(24), (False, False), move(sx * .17, .775, .10))
+            p.lathe([(-.026, .046), (-.026, 0)], 'lampWhite', p.seg(20), (False, True), move(sx * .17, .775, .10), flip=True)
     # Lamps round the hoop.
     for a in (.42, -.42, .95, -.95, 2.2, -2.2):
         q = V((math.sin(a) * 1.165, hoop + .02, math.cos(a) * 1.165))
@@ -242,13 +286,26 @@ def bow_research(ident='bowResearch', level=0):
             for i in range(5):
                 a, w = put(-.95), .11 / s.r(-1.35 + i * .1)
                 seam_line(p, s, [(a - w, -1.35 + i * .1), (a, -1.35 + i * .1), (a + w, -1.35 + i * .1)], .035, 'void', .0009, .03)
-    # Side thruster tunnels, flush.
-    for sx in (-1, 1):
-        f = move(sx * 1.2465, -.72, -.05) @ turn('Z', -sx * math.pi / 2)
-        p.lathe([(-.04, .2), (.0008, .205), (.0008, .235), (-.03, .24)][::-1], 'titanium', p.seg(40), (False, False), f)
-        p.lathe([(.0008, .2), (.0008, 0)], 'void', p.seg(32), (False, True), f)
-        for i in range(3) if p.fine else ():
-            p.box((0, .002, (i - 1) * .1), (.38 if i == 1 else .34, .003, .012), 'steel', 0, f)
+    # Side thruster tunnels: a ring let into the hull's curve, bars across the dark of the tunnel.
+    for sx in (0, 1):
+        u0, v0 = (-.3 if sx == 0 else math.pi + .3), -.72
+        _, _, su, sv = surface_frame(s, u0, v0)
+
+        def on(r, a, up):
+            q, nn, _, _ = surface_frame(s, u0 + r * math.cos(a) / su, v0 + r * math.sin(a) / sv)
+            return q + nn * up
+
+        m = p.seg(40)
+        ring = lambda r, up: [on(r, TAU * i / m, up) for i in range(m)]
+        rows = [ring(.245, -.004), ring(.240, .008), ring(.205, .009), ring(.2, .002)]
+        dark = [ring(.2 - .028 * i, .002) for i in range(7)] + [ring(.004, .002)]
+        if (rows[2][1] - rows[2][0]).cross(rows[1][0] - rows[2][0]).dot(on(0, 0, 1) - on(0, 0, 0)) > 0:
+            rows, dark = [r[::-1] for r in rows], [r[::-1] for r in dark]
+        p.loft(rows, 'titanium', (False, False))
+        p.loft(dark, 'void', (False, True))
+        for i in range(-1, 2):
+            w = math.sqrt(.2 ** 2 - (i * .1) ** 2)
+            seam_line(p, s, [(u0 + t * w / su, v0 + i * .1 / sv) for t in (-1, -.5, 0, .5, 1)], .016, 'steel', .005)
     return p
 
 

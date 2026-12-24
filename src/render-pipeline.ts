@@ -419,6 +419,9 @@ export class RenderPipeline {
   private depthUsable = true;
   /** True while the scene target's depth is resolved into its texture each frame (AO in effect). */
   private depthResolved = false;
+  /** The scene target was made or resized for the coming picture. */
+  private fresh = false;
+  private readonly nothing = new T.Scene();
   /** The renderer writes reversed float depth (scene-depth.ts): the target then needs a float depth. */
   private readonly reversed: boolean;
   private checked = false;
@@ -626,6 +629,10 @@ export class RenderPipeline {
       const target = this.prepare(now);
       if (target) {
         renderer.setRenderTarget(target);
+        // A target made or resized just now has no depth of a last frame yet: what is soft against that depth (all
+        // smoke and fire) would be gone for one picture. A look at nothing fills it with the far distance.
+        if (this.fresh && this.sceneDepthReadableInScene) renderer.render(this.nothing, camera);
+        this.fresh = false;
         renderer.render(scene, camera);
         // The fullscreen passes add to the scene's draw-call counts instead of replacing them.
         renderer.autoClear = renderer.info.autoReset = false;
@@ -703,10 +710,12 @@ export class RenderPipeline {
             : null
         });
         this.depthResolved = depth;
+        this.fresh = true;
         this.checked = false;
       }
       if (this.scene.width !== width || this.scene.height !== height) {
         this.scene.setSize(width, height);
+        this.fresh = true;
         this.checked = false;
       }
       if (this.checked) return this.scene;

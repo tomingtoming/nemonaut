@@ -352,8 +352,8 @@ export function foil(
 ): number {
   const half =
       section === 'wedge'
-        ? // A blunted edge, a flat ramp to 30 %, parallel faces, a flat ramp behind 70 %.
-          0.5 * thick * Math.min(1, 0.1 + 3 * x, 0.35 * Math.sqrt(x / 0.01), (1 - x) / 0.3)
+        ? // A blunted edge, a flat ramp to 30 %, parallel faces, a flat ramp behind 70 % to an edge cut square.
+          0.5 * thick * Math.min(1, 0.1 + 3 * x, 0.35 * Math.sqrt(x / 0.01), Math.max(0.17, (1 - x) / 0.3))
         : 5 *
           thick *
           (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x ** 2 + 0.2843 * x ** 3 - 0.1036 * x ** 4),

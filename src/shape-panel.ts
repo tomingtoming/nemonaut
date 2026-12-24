@@ -4,7 +4,7 @@
 import * as T from 'three';
 import type {FlightPart} from './core.js';
 import type {Dresser} from './dress.js';
-import {structureSeen} from './livery-structure.js';
+import {foamed, structureSeen} from './livery-structure.js';
 import {layingOutCraft, standingDresser} from './workshop-livery.js';
 import {
   applyShape,
@@ -552,9 +552,11 @@ export function mountShapePanel(
   }
   function wallNote(p: FlightPart, {dress, style, details, tier}: Dresser): string {
     if (tier === 'low') return 'この端末の画質では描きません';
-    const seen = structureSeen(p, parts(), dress.of(p).livery, style, details.get(p.id) ?? []),
+    const {livery, frame} = dress.of(p),
+      seen = structureSeen(p, parts(), livery, style, details.get(p.id) ?? []),
       asked = p.shape?.kind === 'body' && p.shape.structure;
     if ('way' in seen) return asked ? '' : 'いまは「' + WALL_NAMES[seen.way] + '」';
+    if (!asked && seen.why === 'room' && foamed(p, livery, frame)) return '断熱フォームの下に隠れています';
     return {
       craft: 'ロケットのタンクだけに見えます',
       sections: '途中に断面のあるタンクには出ません',

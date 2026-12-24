@@ -62,8 +62,7 @@ export function firstText(plan: EntryPlan, now: number): string {
   const {plane, burn} = plan,
     next = plane ?? burn;
   if (!next) return '';
-  const wait = next.time - now,
-    late = wait > LONG_WAIT ? '目標が軌道の下へ来るまで約' + (wait / 3600).toFixed(1) + '時間待ち、' : '';
+  const late = lateText(next.time - now);
   if (plane)
     return (
       late +
@@ -73,7 +72,15 @@ export function firstText(plan: EntryPlan, now: number): string {
       Math.round(plane.deltaV.length()).toLocaleString('en-US') +
       ' m/s）をしてから降ります'
     );
-  return late && late + 'それから降ります（待つ間の加速は「自動で時間加速」）';
+  return late && late + DOWN_THEN;
+}
+const lateText = (wait: number): string =>
+    wait > LONG_WAIT ? '目標が軌道の下へ来るまで約' + (wait / 3600).toFixed(1) + '時間待ち、' : '',
+  DOWN_THEN = 'それから降ります（待つ間の加速は「自動で時間加速」）';
+/** The same for a landing on the engine, by the time of its first burn. */
+export function waitText(time: number, now: number): string {
+  const late = lateText(time - now);
+  return late && late + DOWN_THEN;
 }
 /** Longer than an orbit or so (s): the wait is for the ground to turn under the orbit. */
 const LONG_WAIT = 3600;
@@ -254,7 +261,10 @@ export const accuracyText = (capsule: boolean): string =>
     ? '予測着地点の誤差の目安は約1 km。大気の中では向きを変えられず、流されるままです'
     : '予測着地点の誤差の目安は数十 m。向きが遅れる機体や大気の中ではこれより大きくなります';
 /** Seconds before an ignition or a separation from which only 1× and physical warp are left. */
-const LEAD = 30;
+const LEAD = 30,
+  /** A capsule is let go with its shield to the wind, and on rails its craft does not turn: the turn wants its time after
+   * them (flown: with 45 s it comes down 400 to 700 m off, with this 30 m). */
+  TURN_LEAD = 90;
 /** The wait automatic time warp may skip; null while the landing burns or steers. */
 export function landingWait(p: LandingPilot, f: Flight): AutoWarpPhase | null {
   if (p.owner !== f || p.turning || (p instanceof AirCapture && p.stage === 'air')) return null;
@@ -296,7 +306,9 @@ export function landingWait(p: LandingPilot, f: Flight): AutoWarpPhase | null {
           ? '大気の手前まで'
           : '減速噴射まで',
     eventIn: left,
-    coast: airy ? 0 : Math.max(0, left - LEAD),
+    coast: airy
+      ? 0
+      : Math.max(0, Math.min(left - (separating ? TURN_LEAD : LEAD), isCapsule(p) ? Infinity : p.steersIn)),
     rails: p.byThrust || settled ? '' : '姿勢合わせ中',
     physical: Math.max(0, left - (separating ? 3 : PHYSICAL_LEAD)),
     hold: '',

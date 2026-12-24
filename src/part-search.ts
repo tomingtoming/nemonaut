@@ -81,7 +81,15 @@ const EVERYDAY: readonly (readonly [words: string, parts: readonly PartType[]])[
   ['足 あし 脚 着陸 leg', ['landingLeg', 'landerLeg', 'landerLegSmall']],
   [
     '切り離し 切離し きりはなし 段 デカップラー separator stage',
-    ['decouplerSmall', 'decoupler', 'decouplerLarge', 'decouplerXL', 'decouplerXXL', 'radialDecoupler']
+    [
+      'decouplerSmall',
+      'decoupler',
+      'decouplerLarge',
+      'decouplerXL',
+      'decouplerXXL',
+      'radialDecoupler',
+      'radialDecouplerPush'
+    ]
   ],
   ['電池 でんち 電気 power', ['battery', 'powerUnit']],
   ['太陽電池 太陽光 発電 でんき power', ['solar', 'solarDeck', 'solarLarge', 'solarArray']],

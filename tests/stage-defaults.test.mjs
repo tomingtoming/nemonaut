@@ -50,7 +50,7 @@ const stagedTypes = p => PARTS[p.type].thrust || PARTS[p.type].decoupler || PART
 function boosted(stageOf = null) {
   const core = preset('rocket'),
     donor = preset('asparagus'),
-    rings = donor.filter(p => p.type === 'radialDecoupler'),
+    rings = donor.filter(p => p.type.startsWith('radialDecoupler')),
     tank = core.find(p => p.type === 'tank'),
     donorCore = donor.find(p => !p.parent),
     lift = tank.p[1] - donorCore.p[1],
@@ -83,7 +83,7 @@ test('placing the example rockets part by part gives the staging they ship with'
   }
   // Trident's two radial separators are one symmetric placement.
   const rings = preset('asparagus')
-    .filter(p => p.type === 'radialDecoupler')
+    .filter(p => p.type.startsWith('radialDecoupler'))
     .map(p => p.id);
   const {source, stages} = rebuilt('asparagus', [rings]);
   for (const p of source.filter(stagedTypes)) assert.equal(stages(p.id), p.stage, 'asparagus ' + p.type);
@@ -204,7 +204,7 @@ test('a parachute put on first stays last while the rocket is built under it, un
 test('ten stages are the limit: a new separator shares the last one instead of pushing parts past it', () => {
   const parts = preset('rocket');
   parts.find(p => p.type === 'engine').stage = 9;
-  const ring = preset('asparagus').find(p => p.type === 'radialDecoupler');
+  const ring = preset('asparagus').find(p => p.type.startsWith('radialDecoupler'));
   const result = placementStages(parts, [
     {...structuredClone(ring), id: 'ring', parent: parts[1].id, stage: 0}
   ]);
@@ -219,7 +219,7 @@ test('the repair moves only the separators, to the press after the ignition', ()
   const wrecked = boosted(() => 0),
     fixed = repairStaging(wrecked);
   assert.deepEqual(stagingHazards(fixed), []);
-  for (const p of fixed) assert.equal(p.stage, p.type === 'radialDecoupler' ? 1 : 0, p.id);
+  for (const p of fixed) assert.equal(p.stage, p.type.startsWith('radialDecoupler') ? 1 : 0, p.id);
   assert.ok(
     wrecked.every(p => p.stage === 0),
     'the input is untouched'

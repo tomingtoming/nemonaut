@@ -4,9 +4,10 @@
 import {Vector3} from 'three';
 import type {BodyShape, Structure} from './shape.js';
 import {spec, type Part} from './catalog.js';
-import {wearsFoil} from './livery-frame.js';
+import {paintMatrix, wearsFoil} from './livery-frame.js';
+import {STUFF, liveryOf, stuffIn} from './skin-stuff.js';
 import {liveryScheme} from './livery-schemes.js';
-import type {Livery, PlacedMark} from './livery-plan.js';
+import {type Livery, type LiveryFrame, type PlacedMark} from './livery-plan.js';
 import {onMark, type CraftSurfaces} from './livery-layout.js';
 import {bodyFeatures} from './skin-body.js';
 import {bodySkin} from './shape-skin.js';
@@ -189,6 +190,11 @@ function strake(
     return out;
   });
 }
+/** Whether a tank is under sprayed foam. */
+export const foamed = (p: Part, livery: Livery, frame: LiveryFrame): boolean =>
+  stuffIn(livery, p, 'body', {
+    upper: new Vector3(...p.p).applyMatrix4(paintMatrix(frame)).x < frame.split
+  }) === STUFF.foam;
 const foiled = (parts: readonly Part[], {scheme}: Livery, p: Part): boolean =>
   p.paint ? wearsFoil(p, parts) : liveryScheme(scheme).secondMaterial === 'foil';
 /** Why a tank shows nothing of how it is built, whatever is chosen; null: it does, where there is room. (Lane D.) */
@@ -239,6 +245,8 @@ export function* structures(
     if (style === 'rocket') {
       if (shape.use !== 'tank' || bareTank(shape, p, hull.parts, hull.livery)) continue;
       yield;
+      // (Sprayed foam hides how the wall is built, unless its owner wants it seen.)
+      if (!shape.structure && foamed(p, liveryOf(p, hull.livery), hull.measured.frame)) continue;
       const way = structureOf(shape, trunk ? before : undefined);
       if (trunk) before = way;
       if (way !== 'plain') out.set(p.id, tank(shape, way, unmarked(hull, marks, p, shape), free(p)));

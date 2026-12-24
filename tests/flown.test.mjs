@@ -58,9 +58,9 @@ test('A save divides the paint: the build before reads one part, this one both',
   const old = /^!?L1\|[a-z]{1,16}\|[0-9a-f]{18}\|[0-3]n?u?e?\|\d{1,3}\.\d{1,3}\.\d{1,3}\|/;
   for (const whole of [
     livery,
-    livery.replace(/^(L1\|[^|]+\|[^|]+\|[^|]+)/, '$1w90'),
+    livery.replace(/^(L1\|[^|]+\|[^|]+\|\dn?u?e?)/, '$1w90'),
     paintWith(livery, [mark]),
-    paintFlown(paintWith(livery.replace(/^(L1\|[^|]+\|[^|]+\|[^|]+)/, '$1w0'), [mark]), burnt),
+    paintFlown(paintWith(livery.replace(/^(L1\|[^|]+\|[^|]+\|\dn?u?e?)/, '$1w0'), [mark]), burnt),
     paintWith(undefined, [mark]),
     paintFlown(undefined, burnt),
     'atlas-orange'

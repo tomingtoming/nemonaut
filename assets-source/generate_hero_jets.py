@@ -351,7 +351,7 @@ def turbofan(ident, level, size, blades, f, chevrons):
     p.soften['Fan'] = .35
     pts = lambda st: [(L / 2 - s * L, r * R) for s, r in st]
     Y = lambda s: L / 2 - s * L
-    outer = curve(pts([(f, .885), (f - .07, .921), (f - .15, .954), (.4, .976), (.31, .9945), (.25, 1.0), (.19, .9965), (.131, .985), (.09, .97), (.05, .948)]), 18 if p.fine else 9)
+    outer = curve(pts([(f, .885), (f - .07, .921), (f - .15, .954), (.4, .976), (.31, .9945), (.25, 1.0), (.19, .9965), (.131, .985), (.09, .97), (.05, .948)]), 18 if p.fine else 6)
     skin = Rev(outer)
 
     def trailing(y_from, prof_out, prof_in, count, depth, m_out, m_in, edge):
@@ -439,7 +439,7 @@ def turbofan(ident, level, size, blades, f, chevrons):
         for a in (math.radians(20), math.radians(160)):
             p.panel(skin, a, Y(.46), .1 * R, .14 * R, [(0, .0005, 'cowl'), (.01, -.012, 'cowl')], (-.016, 'void'), corner=.04 * R)
     # The lip, polished, and the inlet: liner in perforated panels with their joints, abradable strip, fan case.
-    lip = curve(pts([(.05, .948), (.022, .926), (.006, .9), (0, .872), (.004, .845), (.016, .828), (.04, .818)]), 12 if p.fine else 6)
+    lip = curve(pts([(.05, .948), (.022, .926), (.006, .9), (0, .872), (.004, .845), (.016, .828), (.04, .818)]), 12 if p.fine else 4)
     p.lathe(lip, 'steel', n, (False, False))
     seam(p, outer, Y(.0505), .006)
     liner = pts([(.04, .818), (.07, .8115), (.1, .808), (.16, .81), (.215, .816)] if p.fine else [(.04, .818), (.1, .808), (.215, .816)])
@@ -461,7 +461,7 @@ def turbofan(ident, level, size, blades, f, chevrons):
     spinner(p, Y(.27), .345 * R, Y(.07), 'Fan')
     # Core: cowl in bare metal, browned and blued towards its nozzle, vents, its own (serrated) lip.
     ce = .84
-    core = curve(pts([(ce, .53), (.8, .558), (.76, .585), (.68, .625), (f - .04, .65), (.3, .655)]), 12 if p.fine else 7)
+    core = curve(pts([(ce, .53), (.8, .558), (.76, .585), (.68, .625), (f - .04, .65), (.3, .655)]), 12 if p.fine else 5)
     cs = Rev(core)
     warm = lambda v: min(.72, .06 + .66 * max(0, (Y(f) - v.y) / (Y(f) - Y(ce))) ** 1.3)
     with p.tone(heat=warm, soot=lambda v: .25 * max(0, (Y(ce - .03) - v.y) / (.03 * L))):
@@ -601,7 +601,8 @@ BUILDERS = {
     'jet': jet,
     'jetAfterburner': jet_afterburner,
     'jetLarge': lambda i, l: turbofan(i, l, (1.875, 3.6, 1.875), 22, .6, False),
-    'transportJet': lambda i, l: turbofan(i, l, (2.5, 4.8, 2.5), 20, .62, True),
+    # Plain round nozzles, as this class of engine has them: the teeth broke into scraps a few pixels wide.
+    'transportJet': lambda i, l: turbofan(i, l, (2.5, 4.8, 2.5), 20, .62, False),
     'pylonSwept': lambda i, l: pylon(i, l, (.5, 4.2, .9), (.7, -2.1), (2.1, -.204)),
     'pylonSweptSmall': lambda i, l: pylon(i, l, (.375, 3.15, .675), (.525, -1.575), (1.575, -.153)),
 }

@@ -3,7 +3,9 @@
 // the picture follows at once, without a new material or a rebuilt part. No import-time side effects.
 import {craftDress, laidOut, layingOut, provisional} from './craft-livery.js';
 import {idleWork} from './idle-work.js';
-import {lettersOf, type Livery} from './livery-plan.js';
+import {lettersOf, readLivery, type Livery} from './livery-plan.js';
+import {liveryIn} from './marks.js';
+import {builtLivery} from './skin-stuff.js';
 import {lettered} from './livery-schemes.js';
 import {$} from './ui-common.js';
 import {state} from './app-state.js';
@@ -37,13 +39,23 @@ export function workshopDresser(parts: readonly Part[], design: boolean): Dresse
   if (later) settle(parts, shown);
   return shown;
 }
+/** The liveries that parts of the craft on the stand have of their own. */
+let ownPainted = '';
+const ownPaints = (parts: readonly Part[]): string =>
+  parts.map(p => (readLivery(p.paint)?.own ? p.id + liveryIn(p.paint) : '')).join('');
 /**
  * A craft that was changed is shown with its lettering and its fittings where they were; where they belong now
  * is worked out between the next frames (`later`). Another craft altogether is laid out at once.
  */
 function dressNow(parts: readonly Part[]) {
   const known = new Set(standing.map(p => p.id)),
-    before = parts.filter(p => known.has(p.id)).length > parts.length / 2 ? shown?.dress.frame : undefined;
+    // (A part with a livery of its own has a look of its own, which is not painted over in place: its lettering is right
+    // from the start whenever such a livery changed.)
+    own = ownPaints(parts),
+    same = own === ownPainted,
+    before =
+      same && parts.filter(p => known.has(p.id)).length > parts.length / 2 ? shown?.dress.frame : undefined;
+  ownPainted = own;
   let later = false;
   const dress = craftDress(parts, true, craftName(), (all, livery) => {
     const now = before && provisional(all, livery, before);
@@ -122,7 +134,7 @@ export function previewLivery(livery: Livery) {
 }
 function showWaiting() {
   if (!waiting || !own || !shown) return;
-  const named = lettered(waiting, lettersOf(craftName()));
+  const named = builtLivery(lettered(waiting, lettersOf(craftName())), standing);
   waiting = null;
   own.set(named, laidOut(standing, named));
   restyle(own);

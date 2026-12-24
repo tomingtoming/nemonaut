@@ -16,7 +16,10 @@ import {groundHeight} from './terrain.js';
 import {bodyAir} from './planet.js';
 import {surfaceVelocity} from './surface-frame.js';
 import {SUNLIGHT} from './sunlight.js';
-import {spec} from './catalog.js';
+import {spec, typeOnly} from './catalog.js';
+import {BurstPieces, Shock, burstPuffs, fireLight, type Burst} from './burst-fx.js';
+import type {FailureEvent} from './failure-events.js';
+import {readLivery} from './livery-plan.js';
 import {fleet} from './fleet.js';
 import type {RenderTier} from './render-quality.js';
 import {sceneCore, objects} from './scene.js';
@@ -61,6 +64,8 @@ interface Effects {
   tier: RenderTier;
   particles: FxParticles;
   sheath: ReentrySheath;
+  pieces: BurstPieces;
+  shock: Shock;
   /** Light of the burning engines, or of the newest explosion when that is brighter. */
   lamp: T.PointLight;
   /** The explosion's light as computed; not in the scene (every point light costs each lit pixel). */
@@ -85,10 +90,12 @@ function create(): Effects {
     tier = pipeline.quality.tier,
     particles = new FxParticles(BUDGET[tier].capacity),
     sheath = new ReentrySheath(),
+    pieces = new BurstPieces(tier),
+    shock = new Shock(),
     lamp = new T.PointLight('#ffffff', 0, 0, 2),
     flash = new T.PointLight('#ffd9a0', 0, 0, 2);
-  scene.add(particles.mesh, sheath.mesh, lamp);
-  return {tier, particles, sheath, lamp, flash};
+  scene.add(particles.mesh, sheath.mesh, pieces.group, shock.mesh, lamp);
+  return {tier, particles, sheath, pieces, shock, lamp, flash};
 }
 
 const spawn = particleSpawn(),
@@ -287,50 +294,67 @@ function emitSmoke(
     spawn.cooling = 3.5;
     spawn.stretch = 0;
     spawn.erosion = 0;
-    spawn.erosion = 0;
     // What went furthest stays low; what stopped near the flame is hot and climbs.
     spawn.buoyancy = random(0.05, 0.35) + 1.1 * (1 - gust) * Math.random() ** 2;
     fx.particles.spawn(spawn);
   }
 }
 
-/** Fire, smoke and sparks of a fuel explosion at `at`, moving with `velocity` relative to the air. */
-function emitBurst(fx: Effects, at: T.Vector3, velocity: T.Vector3, radius: number): void {
-  const count = fx.tier === 'low' ? 0.4 : fx.tier === 'medium' ? 0.7 : 1;
-  for (let i = 0; i < 26 * count; i++) {
-    side.set(random(-1, 1), random(-1, 1), random(-1, 1)).normalize();
-    spawn.position.copy(at).addScaledVector(side, radius * 0.15);
-    spawn.velocity.copy(velocity).addScaledVector(side, radius * random(0.6, 2.4));
-    spawn.drag = random(1.6, 2.6);
-    spawn.size = radius * random(0.15, 0.25);
-    spawn.endSize = radius * random(0.5, 0.85);
-    spawn.life = random(3, 6.5);
-    spawn.color = [0.16, 0.15, 0.14];
-    spawn.opacity = 0.8;
-    spawn.glow = [random(5, 7.5), random(2, 3.2), random(0.4, 0.8)];
-    spawn.cooling = random(1.6, 3);
-    spawn.stretch = 0;
-    spawn.buoyancy = random(1, 4);
-    fx.particles.spawn(spawn);
+const partColors = new Map<string, readonly T.Color[]>(),
+  METAL = new T.Color('#a9adb0');
+/** What the skin of a part is painted in, and bare metal. */
+function colorsOf(paint: string | undefined): readonly T.Color[] {
+  const key = paint ?? '';
+  let colors = partColors.get(key);
+  if (!colors) {
+    const livery = readLivery(paint)?.livery;
+    colors = livery
+      ? [livery.base, livery.second, livery.accent].map(c => new T.Color(c)).concat(METAL)
+      : [new T.Color('#dcdcd6'), METAL];
+    if (partColors.size > 64) partColors.clear();
+    partColors.set(key, colors);
   }
-  for (let i = 0; i < 70 * count; i++) {
-    side.set(random(-1, 1), random(-1, 1), random(-1, 1)).normalize();
-    spawn.position.copy(at);
-    spawn.velocity.copy(velocity).addScaledVector(side, radius * random(6, 22));
-    spawn.drag = random(0.5, 1.4);
-    spawn.size = random(0.04, 0.1) * (1 + radius * 0.15);
-    spawn.endSize = spawn.size * 0.4;
-    spawn.life = random(0.7, 2.2);
-    spawn.color = [0, 0, 0];
-    spawn.opacity = 0;
-    spawn.glow = [9, random(4, 6), random(1, 2)];
-    spawn.cooling = 1.2;
-    spawn.stretch = 14;
-    spawn.erosion = 0;
-    spawn.buoyancy = -random(1, 5);
-    fx.particles.spawn(spawn);
+  return colors;
+}
+/** Shows the failures that have just happened, all together: they share what may be drawn. */
+function showBursts(fx: Effects, flight: Flight, fresh: FailureEvent[], place: BurstPlace): void {
+  const painted = fresh.length
+    ? new Map(fleet(flight).flatMap(v => v.parts.map(p => [p.id, p] as const)))
+    : null;
+  const recent = (crowd = crowd.filter(t => clock - t < 0.6)).length + fresh.filter(e => e.fuel > 0).length;
+  for (const e of fresh) {
+    const part = painted?.get(e.partId),
+      size = (spec(part ?? typeOnly(e.type)) ?? {size: [1, 1, 1]}).size,
+      at = new T.Vector3(...e.position).addScaledVector(local.fromArray(e.velocity), place.time - e.time),
+      burst: Burst = {
+        at,
+        velocity: local.clone().sub(place.air),
+        fuel: e.effect === 'fuel-burst' ? e.fuel : 0,
+        reach: Math.max(...size) / 2,
+        girth: Math.max(0.15, Math.min(size[0], size[2]) / 2),
+        thick: place.thick,
+        up: place.up.clone(),
+        height: at.dot(place.up) - place.ground,
+        colors: colorsOf(part?.paint),
+        share: 1 / Math.max(1, recent)
+      };
+    burstPuffs(fx.particles, fx.tier, burst);
+    fx.pieces.add(burst, place.gravity);
+    fx.shock.fire(burst);
+    if (burst.fuel > 0) crowd.push(clock);
   }
 }
+interface BurstPlace {
+  time: number;
+  air: T.Vector3;
+  thick: number;
+  up: T.Vector3;
+  /** Height of the ground along `up`, in the scene. */
+  ground: number;
+  gravity: number;
+}
+/** When fires were lit lately (this module's clock). */
+let crowd: number[] = [];
 
 /** Where the vessel's parts are in its own frame, for the sheath to wrap around (cached per part list). */
 function vesselExtent(flight: Flight): typeof extent {
@@ -449,26 +473,46 @@ export function updateFlightEffects(flight: Flight): void {
     lamp.color.copy(lampColor);
   }
 
-  // Explosions: a flash of light and a burst of fire for the newest fuel fire.
+  // Explosions: the light of the brightest fire, and what flies when one has just begun.
   let brightest = 0;
+  const fresh: FailureEvent[] = [];
   for (const vessel of fleet(flight))
     for (const event of vessel.failureEvents ?? []) {
-      if (event.effect !== 'fuel-burst') continue;
       const envelope = failureEnvelope(event, time);
       if (!envelope.alive) continue;
-      point.fromArray(event.position).addScaledVector(local.fromArray(event.velocity), envelope.age);
-      const glare = envelope.flash ** 2 * envelope.radius;
+      const glare = event.effect === 'fuel-burst' ? fireLight(event.fuel, envelope.age) : 0;
       if (glare > brightest) {
         brightest = glare;
-        flash.position.copy(point);
+        // (It stays behind with the fire, which the air stops.)
+        flash.position
+          .fromArray(event.position)
+          .addScaledVector(
+            local.fromArray(event.velocity).lerp(air, Math.min(1, thick * envelope.age)),
+            envelope.age
+          );
       }
       if (steady && envelope.age < 0.3 && !seenBursts.has(event.id)) {
-        seenBursts.add(event.id);
         if (seenBursts.size > 256) seenBursts.clear();
-        emitBurst(fx, point, local.sub(air), envelope.radius);
+        seenBursts.add(event.id);
+        fresh.push(event);
       }
     }
-  flash.intensity = 60 * brightest;
+  if (fresh.length)
+    showBursts(fx, flight, fresh, {
+      time,
+      air,
+      thick,
+      up,
+      ground: centre.dot(up) + level,
+      gravity: body.mu / Math.max(1, level) ** 2
+    });
+  if (step > 1 || step < 0) {
+    fx.pieces.clear();
+    fx.shock.clear();
+  }
+  fx.pieces.update(dt, air, steady && thick > 0.01 ? particles : null);
+  fx.shock.update(dt, air);
+  flash.intensity = brightest;
 
   // Re-entry: the sheath and sparks follow the highest heat flux on the vessel; parts glow by temperature.
   const readings = flight.telemetry.thermal?.parts;
@@ -626,9 +670,12 @@ export function releaseFlightEffects(): void {
   lastTime = null;
   sparkDebt = 0;
   seenBursts.clear();
+  crowd = [];
   if (!effects) return;
   effects.particles.clear();
   effects.sheath.hide();
+  effects.pieces.clear();
+  effects.shock.clear();
   effects.lamp.intensity = 0;
   effects.flash.intensity = 0;
   // (Out of the hall: another number of lights is another program for everything in it.)

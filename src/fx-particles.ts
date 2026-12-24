@@ -40,6 +40,11 @@ export interface ParticleSpawn {
   buoyancy: number;
   /** How eroded the puff is born (0 whole … 0.5 wisps): smoke in thin air is ragged, not faint. */
   erosion: number;
+  /**
+   * Above 0 it is burning gas, 1 yellow-hot: its colour follows its heat, which falls at `cooling`, first where the
+   * puff is thin; then it is smoke of `color`. Below 0: a spark, drawn out to a line with a bright head.
+   */
+  fire: number;
   /** Seconds it has already lived when spawned (an emitter spreads a frame's puffs over the frame). */
   age: number;
 }
@@ -58,6 +63,7 @@ export function particleSpawn(): ParticleSpawn {
     stretch: 0,
     buoyancy: 0,
     erosion: 0,
+    fire: 0,
     age: 0
   };
 }
@@ -68,7 +74,7 @@ attribute vec4 aMotion;  // xyz velocity relative to the air, w drag
 attribute vec4 aShape;   // start radius, end radius, life, random
 attribute vec4 aColor;   // albedo, opacity
 attribute vec4 aGlow;    // emitted colour, cooling rate
-attribute vec4 aExtra;   // stretch, buoyancy, erosion at birth
+attribute vec4 aExtra;   // stretch, buoyancy, erosion at birth, fire
 uniform float uTime;
 uniform vec4 uGround;    // local up, height of the origin above the ground
 uniform vec3 uViewerVelocity;
@@ -78,7 +84,7 @@ uniform float uGain;
 uniform vec3 uSunDirection;  // view space
 varying vec4 vPuff;     // xy in the disc (mirrored for half of the puffs; x runs on along a streak), atlas cell origin
 varying float vStreak;  // length of the straight middle of a smoke streak in radii; for a round puff, minus the radius its sprite is cut to
-varying vec3 vNoise;    // noise coordinates, age in seconds
+varying vec4 vNoise;    // noise coordinates, age in seconds, heat of burning gas
 varying vec4 vColor;
 varying vec3 vGlow;
 varying vec3 vLamp;
@@ -129,7 +135,8 @@ void main() {
     width = mix(1., mix(.62, 1., clamp(position.x * .5 + .5, 0., 1.)), clamp(trail, 0., 1.) * (1. - smoothstep(0., .4, t)));
   } else {
     // A slow turn, the same way for the puff's whole life.
-    float a = seed * 6.2832 + age * (seed - .5) * .35;
+    // (Burning gas rolls over itself, fast at first.)
+    float a = seed * 6.2832 + age * (seed - .5) * .35 + step(1e-4, aExtra.w) * (seed - .5) * 2.6 * (1. - exp(-1.4 * age));
     bx = vec2(cos(a), sin(a));
   }
   vec2 by = vec2(-bx.y, bx.x);
@@ -147,17 +154,18 @@ void main() {
     return;
   }
   // Born in an instant behind a fast vessel (a slow fade-in there is a gap after the flame), gently on the ground.
-  float fade = (aExtra.x > 0. ? 1. : smoothstep(0., min(.12 * aShape.z, .25), age)) * (1. - t * t * mix(1., t, smoke)) * near
+  float fade = (aExtra.x > 0. ? 1. : smoothstep(0., aExtra.w > 0. ? .03 : min(.12 * aShape.z, .25), age)) * (1. - t * t * mix(1., t, smoke)) * near
     * mix(1., (.75 + .5 * fract(seed * 3.371)) / (1. + (aExtra.x > 0. ? 0. : .5 * big)), smoke);
   // One of the atlas's puffs, mirrored for every other particle.
   float cell = floor(fract(seed * 13.37) * ${(PUFF_GRID * PUFF_GRID).toFixed(1)}), mirror = fract(seed * 29.17) < .5 || trail > 0. ? -1. : 1.;
   // A smoke streak is a capsule: a half puff at either end and a straight run between them (the puff
   // itself pulled out to the streak's length has its empty margin pulled out too, which is a gap, and
   // its lumps become blades).
-  vStreak = trail > 0. ? 2. * trail : -crop;
+  vStreak = trail > 0. ? 2. * trail : aExtra.w < 0. ? -2. : -crop;
+  if (aExtra.w < 0.) mirror = 1.;
   vPuff = vec4(trail > 0. ? -along : position.x * mirror * crop, position.y * crop, mod(cell, ${PUFF_GRID.toFixed(1)}), floor(cell / ${PUFF_GRID.toFixed(1)})) ;
   vec2 lx = bx * mirror;
-  vNoise = vec3(vec2(along, position.y * crop) * (.3 + .1 * fract(seed * 5.13)) * max(1., pow(size * .5, .55)) + vec2(seed * 7.31, seed * 3.17), age);
+  vNoise = vec4(vec2(along, position.y * crop) * (.3 + .1 * fract(seed * 5.13)) * max(1., pow(size * .5, .55)) + vec2(seed * 7.31, seed * 3.17), age, max(0., aExtra.w) * exp(-aGlow.w * age));
   vColor = vec4(aColor.rgb, aColor.a * fade);
   vGlow = aGlow.rgb * exp(-aGlow.w * age) * fade * uGain;
   vec3 toLamp = uLampPosition - p;
@@ -183,7 +191,7 @@ uniform vec3 uSun;
 uniform vec3 uAmbient;
 varying vec4 vPuff;
 varying float vStreak;
-varying vec3 vNoise;
+varying vec4 vNoise;
 varying vec4 vColor;
 varying vec3 vGlow;
 varying vec3 vLamp;
@@ -192,6 +200,7 @@ varying vec3 vLampDisc;
 varying vec3 vUpDisc;
 varying vec2 vSoft;
 varying vec4 vGround;
+uniform float uGain;
 uniform sampler2D uDepth;
 uniform float uDepthOn;
 ${VIEW_DEPTH_GLSL}#include <common>
@@ -206,6 +215,16 @@ void main() {
   #include <logdepthbuf_fragment>
   vec2 disc = vec2(vPuff.x + clamp(-vPuff.x, 0., max(vStreak, 0.)), vPuff.y);
   float r2 = dot(disc, disc);
+  if (vStreak < -1.5) {
+    // A spark: a line that thins out behind its bright head.
+    float body = smoothstep(-1., .8, disc.x), across = disc.y / mix(.18, .6, body);
+    vec3 line = max(vGlow, 0.) * exp(-4. * across * across) * body * body * smoothstep(1., .82, disc.x);
+    if (r2 >= 1. || line.r < .003) discard;
+    gl_FragColor = vec4(line, 0.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    return;
+  }
   if (r2 >= 1. || vColor.a + vGlow.r + vGlow.g + vGlow.b < .004) discard;
   // The puff is a small baked volume (fx-noise.ts): its thickness along the view axis and the light it
   // shows from each side. A tiling noise drifting across it tears the edge finer than the bake resolves
@@ -250,7 +269,17 @@ void main() {
   // Sunlit white smoke stays under the bloom's knee (a sunlit white wall is 1.5-2): its lit side is bright,
   // its shadowed side is filled by the sky and by the smoke around it, not dark.
   vec3 light = (uAmbient * (.8 + .9 * sky) + uSun * (.05 + .62 * lit * sqrt(lit))) * low * crease + vLamp * (.25 + 1.1 * lamp + .5 * (1. - density)) * crease;
-  gl_FragColor = vec4(vColor.rgb * light * alpha + max(vGlow, 0.) * density * (.35 + 1.3 * depth.b), alpha);
+  vec3 burning = vec3(0.);
+  if (vNoise.w > .05) {
+    // Hot where the gas is thick, dark at its edge. At first its billows are bright; as it cools soot covers them and
+    // the fire is seen in the creases between. (A second, broader look at the noise breaks up the tile.)
+    float cooled = smoothstep(.95, .4, vNoise.w), broad = texture2D(uNoise, vNoise.yx * .41 + .3 + age * .02).g;
+    float open = mix(tear.a, 1.1 - tear.a, .85 * cooled);
+    float t = vNoise.w * (.36 + .8 * depth.b * density) - .6 * (1. - open) * (1.2 - .4 * vNoise.w) + .75 * (broad - .5) - .06;
+    vec3 ramp = vec3(smoothstep(.06, .5, t), .35 * smoothstep(.16, .9, t) + .2 * smoothstep(.7, 1.1, t), .03 * smoothstep(.3, .8, t) + .3 * smoothstep(.75, 1.2, t));
+    burning = ramp * (.8 + 3.2 * t * t) * alpha * uGain;
+  }
+  gl_FragColor = vec4(vColor.rgb * light * alpha + burning + max(vGlow, 0.) * density * (.35 + 1.3 * depth.b), alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -363,6 +392,7 @@ export class FxParticles {
     d[o + 20] = s.stretch;
     d[o + 21] = s.buoyancy;
     d[o + 22] = s.erosion;
+    d[o + 23] = s.fire;
     this.lastDeath = Math.max(this.lastDeath, this.time - s.age + s.life);
     if (this.dirtyFrom < 0) this.dirtyFrom = i;
     this.dirtyCount++;

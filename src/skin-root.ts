@@ -158,8 +158,8 @@ export function fairingSheet(grid: Grid, skin: WingSkin, hull: Hull, lod: Lod) {
   grid.sheet(
     [
       [broad, -0.012, 0],
-      [broad, high_ - 0.003, 0],
-      [broad - 0.003, high_, 0.003],
+      [broad, high_ - 0.004, 0.006],
+      [broad - 0.004, high_, 0.01],
       [0, high_, broad],
       [-0.6 * broad, high_ + 0.002, broad]
     ].map(([out, up, from]) =>
@@ -315,6 +315,8 @@ function between(curves: readonly FilletCurve[], hull: Hull, lod: Lod): FilletCu
     });
   });
 }
+/** Width (m) of the strip a fillet so wide laps over the hull with. */
+export const LAP = (wide: number): number => Math.min(0.06, 0.012 + 0.12 * wide);
 /** The fillet: from the hull's skin round into the wing's, all round the root. */
 export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readonly Place[], lod: Lod) {
   const wide = Math.max(...root.fillet),
@@ -334,7 +336,7 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
           ...(t === 1 && {n: nq}),
           // From the edge on the hull, and along it.
           skin: [p.distanceTo(b), run[i]],
-          seam: [p.distanceTo(b), 9],
+          seam: [LAP(wide) + p.distanceTo(b), 9],
           // Darkest in the hollow; open at the hull, where the body's own skin goes on.
           ao:
             1 -
@@ -343,11 +345,29 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
         };
       })
     );
-  sheet.unshift(round.map(({under, nb}, i) => ({...sheet[0][i], p: under, n: nb, seam: [0, 9] as const})));
+  // It runs out into a flat strip that laps over the hull and is screwed down; its edge is let down into the skin.
+  const lap = LAP(wide),
+    lift = 1.05 * root.hull.lip(lod),
+    /** The strip at a distance from the fillet's own edge, `up` over the hull. */
+    beyond = (far: number, up: number, seam: number) =>
+      round.map(({b, under, nb}, i): SkinVertex => {
+        const away = under.clone().sub(b);
+        away.addScaledVector(nb, -away.dot(nb)).normalize();
+        const p = root.hull.project(b.clone().addScaledVector(away, far)),
+          n = root.hull.normal(p);
+        p.addScaledVector(n, up);
+        return {...sheet[0][i], p, n, seam: [seam, 9]};
+      });
+  sheet[0] = sheet[0].map(v => ({...v, seam: [lap, 9] as const}));
+  sheet.unshift(
+    beyond(lap, -0.01, 0),
+    beyond(lap, lift, 0.004),
+    ...(lod > 1 ? [] : [beyond(lap / 2, lift, lap / 2)])
+  );
   // The bare sheath of the leading edge runs on into the fillet and ends there, round the curve of the root.
   const front = round.map(({x}) => x <= LEADING + 1e-9),
     nose = [front.indexOf(true), front.lastIndexOf(true)],
-    end = 1 + Math.ceil(0.45 * rows),
+    end = sheet.length - 1 - rows + Math.ceil(0.45 * rows),
     part = (from: number, to: number, left: number, right: number, zone: number) => {
       if (right > left)
         grid.sheet(

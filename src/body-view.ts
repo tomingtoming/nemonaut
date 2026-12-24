@@ -9,7 +9,9 @@ const DEG = Math.PI / 180;
 const DIP = 12;
 /** The limb stands this far (degrees) over the middle of the picture; a small body lies this far under it. */
 const LIMB_OVER = 7,
-  UNDER = 6;
+  UNDER = 6,
+  /** The camera stands this far (degrees) over the craft in the view toward the skyline. */
+  OVER = 9;
 /** Degrees from the craft between the body's centre and its limb. */
 export const bodyAngle = (radius: number, altitude: number): number =>
   Math.asin(Math.min(1, radius / (radius + Math.max(0, altitude)))) / DEG;
@@ -40,6 +42,37 @@ export function bodyViewOffset(
     .addScaledVector(ahead, -Math.sin(down))
     .multiplyScalar(distance);
 }
+/**
+ * The view for the last way down onto a ground with hills of its own: nearly level, toward the highest land around,
+ * and with the light from behind where nothing stands out. From straight above, the great canyon is a floor without walls.
+ * `skyline`: how high the land stands in a level direction (the tangent of the angle).
+ */
+export function skylineOffset(
+  distance: number,
+  up: Vector3,
+  sun: Vector3,
+  skyline: (level: Vector3) => number
+): Vector3 {
+  const east = new Vector3(1, 0, 0).cross(up);
+  if (east.lengthSq() < 1e-4) east.set(0, 0, 1).cross(up);
+  east.normalize();
+  const best = new Vector3();
+  let most = -Infinity;
+  for (let k = 0; k < 24; k++) {
+    const way = east.clone().applyAxisAngle(up, (k * Math.PI) / 12),
+      worth = 4 * Math.min(0.35, skyline(way)) - 0.25 * way.dot(sun);
+    if (worth > most) {
+      most = worth;
+      best.copy(way);
+    }
+  }
+  // Round by a little, so that craft and land do not stand one before the other.
+  best.applyAxisAngle(up, 12 * DEG);
+  return best
+    .multiplyScalar(-Math.cos(OVER * DEG))
+    .addScaledVector(up, Math.sin(OVER * DEG))
+    .multiplyScalar(distance);
+}
 /** Whether some of the body's disc is in the picture. */
 export function bodyInView(
   camera: Pick<PerspectiveCamera, 'position' | 'fov' | 'aspect' | 'quaternion'>,
@@ -57,7 +90,10 @@ export function bodyInView(
 const TURN = 1.6,
   HANDS_OFF = 4;
 /** Below this height (m) a descent is about its ground. */
-const LOW = 50000;
+const LOW = 50000,
+  /** Below this height over its own ground (m) the view goes to the skyline, and takes this long (s). */
+  SKYLINE = 3000,
+  SETTLE = 3.5;
 interface Viewed {
   position: Vector3;
   universalTime: number;
@@ -67,6 +103,8 @@ interface Viewed {
   falling?: boolean;
   /** The orbit map covers the view. */
   covered?: boolean;
+  /** Over a ground with hills of its own: the height over it, and how high the land stands in a level direction. */
+  land?: {above: number; skyline: (level: Vector3) => number} | null;
 }
 /** Brings the camera round by itself when it is due. */
 export class BodyView {
@@ -79,7 +117,9 @@ export class BodyView {
   private touched = -Infinity;
   /** The player has chosen the view since this body was reached. */
   private own = false;
-  private turn: {from: Vector3; to: Vector3; start: number} | null = null;
+  /** The view has gone to the skyline on this way down. */
+  private settled = false;
+  private turn: {from: Vector3; to: Vector3; start: number; seconds: number} | null = null;
   /** The player turns the view. */
   turned(now: number): void {
     this.touched = now;
@@ -146,13 +186,31 @@ export class BodyView {
         this.turn = {
           from,
           to: bodyViewOffset(from.length(), bodyUp(f.position, f.universalTime), body, f.altitude, sun),
-          start: now
+          start: now,
+          seconds: TURN
         };
       }
     }
+    if (!falling || !f.land || f.land.above > 2 * SKYLINE) this.settled = false;
+    else if (
+      !this.settled &&
+      f.land.above < SKYLINE &&
+      !fast &&
+      !this.own &&
+      now - this.touched > HANDS_OFF * 1000
+    ) {
+      this.settled = true;
+      const from = camera.position.clone().sub(target);
+      this.turn = {
+        from,
+        to: skylineOffset(from.length(), bodyUp(f.position, f.universalTime), sun, f.land.skyline),
+        start: now,
+        seconds: SETTLE
+      };
+    }
     if (!this.turn) return;
-    const {from, to, start} = this.turn,
-      t = Math.min(1, (now - start) / 1000 / TURN),
+    const {from, to, start, seconds} = this.turn,
+      t = Math.min(1, (now - start) / 1000 / seconds),
       eased = t * t * (3 - 2 * t),
       way = new Quaternion().setFromUnitVectors(from.clone().normalize(), to.clone().normalize());
     camera.position.copy(from).applyQuaternion(new Quaternion().slerp(way, eased)).add(target);

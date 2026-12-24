@@ -242,12 +242,13 @@ export function groundHeight(x: number, y: number, z: number): number {
     dy = y - DUNES[1],
     dz = z - DUNES[2],
     ds = (Math.sqrt(dx * dx + dy * dy + dz * dz) * R) / 1000,
-    sand = Math.max(step(95, 60, ds + broad * 0.03), 0.45 * step(0.97, 1, floor));
+    // (metres from trough to crest)
+    sand = Math.max(115 * step(95, 60, ds + broad * 0.03), 31 * step(0.97, 1, floor));
   if (sand > 0) {
     const swing =
         942 * (0.86 * y + 0.51 * z) + 2.2 * Math.sin(151 * x + 64 * y) + 1.1 * Math.sin(377 * z - 118 * x),
       crest = Math.sin(swing + 0.55 * Math.sin(swing));
-    h += sand * 68 * (0.5 + 0.5 * crest) * (0.72 + 0.28 * Math.sin(214 * x - 97 * z));
+    h += sand * (0.5 + 0.5 * crest) * (0.72 + 0.28 * Math.sin(214 * x - 97 * z));
   }
   // Frost: a layered dome over each pole, larger in the north, its edge ragged, cut by winding troughs.
   const north = Math.sqrt(Math.max(0, 2 - 2 * x)) * R + 14 * broad,
@@ -342,11 +343,11 @@ ${ARMS.map(
     h+=(90.-h)*(bed-${n(LEDGE)}*sin(${n(LAYERS)}*bed));
   }
   float ds=${far(DUNES)}/1000.;
-  float sand=max(azukiStep(95.,60.,ds+broad*.03),.45*azukiStep(.97,1.,bed));
+  float sand=max(115.*azukiStep(95.,60.,ds+broad*.03),31.*azukiStep(.97,1.,bed));
   if(sand>0.){
     float swing=942.*(.86*y+.51*z)+2.2*sin(151.*x+64.*y)+1.1*sin(377.*z-118.*x);
     float crest=sin(swing+.55*sin(swing));
-    h+=sand*68.*(.5+.5*crest)*(.72+.28*sin(214.*x-97.*z));
+    h+=sand*(.5+.5*crest)*(.72+.28*sin(214.*x-97.*z));
   }
   float north=sqrt(max(0.,2.-2.*x))*${n(R)}+14.*broad;
   float south=sqrt(max(0.,2.+2.*x))*${n(R)}+14.*broad;

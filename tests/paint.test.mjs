@@ -6,6 +6,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {validateCraft, Flight} from '../dist/core.js';
 import {preset, spec} from '../dist/catalog.js';
 import {saveCraft, loadCraft} from '../dist/craft-save.js';
+import '../dist/examples.js';
 import {isPaintId, paintCraft, paintParts} from '../dist/paint.js';
 import {
   FAMILY,
@@ -16,7 +17,13 @@ import {
   readLivery,
   slotAt
 } from '../dist/livery-plan.js';
-import {LIVERY_SCHEMES, defaultScheme, liveryPlan, schemeLivery} from '../dist/livery-schemes.js';
+import {
+  LIVERY_SCHEMES,
+  defaultScheme,
+  liveryPlan,
+  liveryScheme,
+  schemeLivery
+} from '../dist/livery-schemes.js';
 import {craftKind, craftLivery, measureFrame, paintMatrix, partFamily} from '../dist/livery-frame.js';
 import {craftDress, frozenLivery} from '../dist/craft-livery.js';
 import {MAX_MARKS, MAX_ZONES, liveryLook} from '../dist/livery-look.js';
@@ -212,6 +219,55 @@ test('how worn a craft is travels with its livery; codes from before are worn as
   const parts = preset('rocket'),
     marks = wear => craftDress(paintCraft(parts, {...kestrel, wear}), true, 'x').frame.marks;
   assert.deepEqual(marks(0), marks(1));
+});
+test('what the first colour is made of travels with a livery, and the build before never sees it', async () => {
+  const {LIVERY_STUFFS} = await import('../dist/livery-plan.js'),
+    {dividePaint, joinPaint} = await import('../dist/paint-save.js'),
+    {STUFF, stuffIn} = await import('../dist/skin-stuff.js');
+  for (const stuff of LIVERY_STUFFS)
+    for (const wear of [0.5, 0.9]) {
+      const code = liveryCode({...kestrel, stuff, wear}),
+        {paint, more} = dividePaint(code);
+      assert.equal(readLivery(code).livery.stuff, stuff);
+      assert.equal(paint, liveryCode(kestrel));
+      assert.equal(joinPaint(paint, more), code);
+    }
+  assert.equal(readLivery(liveryCode(kestrel)).livery.stuff, undefined);
+  assert.equal(readLivery(liveryCode({...kestrel, stuff: 'foam'}).replace(/s3\|/, 'sz|')), null);
+  // A rocket of the player's own shows its materials by itself, and paint alone where that is chosen.
+  const launcher = preset('crew-launcher'),
+    livery = schemeLivery(liveryScheme('meridian')),
+    tanks = launcher.filter(p => p.shape?.use === 'tank'),
+    of = (l, upper) => tanks.map(p => stuffIn(l, p, 'body', {upper}));
+  assert.ok(
+    of(livery, true).every(s => s === STUFF.foam) && of(livery, false).every(s => s === STUFF.topcoat)
+  );
+  assert.ok(of({...livery, stuff: 'paint'}, true).every(s => s === STUFF.none));
+  assert.ok(of({...livery, stuff: 'carbon'}, true).every(s => s === STUFF.carbon));
+});
+test('rockets are built in ways of their own, by their measures or their design, and stay so when stages are gone', async () => {
+  const {STUFF, stuffIn, wayOf} = await import('../dist/skin-stuff.js'),
+    ways = Object.fromEntries(
+      ['crew-launcher', 'booster-launcher', 'fairing-launcher', 'moon-expedition'].map(key => [
+        key,
+        craftDress(preset(key), true, 'X').livery.stuff
+      ])
+    );
+  assert.deepEqual(ways, {
+    'crew-launcher': 'kerosene',
+    'booster-launcher': 'balloon',
+    'fairing-launcher': 'wound',
+    'moon-expedition': 'moon'
+  });
+  // Its boosters gone, what is left of Triton would be built otherwise if it were asked anew.
+  const flying = frozenLivery(preset('booster-launcher'), 'TRITON'),
+    root = flying[0],
+    left = flying.filter(p => Math.hypot(p.p[0] - root.p[0], p.p[2] - root.p[2]) < 0.6);
+  assert.equal(wayOf(left), 'kerosene');
+  const dress = craftDress(left, false);
+  for (const p of left)
+    if (p.shape?.kind === 'body' && p.shape.use === 'tank')
+      assert.equal(stuffIn(dress.of(p).livery, p, 'body', {}), STUFF.steel);
 });
 test('a craft keeps its paint through validation and the design save, and bad codes are rejected', () => {
   const parts = paintCraft(preset('rocket'), kestrel);

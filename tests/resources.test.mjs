@@ -13,10 +13,15 @@ test('Booster burn preserves upper-stage fuel and separation preserves surviving
   for (let i = 0; i < 1200; i++) f.step(1 / 120);
   for (const id of upper) assert.equal(f.fuel.get(id), 1800);
   assert.ok(f.fuelRatio < 1);
+  // Shut down before it is let go: a booster that still pushes runs into the stage above (stage-ram.test.mjs).
+  f.throttle = 0;
+  for (let i = 0; i < 60; i++) f.step(1 / 120);
   f.stageNext();
   assert.equal(f.parts.length, 4);
   assert.equal(f.active.size, 1);
   for (const id of upper) assert.equal(f.fuel.get(id), 1800);
+  for (let i = 0; i < 240; i++) f.step(1 / 120);
+  f.throttle = 1;
   for (let i = 0; i < 120; i++) f.step(1 / 120);
   assert.ok(f.fuel.get(upper[0]) < 1800);
   assert.ok(f.lastThrust > 44000);

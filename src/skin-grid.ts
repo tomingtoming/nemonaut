@@ -31,6 +31,8 @@ export const ZONE = {
   frame: 17,
   skirt: 18,
   rib: 19,
+  /** The wall between a stage's two tanks, or what of a tank's wall is built like it: ribs, corrugation, rings, door. */
+  wall: 20,
   window: 30,
   door: 31,
   hatch: 32,
@@ -89,6 +91,12 @@ export class Grid {
         this.triangle(a, b, a + wide + 1);
         this.triangle(a, a + wide + 1, c);
       }
+  }
+  /** Adds a flat convex piece, seen from the side its points run anticlockwise on. */
+  fan(piece: readonly SkinVertex[], zone: number) {
+    const base = this.position.length / 3;
+    this.sheet([piece], zone);
+    for (let i = 1; i + 1 < piece.length; i++) this.triangle(base, base + i, base + i + 1);
   }
   /** Leaves out what has no area: the rows of a cap meet in one point. */
   private triangle(a: number, b: number, c: number) {

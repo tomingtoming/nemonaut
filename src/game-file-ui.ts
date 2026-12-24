@@ -366,13 +366,13 @@ export function showImportNotice() {
     (imported.includes('backup')
       ? '以前のゲームはブラウザ内に退避してあります。「セーブデータ」から戻せます。'
       : '') +
-    (imported.endsWith('setdown') ? SET_DOWN + '。' : '');
+    (imported.endsWith('setdown') ? ' ' + SET_DOWN : '');
 }
 /** After the start: parked craft that an older game had left under the ground of today stand on it now. */
 export function showSetDownNotice() {
   if (!craftSetDown() || state.workspaceError) return;
   const notice = $('#centerNotice', 'p');
-  notice.textContent = (notice.textContent ?? '') + SET_DOWN + '。';
+  notice.textContent = [notice.textContent, SET_DOWN].filter(Boolean).join(' ');
 }
 export function wireGameData() {
   $('#centerData', 'button').onclick = openGameData;

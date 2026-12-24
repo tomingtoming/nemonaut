@@ -107,7 +107,8 @@ test('a fairing weighs, stands and parts like the stock one of its size', () => 
   const own = spec(shell(fairing)),
     stock = spec(part('fairingHalfMedium'));
   assert.ok(Math.abs(own.mass / own.size[1] / (stock.mass / stock.size[1]) - 1) < 0.35);
-  assert.deepEqual(own.separation, stock.separation);
+  // Thrown clear faster than the stock halves: under thrust they would strike the fins behind.
+  assert.deepEqual(own.separation, {...stock.separation, speed: 5});
   // Put round a tank's end from its side and mirrored, the two halves close about the stack's axis.
   const tank = {
       ...part('shapedBody'),
@@ -157,8 +158,13 @@ test('two stages fly: the lower one leaves with the interstage round it', () => 
     f.stageNext();
     for (let i = 0; i < 6 * 120; i++) f.step(1 / 120, {});
     assert.ok(f.orbit.vertical > 5);
+    // Shut down before it is let go: a stage that still pushes runs into the one above (stage-ram.test.mjs).
+    f.throttle = 0;
+    for (let i = 0; i < 60; i++) f.step(1 / 120, {});
     f.stageNext();
-    for (let i = 0; i < 4 * 120; i++) f.step(1 / 120, {});
+    for (let i = 0; i < 2 * 120; i++) f.step(1 / 120, {});
+    f.throttle = 0.6;
+    for (let i = 0; i < 2 * 120; i++) f.step(1 / 120, {});
     const spent = fleet(f).find(v => v.parts.some(p => p.id === ring.id));
     assert.ok(spent !== f && spent.parts.some(p => p.id === lower.id));
     assert.ok(f.parts.some(p => p.id === engine.id) && f.active.has(engine.id));

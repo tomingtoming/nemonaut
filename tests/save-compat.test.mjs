@@ -25,7 +25,8 @@ test('Every save this build writes holds only paint the build before reads, and 
   const folder = mkdtempSync(join(tmpdir(), 'nemonaut-saves-'));
   try {
     const names = await writeSaves(dist, folder);
-    for (const name of ['painted', 'worn', 'own-paint', 'marked', 'flown']) assert.ok(names.includes(name));
+    for (const name of ['painted', 'material', 'worn', 'own-paint', 'marked', 'flown'])
+      assert.ok(names.includes(name));
     let seen = 0,
       more = 0;
     for (const file of readdirSync(folder)) {

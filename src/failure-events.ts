@@ -4,6 +4,13 @@ type Vector3 = import('three').Vector3;
 export type FailureCause = 'impact' | 'thermal' | 'structural' | 'scrape';
 const CAUSES: readonly string[] = ['impact', 'thermal', 'structural', 'scrape'];
 export type FailureEffect = 'fuel-burst' | 'fragments';
+/** Who did it, where that was not the ground, the air or the craft itself (stage-ram.ts). */
+export interface FailureOrigin {
+  /** A stage let go that ran into it, or the jet of an engine that burnt too near. */
+  by: 'stage' | 'plume';
+  /** By the explosion that followed. */
+  blast?: boolean;
+}
 export interface FailureEvent {
   id: string;
   partId: string;
@@ -16,6 +23,7 @@ export interface FailureEvent {
   fuel: number;
   temperature: number;
   effect: FailureEffect;
+  origin?: FailureOrigin;
 }
 export interface FailureRecorder {
   failureEvents?: FailureEvent[];
@@ -27,13 +35,16 @@ export interface FailureRecorder {
 }
 
 export const FAILURE_EVENT_LIMIT = 64;
-export function failureCaption(e: Pick<FailureEvent, 'type' | 'cause' | 'effect'>): string {
+export function failureCaption(e: Pick<FailureEvent, 'type' | 'cause' | 'effect' | 'origin'>): string {
   return (
     // The part's name, not its catalogue code: "CP-1" says nothing to a new player.
     (spec(typeOnly(e.type))?.name ?? e.type) +
     ' · ' +
-    ({impact: '衝突で破損', thermal: '熱損傷', structural: '荷重で破断', scrape: '地面で擦り切れ'}[e.cause] ??
-      '破損') +
+    (e.origin?.blast
+      ? '爆発で破損'
+      : ({impact: '衝突で破損', thermal: '熱損傷', structural: '荷重で破断', scrape: '地面で擦り切れ'}[
+          e.cause
+        ] ?? '破損')) +
     (e.effect === 'fuel-burst' ? ' · 推進剤破裂' : '')
   );
 }
@@ -42,13 +53,24 @@ export function recordFailure(
   f: FailureRecorder,
   part: Pick<Part, 'id' | 'type' | 'shape'> | null | undefined,
   cause: FailureCause,
-  {speed = 0, position}: {speed?: number; position?: Vector3 | null} = {}
+  {
+    speed = 0,
+    position,
+    spilt = false,
+    origin
+  }: {
+    speed?: number;
+    position?: Vector3 | null;
+    /** Its propellant runs out without a fire. */
+    spilt?: boolean;
+    origin?: FailureOrigin;
+  } = {}
 ): FailureEvent | null {
   if (!part || !CAUSES.includes(cause)) throw Error('Invalid failure cause');
   f.failureEvents ??= [];
   if (f.failureEvents.some(e => e.partId === part.id)) return null;
   const d = spec(part),
-    fuel = Math.max(0, f.fuel.get(part.id) || 0);
+    fuel = spilt ? 0 : Math.max(0, f.fuel.get(part.id) || 0);
   const event: FailureEvent = {
     id: randomId(),
     partId: part.id,
@@ -60,7 +82,8 @@ export function recordFailure(
     speed: Math.max(0, speed),
     fuel,
     temperature: f.thermal.get(part.id)?.temperature ?? 288.15,
-    effect: fuel > 0 && (d.fuel || d.monoprop) ? 'fuel-burst' : 'fragments'
+    effect: fuel > 0 && (d.fuel || d.monoprop) ? 'fuel-burst' : 'fragments',
+    ...(origin && {origin})
   };
   f.failureEvents.push(event);
   if (f.failureEvents.length > FAILURE_EVENT_LIMIT) f.failureEvents.shift();
@@ -106,6 +129,7 @@ function isFailureEventList(value: unknown): value is FailureEvent[] {
         e[k].some((n: unknown) => typeof n !== 'number' || !Number.isFinite(n) || Math.abs(n) > 1e12)
       )
         return false;
+    if (e.origin !== undefined && !['stage', 'plume'].includes(e.origin?.by)) return false;
     // What a part with its own shape held is not in the record: only stock parts have a known limit.
     const d = spec(typeOnly(e.type)),
       most = d.shape ? Infinity : d.fuel || d.monoprop || 0;

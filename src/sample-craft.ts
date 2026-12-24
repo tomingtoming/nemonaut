@@ -135,10 +135,15 @@ function fins(
   low: number,
   span: number,
   root: number,
-  {between = false, steer = false} = {}
+  {
+    between = false,
+    steer = false,
+    tip = 0.45,
+    thick = [0.09, 0.045]
+  }: {between?: boolean; steer?: boolean; tip?: number; thick?: readonly [number, number]} = {}
 ) {
   // Their tips sweep back: the lowest point is the root's end or the tip's.
-  const drop = Math.max(root / 2, Math.tan((40 * Math.PI) / 180) * span + 0.45 * root - root / 2),
+  const drop = Math.max(root / 2, Math.tan((40 * Math.PI) / 180) * span + tip * root - root / 2),
     turn = between ? Math.SQRT1_2 : 1,
     out: [number, number, number] = [turn, 0, between ? turn : 0];
   c.mount(
@@ -146,9 +151,9 @@ function fins(
     panel({
       span,
       root,
-      tip: 0.45 * root,
+      tip: tip * root,
       lead: 40,
-      thick: [0.045, 0.05],
+      thick,
       section: 'wedge',
       tipStyle: 'cut',
       fillet: 0.08,
@@ -183,7 +188,7 @@ function crewLauncher(): Part[] {
   const c = new CraftBuilder('vab'),
     ring = returnPod(c, 16.7, 2, 3, 1, 'capsuleWide'),
     neck = c.join(ring, body(0.9, round(1.25), round(1.6))),
-    upper = c.join(neck, body(2.15, round(1.6), round(1.6), {use: 'tank'})),
+    upper = c.join(neck, body(2.15, round(1.6), round(1.6), {use: 'tank', structure: 'plain'})),
     split = c.join(
       c.join(upper, 'engineVacMedium', {stage: 1}),
       interstage(2.2, round(1.6), round(1.74), 1.8),
@@ -199,7 +204,7 @@ function crewLauncher(): Part[] {
   c.mount(foot, 'engineCluster', [0.42, plate, 0.42], [0, -1, 0], {copies: '4', gimbalEnabled: false});
   // The middle engine steers, and fins hold the course as a Saturn's do: it does not run away from a hand that taps
   // the keys, nor turn over from one that presses the wrong one.
-  fins(c, foot, 0.89, foot.p[1] - 0.6, 1, 1.5);
+  fins(c, foot, 0.89, foot.p[1] - 0.6, 1, 1.5, {tip: 0.36, thick: [0.095, 0.05]});
   return c.done();
 }
 const quad = (d: number) => oval(d, d, 3.6);
@@ -236,7 +241,8 @@ export function moonShip(c: CraftBuilder, ring: Part, first: number): Part {
 function moonLander(): Part[] {
   const c = new CraftBuilder('vab');
   moonShip(c, returnPod(c, 7.4, 2, 3), 0);
-  return paintCraft(c.done(), schemeLivery(liveryScheme('regolith')));
+  // (Lane E: the foil begins at the ring under the split, not across the plates of the ring between the stages.)
+  return paintCraft(c.done(), {...schemeLivery(liveryScheme('regolith')), places: [0.597, 0.5, 0.5]});
 }
 /** A three-stage launcher with a crewed Moon ship under its shroud, 27 m tall: there and back with one crew. */
 function moonExpedition(): Part[] {
@@ -414,7 +420,7 @@ function regionalTwin(): Part[] {
     [1, 0, 0],
     {copies: 'mirror'}
   );
-  c.place(deck, 'gearNoseTwin', [0, 0.35, 9.4]);
+  c.place(deck, 'gearNoseTwin', [0, 0.3783, 9.4]);
   c.place(wing, 'gearMainTwin', [1.95, 0.35, -0.93], {copies: 'mirror'});
   return c.done();
 }
@@ -424,7 +430,8 @@ function regionalTwin(): Part[] {
  */
 function heavyLifter(): Part[] {
   const c = new CraftBuilder('sph'),
-    axis = 4.75,
+    // (Lane E: high enough that the nose leg stands out of the belly in its full length.)
+    axis = 5.2,
     tube = oval(5.8, 6.4, 2.35),
     eyes = oval(5.2, 5.7, 2.25),
     deck = c.root(
@@ -530,20 +537,22 @@ function heavyLifter(): Part[] {
   // (Lane E: full at the front bogie's bay already.)
   const [sponson] = c.place(
     hold,
-    body(20, oval(1.9, 2.2, 3), oval(1.9, 2.2, 3), {
+    body(20, oval(1.8, 2.1, 2.5), oval(1.8, 2.1, 2.5), {
       sections: [
-        {at: 0.1, ...oval(2.3, 2.6, 3.6)},
-        {at: 0.9, ...oval(2.3, 2.6, 3.6)}
+        {at: 0.1, ...oval(2.3, 2.6, 3.4)},
+        {at: 0.9, ...oval(2.3, 2.6, 3.4)}
       ],
-      caps: {front: cap(4.2, 0.6), rear: cap(4.6, 0.4)},
-      edges: [{angle: 1.15, from: 0.04, to: 0.96, depth: 0.06}]
+      caps: {front: cap(4.2, 0.55), rear: cap(5.2, 0.4)},
+      // (Lane B: no hard edges, and it runs into the hull in a wide hollow.)
+      fillet: 0.5
     }),
-    [2.95, axis - 1.25, -2.4],
+    [2.95, axis - 1.55, -2.4],
     {copies: 'mirror', lying: true}
   );
   // (Lane E: far enough apart that one sees two bogies.)
   for (const z of [0.7, -4]) c.place(sponson, 'gearBogieBody', [2.95, 0.6, z], {copies: 'mirror'});
-  c.place(deck, 'gearNoseHeavy', [0, 0.55, 18]);
+  // Its tyres end level with the bogies': all three axles stand on one plane.
+  c.place(deck, 'gearNoseHeavy', [0, 0.6273, 18]);
   // The payload hangs low at the front of the hold, on a rack that ends above the doors: let go, it is below the
   // fuselage before the wind has carried it to the hold's rear wall (cargo-drop.ts).
   const rack = c.hang(hold, 7, body(4, round(0.62))),
@@ -648,7 +657,8 @@ function tug(c: CraftBuilder, at: number, first: number): Part {
     motor = c.join(tank, 'engineVacMedium', {stage: first});
   c.join(core, 'dockingPort', {}, 0);
   // Thrusters as far above the mass centre as below it, so that they push it aside without turning it.
-  for (const y of [0.8, -1.05]) c.mount(tank, 'rcs', [0.44, tank.p[1] + y, 0.44], [1, 0, 1], {copies: '4'});
+  // (Lane E: near enough that their saddles lie on the tank in full.)
+  for (const y of [0.52, -0.77]) c.mount(tank, 'rcs', [0.44, tank.p[1] + y, 0.44], [1, 0, 1], {copies: '4'});
   // (Lane D: two, or the mass centre leaves the engine's axis and a burn ends a little to the side.)
   c.mount(tank, 'battery', [0, tank.p[1], 0.62], [0, 0, 1], {copies: '2'});
   return motor;
@@ -712,7 +722,7 @@ function boosterLauncher(): Part[] {
     core = c.join(split, body(8.9, round(wide), round(wide), {use: 'tank'})),
     foot = c.join(core, skirt(1.3, round(wide), round(1.6), 0.1));
   c.join(foot, 'engineSeaMedium', {thrustLimit: 0.9});
-  const [link] = c.mount(core, 'radialDecoupler', [wide / 2, core.p[1] - 2.6, 0], [1, 0, 0], {
+  const [link] = c.mount(core, 'radialDecouplerPush', [wide / 2, core.p[1] - 2.6, 0], [1, 0, 0], {
       copies: '2',
       stage: 1,
       fuelCrossfeed: true
@@ -744,12 +754,17 @@ function boosterLauncher(): Part[] {
         fillet: 0.08
       }),
     feet = c.parts.filter(p => p.shape?.kind === 'shell' && Math.abs(p.p[0]) > 1);
+  // Two a booster, spread: empty and alone it still flies straight, and does not swing its nose into the core.
   for (const b of feet) {
     const away = Math.sign(b.p[0]);
-    c.mount(b, fin(1.35, 1.9), [b.p[0] + 0.63 * away, b.p[1] + 0.9, 0], [away, 0, 0], {sink: 0.02});
+    for (const z of [0.72, -0.72])
+      c.mount(b, fin(1.3, 1.9), [b.p[0] + 0.63 * 0.69 * away, b.p[1] + 0.9, 0.63 * z], [0.69 * away, 0, z], {
+        sink: 0.02
+      });
   }
-  for (const x of [0.57, -0.57])
-    c.mount(foot, fin(1.3, 1.9), [0.77 * x, foot.p[1] + 0.85, 0.77 * 0.82], [x, 0, 0.82], {
+  // (Near enough to square to the boosters that these pass between them as they fall behind.)
+  for (const x of [0.36, -0.36])
+    c.mount(foot, fin(1.45, 2.1), [0.77 * x, foot.p[1] + 0.95, 0.77 * 0.93], [x, 0, 0.93], {
       copies: '2',
       sink: 0.02
     });
@@ -761,8 +776,9 @@ function boosterLauncher(): Part[] {
     copies: '2'
   });
   // The boosters stand off on a fitting at their shoulders and one at their feet, above and below the one that lets go.
-  for (const y of [core.p[1] + 1.7, core.p[1] - 4.1])
-    c.strut(side, [out + 0.04, y, 0], [wide / 2 - 0.05, y, 0], 0.24, '2');
+  // They end at its skin, not in it: a booster that falls behind would hang them on the flare of the core's skirt.
+  for (const y of [core.p[1] + 1.7, core.p[1] - 3.8])
+    c.strut(side, [out + 0.04, y, 0], [wide / 2 + 0.015, y, 0], 0.24, '2');
   return c.done();
 }
 /** The crew ship alone in space: the pod on a service stage with its engine, thrusters and panels. */
@@ -794,7 +810,11 @@ const SAMPLES: Record<string, () => Part[]> = {
   'first-rocket': firstRocket
 };
 /** Lane C: designs of their own for the samples that would else wear the first one of their kind like another. */
-const WEARS: Record<string, string> = {'regional-twin': 'jetliner', 'first-rocket': 'terminator'};
+const WEARS: Record<string, string> = {
+  'regional-twin': 'jetliner',
+  'first-rocket': 'terminator',
+  'moon-expedition': 'column'
+};
 addPresets(
   Object.fromEntries(
     Object.entries(SAMPLES).map(([key, make]) => {

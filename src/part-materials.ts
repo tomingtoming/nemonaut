@@ -166,7 +166,13 @@ const FRAGMENT_DETAIL = /* glsl */ `
     + texture2D(partNoise, vec2(pp.x * 1.3, pp.y * 0.4)).g * tw.z) / max(tw.x + tw.z, 0.001);
   float grime = partDetail.w * smoothstep(0.38, 0.74, cloud.r * 0.55 + grain.g * 0.2 + streak * 0.25 * (tw.x + tw.z) + 0.25 * tw.y * cloud.a);
   diffuseColor.rgb *= 1.0 - 0.24 * grime;
-  roughnessFactor += 0.24 * grime + (grain.g - 0.5) * 0.12 + (cloud.a - 0.5) * 0.14;
+  // (Lane E: not on bare metal: on a door in the colour of a polished belly it stood as a coarse speckle.)
+  #ifdef PART_HERO
+  const float broken = 1.0;
+  #else
+  float broken = 1.0 - 0.9 * clamp(metalnessFactor, 0.0, 1.0);
+  #endif
+  roughnessFactor += 0.24 * grime + broken * ((grain.g - 0.5) * 0.12 + (cloud.a - 0.5) * 0.14);
   // Edge wear: where the surface turns tightly (curvature from the normal's screen derivative, 1/m), paint
   // is rubbed thin in specks.
   float curvature = length(fwidth(pn)) / max(px, 0.0002);
@@ -326,7 +332,8 @@ export class PartMaterial extends T.MeshPhysicalMaterial {
   }
 }
 /** Glass one looks through: it casts no shadow. */
-export const isClear = (material: unknown): boolean => material instanceof PartMaterial && material.clear;
+export const isClear = (material: unknown): boolean =>
+  material instanceof ClearGlass || (material instanceof PartMaterial && material.clear);
 type Look = {
   /** Multiplies the model's base colour (linear). */
   tint?: number;
@@ -348,18 +355,6 @@ type Look = {
 // up under the flight's sun.
 const LOOKS: [RegExp, Look][] = [
   [/fabric|Rescue orange/, {metalness: 0, roughness: 0.82, detail: [0, 0, PATTERN.fabric, 0.3]}],
-  // Lane E: a canopy one looks through (`clear`), a faint smoke tint; its reflections stay at full strength.
-  [
-    /canopy/,
-    {
-      color: [0.02, 0.028, 0.032],
-      metalness: 0,
-      roughness: 0.05,
-      envMapIntensity: 1.5,
-      clear: 0.26,
-      detail: [0, 0, 0, 0]
-    }
-  ],
   [
     /Optical/,
     {
@@ -457,8 +452,8 @@ function partMaterial(source: T.Material, clearcoat: boolean, variant: PartVaria
     known = shared.get(key);
   if (known) return known;
   // Lane C: glass that is seen through, over a model that has something behind it.
-  if (/canopy glass|clear glass/i.test(name)) {
-    const clear = new ClearGlass(name, source.side);
+  if (/canopy glass|clear glass|hero canopy/i.test(name)) {
+    const clear = /dome/i.test(name) ? ClearGlass.dome(name) : new ClearGlass(name, source.side);
     shared.set(key, clear);
     return clear;
   }
@@ -499,7 +494,9 @@ function partMaterial(source: T.Material, clearcoat: boolean, variant: PartVaria
     material.clear = true;
     material.transparent = true;
     material.opacity = look.clear;
-    material.depthWrite = false;
+    // (Lane E: drawn after all that is behind it, it writes its depth: the ambient occlusion, which is laid on last,
+    // reads the pane and not the cabin, whose corners stood as black blots and speckles on the reflections.)
+    material.depthWrite = true;
   }
   material.role = fixed ? null : (look.role ?? null);
   if (lens) {

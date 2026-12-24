@@ -43,8 +43,8 @@ export const AZUKI_PLACES: readonly AzukiPlace[] = [
     id: 'caps',
     name: 'サトウ冠',
     inEnglish: 'on the Sato Caps',
-    // The northern one, the larger.
-    landing: at(84.9583, -44.8019),
+    // The northern one, the larger; on the level frost before the wall of a trough, 300 m high three kilometres off.
+    landing: at(85.24, -135.1431),
     labels: [at(88, 0), at(-88, 0)]
   }
 ];

@@ -10,15 +10,19 @@ import {
   readLivery,
   liveryCode,
   LIVERY_FINISHES,
+  LIVERY_STUFFS,
+  WAYS,
   NAME_LENGTH,
   NUMBER_LENGTH,
   type Livery,
-  type LiveryFinish
+  type LiveryFinish,
+  type LiveryStuff
 } from './livery-plan.js';
 import {LIVERY_SCHEMES, lettered, liveryScheme, schemeLivery} from './livery-schemes.js';
 import {drawLiveryPicture} from './livery-picture.js';
 import {previewLivery} from './workshop-livery.js';
 import {descendants} from './core.js';
+import {spec} from './catalog.js';
 import {partName} from './shape-names.js';
 import {symmetryTargets} from './symmetry.js';
 import {state} from './app-state.js';
@@ -33,6 +37,23 @@ const FINISH_NAMES: Record<LiveryFinish, string> = {
     satin: '半艶',
     matt: '艶消し',
     metal: '金属地'
+  },
+  /** What the first colour is made of; the materials by name are for single parts. */
+  STUFF_NAMES: Record<LiveryStuff, string> = {
+    parts: '部品の素材',
+    paint: '塗料だけ',
+    topcoat: '白い上塗り',
+    foam: '断熱フォーム',
+    carbon: '炭素繊維',
+    bare: '金属の地肌',
+    thermal: '耐熱塗装',
+    steel: '磨いた鋼',
+    white: '白の艶消し',
+    kerosene: '白いタンク',
+    balloon: '鋼の薄板',
+    wound: '炭素の巻き',
+    moon: '白い巨人',
+    cryogenic: '泡の地肌'
   },
   COLOR_NAMES = {base: '主色', second: '第二色', accent: '差し色'} as const,
   COLORS = ['base', 'second', 'accent'] as const;
@@ -131,6 +152,7 @@ export function wirePaint() {
     colors = make('div', 'paintColors'),
     reset = make('button', 'paintReset', '見本の色に戻す'),
     finishes = make('div', 'paintFinish'),
+    stuffs = make('div', 'paintFinish paintStuff'),
     places = make('div', 'paintPlaces'),
     letters = make('div', 'paintLetters');
   open.type = whole.type = byHand.type = single.type = back.type = reset.type = others.type = 'button';
@@ -150,6 +172,8 @@ export function wirePaint() {
   schemes.setAttribute('aria-label', '塗装のデザイン');
   finishes.setAttribute('role', 'group');
   finishes.setAttribute('aria-label', '仕上げ');
+  stuffs.setAttribute('role', 'group');
+  stuffs.setAttribute('aria-label', '素材');
   const cards = new Map<string, {button: HTMLButtonElement; canvas: HTMLCanvasElement; drawn: string}>();
   for (const s of LIVERY_SCHEMES) {
     const button = make('button', 'paintScheme'),
@@ -196,6 +220,14 @@ export function wirePaint() {
     button.onclick = () => commit({...current(), finish: f});
     finishButtons.set(f, button);
     finishes.append(button);
+  }
+  const stuffButtons = new Map<LiveryStuff, HTMLButtonElement>();
+  for (const s of ['parts', ...LIVERY_STUFFS.filter(s => s !== 'parts')] as const) {
+    const button = make('button', '', STUFF_NAMES[s]);
+    button.type = 'button';
+    button.onclick = () => commit({...current(), stuff: s});
+    stuffButtons.set(s, button);
+    stuffs.append(button);
   }
   const sliders = [0, 1, 2].map(i => {
     const label = make('label'),
@@ -268,7 +300,7 @@ export function wirePaint() {
     number: mark('number', '番号', NUMBER_LENGTH),
     emblem: mark('emblem', '宇宙機関の旗', 0)
   };
-  body.append(schemes, others, colors, reset, finishes, places, worn, letters);
+  body.append(schemes, others, colors, reset, stuffs, finishes, places, worn, letters);
   panel.append(scope, reach, subject, back, body, handPage);
   let all = false;
   others.onclick = () => {
@@ -327,6 +359,18 @@ export function wirePaint() {
     for (const [key, input] of pickers) input.value = '#' + l[key].toString(16).padStart(6, '0');
     reset.hidden = COLORS.every((key, i) => l[key] === s.colors[i]);
     for (const [f, button] of finishButtons) button.setAttribute('aria-pressed', String(f === l.finish));
+    const stuff = l.stuff ?? (s.built ? 'parts' : 'paint');
+    for (const [key, button] of stuffButtons) {
+      button.setAttribute('aria-pressed', String(key === stuff));
+      // A way of building is for a whole rocket, a material for one part.
+      button.hidden =
+        key !== stuff &&
+        key !== 'parts' &&
+        key !== 'paint' &&
+        (WAYS.some(w => w === key) ? alone || s.kind !== 'rocket' : !alone);
+    }
+    // (A loaded model is what it is.)
+    stuffs.hidden = one ? !spec(one).shape : !s.built && s.kind !== 'rocket';
     sliders.forEach(({label, text, input}, i) => {
       label.hidden = i >= s.lines.length;
       text.textContent = s.lines[i] ?? '';

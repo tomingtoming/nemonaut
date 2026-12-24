@@ -35,7 +35,8 @@ import {validateTransferGuide, type TransferGuide} from './lunar-transfer.js';
 import {Flight, statistics, validateCraft, type FlightPart, type WheelMotion} from './core.js';
 import {suspensionTravel} from './landing-gear.js';
 import {spec} from './catalog.js';
-import {bodyOrbitState} from './celestial.js';
+import {bodyOrbitState, referenceBody} from './celestial.js';
+import {groundPrint} from './terrain.js';
 import {SAS_MODES} from './navigation.js';
 import {centerOfMass} from './center-of-mass.js';
 import {FLIGHT_ENVIRONMENTS} from './flight-environments.js';
@@ -105,6 +106,8 @@ export interface SavedFlight {
   maneuverChain?: SavedChain;
   transferGuide?: TransferGuide | null;
   state: SavedFlightState;
+  /** The mark of the ground it stands on (terrain.ts groundPrint), where that is no ball; absent in older saves. */
+  ground?: string;
   /** The greatest depth under water, m (dive-record.ts); absent in older saves and where it has not dived. */
   maxDepth?: number;
   /** Landing gear down; saves written before it load with the gear down. */
@@ -142,6 +145,12 @@ export interface FlightLoadBudget {
 export interface FlightLoadOptions {
   depth?: number;
   budget?: FlightLoadBudget;
+}
+/** The ground each vessel of a save stood on, by its id. */
+function groundsOf(value: SavedFlight, out = new Map<string, string>()): Map<string, string> {
+  if (value.vesselId !== undefined && value.ground !== undefined) out.set(value.vesselId, value.ground);
+  for (const child of value.detached ?? []) groundsOf(child, out);
+  return out;
 }
 const check: (ok: unknown) => asserts ok = ok => {
   if (!ok) throw Error('飛行保存データの形式または値が不正です');
@@ -183,6 +192,8 @@ function entries<V, R>(
   }
   return out;
 }
+const standingOn = (f: Flight): string =>
+  f.landed ? groundPrint(referenceBody(f.pos, f.universalTime).id) : '';
 export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
   const chain = savedChain(f),
     steeredAttitude = savedSteering(f);
@@ -237,6 +248,7 @@ export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
     ...(chain ? {maneuverChain: chain} : {}),
     transferGuide: f.transferGuide || null,
     state,
+    ...(standingOn(f) ? {ground: standingOn(f)} : {}),
     ...(greatestDepth(f) ? {maxDepth: greatestDepth(f)} : {}),
     gearDeployed: f.gearDeployed,
     flapStage: f.flapStage,
@@ -487,6 +499,7 @@ export function loadFlight(
   );
   if (value.universalTime !== undefined) validUniversalTime(value.universalTime);
   check(savedDepth(value.maxDepth));
+  check(value.ground === undefined || (typeof value.ground === 'string' && value.ground.length <= 20));
   check(value.failureDynamics === undefined || typeof value.failureDynamics === 'boolean');
   check(!value.failureDynamics || value.state.crashed);
   const failureEvents = validateFailureEvents(value.failureEvents);
@@ -581,7 +594,7 @@ export function loadFlight(
       if (value.universalTime !== undefined) checkTimes(value);
       setUniversalTime(f, time);
       restoreSeparationCounters(all);
-      setDown(all);
+      setDown(all, groundsOf(value));
       for (const v of all) v.orbit = bodyOrbitState(centerOfMass(v), v.vel, time);
       for (const v of all) updateNavigationFrame(v);
       resolveTargets(f, {strict: true});

@@ -10,7 +10,7 @@ test("Azuki's dust hides what hangs over the horizon by day, lets it through ove
   assert.ok(low.through < 0.05, `over the horizon ${low.through}`);
   assert.ok(overhead.through > 0.4 && overhead.through > low.through);
   assert.ok(space.through > 0.9999 && Math.max(...space.light) < 1e-3);
-  assert.ok(Math.max(...night.light) === 0);
+  assert.ok(Math.max(...night.light) < 0.02, 'a trace of light by night');
   assert.ok(low.light[0] > low.light[1] && low.light[1] > low.light[2], 'tan away from the sun');
   const near = dustBefore(0.05, 4000, 0.05, 1).light;
   assert.ok(near[2] > near[0], 'blue round a low sun');

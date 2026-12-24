@@ -61,8 +61,9 @@ export function shellSpec(plain: PartDefinition, shape: ShellShape): PartDefinit
       surfaceCentred: true,
       mirrorRotation: [0, Math.PI, 0],
       attachmentNodes: [foot],
-      // Jettisoned sideways, away from the split plane, tipping outward (as the stock halves).
-      separation: {direction: [1, 0, 0], spin: [0, 0, -0.15]}
+      // Thrown sideways, away from the split plane, tipping outward: fast enough to be clear of the fins before the
+      // rocket, which goes on burning, has drawn past them.
+      separation: {direction: [1, 0, 0], spin: [0, 0, -0.15], speed: 5}
     };
   }
   if (shape.form === 'skirt')

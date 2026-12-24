@@ -216,6 +216,21 @@ def fighter(ident='cockpitFighter', level=0):
         phi = .10 if a <= math.pi else math.pi - .10
         run.append((bubble(phi, u), surface_frame(glass, phi, u)[1]))
     rail(p, run, .042, .007, 'graphite', sink=.012, closed=True)
+    if p.fine:
+        # The canopy's own frame over the sill: a bare metal lip with its screws, hooks inside.
+        for s in (-1, 1):
+            phi = lambda q: q if s > 0 else math.pi - q
+            us_ = [u_bow + .05 + (u_aft - u_bow - .10) * i / 24 for i in range(25)]
+            lip = [(bubble(phi(.135), u), surface_frame(glass, phi(.135), u)[1]) for u in us_]
+            rail(p, lip, .016, .0045, 'aluminium', sink=.004)
+            for q, n in lip[1::2]:
+                p.bolt(along(n, q + n * .004), .0042)
+            for i in range(5):
+                u = us_[3 + 4 * i]
+                q, n = bubble(phi(.10), u), surface_frame(glass, phi(.10), u)[1]
+                f = frame_between(q - n * .022, (0, 0, 1), (0, 1, 0))
+                p.box((0, -.01, 0), (.014, .05, .034), 'steel', .003, f)
+                p.cyl((0, -.03, 0), .008, .024, 'cadmium', 10, 0, 'X', f)
 
     def arch(u0, lean, width, m='graphite', height=.007, n=22):
         n = n if p.fine else 8
@@ -806,7 +821,7 @@ def capsule_wide(ident='capsuleWide', level=0):
                 p.lathe([(.006, .046), (.018, .050, .002), (.018, .044), (.004, .040)], 'graphite', 30, (False, False), f)
     if not p.fine:
         return p
-    cabin(p, wall.r, -.40, (0, -.505, -.06), (0, -.205, .36), (front - D(20), front + D(20), front - D(65), front + D(65), back))
+    cabin_two(p, wall.r, [front + D(a) for a in (-20, 20, -65, 65)] + [back])
     # Panel lines: long clean ones; the hatch round its port with latches and a flush handle.
     loop = [(TAU * i / 72, 0) for i in range(73)]
     for y in (-.30, .30):
@@ -872,6 +887,59 @@ def cabin(p, r=None, floor=-.32, seat=(0, -.43, -.10), desk=(0, -.085, .285), op
              [((-.265, .26, .15), (-.185, .29, .375), (.1, .12, 1), (.1, -1, .1)), ((.265, .26, .15), (.185, .29, .375), (-.1, .12, 1), (-.1, -1, .1))],
              [((-.115, .19, .40), (-.115, .03, .45), (0, 0, 1)), ((.115, .19, .40), (.115, .03, .45), (0, 0, 1))],
              'rescue', 'white', (0, .02, 1))
+
+
+def cabin_two(p, r, openings):
+    """The cabin of the wide pod: a closed lining, lit by a strip over the windows, two of the crew side by side with
+    their heads at the height of the glass, the console before them, lockers and two displays on the wall behind."""
+    floor, roof = -.56, .30
+    lining = lambda y: r(y) - .052
+    ys = [floor, -.30, -.14, .0, .12, .20, roof]
+    n = 40
+    p.lathe([(y, lining(y)) for y in ys], 'cabinLit', n, (False, False), flip=True)
+    p.lathe([(floor, 0), (floor, lining(floor))], 'interior', n, (False, False))
+    p.lathe([(roof, lining(roof)), (roof, 0)], 'cabinLit', n, (False, False))
+    clear = lambda a, w: all(abs((a - t + math.pi) % TAU - math.pi) > w for t in openings)
+    # Padded panels between the windows and round the back, with the frames of the wall between them.
+    for a in angles(18, .087):
+        q = polar(a, lining(-.02) - .004, -.02) @ turn('X', -math.atan((r(-.1) - r(.08)) / .18))
+        if clear(a, .34):
+            p.box((0, .0, 0), (.150, .22, .020), 'fabric', .007, q)
+        p.box((0, -.235, .0), (.150, .19, .024), 'fabric', .007, q)
+    for i, a in enumerate(angles(9, .26)):
+        if clear(a, .30):
+            p.strip([polar_point(a, lining(y) - .012, y) for y in (-.40, -.14, .12, .20)], .018, .014, 'aluminium', [(-math.cos(a), 0, -math.sin(a))] * 4, taper=False)
+    # The lamp: a ring of light in a rail over the windows.
+    p.lathe([(.155, lining(.155) - .002), (.150, lining(.15) - .030), (.128, lining(.13) - .030), (.124, lining(.124) - .002)], 'aluminium', n, (False, False), flip=True)
+    p.lathe([(.127, lining(.13) - .010), (.127, lining(.13) - .028)], 'lampWhite', n, (False, False), flip=True)
+    # Behind the crew: a locker either side of the hatch and what it shows.
+    back = -math.pi / 2
+    for s, kind in ((-1, 'systems'), (1, 'map')):
+        q = polar(back + s * .72, lining(-.02) - .045, -.02) @ turn('Y', math.pi)
+        p.box((0, 0, -.02), (.25, .25, .07), 'graphite', .010, q)
+        display(p, q @ move(0, .025, .018), .20, .145, kind)
+        for i in range(6):
+            p.box((-.09 + i * .036, -.095, .018), (.018, .014, .010), 'interior' if i % 4 else 'yellow', .002, q)
+    # Console under the windows, its glare shield toward the glass.
+    f = move(0, -.365, .445) @ turn('Y', math.pi) @ turn('X', -.75)
+    p.box((0, 0, -.025), (.54, .17, .05), 'graphite', .012, f)
+    p.box((0, .092, .012), (.54, .012, .06), 'rubber', .004, f)
+    for x, kind in ((-.20, 'systems'), (-.067, 'flight'), (.067, 'map'), (.20, 'flight')):
+        display(p, f @ move(x, .012, .003), .105, .10, kind)
+    for i in range(14):
+        p.box((-.234 + i * .036, -.066, .002), (.016, .012, .010), 'interior' if i % 5 else 'yellow', .002, f)
+    for x in (-.195, .195):
+        with p.at(move(x * .97, -.500, .335) @ Matrix.Scale(.65, 4)):
+            p.box((0, .045, .04), (.44, .06, .40), 'graphite', .02)
+            p.box((0, .36, -.165), (.44, .60, .05), 'graphite', .02, turn('X', -.10))
+            p.box((0, .33, -.13), (.36, .46, .05), 'canvas', .022, turn('X', -.10))
+            p.box((0, .715, -.21), (.27, .20, .06), 'canvas', .022, turn('X', -.10))
+            for s in (-1, 1):
+                p.box((s * .155, .715, -.165), (.03, .17, .11), 'graphite', .008, turn('X', -.10))
+            crew(p, (0, .135, .0), (0, .555, -.045), (0, 0, 1),
+                 [((-.235, .27, .02), (-.095, .27, .15), (.35, .1, 1), (.1, -1, .1)), ((.235, .27, .02), (.095, .27, .15), (-.35, .1, 1), (-.1, -1, .1))],
+                 [((-.10, .22, .24), (-.10, .10, .10), (0, 0, 1)), ((.10, .22, .24), (.10, .10, .10), (0, 0, 1))],
+                 'white', 'accent', (-x * .25, -.04, 1))
 
 
 def shield(ident='heatShieldSmall', level=0, D=1.25, H=.2):
@@ -1046,7 +1114,68 @@ def tower(ident='escapeTower', level=0):
     return p
 
 
-BUILDERS = {'cockpitFighter': fighter, 'capsule': capsule, 'capsuleEarly': capsule_early, 'capsuleWide': capsule_wide, 'heatShieldSmall': shield,
+def flight_deck(ident='flight-deck', level=0):
+    """What stands behind the panes of a large nose (src/skin-flightdeck.ts): no part, only drawn. The origin lies between the
+    eyes of the two pilots, +Z forward, +Y up; the room's walls are made by the game from the skin."""
+    p = Hero(ident, (2.7, 1.5, 2.6), None, level)
+    p.cull = False
+    p.soften[ident] = .7
+    # Glare shield over the instrument panel; the panel with its five displays faces aft.
+    p.prism([(-1.12, .28), (-.62, .74), (0, .84), (.62, .74), (1.12, .28), (.98, .22), (.55, .46), (0, .52), (-.55, .46), (-.98, .22)], .05, 'rubber', at=move(0, -.27, 0) @ turn('X', math.pi / 2))
+    panel = move(0, -.47, .60) @ turn('Y', math.pi) @ turn('X', -.22)
+    p.box((0, 0, -.04), (1.62, .38, .08), 'graphite', .012 if p.fine else 0, panel)
+    for x, kind in ((-.62, 'flight'), (-.36, 'map'), (0, 'systems'), (.36, 'map'), (.62, 'flight')):
+        display(p, panel @ move(x, .03, .006), .22, .25, kind)
+    if p.fine:
+        for i in range(24):
+            p.box((-.74 + i * .064, .162, .006), (.026, .018, .014), 'interior' if i % 5 else 'yellow', .003, panel)
+        # The mode panel on the shield's edge, its lit windows.
+        p.box((0, -.30, .485), (.70, .07, .06), 'graphite', .008)
+        for i in range(7):
+            p.box((-.29 + i * .097, -.292, .452), (.055, .018, .003), 'screen' if i % 3 else 'lampAmber', 0)
+    # Pedestal: levers, flap handle.
+    p.box((0, -.73, .16), (.34, .30, .92), 'graphite', .02 if p.fine else 0)
+    for i in range(4):
+        x = -.075 + i * .05
+        p.box((x, -.51, .20), (.014, .16, .024), 'aluminium', .003 if p.fine else 0, turn('X', 0))
+        p.box((x, -.43, .20), (.036, .036, .05), 'anodBlack', .008 if p.fine else 0)
+    # Side consoles, the racks of the bulkhead with a door between, an overhead panel, a dim lamp.
+    for s in (-1, 1):
+        p.box((s * 1.06, -.70, .10), (.30, .34, 1.1), 'graphite', .02 if p.fine else 0)
+        p.box((s * .76, -.36, -1.24), (.54, .92, .22), 'interior', .01 if p.fine else 0)
+        for i in range(4 if p.fine else 2):
+            p.box((s * .76, .0 - i * (.21 if p.fine else .42), -1.12), (.46, .16, .02), 'graphite', .006 if p.fine else 0)
+            for j in range(5 if p.fine else 1):
+                p.box((s * .76 - .18 + j * .09, .02 - i * .21, -1.106), (.03, .018, .006), ('screen', 'lampAmber', 'screen')[(i + j) % 3], 0)
+    p.box((0, -.24, -1.28), (.90, 1.0, .06), 'cabinLit', 0)
+    with p.at(move(0, .30, -.22) @ turn('X', .12)):
+        p.box((0, 0, 0), (.62, .05, .62), 'graphite', .01 if p.fine else 0)
+        if p.fine:
+            for i in range(9):
+                for j in range(6):
+                    p.box((-.26 + i * .065, -.03, -.24 + j * .095), (.018, .022, .018), 'lampAmber' if (i * 5 + j * 3) % 17 == 0 else 'interior', 0)
+    p.box((0, .27, -.75), (.50, .02, .10), 'lampWhite', 0)
+    for s in (-1, 1):
+        with p.at(move(s * .56, 0, 0)):
+            # Seat on its rail: pan, back, arm rests, head rest, sheepskin.
+            p.box((0, -.66, .06), (.50, .10, .50), 'graphite', .03 if p.fine else 0)
+            p.box((0, -.60, .06), (.44, .06, .46), 'canvas', .025 if p.fine else 0)
+            back = move(0, -.60, -.17) @ turn('X', -.14)
+            p.box((0, .30, -.05), (.50, .66, .09), 'graphite', .03 if p.fine else 0, back)
+            p.box((0, .28, .005), (.42, .56, .06), 'canvas', .025 if p.fine else 0, back)
+            p.box((0, .70, -.03), (.28, .17, .08), 'canvas', .03 if p.fine else 0, back)
+            for t in (-1, 1):
+                p.box((t * .28, -.38, .04), (.06, .05, .34), 'graphite', .015 if p.fine else 0)
+            crew(p, (0, -.57, -.02), (0, -.155, -.035), (0, 0, 1),
+                 [((-.265, -.42, .10), (-.14, -.40, .36), (.2, .1, 1), (.1, -1, .1)), ((.265, -.42, .10), (.14, -.40, .36), (-.2, .1, 1), (-.1, -1, .1))],
+                 [((-.12, -.47, .40), (-.12, -.88, .52), (0, 0, 1)), ((.12, -.47, .40), (.12, -.88, .52), (0, 0, 1))], 'suit', 'accent', (0, -.05, 1))
+            # Yoke on its column.
+            p.pipe([V((0, -.90, .52)), V((0, -.46, .42))], .022, 'anodBlack', 10, 0, ('outlet', 'outlet'))
+            p.pipe([V((-.14, -.34, .38)), V((-.13, -.45, .40)), V((.13, -.45, .40)), V((.14, -.34, .38))], .016, 'anodBlack', 10, .04, ('in', 'in'))
+    return p
+
+
+BUILDERS = {'flight-deck': flight_deck, 'cockpitFighter': fighter, 'capsule': capsule, 'capsuleEarly': capsule_early, 'capsuleWide': capsule_wide, 'heatShieldSmall': shield,
             'heatShield': lambda i, l: shield(i, l, 2, .28), 'heatShieldLarge': lambda i, l: shield(i, l, 2.5, .34), 'capsuleRing': capsule_ring, 'capsuleNose': nose_cover,
             'escapeTower': tower}
 build_all(BUILDERS)

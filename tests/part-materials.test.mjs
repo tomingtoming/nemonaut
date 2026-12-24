@@ -1,3 +1,4 @@
+import {ClearGlass} from '../dist/clear-glass.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -26,7 +27,10 @@ test('every part model draws with shared part materials and baked detail coordin
   const materials = new Map();
   for (const file of new Set(Object.entries(PARTS).map(([id, part]) => part.model || id))) {
     for (const mesh of meshes(await tuned(file))) {
-      assert.ok(mesh.material instanceof PartMaterial, `${file}: ${mesh.material.name}`);
+      // Glass one looks through has a material of its own, by name and nothing else.
+      const glass = mesh.material instanceof ClearGlass;
+      assert.equal(glass, /canopy|clear glass/i.test(mesh.material.name), `${file}: ${mesh.material.name}`);
+      assert.ok(glass || mesh.material instanceof PartMaterial, `${file}: ${mesh.material.name}`);
       // One instance per name, whatever model it came from.
       const known = materials.get(mesh.material.name);
       if (known) assert.equal(mesh.material, known, `${file}: ${mesh.material.name}`);

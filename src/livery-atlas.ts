@@ -235,7 +235,13 @@ export const STENCILS: readonly string[] = [
 export const STENCIL_CELL = {width: 256, height: 64, columns: 4} as const;
 /** Width over height of the lettering of a stencil as drawn in its cell. */
 const stencilAspects: number[] = [];
-export const stencilAspect = (i: number): number => stencilAspects[i] ?? 3;
+/** What a digit of a draught mark takes along its line. */
+const DIGIT = 44;
+export const stencilAspect = (i: number): number =>
+  // (The others are known when the atlas is drawn; a draught mark is as long as its digits, cut short it says nothing.)
+  STENCILS[i]?.[0] === '#'
+    ? (DIGIT * (STENCILS[i].length - 1)) / (STENCIL_CELL.height - 12)
+    : (stencilAspects[i] ?? 3);
 function drawStencil(pen: Pen, text: string, x: number, y: number): number {
   if (text === '@') {
     // A camera's target: quarters of a disc, two black.
@@ -255,7 +261,7 @@ function drawStencil(pen: Pen, text: string, x: number, y: number): number {
   }
   if (text[0] === '#') {
     // Hung on end the line reads upward from its left: turned a quarter the other way, each digit stands.
-    const step = 44;
+    const step = DIGIT;
     Array.from(text.slice(1)).forEach((c, i) => {
       pen.save();
       pen.translate(x + 8 + i * step + 13, y + STENCIL_CELL.height / 2);

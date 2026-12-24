@@ -100,7 +100,15 @@ const SHELVES: readonly Shelf[] = [
   {
     name: '分離',
     cat: '構造',
-    types: ['decouplerSmall', 'decoupler', 'decouplerLarge', 'decouplerXL', 'decouplerXXL', 'radialDecoupler']
+    types: [
+      'decouplerSmall',
+      'decoupler',
+      'decouplerLarge',
+      'decouplerXL',
+      'decouplerXXL',
+      'radialDecoupler',
+      'radialDecouplerPush'
+    ]
   },
   {
     name: '再突入とドッキング',

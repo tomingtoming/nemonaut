@@ -465,7 +465,10 @@ export function mountKspLayout(): void {
   totalValue.id = 'stageTotal';
   totalValue.textContent = '—';
   total.append(totalValue);
-  dock.append(stack, total, element(document, '#stage', 'button'));
+  const burning = document.createElement('small');
+  burning.id = 'stageBurning';
+  burning.hidden = true;
+  dock.append(stack, total, element(document, '#stage', 'button'), burning);
   document.body.append(dock);
   const systems = document.createElement('details');
   systems.id = 'flightSystems';

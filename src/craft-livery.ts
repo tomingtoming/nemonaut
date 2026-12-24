@@ -4,6 +4,7 @@ import {marksOf, overLivery} from './marks.js';
 import type {Part} from './catalog.js';
 import {USUAL_WEAR, lettersOf, liveryCode, readLivery, type Livery, type LiveryFrame} from './livery-plan.js';
 import {lettered} from './livery-schemes.js';
+import {builtLivery, likeCraft} from './skin-stuff.js';
 import {craftLivery, measureCraft, unpainted} from './livery-frame.js';
 import {CraftSurfaces, layingMarks, layoutMarks, type Terrain} from './livery-layout.js';
 import {fitting, layoutDetails, windowsAhead, type CraftDetails} from './livery-details.js';
@@ -22,6 +23,10 @@ interface Known {
   details: Map<string, (readonly SkinDetailPatch[] | undefined)[]>;
 }
 const known = new Map<string, Known>();
+const ownStuff = (p: Part) => {
+  const own = readLivery(p.paint);
+  return own?.own ? [own.livery.scheme, own.livery.stuff] : 0;
+};
 /** Keeps what `make` gives under `key`, and the last `most` of them. */
 function kept<V>(store: Map<string, V>, key: string, most: number, make: () => V): V {
   const value = store.get(key) ?? make();
@@ -46,7 +51,9 @@ function about(parts: readonly Part[]): Known {
           at.get(p.parent ?? '') ?? -1,
           p.attachment?.mode,
           p.shape,
-          marksOf(p)
+          marksOf(p),
+          // (What it is made of decides whether one letters on it.)
+          ownStuff(p)
         ])
       ),
       6,
@@ -129,7 +136,7 @@ export function craftDress(
   const common = craftLivery(parts),
     letters = lettersOf(craftName),
     named = (l: Livery): Livery => lettered(l, letters),
-    livery = named(common?.livery ?? unpainted(parts)),
+    livery = builtLivery(named(common?.livery ?? unpainted(parts)), parts),
     own = (!measured && parts.map(p => readLivery(p.paint)?.frame).find(f => f)) || layOut(parts, livery);
   return {
     livery,
@@ -137,7 +144,7 @@ export function craftDress(
     of(p) {
       const worn = readLivery(p.paint);
       return {
-        livery: worn && (worn.own || !measured) ? named(worn.livery) : livery,
+        livery: worn && (worn.own || !measured) ? likeCraft(named(worn.livery), livery) : livery,
         // Lane F: a part of a ship within the craft may bring the frame of that ship along with paint of its own.
         frame: ((!measured || worn?.own) && worn?.frame) || own
       };

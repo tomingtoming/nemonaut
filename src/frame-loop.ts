@@ -37,10 +37,10 @@ import {manualTranslation} from './flight-input.js';
 // parachute visuals, debris, camera follow, the HUD and its 250 ms refresh, pause and rendering.
 // No import-time side effects; app.ts calls startFrameLoop where it requested the first frame.
 import * as T from 'three';
-import type {FailureVisuals} from './failure-visuals.js';
 import {markWreckVisual} from './failure-visuals.js';
 import {failureOwner, isStranger, meetFleet, type mountFailureLog} from './failure-feedback.js';
 import {failureCaption} from './failure-events.js';
+import {burningWarning} from './still-burning.js';
 import {syncCargoVisual} from './cargo-geometry.js';
 import {setGimbal} from './actuators.js';
 import {updateDetail} from './detail-levels.js';
@@ -74,7 +74,7 @@ import {sasCaption} from './attitude-state.js';
 import {formatAltitude, formatFixed} from './orbit-readout.js';
 import {formatDuration} from './orbit-plan.js';
 import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
-import {groundHeight} from './terrain.js';
+import {groundHeight, hasRelief, skylineFrom} from './terrain.js';
 import {state} from './app-state.js';
 import {stayInHall, stepView} from './workshop-view.js';
 import {showing} from './hall-light.js';
@@ -149,10 +149,7 @@ function unseen(): (id: string) => boolean {
     : [hiddenIn(state.parts)];
   return id => inside.some(ids => ids.has(id));
 }
-export function startFrameLoop(
-  failureVisuals: FailureVisuals,
-  failureLog: ReturnType<typeof mountFailureLog>
-) {
+export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
   const announcedFailures = new Set();
   // The flight HUD elements the loop reads and writes. They are static in index.html and are looked up
   // once, at the first flight frame.
@@ -179,7 +176,8 @@ export function startFrameLoop(
     activeVessel: $('#activeVessel', 'span'),
     universalTime: $('#universalTimeValue', 'span'),
     flightStatus: $('#flightStatus', 'span'),
-    stage: $('#stage', 'button')
+    stage: $('#stage', 'button'),
+    stageBurning: $('#stageBurning', 'small')
   });
   let found: ReturnType<typeof lookUp> | null = null;
   // Flight.parts is replaced, never edited in place, when parts leave the vessel (staging, fracture), so the
@@ -227,7 +225,6 @@ export function startFrameLoop(
       state.centerView?.pipeline.settle(now);
     }
     gameAudio.update(state.flight, state.atCenter, flightPause.paused || flightPause.held);
-    failureVisuals.update(state.atCenter ? null : state.flight);
     if (state.flight) meetFleet(state.flight);
     if (state.flight && !state.atCenter)
       for (const v of [state.flight, ...allDebris(state.flight)])
@@ -235,7 +232,8 @@ export function startFrameLoop(
           if (announcedFailures.has(e.id)) continue;
           announcedFailures.add(e.id);
           if (announcedFailures.size > 128) announcedFailures.delete(announcedFailures.values().next().value);
-          if (state.flight.universalTime - e.time < 0.5) {
+          // (What an explosion took along is not told piece by piece.)
+          if (state.flight.universalTime - e.time < 0.5 && !(e.origin?.blast && e.effect === 'fragments')) {
             // A piece that was cut loose breaking up far below is not the craft being flown.
             const owner = failureOwner(v, state.flight);
             notify((owner && owner + '：') + failureCaption(e));
@@ -655,6 +653,9 @@ export function startFrameLoop(
       updateOrbitDetail();
       setText(hud.vspeed, formatFixed(state.flight.orbit?.vertical || 0, 1));
       setText(hud.throttleVal, Math.round(state.flight.throttle * 100) + '%');
+      const warning = burningWarning(state.flight, document.body.classList.contains('touch'));
+      setText(hud.stageBurning, warning);
+      if (hud.stageBurning.hidden !== !warning) hud.stageBurning.hidden = !warning;
       // The trim follows the flight: switching SAS off hands its pitch trim over (sas-trim.ts).
       const trimPercent = String(Math.round(state.flight.trim * 100));
       if (hud.trim.value !== trimPercent && document.activeElement !== hud.trim) hud.trim.value = trimPercent;
@@ -730,7 +731,13 @@ export function startFrameLoop(
             (state.flight.orbit?.vertical ?? 0) < -1 &&
             // A landing brakes from a path that would just clear the ground.
             (state.flight.orbit?.periapsis ?? 0) < 10000,
-          covered: orbitMapOpen()
+          covered: orbitMapOpen(),
+          land: hasRelief(body)
+            ? {
+                above: bodyAltitude(position, time, body) - groundHeight(position, time, body),
+                skyline: skylineFrom(position, time, body)
+              }
+            : null
         },
         camera,
         controls.target,

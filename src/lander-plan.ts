@@ -79,6 +79,34 @@ export function falling(m: Motion, body: CelestialBody): boolean {
   const c = conic(m, body.mu);
   return c.low < body.radius + (sinks(body) ? DIPS[0] + PLAIN + 1000 : 400) && (c.energy < 0 || !c.climbing);
 }
+/** Up to here (s) a way down is a matter of patience; what is waited beyond it, on rails, costs next to nothing. */
+const SOON = 4000,
+  WAITING = 0.006;
+/**
+ * Seconds to wait until the turning ground brings a place under the orbit, or as near to it as it comes within one
+ * turn: the first such pass and the nearest. None where waiting gains nothing.
+ */
+function passesOver(m: Motion, body: CelestialBody, unit: T.Vector3): number[] {
+  const {period} = conic(m, body.mu),
+    day = Math.abs(body.rotationPeriod);
+  if (!day || !(period < day / 2)) return [];
+  const normal = m.r.clone().cross(m.v).normalize(),
+    off = (t: number) =>
+      Math.abs(Math.asin(T.MathUtils.clamp(goalUnit({body, unit}, m.t + t).dot(normal), -1, 1))),
+    n = 96,
+    row = Array.from({length: n + 2}, (_, i) => off((day * i) / n)),
+    least = Math.min(...row),
+    // (Two degrees are thirty metres a second.)
+    good = Math.max(least + 0.01, 0.035);
+  if (row[0] < least + 0.035) return [];
+  const low = row.flatMap((v, i) => (i > 0 && i <= n && v <= row[i - 1] && v <= row[i + 1] ? [i] : [])),
+    first = low.find(i => row[i] <= good),
+    nearest = low.find(i => row[i] <= least + 1e-6);
+  // The burn comes some half a turn before the landing.
+  return [...new Set([first, nearest])].flatMap(i =>
+    i === undefined ? [] : [Math.max(0, (day * i) / n - 0.75 * period - 400)]
+  );
+}
 /** How high over the target the lowest point of the way down lies: what the braking burn will sink. */
 function passHeight(body: CelestialBody, thrust: Thrust): number {
   const burn = Math.sqrt(body.mu / body.radius) / Math.max(0.1, thrust.now()),
@@ -99,10 +127,14 @@ function burnOver(m: Motion, body: CelestialBody, unit: T.Vector3, low: number):
   const normal = m.r.clone().cross(m.v);
   let arrival = m.t,
     found: ReturnType<typeof velocityOver> = null;
-  for (let i = 0; i < (body.rotationPeriod ? 4 : 1); i++) {
+  for (let i = 0; i < (body.rotationPeriod ? 12 : 1); i++) {
     found = velocityOver(m.r, goalUnit({body, unit}, arrival), low, body.mu, normal);
     if (!found) return null;
+    const before = arrival;
     arrival = m.t + found.time;
+    if (i > 2 && Math.abs(arrival - before) < 1) break;
+    // (Now the short way round, now the long one: the ground is not where it was reckoned to be.)
+    if (i === 11) return null;
   }
   // Nearly straight below or half way round, the plane of the new orbit is a matter of centimetres.
   if (!found || found.angle < 0.25 || Math.abs(found.angle - Math.PI) < 0.12 || found.angle > 6) return null;
@@ -289,6 +321,8 @@ function downThroughAir(m: Motion, goal: Goal, request: LanderRequest, craft: La
   }
   return ways;
 }
+/** The dearest such burn (m/s): after a turn of the orbit's plane the way down can come out a hundred kilometres off. */
+const MOST_TRIM = 120;
 /**
  * On the way down already, but still over the air: the small burn at `time` that brings the end of the fall over the
  * target. A tenth of a metre a second is kilometres there. Null where the path leads to it well enough.
@@ -315,23 +349,57 @@ export function trimDescent(
     way = velocityOver(at.r, ahead, low, body.mu, at.r.clone().cross(at.v));
   if (!way) return {burn: null, off};
   const arrival = at.t + way.time,
-    aim = fixedUnit(ahead, {body}, arrival);
-  let best: {burn: LanderBurn; off: number} | null = null;
-  for (let k = 0, now = place; k < 8; k++) {
-    aim.add(unit).sub(now).normalize();
-    const burn: LanderBurn = {kind: 'over', time, arrival, low, deltaV: 0, aim: aim.clone(), fine: true},
+    start = fixedUnit(ahead, {body}, arrival),
+    // Two ways the end can be off: along the path, and to its side (radians).
+    side = fixedUnit(at.r.clone().cross(at.v), {body}, arrival),
+    front = start.clone().addScaledVector(side, -start.dot(side)).normalize(),
+    left = side.clone().cross(front),
+    offBy = (p: T.Vector3): [number, number] => {
+      const turn = (u: T.Vector3) => Math.atan2(u.dot(left), u.dot(front)),
+        round = turn(p) - turn(unit);
+      return [
+        Math.atan2(Math.sin(round), Math.cos(round)),
+        Math.asin(T.MathUtils.clamp(p.dot(side), -1, 1)) - Math.asin(T.MathUtils.clamp(unit.dot(side), -1, 1))
+      ];
+    },
+    // A path bent to the side at the burn is off by the sine of the way from there, nothing half a turn on: the end
+    // moves more than the lowest point that is aimed at, where that lies nearer to half a turn.
+    from = at.r.clone().normalize(),
+    share = Math.sin(from.angleTo(ahead)) / Math.max(0.05, Math.sin(from.angleTo(goalUnit(goal, arrival))));
+  let best: {burn: LanderBurn; off: number} | null = null,
+    [along, across] = [0, 0],
+    [far, wide] = offBy(place),
+    pace = 1,
+    bend = T.MathUtils.clamp(share, 0.05, 3);
+  for (let k = 0; k < 8; k++) {
+    const by = [-far * pace, -wide * bend] as const;
+    along += by[0];
+    across += by[1];
+    const aim = front
+        .clone()
+        .applyAxisAngle(side, along)
+        .multiplyScalar(Math.cos(across + Math.asin(start.dot(side))))
+        .addScaledVector(side, Math.sin(across + Math.asin(start.dot(side))))
+        .normalize(),
+      burn: LanderBurn = {kind: 'over', time, arrival, low, deltaV: 0, aim, fine: true},
       wanted = burnGoal(burn, at, goal);
     if (!wanted) break;
     burn.deltaV = wanted.sub(at.v).length();
     const down = afterBurn(m, burn, goal, craft.thrust(), craft.drag),
       next = down && naturalPlace(down, goal, craft);
     if (!next) break;
-    const left = next.angleTo(unit) * body.radius;
-    if (!best || left < best.off) best = {burn, off: left};
-    if (left < 150) break;
-    now = next;
+    const miss = next.angleTo(unit) * body.radius;
+    if (!best || miss < best.off) best = {burn, off: miss};
+    if (miss < 150) break;
+    // What the last step has moved tells how far the next one has to go.
+    const [f, w] = offBy(next);
+    if (Math.abs(by[0]) > 1e-7 && (f - far) / by[0] > 0.2)
+      pace = T.MathUtils.clamp(by[0] / (f - far), 0.2, 3);
+    if (Math.abs(by[1]) > 1e-7 && (w - wide) / by[1] > 0.2)
+      bend = T.MathUtils.clamp(by[1] / (w - wide), 0.05, 3);
+    [far, wide] = [f, w];
   }
-  return best && best.off < off / 2 && best.burn.deltaV < 60 ? best : {burn: null, off};
+  return best && best.off < off / 2 && best.burn.deltaV < MOST_TRIM ? best : {burn: null, off};
 }
 /** Above this dynamic pressure (Pa) no burn across the wind is planned: the craft could not hold it. */
 const CALM = 700;
@@ -474,9 +542,14 @@ export function planLanding(
     };
   else if (c.high > (body.sphereOfInfluence ?? Infinity) && c.climbing)
     return {refusal: 'このままでは' + body.name + 'の重力圏を出ます。先に周回軌道に入ってください'};
-  else if (sinks(body))
-    ways.push(...downThroughAir(m, goalAt(unit ?? m.r.clone().normalize()), {...request, unit}, craft));
-  else if (unit) {
+  else if (sinks(body)) {
+    const goal = goalAt(unit ?? m.r.clone().normalize());
+    ways.push(...downThroughAir(m, goal, {...request, unit}, craft));
+    // The day may bring the target nearer to the orbit's plane than any burn does cheaply.
+    if (unit)
+      for (const wait of passesOver(m, body, unit))
+        ways.push(...downThroughAir(fall(m, wait, body), goal, {...request, unit}, craft));
+  } else if (unit) {
     const one = overTarget(m, request, low, unit, request.lead),
       two = overTargetInTwo(m, request, low, unit);
     for (const way of [one, two]) if (way) ways.push(way);
@@ -497,7 +570,10 @@ export function planLanding(
       continue;
     }
     // (Hours on the way down cost electricity: a long way has to save something.)
-    const cost = (l: LandingForecast) => l.deltaV + (sinks(body) ? HASTE * (l.touchdown - m.t) : 0);
+    const cost = (l: LandingForecast) => {
+      const time = l.touchdown - m.t;
+      return l.deltaV + (sinks(body) ? HASTE * Math.min(time, SOON) + WAITING * Math.max(0, time - SOON) : 0);
+    };
     if (!best || cost(forecast) < cost(best.forecast)) best = {goal, burns: way.burns, forecast};
   }
   if (best) return best;
@@ -523,7 +599,9 @@ export function planLanding(
           ? near
             ? ''
             : 'ここからは目標地点に届きません'
-          : '目標へ向けた降下を計算できません（円に近い低い軌道からは計算できます）')),
+          : c.high - c.low < 0.2 * body.radius
+            ? 'この機体では、そこへ降りる道すじが見つかりません'
+            : '目標へ向けた降下を計算できません（円に近い低い軌道からは計算できます）')),
     elsewhere: true,
     near
   };

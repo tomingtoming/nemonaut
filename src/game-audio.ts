@@ -34,7 +34,7 @@ export interface SoundFlight {
   orbit?: {altitude?: number} | null;
   crashed?: boolean;
   lastThrust?: number;
-  telemetry?: {contacts?: number} | null;
+  telemetry?: {contacts?: number; atmosphere?: {density: number} | null} | null;
   parts: readonly (Shaped & {id: string})[];
   wheelMotion?: ReadonlyMap<string, {speed?: number}> | null;
   rcsJets?: readonly {level: number}[] | null;
@@ -119,6 +119,43 @@ export const scores = {
 };
 const hz = (m: number): number => 440 * 2 ** ((m - 69) / 12);
 
+export interface BlastSound {
+  level: number;
+  /** Seconds until it is heard. */
+  delay: number;
+  /** Highest pitch let through (Hz), and how long it rolls (s). */
+  bright: number;
+  seconds: number;
+}
+/**
+ * How the burst of `fuel` kg sounds `distance` metres off in air of this density (kg/m³): larger is deeper and longer;
+ * it comes late and duller from far. Without air only what the craft's own frame carries is left, a dull knock.
+ */
+export function blastSound(fuel: number, distance: number, density: number): BlastSound {
+  const air = Math.min(1, Math.max(0, density) / 1.2) ** 0.3,
+    size = Math.min(1, Math.cbrt(Math.max(0, fuel)) / 25),
+    near = 1 / (1 + distance / (60 + 160 * size));
+  return {
+    level: (0.35 + 0.65 * size) * near * (0.3 + 0.7 * air),
+    delay: air > 0.1 ? Math.min(2.5, distance / 340) : 0,
+    bright: (240 + 3600 * air * near) * (1 - 0.45 * size),
+    seconds: (1 + 2.6 * size) * (0.45 + 0.55 * air)
+  };
+}
+/** Four seconds of noise with more in the deep than white noise has, uneven like something that burns. */
+function rumble(ctx: AudioContext): AudioBuffer {
+  const buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
+    data = buffer.getChannelData(0);
+  let low = 0,
+    swell = 1;
+  for (let i = 0; i < data.length; i++) {
+    const white = Math.random() * 2 - 1;
+    low += (white - low) * 0.05;
+    if (i % 900 === 0) swell = 0.55 + 0.9 * Math.random();
+    data[i] = Math.max(-1, Math.min(1, (0.35 * white + 2.6 * low) * swell));
+  }
+  return buffer;
+}
 export function mountGameAudio(): GameAudio {
   let settings: AudioSettings;
   try {
@@ -140,7 +177,9 @@ export function mountGameAudio(): GameAudio {
     lastClick = 0;
   const musicVoices = new Set<Voice>(),
     failureCursor = new FailureAudioCursor(),
-    effectVoices = new Set<Voice>();
+    effectVoices = new Set<Voice>(),
+    blasts = new Set<AudioBufferSourceNode>();
+  let noise: AudioBuffer | null = null;
   const button = document.createElement('button');
   button.id = 'audioButton';
   button.textContent = '♫';
@@ -322,6 +361,37 @@ export function mountGameAudio(): GameAudio {
       unlock();
     }
   });
+  /** The bang and the long roll of a tank that bursts: see blastSound(). */
+  function blast({level, delay, bright, seconds}: BlastSound): void {
+    if (!ctx || ctx.state !== 'running' || settings.muted || document.hidden) return;
+    const t = ctx.currentTime + delay,
+      source = ctx.createBufferSource(),
+      filter = ctx.createBiquadFilter(),
+      gain = ctx.createGain();
+    source.buffer = noise ??= rumble(ctx);
+    source.playbackRate.value = 0.85 + 0.3 * Math.random();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(bright, t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(45, bright * 0.035), t + seconds * 0.7);
+    gain.gain.setValueAtTime(0, ctx.currentTime);
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(level, t + 0.012);
+    // A crack, and then the roll.
+    gain.gain.exponentialRampToValueAtTime(level * 0.42, t + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+    source.connect(filter).connect(gain).connect(effects);
+    source.start(t);
+    source.stop(t + seconds + 0.05);
+    blasts.add(source);
+    source.onended = () => {
+      blasts.delete(source);
+      source.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    };
+    // The thump one feels.
+    tone(78, t, seconds * 0.45, 0.55 * level, effects, 'sine', 24, 0.01);
+  }
   function play(kind: string, level = 1): void {
     if (!ctx || ctx.state !== 'running' || settings.muted || document.hidden) return;
     const t = ctx.currentTime;
@@ -340,10 +410,6 @@ export function mountGameAudio(): GameAudio {
     if (kind === 'fracture') {
       tone(720, t, 0.18, 0.12 * level, effects, 'triangle', 110);
       tone(210, t, 0.4, 0.18 * level, effects, 'triangle', 48);
-    }
-    if (kind === 'fuel-burst') {
-      tone(55, t, 1.8, 0.5 * level, effects, 'sawtooth', 18);
-      tone(125, t, 0.6, 0.2 * level, effects, 'triangle', 27);
     }
     if (kind === 'crash') {
       tone(65, t, 1.4, 0.5, effects, 'sawtooth', 22);
@@ -364,7 +430,10 @@ export function mountGameAudio(): GameAudio {
         if (!flight) throw Error('破損音の対象機体がありません');
         const distance = Math.hypot(...e.position.map((n, i) => n - flight.pos.getComponent(i)));
         if (distance < 800)
-          play(e.effect === 'fuel-burst' ? 'fuel-burst' : 'fracture', 1 / (1 + distance / 80));
+          if (e.effect === 'fuel-burst') {
+            if (blasts.size < 5)
+              blast(blastSound(e.fuel, distance, flight.telemetry?.atmosphere?.density ?? 0));
+          } else play('fracture', 1 / (1 + distance / 80));
       }
       if (paused && !previous?.paused)
         for (const voice of effectVoices) {
@@ -372,7 +441,11 @@ export function mountGameAudio(): GameAudio {
           voice.osc.disconnect();
           voice.gain.disconnect();
         }
-      if (paused) effectVoices.clear();
+      if (paused) {
+        effectVoices.clear();
+        for (const source of blasts) source.stop();
+        blasts.clear();
+      }
       if (previous?.flight === flight && state.crashed && !previous.crashed && !flight?.failureEvents?.length)
         play('crash');
       previous = {flight, crashed: state.crashed, paused};

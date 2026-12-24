@@ -11,6 +11,11 @@ const LIVERY_PAINT = /* glsl */ `
 float partCoat = 1.0;
 {
   Paint paint = liveryPaint(vPaint.xyz, vPaint.w, int(vPaintInfo.x + 0.5) & 15, 1.0);
+  if (liveryWet >= 0.0) {
+    // (As the skin beside it, skin-material.ts.)
+    paint.color = mix(paint.color, vec3(0.05, 0.055, 0.026), (0.3 + 0.55 * liveryWear) * smoothstep(0.0, 0.03, liveryWet) * exp(-liveryWet / 0.2));
+    paint.coat = vec4(0.86, 0.0, 0.0, 0.0);
+  }
   float soot = paintSoot(vPaint.xyz, 0.5) * mix(0.35, 1.5, liveryWear);
   diffuseColor.rgb *= mix(paint.color, vec3(0.02, 0.018, 0.016), clamp(soot, 0.0, 0.75));
   roughnessFactor = mix(paint.coat.x, 0.9, soot * 0.7);

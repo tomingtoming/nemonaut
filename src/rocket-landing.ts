@@ -60,6 +60,7 @@ import {bodyAir} from './planet.js';
 import {groundHeight, hasRelief, reliefAt} from './terrain.js';
 import {engineMaxThrust, solidBurning, solidUnspent, SOLID_BURNING} from './resources.js';
 import {overWater} from './surface-frame.js';
+import {loadFlight, saveFlight} from './flight-save.js';
 import {separationDue} from './stage-fuel.js';
 import {bodyOf, pointFromUnit, pointUnit, type SurfacePoint} from './surface-point.js';
 import {noseRate, thrustTurn, turnLead} from './thrust-turn.js';
@@ -71,6 +72,11 @@ const STIFF = 5,
 /** Off the wanted direction by this much (rad) a turn begins, and is over. */
 export const SLEW = Math.PI / 9,
   SLEWED = Math.PI / 36;
+/** At most so many small burns put the way down right, the last look comes so long (s) before the air. */
+const MOST_TRIMS = 3,
+  LAST_TRIM = 90,
+  /** So far (m) from the target the last kilometres cannot bring a craft to it. */
+  ASTRAY = 8000;
 /** Throttle whose gimbal turns a craft back that the wind is turning over. */
 const STEADYING = 0.5;
 export type LandingPhase = 'wait' | 'burn' | 'coast' | 'brake' | 'final' | 'down';
@@ -211,6 +217,63 @@ const needsIgnition = (f: Flight): boolean =>
       spec(p).thrustMedium === 'independent' &&
       !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) ?? 0) > 0.001)
   );
+/** What a landing has to know of a craft. */
+interface Measured {
+  craft: LanderCraft;
+  lead: number;
+  turn: number;
+  stand: number;
+}
+const measure = (f: Flight, body: CelestialBody): Measured => ({
+  craft: craftOf(f, body),
+  lead: leadOf(f),
+  turn: swingSeconds(f, body),
+  stand: standHeight(f)
+});
+const lightened = new WeakMap<Flight, {key: string; until: number; found: Measured}>();
+/**
+ * The craft as it will land. The engine that is lit first may leave half of the craft behind, and so does the stage that
+ * covers the legs, once it has sent the craft down: in air what stays falls another way than the whole (a lander's
+ * lower half has five times the drag), so it is tried on a copy.
+ */
+function measured(f: Flight, body: CelestialBody): Measured {
+  if (!sinks(body) || !thrustAhead(f)) return measure(f, body);
+  const now = needsIgnition(f) ? null : measure(f, body);
+  if (now && !now.craft.covered) return now;
+  const key = [body.id, f.parts.length, f.stage, f.started].join(),
+    kept = lightened.get(f);
+  if (kept?.key === key && f.universalTime < kept.until) return kept.found;
+  const data = saveFlight(f);
+  data.detached = [];
+  data.targetPartId = null;
+  data.dockingPorts = null;
+  const copy = loadFlight(data);
+  try {
+    copy.throttle = 0;
+    for (let i = 0; i < 9 && needsIgnition(copy) && thrustAhead(copy); i++) copy.stageNext();
+    let found = canControl(copy) ? measure(copy, body) : measure(f, body);
+    if (found.craft.covered) {
+      dropStage(copy);
+      if (canControl(copy)) {
+        const {craft, turn, stand} = measure(copy, body);
+        found = {...found, craft: {...found.craft, drag: craft.drag, hold: craft.hold}, turn, stand};
+      }
+    }
+    lightened.set(f, {key, until: f.universalTime + 60, found});
+    return found;
+  } finally {
+    copy.dispose();
+  }
+}
+/** Lets go of the lit stage, and of what is between it and the next engine. */
+function dropStage(f: Flight): void {
+  f.throttle = 0;
+  const lit = new Set(f.active);
+  for (let i = 0; i < 9 && thrustAhead(f); i++) {
+    f.stageNext();
+    if ([...f.active].some(id => !lit.has(id))) break;
+  }
+}
 const thrustAhead = (f: Flight): boolean =>
   f.parts.some(p => spec(p).thrust && spec(p).thrustMedium === 'independent' && p.stage > f.stage);
 /** Why a powered landing cannot be flown with this craft wherever it is; '' when it can. */
@@ -269,6 +332,8 @@ export class RocketLanding {
   private corrected = false;
   /** Small burns made on the way down so far. */
   protected trims = 0;
+  /** The next look at whether the way down through air still ends at the target. */
+  protected trimAt = Infinity;
   protected settled = false;
   protected lead = 60;
   protected contact = NaN;
@@ -293,10 +358,7 @@ export class RocketLanding {
       );
     if (body.id === 'planet' && !falling(m, body))
       throw Error('エンジンだけで軌道から母星へは降りられません。パラシュートのあるカプセルが必要です');
-    const lead = leadOf(f),
-      turn = swingSeconds(f, body),
-      craft = craftOf(f, body),
-      stand = standHeight(f);
+    const {lead, turn, craft, stand} = measured(f, body);
     if (turn > TOO_SLOW && !needsIgnition(f))
       throw Error(
         '機体が重く、向きを変えるのが遅すぎて安全に降りられません（RCSを入れるか、下の段を切り離してください）'
@@ -341,6 +403,7 @@ export class RocketLanding {
     this.contact = this.time = NaN;
     this.crew = f.parts.length;
     this.trims = 0;
+    this.trimAt = Infinity;
     this.base = standHeight(f);
     this.harm = f.failureEvents.length;
     this.take(plan);
@@ -383,7 +446,8 @@ export class RocketLanding {
   }
   protected craftNow(f: Flight, g: Goal): LanderCraft {
     if (!this.craft || Math.abs(f.universalTime - this.crafted) > 1 || f.parts.length !== this.crew) {
-      this.craft = craftOf(f, g.body);
+      // (Until the stage over the legs is dropped, what the plan was made with.)
+      this.craft = this.settled ? craftOf(f, g.body) : measured(f, g.body).craft;
       this.crafted = f.universalTime;
       if (f.parts.length !== this.crew) {
         this.crew = f.parts.length;
@@ -451,12 +515,7 @@ export class RocketLanding {
   }
   /** Drops the lit stage, and what is between it and the next engine. */
   private leaveStage(f: Flight): void {
-    f.throttle = 0;
-    const lit = new Set(f.active);
-    for (let i = 0; i < 9 && thrustAhead(f); i++) {
-      f.stageNext();
-      if ([...f.active].some(id => !lit.has(id))) break;
-    }
+    dropStage(f);
     if (!canControl(f)) this.stop('failed', '段の切り離しで制御装置を失いました');
   }
   /** Asks the SAS for a direction of the thrust and notes how far the nose is off it. */
@@ -607,10 +666,12 @@ export class RocketLanding {
       this.aim = brakingDemand(at, g, time).now;
       if (this.correct(m, g, left)) return;
     }
+    if (sinks(g.body) && this.trim(m, g)) return;
     // (Where there is thin air a stage is left at once: in the wind it would strike the craft, and what is
     // left falls otherwise, so that the way is trimmed after it.)
     if (!this.settled && (sinks(g.body) || (left < this.lead + 25 && !craft.drag))) {
       this.settled = true;
+      this.trimAt = m.t + 10;
       const to = Number.isFinite(this.passing)
         ? this.passing - m.t
         : passage(m, g, craft.drag, 40000, sinks(g.body));
@@ -670,7 +731,7 @@ export class RocketLanding {
   }
   /** One correction half way down when the path has come out some hundred metres off. */
   private correct(m: Motion, g: Goal, left: number): boolean {
-    if (sinks(g.body)) return this.trim(m, g);
+    if (sinks(g.body)) return false;
     if (this.corrected || !(this.passing > m.t) || left < 3 * this.lead || hasAir(g.body)) return false;
     const low = g.body.radius + (this.forecast ? 2000 : 0),
       at = fall(m, this.passing - m.t, g.body),
@@ -700,16 +761,49 @@ export class RocketLanding {
   protected windFrom(body: CelestialBody): number {
     return body.radius + body.atmosphereTop + 4000 + 80 * this.lead;
   }
+  /** Seconds until the tail has to go first; the path only comes down that far on its way in. */
+  private untilWind(m: Motion, body: CelestialBody): number {
+    const from = this.windFrom(body),
+      low = (t: number) => fall(m, t, body).r.length() < from;
+    let t = 0;
+    while (t < 40000 && !low(t)) t += 60;
+    let near = Math.max(0, t - 60);
+    for (let i = 0; i < 6; i++) {
+      const mid = (near + t) / 2;
+      if (low(mid)) t = mid;
+      else near = mid;
+    }
+    return near;
+  }
+  /** Seconds until this pilot has to see to the path again: no time warp may pass over it on rails. */
+  get steersIn(): number {
+    const f = this.owner;
+    return f && this.phase === 'coast' && this.target && !this.diverted
+      ? Math.max(0, this.trimAt - f.universalTime)
+      : Infinity;
+  }
   /** The same through thin air, for a chosen target: over the air, and once more if the first was not enough. */
   private trim(m: Motion, g: Goal): boolean {
     const time = m.t + this.lead + 5,
       {body} = g;
-    if (!this.target || !this.craft || !this.settled || this.trims > 1) return false;
+    if (!this.target || !this.craft || !this.settled || m.t < this.trimAt) return false;
+    // Once more shortly before the air, where it is finest; the last time then.
+    const last = m.t + this.untilWind(m, body) - LAST_TRIM - this.lead;
+    this.trimAt = this.trims < MOST_TRIMS && last > m.t + 60 ? last : Infinity;
     const then = fall(m, time + 20 - m.t, body);
-    if (then.r.length() < this.windFrom(body) || m.r.dot(m.v) > 0) return false;
-    this.trims++;
-    const {burn} = trimDescent(m, g, this.craft, time);
+    if (then.r.length() < this.windFrom(body)) return false;
+    const {burn, off} = trimDescent(m, g, this.craft, time);
+    if (!burn && off > ASTRAY && this.trimAt === Infinity) {
+      // It will not get there: down where it falls, while there is height to see to that.
+      const found = levelPlace(m, g, this.craft, this.base);
+      if (found) {
+        Object.assign(g, found);
+        this.diverted = true;
+      }
+    }
     if (!burn || burn.deltaV < 0.05) return false;
+    this.trims++;
+    if (this.trims < MOST_TRIMS) this.trimAt = Math.min(this.trimAt, time + 30);
     this.burns = [burn];
     this.phase = 'wait';
     this.event = time;

@@ -362,6 +362,10 @@ export function rectangle(w: number, h: number, pitch: number): [number, number]
       ])
   ];
 }
+/** A ring of an engine's boot: radius and way down in shares of the engine's radius, openness. */
+type Boot = readonly [radius: number, down: number, ao: number];
+/** Zone of bare metal (skin-details.ts DETAIL.bare). */
+const STEEL = 72;
 function skirt(grid: Grid, shape: ShellShape, mounts: readonly Mount[], runs: Runs | undefined, lod: Lod) {
   const skin = shellSkin(shape),
     thetas = columnsAt(skin, 0, lod),
@@ -391,49 +395,91 @@ function skirt(grid: Grid, shape: ShellShape, mounts: readonly Mount[], runs: Ru
       }))
     );
   grid.sheet(rings, ZONE.base, true);
-  // A flexible boot round each engine: two folds of cloth from the plate to the engine's neck.
+  // A flexible boot round each engine: a bellows of cloth between two steel rings, the upper one bolted to the plate.
+  // (Lane E: narrow pleats with sharp valleys; two broad folds looked like wax.)
   for (const {x, z, radius} of mounts) {
-    const profile: [number, number, number][] = [
-        [1.16, 0, 0.5],
-        [1.1, 0.1, 0.9],
-        [0.98, 0.13, 0.7],
-        [0.94, 0.2, 0.95],
-        [0.8, 0.24, 0.8],
-        [0.7, 0.3, 0.6]
+    const pleats = [5, 4, 2][lod],
+      cloth: Boot[] = [[1.02, 0.02, 0.4]],
+      top = 0.045,
+      foot = 0.3;
+    for (let i = 0; i < pleats; i++) {
+      const at = (t: number) => top + ((foot - top) * (i + t)) / pleats,
+        wide = (t: number) => 1 - (0.24 * (i + t)) / pleats;
+      cloth.push([wide(0) - 0.075, at(0), 0.35], [wide(0.38), at(0.38), 0.95], [wide(0.62), at(0.62), 0.95]);
+    }
+    cloth.push([0.7, foot, 0.4]);
+    const round = steps(0, 2 * Math.PI, [32, 20, 12][lod]),
+      sleeve = (profile: readonly Boot[], zone: number) =>
+        grid.sheet(
+          profile.map(([r, y, ao]) =>
+            round.map((a): SkinVertex => {
+              const p = new T.Vector3(
+                x + Math.cos(a) * r * radius,
+                plate - y * radius,
+                z + Math.sin(a) * r * radius
+              );
+              // An engine close to the wall: the cloth stays inside.
+              const out = skin.locate(p).out + 1.5 * wall,
+                home = skin.at(p.y);
+              if (out > 0) {
+                const from = new T.Vector3(p.x - home.x, 0, p.z - home.z);
+                p.addScaledVector(from.normalize(), -out);
+              }
+              return {p, skin: [a * radius, y * radius], ao};
+            })
+          ),
+          zone,
+          true
+        );
+    sleeve(cloth, ZONE.boot);
+    if (lod === 2) continue;
+    sleeve(
+      [
+        [1.14, 0, 0.6],
+        [1.14, 0.022, 0.9],
+        [1.0, 0.03, 0.8],
+        [0.97, 0.05, 0.6]
       ],
-      round = steps(0, 2 * Math.PI, [28, 18, 12][lod]);
-    grid.sheet(
-      profile.map(([r, y, ao]) =>
-        round.map((a): SkinVertex => {
-          const p = new T.Vector3(
-            x + Math.cos(a) * r * radius,
-            plate - y * radius,
-            z + Math.sin(a) * r * radius
-          );
-          // An engine close to the wall: the cloth stays inside.
-          const out = skin.locate(p).out + 1.5 * wall,
-            home = skin.at(p.y);
-          if (out > 0) {
-            const from = new T.Vector3(p.x - home.x, 0, p.z - home.z);
-            p.addScaledVector(from.normalize(), -out);
-          }
-          return {p, skin: [a * radius, y * radius], ao};
-        })
-      ),
-      ZONE.boot,
-      true
+      STEEL
+    );
+    sleeve(
+      [
+        [0.74, foot - 0.02, 0.7],
+        [0.75, foot, 0.9],
+        [0.75, foot + 0.03, 0.9],
+        [0.69, foot + 0.035, 0.8]
+      ],
+      STEEL
     );
   }
   if (runs) runSkins(grid, skin, runs, lod);
+  // (Lane F.) Round a cluster of engines the heat shield comes out under the wall and is rolled up over its edge.
+  if (mounts.length > 2) {
+    const roll = Math.min(0.035 * k, 0.06),
+      // (From the inside round below to the outside, as a wall is laid from its foot up.)
+      round = steps(0.85 * Math.PI, -0.45 * Math.PI, [10, 7, 4][lod]);
+    grid.sheet(
+      round
+        .map(
+          a =>
+            sheet(skin, [-half - 0.35 * roll - roll * Math.sin(a)], thetas, {
+              out: 0.5 * roll + roll * Math.cos(a),
+              ao: () => 0.9
+            })[0]
+        )
+        .map(row => row.map(({n: _, ...v}) => ({...v, seam: [9, 9] as const}))),
+      ZONE.base
+    );
+  }
   // A bolted hoop at the rim, and the four brackets it is held down by.
   const foot = Math.min(0.05 * k, 0.12 * shape.length);
-  hoop(grid, skin, thetas, [-half + 0.004, -half + 0.004 + foot], 0.01 * k, ZONE.skirt);
+  hoop(grid, skin, thetas, [-half + 0.004, -half + 0.004 + foot], 0.024 * k, ZONE.skirt);
   if (lod === 0)
     boltRow(
       grid,
       skin,
       -half + 0.004 + foot / 2,
-      0.01 * k,
+      0.024 * k,
       4 * Math.round((9 * skin.size[0]) / k / 4) * 2,
       0.0075 * k
     );

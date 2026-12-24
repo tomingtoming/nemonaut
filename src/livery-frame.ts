@@ -48,7 +48,7 @@ export function partFamily(p: Pick<Part, 'type' | 'shape' | 'r'>, axis: LiveryFr
     return Math.abs(across.dot(s)) >= Math.abs(across.dot(h)) ? 'wing' : 'fin';
   }
   if (/^sail/.test(p.type)) return 'fin';
-  if (d.thrust) return 'pod';
+  if (d.thrust || /^radialDecoupler/.test(p.type)) return 'pod';
   if (d.shape || d.control || d.cat === '燃料' || d.cat === '船舶' || d.stackDiameters || d.cargoBay)
     return 'body';
   return 'pod';

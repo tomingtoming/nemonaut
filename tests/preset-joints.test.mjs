@@ -315,7 +315,7 @@ test('example craft joints are node joints or touching surface mounts, but for t
 test('asparagus boosters lie alongside the core on radial decouplers that pass fuel', () => {
   const parts = preset('asparagus'),
     core = parts.find(p => p.type === 'tank' && p.p[0] === 0),
-    rings = parts.filter(p => p.type === 'radialDecoupler');
+    rings = parts.filter(p => p.type === 'radialDecouplerPush');
   assert.equal(rings.length, 2);
   for (const ring of rings) {
     assert.equal(ring.parent, core.id);
@@ -324,7 +324,7 @@ test('asparagus boosters lie alongside the core on radial decouplers that pass f
       side = Math.sign(ring.p[0]),
       parent = {type: 'tank', position: new T.Vector3(...core.p), rotation: quaternion(core)},
       seat = surfaceHitPose(
-        'radialDecoupler',
+        'radialDecouplerPush',
         parent,
         new T.Vector3(side, core.p[1], 0),
         new T.Vector3(side, 0, 0)

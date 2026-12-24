@@ -40,25 +40,26 @@ function comesHome(name, f, target, miss) {
     f.dispose();
   }
 }
+const NEAR = 100;
 test('a capsule in orbit comes down near a site, on the sea and beside its orbit', () => {
   comesHome(
     'site',
     capsule('returner', 2, f => orbit(f, PRIMARY, 120000)),
     SITE,
-    300
+    NEAR
   );
   const wet = comesHome(
     'sea',
     capsule('returner', 2, f => orbit(f, PRIMARY, 90000)),
     ground(PRIMARY, -0.38, 0),
-    300
+    NEAR
   );
   assert.equal(wet.message, '着水しました');
   comesHome(
     'north',
     capsule('returner', 2, f => orbit(f, PRIMARY, 250000)),
     ground(PRIMARY, 3, -60),
-    300
+    NEAR
   );
 });
 test('without a target it leaves the orbit soon and comes down on land; without a heat shield within 1.5 km', () => {

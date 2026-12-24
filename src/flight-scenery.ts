@@ -1029,7 +1029,8 @@ export class FlightScenery {
       ambient.color.setRGB(0.05, 0.06, 0.08);
       if (ambient instanceof T.HemisphereLight) ambient.groundColor.setRGB(1, 0.97, 0.93);
       if (dusty) {
-        // Under its dust the sky is a lamp as well, tan like the ground's own light.
+        // Under its dust the sky is a lamp as well, tan like the ground's own light. By night both are out.
+        ambient.intensity *= 0.25 + 0.75 * dustDay;
         const dim = dustSun(dustMu, Math.max(dustHigh, 0));
         light.color.setRGB(light.color.r * dim[0], light.color.g * dim[1], light.color.b * dim[2]);
         ambient.color.setRGB(

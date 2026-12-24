@@ -2,6 +2,7 @@
 // (a rocket lying down), painted point by point by the same zones the shader draws. No three.js.
 import {FAMILY, linearColor, slotAt, type Livery, type LiveryClass, type LiveryFrame} from './livery-plan.js';
 import {liveryPlan, liveryScheme} from './livery-schemes.js';
+import {STUFF, STUFF_COLOUR, byParts, madeOf, onlyStuff} from './skin-stuff.js';
 
 /** A silhouette: the measures its design is drawn for, and what a point of the picture shows. */
 interface Model {
@@ -172,6 +173,29 @@ export function drawLiveryPicture(canvas: HTMLCanvasElement, livery: Livery) {
     image = pen.createImageData(w, h),
     scale = Math.max(model.frame.length / (w * 0.92), (model.high - model.low) / (h * 0.94)),
     middle = (model.high + model.low) / 2,
+    shown = byParts(livery),
+    /** What the model's parts would be made of, by where they are. */
+    made = (family: number, a: number): number => {
+      const {frame: f} = model;
+      if (!shown) return onlyStuff(livery);
+      if (scheme.kind === 'transport')
+        return family === FAMILY.wing ? STUFF.wing : family === FAMILY.pod ? STUFF.fairing : STUFF.none;
+      if (scheme.kind === 'submarine') return family === FAMILY.body ? STUFF.tiles : STUFF.none;
+      if (scheme.kind === 'rover') return family === FAMILY.body ? STUFF.anodised : STUFF.none;
+      if (scheme.kind !== 'rocket' || family !== FAMILY.body || a < f.nose) return STUFF.none;
+      return madeOf(
+        livery,
+        a < f.nose + 1.3
+          ? 'adapter'
+          : a < f.split - 1.4
+            ? 'upper'
+            : a < f.split + 1.4
+              ? 'interstage'
+              : a > f.tail - 1.8
+                ? 'skirt'
+                : 'lower'
+      );
+    },
     N = 2;
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -201,7 +225,8 @@ export function drawLiveryPicture(canvas: HTMLCanvasElement, livery: Livery) {
           continue;
         }
         const side = Math.max(0.02, out) * (trunk?.r ?? 0.1),
-          c = colors[rocket ? slotAt(zones, family, a, v, side) : slotAt(zones, family, a, side, v)];
+          slot = rocket ? slotAt(zones, family, a, v, side) : slotAt(zones, family, a, side, v),
+          c = (slot === 'base' && STUFF_COLOUR.get(made(family, a))) || colors[slot];
         r += c[0] * light;
         g += c[1] * light;
         b += c[2] * light;

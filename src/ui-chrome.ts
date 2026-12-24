@@ -15,7 +15,7 @@ import {state} from './app-state.js';
 import {PARTS, spec} from './catalog.js';
 import {canControl} from './fleet.js';
 import type {Flight} from './core.js';
-import type {GuidePrompt} from './flight-guide.js';
+import {CHUTE_KEY, type GuidePrompt} from './flight-guide.js';
 import {driftText, planDrift} from './vessel-forecast.js';
 import {mainRenderQuality} from './scene.js';
 import {setText, setTitle, signatureChanged} from './dom.js';
@@ -34,7 +34,7 @@ import {windTooStrong} from './solar-wings.js';
 import {drainText, powerReport} from './power-report.js';
 import {entryHeat} from './thermal-info.js';
 import {mountViewOnly} from './view-only.js';
-import {pitchKeys, yawKeys, rollCommand, keyAxis} from './flight-keyboard.js';
+import {armChutes, pitchKeys, yawKeys, rollCommand, keyAxis} from './flight-keyboard.js';
 import {airPrompt} from './periapsis-watch.js';
 import {plannedOrbit} from './plan-forecast.js';
 import {turnOffer} from './autopilot-status.js';
@@ -217,6 +217,10 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   prompt.hidden = true;
   prompt.append(promptKey, promptText);
   hud.append(prompt);
+  // On a phone the parachute's own button is folded away with the systems: where the hint asks for it, it is the button.
+  prompt.addEventListener('click', () => {
+    if (prompt.classList.contains('tap')) document.getElementById(armChutes.button)?.click();
+  });
 
   const pause = document.getElementById('flightPause');
   let spunAt = -Infinity;
@@ -274,6 +278,9 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         promptKey.hidden = !next.key;
         promptText.textContent = next.text;
         prompt.classList.toggle('warn', 'level' in next && next.level === 'warn');
+        const tap = touch && next.key === CHUTE_KEY;
+        prompt.classList.toggle('tap', tap);
+        prompt.setAttribute('role', tap ? 'button' : 'status');
       }
     }
     const charge = attitudeReading(f)?.battery ?? null;

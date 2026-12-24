@@ -4,6 +4,8 @@
 export const HAZE = {height: 6000, dense: 1 / 36000};
 /** The dust's light against the sun's. */
 const DUST_LIGHT = 0.58;
+const NIGHT = [0.014, 0.015, 0.019] as const;
+const vec = (v: readonly number[]): string => `vec3(${v.join(',')})`;
 const H = HAZE.height.toFixed(1);
 /** The sun's light through the dust at a height, by the sine of the sun's height: as dustSun() in the shader. */
 export function dustSun(mu: number, high: number): [number, number, number] {
@@ -32,10 +34,15 @@ export function dustBefore(
     near = Math.max(toward, 0),
     low = 1 - ramp(mu, 0, 0.35),
     cool = near ** 18 * (0.35 + 0.9 * low) + near ** 90 * 0.6,
-    k = DUST_LIGHT * ramp(mu, -0.2, 0.12) * (1 - through),
-    of = (day: number, dusk: number, blue: number) =>
-      k * ((day + (dusk - day) * low) * (0.75 + 0.35 * near) + blue * cool);
-  return {light: [of(0.74, 0.56, 0.42), of(0.46, 0.31, 0.56), of(0.26, 0.18, 0.78)], through};
+    by = ramp(mu, -0.2, 0.12),
+    of = (day: number, dusk: number, blue: number, night: number) =>
+      DUST_LIGHT *
+      (1 - through) *
+      (by * ((day + (dusk - day) * low) * (0.75 + 0.35 * near) + blue * cool) + (1 - by) * night);
+  return {
+    light: [of(0.74, 0.56, 0.42, NIGHT[0]), of(0.46, 0.31, 0.56, NIGHT[1]), of(0.26, 0.18, 0.78, NIGHT[2])],
+    through
+  };
 }
 /** Needs `sunDir`. */
 export const redAirGLSL = `
@@ -46,7 +53,8 @@ vec3 dustGlow(vec3 rd,vec3 up){
   vec3 tan_=mix(vec3(.74,.46,.26),vec3(.56,.31,.18),low);
   // Fine dust sends blue light straight on: a cool glow round the sun, wide and plain when it is low.
   vec3 cool=vec3(.42,.56,.78)*(pow(toward,18.)*(.35+.9*low)+pow(toward,90.)*.6);
-  return (tan_*(.75+.35*toward)+cool)*day;
+  // By night a trace of light stays in it: the land stands dark against the sky.
+  return (tan_*(.75+.35*toward)+cool)*day+${vec(NIGHT)}*(1.-day);
 }
 vec3 dustSun(float mu,float high){
   float thick=.2*exp(-high/${H})/max(mu+.06,.06);

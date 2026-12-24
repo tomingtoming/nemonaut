@@ -110,7 +110,7 @@ export class LiveryLook {
       u.zoneField.value[i].fromArray(z.field);
       u.zoneEdge.value[i].set(z.at, z.half, between?.[0] ?? -1e3, between?.[1] ?? 1e3);
       u.zoneMore.value[i].set(bend?.by ?? 0, bend?.from ?? 0, bend?.ahead ? -1 : 1, z.quarters ?? 0);
-      u.zoneUse.value[i].set(z.on, SLOTS[z.slot], z.flat ? 1 : 0, 0);
+      u.zoneUse.value[i].set(z.on, SLOTS[z.slot], z.flat ? 1 : 0, z.wet ? 1 : 0);
     });
     const wanted = livery.name + '|' + livery.number;
     if (!this.atlas || this.written !== wanted) {
@@ -127,7 +127,9 @@ export class LiveryLook {
     u.craftBuild.value.set(build, frame.width, frame.length, frame.span);
     // Where the hull begins to be wrapped in foil, for a design that says so by one line across it.
     const wrapped =
-      scheme.secondMaterial === 'foil' ? zones.find(z => z.slot === 'second' && z.field[0] === 1) : undefined;
+      scheme.secondMaterial === 'foil'
+        ? zones.find(z => z.slot === 'second' && z.field[0] === 1 && !z.field[2])
+        : undefined;
     u.craftEnds.value.set(frame.nose, frame.tail, frame.height, wrapped ? wrapped.at - wrapped.half : 1e6);
     u.buildSeam.value.fromArray(BUILDS[build].seam);
     u.buildPanel.value.fromArray(BUILDS[build].panel);
@@ -190,7 +192,7 @@ uniform vec4 liveryCoat[3]; // roughness, metalness, clear coat, pattern
 uniform vec4 zoneField[${MAX_ZONES}];
 uniform vec4 zoneEdge[${MAX_ZONES}]; // at, half width, from station, to station
 uniform vec4 zoneMore[${MAX_ZONES}]; // bend, bend from, way, quarters
-uniform vec4 zoneUse[${MAX_ZONES}]; // families, slot, flat
+uniform vec4 zoneUse[${MAX_ZONES}]; // families, slot, flat, wet
 uniform int zoneCount;
 uniform vec4 markBox[${MAX_MARKS}]; // station, across, half length, half height
 uniform vec4 markUv[${MAX_MARKS}];
@@ -203,15 +205,18 @@ uniform vec4 craftEnds;
 uniform vec4 buildSeam;
 uniform vec4 buildPanel;
 uniform float liveryWear; // 0 new, 1 worn
-struct Paint { vec3 color; vec4 coat; };
+struct Paint { vec3 color; vec4 coat; float ground; }; // ground: 1 where only the first colour lies, no zone and no mark
 /** 1 where a mark of the livery stands: rivets, seams and tape keep off it. */
 float liveryMarked = 0.0;
+/** How far (m) under the edge of what lies in the water; below 0: in the air. */
+float liveryWet = -1.0;
 float paintEdge(float d) { return clamp(0.5 + d / max(fwidth(d), 1e-5), 0.0, 1.0); }
 /** The paint at a point of paint space: q (a, s, h), up its normal's h (on a fin its s), family one of 1, 2, 4, 8; marks 0: none. */
 Paint liveryPaint(vec3 q, float up, int family, float marks) {
   Paint p;
   p.color = liveryColor[0];
   p.coat = liveryCoat[0];
+  p.ground = 1.0;
   vec4 f = vec4(q.x, abs(q.y), q.z, length(q.yz));
   for (int i = 0; i < ${MAX_ZONES}; i++) {
     if (i >= zoneCount) break;
@@ -222,7 +227,9 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
     float cover = paintEdge(d) * paintEdge(min(q.x - edge.z, edge.w - q.x));
     if (more.w != 0.0) cover *= paintEdge((abs(q.y) - abs(q.z)) * more.w);
     int slot = int(zoneUse[i].y);
-    p.color = mix(p.color, liveryColor[slot] * (1.0 - 0.6 * zoneUse[i].z), cover);
+    liveryWet = mix(liveryWet, zoneUse[i].w > 0.5 ? max(d, 0.0) : -1.0, step(0.5, cover));
+    p.color = mix(p.color, liveryColor[slot] * (1.0 - 0.82 * zoneUse[i].z), cover);
+    p.ground = mix(p.ground, slot == 0 ? 1.0 : 0.0, cover);
     vec4 coat = liveryCoat[slot];
     // Anti-glare paint: black and flat whatever the finish.
     if (zoneUse[i].z > 0.5) coat = vec4(0.85, 0.0, 0.0, 0.0);
@@ -290,7 +297,7 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
       float edge2 = max(off2.x, off2.y), pxP = max(length(fwidth(q)), 1e-5), in2 = clamp(0.5 - edge2 / pxP, 0.0, 1.0);
       vec3 face_ = vec3(0.68, 0.67, 0.64);
       face_ = mix(face_, vec3(0.05), clamp(0.5 + (edge2 + 0.006) / pxP, 0.0, 1.0));
-      p.color = mix(p.color, face_, in2); p.coat = mix(p.coat, vec4(0.4, 0.0, 0.2, 0.0), in2);
+      p.color = mix(p.color, face_, in2); p.coat = mix(p.coat, vec4(0.4, 0.0, 0.2, 0.0), in2); p.ground *= 1.0 - in2;
       inks -= ${PLATE};
     }
     int slot = away ? inks / 5 : inks % 5;
@@ -298,7 +305,7 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
     // The sun of the emblem is in the third colour, where that shows on the ground it stands on.
     if (markUse[hit].w > 0.5 && distance(liveryColor[2], p.color) > 0.16) ink = mix(ink, liveryColor[2], cover.b);
     p.color = mix(p.color, ink, cover.r);
-    p.coat = mix(p.coat, vec4(min(liveryCoat[0].x, 0.5), 0.0, liveryCoat[0].z, 0.0), cover.r);
+    p.coat = mix(p.coat, vec4(min(liveryCoat[0].x, 0.5), 0.0, liveryCoat[0].z, 0.0), cover.r); p.ground *= 1.0 - cover.r;
   }
   return p;
 }

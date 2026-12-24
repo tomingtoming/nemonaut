@@ -21,6 +21,31 @@ export function shapeGround(id: string, field: HeightField | null): void {
   if (field) fields.set(id, field);
   else fields.delete(id);
 }
+const prints = new Map<HeightField, string>();
+/**
+ * A short mark of a body's ground, from its heights at places all over it: a save keeps the one a craft stood on, so
+ * that a later game knows whether that ground has been reshaped. '' where the ground is the ball.
+ */
+export function groundPrint(id: string): string {
+  const field = fields.get(id);
+  if (!field) return '';
+  let print = prints.get(field);
+  if (print === undefined) {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < 400; i++) {
+      // (Spread evenly over the ball; heights to a quarter of a metre.)
+      const x = 1 - (2 * i + 1) / 400,
+        round = Math.sqrt(1 - x * x),
+        turn = i * 2.399963229728653;
+      hash = Math.imul(
+        hash ^ Math.round(4 * field(x, round * Math.cos(turn), round * Math.sin(turn))),
+        0x01000193
+      );
+    }
+    prints.set(field, (print = (hash >>> 0).toString(36)));
+  }
+  return print;
+}
 type Body = Pick<CelestialBody, 'id' | 'radius'>;
 const slope = [0, 0, 0];
 /** No ground of the body stands higher over the ball than this (m). */
@@ -72,6 +97,28 @@ export function reliefAt(unit: T.Vector3, body: Pick<CelestialBody, 'id'>): numb
 /** The ground under a point in space, metres over the ball. */
 export function groundHeight(point: T.Vector3, time = 0, body: Body = referenceBody(point, time)): number {
   return groundUnder(point, time, body)?.height ?? 0;
+}
+/**
+ * From the ground under a point: how high the land stands in a level direction (the tangent of the angle, from 3 to
+ * 40 km off). For the choice of a view.
+ */
+export function skylineFrom(point: T.Vector3, time: number, body: Body): (level: T.Vector3) => number {
+  const back = surfaceOrientation(time, body).invert(),
+    from = point.clone().sub(bodyState(body, time).position).normalize().applyQuaternion(back),
+    here = reliefAt(from, body),
+    way = new T.Vector3(),
+    at = new T.Vector3();
+  return level => {
+    way.copy(level).applyQuaternion(back);
+    let most = -1;
+    for (const far of [3000, 6000, 12000, 22000, 40000]) {
+      at.copy(from)
+        .addScaledVector(way, far / body.radius)
+        .normalize();
+      most = Math.max(most, (reliefAt(at, body) - here - far ** 2 / (2 * body.radius)) / far);
+    }
+    return most;
+  };
 }
 export interface GroundUnder {
   /** Metres over the ball. */

@@ -11,6 +11,7 @@ import {examples} from '../dist/examples.js';
 import {payloadThroughShell, shellAbout, stowedLeg} from '../dist/enclosed.js';
 import {isFolded} from '../dist/solar-wings.js';
 import {buildSkin} from '../dist/shape-mesh.js';
+import {feetOf} from '../dist/deck-contact.js';
 import {stowPose} from '../dist/leg-stow.js';
 import {Flight} from '../dist/core.js';
 import {partRotation} from '../dist/part-frame.js';
@@ -266,4 +267,12 @@ test('no sample hangs over the floor of its hall, and the lander stands on its p
     rest[0] > pads[0] + 0.1,
     `${rest[1]} at ${rest[0].toFixed(2)} m, the pads at ${pads[0].toFixed(2)} m`
   );
+});
+
+test('the wheels of every sample aircraft stand on one plane', () => {
+  for (const kind of ['sport-jet', 'regional-twin', 'heavy-lifter']) {
+    const heights = feetOf(preset(kind)).map(f => f.y);
+    assert.ok(heights.length >= 3, kind);
+    assert.ok(Math.max(...heights) - Math.min(...heights) < 0.002, `${kind}: ${heights}`);
+  }
 });

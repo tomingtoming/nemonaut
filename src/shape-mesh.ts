@@ -21,7 +21,7 @@ import {cutSkin, wingSkins} from './skin-wing.js';
 /** 0 finest (tier high, near) … 2 coarsest (tier low, or far away). */
 export type SkinLod = 0 | 1 | 2;
 /** What a piece of skin is, for its material and its motion. */
-export type SkinRole = 'skin' | 'fillet' | 'moving' | 'door' | 'spoiler';
+export type SkinRole = 'skin' | 'fillet' | 'moving' | 'door' | 'spoiler' | 'glass';
 export interface SkinPiece {
   role: SkinRole;
   geometry: T.BufferGeometry;
@@ -55,6 +55,8 @@ export interface SkinSurroundings {
   wrapped?: true;
   /** It is a piece of an aircraft's fuselage (skin-structure.ts). */
   fuselage?: true;
+  /** Lane E: its flight deck has panes one looks through, instead of painted ones (skin-flightdeck.ts). */
+  glazed?: true;
   /** The raceway and feed line of a rocket's stage run over this part. */
   runs?: Runs;
 }
@@ -83,11 +85,17 @@ export function buildSkin(shape: PartShape, around: SkinSurroundings = {}, lod: 
     diverterSheets(weld, shape, around.bodies ?? [], lod);
     if (around.above) strapSheet(weld, shape, around.above, lod);
     if (around.fuselage) fuselageSheets(weld, shape, lod);
-    if (!shape.bay)
+    if (!shape.bay) {
+      const glass = new Grid();
       return [
-        ...piece('skin', bodySkins(shape, lod, around.runs, undefined, around.wrapped)),
-        ...piece('fillet', weld)
+        ...piece(
+          'skin',
+          bodySkins(shape, lod, around.runs, undefined, around.wrapped, around.glazed && glass)
+        ),
+        ...piece('fillet', weld),
+        ...piece('glass', glass)
       ];
+    }
     const {grid, doors} = holdSkins(shape, shape.bay, lod);
     return [
       ...piece('skin', bodySkins(shape, lod, undefined, grid)),

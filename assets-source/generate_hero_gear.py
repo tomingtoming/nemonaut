@@ -113,7 +113,7 @@ def wheel(p, x, R, w, rim, brake_side):
     plain = (lambda prof: [q[:2] for q in prof]) if many else (lambda prof: prof)  # without the small chamfers
     h = w / 2 - (.0014 if p.fine else 0)  # the lettering stands proud of the widest line
     f = move(x, 0, 0) @ turn('Z', -math.pi / 2)  # local Y = X
-    n = (40 if len(p.wheels) > 2 else 56 if many else 72 if .3 < R < .5 else 64) if p.fine else (16 if len(p.wheels) > 2 else 24) if many else 32
+    n = (40 if len(p.wheels) > 2 else 48 if many else 72 if .3 < R < .5 else 64) if p.fine else (16 if len(p.wheels) > 2 else 28) if many else 32
     side = R - rim
     if p.fine:
         half = [(-h * .60, rim * .985), (-h * .74, rim * 1.02), (-h * .90, rim + side * .13), (-h, rim + side * .45), (-h * .97, rim + side * .72), (-h * .925, rim + side * .83),
@@ -455,8 +455,11 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
             hw = width / 2 + clear + .02
             z0, z1 = axles[-1] - R - clear, axles[0] + R + clear
             opening(p, [(-hw, hw, z0, z1, 1.88)], reach)
-            for s_, name in ((-1, 'GearDoorL'), (1, 'GearDoorR')):
-                lid(p, name, *((-hw, 0) if s_ < 0 else (0, hw)), z0, z1, s_ * hw, reach)
+            # Three doors a side: the short ones by the leg stay open, the long ones over the wheels close behind them.
+            mid = strut * 3.7
+            for s_, side in ((-1, 'L'), (1, 'R')):
+                for name, a, b in (('GearDoorAft', z0, -mid), ('GearDoor', -mid, mid), ('GearDoorFront', mid, z1)):
+                    lid(p, name + side, *((-hw, 0) if s_ < 0 else (0, hw)), a, b, s_ * hw, reach)
         elif inward:
             room = well(lx, top, reach, R, width, axles, knee.z - strut * .45, U.y)
             hz = strut * 2.75 + .012
@@ -477,10 +480,16 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
             zs_ = span + strut * 2.2
             depth = top + top * math.sin(past) + R - reach + .15
             opening(p, [(mid_ - hw, mid_ + hw, z0, z1, depth)], reach)
-            for s_, name in ((-1, 'GearDoor%sL'), (1, 'GearDoor%sR')):
+            # What is open while the leg is down: as much as the brace ahead of it and the jack behind it pass through. The rest
+            # shuts again.
+            cross = lambda lo, hi: max(0, min(1, (reach - lo) / (hi - lo)))
+            fore = strut * 1.25 + (span - strut * 1.25) * cross(by, top - strut * .2) + strut * 1.4
+            aft = -(strut * 1.15 + (span * .8 - strut * 1.15) * cross(reach - strut * 1.6, top - strut * .3)) - strut * 1.2
+            fore, aft = min(fore, z1 - .1), max(aft, z0 + .08)
+            for s_, side in ((-1, 'L'), (1, 'R')):
                 x0, x1 = (mid_ - hw, mid_) if s_ < 0 else (mid_, mid_ + hw)
-                lid(p, name % '', x0, x1, z0, zs_, mid_ + s_ * hw, reach)
-                lid(p, name % 'Front', x0, x1, zs_, z1, mid_ + s_ * hw, reach)
+                for name, a, b in (('GearDoorAft', z0, aft), ('GearDoor', aft, fore), ('GearDoorFront', fore, z1)):
+                    lid(p, name + side, x0, x1, a, b, mid_ + s_ * hw, reach)
     if not p.fine:
         # Places of the pieces only the detailed level draws: the game takes the leg's mechanism from the light one.
         if fold != 'up':
@@ -583,10 +592,12 @@ def lid(p, name, x0, x1, z0, z1, hinge, reach, hang=True):
     ribs, hinge arms. `hinge`: the X of its turning edge."""
     p.origins[name] = (hinge, reach, (z0 + z1) / 2)
     p.apart.add(name)
+    p.soften[name] = .3  # few points between many ribs: their shade would lie in clouds
     w, L = x1 - x0, z1 - z0
     g, T_ = .0045, max(.024, min(.05, .06 * w))
-    nx = (max(4, min(9, round(w / .07))) if p.fine else 3) + 1
-    nz = (max(5, min(24, round(L / .09))) if p.fine else 6) + 1
+    many = getattr(p, 'many', False)
+    nx = (max(4, min(9, round(w / (.14 if many else .07)))) if p.fine else 2 if many else 3) + 1
+    nz = (max(5, min(24, round(L / (.15 if many else .09)))) if p.fine else (3 if L > 1.2 else 2) if many else 6) + 1
     xs = [x0 + g + (w - 2 * g) * j / (nx - 1) for j in range(nx)]
     zs = [z0 + g + (L - 2 * g) * i / (nz - 1) for i in range(nz)]
     s = 1 if hinge < (x0 + x1) / 2 else -1  # the way the door reaches from its hinge
@@ -606,18 +617,19 @@ def lid(p, name, x0, x1, z0, z1, hinge, reach, hang=True):
                 out.append(V((x, reach + y, z)))
             return out
         edge = inset(0, T_)
-        # Its edge is bare: seen from the side a door shows how thick it is.
-        strip(p, rim_, edge, 'aluminium', away)
+        # Its edge is bare: seen from the side a door shows how thick it is. One that shuts again behind the leg is
+        # dark there: its joint is a line, not a bright wire.
+        strip(p, rim_, edge, 'graphite' if any(k in name for k in ('Front', 'Aft', 'Well')) else 'aluminium', away)
         if p.fine:
             a, b, d = inset(.012, T_), inset(.016, T_ + .004), inset(.026, T_ + .004)
             e, f_ = inset(.03, T_), inset(.045, .006)
             up = lambda q: V((0, 1, 0))
-            for u, v, m, want in ((edge, a, 'gloss', up), (a, b, 'rubber', up), (b, d, 'rubber', up), (d, e, 'rubber', up), (e, f_, 'gloss', up)):
+            for u, v, m, want in ((edge, e, 'rubber', up), (e, f_, 'gloss', up)) if many else ((edge, a, 'gloss', up), (a, b, 'rubber', up), (b, d, 'rubber', up), (d, e, 'rubber', up), (e, f_, 'gloss', up)):
                 strip(p, u, v, m, want)
         pan = [V((min(max(q.x, x0 + g + .045), x1 - g - .045), reach + (.006 if p.fine else T_), min(max(q.z, z0 + g + .045), z1 - g - .045))) if p.fine else V((q.x, reach + T_, q.z)) for q in outer]
-        p.add(pan, faces, 'gloss' if p.fine else 'cowl', flip=True)
+        p.add(pan, faces, 'gloss', flip=True)
         if p.fine:
-            count = max(2, round(L / .17))
+            count = max(2, round(L / (.26 if many else .17)))
             for i in range(1, count):
                 z = z0 + L * i / count
                 run = [V((min(max(x, x0 + .035), x1 - .035), reach + .012, z)) for x in xs]
@@ -631,6 +643,14 @@ def lid(p, name, x0, x1, z0, z1, hinge, reach, hang=True):
                     q = V((hinge, reach, z))
                     arm = [q + V((s * .10, .022, 0)), q + V((s * .05, .045, 0)), q + V((s * .012, .062, 0)), q + V((-s * .012, .052, 0)), q + V((-s * .004, .018, 0))]
                     p.sweep(arm, [(-.011, -.008), (.011, -.008), (.011, .008), (-.011, .008)], 'cadmium', [(0, 0, 1)] * 5)
+        if p.fine and hang and w > .1:
+            # Its jack: from the pan up into the bay, as it stands when the door hangs open.
+            k = min(1, w / .6)
+            for z in ((z0 + z1) / 2,) if L < 1.3 else (z0 + L * .22, z0 + L * .78):
+                a, b = V((hinge + s * w * .52, reach + .03, z)), V((hinge - s * .108 * k, reach + .155 * k, z))
+                p.box(tuple(a), (.05 * k, .03, .06 * k), 'cadmium', .003 * k)
+                p.pipe([a, a.lerp(b, .55)], .004 + .007 * k, 'chrome', 10, 0, ('lug', 'in'))
+                p.pipe([a.lerp(b, .5), b], .006 + .013 * k, 'anodBlack', 12, 0, ('outlet', 'outlet'))
         if p.fine and hang and w > .2:
             # Latch handle's red mark.
             p.box((x0 + w * (.8 if s > 0 else .2), reach - .0004, z0 + L * .3), (.012, .001, .05), 'tag', 0)
@@ -719,7 +739,7 @@ SPECS = {
     'gearMainTwinBody': dict(R=.35, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.07, travel=.36, fold='forward', kind='main'),
     'gearMainTwin': dict(R=.35, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.07, travel=.36, fold='inward', kind='main'),
     # Heavy lifter.
-    'gearNoseHeavy': dict(R=.70, w=.40, track=.70, axles=(0,), reach=1.9, sink=.34, strut=.14, travel=.5, fold='forward', kind='nose', lift=.15),
+    'gearNoseHeavy': dict(R=.60, w=.40, track=.70, axles=(0,), reach=1.9, sink=.34, strut=.14, travel=.5, fold='forward', kind='nose', lift=.05),
     'gearBogie': dict(R=.6, w=.42, track=.98, axles=(1.32, 0, -1.32), reach=1.9, sink=.34, strut=.14, travel=.5, fold='inward', kind='bogie'),
     'gearBogieBody': dict(R=.74, w=.46, track=.94, axles=(1.32, -1.32), reach=1.9, sink=.34, strut=.155, travel=.5, fold='up', kind='bogie', lift=.14),
 }

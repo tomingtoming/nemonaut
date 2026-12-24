@@ -5,7 +5,9 @@ import {partMass, partRotation} from './aero.js';
 import {inertiaAbout} from './vessel-inertia.js';
 import {DOCK_LIMITS} from './docking-limits.js';
 import {centerOfMass} from './center-of-mass.js';
-import {recordFailure} from './failure-events.js';
+import {contactShapes, type ContactArgs} from './contact-shapes.js';
+import {blowBreaks, breakParts, explodes, pressParts, stepRams} from './stage-ram.js';
+import {petalShroud} from './shroud-petals.js';
 import type {Flight, FlightPart} from './core.js';
 
 /** One resolved vessel-vessel contact pass (VESSEL_COLLISION.onContact receives it). */
@@ -18,7 +20,9 @@ export interface VesselContactEvent {
 /** A collider of a vessel in the pair query: its owning part and the engine's shape arguments. */
 interface ContactShape {
   part: FlightPart | undefined;
-  args: [number, number, number, number, number, number, number, number, number, number, number];
+  args: ContactArgs;
+  /** The part and the number of the shape in it: the same from one step to the next. */
+  key: string;
 }
 /** A contact point between two vessels (world position, normal from a to b, signed gap). */
 interface VesselContact {
@@ -60,9 +64,32 @@ export const VESSEL_COLLISION: VesselCollisionSettings = {
   iterations: 4,
   impactSpeed: 9
 };
-// Pairs that were already touching when first seen (fresh stages, fracture fragments, restored
-// saves) do not collide until they have separated once.
-const ignored = new Map<string, boolean>();
+// Vessels that overlap when they are first seen together (fresh stages, fragments, restored saves) may keep that
+// overlap, pair of shapes by pair of shapes: it is what stood inside the other as they were joined. It can only
+// shrink. Pressed deeper than that, or once clear, the two are as solid to each other as any.
+interface Pair {
+  allowed: Map<string, number>;
+  /** Fittings that stood in the other vessel's skin (a strut, a clamp): they slide out of it, and are solid once clear. */
+  stuck: Set<string>;
+  /** They were joined a moment ago, or are pieces of one: a stage and what it was let go from. */
+  kin: boolean;
+  /** Pieces of one crash that are not clear of each other yet. */
+  adrift: boolean;
+}
+const pairs = new Map<string, Pair>();
+const clear = (): Pair => ({allowed: new Map(), stuck: new Set(), kin: false, adrift: false});
+/** A piece of a craft that broke on the ground, in the air or on another one; not of one its own stage has rammed. */
+const isWreckage = (v: Flight): boolean => {
+  const last = v.failureEvents.at(-1);
+  return !!last && !last.origin;
+};
+/** A small part that carries, holds and pushes nothing. */
+const isFitting = (p: FlightPart): boolean => {
+  const d = spec(p);
+  return d.mass < 100 && !d.fuel && !d.thrust && !d.control;
+};
+/** Below this depth (m) two shapes touch, they do not stand in each other. */
+const TOUCH = 0.02;
 const key = (a: Flight, b: Flight) =>
   a.vesselId < b.vesselId ? a.vesselId + '|' + b.vesselId : b.vesselId + '|' + a.vesselId;
 // A rebuilt part gets a new Collider. Pose and mass of the vessel can change independently.
@@ -94,14 +121,52 @@ function shapes(v: Flight): ContactShape[] {
   for (const [id, group] of v.colliderGroups) for (const {collider} of group) owner.set(collider.handle, id);
   const parts = new Map<string, FlightPart>();
   for (const p of v.parts) if (!parts.has(p.id)) parts.set(p.id, p);
-  const out: ContactShape[] = [];
+  const out: ContactShape[] = [],
+    count = new Map<string, number>(),
+    add = (part: FlightPart | undefined, args: ContactShape['args']) => {
+      const id = part?.id ?? '',
+        n = count.get(id) ?? 0;
+      count.set(id, n + 1);
+      out.push({part, args, key: id + '.' + n});
+    },
+    walled = new Set<string>();
+  for (const p of v.parts) {
+    const walls = petalShroud(v.parts, p) ? [] : contactShapes(p);
+    if (!walls) continue;
+    walled.add(p.id);
+    for (const args of walls) add(p, args);
+  }
   for (let i = 0; i < v.body.numColliders(); i++) {
     const c = v.body.collider(i),
       id = owner.get(c.handle);
-    out.push({part: id === undefined ? undefined : parts.get(id), args: contactArgs(c)});
+    if (id !== undefined && walled.has(id)) continue;
+    add(id === undefined ? undefined : parts.get(id), contactArgs(c));
   }
   vesselShapes.set(v.colliderGroups, {parts: v.parts, shapes: out});
   return out;
+}
+const centresA: number[] = [],
+  spot = new T.Vector3();
+/** Whether the balls round any two of their shapes meet: told by arithmetic alone, before the engine is asked. */
+function anyNear(a: Flight, sa: readonly ContactShape[], b: Flight, sb: readonly ContactShape[]): boolean {
+  const reach = (s: ContactShape) => (s.args[0] ? s.args[1] : Math.hypot(s.args[1], s.args[2], s.args[3]));
+  centresA.length = 0;
+  for (const s of sa) {
+    spot.set(s.args[4], s.args[5], s.args[6]).applyQuaternion(a.q);
+    centresA.push(spot.x, spot.y, spot.z, reach(s));
+  }
+  for (const s of sb) {
+    spot.set(s.args[4], s.args[5], s.args[6]).applyQuaternion(b.q).add(b.pos).sub(a.pos);
+    const r = reach(s) + VESSEL_COLLISION.prediction;
+    for (let i = 0; i < centresA.length; i += 4) {
+      const x = centresA[i] - spot.x,
+        y = centresA[i + 1] - spot.y,
+        z = centresA[i + 2] - spot.z,
+        far = centresA[i + 3] + r;
+      if (x * x + y * y + z * z <= far * far) return true;
+    }
+  }
+  return false;
 }
 /** The collider sets whose shapes the pair query currently holds (side 0 and 1), to resend only poses. */
 let loaded: {
@@ -150,13 +215,16 @@ export function resolveVesselCollisions(vessels: readonly Flight[], dt: number):
   for (let i = 0; i < live.length; i++)
     for (let j = i + 1; j < live.length; j++) {
       const a = live[i],
-        b = live[j],
-        k = key(a, b);
+        b = live[j];
+      // Wreckage in the air flies through itself: nobody follows its pieces, and there can be many.
+      if (a.failureDynamics && b.failureDynamics && !a.telemetry.groundContact && !b.telemetry.groundContact)
+        continue;
+      const k = key(a, b);
       if (
         a.pos.distanceTo(b.pos) >
         a.world.collisionRadius() + b.world.collisionRadius() + VESSEL_COLLISION.prediction
       ) {
-        ignored.delete(k);
+        pairs.delete(k);
         continue;
       }
       seen.add(k);
@@ -164,6 +232,10 @@ export function resolveVesselCollisions(vessels: readonly Flight[], dt: number):
         sb = shapes(b),
         origin = a.pos.clone(),
         offset = b.pos.clone().sub(origin);
+      if (!anyNear(a, sa, b, sb)) {
+        pairs.set(k, clear());
+        continue;
+      }
       if (loaded?.pair !== pair || loaded.a !== a.colliderGroups || loaded.b !== b.colliderGroups) {
         loaded = null;
         pair.pair_reset();
@@ -180,27 +252,66 @@ export function resolveVesselCollisions(vessels: readonly Flight[], dt: number):
         throw Error('Rust物理: vessel contact pose rejected');
       const count = pair.pair_query(VESSEL_COLLISION.prediction);
       if (!Number.isInteger(count)) throw Error('Rust物理: vessel contact query failed');
-      const contacts: VesselContact[] = [];
+      let known = pairs.get(k);
+      const fresh = !known,
+        contacts: VesselContact[] = [],
+        deepest = new Map<string, number>(),
+        found: {key: string; contact: VesselContact}[] = [];
+      if (!known) pairs.set(k, (known = clear()));
       for (let c = 0; c < count; c++) {
         const read = (f: number) => pair.pair_read(c, f),
-          pa = sa[read(7)].part,
-          pb = sb[read(8)].part;
-        if (dockingFaces(a, pa, b, pb)) continue;
-        contacts.push({
-          point: new T.Vector3(read(0), read(1), read(2)).add(origin),
-          normal: new T.Vector3(read(3), read(4), read(5)).normalize(),
-          distance: read(6),
-          parts: [pa, pb]
+          ca = sa[read(7)],
+          cb = sb[read(8)];
+        if (dockingFaces(a, ca.part, b, cb.part)) continue;
+        const at = ca.key + '|' + cb.key,
+          distance = read(6);
+        deepest.set(at, Math.max(deepest.get(at) ?? 0, -distance));
+        found.push({
+          key: at,
+          contact: {
+            point: new T.Vector3(read(0), read(1), read(2)).add(origin),
+            normal: new T.Vector3(read(3), read(4), read(5)).normalize(),
+            distance,
+            parts: [ca.part, cb.part]
+          }
         });
       }
-      if (!ignored.has(k)) ignored.set(k, contacts.length > 0);
-      if (!contacts.length) {
-        ignored.set(k, false);
-        continue;
+      const {allowed} = known;
+      if (fresh) {
+        // What a crash has just broken off flies through its neighbours until it is clear of them.
+        const wreckage = isWreckage(a) && isWreckage(b);
+        known.kin = found.length > 0 && !wreckage;
+        known.adrift = found.length > 0 && wreckage;
+        for (const [at, depth] of deepest) if (depth > TOUCH) allowed.set(at, depth);
+        for (const {contact} of found)
+          if (contact.distance < -TOUCH)
+            for (const p of contact.parts) if (p && isFitting(p)) known.stuck.add(p.id);
+      } else
+        for (const [at, depth] of allowed) {
+          const now = deepest.get(at) ?? 0;
+          if (now <= TOUCH) allowed.delete(at);
+          else if (now < depth) allowed.set(at, now);
+        }
+      if (!found.length) known.adrift = false;
+      if (known.adrift) continue;
+      const {stuck} = known;
+      if (stuck.size)
+        for (const id of stuck)
+          if (!found.some(({contact: {parts}}) => parts.some(p => p?.id === id))) stuck.delete(id);
+      for (const {key: at, contact} of found) {
+        if (stuck.size && contact.parts.some(p => p && stuck.has(p.id))) continue;
+        const inside = allowed.get(at) ?? 0;
+        if (inside) {
+          contact.distance += inside;
+          // Still inside, and no deeper.
+          if (contact.distance > -VESSEL_COLLISION.slop) continue;
+        }
+        contacts.push(contact);
       }
-      if (ignored.get(k)) continue;
+      if (!contacts.length) continue;
       const A = body(a),
         B = body(b);
+      const pressed = new Map<FlightPart, number>();
       let impact: {speed: number; contact?: VesselContact} = {speed: 0};
       for (let pass = 0; pass < VESSEL_COLLISION.iterations; pass++)
         for (const c of contacts) {
@@ -214,6 +325,7 @@ export function resolveVesselCollisions(vessels: readonly Flight[], dt: number):
           if (pass === 0 && -vn > impact.speed) impact = {speed: -vn, contact: c};
           const jn = -closing / effectiveMass(A, B, rA, rB, n),
             normalImpulse = n.clone().multiplyScalar(jn);
+          for (const p of c.parts) if (p) pressed.set(p, (pressed.get(p) ?? 0) + jn / dt);
           applyImpulse(A, rA, normalImpulse, -1);
           applyImpulse(B, rB, normalImpulse, 1);
           const after = velocityAt(B, rB).sub(velocityAt(A, rA)),
@@ -240,17 +352,37 @@ export function resolveVesselCollisions(vessels: readonly Flight[], dt: number):
       events.push(event);
       VESSEL_COLLISION.onContact?.(event);
       const hit = impact.contact;
-      if (hit && impact.speed > VESSEL_COLLISION.impactSpeed)
-        for (const [v, p] of [
-          [a, hit.parts[0]],
-          [b, hit.parts[1]]
-        ] as const) {
-          if (!p || v.failureDynamics) continue;
-          recordFailure(v, p, 'impact', {speed: impact.speed, position: hit.point.clone()});
-          v.crashed = true;
-          v.fractureParts([p.id]);
-        }
+      if (!hit) continue;
+      // The blow, weighed by its energy between vessels just let go of each other (stage-ram.ts); faster than
+      // impactSpeed it breaks whatever it meets.
+      const energy =
+          impact.speed ** 2 /
+          2 /
+          effectiveMass(A, B, hit.point.clone().sub(A.center), hit.point.clone().sub(B.center), hit.normal),
+        fast = impact.speed > VESSEL_COLLISION.impactSpeed;
+      for (const [v, part, other] of [
+        [a, hit.parts[0], b],
+        [b, hit.parts[1], a]
+      ] as const) {
+        const broken = part
+          ? fast
+            ? {burst: explodes(v, part), spilt: false}
+            : known.kin
+              ? blowBreaks(v, part, impact.speed, energy)
+              : null
+          : null;
+        if (part && broken)
+          breakParts(
+            vessels,
+            v,
+            [{part, ...broken, speed: impact.speed, position: hit.point.clone()}],
+            // By a stage without a cabin or a probe, or by another craft.
+            other.parts.some(q => spec(q).control) || isWreckage(other) ? undefined : {by: 'stage'}
+          );
+      }
+      if (known.kin) pressParts(vessels, [a, b], pressed, dt);
     }
-  for (const k of ignored.keys()) if (!seen.has(k)) ignored.delete(k);
+  for (const k of pairs.keys()) if (!seen.has(k)) pairs.delete(k);
+  stepRams(live, dt, shapes);
   return events;
 }

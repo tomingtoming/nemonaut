@@ -80,6 +80,7 @@ async function fullyPainted(get, rocket) {
     base = paintCraft(rocket, livery),
     list = [
       ['painted', base, null],
+      ['material', paintCraft(rocket, {...livery, stuff: 'paint'}), null],
       ['worn', paintCraft(rocket, {...livery, wear: 0.9}), null],
       ['own-paint', paintParts(base, new Set([rocket[1].id]), {...livery, wear: 0}), null]
     ],

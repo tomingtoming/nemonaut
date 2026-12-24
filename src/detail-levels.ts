@@ -28,6 +28,9 @@ export const TRIANGLES = {high: 350000, medium: 130000, low: 60000} as const;
 export const SHADOW_PASSES = {high: 2, medium: 2, low: 1} as const;
 /** Triangles of detailed hero parts drawn at once, where nothing else is known of the craft. */
 export const DETAIL_BUDGET = 170000;
+/** What the detailed hero parts may always take, however much the rest of a large craft is (lane E: of a heavy lifter
+ * seen from beside its wheels nothing else was detailed than an engine at the picture's edge). */
+export const DETAIL_LEAST = 130000;
 /** How far (pixels) a skin may lie from its finest level, in the picture and in the shadows. */
 const SLACK = {shown: 0.7, shadow: 2.5, rough: {high: 8, medium: 10, low: 18}};
 /** Height in pixels (of the part's bounding sphere) from which a part is worth its detail, and below which it loses it. */
@@ -86,6 +89,8 @@ interface Detailed {
   shown: boolean;
   triangles: number;
   radius: number;
+  /** The same of all one sees of it: of a landing gear the leg over the wheel's box too (lane E). */
+  bulk: number;
   attached: () => void;
   /** This frame's: pixels per metre at the part (0: out of the picture), and the level of its skin. */
   scale: number;
@@ -159,6 +164,10 @@ function standIn(model: Model, which: 'mid' | 'far' | 'tiny' | 'dot' | 'shadow' 
           false
         ));
 }
+const bulkOf = (part: Shaped): number => {
+  const {size, leg} = spec(part);
+  return Math.hypot(size[0], size[1] / 2 + (leg?.reach ?? size[1] / 2), size[2]) / 2;
+};
 /**
  * Registers a part's visual `root` (its model clone `visual` somewhere below it), dressed. `attached` runs when the
  * detailed meshes of a hero part have joined: nodes only they have exist from then on.
@@ -188,6 +197,7 @@ export function fitDetail(
       shown: false,
       triangles: 0,
       radius: Math.hypot(...spec(part).size) / 2,
+      bulk: bulkOf(part),
       attached,
       scale: 0,
       level: 0
@@ -370,8 +380,11 @@ export function updateDetail(
     }
     if (d.fine) {
       ready.push(d);
+      ball.radius = 0.55 * d.radius;
+      // What only just reaches into the picture stands behind what one looks at.
+      const looked = d.scale && view.intersectsSphere(ball) ? 1 : 0.4;
       candidates.push({
-        pixels: (2 * d.radius * d.scale * Math.max(0.3, distance - d.radius)) / distance,
+        pixels: (looked * 2 * d.bulk * d.scale * Math.max(0.3, distance - d.radius)) / distance,
         triangles: d.triangles,
         fine: d.shown
       });
@@ -382,7 +395,10 @@ export function updateDetail(
   const least = light + SHADOW_PASSES[tier] * shadows;
   if (least > TRIANGLES[tier]) smallest = Math.min(MOST_PIXELS[tier], smallest * 1.12);
   else if (least < 0.8 * TRIANGLES[tier]) smallest = Math.max(FAR_PIXELS, smallest / 1.03);
-  const chosen = chooseDetail(candidates, TRIANGLES[tier] - SHADOW_PASSES[tier] * shadows - light);
+  const chosen = chooseDetail(
+    candidates,
+    Math.max(DETAIL_LEAST, TRIANGLES[tier] - SHADOW_PASSES[tier] * shadows - light)
+  );
   for (const [i, d] of ready.entries()) {
     if (chosen.has(i) === d.shown) continue;
     d.shown = !d.shown;

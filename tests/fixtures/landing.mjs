@@ -5,6 +5,8 @@ import {bodyById} from '../../dist/bodies.js';
 import {bodyState} from '../../dist/celestial.js';
 import {advanceCoastFleet} from '../../dist/coast-flight.js';
 import {groundVelocity} from '../../dist/lander-guidance.js';
+import {LEVEL_SECONDS} from '../../dist/auto-warp.js';
+import {landingWait} from '../../dist/landing-readout.js';
 import {motionOf} from '../../dist/rocket-landing.js';
 import {pointBelow, pointDistance} from '../../dist/surface-point.js';
 /** `r` and `v` relative to the body's centre; the nose along the flight. */
@@ -32,6 +34,21 @@ export const speedOf = f => {
   return m.v.sub(groundVelocity(body, m.r)).length();
 };
 /**
+ * The game's own time warp (auto-warp.ts): from 50 s of waiting on it goes on rails, as far as the pilot lets it, and the
+ * pilot is not asked on the way. A fixture that asks oftener hides what the pilot misses (Azuki, 2026-12-25). False
+ * where it has to be stepped.
+ */
+export function warped(f, pilot) {
+  const wait = landingWait(pilot, f);
+  if (!wait || wait.rails || !(wait.coast >= 100 * LEVEL_SECONDS) || !Number.isFinite(wait.coast))
+    return false;
+  const {advanced} = advanceCoastFleet(f, wait.coast, {maxSteps: 10000, passed: () => true});
+  if (!(advanced > 0)) return false;
+  f.step(1 / 120, {});
+  pilot.step(f, 1 / 120);
+  return true;
+}
+/**
  * Flies `pilot` (started) until it ends. `each(f, pilot)` runs before every stepped step and may return
  * {manual, input}. Returns what the touchdown was like.
  */
@@ -41,16 +58,7 @@ export function flyLanding(f, pilot, {each = () => null, most = 90000} = {}) {
   let touch = NaN,
     when = NaN;
   while (pilot.owner && f.universalTime - began < most) {
-    const waits = pilot.phase === 'wait' || pilot.phase === 'coast',
-      left = pilot.event - f.universalTime - 90;
-    if (waits && left > 30 && pilot.aim && pilot.off < 0.02 && f.omega.length() < 0.003) {
-      const {advanced} = advanceCoastFleet(f, Math.min(left, 300), {maxSteps: 10000, passed: () => true});
-      if (advanced > 0) {
-        f.step(1 / 120, {});
-        pilot.step(f, 1 / 120);
-        continue;
-      }
-    }
+    if (warped(f, pilot)) continue;
     const act = each(f, pilot);
     pilot.step(f, 1 / 120, act?.manual ?? false);
     if (pilot.phase !== 'down' && pilot.owner) {

@@ -1,7 +1,7 @@
 // Azuki as one sees it: rust and ochre dust on the level, bare rock in bands where it is steep, dark sand in the
 // dunes and on the canyon's floor, frost at the poles, all under thin dusty air. The shapes are azuki-ground.ts's,
 // read by every vertex of solid-ground.ts; here are the colours, the small things no wheel can feel, and the light.
-import {DUNES, GROUND_RADIUS, azukiGroundGLSL} from './azuki-ground.js';
+import {DUNES, GROUND_RADIUS, VOLCANO, azukiGroundGLSL} from './azuki-ground.js';
 import {HAZE, redAirGLSL} from './red-air.js';
 import {solidPlaceGLSL} from './solid-ground.js';
 import {DETAIL_PERIOD} from './surface-shaders.js';
@@ -56,6 +56,11 @@ export const redGLSL = `
   float pale=.8*smoothstep(.48,.72,m1.x*.6+m2.x*.4),swept=smoothstep(.55,.7,m1.y*.09+.35*m2.x+.45*m1.x+.2*m3.x);
   vec3 dust=mix(vec3(.40,.145,.06),vec3(.53,.25,.115),pale)*(.82+.36*m3.x)*(.88+.24*m4.x);
   dust=mix(dust,vec3(.15,.075,.052),.85*swept*(1.-pale));
+  // The great volcano: dusted pale outside, like the sweet it is named after, and dark red lava in its top.
+  float fromTop=length(own-vec3(${VOLCANO.map(v => v.toFixed(7)).join(',')}))*bodyR;
+  dust=mix(dust,vec3(.6,.34,.19)*(.82+.36*m3.x)*(.88+.24*m4.x),.7*smoothstep(125000.,70000.,fromTop+30000.*(m2.x-.5)));
+  float lava=1.-smoothstep(14500.,16500.,fromTop+2500.*(m4.x-.5));
+  dust=mix(dust,vec3(.15,.05,.034)*(.7+.6*m4.x),.88*lava);
   // Rock: beds of dark and pale stone, one over the other through the whole land, a little uneven.
   float rocky=smoothstep(.17,.36,steep+.12*(m4.x-.5)+.1*(r1.x-.5));
   if(rocky>0.)m5=NOISE(p,2600.,vec3(7.1,2.6,5.9),lp);
@@ -74,14 +79,16 @@ export const redGLSL = `
   // Dark sand: the dune sea and the canyon's floor; brighter dust settles in the troughs.
   vec3 sea=own-vec3(${DUNES.map(v => v.toFixed(7)).join(',')});
   float sand=max(1.-smoothstep(62000.,98000.,length(sea)*bodyR+30000.*(m3.x-.5)),.75*(1.-smoothstep(260.,900.,high+200.*(m3.x-.5))))*(1.-rocky);
-  ground=mix(ground,mix(vec3(.118,.068,.052),vec3(.2,.108,.066),smoothstep(.3,.75,m4.x*.65+r1.x*.35)),.88*sand*(.45+.55*smoothstep(.42,.56,m2.x*.5+m3.x*.5)));
+  ground=mix(ground,mix(vec3(.138,.077,.058),vec3(.24,.128,.076),smoothstep(.3,.75,m4.x*.65+r1.x*.35)),.88*sand*(.45+.55*smoothstep(.42,.56,m2.x*.5+m3.x*.5)));
   // Frost: over the poles, ragged at its edge, thin on what faces the sun; a breath of it in the volcano's top.
   float cap=min(length(own-vec3(1.,0.,0.))/.236,length(own+vec3(1.,0.,0.))/.139);
-  float frost=1.-smoothstep(.86,1.02,cap+.5*(m3.x-.5)+.22*(m4.x-.5)+.1*(r1.x-.5));
-  frost=max(frost*(1.-.8*smoothstep(.1,.3,steep)),.5*smoothstep(12500.,15000.,high+1500.*(m4.x-.5)));
-  ground=mix(ground,vec3(.8,.78,.76)*(.9+.2*r1.x),frost);
+  float icy,frost=1.-smoothstep(.86,1.02,cap+.5*(m3.x-.5)+.22*(m4.x-.5)+.1*(r1.x-.5));
+  frost=max(frost,.75*smoothstep(13200.,15200.,high+1800.*(m4.x-.5)))*(1.-.8*smoothstep(.1,.3,steep));
+  // Fine as sugar: bright, with blown dust in its hollows.
+  icy=frost*(1.-.4*smoothstep(.55,.75,m4.x*.35+r1.x*.4+r2.x*.25));
+  ground=mix(ground,vec3(.93,.9,.87),icy);
   // The small shapes, in the light only.
-  vec3 G=slope+(m4.yzw*(.035+.3*rocky)+m3.yzw*.12*rocky+m5.yzw*.22*rocky+r1.yzw*(.07+.12*rocky))*(1.-.6*frost)+r2.yzw*.08;
+  vec3 G=slope+(m4.yzw*(.035+.3*rocky)+m3.yzw*.12*rocky+m5.yzw*.22*rocky+r1.yzw*(.07+.12*rocky))*(1.-.6*frost)+r2.yzw*(.08+.1*frost);
   float eyeHigh=length(moonRel)-bodyR;
   vec3 sunFlat=sunF-p*dot(sunF,p);
   crEye=max(eyeHigh-high,2.);crUp=p;crSun=sunFlat/max(length(sunFlat),1e-4);crTan=dot(sunF,p)/max(length(sunFlat),1e-4);
@@ -134,8 +141,9 @@ export const redGLSL = `
   vec3 sky=vec3(.62,.43,.28)*SUN_L*lookGain.y*.44*smoothstep(-.18,.14,mu)*(.55+.45*exp(-high/${f(HAZE.height)}));
   float open=.55+.45*dot(N,p);
   vec3 colour=ground*(sun*lit*shadow*pits+(sky*open+vec3(.36,.17,.08)*SUN_L*.12*max(mu,0.)*(1.-open)*2.)*(.6+.4*pits));
-  // Night: stars and the moons to come; from orbit a dim ground, not a hole.
-  colour+=ground*vec3(.6,.66,.85)*(.1*(1.-smoothstep(-.14,.03,mu))*(.35+.65*max(dot(N,V),0.)));
+  // Night: from orbit a dim ground, not a hole; near it enough to see by where one lands, on dark lava too.
+  float close=1.-smoothstep(8000.,90000.,eyeHigh-high);
+  colour+=mix(ground,vec3(.2,.17,.16),.45*close)*vec3(.6,.66,.85)*(mix(.1,.85,close)*(1.-smoothstep(-.14,.03,mu))*(.35+.65*max(dot(N,V),0.)));
   float veil=dustVeil(eyeHigh,high,dist);
   colour=mix(colour,dustGlow(rd,upW)*SUN_L*DUST_LIGHT,veil);
   // (No way from here passes through the home planet's air.)

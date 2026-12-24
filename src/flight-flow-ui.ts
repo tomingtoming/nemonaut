@@ -4,6 +4,7 @@
 // menu. The texts and decisions come from flight-guide.ts and flight-result.ts; this module samples the
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
+import type {FailureOrigin} from './failure-events.js';
 import {AZUKI, MOON, PRIMARY, SUN_FIRE, moonsOf, satelliteById, type Satellite} from './bodies.js';
 import {boundFor, goodArrival, planetById} from './planet-mission.js';
 import {passAhead} from './moon-leaving.js';
@@ -574,6 +575,8 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
       dockingPilot.active,
     ...climb,
     speed: f.telemetry.surfaceSpeed ?? 0,
+    powerless: !thrusting && !engineReady && !figures.stageAbove && !solidUnspent(f),
+    rammed: f.failureEvents.some(e => e.origin),
     aborted: lastStoppedAutopilot()?.done === false,
     engineReady,
     tilt,
@@ -656,6 +659,9 @@ function firstFailure(f: Flight) {
     last = events.at(-1);
   return last ? (events.find(e => last.time - e.time < 5) ?? last) : null;
 }
+/** What a stage that was let go did in all: it may have begun with a crumpled wall and ended with an explosion. */
+const rammedBy = (f: Flight, origin: FailureOrigin): FailureOrigin =>
+  f.failureEvents.some(e => e.origin?.blast) ? {...origin, blast: true} : origin;
 /** What broke this long (s) before the craft last flew was behind it: it flew on without the part. */
 const FLEW_ON = 30;
 /** The failure that ended the flight, or marred this landing; not one the craft flew on after. */
@@ -966,8 +972,17 @@ export function mountFlightFlow(): void {
         lost = failure ? null : firstFailure(f),
         outcome = flightOutcome({
           crashed: f.crashed,
-          failure: failure ? {type: failure.type, cause: failure.cause, speed: failure.speed} : null,
-          lost: lost ? {type: lost.type, cause: lost.cause} : null,
+          failure: failure
+            ? {
+                type: failure.type,
+                cause: failure.cause,
+                speed: failure.speed,
+                ...(failure.origin && {origin: rammedBy(f, failure.origin)})
+              }
+            : null,
+          lost: lost
+            ? {type: lost.type, cause: lost.cause, ...(lost.origin && {origin: rammedBy(f, lost.origin)})}
+            : null,
           craft: m.craft,
           struck: struckBy(failure, m.struck),
           // A rover that stops after a bump has not "landed": only rockets, aircraft and what dived get that card.

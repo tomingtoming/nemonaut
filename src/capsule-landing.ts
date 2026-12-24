@@ -347,6 +347,8 @@ export class CapsuleLanding {
   }
   private separate(f: Flight): void {
     if (!this.separated) {
+      // (A stage that still pushed would follow.)
+      f.throttle = 0;
       const target = f.stage + (this.stages?.presses ?? 0);
       for (let before = f.stage - 1; f.stage < target && f.stage > before;) {
         before = f.stage;

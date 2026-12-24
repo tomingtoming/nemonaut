@@ -98,6 +98,9 @@ export class AirCapture extends RocketLanding {
     this.manual = this.turning = this.steadying = this.byThrust = this.burning = this.rescue = false;
     this.spent = 0;
     this.crafted = this.judged = this.looked = this.seen = -Infinity;
+    // (No stage is dropped on the way: what is flown is the whole craft.)
+    this.settled = true;
+    this.craft = null;
     this.last = Infinity;
     this.crew = f.parts.length;
     this.harm = f.failureEvents.length;

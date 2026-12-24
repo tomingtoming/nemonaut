@@ -10,7 +10,8 @@ import {
   type LiveryFrame,
   type LiveryMark,
   type LiveryPlan,
-  type LiveryZone
+  type LiveryZone,
+  type Way
 } from './livery-plan.js';
 
 /** What the second colour is made of: paint like the rest, or a material of its own. */
@@ -23,6 +24,9 @@ export interface LiveryScheme {
   colors: readonly [base: number, second: number, accent: number];
   finish: LiveryFinish;
   secondMaterial: SecondMaterial;
+  /** The first colour is no paint over everything: each part shows the material it is made of
+   * (skin-stuff.ts); a rocket built the way that suits it, or the one named here. */
+  built?: true | Way;
   /** Names of the lines its sliders move (Japanese). */
   lines: readonly string[];
   /** Lettering it is drawn with until the player writes their own. */
@@ -37,7 +41,7 @@ const {body, wing, fin, pod, all} = FAMILY,
   H = [0, 0, 1, 0] as const,
   R = [0, 0, 0, 1] as const;
 type Field = LiveryZone['field'];
-type Extra = Partial<Pick<LiveryZone, 'bend' | 'between' | 'quarters' | 'flat'>>;
+type Extra = Partial<Pick<LiveryZone, 'bend' | 'between' | 'quarters' | 'flat' | 'wet'>>;
 const over = (
     slot: LiveryZone['slot'],
     on: number,
@@ -110,6 +114,22 @@ function rocketMarks(f: LiveryFrame, slot: LiveryMark['slot'], foot: number, siz
     }
   ];
 }
+/** Lettering of a rocket that shows its materials: all of it on the white of the first stage, emblem over number over name. */
+function builtMarks(f: LiveryFrame): LiveryMark[] {
+  const d = 2 * f.width,
+    [emblem, number, name] = rocketMarks(f, 'second', f.tail - 1.5 * d).sort(
+      (a, b) => ORDER.indexOf(a.what) - ORDER.indexOf(b.what)
+    );
+  if (f.split <= f.nose + 4.4 * f.width) return [name, emblem, number];
+  const from = f.split + 1.75 * d,
+    run = Math.max(0.5 * d, f.tail - 1.5 * d - from);
+  return [
+    {...name, a: from + run / 2, fit: 0.95 * run},
+    {...emblem, a: f.split + 1.12 * d},
+    {...number, a: f.split + 1.12 * d + 0.82 * emblem.size}
+  ];
+}
+const ORDER = ['emblem', 'number', 'name'];
 /** Lettering of an aircraft: the name along the flank, number and flag on the fin. */
 function airMarks(
   f: LiveryFrame,
@@ -166,24 +186,21 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     id: 'meridian',
     name: '子午線',
     kind: 'rocket',
-    colors: [0xe9e6df, 0x24272b, 0xd8431b],
+    colors: [0xe6e9ec, 0x1c1f24, 0xd8431b],
     finish: 'satin',
-    secondMaterial: 'carbon',
-    lines: ['帯の位置', '裾の市松'],
+    secondMaterial: 'paint',
+    built: true,
+    lines: ['線の太さ'],
     number: 'NM-01',
     plan(f, k) {
       const d = 2 * f.width,
-        band = seamOf(f) + mix(-1, 0.4, k[0]) * d,
-        skirt = Math.min(mix(0.5, 2.1, k[1]) * d, 0.4 * (f.tail - f.nose) * mix(0.3, 1, k[1]));
+        wide = mix(0.02, 0.1, k[0]) * d;
       return {
         zones: [
-          over('second', body, A, f.tail - skirt, {quarters: 1}),
-          over('second', body, A, f.tail - 0.16 * d),
-          line('accent', body, A, band, 0.17 * d),
-          line('second', body, A, band + 0.13 * d, 0.03 * d),
-          over('accent', wing | fin, R, mix(f.width, f.span, 0.8))
+          // The meridian: one line down either side from the cabin to the engines, over tank and carbon alike.
+          line('accent', body, H, 0, wide, {between: [f.nose, f.tail - 0.68 * d]})
         ],
-        marks: rocketMarks(f, 'second', f.tail - 0.35 * d)
+        marks: builtMarks(f)
       };
     }
   },
@@ -195,6 +212,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     colors: [0xeceae4, 0x17181a, 0xb3202a],
     finish: 'satin',
     secondMaterial: 'paint',
+    built: 'moon',
     lines: ['市松の高さ', '上の環'],
     number: 'SA-07',
     plan(f, k) {
@@ -223,6 +241,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     colors: [0xb2622c, 0xe8e5de, 0x22252a],
     finish: 'matt',
     secondMaterial: 'paint',
+    built: 'cryogenic',
     lines: ['白い上段', '黒い裾'],
     number: 'EX-3',
     plan(f, k) {
@@ -276,6 +295,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     colors: [0xe9e7e1, 0x2a2e35, 0xe0531d],
     finish: 'gloss',
     secondMaterial: 'paint',
+    built: true,
     lines: ['腹の線', '尾への立ち上がり', '翼端'],
     number: 'NK-21',
     plan(f, k) {
@@ -307,6 +327,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     colors: [0xb5161b, 0xf0eee9, 0x16233f],
     finish: 'gloss',
     secondMaterial: 'paint',
+    built: true,
     lines: ['矢の太さ', '尾の境目'],
     number: '7',
     plan(f, k) {
@@ -370,16 +391,23 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     id: 'overland',
     name: '重輸送',
     kind: 'transport',
-    colors: [0xd3d6d7, 0x333c46, 0x1f4e8c],
-    finish: 'satin',
+    colors: [0xe2e7ea, 0x69747d, 0x1f4e8c],
+    finish: 'gloss',
     secondMaterial: 'paint',
+    built: true,
     lines: ['腹の線', '尾の境目'],
     number: 'HL-35',
     plan(f, k) {
-      const low = mix(-0.85, 0.1, k[0]) * f.height,
+      const low = mix(-0.7, 0.2, k[0]) * f.height,
         tail = mix(0.56, 0.86, k[1]) * f.length;
       return {
         zones: [
+          over('second', pod, A, 0),
+          // Against glare: flat black from the radome to the glass, as wide as the two pilots look over.
+          under('second', body, [0, 1, -0.7, 0], 0.2 * f.width - 0.7 * 0.5 * f.height, {
+            between: [0.36 * f.nose, 0.8 * f.nose],
+            flat: true
+          }),
           under('second', body, H, low, {
             bend: {by: -(1.3 * f.height) / (0.28 * f.length) ** 2, from: 0.66 * f.length}
           }),
@@ -388,7 +416,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           line('accent', body | fin, lean(0.62), tail - 0.036 * f.length, 0.006 * f.length),
           over('accent', wing, S, mix(f.width, f.span, 0.95))
         ],
-        marks: airMarks(f, {name: 0.5 * f.height, at: 0.34 * f.length, size: 0.36 * f.height})
+        marks: airMarks(f, {name: 0.5 * f.height, at: 0.34 * f.length, size: 0.36 * f.height, slot: 'accent'})
       };
     }
   },
@@ -400,6 +428,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     colors: [0xefeeea, 0xc4c8cc, 0x14305c],
     finish: 'gloss',
     secondMaterial: 'metal',
+    built: true,
     lines: ['帯の高さ', '帯の太さ', '尾の境目'],
     number: 'NL-702',
     plan(f, k) {
@@ -414,8 +443,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           line('accent', body, H, at, w, {bend}),
           line('accent', body, H, at + 0.75 * w, 0.18 * w, {bend}),
           over('accent', fin, lean(0.5), tail - 0.12 * f.length),
-          line('base', fin, H, mix(f.height, f.top, 0.72), 0.05 * (f.top - f.height)),
-          over('second', wing, A, 0)
+          line('base', fin, H, mix(f.height, f.top, 0.72), 0.05 * (f.top - f.height))
         ],
         marks: airMarks(f, {
           name: 0.62 * f.height,
@@ -463,6 +491,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     colors: [0xdedbd2, 0xe6bd74, 0xc8371c],
     finish: 'matt',
     secondMaterial: 'foil',
+    built: true,
     lines: ['箔の高さ', '帯の位置'],
     number: 'LM-5',
     plan(f, k) {
@@ -502,9 +531,10 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     id: 'traverse',
     name: '踏査車',
     kind: 'rover',
-    colors: [0xe6e3da, 0x2c3035, 0xe8791b],
+    colors: [0xe6e3da, 0xd9a24a, 0xe8791b],
     finish: 'satin',
-    secondMaterial: 'paint',
+    secondMaterial: 'foil',
+    built: true,
     lines: ['前後の帯', '側面の線'],
     number: 'RV-4',
     plan(f, k) {
@@ -549,7 +579,9 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
         zones: [
           line('accent', body, lean(-0.52), slash, w),
           line('accent', body, lean(-0.52), slash + 0.95 * w, 0.3 * w),
-          under('second', all, H, water)
+          under('second', all, H, water, {wet: true}),
+          // The boot-top: a black line where the water plays.
+          line('second', all, H, water + 0.045 * f.height, 0.09 * f.height, {flat: true})
         ],
         marks: shipMarks(f, mix(water, f.height, 0.55), 0.34 * (f.height - water), 'second')
       };
@@ -587,13 +619,15 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     colors: [0x1c1f23, 0x5e1f19, 0xc9ccca],
     finish: 'satin',
     secondMaterial: 'paint',
+    built: true,
     lines: ['二色の境'],
     number: 'S 34',
     plan(f, k) {
       return {
         // Oxide red as far as the stern tapers: the planes and the screw's duct are black like the back.
         zones: [
-          under('second', all, H, mix(-0.95, 0.35, k[0]) * Math.min(f.height, f.width * 1.3), {
+          under('second', all, H, f.bottom + mix(0.1, 1.5, k[0]) * f.width, {
+            wet: true,
             between: [-FAR, 0.8 * f.length]
           })
         ],

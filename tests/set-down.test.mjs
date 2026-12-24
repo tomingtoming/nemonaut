@@ -13,7 +13,8 @@ import {loadFlight, saveFlight} from '../dist/flight-save.js';
 import {craftSetDown} from '../dist/set-down.js';
 import {surfaceRelativeVelocity} from '../dist/surface-frame.js';
 import {pointBelow} from '../dist/surface-point.js';
-import {groundUnder} from '../dist/terrain.js';
+import {groundPrint, groundUnder, shapeGround} from '../dist/terrain.js';
+import {groundHeight, groundSlope} from '../dist/azuki-ground.js';
 import {flightFromWorld, validateWorld} from '../dist/world-save.js';
 import '../dist/practice-craft.js';
 const saved = JSON.parse(
@@ -101,4 +102,56 @@ test('Saves of today are not touched: on Azuki, on its walls, on other bodies', 
     g.dispose();
   }
   assert.equal(craftSetDown(), 0);
+});
+test('When the ground is reshaped, what stood on it stands on it again, higher or lower; a save says which it was', () => {
+  const make = kind => {
+      const f = new Flight(preset(kind), 'azuki-surface', 5000);
+      for (let i = 0; i < 600; i++) f.step(1 / 120, {});
+      assert.ok(f.landed, kind);
+      return JSON.parse(JSON.stringify(saveFlight(f)));
+    },
+    saves = [make('moonlander'), make('rover')],
+    today = groundPrint('azuki'),
+    shape = add =>
+      shapeGround('azuki', (x, y, z, slope) =>
+        slope ? groundSlope(x, y, z, slope) + add : groundHeight(x, y, z) + add
+      );
+  for (const s of saves) assert.equal(s.ground, today);
+  const flying = new Flight(preset('moonlander'), 'azuki-orbit', 5000);
+  assert.equal(saveFlight(flying).ground, undefined, 'nothing is noted where nothing stands');
+  flying.dispose();
+  try {
+    for (const add of [47, 2, -47, -2])
+      for (const saved of saves)
+        for (const marked of [true, false]) {
+          shape(0);
+          const before = loadFlight(structuredClone(saved)),
+            stood = over(before).height,
+            leaned = over(before).lean;
+          before.dispose();
+          shape(add);
+          assert.notEqual(groundPrint('azuki'), today);
+          craftSetDown();
+          const record = structuredClone(saved);
+          if (!marked) delete record.ground;
+          const f = loadFlight(record),
+            what = `${saved.vesselName} ${add} m ${marked}`;
+          // Without the mark only a gap larger than the craft tells.
+          assert.equal(craftSetDown(), marked || Math.abs(add) > 10 ? 1 : 0, what);
+          if (marked || Math.abs(add) > 10) {
+            assert.ok(Math.abs(over(f).height - stood) < 0.15, `${what}: ${over(f).height} for ${stood}`);
+            assert.ok(Math.abs(over(f).lean - leaned) < 3, what);
+            for (let i = 0; i < 600; i++) f.step(1 / 120, {});
+            assert.ok(f.landed && !f.crashed && !f.failureEvents.length, what);
+            assert.ok(Math.abs(over(f).height - stood) < 0.15, what + ' goes on standing');
+          }
+          f.dispose();
+        }
+  } finally {
+    shapeGround('azuki', (x, y, z, slope) => (slope ? groundSlope(x, y, z, slope) : groundHeight(x, y, z)));
+  }
+  const f = loadFlight(saves[0]);
+  assert.equal(craftSetDown(), 0, 'on the ground it was saved on it is not touched');
+  assert.deepEqual(f.pos.toArray(), saves[0].pos);
+  f.dispose();
 });

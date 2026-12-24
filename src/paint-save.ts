@@ -6,10 +6,10 @@
 import {isPaintId} from './paint.js';
 import {FLOWN, MARKS} from './marks.js';
 
-/** The livery's code up to its finish, and how worn it is (livery-plan.ts). */
-const WORN = /^(!?L1\|[a-z]{1,16}\|[0-9a-f]{18}\|[0-3]n?u?e?)w(\d{1,3})\|/,
+/** The livery's code up to its finish, how worn it is and what it is made of (livery-plan.ts). */
+const WORN = /^(!?L1\|[a-z]{1,16}\|[0-9a-f]{18}\|[0-3]n?u?e?)((?:w\d{1,3})?(?:s[0-9a-d])?)\|/,
   FINISH = /^(!?L1\|[a-z]{1,16}\|[0-9a-f]{18}\|[0-3]n?u?e?)\|/,
-  MORE = /^(\^[^*^]*\^)?(\*[^*]*\*)?(?:w(\d{1,3}))?$/;
+  MORE = /^(\^[^*^]*\^)?(\*[^*]*\*)?((?:w\d{1,3})?(?:s[0-9a-d])?)$/;
 /** A paint in two: what builds since the liveries came can read ('' for nothing), and the rest. */
 export function dividePaint(paint: string): {paint: string; more: string} {
   const flown = FLOWN.exec(paint)?.[0] ?? '',
@@ -19,7 +19,7 @@ export function dividePaint(paint: string): {paint: string; more: string} {
     worn = WORN.exec(livery);
   return {
     paint: livery.replace(WORN, '$1|'),
-    more: flown + marks + (worn ? 'w' + worn[2] : '')
+    more: flown + marks + (worn?.[2] ?? '')
   };
 }
 /** The paint put together again; without a rest that is not one, or does not go with it. */
@@ -28,7 +28,7 @@ export function joinPaint(paint: string | undefined, more: unknown): string | un
   const m = MORE.exec(more);
   if (!m) return paint;
   const [, flown = '', marks = '', wear] = m,
-    livery = wear === undefined ? (paint ?? '') : (paint ?? '').replace(FINISH, `$1w${wear}|`),
+    livery = wear ? (paint ?? '').replace(FINISH, `$1${wear}|`) : (paint ?? ''),
     whole = flown + marks + livery;
   return isPaintId(whole) ? whole : paint;
 }

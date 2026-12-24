@@ -46,8 +46,13 @@ globalThis.ProgressEvent ??= class extends Event {};
 /** The light model of a part, as loadAssets() keeps it. */
 async function load(type) {
   if (assets.has(type)) return;
-  const model = PARTS[type].model || type,
-    data = await readFile(new URL('../dist/' + partModelUrl(model), import.meta.url)),
+  const model = PARTS[type]?.model || type,
+    data = await readFile(
+      new URL(
+        '../dist/' + (type === 'flight-deck' ? 'assets/parts/flight-deck.lod1.glb' : partModelUrl(model)),
+        import.meta.url
+      )
+    ),
     {scene} = await new GLTFLoader().parseAsync(
       data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
       ''
@@ -177,6 +182,8 @@ for (const type of ['engineSeaMedium', 'gearMainTwin', 'roverWheel'])
     syncPools(scene, root, camera, now + 1e6);
   });
 test('sample craft stay within the triangles and the draw calls of each tier', async () => {
+  // (What stands behind the panes of a flight deck: no part, loaded beside them.)
+  await load('flight-deck');
   for (const kind of SAMPLES) {
     const parts = preset(kind);
     for (const p of parts) if (!p.shape) await load(p.type);

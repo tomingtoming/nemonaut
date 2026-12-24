@@ -149,10 +149,12 @@ export function makeGearLeg(
     ['GearDoorR', 1],
     ['GearDoorFrontL', -1],
     ['GearDoorFrontR', 1],
+    ['GearDoorAftL', -1],
+    ['GearDoorAftR', 1],
     ['GearDoorWell', -1]
   ] as const) {
     const node = visual.getObjectByName(name);
-    if (node) leg.doors.push({node, sign, passing: name.includes('Front') || name === 'GearDoorWell'});
+    if (node) leg.doors.push({node, sign, passing: /Front|Aft|Well/.test(name)});
   }
   legs.set(o, leg);
   o.userData.steeringVisual = steering;
@@ -474,6 +476,8 @@ export function fitGearLegs(
       'GearDoorR',
       'GearDoorFrontL',
       'GearDoorFrontR',
+      'GearDoorAftL',
+      'GearDoorAftR',
       'GearDoorWell',
       'GearPanel'
     ]) {

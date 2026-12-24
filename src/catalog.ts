@@ -180,8 +180,8 @@ export type PartDefinition = {
   surfaceCentred?: boolean;
   /** The mount a control surface uses on a body that is not a wing: by its root, standing out like a fin. */
   bodyMount?: AttachmentNode;
-  /** How a staged separator leaves instead of along the line of mass centres: part-frame direction and spin (rad/s). */
-  separation?: {direction: PartVector; spin?: PartVector};
+  /** How a staged separator leaves instead of along the line of mass centres: part-frame direction and spin (rad/s), and how fast (m/s, 0.5 left out). */
+  separation?: {direction: PartVector; spin?: PartVector; speed?: number};
   /**
    * The skin of a body of revolution whose side is not the cone between two stack diameters: [height,
    * radius] pairs in the part's frame, lowest first. Surface mounts land on it as on a tank's skin.
@@ -416,6 +416,27 @@ const BASE_PARTS = {
     size: [0.3, 0.8, 0.5],
     decoupler: true,
     desc: '胴体側面にブースターを並べて取り付ける分離装置。−X面を胴体へ、+X面にブースター。ステージで分離。'
+  },
+  // The same with small solid motors in it: a booster dropped under way has to be clear of the fins before the core has
+  // drawn past them.
+  radialDecouplerPush: {
+    surfaceMount: [-0.15, 0, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    mirrorRotation: [0, Math.PI, 0],
+    attachmentNodes: [
+      [-0.15, 0, 0, -1, 0, 0],
+      [0.15, 0, 0, 1, 0, 0]
+    ],
+    name: '側面分離装置（モーター付き）',
+    code: 'DM-1',
+    cat: '構造',
+    mass: 45,
+    size: [0.3, 0.8, 0.5],
+    model: 'radialDecoupler',
+    decoupler: true,
+    // The nose a little faster than the foot, or the wind would swing it back into the core.
+    separation: {direction: [1, 0, 0], spin: [0, 0, -0.7], speed: 5},
+    desc: '小さな固体モーターでブースターを横へ押しのける側面分離装置。飛びながら切り離すロケットに。ステージで分離。'
   },
   adapterXL: {
     stackDiameters: [2.5, 3.75],
@@ -2004,16 +2025,16 @@ const BASE_PARTS = {
     surfaceMount: [0, 1.9, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
     name: '大型双輪前脚',
-    code: 'NL-1.4',
+    code: 'NL-1.2',
     cat: '走行',
     mass: 620,
     size: [1.1, 1.1, 1.1],
     wheel: true,
-    leg: {reach: 1.9, pivot: 2.24, fold: 'forward', tyre: 0.7},
+    leg: {reach: 1.9, pivot: 2.24, fold: 'forward', tyre: 0.6},
     suspensionTravel: 0.5,
     retractable: true,
     steer: 1.0,
-    desc: '直径1.4 mの双輪操向前脚。長さ1.9 m。大型輸送機用。'
+    desc: '直径1.2 mの双輪操向前脚。長さ1.9 m。大型輸送機用。'
   },
   gearBogie: {
     surfaceUpright: true,
@@ -2941,9 +2962,9 @@ export function stockPreset(kind: string): Part[] {
     for (const z of [-1, 1]) add('fin', [0, 1.6, z * finArm], [0, (-z * Math.PI) / 2, 0], lower);
     for (const side of [-1, 1]) {
       // The radial decoupler sits on the core's skin; the booster lies alongside on its outer face.
-      const ring = mount('radialDecoupler', lower, [side, 0, 0], [side, 0, 0], 1);
+      const ring = mount('radialDecouplerPush', lower, [side, 0, 0], [side, 0, 0], 1);
       a[ring].fuelCrossfeed = true;
-      const tank = mount('tank', ring, [PARTS.radialDecoupler.size[0] / 2, 0, 0], [1, 0, 0]);
+      const tank = mount('tank', ring, [PARTS.radialDecouplerPush.size[0] / 2, 0, 0], [1, 0, 0]);
       stack('engineSeaMedium', tank);
       let cap = tank;
       for (let i = 1; i < 8; i++) cap = stack('tank', cap, 1);

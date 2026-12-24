@@ -673,6 +673,8 @@ export function detailGeometry(
 ): T.BufferGeometry | null {
   if (!details.length) return null;
   const skin = bodySkin(shape),
+    // (The flare of a ship's bow bends both ways: its facets stand a few millimetres off its own shape.)
+    proud = shape.use === 'hull' ? 0.007 : PROUD,
     data = new PatchData();
   for (const {zone, y, theta, half, trace = 0, stands, end, built, couplings} of details) {
     if (built || couplings) {
@@ -735,7 +737,7 @@ export function detailGeometry(
         high = Math.min(AROUND, low + 1),
         rim = i === 0 || i === ny || j === 0 || j === nx,
         normal = skin.normal(y + v, direction),
-        point = skin.point(y + v, direction).addScaledVector(normal, rim ? SUNK : PROUD);
+        point = skin.point(y + v, direction).addScaledVector(normal, rim ? SUNK : proud);
       return {
         point,
         normal,

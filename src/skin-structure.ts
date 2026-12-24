@@ -85,7 +85,8 @@ function band(
   skin: BodySkin,
   thetas: readonly number[],
   [low, high]: readonly [number, number],
-  out: number
+  out: number,
+  zone: number = ZONE.fillet
 ) {
   const bevel = Math.min(0.7 * out, 0.3 * (high - low)),
     row = (y: number, up: number, lean: number): SkinVertex[] =>
@@ -103,7 +104,7 @@ function band(
       });
   grid.sheet(
     [row(low, -0.002, -1), row(low + bevel, out, -0.35), row(high - bevel, out, 0.35), row(high, -0.002, 1)],
-    ZONE.fillet
+    zone
   );
 }
 /** A low rib along a line of places (height, direction) on a skin: two slopes and a flat top. */
@@ -148,7 +149,7 @@ function rib(
       }));
     }),
     face = rows[1][1].p.clone().sub(rows[0][1].p).cross(rows[0][2].p.clone().sub(rows[0][1].p));
-  grid.sheet(rows, ZONE.fillet, face.dot(points[0].n) < 0);
+  grid.sheet(rows, ZONE.wall, face.dot(points[0].n) < 0);
 }
 /** The direction on a ship's side a distance under the edge of its deck. */
 export function sideAt(skin: BodySkin, y: number, side: 1 | -1, under: number): number {
@@ -239,8 +240,8 @@ export function builtSheets(
   const rim = 0.05 * k,
     proud = 0.02 * k + clear;
   for (const y of [low + rim / 2, high - rim / 2]) {
-    if (lod) band(grid, skin, thetas, [y - rim / 2, y + rim / 2], proud);
-    else hoop(grid, skin, thetas, [y - rim / 2, y + rim / 2], proud, ZONE.fillet);
+    if (lod) band(grid, skin, thetas, [y - rim / 2, y + rim / 2], proud, ZONE.wall);
+    else hoop(grid, skin, thetas, [y - rim / 2, y + rim / 2], proud, ZONE.wall);
     if (lod === 0) boltRow(grid, skin, y, proud, 4 * Math.round((Math.PI * d) / (0.13 * k) / 4), 0.0085 * k);
   }
   lugs(high - rim / 2, proud);
@@ -265,8 +266,18 @@ export function builtSheets(
             ao: 1 - share * flat * 0.35 * (1 - wave)
           };
         });
-    grid.sheet([row(from, 0), row(from + taper, 1), row(to - taper, 1), row(to, 0)], ZONE.fillet);
+    grid.sheet([row(from, 0), row(from + taper, 1), row(to - taper, 1), row(to, 0)], ZONE.wall);
   } else if (built.kind === 'ribbed') {
+    // The wall the ribs stand on is one piece with them: of their stuff, not of the tank's paint.
+    grid.sheet(
+      [from - 0.004, to + 0.004].map(y =>
+        thetas.map(a => {
+          const n = skin.normal(y, a);
+          return {p: skin.point(y, a).addScaledVector(n, clear), n, seam: [9, 9] as const, ao: 0.8};
+        })
+      ),
+      ZONE.wall
+    );
     const w = 0.017 * k,
       h = 0.018 * k,
       hat = (
@@ -304,7 +315,7 @@ export function builtSheets(
           a,
           hat,
           {from: y0, to: y1, ends: {front: false, rear: false}, fade: 0.01},
-          ZONE.fillet,
+          ZONE.wall,
           2
         );
     }
@@ -346,8 +357,8 @@ export function builtSheets(
       }
   }
   if (!door) return;
-  block(grid, skin, middle, door.a, [door.wide + 0.09, door.long + 0.09, 0.012 * k + clear], ZONE.fillet);
-  block(grid, skin, middle, door.a, [door.wide, door.long, 0.021 * k + clear], ZONE.fillet);
+  block(grid, skin, middle, door.a, [door.wide + 0.09, door.long + 0.09, 0.012 * k + clear], ZONE.wall);
+  block(grid, skin, middle, door.a, [door.wide, door.long, 0.021 * k + clear], ZONE.wall);
   if (lod === 0)
     for (const [u, v] of rectangle(door.wide - 0.05, door.long - 0.05, 0.1)) {
       const a = door.a + (2 * u) / d,

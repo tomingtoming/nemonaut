@@ -123,6 +123,10 @@ export interface GuideInput {
   nextStage: readonly ('engine' | 'separate' | 'chute')[];
   /** An engine waits in a stage above, be it the next or a later one. */
   stageAbove?: boolean;
+  /** No engine aboard has anything left to burn, nor any stage above: what it has is the way it falls. */
+  powerless?: boolean;
+  /** Its own stage, let go too early, has broken it (stage-ram.ts). */
+  rammed?: boolean;
   /** The next stage drops tanks or motors that are spent, whatever burns meanwhile. */
   dropDue?: boolean;
   /** none: no parachute aboard. */
@@ -364,6 +368,10 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
   if (i.between) return null;
   const plan = planPrompt(i);
   if (plan) return plan;
+  if (i.powerless && i.apoapsis < SPACE_ALTITUDE)
+    return i.chute === 'stowed'
+      ? {key: '', text: 'もう加速できません。最高点 ' + km(i.apoapsis) + ' を過ぎたら、パラシュートを用意'}
+      : null;
   const {phase} = climbAim(climb);
   // In the middle of the burn into orbit there is nothing to wait for.
   if (phase === 'insert' && dry) return {key: stageKey, text: 'この段は燃料切れ · ' + stageOn(i)};
@@ -432,6 +440,8 @@ function thinAirPrompt(i: GuideInput): GuidePrompt | null {
       ? {key: '', text: 'パラシュート待機中：高度5 kmより下で、十分に遅くなるとひらきます'}
       : null;
 }
+/** What a phone's hint for the parachute is called; it is a button there (ui-chrome.ts). */
+export const CHUTE_KEY = 'パラシュート';
 /** The way home, once it is one (`returning`). */
 function returnPrompt(i: GuideInput, stageKey: string): GuidePrompt | null {
   if (i.chute === 'open') return {key: '', text: 'パラシュートで降下中。そのまま着地を待とう'};
@@ -445,7 +455,7 @@ function returnPrompt(i: GuideInput, stageKey: string): GuidePrompt | null {
     };
   if (i.chute === 'stowed')
     return {
-      key: i.nextStage.includes('chute') ? stageKey : i.touch ? 'パラシュート' : 'H',
+      key: i.nextStage.includes('chute') ? stageKey : i.touch ? CHUTE_KEY : 'H',
       text: 'パラシュートを用意（安全な高さで自動でひらきます）'
     };
   if (i.chute === 'armed')
@@ -717,6 +727,23 @@ function goalFor(i: GuideInput): Goal | null {
   // The way to the automatic ascent stays in sight until the craft is in orbit.
   const action = i.ascentReady && !i.piloted ? 'ascent' : null,
     home = i.chute !== 'none' && i.chute !== 'open' && !i.piloted ? 'home' : null;
+  // Broken up, or burnt out short of space: there is no way up any more, only the way home.
+  if (
+    i.maxAltitude < SPACE_ALTITUDE &&
+    i.started &&
+    !i.onGround &&
+    i.powerless &&
+    i.apoapsis < SPACE_ALTITUDE
+  )
+    return {
+      text:
+        i.chute === 'none'
+          ? 'エンジンもパラシュートも残っていません'
+          : (i.rammed && !i.touch && i.vertical > 0 ? '爆発からぬけ出しました · ' : '') +
+            '目標：ぶじに地上へ帰る',
+      action: home,
+      done: false
+    };
   if (i.maxAltitude < SPACE_ALTITUDE)
     return i.started && !i.onGround
       ? {

@@ -399,6 +399,7 @@ html[lang=en] body:not(.touch):not(.inspector-closed):not(.flying) #toolbar :is(
 :is(.paintScope,.paintReach),.paintFinish{display:flex;gap:2px;padding:2px;border-radius:var(--r-md);background:var(--surface-raised)}
 :is(.paintScope,.paintReach) button,.paintFinish button{flex:1;min-width:0;padding:5px 2px;border:0;background:transparent;border-radius:var(--r-sm);font-size:var(--t-xs);white-space:nowrap}
 :is(:is(.paintScope,.paintReach),.paintFinish) button[aria-pressed=true]{background:var(--text);color:#10181e}
+.paintStuff{flex-wrap:wrap}.paintStuff button{flex:1 0 30%}
 .paintSchemes{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .paintScheme{display:flex;flex-direction:column;gap:3px;min-width:0;padding:0 0 5px;overflow:hidden;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface-raised);text-align:center;font-size:var(--t-xs)}
 .paintScheme canvas{width:100%;height:auto;display:block;background:linear-gradient(#3d4c56,#26323a)}
@@ -471,6 +472,8 @@ body:not(.flying) .stageStackIcons{row-gap:9px;column-gap:6px;padding-top:3px}
 .stagePerformance span{white-space:nowrap}
 .flying #stageDock{left:var(--edge-l);right:auto;max-height:46dvh}
 .flying #stageDock>#stage{display:flex;align-items:center;justify-content:center;gap:2px;width:100%;margin-top:6px;padding:11px 4px;font-size:var(--t-md)}
+#stageBurning{display:none}
+.flying #stageBurning:not([hidden]){display:block;flex-shrink:0;margin-top:4px;color:var(--warn);font-size:var(--t-xs);line-height:1.25;text-align:center;text-wrap:balance;word-break:auto-phrase}
 .flying .stageStackIcons button:disabled{opacity:1}
 
 /* Inspector content (craft state, checks, selection, staging list, design management) */
@@ -641,6 +644,7 @@ body:is(.touch,.flying,.at-center) #buildSteps{display:none}
 /* The developer's ?perf readout (perf-overlay.ts styles itself) sits under the altimeter and status line instead of over them. */
 @media (orientation:landscape){body.flying #perfReadout{top:108px}}
 #flightPrompt.warn{border-color:var(--warn);color:var(--warn)}
+#flightPrompt.tap{pointer-events:auto;cursor:pointer;min-height:44px;border-color:var(--accent)}
 #flightPrompt.danger{border-color:var(--danger);color:#ffd9d4;background:#3a1512e6}
 
 /* Bottom centre: the flight console. */
@@ -1902,6 +1906,7 @@ body.touch.sheet-open #autopilotBar.onMap[data-kind=offer]{display:none}
 .ascentWindow input[type=number]:disabled{opacity:.45;border-style:dashed;cursor:not-allowed}
 .apLocked{display:block;margin:0 0 6px;color:var(--text-2);font-size:var(--t-xs);line-height:1.4}
 .apLocked[hidden]{display:none}
+.landingRefused{color:var(--warn)}
 #autopilotBar[data-kind=done] p{white-space:normal}
 /* ── Lane 2 (landing): the window 「自動着陸」 and the same controls among the map's panels ─────────────── */
 .landingWindow{width:328px}

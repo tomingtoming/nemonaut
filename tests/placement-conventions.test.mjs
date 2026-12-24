@@ -62,7 +62,7 @@ test('declared placement and mirror rotations preserve all legacy catalog poses'
     if (
       legacyWings.has(type) ||
       PARTS[type].wing ||
-      type === 'radialDecoupler' ||
+      type.startsWith('radialDecoupler') ||
       type.startsWith('fairingHalf')
     )
       expected.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI));

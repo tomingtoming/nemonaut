@@ -90,8 +90,9 @@ test('fairings lie clear of the hull under them, on sample craft and on craft of
         tone = fillet.getAttribute('tone'),
         index = fillet.getIndex();
       let area = 0,
-        bad = 0;
-      for (let i = 0; i < index.count; i += 21) {
+        bad = 0,
+        lapped = 0;
+      for (let i = 0; i < index.count; i += 3) {
         const ids = [0, 1, 2].map(k => index.getX(i + k));
         // (The rim turned down into the hull has its edge at nought.)
         if (ids.some(v => seam.getX(v) === 0 || seam.getY(v) === 0 || tone.getX(v) !== ZONE.fillet)) continue;
@@ -112,8 +113,14 @@ test('fairings lie clear of the hull under them, on sample craft and on craft of
             .intersectObjects(hulls)
             .some(h => h.face.normal.clone().transformDirection(h.object.matrixWorld).dot(n) > 0.7)
         )
-          bad += size;
+          // (Where it lies on the hull with its strip, two bodies may cross under it.)
+          if (ids.some(v => seam.getX(v) < 0.062)) lapped += size;
+          else bad += size;
       }
+      assert.ok(
+        lapped <= 0.02 * area,
+        `${name} ${p.id}: ${lapped.toFixed(3)} of ${area.toFixed(2)} m² torn along its strip`
+      );
       assert.ok(bad <= 0.01 * area, `${name} ${p.id}: ${bad.toFixed(3)} of ${area.toFixed(2)} m² torn`);
     }
   assert.ok(looked > 2000);

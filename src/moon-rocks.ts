@@ -134,6 +134,8 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       rkUp: {value: new T.Vector3(0, 0, 1)},
       rkAlt: {value: 0},
       rkHigh: {value: 0},
+      /** Whether the eye stands in the frost of a pole: the shadows lie on white. */
+      rkFrost: {value: 0},
       rkLift: {value: new T.Vector3()},
       rkCraft: {value: new T.Vector3()},
       rkEye: {value: new T.Vector3()},
@@ -171,7 +173,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
           `attribute vec4 rock;attribute vec2 mark;attribute float rockHigh;
         uniform mat3 rkAxes,rkBasis,rkNoise;uniform vec2 rkTile,rkLook;uniform vec3 rkUp,rkCraft,rkEye,rkSun;
         uniform vec3 rkBody,rkTint;uniform vec2 rkAlbedo,rkPlains;
-        uniform float rkAlt,rkHigh,rkShare;uniform vec3 rkLift;uniform highp sampler3D noiseA;
+        uniform float rkAlt,rkHigh,rkShare,rkFrost;uniform vec3 rkLift;uniform highp sampler3D noiseA;
         #define sunDir rkSun
         ${redAirGLSL}
         #undef sunDir
@@ -249,7 +251,9 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
               float high=length(rkEye+root)-rkBody.x,lampOf=${glsl(SUN_LIGHT)}*rkLook.y*.44*smoothstep(-.18,.14,mus);
               vec3 fill=vec3(.62,.43,.28)*lampOf*(.55+.45*dot(Nw,up))*mix(.5,1.,foot);
               vRockAlbedo=mix(vec3(.1,.05,.036),vec3(.29,.115,.055),fract(rock.w*29.3));
-              vRockDust=shade>.5?vec3(.33,.13,.06)*vec3(.62,.43,.28)*lampOf*.42:vRockAlbedo*(fill+vec3(.36,.17,.08)*vRockLit.y*.6);
+              vRockDust=shade>.5?mix(vec3(.33,.13,.06),vec3(.93,.9,.87),rkFrost)*vec3(.62,.43,.28)*lampOf*.42:vRockAlbedo*(fill+vec3(.36,.17,.08)*vRockLit.y*.6);
+              // (by night as much as the ground beside it)
+              if(shade<.5)vRockDust+=vec3(.06,.056,.068)*(1.-smoothstep(-.14,.03,mus))*(.45+.55*dot(Nw,up));
               vRockAlbedo*=dustSun(mus,high);
               vRockLit.x=sunlit*ndl*foot;
             }
@@ -346,6 +350,13 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
         uniforms.rkHigh.value = height;
         uniforms.rkLift.value.copy(eye).normalize();
         // (hardly one in the sea of dunes: the sand has buried them)
+        // (few stand out of the frost of the poles)
+        const frost =
+          up.x > 0
+            ? T.MathUtils.smoothstep(up.x, 0.977, 0.985)
+            : T.MathUtils.smoothstep(-up.x, 0.991, 0.9935);
+        uniforms.rkFrost.value = frost;
+        most *= 1 - 0.75 * frost;
         most *= 0.06 + 0.94 * T.MathUtils.smoothstep(up.distanceTo(DUNE_SEA) * radius, 60000, 98000);
         // The stones stand up from the ground as it leans under the eye.
         height -= groundSlope(parts[0], parts[1], parts[2], lean, 4);
