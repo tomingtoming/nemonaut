@@ -6,8 +6,10 @@
 import * as T from 'three';
 import type {BodyShape, PartShape, WingShape} from './shape.js';
 import {bodySkin, wingSkin, type BodySkin} from './shape-skin.js';
-import {Grid} from './skin-grid.js';
+import {Grid, ZONE} from './skin-grid.js';
 import {builtSheets, couplingSheets, doorSheets, type Built} from './skin-structure.js';
+import {kitHalf, kitPatches, kitSheets, kitTurn, type Kit, type KitKind} from './skin-kits.js';
+import {directionAt as directionOf} from './skin-body.js';
 import type {Lod} from './skin-foil.js';
 import {STENCILS, stencilAspect} from './livery-atlas.js';
 import type {LaidCover} from './skin-cover.js';
@@ -44,11 +46,15 @@ export interface SkinDetailPatch {
   /** On the flat front (1) or rear (-1) end instead of the skin: then `half` is up and across, this its middle. */
   end?: {way: 1 | -1; x: number; z: number};
   /** A thing that stands on the skin instead of a patch in it: `half` is half its width and its length. */
-  stands?: 'blade' | 'pitot' | 'beacon' | 'vane' | 'camera';
+  stands?: 'blade' | 'pitot' | 'beacon' | 'vane' | 'camera' | 'mast' | 'dome';
   /** Lane B: not a patch but what stands out all round there; `half` is half the girth and half its length. */
   built?: Built;
   /** Lane B: a plate with couplings that stand on it. */
   couplings?: true;
+  /** Lane B: several things that belong together (skin-kits.ts); `half` is the room they take. */
+  kit?: Kit;
+  /** How far (m) it lies over the skin, on a plate of a kit. */
+  on?: number;
 }
 /** A steady random number of a seed, 0…1. */
 function dice(seed: number) {
@@ -65,9 +71,11 @@ export type DetailStyle = 'rocket' | 'aircraft' | 'ship' | 'submarine' | 'rover'
 export interface DetailOptions {
   style: DetailStyle;
   seed: number;
+  /** It holds nothing and hangs beside the hull: a fairing. */
+  bare?: boolean;
 }
 /** Where the details of a body go. Pure: the same shape and seed give the same list. */
-export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): SkinDetailPatch[] {
+export function bodyDetails(shape: BodyShape, {style, seed, bare = false}: DetailOptions): SkinDetailPatch[] {
   const skin = bodySkin(shape),
     roll = dice(seed),
     from = skin.y0,
@@ -85,7 +93,14 @@ export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): Ski
     },
     radians = (metres: number) => metres / (size / 2);
   if (size < 0.5 || run < 0.6) return list;
-  if (style === 'rocket') {
+  const kit = (kind: KitKind, y: number, theta: number, scale: number) => {
+    const own = {kind, scale};
+    list.push({zone: DETAIL.plate, y, theta, half: kitHalf(own), kit: own});
+  };
+  if (style === 'rocket' && bare) {
+    // A fairing beside the hull: the door to what it covers.
+    if (size > 0.9 && run > 2) kit('access', from + 0.42 * run, 0.42 * Math.PI, 0.8);
+  } else if (style === 'rocket') {
     // Clear of the lettering (front and back), the raceway and the feed line (skin-body.ts, 114° and -66°) and B's
     // hatch (77°): low on the one side, high on the other.
     const low = (-0.6 - 0.06 * roll()) * Math.PI,
@@ -97,12 +112,19 @@ export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): Ski
       // The umbilical: a plate with its couplings, a smaller one beside it, what they are for, a drain below.
       const half = [0.13 * big + 0.05, 0.2 * big + 0.06] as const,
         lox = roll() < 0.5;
-      list.push({zone: DETAIL.plate, y, theta: low, half, couplings: true});
-      stencil(lox ? 'LOX FILL/DRAIN' : 'FUEL FILL/DRAIN', y + half[1] + 0.13, low, 0.058 * big + 0.014, true);
+      if (large) kit('umbilical', y + 0.1, low, 0.75 + 0.25 * big);
+      else list.push({zone: DETAIL.plate, y, theta: low, half, couplings: true});
+      stencil(
+        lox ? 'LOX FILL/DRAIN' : 'FUEL FILL/DRAIN',
+        y + (large ? 0.8 : half[1] + 0.13),
+        low,
+        0.058 * big + 0.014,
+        true
+      );
       if (large) {
-        add(DETAIL.plate, y - 0.08, low - radians(0.34 + half[0]), 0.07, 0.1);
-        stencil('N2 PURGE', y - 0.27, low - radians(0.34 + half[0]), 0.034, true);
-        stencil('EXT POWER/28 V DC', y + 0.12, low - radians(0.34 + half[0]), 0.036, true);
+        add(DETAIL.plate, y - 0.08, low - radians(0.56 + half[0]), 0.07, 0.1);
+        stencil('N2 PURGE', y - 0.27, low - radians(0.56 + half[0]), 0.034, true);
+        stencil('EXT POWER/28 V DC', y + 0.12, low - radians(0.56 + half[0]), 0.036, true);
       }
     }
     if (large) {
@@ -111,7 +133,7 @@ export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): Ski
       add(DETAIL.louvre, top, high, 0.12, 0.16);
       stencil('VENT/KEEP CLEAR', top - 0.34, high, 0.055, true);
       if (roll() < 0.7) {
-        add(DETAIL.hatch, top - 0.05, high + radians(0.62), 0.2, 0.26);
+        kit('access', top - 0.05, high + radians(0.62), 0.9);
         for (const dy of [-0.12, 0.12]) add(DETAIL.hold, top - 0.05 + dy, high + radians(1.02), 0.07, 0.03);
         stencil('ACCESS 2L-14/TORQUE 9 NM', top - 0.44, high + radians(0.62), 0.042, true);
       }
@@ -120,8 +142,8 @@ export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): Ski
       for (let at = y + 2.1, n = 0; at < top - 1.5; at += 2.3, n++) {
         const side = n % 2 ? -0.36 * Math.PI : 0.4 * Math.PI,
           kind = n % 3;
-        if (kind === 0) add(DETAIL.hatch, at, side, 0.19 * big + 0.05, 0.26 * big + 0.06);
-        else if (kind === 1) add(DETAIL.plate, at, side, 0.1, 0.15);
+        if (kind === 0) kit('access', at, side, 0.75 + 0.25 * big);
+        else if (kind === 1) kit('valves', at, side, 0.75 + 0.25 * big);
         else add(DETAIL.louvre, at, side, 0.13, 0.17);
         stencil(
           ['ACCESS 2L-14/TORQUE 9 NM', 'N2 PURGE', 'VENT/KEEP CLEAR'][kind],
@@ -154,6 +176,17 @@ export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): Ski
         stencil('SEA CHEST', at - 0.42, side * 0.72 * Math.PI, 0.03);
       }
   } else if (style === 'ship') {
+    if (shape.use === 'hull' && middle.w > 3) {
+      // On deck: a hatch to the hold, a manhole to the tanks, eyes let into the plating to lash things to.
+      // (Only where it is deck: a bow's section stands on its edge.)
+      const lay = (zone: number, y: number, theta: number, half: number) => {
+        if (skin.normal(y, theta * Math.PI).z > 0.95) add(zone, y, theta * Math.PI, half, half);
+      };
+      lay(DETAIL.hatch, from + run * 0.34, 0.06, 0.47);
+      lay(DETAIL.roundHatch, from + run * 0.68, -0.2, 0.27);
+      for (let y = from + 0.9; y < to - 0.6; y += 1.5)
+        for (const side of [0.29, -0.29]) lay(DETAIL.hold, y, side, 0.06);
+    }
     // Sea chests low, doors to the lockers. (Draught marks: livery-details.ts.)
     for (const side of [1, -1]) {
       const at = from + run * (0.3 + 0.4 * roll());
@@ -550,7 +583,9 @@ function standOn(
       pitot: DETAIL.bare,
       beacon: DETAIL.lamp,
       vane: DETAIL.bare,
-      camera: DETAIL.black
+      camera: DETAIL.black,
+      mast: DETAIL.bare,
+      dome: ZONE.fillet
     }[what],
     at = (x: number, z: number, h: number) =>
       foot.clone().addScaledVector(side, x).addScaledVector(fore, z).addScaledVector(up, h),
@@ -588,6 +623,46 @@ function standOn(
         {h: h + 0.002, outline: leaf(0.0005, long * 0.05, long * 0.62)}
       ],
       14
+    );
+  } else if (what === 'mast') {
+    // A drain: a short mast leaned back, open at its foot's end.
+    loft(
+      [
+        {h: -0.005, outline: leaf(0.035, 0.09, 0)},
+        {h: 0.006, outline: leaf(0.034, 0.088, 0)},
+        {h: 0.012, outline: leaf(half, long, 0)},
+        {h: 1.7 * long, outline: leaf(0.7 * half, 0.6 * long, 0.8 * long)},
+        {h: 1.72 * long, outline: leaf(0.0005, 0.02, 0.8 * long)}
+      ],
+      12
+    );
+  } else if (what === 'dome') {
+    // The long low cover of an antenna that looks for satellites; its foot follows the skin.
+    const drop = (x: number, z: number) => {
+        const y1 = Math.max(skin.y0, Math.min(skin.y1, y + z)),
+          r = Math.max(
+            0.3,
+            foot
+              .clone()
+              .sub(new T.Vector3(skin.at(y).x, foot.y, skin.at(y).z))
+              .length()
+          );
+        return up.dot(skin.point(y1, theta + x / r).sub(foot));
+      },
+      high = 0.55 * half;
+    data.solid(
+      [0, 0.02, 0.3, 0.6, 0.82, 0.95, 1].map(t =>
+        Array.from({length: 25}, (_, k) => {
+          const a = (k / 24) * 2 * Math.PI,
+            c = Math.cos(a),
+            w = Math.sqrt(Math.max(1e-6, 1 - t * t)),
+            x = half * w * Math.sin(a),
+            // Blunt ahead, drawn out behind.
+            z = (c > 0 ? 0.42 : 0.58) * 2 * long * w * c - 0.08 * long;
+          return at(x, z, Math.max(-0.4, drop(x, z)) * (1 - 0.8 * t) + (t ? high * t : -0.03));
+        })
+      ),
+      zone
     );
   } else if (what === 'beacon') {
     loft(
@@ -665,6 +740,21 @@ function standOn(
     );
   }
 }
+/** The flat pieces of a kit as patches of their own. */
+function kitDetails(skin: BodySkin, {y, theta, kit}: SkinDetailPatch): SkinDetailPatch[] {
+  if (!kit) return [];
+  const table = girths(skin, y, AROUND),
+    girth = at(table, theta) - at(table, 0),
+    way = kitTurn(girth);
+  return kitPatches(kit).flatMap(({zone, u, v, half, on}): SkinDetailPatch[] => {
+    const place = {y: y + way * v, theta: directionOf(skin, y, girth + way * u), on};
+    if (typeof zone === 'string') return [{...place, zone: DETAIL[zone], half}];
+    const i = STENCILS.indexOf(zone.says);
+    return i < 0
+      ? []
+      : [{...place, zone: DETAIL.stencil + i, half: [zone.high, zone.high * stencilAspect(i)]}];
+  });
+}
 /** One geometry of all the patches of a body, with the attributes the skin's material reads; null without any. */
 export function detailGeometry(
   shape: BodyShape,
@@ -676,10 +766,15 @@ export function detailGeometry(
     // (The flare of a ship's bow bends both ways: its facets stand a few millimetres off its own shape.)
     proud = shape.use === 'hull' ? 0.007 : PROUD,
     data = new PatchData();
-  for (const {zone, y, theta, half, trace = 0, stands, end, built, couplings} of details) {
-    if (built || couplings) {
+  for (const {zone, y, theta, half, trace = 0, stands, end, built, couplings, kit, on = 0} of details.flatMap(
+    d => [d, ...kitDetails(skin, d)]
+  )) {
+    if (built || couplings || kit) {
       const relief = new Grid();
-      if (built) builtSheets(relief, shape, y, 2 * half[1], built, lod);
+      if (kit) {
+        const table = girths(skin, y, AROUND);
+        kitSheets(relief, skin, y, at(table, theta) - at(table, 0), kit, lod);
+      } else if (built) builtSheets(relief, shape, y, 2 * half[1], built, lod);
       else couplingSheets(relief, skin, y, theta, half, lod);
       data.take(relief);
       continue;
@@ -737,7 +832,7 @@ export function detailGeometry(
         high = Math.min(AROUND, low + 1),
         rim = i === 0 || i === ny || j === 0 || j === nx,
         normal = skin.normal(y + v, direction),
-        point = skin.point(y + v, direction).addScaledVector(normal, rim ? SUNK : proud);
+        point = skin.point(y + v, direction).addScaledVector(normal, on + (rim ? SUNK : proud));
       return {
         point,
         normal,

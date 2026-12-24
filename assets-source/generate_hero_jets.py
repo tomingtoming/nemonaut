@@ -454,7 +454,8 @@ def turbofan(ident, level, size, blades, f, chevrons):
     # Behind the fan: splitter, outlet guide vanes, the core's dark intake.
     p.lathe(pts([(.32, .66), (.3, .645), (.292, .63), (.3, .618), (.33, .61)]), 'steel', p.seg(72), (False, False))
     p.lathe(pts([(.33, .61), (.33, .3)]), 'void', p.seg(48), (False, False))
-    struts(p, 38 if p.fine else 12, Y(.35), .645 * R, .858 * R, .075 * L, .016 * R, .05, 'graphite')
+    # (Pale as the duct: dark ones stood as torn scraps in the nozzle's mouth.)
+    struts(p, 38 if p.fine else 12, Y(.35), .645 * R, .858 * R, .075 * L, .016 * R, .05, 'liner')
     # Fan.
     hub, tip = .31 * R, .806 * R
     fan_blades(p, blades, Y(.205), hub, tip, (.3 * R, .42 * R), (62, 28), 'compressor', 'chrome', 'Fan', .085 * R, .05, 8 if p.fine else 4)

@@ -126,19 +126,19 @@ def rail_run(p, pts, height, m='gloss', rails=3, r=.017, post=.02, feet=True, sp
             p.bolts(.034, .008, 4, 'galvanised', .006, at=move(*q), phase=.78)
 
 
-def person(p, at_, suit='suit', seated=True, trim='accent'):
+def person(p, at_, suit='suit', seated=True, trim='accent', head=None):
     """A crew member facing -Z (forward) in a frame with Y up; `at_`: the seat's top or the feet."""
     with p.at(at_):
         if seated:
             crew(p, (0, .095, .035), (0, .515, .055), (0, .05, -1),
                  [((-.262, .24, -.045), (-.155, .185, -.255), (.12, -.10, -1), (.05, -1, .05)), ((.275, .23, -.07), (.215, .16, -.315), (-.05, .02, -1), (-1, -.15, 0))],
-                 [((-.115, .115, -.40), (-.125, -.445, -.385), (-.08, 0, -1)), ((.115, .115, -.40), (.125, -.445, -.385), (.08, 0, -1))], suit, trim, (0, -.05, -1))
+                 [((-.115, .115, -.40), (-.125, -.445, -.385), (-.08, 0, -1)), ((.115, .115, -.40), (.125, -.445, -.385), (.08, 0, -1))], suit, trim, (0, -.05, -1), head=head)
             # What the right hand holds.
             p.taper([V((.158, .02, -.385)), V((.158, .14, -.385)), V((.158, .235, -.40))], [.016, .015, .019], 'anodBlack', 10 if p.fine else 5)
         else:
             crew(p, (0, .93, .02), (0, 1.385, .0), (0, 0, -1),
                  [((-.285, 1.08, .0), (-.185, 1.03, -.235), (.02, .05, -1), (.95, -.3, 0)), ((.285, 1.08, .0), (.185, 1.03, -.235), (-.02, .05, -1), (-.95, -.3, 0))],
-                 [((-.11, .50, -.01), (-.12, .085, .03), (-.12, 0, -1)), ((.11, .50, -.01), (.12, .085, .03), (.12, 0, -1))], suit, trim, (0, -.04, -1), False, False)
+                 [((-.11, .50, -.01), (-.12, .085, .03), (-.12, 0, -1)), ((.11, .50, -.01), (.12, .085, .03), (.12, 0, -1))], suit, trim, (0, -.04, -1), False, False, head=head)
 
 
 def swivel_chair(p, at_):
@@ -197,7 +197,8 @@ def bow_research(ident='bowResearch', level=0):
         slab(p, [(.70 * math.cos(a), .70 * math.sin(a)) for a in angles(p.seg(28))], -.68, -.63, 'deckGrey', .01)
         for sx in (-1, 1):
             swivel_chair(p, move(sx * .34, -.64, .18))
-            person(p, move(sx * .34, -.10, .12), 'suit' if sx < 0 else 'rescue', True, 'accent' if sx < 0 else 'white')
+            person(p, move(sx * .34, -.10, .12), 'navy' if sx < 0 else 'overall', True, 'yellow' if sx < 0 else 'white',
+                   dict(cap='watch' if sx > 0 else None, skin='faceDeep' if sx < 0 else 'face'))
         p.box((0, -.25, -.52), (.95, .1, .22), 'anodBlack', .02, turn('X', -.0))
         for x in (-.32, 0, .32):
             p.box((x, -.185, -.545), (.25, .06, .14), 'anodBlack', .012)
@@ -398,8 +399,9 @@ def sail_large(ident='sailLarge', level=0):
             for c in (.02, .055, .1):
                 q, nn, _, _ = surface_frame(sh, c, 2.02)
                 f = frame_between(q, (0, 0, 1), nn)
-                p.box((0, 0, -.002), (.13, .2, .012), 'steel', .004, f)
-                p.box((0, 0, .0045), (.09, .16, .004), 'darkGlass', 0, f)
+                # A dark frame, flush, and as much glass as goes in it: pale rims round small panes read as letters.
+                p.box((0, 0, -.003), (.15, .235, .012), 'graphite', .004, f)
+                p.box((0, 0, .003), (.122, .205, .004), 'darkGlass', 0, f)
             for z in (.62, 1.3, 1.95):
                 seam_line(p, sh, [(c, z) for c in [(.14 if z > 1.9 else .03) + (.97 - (.14 if z > 1.9 else .03)) * (i / 24) ** 1.5 for i in range(25)]], .005)
             for c in (.18, .36, .55, .76):
@@ -741,7 +743,7 @@ def wheelhouse(ident='wheelhouse', level=0):
         for a in angles(3, .5) if p.fine else ():
             tube(p, [f @ V((0, 0, 0)), f @ round_at(a, .2)], .008, 'steel', 6)
         swivel_chair(p, move(.85, floor + .11, .15))
-        person(p, move(0, floor + .11, .12), 'suit', False)
+        person(p, move(0, floor + .11, .12), 'navy', False, 'yellow', dict(cap='officer', headset=False))
         # Roof: a grab rail, side lanterns against their screens.
         if p.fine:
             rail_run(p, [(-1.4, roof + .078, -.55), (-1.4, roof + .078, 1.1), (1.4, roof + .078, 1.1), (1.4, roof + .078, -.55)], .148, 'gloss', 1, .012, .012, False, .85)

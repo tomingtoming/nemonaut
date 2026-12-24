@@ -9,11 +9,14 @@ import {CraftBuilder, body, oval, panel, round} from '../dist/craft-builder.js';
 import {skinSurroundings} from '../dist/part-visuals.js';
 import {buildSkin} from '../dist/shape-mesh.js';
 import {Grid, ZONE} from '../dist/skin-grid.js';
-import {builtSheets} from '../dist/skin-structure.js';
+import {builtSheets, sideAt, strakeUnder} from '../dist/skin-structure.js';
 import {structureOf} from '../dist/livery-structure.js';
 import {isShape, normalizeShape} from '../dist/shape.js';
 import {bodySkin, wingSkin} from '../dist/shape-skin.js';
 import {standing} from '../dist/skin-root.js';
+import {craftDress} from '../dist/craft-livery.js';
+import {CraftSurfaces} from '../dist/livery-layout.js';
+import {layoutDetails} from '../dist/livery-details.js';
 
 const SAMPLES = ['sport-jet', 'regional-twin', 'crew-launcher', 'first-rocket'];
 /** Aircraft of chance: a tube of three bodies, a wing at any height, a fin and tail planes. */
@@ -156,12 +159,13 @@ test('the halves of a belly fairing meet in the middle of the hull, whatever the
       const fillet = buildSkin(p.shape, around).find(q => q.role === 'fillet').geometry,
         hull = parts.find(q => q.id === p.parent),
         at = fillet.getAttribute('position'),
-        seam = fillet.getAttribute('seam'),
+        // (Of the skins that round a wing's root only the fairing's is divided into panels.)
+        girth = fillet.getAttribute('girth'),
         toHull = around.bodies[0].toBody;
       let nearest = Infinity,
         sheet = false;
       for (let i = 0; i < at.count; i++) {
-        if (seam.getY(i) === 9) continue;
+        if (girth.getX(i) <= 0) continue;
         sheet = true;
         nearest = Math.min(
           nearest,
@@ -493,4 +497,104 @@ test('the way a tank is built is a value of its shape, and nothing else is', () 
     [1.74, 8.4]
   ].map(([d, long]) => structureOf(body(long, round(d), round(d), {use: 'tank'})));
   assert.ok(new Set(ways).size >= 3, ways.join());
+});
+const EVERY = [
+  'sport-jet',
+  'regional-twin',
+  'heavy-lifter',
+  'crew-launcher',
+  'first-rocket',
+  'fairing-launcher',
+  'booster-launcher',
+  'moon-expedition'
+];
+test('lines on a wing end on lines: none breaks off where a flap begins, the bare edge stops at the joint of the fillet', () => {
+  let wings = 0,
+    shared = 0;
+  for (const name of EVERY) {
+    const parts = preset(name);
+    for (const p of parts) {
+      if (p.shape?.kind !== 'wing') continue;
+      wings++;
+      const pieces = buildSkin(p.shape, skinSurroundings(p, parts)),
+        fillet = pieces.find(q => q.role === 'fillet')?.geometry;
+      if (fillet) {
+        const tone = fillet.getAttribute('tone');
+        for (let i = 0; i < tone.count; i++)
+          assert.notEqual(tone.getX(i), ZONE.leading, `${name}: a bare edge that ends in a fillet`);
+      }
+      // Where two stretches of the wing's skin meet, the lines along the span stand at one place in the chord.
+      const at = pieces[0].geometry.getAttribute('position'),
+        seam = pieces[0].geometry.getAttribute('seam'),
+        girth = pieces[0].geometry.getAttribute('girth'),
+        tone = pieces[0].geometry.getAttribute('tone'),
+        places = new Map();
+      for (let i = 0; i < at.count; i++) {
+        if (![ZONE.skin, ZONE.leading, ZONE.trailing].includes(tone.getX(i)) || seam.getX(i) > 8.9) continue;
+        assert.ok(girth.getX(i) > 0.05, `${name}: a wing's skin without its chord`);
+        const key = [at.getX(i), at.getY(i), at.getZ(i)].map(v => v.toFixed(4)).join(),
+          share = seam.getX(i) / girth.getX(i),
+          known = places.get(key);
+        if (known !== undefined) {
+          shared++;
+          assert.ok(
+            Math.abs(known - share) < 1e-3,
+            `${name}: a line steps by ${Math.abs(known - share)} chords`
+          );
+        }
+        places.set(key, share);
+      }
+    }
+  }
+  assert.ok(wings > 30 && shared > 500, `${wings} ${shared}`);
+});
+test('a rocket’s fin stands on something with all of its root, one that turns on a seat', () => {
+  let fins = 0;
+  for (const name of EVERY) {
+    const parts = preset(name);
+    for (const p of parts) {
+      if (p.shape?.kind !== 'wing' || p.shape.section !== 'wedge') continue;
+      const around = skinSurroundings(p, parts);
+      fins++;
+      assert.ok(around.shoe, `${name}: a fin without a foot`);
+      if (p.shape.moves) {
+        const seat = buildSkin(p.shape, around).find(q => q.role === 'fillet')?.geometry;
+        assert.ok(seat?.getAttribute('position').count > 100, `${name}: a fin that turns over nothing`);
+        const n = seat.getAttribute('normal');
+        for (let i = 0; i < n.count; i++)
+          assert.ok(
+            Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) > 0.5,
+            `${name}: a seat with a point that faces nowhere`
+          );
+      } else assert.ok(standing(p.shape, around, 1).root, `${name}: a root that hangs clear`);
+    }
+  }
+  assert.ok(fins >= 16, String(fins));
+});
+test('a rubbing strake is one line from stern to bow and runs out at both ends', () => {
+  const parts = preset('research-ship'),
+    dress = craftDress(parts, true, 'research-ship'),
+    hull = new CraftSurfaces(parts, dress.livery),
+    details = layoutDetails(hull, dress.frame.marks, 'ship'),
+    ends = {1: [], '-1': []};
+  for (const p of parts)
+    for (const d of details.get(p.id) ?? []) {
+      if (d.built?.kind !== 'strake') continue;
+      const skin = bodySkin(p.shape);
+      for (const [i, y] of [d.y - d.half[1], d.y + d.half[1]].entries())
+        ends[d.built.side].push({
+          on: d.built.runs[i],
+          q: skin
+            .point(y, sideAt(skin, y, d.built.side, strakeUnder(d.built.under, i)))
+            .applyMatrix4(hull.place(p))
+        });
+    }
+  for (const list of Object.values(ends)) {
+    assert.equal(list.filter(e => !e.on).length, 2);
+    // Where it goes on, the other piece begins at the very same height.
+    for (const e of list.filter(f => f.on)) {
+      const [, next] = list.map(f => f.q.distanceTo(e.q)).sort((a, b) => a - b);
+      assert.ok(next < 0.03, `a step of ${next} m`);
+    }
+  }
 });

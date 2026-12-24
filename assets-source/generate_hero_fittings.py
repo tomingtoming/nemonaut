@@ -457,6 +457,40 @@ def ladder(ident='ladder', level=0):
     return p
 
 
+def rungs(ident='rungs', level=0, H=1.0, count=5):
+    """Step irons one above the other: bent bars that stand 6 cm off the skin on a round foot each side, a rough sleeve where
+    the boot stands. Along Y, outwards +Z; the feet follow the skin (`Saddle`), the bars run on into it."""
+    p = Hero(ident, (.35, H, .09), None, level)
+    r, back = .011, -.045
+    for i in range(count):
+        e = r + .0014
+        y = -H / 2 + e + (H - 2 * e) * i / (count - 1)
+        x, z = .175 - r, .045 - e
+        p.pipe([V((-x, y, back)), V((-x, y, z)), V((x, y, z)), V((x, y, back))], r, 'gloss', p.seg(18) if p.fine else 8, .024, ('outlet', 'outlet'))
+        p.default, keep = 'ReachFeet', p.default
+        for s in (-1, 1):
+            p.cyl((s * x, y, back - .02), r, .05, 'gloss', p.seg(18) if p.fine else 8, 0, 'Z')
+        p.default = keep
+        if p.fine:
+            # The rough sleeve, with a collar at either end.
+            f = move(0, y, z) @ turn('Z', -math.pi / 2)
+            ridges = []
+            for k in range(13):
+                c = -.105 + k * .0175
+                ridges += [(c - .006, r + .0002), (c - .003, r + .0014), (c + .003, r + .0014), (c + .006, r + .0002)]
+            p.lathe(ridges, 'graphite', 18, (False, False), f)
+        else:
+            p.lathe([(-.11, r + .0014), (.11, r + .0014)], 'graphite', 8, (False, False), move(0, y, z) @ turn('Z', -math.pi / 2))
+        with p.node('Saddle'):
+            for s in (-1, 1):
+                f = move(s * x, y, back) @ turn('X', math.pi / 2)
+                p.lathe([(-.004, .030), (.004, .030, .001), (.006, .026), (.008, .016), (.012, .0125)], 'galvanised', p.seg(28) if p.fine else 8, (False, False), f)
+                if p.fine:
+                    for a in (0, math.pi):
+                        p.bolt(f @ polar(a, .0215, .0062), .0045)
+    return p
+
+
 def whip(ident='whipAntenna', level=0):
     p = Hero(ident, (.1, 1.0, .1), None, level)
     y0 = -.5
@@ -628,6 +662,6 @@ BUILDERS = {
     'navLightGreen': lambda i, l: nav_light(i, l, 'lampGreen'),
     'navLightWhite': lambda i, l: nav_light(i, l, 'lampWhite'),
     'strobe': strobe, 'searchlight': searchlight,
-    'ladder': ladder, 'whipAntenna': whip, 'bladeAntenna': blade, 'satDome': sat_dome, 'cameraMast': camera_mast, 'bollard': bollard,
+    'ladder': ladder, 'rungs': rungs, 'rungsShort': lambda i, l: rungs(i, l, .5, 3), 'whipAntenna': whip, 'bladeAntenna': blade, 'satDome': sat_dome, 'cameraMast': camera_mast, 'bollard': bollard,
 }
 build_all(BUILDERS)

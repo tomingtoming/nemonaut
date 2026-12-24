@@ -72,6 +72,8 @@ export interface LiveryZone {
   flat?: true;
   /** It lies in the water: a dull coat against growth, and what grows on it all the same along its edge. */
   wet?: true;
+  /** A stripe a painter masks off: it stops at what cannot be painted, at joints, flanges, hatches and louvres. */
+  broken?: true;
 }
 /** Lettering or the emblem, projected flat from the side it is read from. */
 export interface LiveryMark {
@@ -323,10 +325,18 @@ function parse(paint: string): ReadLivery | null {
 }
 
 const channel = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-/** Linear RGB of a picked colour, no channel above 0.8: brighter paint does not exist. */
+/** What the blackest paint gives back: less of it, and the form it lies on is gone. */
+const BLACKEST = 0.045;
+/**
+ * Linear RGB of a picked colour, no channel above 0.8: brighter paint does not exist. Nor does any darker than BLACKEST: a
+ * deep colour is lifted to it for the most part in its own hue, and a black turns the grey that black paint is.
+ */
 export function linearColor(c: LiveryColor): [number, number, number] {
-  const rgb = [(c >> 16) & 255, (c >> 8) & 255, c & 255].map(v => Math.min(0.8, channel(v / 255)));
-  return [rgb[0], rgb[1], rgb[2]];
+  const rgb = [(c >> 16) & 255, (c >> 8) & 255, c & 255].map(v => Math.min(0.8, channel(v / 255))),
+    bright = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2],
+    gain = Math.min(2.4, Math.max(1, BLACKEST / Math.max(bright, 1e-4))),
+    more = Math.max(0, BLACKEST - bright * gain);
+  return [rgb[0] * gain + more, rgb[1] * gain + more, rgb[2] * gain + more];
 }
 
 /** Colour slot of a point in paint space, as the shader finds it (livery-look.ts); for pictures and tests. */

@@ -8,7 +8,7 @@ import {bodySkin, type BodySkin} from './shape-skin.js';
 import type {Bow} from './skin-bow.js';
 import {Grid, ZONE, smooth, steps, type Pair, type SkinVertex} from './skin-grid.js';
 import type {Lod} from './skin-foil.js';
-import {deckHoles, deckRoom, deckSheets, without} from './skin-flightdeck.js';
+import {deckHoles, deckPlan, deckRoom, deckSheets, without} from './skin-flightdeck.js';
 
 /** Something let into a body's skin, in skin coordinates (metres round from the top centre line, and along Y). */
 export interface SkinFeature {
@@ -292,21 +292,9 @@ export function bodyFeatures(shape: BodyShape): SkinFeature[] {
   const lean = Math.max(skin.opening('front'), skin.opening('rear')) * 2,
     // Rows of windows belong in a barrel, not in a nose or a tail that closes.
     level = lean < 0.08,
-    nose = shape.use === 'cabin' ? shape.caps?.front : undefined,
-    size = Math.min(shape.front.w, shape.front.h),
     deck: SkinFeature[] = [];
-  // (Not in the rounded edge round a flat wall.)
-  if (nose && !nose.face && size > 0.9) {
-    // (Lane E: in a large nose a band of glass that reaches round to its sides.)
-    const halfH = Math.min(0.85, 0.36 * nose.length);
-    deck.push({
-      kind: 'deck',
-      girth: 0,
-      y: skin.y1 + 0.42 * nose.length - 0.3 * halfH,
-      halfW: Math.min(2, 0.6 * size),
-      halfH
-    });
-  }
+  const plan = deckPlan(shape);
+  if (plan) deck.push(plan.feature);
   if (shape.use === 'cabin' && level && Math.min(s.w, s.h) >= 1.3 && run > 1) {
     const out = deck,
       door = run > 3.4,
@@ -403,7 +391,9 @@ function barrel(
   const half = shape.length / 2,
     around = COLUMNS[lod],
     ring = new Round(skin, around),
-    features = bodyFeatures(shape).filter(f => lod < 2 || f.kind !== 'hatch'),
+    features = bodyFeatures(shape).filter(
+      f => (lod < 2 || f.kind !== 'hatch') && (glass || f.kind !== 'deck')
+    ),
     mouth = shape.intake ? new Mouth(skin) : null,
     // A patch's edge that all but falls on a column is that column.
     near = (c: number) => (Math.abs(c - Math.round(c)) < 0.05 ? Math.round(c) : c),
@@ -480,6 +470,29 @@ function barrel(
       const y = (levels[i] + levels[i + 1]) / 2;
       return (y > skin.y1 && skin.capped('front')) || (y < skin.y0 && skin.capped('rear'));
     };
+  // (Lane E: the panes of a flight deck, and what of the skin they take away.)
+  const plan = deckPlan(shape),
+    deckAt = patches.find(p => p.f.kind === 'deck'),
+    holes =
+      glass && plan && deckAt
+        ? deckHoles(
+            plan,
+            skin,
+            p => {
+              const us = across.get(deckAt.f) ?? [],
+                directions = ring.at(p.y),
+                theta = skin.theta(p);
+              let k = 0;
+              while (k + 2 < directions.length && directions[k + 1] > theta) k++;
+              const c = k + (directions[k] - theta) / (directions[k] - directions[k + 1]);
+              let j = 0;
+              while (j + 2 < columns.length && columns[j + 1] < c) j++;
+              const t = (c - columns[j]) / (columns[j + 1] - columns[j]);
+              return [us[j] + (us[j + 1] - us[j]) * t, p.y - deckAt.f.y];
+            },
+            lod
+          )
+        : [];
   for (let i = 0; i + 1 < levels.length;) {
     // Rows without patches go together while they are of one kind.
     const plain = (k: number) =>
@@ -498,8 +511,7 @@ function barrel(
       if (glass && patch?.f.kind === 'deck') {
         // Cell by cell, each without what lies under the frames.
         const {f} = patch,
-          us = across.get(f) ?? [],
-          holes = deckHoles(f, lod);
+          us = across.get(f) ?? [];
         for (let k = j; k < end; k++) {
           const [u0, u1, v0, v1] = [us[k], us[k + 1], levels[i] - f.y, levels[i + 1] - f.y];
           for (const piece of without(
@@ -534,25 +546,9 @@ function barrel(
     }
     i++;
   }
-  const deck = patches.find(p => p.f.kind === 'deck');
-  if (!glass || !deck) return;
-  const {f} = deck,
-    us = across.get(f) ?? [];
-  deckSheets(
-    grid,
-    glass,
-    f,
-    (u, v) => {
-      let k = 0;
-      while (k + 2 < us.length && us[k + 1] > u) k++;
-      const y = f.y + v,
-        c = columns[k] + ((columns[k + 1] - columns[k]) * (us[k] - u)) / (us[k] - us[k + 1]),
-        a = ring.between(y, ring.at(y), c);
-      return {p: skin.point(y, a), n: skin.normal(y, a)};
-    },
-    lod
-  );
-  deckRoom(grid, skin, f, lod);
+  if (!plan) return;
+  deckSheets(grid, glass, plan, skin, lod);
+  if (glass) deckRoom(grid, skin, plan.feature, lod);
 }
 /** Which ends of a rocket's tank its raceway and its feed line run on over, into the next part of the stage. */
 export interface Runs {

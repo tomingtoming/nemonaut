@@ -21,8 +21,8 @@ test('the model has every piece the layout asks for', () => {
   for (const name of names) assert.ok(scene.getObjectByName(name), name);
 });
 for (const [kind, count, clustered] of [
-  ['crew-launcher', 5, true],
-  ['moon-expedition', 1, false],
+  ['crew-launcher', 9, true],
+  ['moon-expedition', 9, true],
   ['moon-lander', 1, false],
   ['first-rocket', 1, false]
 ])

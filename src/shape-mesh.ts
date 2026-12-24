@@ -84,7 +84,7 @@ export function buildSkin(shape: PartShape, around: SkinSurroundings = {}, lod: 
     bulwarkSheets(weld, shape, lod);
     diverterSheets(weld, shape, around.bodies ?? [], lod);
     if (around.above) strapSheet(weld, shape, around.above, lod);
-    if (around.fuselage) fuselageSheets(weld, shape, lod);
+    if (around.fuselage || shape.use === 'tank') fuselageSheets(weld, shape, lod);
     if (!shape.bay) {
       const glass = new Grid();
       return [

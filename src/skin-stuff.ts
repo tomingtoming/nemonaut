@@ -41,7 +41,8 @@ type RocketRole = 'upper' | 'lower' | 'side' | 'adapter' | 'interstage' | 'skirt
 /**
  * How rockets have been built, one after the other: what each of their parts is made of.
  *  - kerosene: white tanks, their upper stage cold and in foam, carbon between the stages.
- *  - balloon: skins of stainless steel so thin that they stand by their pressure; what helps it up is painted.
+ *  - balloon: skins of stainless steel so thin that they stand by their pressure; all of the core is
+ *    of it, and what helps it up is painted.
  *  - wound: a small one, all of it wound from carbon.
  *  - moon: the giants, matt white, bare metal between their tanks.
  *  - cryogenic: hydrogen in every tank, and foam left as it was sprayed.
@@ -60,8 +61,8 @@ const BUILT: Record<Way, Record<RocketRole, number>> = {
     upper: STUFF.steel,
     lower: STUFF.steel,
     side: STUFF.topcoat,
-    adapter: STUFF.white,
-    interstage: STUFF.white,
+    adapter: STUFF.steel,
+    interstage: STUFF.steel,
     skirt: STUFF.thermal,
     fin: STUFF.fin
   },
@@ -207,12 +208,12 @@ export const STUFF_COLOUR: ReadonlyMap<number, readonly [number, number, number]
   readonly [number, number, number]
 >([
   [STUFF.foam, [0.49, 0.185, 0.044]],
-  [STUFF.carbon, [0.021, 0.022, 0.0245]],
+  [STUFF.carbon, [0.043, 0.044, 0.047]],
   [STUFF.bare, [0.4, 0.405, 0.41]],
   [STUFF.thermal, [0.075, 0.078, 0.082]],
   [STUFF.steel, [0.12, 0.12, 0.12]],
   [STUFF.wing, WING_GREY],
-  [STUFF.tiles, [0.03, 0.031, 0.033]],
+  [STUFF.tiles, [0.04, 0.042, 0.046]],
   [STUFF.anodised, [0.42, 0.4, 0.37]],
   [STUFF.flap, [0.13, 0.14, 0.15]],
   [STUFF.fairing, [0.21, 0.225, 0.24]]
@@ -287,7 +288,7 @@ export const STUFF_GLSL = /* glsl */ `
       float row_ = floor(s.y / 0.46);
       vec2 cell = vec2(s.x / 0.62 + 0.5 * mod(row_, 2.0), s.y / 0.46), in_ = abs(fract(cell) - 0.5) * vec2(0.62, 0.46);
       float lot = hash21(floor(cell) + seed * 13.0), edge_ = min(0.31 - in_.x, 0.23 - in_.y), fresh_ = step(0.94, lot);
-      c2 = vec3(0.017, 0.0185, 0.021) * (1.0 + 0.35 * (lot - 0.5) + 0.3 * (cloud.g - 0.5)) * (1.0 - 0.35 * fresh_);
+      c2 = vec3(0.04, 0.042, 0.046) * (1.0 + 0.35 * (lot - 0.5) + 0.3 * (cloud.g - 0.5)) * (1.0 - 0.35 * fresh_);
       coat2 = vec4(0.84 + 0.12 * (lot - 0.5), 0.0, 0.0, 0.0); seams2 = 0.0;
       dark = max(dark, 0.75 * boldCover(edge_, 0.014, px, 1.6));
       #ifndef SKIN_PLAIN
@@ -323,15 +324,28 @@ export const STUFF_GLSL = /* glsl */ `
       coat2 = vec4(0.93, 0.0, 0.0, 0.0); seams2 = 0.0;
       #ifndef SKIN_PLAIN
       // Orange peel: knobs of a thumb's size on slow waves; from afar only the dullness of them.
-      vec4 peel = texture2D(partNoise, s * 3.1), waves = texture2D(partNoise, s * vec2(0.7, 1.3) + 0.4);
-      slope += on * ((peel.ra - 0.5) * 0.75 * clamp(0.012 / px, 0.0, 1.0) + (waves.ra - 0.5) * 0.4) * (1.0 - 0.7 * trim);
-      c2 *= 1.0 + 0.3 * (peel.g - 0.5) * clamp(0.02 / px, 0.0, 1.0);
+      // (Two readings turned against each other: one alone repeats every hand and a half, and looks quilted.)
+      vec4 peel = 0.5 * (texture2D(partNoise, mat2(0.8, 0.6, -0.6, 0.8) * s * 3.1) + texture2D(partNoise, mat2(0.5, -0.866, 0.866, 0.5) * s * 2.3 + 0.37)), waves = texture2D(partNoise, s * vec2(0.7, 1.3) + 0.4);
+      slope += on * ((peel.ra - 0.5) * 0.75 * clamp(0.012 / px, 0.0, 1.0) + (waves.ra - 0.5) * 0.16) * (1.0 - 0.7 * trim);
+      c2 *= 1.0 + 0.3 * (peel.g - 0.5) * clamp(0.012 / px, 0.0, 1.0);
       #endif
     } else if (stuff == ${STUFF.carbon}) {
       // Bare laminate under a matt seal: gores laid side by side, the twill of each at another slant to the light.
       float gore = s.x / 0.62, mine_ = hash11(floor(gore) + seed * 30.0) - 0.5, ply = texture2D(partNoise, vec2(s.x * 0.35, s.y * 0.06) + seed).g - 0.5;
-      c2 = vec3(0.021, 0.022, 0.0245) * (1.0 + 0.5 * mine_ + 0.5 * ply);
-      coat2 = vec4(0.5 + 0.14 * mine_ + 0.12 * ply, 0.0, 0.12, 2.0); seams2 = 0.0;
+      c2 = vec3(0.043, 0.044, 0.047) * (1.0 + 0.4 * mine_ + 0.4 * ply);
+      coat2 = vec4(0.46 + 0.14 * mine_ + 0.12 * ply, 0.0, 0.25, 2.0); seams2 = 0.0;
+      if (raised || zone > 30 && zone < 39) {
+        // Rings, frames and doors are of metal, let into the winding: black on black nobody would find them.
+        c2 = vec3(0.36, 0.362, 0.37) * (1.0 + 0.1 * (cloud.g - 0.5)); coat2 = vec4(0.48, 1.0, 0.0, 0.0);
+      }
+      if (zone < 2 && !panel) {
+        // A tank is wound: ribbons of fibre cross each other at a slant, layer over layer, each gives its own gleam.
+        vec2 lay = vec2(s.y + 0.42 * s.x, s.y - 0.42 * s.x) / 0.19, of_ = floor(lay), in_ = abs(fract(lay) - 0.5);
+        float one = hash11(of_.x + seed * 70.0) - 0.5, two = hash11(of_.y + seed * 90.0 + 7.0) - 0.5, over_ = step(0.5, fract((of_.x + of_.y) * 0.5));
+        float gleam = mix(one, two, over_), soft_ = clamp(1.4 - pxE / 0.12, 0.0, 1.0);
+        c2 *= 1.0 + 0.7 * gleam * soft_; coat2.x += 0.22 * gleam * soft_;
+        c2 += 0.018 * smoothstep(0.47, 0.5, mix(in_.x, in_.y, over_)) * clamp(0.02 / pxE, 0.0, 1.0);
+      }
       // Its hatch, its flanges and its vents are metal, anodised dark.
       if (zone == 11 && edges.x > 8.0) { c2 = vec3(0.15, 0.15, 0.155); coat2 = vec4(0.62, 1.0, 0.0, 0.0); }
       else if (zone == 11) dark = max(dark, 0.5 * seamCover((gore - floor(gore + 0.5)) * 0.62, 0.004, max(fwidth(s.x), 1e-5)));
@@ -356,7 +370,7 @@ export const STUFF_GLSL = /* glsl */ `
       if (zone == 3) { c2 = vec3(0.3, 0.32, 0.335); coat2 = vec4(0.58, 0.0, 0.0, 0.0); }
       if (family == 2 && craftBuild.y > 2.0 && q.x < 0.72 * craftBuild.z && vPaint.w > 0.0 && zone < 2) {
         float out_ = abs(q.y) - craftBuild.y, path = inside(max(max(0.7 - out_, out_ - 0.3 * craftBuild.w), max(0.2 - at, at - 0.29) * whole), px);
-        c2 = mix(c2, vec3(0.035, 0.036, 0.038) * (0.8 + 0.6 * grain.g), path); coat2 = mix(coat2, vec4(0.94, 0.0, 0.0, 0.0), path);
+        c2 = mix(c2, vec3(0.05, 0.051, 0.054) * (0.8 + 0.6 * grain.g), path); coat2 = mix(coat2, vec4(0.94, 0.0, 0.0, 0.0), path);
       }
     } else if (stuff == ${STUFF.flap}) {
       // What moves is laid up in carbon and painted another grey, without a gloss.

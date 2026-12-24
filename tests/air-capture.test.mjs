@@ -136,3 +136,19 @@ test('A lander whose legs are still covered by the stage below is reckoned whole
   assert.ok(pilot.spent < (plan.engine + plan.lift) * 1.15, pilot.spent + ' m/s');
   f.dispose();
 });
+test('In several passes the engine helps in the first alone: the air does the rest', () => {
+  const f = arriving(900, 40000, 71000, 'lunar-surface-expedition', 2);
+  f.telemetry.power = {...f.telemetry.power, generation: 1};
+  const {plan} = AirCapture.look(f, true),
+    pilot = new AirCapture();
+  assert.ok(plan.passes > 2);
+  pilot.begin(f, true);
+  flown(f, pilot);
+  assert.equal(pilot.state, 'complete', pilot.message);
+  assert.ok(pilot.flown > 1);
+  assert.ok(
+    pilot.spent < (plan.engine + plan.lift) * 1.3,
+    `${pilot.spent} m/s for ${plan.engine + plan.lift}`
+  );
+  f.dispose();
+});

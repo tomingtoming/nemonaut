@@ -41,7 +41,7 @@ const {body, wing, fin, pod, all} = FAMILY,
   H = [0, 0, 1, 0] as const,
   R = [0, 0, 0, 1] as const;
 type Field = LiveryZone['field'];
-type Extra = Partial<Pick<LiveryZone, 'bend' | 'between' | 'quarters' | 'flat' | 'wet'>>;
+type Extra = Partial<Pick<LiveryZone, 'bend' | 'between' | 'quarters' | 'flat' | 'wet' | 'broken'>>;
 const over = (
     slot: LiveryZone['slot'],
     on: number,
@@ -198,7 +198,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
       return {
         zones: [
           // The meridian: one line down either side from the cabin to the engines, over tank and carbon alike.
-          line('accent', body, H, 0, wide, {between: [f.nose, f.tail - 0.68 * d]})
+          line('accent', body, H, 0, wide, {broken: true, between: [f.nose, f.tail - 0.68 * d]})
         ],
         marks: builtMarks(f)
       };
@@ -284,6 +284,68 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           over('accent', wing | fin, R, mix(f.width, f.span, 0.86))
         ],
         marks: rocketMarks(f, 'accent', f.tail, 0.4)
+      };
+    }
+  },
+  {
+    // Rings of one colour where the stages part, wide, narrow and narrower, and tips of the fins to match.
+    id: 'signal',
+    name: '三重の環',
+    kind: 'rocket',
+    colors: [0xe6e9ec, 0x1c1f24, 0x1f5fae],
+    finish: 'satin',
+    secondMaterial: 'paint',
+    built: true,
+    lines: ['環の位置', '環の太さ'],
+    number: 'TN-05',
+    plan(f, k) {
+      const d = 2 * f.width,
+        w = mix(0.1, 0.32, k[1]) * d,
+        at = seamOf(f) + mix(-1.25, 0.61, k[0]) * d;
+      return {
+        zones: [
+          line('accent', body, A, at, w, {broken: true}),
+          line('accent', body, A, at - 0.95 * w, 0.3 * w, {broken: true}),
+          line('accent', body, A, at - 1.4 * w, 0.14 * w, {broken: true}),
+          over('accent', wing | fin, R, mix(f.width, f.span, 0.8))
+        ],
+        marks: builtMarks(f)
+      };
+    }
+  },
+  {
+    // Nothing but the material and a name: one field of colour at the foot, fins and all.
+    id: 'bareline',
+    name: '素のまま',
+    kind: 'rocket',
+    colors: [0xe6e9ec, 0x1c1f24, 0xd9a21b],
+    finish: 'satin',
+    secondMaterial: 'paint',
+    built: true,
+    lines: ['裾の色'],
+    number: 'LS-11',
+    plan(f, k) {
+      const d = 2 * f.width;
+      return {
+        zones: [
+          over('accent', wing | fin, S, 0),
+          // What it carries wears the same band as its foot.
+          ...(f.split > 2 * d && f.nose > f.split - 0.5
+            ? [line('accent', body, A, f.split - 1.15 * d, 0.1 * d, {broken: true})]
+            : []),
+          // (On a craft of one tank low down: its number has the rest.)
+          line(
+            'accent',
+            body,
+            A,
+            f.tail - (f.split ? mix(0.75, 1.9, k[0]) : mix(0.1, 0.6, k[0])) * d,
+            0.1 * d,
+            {
+              broken: true
+            }
+          )
+        ],
+        marks: builtMarks(f)
       };
     }
   },
@@ -404,7 +466,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
         zones: [
           over('second', pod, A, 0),
           // Against glare: flat black from the radome to the glass, as wide as the two pilots look over.
-          under('second', body, [0, 1, -0.7, 0], 0.2 * f.width - 0.7 * 0.5 * f.height, {
+          under('second', body, [0, 1, -0.7, 0], 0.36 * f.width - 0.7 * 0.5 * f.height, {
             between: [0.36 * f.nose, 0.8 * f.nose],
             flat: true
           }),

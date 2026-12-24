@@ -447,17 +447,16 @@ export function updateFlightEffects(flight: Flight): void {
         spawn.position.copy(nozzle).addScaledVector(relative, -Math.random() * dt);
         spawn.velocity.copy(relative).multiplyScalar(0.1).addScaledVector(axis, random(2, 8));
         spawn.drag = 2;
-        spawn.size = Math.max(
-          mesh.scale.x * random(0.8, 1.2),
-          (1.1 * speed) / (BUDGET[fx.tier].trail * 0.2 + 1)
-        );
+        // Never wider than the casing by much: the way to the next puff is closed by its streak, or stays open. (Made
+        // as large as that way, one wisp behind a fast casing was a cloud of fifty metres, torn into a honeycomb.)
+        spawn.size = mesh.scale.x * random(0.8, 1.6);
         spawn.endSize = spawn.size + mesh.scale.x * random(2, 4);
         spawn.life = random(3, 6);
         spawn.color = SMOKE.solid.color;
         spawn.opacity = 0.4 * (1 - spent / SMOULDER);
         spawn.glow = [0, 0, 0];
         spawn.cooling = 0;
-        spawn.stretch = 5;
+        spawn.stretch = Math.min(40, 5 + speed / 15);
         spawn.erosion = 0;
         spawn.buoyancy = random(0.3, 1.2);
         fx.particles.spawn(spawn);

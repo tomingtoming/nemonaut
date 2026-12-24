@@ -95,6 +95,12 @@ const TONE_MAPPINGS: Record<ToneMapping, T.ToneMapping> = {
  */
 export const FILMIC_GAIN = 3.8,
   FILMIC_CONTRAST = 2.2,
+  /**
+   * The contrast at the foot of the curve. With the full one a scene value of 0.01, dark paint in the shade, came out as
+   * 3 of 255 and all form in it was lost; so it is 14. Black stays black, and from 0.03 up nothing changes. The sky and
+   * space are left out (toeShare): lifted, the air's last trace made the black over the limb blue.
+   */
+  FILMIC_TOE = 1.45,
   FILMIC_SATURATION = 1.0;
 let filmicInstalled = false;
 export function installFilmicToneMapping(): void {
@@ -109,7 +115,10 @@ export function installFilmicToneMapping(): void {
   }
   T.ShaderChunk.tonemapping_pars_fragment = chunk.replace(
     stock,
-    `vec3 CustomToneMapping( vec3 color ) {
+    `// How much of the lifted foot a pixel gets: 1, but for the sky (skyFragmentGLSL leaves alpha 0 for the last pass).
+#define TOE_SHARE
+float toeShare = 1.0;
+vec3 CustomToneMapping( vec3 color ) {
 	const mat3 inset = mat3(
 		vec3( 0.856627153315983, 0.137318972929847, 0.11189821299995 ),
 		vec3( 0.0951212405381588, 0.761241990602591, 0.0767994186031903 ),
@@ -122,7 +131,9 @@ export function installFilmicToneMapping(): void {
 	color = inset * ( LINEAR_SRGB_TO_LINEAR_REC2020 * color );
 	color = clamp( ( log2( max( color, 1e-10 ) ) + 12.47393 ) / 16.5, 0.0, 1.0 );
 	color = agxDefaultContrastApprox( color );
-	color = pow( color, vec3( ${FILMIC_CONTRAST.toFixed(3)} ) );
+	float shade = max( dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.12 );
+	// (By brightness, not by channel: a channel by itself, lifted, would turn dark red and navy grey.)
+	color = pow( color, vec3( ${FILMIC_CONTRAST.toFixed(3)} ) ) * pow( shade, toeShare * ${(FILMIC_TOE - FILMIC_CONTRAST).toFixed(3)} * ( 1.0 - smoothstep( 0.05, 0.5, shade ) ) );
 	float luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
 	color = luma + ${FILMIC_SATURATION.toFixed(3)} * ( color - luma );
 	color = outset * max( color, 0.0 );
@@ -261,7 +272,7 @@ bool broken(vec3 c){return any(isnan(c))||any(isinf(c));}
 vec3 whole(vec3 c){if(!broken(c))return c;c=vec3(0.);float n=0.;
 for(int i=0;i<4;i++){vec2 o=i<2?vec2(float(i*2-1),0.):vec2(0.,float(i*2-5));vec3 q=texture2D(tScene,vUv+o*texel).rgb;if(!broken(q)){c+=min(q,vec3(64.));n+=1.;}}
 return c/max(n,1.);}
-void main(){vec3 c=whole(texture2D(tScene,vUv).rgb);
+void main(){vec4 seen=texture2D(tScene,vUv);vec3 c=whole(seen.rgb);
 #ifdef ABERRATION
 vec2 o=(vUv-.5)*aberration;c.r=texture2D(tScene,vUv-o).r;c.b=texture2D(tScene,vUv+o).b;
 #endif
@@ -278,7 +289,11 @@ float ao=dot(w,vec4(a0.x,a1.x,a2.x,a3.x))/(w.x+w.y+w.z+w.w);
 #ifdef AO_DEBUG
 c=vec3(ao);
 #else
-c*=mix(ao,1.,smoothstep(aoBright.x,aoBright.y,max(c.r,max(c.g,c.b))));
+// (Lane C: between bright walls light goes to and fro: a corner of white paint is half as dark as one of black. After
+// Jimenez 2016; how bright a surface is stands in for its paint.)
+float lit=max(c.r,max(c.g,c.b)),paint=.85*lit/(lit+.25);
+ao=max(ao,((ao*(2.0404*paint-.3324)+(.6417-4.7951*paint))*ao+(2.7552*paint+.6903))*ao);
+c*=mix(ao,1.,smoothstep(aoBright.x,aoBright.y,lit));
 #endif
 }
 #ifdef AO_DEBUG
@@ -290,6 +305,9 @@ c+=texture2D(tBloom,vUv).rgb*bloom;
 #endif
 c*=mix(1.-vignette,1.,smoothstep(.85,.3,length(vUv-.5)));
 gl_FragColor=vec4(max(c,0.),1.);
+#ifdef TOE_SHARE
+toeShare=clamp(seen.a,0.,1.);
+#endif
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 vec2 p=gl_FragCoord.xy+seed*vec2(37.,17.);

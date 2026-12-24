@@ -621,7 +621,7 @@ def engine_sea_medium(ident='engineSeaMedium', level=0, D=1.25, H=1.4):
     p = Hero(ident, (D, H, D), 'EngineMount', level)
     top, pivot, y0 = H / 2, .15 * H, -H / 2
     plate = thrust_section(p, D, top, .115, (.215, .14, .5))
-    rt, re = .1, .50
+    rt, re = .1, .555
     contour = bell_contour(pivot, rt, y0, re, 18, entry=37, exit=8)
     chamber = [(pivot, rt), (pivot + .02, rt + .003), (pivot + .07, .14), (pivot + .095, .15), (pivot + .175, .15)]
     y_inj = chamber[-1][0]
@@ -1314,7 +1314,8 @@ def engine_sea_xl(ident='engineSeaXL', level=0, D=3.75, H=3.6):
     top, pivot, y0 = H / 2, .15 * H, -H / 2
     plate = thrust_section(p, D, top, .25, (.62, .42, 1.4), spokes=20, bolts=60)
     rt = .345
-    contour = bell_contour(pivot, rt, y0, 1.2375, 20, entry=32, exit=8)
+    # (As wide as its base allows: one engine has to fill it.)
+    contour = bell_contour(pivot, rt, y0, 1.60, 20, entry=38, exit=10)
     chamber = [(pivot, rt), (pivot + .04, rt + .004), (pivot + .18, .44), (pivot + .23, .455), (pivot + .4, .455)]
     y_inj = chamber[-1][0]
     collar_y, split = -.62, -.74

@@ -10,7 +10,7 @@ import {liveryScheme} from './livery-schemes.js';
 import {type Livery, type LiveryFrame, type PlacedMark} from './livery-plan.js';
 import {onMark, type CraftSurfaces} from './livery-layout.js';
 import {bodyFeatures} from './skin-body.js';
-import {bodySkin} from './shape-skin.js';
+import {bodySkin, type BodySkin} from './shape-skin.js';
 import {DETAIL, type SkinDetailPatch} from './skin-details.js';
 import {doorSize, sideAt, type Built} from './skin-structure.js';
 
@@ -142,53 +142,137 @@ function tank(
   }
   return list;
 }
+/** A body of a ship's hull, and how high the edge of its deck runs over the line all of them share. */
+interface Sheer {
+  p: Part;
+  shape: BodyShape;
+  skin: BodySkin;
+  /** Height (m) of the edge of its deck over that line, at a place along it. */
+  over: (y: number) => number;
+}
 /**
- * The rubbing strake of a ship's hull, a hand under the bend of its deck's edge, on both sides, to where the bow closes. It
- * stops short of a mark.
+ * The line a ship's rubbing strake follows from stern to bow: the edge of the lowest deck, and on a body whose deck lies higher
+ * on from there, rising with that deck's sheer, but less. One line, whatever step the decks make.
+ */
+function sheerLine(hull: CraftSurfaces, bodies: readonly (readonly [Part, BodyShape])[]): Sheer[] {
+  const list = bodies
+      .map(([p, shape]) => {
+        const skin = bodySkin(shape),
+          m = hull.place(p),
+          edge = (y: number) => {
+            const {x, z, h} = skin.at(y);
+            return new Vector3(x, y, z + h / 2).applyMatrix4(m);
+          },
+          half = shape.length / 2;
+        return {p, shape, skin, edge, ends: [-half, half].sort((a, b) => edge(a).x - edge(b).x)};
+      })
+      .sort((a, b) => a.edge(0).x - b.edge(0).x),
+    low = list.reduce((best, b, i) => (b.edge(0).z < list[best].edge(0).z - 0.02 ? i : best), 0),
+    out: Sheer[] = [];
+  for (const way of [1, -1] as const) {
+    let at = list[low].edge(list[low].ends[0]).z;
+    for (let i = low + (way > 0 ? 0 : -1); i >= 0 && i < list.length; i += way) {
+      const {p, shape, skin, edge, ends} = list[i],
+        [near, far] = way > 0 ? ends : [ends[1], ends[0]],
+        from = i === low ? edge(near).z : at,
+        base = edge(near).z,
+        share = Math.abs(base - from) < 0.1 ? 1 : 0.4,
+        line = (y: number) => from + share * (edge(y).z - base);
+      out.push({p, shape, skin, over: y => edge(y).z - line(y)});
+      at = line(far);
+    }
+  }
+  return out;
+}
+/**
+ * The rubbing strake of a ship's hull, on both sides from the stern to where the bow closes: one fair line, as far under the
+ * edge of the deck as it takes to pass the lettering. Where it cannot pass, it runs out before it and begins again behind it.
  */
 function strake(
   hull: CraftSurfaces,
   marks: readonly PlacedMark[],
-  p: Part,
-  shape: BodyShape
-): SkinDetailPatch[] {
-  const skin = bodySkin(shape),
-    m = hull.place(p),
-    half = shape.length / 2,
+  bodies: readonly (readonly [Part, BodyShape])[]
+): Map<string, SkinDetailPatch[]> {
+  const line = sheerLine(hull, bodies),
     q = new Vector3(),
-    byHand = hull.byHand(p),
-    under = 0.42,
-    end = shape.caps?.front ? half - 1.2 : half,
-    free = (y: number, side: 1 | -1) =>
-      [-0.1, 0, 0.1].every(dz => {
-        skin.point(y, sideAt(skin, y, side, under + dz), q).applyMatrix4(m);
-        return (
-          !marks.some(k => onMark(k, hull.livery, q, MARK_ROOM)) &&
-          byHand.every(o => o.q.distanceTo(q) > o.room)
-        );
-      });
-  return ([1, -1] as const).flatMap(side => {
-    const out: SkinDetailPatch[] = [],
-      ys = Array.from({length: Math.ceil(shape.length / 0.1) + 1}, (_, i) => Math.min(end, i * 0.1 - half));
-    let start: number | null = null;
-    for (const [i, y] of ys.entries()) {
-      const last = i === ys.length - 1,
-        on = free(y, side);
-      if (on) start ??= y;
-      if (start === null || (on && !last)) continue;
-      const stop = on ? y : ys[i - 1];
-      if (stop - start > 1)
-        out.push({
-          zone: DETAIL.plate,
-          y: (start + stop) / 2,
-          theta: sideAt(skin, (start + stop) / 2, side, under),
-          half: [0.08, (stop - start) / 2],
-          built: {kind: 'strake', gaps: [], side, under}
+    lay = (under: number) =>
+      line.flatMap(({p, shape, skin, over}) => {
+        const m = hull.place(p),
+          byHand = hull.byHand(p),
+          half = shape.length / 2,
+          // (Before the last section of a bow, from where its lines run together.)
+          bend = shape.sections?.at(-1)?.at ?? 1,
+          end = shape.caps?.front
+            ? Math.min(half - 1.2, bend > 0.5 ? (bend - 0.5) * shape.length : half)
+            : half,
+          free = (y: number, side: 1 | -1) =>
+            [-0.1, 0, 0.1].every(dz => {
+              skin.point(y, sideAt(skin, y, side, over(y) + under + dz), q).applyMatrix4(m);
+              return (
+                !marks.some(k => onMark(k, hull.livery, q, MARK_ROOM)) &&
+                byHand.every(o => o.q.distanceTo(q) > o.room)
+              );
+            }),
+          ys = Array.from({length: Math.ceil(shape.length / 0.1) + 1}, (_, i) =>
+            Math.min(end, i * 0.1 - half)
+          );
+        return ([1, -1] as const).flatMap(side => {
+          const out: {id: string; long: number; patch: SkinDetailPatch}[] = [];
+          let start: number | null = null;
+          for (const [i, y] of ys.entries()) {
+            const last = i === ys.length - 1,
+              on = free(y, side);
+            if (on) start ??= y;
+            if (start === null || (on && !last)) continue;
+            const stop = on ? y : ys[i - 1],
+              long = stop - start,
+              low = start,
+              /** Whether the next body carries it on from there. */
+              onward = (end: number) =>
+                Math.abs(Math.abs(end) - half) < 0.02 && line.some(o => o.p !== p && meets(hull, p, end, o));
+            if (long > 1)
+              out.push({
+                id: p.id,
+                long,
+                patch: {
+                  zone: DETAIL.plate,
+                  y: (start + stop) / 2,
+                  theta: sideAt(skin, (start + stop) / 2, side, over((start + stop) / 2) + under),
+                  half: [0.08, long / 2],
+                  built: {
+                    kind: 'strake',
+                    gaps: [],
+                    side,
+                    under: Array.from({length: 13}, (_, k) => over(low + (long * k) / 12) + under),
+                    runs: [onward(start), onward(stop)]
+                  }
+                }
+              });
+            start = null;
+          }
+          return out;
         });
-      start = null;
-    }
-    return out;
-  });
+      }),
+    whole = 2 * line.reduce((sum, b) => sum + b.shape.length, 0),
+    /** Unbroken from end to end is best, then what leaves out least. */
+    worth = (list: ReturnType<typeof lay>) =>
+      list.reduce((sum, b) => sum + b.long, 0) / whole - 0.12 * (list.length - 2 * line.length);
+  let best = lay(0.42);
+  for (const under of [0.34, 0.5, 0.58, 0.26, 0.66, 0.74, 0.82, 0.9]) {
+    const list = lay(under);
+    if (worth(list) > worth(best) + 0.02) best = list;
+  }
+  const out = new Map<string, SkinDetailPatch[]>();
+  for (const {id, patch} of best) out.set(id, [...(out.get(id) ?? []), patch]);
+  return out;
+}
+/** Whether a body's end at `y` meets one of the ends of another. */
+function meets(hull: CraftSurfaces, p: Part, y: number, other: Sheer): boolean {
+  const at = new Vector3(0, y, 0).applyMatrix4(hull.place(p)),
+    m = hull.place(other.p);
+  return [-1, 1].some(
+    e => Math.abs(new Vector3(0, (e * other.shape.length) / 2, 0).applyMatrix4(m).x - at.x) < 0.03
+  );
 }
 /** Whether a tank is under sprayed foam. */
 export const foamed = (p: Part, livery: Livery, frame: LiveryFrame): boolean =>
@@ -236,6 +320,8 @@ export function* structures(
   free: (p: Part) => Free
 ): Generator<void, Map<string, SkinDetailPatch[]>> {
   const out = new Map<string, SkinDetailPatch[]>();
+  /** The bodies of a ship's hull, one behind the other. */
+  const decks: [Part, BodyShape][] = [];
   let before: Structure | undefined;
   for (const p of hull.parts) {
     const {shape} = spec(p);
@@ -247,14 +333,18 @@ export function* structures(
       yield;
       // (Sprayed foam hides how the wall is built, unless its owner wants it seen.)
       if (!shape.structure && foamed(p, liveryOf(p, hull.livery), hull.measured.frame)) continue;
-      const way = structureOf(shape, trunk ? before : undefined);
+      // (A skin of steel stands by its pressure: it has rings, and no ribs.)
+      const steel =
+        !shape.structure &&
+        stuffIn(liveryOf(p, hull.livery), p, 'body', {
+          upper: new Vector3().applyMatrix4(hull.place(p)).x < hull.measured.frame.split,
+          aside: !trunk
+        }) === STUFF.steel;
+      const way = steel ? 'welded' : structureOf(shape, trunk ? before : undefined);
       if (trunk) before = way;
       if (way !== 'plain') out.set(p.id, tank(shape, way, unmarked(hull, marks, p, shape), free(p)));
     } else if (style === 'ship') {
-      if (shape.use !== 'hull' || !trunk || shape.length < 3) continue;
-      yield;
-      const strakes = strake(hull, marks, p, shape);
-      if (strakes.length) out.set(p.id, strakes);
+      if (shape.use === 'hull' && trunk && shape.length >= 3) decks.push([p, shape]);
     } else if (trunk && d > 1.4) {
       yield;
       // A strap over each joint of its sections (every third metre: skin-material.ts), clear of windows and doors.
@@ -267,6 +357,10 @@ export function* structures(
           list.push(patch(shape, y, 0.15, {kind: 'strap', gaps: []}));
       if (list.length) out.set(p.id, list);
     }
+  }
+  if (decks.length) {
+    yield;
+    for (const [id, list] of strake(hull, marks, decks)) out.set(id, list);
   }
   return out;
 }

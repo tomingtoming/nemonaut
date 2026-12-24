@@ -17,7 +17,7 @@ import {POOLED_PAINT} from './craft-pool.js';
 import {LIVERY_UNIFORMS, type LiveryLook} from './livery-look.js';
 import {ATLAS, EMBLEM, STENCIL_CELL} from './livery-atlas.js';
 import {FLOWN_FRAGMENT_PARS, FLOWN_VERTEX, FLOWN_VERTEX_PARS} from './flown-look.js';
-import {STUFF_GLSL} from './skin-stuff.js';
+import {STUFF, STUFF_GLSL} from './skin-stuff.js';
 import {MARK_GLSL, markLetters} from './mark-letters.js';
 
 export type SkinDetail = 'full' | 'plain';
@@ -58,10 +58,10 @@ float paintSoot(vec3 q, float broken) {
  */
 export const GRAZING = /* glsl */ `
 #ifdef USE_CLEARCOAT
-material.specularF90 = mix(0.16, 1.0, metalnessFactor);
-material.clearcoatF90 = 0.42;
+material.specularF90 = mix(0.22, 1.0, metalnessFactor);
+material.clearcoatF90 = 0.48;
 #else
-material.specularF90 = mix(0.38, 1.0, metalnessFactor);
+material.specularF90 = mix(0.42, 1.0, metalnessFactor);
 #endif
 `;
 const VERTEX_PARS = /* glsl */ `
@@ -195,12 +195,20 @@ const DETAIL = /* glsl */ `
   vec2 slope = vec2(0.0); // of the surface toward (across, along)
 
   // Panel coordinates: U counts strips (round a body, down a wing's chord), V frames (along a body, along the span).
-  float chord = max(edges.x + edges.y, 0.05), whole = vZone.z > 0.0 ? vZone.z : 6.2832 * craftBuild.y;
+  float whole = vZone.z > 0.0 ? vZone.z : 6.2832 * craftBuild.y;
+  // (Lane B: of the whole chord, before a flap too, or the lines down the wing would break off at every flap's end.)
+  float chord = panel && vZone.z > 0.0 ? vZone.z : max(edges.x + edges.y, 0.05);
   float stripWide = panel ? chord / strips : whole / strips;
   float U = panel ? edges.x / chord * strips : (s.x / whole + 0.5) * strips;
   float V = (panel ? s.x : s.y) / pitch;
   float pxU = max(fwidth(U) * stripWide, 1e-5), pxV = max(fwidth(V) * pitch, 1e-5), px = max(pxU, pxV);
 
+  if (!panel) {
+    // Where a stripe stops: on what stands out of the skin or is let into it, a hand before a joint.
+    bool out_ = zone > 1 && zone != 9 && zone != 11 && zone != 18 || zone == 11 && edges.x > 8.0;
+    float end_ = zone < 2 || zone == 11 || zone == 18 ? stuff == 1 ? 0.21 : 0.07 : 0.0;
+    liveryBreak = out_ ? 1.0 : clamp(0.5 + (end_ - min(edges.x, edges.y)) / max(fwidth(s.y), 1e-5), 0.0, 1.0) * step(0.001, end_);
+  }
   Paint paint = liveryPaint(q, vPaint.w, family, zone == 4 || zone == 2 ? 0.0 : 1.0);
   vec3 color = paint.color;
   float rough = paint.coat.x, metal = paint.coat.y, coat = paint.coat.z, dark = 0.0, seams = 1.0;
@@ -221,7 +229,7 @@ const DETAIL = /* glsl */ `
     color = vec3(0.4, 0.415, 0.43); metal = 0.0; rough = 0.44; coat = 0.12;
   }
   // The decks of a ship are laid with grit under grey-green paint, to a hand from the edge.
-  if (craftBuild.x > 1.5 && craftBuild.x < 2.5 && !panel && zone < 2 && family == 1) {
+  if (craftBuild.x > 1.5 && craftBuild.x < 2.5 && !panel && (zone < 2 || zone >= 30 && zone < 39) && family == 1) {
     float deck = smoothstep(0.9, 0.93, vPaint.w);
     color = mix(color, vec3(0.115, 0.15, 0.14) * (0.88 + 0.24 * grain.g), deck);
     rough = mix(rough, 0.9, deck); metal *= 1.0 - deck; coat *= 1.0 - deck; pattern *= 1.0 - deck;
@@ -379,24 +387,50 @@ ${STUFF_GLSL}  // What is no part of a hull or a wing (fairings, housings, runs)
     if (weld < 0.5 && craftBuild.x > 2.5 && craftBuild.x < 3.5) rough += mine > 0.9 ? 0.03 : 0.0;
   }
 
+  // ---- (lane B) the bare leading edge of an aeroplane's wing is a piece of its own, screwed on along either side
+  if (panel && craftBuild.x > 0.5 && craftBuild.x < 1.5 && (zone < 2 || zone == 5) && whole > 0.3) {
+    float off5 = edges.x - 0.06 * whole;
+    dark = max(dark, 0.62 * boldCover(off5, 0.0035, pxU, 2.0));
+    #ifndef SKIN_PLAIN
+    dark = max(dark, 0.7 * rivets(off5 - 0.014, s.x, 0.04, pxU).x);
+    #endif
+  }
+
   // ---- (lane B) the edge of a fairing or a fillet on the hull: a gap, and a row of screws on either edge
   if (zone == 3) {
     float dark3 = max(seamCover(edges.x, 0.005, max(fwidth(edges.x), 1e-5)), seamCover(edges.y, 0.005, max(fwidth(edges.y), 1e-5)));
     dark = max(dark, 0.5 * dark3);
     #ifndef SKIN_PLAIN
-    vec3 r1 = rivets(edges.x - 0.022, s.y, 0.04, px), r2 = rivets(edges.y - 0.022, s.x, 0.04, px);
+    vec3 r1 = rivets(edges.x - 0.022, s.y, 0.04, px), r2 = rivets(edges.y - 0.022, vZone.z > 0.0 ? s.x : s.y, 0.04, px);
     if (edges.x < 0.03 && edges.y < 0.03) { r1 = vec3(0.0); r2 = vec3(0.0); }
     dark = max(dark, 0.8 * max(r1.x, r2.x));
     #endif
   }
   #ifndef SKIN_PLAIN
-  if (zone == 3 && craftBuild.x > 0.5 && craftBuild.x < 1.5 && min(edges.x, edges.y) > 0.05 && edges.x + edges.y > 1.6 && max(edges.x, edges.y) < 8.9) { // (lane B: 9 is "no edge near")
+  if (zone == 3 && craftBuild.x > 0.5 && craftBuild.x < 1.5 && min(edges.x, edges.y) > 0.05 && edges.x + edges.y > 1.6 && vZone.z > 0.0) { // (lane B: a fairing over the hull; a fillet has joints on both its sides instead)
     // A large fairing is made of panels too, each screwed on along its edges.
     vec2 cell3 = vec2(edges.x / 1.1, s.y / 1.5), off3 = (cell3 - floor(cell3 + 0.5)) * vec2(1.1, 1.5);
     float tone3 = hash21(floor(cell3) + 5.1) - 0.5;
     color *= 1.0 + 0.02 * tone3; rough += 0.16 * tone3;
     dark = max(dark, 0.6 * max(boldCover(off3.x, 0.0035, max(fwidth(edges.x), 1e-5), 2.2), boldCover(off3.y, 0.0035, max(fwidth(s.y), 1e-5), 2.2)));
     dark = max(dark, 0.7 * rivets(abs(off3.x) - 0.022, s.y, 0.045, px).x);
+  }
+  if (stuff == ${STUFF.wing} && zone == 3 && craftBuild.y > 2.0 && q.x < 0.7 * craftBuild.z && paint.ground > 0.5) {
+    // The box over the wing of a large aircraft is as big as a house, and built like one: sheets in rows, lapped and
+    // screwed, no two of quite one gloss; along its crown one may walk.
+    float round3 = atan(q.y, max(q.z, 0.05) + 0.4) * craftEnds.z, row3 = floor(round3 / 1.3 + 0.5);
+    vec2 at3 = vec2(round3 / 1.3 + 0.5, q.x / 2.6 + 0.5 * mod(row3, 2.0)), of3 = (at3 - floor(at3 + 0.5)) * vec2(1.3, 2.6);
+    float px3 = max(length(vec2(length(dFdx(q)), length(dFdy(q)))) * 0.7071, 1e-5), room3 = inside(0.16 - min(edges.x, edges.y), px3);
+    float lot3 = hash21(floor(at3 + 0.5) + 11.3) - 0.5, joint3 = min(abs(of3.x), abs(of3.y));
+    color *= 1.0 + room3 * 0.09 * lot3; rough += room3 * 0.2 * lot3;
+    // (A lap strip under each joint across, a shade paler.)
+    color *= 1.0 + room3 * 0.1 * inside(abs(of3.y) - 0.07, px3);
+    dark = max(dark, room3 * 0.62 * max(boldCover(of3.x, 0.005, px3, 3.0), boldCover(of3.y, 0.005, px3, 3.0)));
+    dark = max(dark, room3 * 0.8 * max(rivets(abs(of3.x) - 0.026, q.x, 0.06, px3).x, rivets(abs(of3.y) - 0.045, round3, 0.06, px3).x));
+    dark = max(dark, room3 * 0.12 * inside(joint3 - 0.03, px3));
+    float walk3 = room3 * smoothstep(0.86, 0.93, vPaint.w), wide3 = abs(q.y) - 0.42;
+    color = mix(color, vec3(0.07, 0.072, 0.076) * (0.8 + 0.5 * grain.g), walk3 * inside(wide3, px3)); rough = mix(rough, 0.94, walk3 * inside(wide3, px3));
+    color = mix(color, vec3(0.6, 0.6, 0.58), 0.8 * walk3 * seamCover(wide3 - 0.07, 0.05, px3));
   }
   if (extras >= 4 && zone < 2) {
     // A payload fairing: shells of sandwich, their acoustic blankets held by plugs in rows. (Door, vents
@@ -506,42 +540,8 @@ ${STUFF_GLSL}  // What is no part of a hull or a wing (fairings, housings, runs)
       }
       #endif
     } else if (zone == 33) {
-      // Flight deck: three panes a side, each its own flat sheet between narrow posts, sealed in black, held by a
-      // metal frame with its screws; wipers parked on the lower edge.
-      vec2 n = vec2(abs(p.x), p.y);
-      // (Lane E: the same places as the panes of skin-flightdeck.ts, which take over above tier low.)
-      float w = h.x, l = h.y, post = 0.045 * min(1.0, w / 1.2);
-      float d1 = quad(n, vec2(post, -0.3 * l), vec2(0.34 * w, -0.35 * l), vec2(0.31 * w, 0.66 * l), vec2(post, 0.82 * l), 0.07);
-      float d2 = quad(n, vec2(0.34 * w + 2.0 * post, -0.36 * l), vec2(0.66 * w, -0.47 * l), vec2(0.6 * w, 0.34 * l), vec2(0.31 * w + 2.0 * post, 0.63 * l), 0.07);
-      float d3 = quad(n, vec2(0.66 * w + 2.0 * post, -0.5 * l), vec2(0.96 * w, -0.78 * l), vec2(0.94 * w, -0.24 * l), vec2(0.6 * w + 2.0 * post, 0.27 * l), 0.07);
-      float d = min(d1, min(d2, d3));
-      glass = inside(d + 0.004, pxF);
-      float seal_ = inside(d - 0.012, pxF), frame = inside(d - 0.036, pxF);
-      // Black round the panes against glare; beyond the metal it only closes the gaps between them.
-      color = mix(color, vec3(0.05, 0.052, 0.056), frame); metal = mix(metal, 0.3, frame); rough = mix(rough, 0.5, frame); pattern *= 1.0 - frame;
-      color = mix(color, vec3(0.012), seal_); metal *= 1.0 - seal_; rough = mix(rough, 0.7, seal_); coat *= 1.0 - seal_;
-      dark = max(dark, 0.55 * seamCover(d - 0.037, 0.003, pxF));
-      #ifndef SKIN_PLAIN
-      vec3 r = rivets(d - 0.024, abs(p.x) + p.y, 0.045, pxF);
-      dark = max(dark, r.x);
-      // Flat glass on a round nose: each pane turns the light its own way.
-      vec2 middle = d1 < min(d2, d3) ? vec2(0.18 * w, 0.2 * l) : d2 < d3 ? vec2(0.5 * w, 0.04 * l) : vec2(0.8 * w, -0.3 * l);
-      flat_ = vec2((n.x - middle.x) * sign(p.x) / max(whole / 6.2832, 0.4), (n.y - middle.y) / (4.5 * l));
-      // What is behind: the coaming and its lit instruments, two seats with their headrests, a dark bulkhead.
-      vec2 slant = v.xy / max(v.z, 0.22), near2 = p - slant * 0.35, back = p - slant * 0.95;
-      room = vec3(0.012, 0.014, 0.016) + vec3(0.016) * smoothstep(0.6 * l, -1.2 * l, back.y);
-      vec2 seat = vec2(abs(back.x) - 0.44, back.y + 0.5 * l);
-      room = mix(room, vec3(0.026, 0.027, 0.029), inside(roundBox(seat, vec2(0.21, 0.13), 0.06), 0.03));
-      room = mix(room, vec3(0.05, 0.047, 0.042), inside(roundBox(seat - vec2(0.0, 0.03), vec2(0.11, 0.05), 0.04), 0.03));
-      room = mix(room, vec3(0.017, 0.017, 0.018), smoothstep(0.3 * l, 0.34 * l, near2.y));
-      vec2 screens = vec2(abs(abs(near2.x) - 0.42) - 0.13, near2.y - 0.24 * l);
-      lit = inside(roundBox(screens, vec2(0.1, 0.03), 0.01), 0.012) * 0.22;
-      // Wipers: an arm and its blade.
-      // (Lane B: parked inside the pane: over its edge they frayed the corner of the frame.)
-      vec2 a0 = vec2(0.06 * w, 0.72 * l), a1 = vec2(0.27 * w, 0.62 * l), arm = a1 - a0, q2 = n - a0;
-      float t2 = clamp(dot(q2, arm) / dot(arm, arm), 0.0, 1.0), wiper = inside(length(q2 - arm * t2) - mix(0.011, 0.006, t2), pxF);
-      glass *= 1.0 - wiper; color = mix(color, vec3(0.014), wiper); metal *= 1.0 - wiper; rough = mix(rough, 0.5, wiper);
-      #endif
+      // A pane of a flight deck where one does not see through it (lane E: skin-flightdeck.ts, tier low).
+      glass = 1.0; room = vec3(0.012, 0.014, 0.016);
     } else if (zone == 34) {
       // Louvres: pressed slats, dark under each.
       float d = roundBox(p, h, 0.02), in_ = inside(d, pxF), slat = fract(p.y / 0.034), show = clamp(0.03 / pxF - 0.7, 0.0, 1.0);
@@ -789,6 +789,11 @@ ${STUFF_GLSL}  // What is no part of a hull or a wing (fairings, housings, runs)
     flownOn(vec2(q.y + 0.71 * q.z, q.x), panel ? vec3(0.0) : vec3(s.x / whole * 6.2832, whole / 6.2832, s.y), color, rough, metal, coat);
   }
 
+  // On dark paint a line is no darker than what it is drawn on: there one sees the edge of a sheet, a hatch, a screw by the
+  // light it catches, rubbed to a paler grey.
+  float deep = (1.0 - smoothstep(0.07, 0.17, max(color.r, max(color.g, color.b)))) * (1.0 - metal) * step(0.5, float(zone != 4 && zone != 39 && zone != 34 && stuff != ${STUFF.tiles}));
+  color += (vec3(0.075) + 0.6 * color) * deep * clamp(1.3 * dark, 0.0, 1.0); rough += 0.2 * deep * (cloud.r - 0.5);
+  dark *= 1.0 - 0.85 * deep;
   // Nothing is riveted, sewn or taped across a mark.
   dark *= 1.0 - 0.85 * liveryMarked;
   // A gap gives nothing back: with the sheen of the paint in it, it stood out as a white wire on a dark one.

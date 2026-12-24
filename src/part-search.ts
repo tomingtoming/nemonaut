@@ -120,7 +120,8 @@ const EVERYDAY: readonly (readonly [words: string, parts: readonly PartType[]])[
   ['耐熱 遮熱 再突入 reentry', ['heatShield', 'heatShieldSmall', 'heatShieldLarge']],
   ['固体燃料 補助 ブースター booster', ['srbSmall', 'srbMedium', 'srbLarge']],
   ['ジェットエンジン 飛行機 aircraft', ['jet', 'jetAfterburner', 'transportJet', 'jetLarge']],
-  ['柱 棒 ぼう 梁 strut beam', ['boom1', 'boom2', 'boom4', 'girder', 'truss']],
+  ['梯子 階段 足場 登る ladder steps rungs climb', ['ladder', 'rungs', 'rungsShort']],
+  ['柱 棒 ぼう 梁 strut beam', ['boom1', 'boom2', 'boom4', 'girder', 'truss', 'boosterBrace']],
   ['床 板 いた 甲板 floor plate', ['deckPanel']],
   [
     '船 ふね 舟 ship boat hull',

@@ -29,7 +29,7 @@ test('model numbers use the same catalog quantity throughout each variant family
     [['FL'], part => part.size[1]], // float length, m
     [['SP', 'RP'], part => Math.max(part.size[0], part.size[1])], // longer side, m
     [['DP'], part => Math.floor(part.size[0] * 10)], // port diameter, dm
-    [['NC', 'BM', 'TR', 'TL'], part => part.size[1]], // length, m
+    [['NC', 'BM', 'TR', 'TL', 'SI'], part => part.size[1]], // length, m
     [['PY'], part => part.size[1] * 10], // pylon length, dm
     [['RS'], part => part.size[0]], // span of a ship's rudder, m
     [['BW', 'CT', 'WA'], part => part.size[1]], // bow, sail length or aerial height, m

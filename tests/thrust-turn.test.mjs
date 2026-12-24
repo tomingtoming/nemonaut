@@ -32,6 +32,11 @@ function setCharge(f, total) {
 function craft(kind, stages, share, charge) {
   const f = new Flight(preset(kind), 'orbit');
   for (let i = 0; i < stages; i++) f.stageNext();
+  // What was dropped is well away before a test turns the craft on the spot: its attitude is set, not flown, and
+  // would sweep it through boosters that still lie alongside.
+  f.throttle = 0;
+  for (let i = 0; i < 10 * 60; i++) f.step(1 / 60, {});
+  assert.deepEqual(f.failureEvents, []);
   for (const [id, v] of f.fuel) f.fuel.set(id, v * share);
   setCharge(f, charge);
   f.step(1 / 60, {});

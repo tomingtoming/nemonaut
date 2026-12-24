@@ -210,3 +210,20 @@ export function bolt(
     );
   }
 }
+/** Places round a rectangle about its middle, at about this pitch. */
+export function rectangle(w: number, h: number, pitch: number): [number, number][] {
+  const nx = Math.max(1, Math.round(w / pitch)),
+    ny = Math.max(1, Math.round(h / pitch));
+  return [
+    ...steps(-w / 2, w / 2, nx).flatMap((x): [number, number][] => [
+      [x, -h / 2],
+      [x, h / 2]
+    ]),
+    ...steps(-h / 2, h / 2, ny)
+      .slice(1, -1)
+      .flatMap((y): [number, number][] => [
+        [-w / 2, y],
+        [w / 2, y]
+      ])
+  ];
+}

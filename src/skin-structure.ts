@@ -9,8 +9,8 @@ import type {BodyShape} from './shape.js';
 import {bodySkin, type BodySkin} from './shape-skin.js';
 import {along, bodyFeatures, columnsAt, directionAt, type SkinFeature} from './skin-body.js';
 import type {Lod} from './skin-foil.js';
-import {Grid, ZONE, bolt, steps, type SkinVertex} from './skin-grid.js';
-import {block, boltRow, hoop, rectangle} from './skin-shell.js';
+import {Grid, ZONE, bolt, rectangle, steps, type SkinVertex} from './skin-grid.js';
+import {block, boltRow, hoop} from './skin-shell.js';
 
 /** What stands out all round a body over a stretch of it. Where it goes: livery-structure.ts. */
 export interface Built {
@@ -21,9 +21,11 @@ export interface Built {
   door?: number;
   /** Directions of the fittings a crane takes hold of, on its upper ring. */
   lugs?: readonly number[];
-  /** A ship's rubbing strake: how far (m) under the edge of the deck it runs, and on which side. */
+  /** A ship's rubbing strake: on which side, how far (m) under the edge of the deck at even steps from its lower end to its upper. */
   side?: 1 | -1;
-  under?: number;
+  under?: readonly number[];
+  /** Whether it goes on at either end, on the next body; else it runs out into the plating. */
+  runs?: readonly [boolean, boolean];
 }
 const away = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 /** Width and length (m) of the door between two tanks. */
@@ -162,32 +164,46 @@ export function sideAt(skin: BodySkin, y: number, side: 1 | -1, under: number): 
   }
   return (side * (a + b)) / 2;
 }
+/** How far under the edge of the deck a strake runs, at a share of its length. */
+export function strakeUnder(under: readonly number[], share: number): number {
+  const t = share * (under.length - 1),
+    i = Math.max(0, Math.min(under.length - 2, Math.floor(t)));
+  return under.length < 2 ? under[0] : under[i] + (under[i + 1] - under[i]) * (t - i);
+}
 /** A half-round bar along a ship's side, its ends run down into the plating. */
 function strakeSheets(
   grid: Grid,
   skin: BodySkin,
   [from, to]: readonly [number, number],
-  side: 1 | -1,
-  under: number,
+  {side = 1, under = [0.4], runs = [false, false]}: Pick<Built, 'side' | 'under' | 'runs'>,
   lod: Lod
 ) {
   const radius = 0.06,
+    /** It runs out over so much of its length: slimmer and flatter, into the plating. */
+    fade = Math.min(0.7, (to - from) / 3),
     round = steps(0, Math.PI, lod ? 4 : 8),
-    ys = steps(from, to, Math.max(4, Math.ceil((to - from) / (lod ? 0.7 : 0.35)))),
-    half = skin.size[1] / 2,
+    ends = steps(0, 1, lod ? 2 : 5).map(t => fade * t * t),
+    ys = [
+      ...(runs[0] ? [from] : ends.map(e => from + e)),
+      ...steps(from + fade, to - fade, Math.max(4, Math.ceil((to - from) / (lod ? 0.7 : 0.3)))).slice(
+        runs[0] ? 0 : 1,
+        runs[1] ? undefined : -1
+      ),
+      ...(runs[1] ? [to] : ends.map(e => to - e).reverse())
+    ],
     rows = ys.map(y => {
-      const a = sideAt(skin, y, side, under),
+      const a = sideAt(skin, y, side, strakeUnder(under, (y - from) / (to - from))),
         n = skin.normal(y, a),
         up = UP.clone().addScaledVector(n, -n.z).normalize(),
-        // (Where the next body goes on it does not come down.)
-        near = Math.min(from > -half + 0.02 ? y - from : 9, to < half - 0.02 ? to - y : 9),
-        rise = Math.min(1, near / 0.3);
+        near = Math.min(runs[0] ? 9 : y - from, runs[1] ? 9 : to - y),
+        rise = Math.sqrt(Math.min(1, near / fade)),
+        slim = 0.12 + 0.88 * rise;
       return round.map((t): SkinVertex => {
         const out = up.clone().multiplyScalar(Math.cos(t)).addScaledVector(n, Math.sin(t));
         return {
           p: skin
             .point(y, a)
-            .addScaledVector(up, radius * Math.cos(t))
+            .addScaledVector(up, radius * slim * Math.cos(t))
             .addScaledVector(n, radius * Math.sin(t) * rise - 0.004),
           n: out,
           seam: [9, 9],
@@ -221,7 +237,7 @@ export function builtSheets(
     clear = 0.0009 * d * [1, 2.8, 8][lod],
     free = (a: number, half = 0) => built.gaps.every(([at, wide]) => away(a, at) > wide + half);
   if (built.kind === 'strake') {
-    strakeSheets(grid, skin, [low, high], built.side ?? 1, built.under ?? 0.4, lod);
+    strakeSheets(grid, skin, [low, high], built, lod);
     return;
   }
   /** Fittings a crane takes hold of, on a ring `out` proud. */
@@ -248,6 +264,17 @@ export function builtSheets(
   const [from, to] = [low + rim, high - rim],
     door = built.door === undefined ? null : {a: built.door, ...doorSize(d, to - from)},
     beside = (a: number) => (door ? (away(a, door.a) * d) / 2 : Infinity);
+  /** The wall ribs stand on is one piece with them: of their stuff, not of the tank's paint. */
+  const wall = () =>
+    grid.sheet(
+      [from - 0.004, to + 0.004].map(y =>
+        thetas.map(a => {
+          const n = skin.normal(y, a);
+          return {p: skin.point(y, a).addScaledVector(n, clear), n, seam: [9, 9] as const, ao: 0.8};
+        })
+      ),
+      ZONE.wall
+    );
   if (built.kind === 'corrugated') {
     const waves = Math.round((Math.PI * d) / (0.15 * k)),
       per = lod ? 4 : 8,
@@ -268,16 +295,7 @@ export function builtSheets(
         });
     grid.sheet([row(from, 0), row(from + taper, 1), row(to - taper, 1), row(to, 0)], ZONE.wall);
   } else if (built.kind === 'ribbed') {
-    // The wall the ribs stand on is one piece with them: of their stuff, not of the tank's paint.
-    grid.sheet(
-      [from - 0.004, to + 0.004].map(y =>
-        thetas.map(a => {
-          const n = skin.normal(y, a);
-          return {p: skin.point(y, a).addScaledVector(n, clear), n, seam: [9, 9] as const, ao: 0.8};
-        })
-      ),
-      ZONE.wall
-    );
+    wall();
     const w = 0.017 * k,
       h = 0.018 * k,
       hat = (
@@ -320,6 +338,7 @@ export function builtSheets(
         );
     }
   } else {
+    wall();
     // Triangles of ribs, their corners in rows half a step apart.
     const across = Math.max(8, Math.round((Math.PI * d) / ((lod ? 0.5 : 0.36) * k))),
       side = (Math.PI * d) / across,
@@ -412,10 +431,22 @@ function frame(grid: Grid, skin: BodySkin, f: Place, wide: number, high: number,
   );
   grid.sheet([row(0.006, high - 0.003, 0.5), row(0.004, -0.004, 0.2)], ZONE.cove, true);
 }
-/** The doors cut into the skin of an aircraft's fuselage. */
+/** What stands round the doors and hatches cut into a body's skin. */
 export function fuselageSheets(grid: Grid, shape: BodyShape, lod: Lod) {
   if (lod > 1) return;
-  for (const f of bodyFeatures(shape)) if (f.kind === 'door') doorSheets(grid, bodySkin(shape), f, lod);
+  const skin = bodySkin(shape);
+  for (const f of bodyFeatures(shape))
+    if (f.kind === 'door') doorSheets(grid, skin, f, lod);
+    else if (f.kind === 'hatch') {
+      frame(grid, skin, f, 0.045, 0.012, lod);
+      if (lod === 0)
+        for (const [u, v] of rectangle(2 * f.halfW + 0.05, 2 * f.halfH + 0.05, 0.075)) {
+          const y = f.y + v,
+            a = directionAt(skin, f.y, f.girth + u),
+            n = skin.normal(y, a);
+          bolt(grid, skin.point(y, a).addScaledVector(n, 0.012), n, 0.008, 0.005);
+        }
+    }
 }
 /** How far (m) what stands round a door reaches beyond it: its hinges, its gutter. */
 export const DOOR_ROOM = 0.17;

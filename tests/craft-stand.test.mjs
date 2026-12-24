@@ -5,7 +5,7 @@ import {CraftBuilder, body, round} from '../dist/craft-builder.js';
 import {preset, spec} from '../dist/catalog.js';
 import '../dist/sample-craft.js';
 import {examples} from '../dist/examples.js';
-import {beamsOf, standKind, STAND_HEIGHT} from '../dist/craft-stand.js';
+import {beamsOf, enginesHidden, standKind, STAND_HEIGHT} from '../dist/craft-stand.js';
 import {partRotation, vesselPointToPart} from '../dist/part-frame.js';
 import {bodySkin} from '../dist/shape-skin.js';
 import {workshopLayout} from '../dist/workshop-layout.js';
@@ -66,19 +66,64 @@ test('the floor comes up to wheels, and goes down for a stand', () => {
   assert.ok(Math.abs(workshopLayout(box(-1), 40, 1, 0.75).origin[1] + 1.95) < 1e-9);
 });
 
-test('boosters are held all alike, the core between them where there is room', () => {
+test('boosters are held all alike, and the core hangs on them', () => {
   const c = new CraftBuilder('vab'),
-    core = c.root(body(6, round(2.5), round(2.5)), [0, 10, 0]);
-  c.place(core, body(4, round(2), round(2)), [2.6, 8, 0], {copies: '4'});
+    core = c.root(body(6, round(2.5), round(2.5)), [0, 10, 0]),
+    booster = c.place(core, body(4, round(2), round(2)), [2.6, 8, 0], {copies: '4'});
+  for (const b of booster) c.join(b, 'engine');
   const parts = c.done(),
     beams = beamsOf(parts, 'launch', lowest(parts) - 2),
     pads = [0, 1, 2, 3].map(i => {
       const [x, z] = [2.6 * Math.cos((i * Math.PI) / 2), 2.6 * Math.sin((i * Math.PI) / 2)];
       return beams.filter(b => b.look === 'pad' && Math.hypot(b.at[0] - x, b.at[2] - z) < 1.1).length;
     });
-  assert.ok(pads[0] >= 2);
-  assert.deepEqual(pads, [pads[0], pads[0], pads[0], pads[0]]);
+  assert.deepEqual(pads, [1, 1, 1, 1]);
   assert.equal(beams.filter(b => b.round).length, 1);
+});
+test('a launch stand is three or four posts, none before an engine as the hall first shows the craft', () => {
+  for (const id of Object.keys(examples)) {
+    const parts = partsOf(id);
+    if (standKind(parts) !== 'launch') continue;
+    const beams = beamsOf(parts, 'launch', lowest(parts) - STAND_HEIGHT.launch),
+      posts = beams.filter(b => b.look === 'paint' && !b.round);
+    // (A lone capsule sits on a drum.)
+    if (!posts.length) continue;
+    assert.ok(posts.length <= 4, `${id}: ${posts.length} posts`);
+    if (posts.length < 3) assert.equal(id, 'docking');
+    assert.ok(
+      enginesHidden(parts, beams) < 0.05,
+      `${id}: ${enginesHidden(parts, beams)} of an engine hidden`
+    );
+    // All of one thickness, and stout ones.
+    assert.equal(new Set(posts.map(b => b.size[0].toFixed(3))).size, 1, id);
+    assert.ok(posts[0].size[0] > 0.13, id);
+  }
+});
+test('a post before an engine is noticed, one behind it is not', () => {
+  const c = new CraftBuilder('vab'),
+    tank = c.root(body(4, round(1.25), round(1.25)), [0, 10, 0]);
+  c.join(tank, 'engine');
+  const parts = c.done(),
+    post = side => ({size: [0.3, 6, 0.3], at: [side, lowest(parts), 1.3 * side], look: 'paint'});
+  assert.ok(enginesHidden(parts, [post(1)]) > 0.15);
+  assert.equal(enginesHidden(parts, [post(-1)]), 0);
+});
+test('the posts of a cradle end in heads that lie flat under their pads', () => {
+  const parts = partsOf('research-sub'),
+    beams = beamsOf(parts, 'cradle', lowest(parts) - STAND_HEIGHT.cradle),
+    posts = beams.filter(b => b.look === 'paint');
+  assert.ok(posts.length >= 4);
+  for (const post of posts) {
+    const near = b => Math.hypot(b.at[0] - post.at[0], b.at[2] - post.at[2]) < 0.12 && b.lean !== undefined,
+      head = beams.find(b => near(b) && b.look === 'steel'),
+      pad = beams.find(b => near(b) && b.look === 'pad');
+    assert.ok(head && pad);
+    assert.equal(head.lean, pad.lean);
+    // The head's middle is the post's end, and its top is the pad's back.
+    assert.ok(Math.abs(post.at[1] + post.size[1] / 2 - head.at[1]) < 1e-6);
+    const gap = Math.hypot(...[0, 1, 2].map(i => head.at[i] - pad.at[i]));
+    assert.ok(Math.abs(gap - (head.size[1] + pad.size[1]) / 2) < 1e-6);
+  }
 });
 test('fittings all round the foot are passed: the arms go over or under them, or between', () => {
   const c = new CraftBuilder('vab'),

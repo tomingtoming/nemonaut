@@ -86,15 +86,25 @@ function sportJet(): Part[] {
     [1, 0, 0],
     {copies: 'mirror'}
   );
-  c.mount(
+  // (Lane B: a deck runs from the spine over the engine, as long as the root of the fin it carries.)
+  const [deck] = c.place(
     rear,
+    body(3.9, oval(0.4, 0.46, 2.4), oval(0.32, 0.36, 2.2), {
+      caps: {front: cap(1.5, 0.4), rear: cap(0.35, 0.4)},
+      fillet: 0.12
+    }),
+    [0, axis + 0.56, -3.97],
+    {lying: true}
+  );
+  c.mount(
+    deck,
     panel(
-      {span: 2.15, root: 3, tip: 1.25, lead: 44, thick: [0.07, 0.06], tipStyle: 'cut'},
+      {span: 2.15, root: 3, tip: 1.25, lead: 44, thick: [0.07, 0.06], tipStyle: 'cut', fillet: 0.1},
       {r: ['rudder', 0.06, 0.94, 0.32]}
     ),
-    [0, axis + 0.6, -4.15],
+    [0, axis + 0.72, -4.2],
     [0, 1, 0],
-    {sink: 0.12}
+    {sink: 0.08}
   );
   // The long nose turns away from the wind: a tall fin and a pair of keels under the engine hold it, most of all at the
   // high angles of attack of an approach, where the ailerons drag the nose off.
@@ -183,7 +193,7 @@ const duct = (length: number, width = 0.26): CoverShape => ({
     front: 0.45 * length,
     rear: 0.3 * length
   });
-/** A two-stage crew launcher, 20 m tall, five engines in its base: a small Falcon 9 or Soyuz. */
+/** A two-stage crew launcher, 20 m tall, nine engines in its base: a small Falcon 9. */
 function crewLauncher(): Part[] {
   const c = new CraftBuilder('vab'),
     ring = returnPod(c, 16.7, 2, 3, 1, 'capsuleWide'),
@@ -197,11 +207,16 @@ function crewLauncher(): Part[] {
       }
     ),
     lower = c.join(split, body(8.1, round(1.74), round(1.74), {use: 'tank'})),
-    foot = c.join(lower, skirt(1.2, round(1.74), round(1.86), 0.1)),
+    foot = c.join(lower, skirt(1.2, round(1.74), round(2.04), 0.1)),
     // (Lane E: the base plate near the edge, so that the engines stand out with their pumps, lines and boots.)
     plate = foot.p[1] - 0.5;
-  c.join(foot, 'engineCluster');
-  c.mount(foot, 'engineCluster', [0.42, plate, 0.42], [0, -1, 0], {copies: '4', gimbalEnabled: false});
+  // Nine that fill the base, as on Falcon or Electron.
+  c.join(foot, 'engineCluster', {thrustLimit: 0.57});
+  c.mount(foot, 'engineCluster', [0.71, plate, 0], [0, -1, 0], {
+    copies: '8',
+    gimbalEnabled: false,
+    thrustLimit: 0.57
+  });
   // The middle engine steers, and fins hold the course as a Saturn's do: it does not run away from a hand that taps
   // the keys, nor turn over from one that presses the wrong one.
   fins(c, foot, 0.89, foot.p[1] - 0.6, 1, 1.5, {tip: 0.36, thick: [0.095, 0.05]});
@@ -231,9 +246,15 @@ export function moonShip(c: CraftBuilder, ring: Part, first: number): Part {
   });
   c.mount(foot, 'landerLeg', [side, low + 0.91, 0], [1, 0, 0], {copies: '4'});
   // Thrusters on its corners, between the legs.
-  c.mount(foot, 'rcs', [1, low + 0.95, 1], [1, 0, 1], {copies: '4'});
-  // From a porch on the edge of the box a ladder goes down beside the front leg.
-  c.mount(foot, 'ladder', [0.76, low + 0.8, side], [0, 0, 1]);
+  // (Two: none fires across the way down.)
+  c.mount(foot, 'rcs', [1, low + 0.75, -1], [1, 0, -1], {copies: '2'});
+  // From a platform at the edge of the deck a ladder goes down beside the front leg, nearly to the ground.
+  c.place(descent, body(0.1, oval(0.66, 0.44, 18), oval(0.66, 0.44, 18), {caps: {front: flat(0.05)}}), [
+    0.8,
+    low + 1.34,
+    side + 0.2
+  ]);
+  c.mount(foot, 'ladder', [0.8, low + 0.3, side], [0, 0, 1]);
   c.mount(descent, 'dishSmall', [-0.78, low + 1.45, side], [0, 0, 1]);
   return motor;
 }
@@ -267,15 +288,18 @@ function moonExpedition(): Part[] {
       }
     ),
     lower = c.join(split, body(8, round(base), round(base), {use: 'tank', fill: 0.56})),
-    foot = c.join(lower, skirt(1.9, round(base), round(base + 0.5), 0.25));
+    foot = c.join(lower, skirt(1.9, round(base), round(base - 0.1), 0.25)),
+    plate = foot.p[1] - 0.7;
   c.place(shroud, skirt(cone, round(1.3), round(wide), 0), [0, mouth - cone / 2, 0]);
-  // One large engine fills its base, as the first Saturns' and Titans' did.
-  c.join(foot, 'engineSeaXL', {thrustLimit: 0.6});
+  // Nine engines, eight in a ring as on the first Saturns.
+  c.join(foot, 'engineSeaMedium', {thrustLimit: 0.65});
+  c.mount(foot, 'engineSeaMedium', [1.7, plate, 0], [0, -1, 0], {copies: '8', thrustLimit: 0.65});
   // Four fairings down its foot, as a Saturn's, carry the fins; those turn, for one engine cannot stop a roll.
   const [fairing] = c.place(
     lower,
-    body(3.2, round(1), round(1.7), {caps: {front: cap(1.7, 0.9)}}),
-    [base / 2 - 0.05, foot.p[1] + 0.6, 0],
+    // (Lane B: longer than a fin's root, so that the fin stands on it with all of it.)
+    body(5.6, round(1.3), round(1.7), {caps: {front: cap(1.9, 0.9)}}),
+    [base / 2 - 0.05, foot.p[1] + 1.8, 0],
     {copies: '4'}
   );
   fins(c, fairing, base / 2 + 0.7, foot.p[1] - 0.95, 2.8, 3.6, {steer: true});
@@ -315,11 +339,12 @@ function scoutRover(): Part[] {
     c.mount(hull, 'roverWheel', [0.65, y, z], [1, 0, 0], {copies: 'mirror', ...wheel});
   c.place(hull, 'probe', [0, y, 0]);
   // Along the box, all its feet on the deck.
-  c.place(hull, 'solarDeck', [0, top + 0.05, -0.24], {lying: true, across: true});
+  c.place(hull, 'solarDeck', [0, top + 0.05, -0.19], {lying: true, across: true});
   c.mount(hull, 'cameraMast', [0.36, top, 0.72], [0, 1, 0]);
   c.mount(hull, 'dishPost', [-0.4, top, 0.72], [0, 1, 0]);
   c.mount(hull, 'armFolded', [0, y, 1.05], [0, 0, 1]);
-  c.mount(hull, 'powerUnit', [0, y, -1.05], [0, 0, -1]);
+  // (Lane E: its fins clear of the deck's edge.)
+  c.mount(hull, 'powerUnit', [0, y - 0.06, -1.05], [0, 0, -1]);
   return c.done();
 }
 /** The first rocket: one stage, up and down again under the parachute. Redstone class. */
@@ -470,7 +495,7 @@ function heavyLifter(): Part[] {
           lead: 27,
           thick: [0.13, 0.1],
           camber: 0.02,
-          fillet: 0.8,
+          fillet: 1.1,
           spoilers: true,
           fill: 0.5
         },
@@ -671,23 +696,20 @@ function spaceTug(): Part[] {
   c.mount(tank, 'solar', [0.62, motor.p[1] + 1.9, 0], [1, 0, 0], {copies: '2'});
   return c.done();
 }
-/** The tug on its way up, under a fairing on a booster with five engines. */
+/** The tug on its way up, under a fairing on a booster with one engine. */
 function tugLauncher(): Part[] {
   const c = new CraftBuilder('vab'),
     wide = 1.74,
     motor = tug(c, 17.2, 2),
     ring = c.join(motor, 'decoupler', {stage: 2}),
-    lower = c.join(ring, body(8.4, round(wide), round(wide), {use: 'tank'})),
-    foot = c.join(lower, skirt(1.2, round(wide), round(1.86), 0.1)),
-    plate = foot.p[1] - 0.5,
+    lower = c.join(ring, body(8.4, round(wide), round(wide), {use: 'tank', fill: 0.84})),
+    // A tail that narrows round its one engine, as Thor's and Black Arrow's.
+    foot = c.join(lower, skirt(1.2, round(wide), round(1.36), 0.1)),
     top = lower.p[1] + 4.2;
-  c.join(foot, 'engineCluster', {stage: 0});
-  c.mount(foot, 'engineCluster', [0.42, plate, 0.42], [0, -1, 0], {copies: '4', gimbalEnabled: false});
-  fins(c, foot, 0.89, foot.p[1] - 0.6, 1, 1.5);
-  // Cable ducts down both sides of the tank; at its head the pods that turn the empty stage, at its foot those that brake it.
+  c.join(foot, 'engineSeaMedium', {stage: 0});
+  fins(c, foot, 0.8, foot.p[1] - 0.6, 1, 1.5);
+  // Cable ducts down both sides of the tank.
   c.mount(lower, duct(7.2, 0.3), [wide / 2, lower.p[1] - 0.3, 0], [1, 0, 0], {copies: '2'});
-  c.mount(lower, pod(1, 0.42, 0.17), [0.62, top - 1, 0.62], [1, 0, 1], {copies: '4'});
-  c.mount(lower, pod(1.5, 0.36, 0.15), [0.62, lower.p[1] - 3.3, 0.62], [1, 0, 1], {copies: '4'});
   c.mount(
     lower,
     {
@@ -720,9 +742,9 @@ function boosterLauncher(): Part[] {
       }
     ),
     core = c.join(split, body(8.9, round(wide), round(wide), {use: 'tank'})),
-    foot = c.join(core, skirt(1.3, round(wide), round(1.6), 0.1));
+    foot = c.join(core, skirt(1.3, round(wide), round(1.34), 0.1));
   c.join(foot, 'engineSeaMedium', {thrustLimit: 0.9});
-  const [link] = c.mount(core, 'radialDecouplerPush', [wide / 2, core.p[1] - 2.6, 0], [1, 0, 0], {
+  const [link] = c.mount(core, 'radialDecouplerPush', [wide / 2, core.p[1] - 3.2, 0], [1, 0, 0], {
       copies: '2',
       stage: 1,
       fuelCrossfeed: true
@@ -730,7 +752,7 @@ function boosterLauncher(): Part[] {
     out = wide / 2 + 0.3,
     [side] = c.mount(
       link,
-      body(8.2, round(1.25), round(1.25), {use: 'tank', caps: {front: cap(1.7, 0.3)}}),
+      body(8.2, round(1.25), round(1.25), {use: 'tank', caps: {front: cap(2, 0.3, 0.3)}}),
       [out, core.p[1] - 0.35, 0],
       [1, 0, 0],
       {copies: '2'}
@@ -738,7 +760,7 @@ function boosterLauncher(): Part[] {
   const boosters = c.parts.filter(p => p.parent === link.id || p.shape === side.shape);
   for (const b of boosters)
     if (b.type === 'shapedBody' && b.shape?.kind === 'body' && b.shape.caps?.front) {
-      const foot = c.join(b, skirt(1.1, round(1.25), round(1.34), 0.08));
+      const foot = c.join(b, skirt(1.1, round(1.25), round(1.16), 0.08));
       c.join(foot, 'engineSeaMedium', {thrustLimit: 0.9});
     }
   // Fins on the boosters' far sides, and on the core in two pairs, turned away from where the boosters stand.
@@ -768,17 +790,14 @@ function boosterLauncher(): Part[] {
       copies: '2',
       sink: 0.02
     });
-  // Motors in pods at nose and foot push each booster off; ducts run down the core.
-  c.mount(side, pod(0.9, 0.34, 0.15), [out + 0.62, core.p[1] + 1.5, 0], [1, 0, 0], {copies: '2'});
-  c.mount(side, pod(0.9, 0.34, 0.15), [out + 0.62, core.p[1] - 2.6, 0], [1, 0, 0], {copies: '2'});
+  // Ducts run down the core. (The motors that push the boosters off sit on the fitting that lets go.)
   // (Beside the name, which stands to the front.)
   c.mount(core, duct(6), [-0.77 * (wide / 2), core.p[1] + 1, 0.64 * (wide / 2)], [-0.77, 0, 0.64], {
     copies: '2'
   });
-  // The boosters stand off on a fitting at their shoulders and one at their feet, above and below the one that lets go.
-  // They end at its skin, not in it: a booster that falls behind would hang them on the flare of the core's skirt.
-  for (const y of [core.p[1] + 1.7, core.p[1] - 3.8])
-    c.strut(side, [out + 0.04, y, 0], [wide / 2 + 0.015, y, 0], 0.24, '2');
+  // The thrust goes in low, at the fitting that lets go; a brace at the shoulder keeps each booster from swaying and
+  // leaves with it.
+  c.mount(side, 'boosterBrace', [out + 0.004, core.p[1] + 2.4, 0], [-1, 0, 0], {copies: '2'});
   return c.done();
 }
 /** The crew ship alone in space: the pod on a service stage with its engine, thrusters and panels. */
@@ -813,7 +832,10 @@ const SAMPLES: Record<string, () => Part[]> = {
 const WEARS: Record<string, string> = {
   'regional-twin': 'jetliner',
   'first-rocket': 'terminator',
-  'moon-expedition': 'column'
+  'moon-expedition': 'column',
+  'booster-launcher': 'signal',
+  'fairing-launcher': 'bareline',
+  'space-tug': 'bareline'
 };
 addPresets(
   Object.fromEntries(

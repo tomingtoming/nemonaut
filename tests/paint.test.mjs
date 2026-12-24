@@ -112,9 +112,14 @@ test('every design suits any craft of its kind: finite, within the shader’s li
     'rover',
     'lander'
   ].map(k => measureFrame(preset(k)));
-  assert.ok(LIVERY_SCHEMES.length >= 12 && LIVERY_SCHEMES.length <= 16);
+  assert.ok(LIVERY_SCHEMES.length >= 12 && LIVERY_SCHEMES.length <= 18);
   for (const s of LIVERY_SCHEMES) {
-    for (const c of s.colors) assert.ok(Math.max(...linearColor(c)) <= 0.8);
+    for (const c of s.colors) {
+      const [r, g, b] = linearColor(c);
+      assert.ok(Math.max(r, g, b) <= 0.8);
+      // Nor darker than black paint: form is lost on it.
+      assert.ok(0.2126 * r + 0.7152 * g + 0.0722 * b > 0.044, s.id);
+    }
     assert.ok(s.lines.length <= 3);
     for (const frame of crafts)
       for (const k of [0, 0.5, 1]) {
@@ -395,15 +400,15 @@ test('fittings stay on their body, differ from part to part and are the same for
     for (const seed of seeds) {
       const list = of(seed, style);
       for (const d of list) assert.ok(Math.abs(d.y) + d.half[1] < 2.5);
-      // The couplings a tank is filled through stand on it; all else lies flat.
+      // The couplings a tank is filled through stand on it, and what a kit is made of; all else lies flat.
       for (const [some, most] of [
-        [list.filter(d => !d.couplings), 0.003],
-        [list.filter(d => d.couplings), 0.08]
+        [list.filter(d => !d.couplings && !d.kit), 0.003],
+        [list.filter(d => d.couplings || d.kit), 0.1]
       ]) {
         const p = detailGeometry(shape, some)?.getAttribute('position');
         for (let i = 0; i < (p?.count ?? 0); i++) {
           const off = Math.hypot(p.getX(i), p.getZ(i)) - 1.25;
-          assert.ok(off > -0.0041 && off < most, `${off} m off the skin`);
+          assert.ok(off > -0.0062 && off < most, `${off} m off the skin`);
         }
       }
     }

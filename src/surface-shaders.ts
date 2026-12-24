@@ -1212,6 +1212,10 @@ void main(){
   if(peak>knee)colour*=(knee+(peak-knee)/(1.+(peak-knee)/span))/peak;
   colour+=sunDisc;
   gl_FragColor=vec4(colour,1.);
+#if !defined(ENV_PASS)&&!defined(TONE_MAPPING)
+  // Tells the last pass that this is sky (render-pipeline.ts, toeShare). What is drawn over it covers this too.
+  gl_FragColor.a=0.;
+#endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }

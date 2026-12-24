@@ -112,7 +112,14 @@ export const HERO_FINISHES: readonly Finish[] = [
   ['cells', [0.02, 0.035, 0.12], 0.4, 0.22, 0, 1, 0],
   ['screen', [0.1, 0.75, 0.42], 0, 0.5, 0, HERO_PATTERN.lit, 0],
   // Walls of a manned cabin under its own dim lamp: brown in the shade by day, seen from afar at night.
-  ['cabinLit', [0.062, 0.048, 0.029], 0, 0.8, 0, HERO_PATTERN.lit, 0]
+  ['cabinLit', [0.062, 0.048, 0.029], 0, 0.8, 0, HERO_PATTERN.lit, 0],
+  // Crews without a space suit: skin, hair, shirt, dark cloth, overalls.
+  ['face', [0.47, 0.27, 0.18], 0, 0.55, 0, HERO_PATTERN.cabin, 0],
+  ['faceDeep', [0.17, 0.085, 0.05], 0, 0.55, 0, HERO_PATTERN.cabin, 0],
+  ['hair', [0.024, 0.017, 0.013], 0, 0.6, 0, 0, 0],
+  ['shirt', [0.62, 0.64, 0.67], 0, 0.88, 0, HERO_PATTERN.cabin, 0],
+  ['navy', [0.02, 0.028, 0.06], 0, 0.88, 0, HERO_PATTERN.cabin, 0],
+  ['overall', [0.4, 0.115, 0.022], 0, 0.88, 0, HERO_PATTERN.cabin, 0]
 ];
 
 /** The tables as uniform arrays: (colour, metalness) and (roughness, brushing, pattern, grime) per finish. */

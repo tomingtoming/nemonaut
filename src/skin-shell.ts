@@ -5,7 +5,8 @@ import type {Bay, BodyShape, ShellShape} from './shape.js';
 import {bodySkin, shellAxis, shellSkin, type BodySkin} from './shape-skin.js';
 import {holdFloor} from './shell-spec.js';
 import {RACEWAY, along, columnsAt, quarterGirth, runSkins, type Runs} from './skin-body.js';
-import {Grid, ZONE, bolt, smooth, steps, type SkinVertex} from './skin-grid.js';
+import {Grid, ZONE, bolt, rectangle, smooth, steps, type SkinVertex} from './skin-grid.js';
+import {kitSheets, plateSheet} from './skin-kits.js';
 import type {Lod} from './skin-foil.js';
 
 /** An engine standing on a skirt's base plate, in the part's axes: a boot closes the plate round it. */
@@ -345,23 +346,6 @@ function interstage(grid: Grid, shape: ShellShape, runs: Runs | undefined, lod: 
     }
   }
 }
-/** Places round a rectangle about its middle, at about this pitch. */
-export function rectangle(w: number, h: number, pitch: number): [number, number][] {
-  const nx = Math.max(1, Math.round(w / pitch)),
-    ny = Math.max(1, Math.round(h / pitch));
-  return [
-    ...steps(-w / 2, w / 2, nx).flatMap((x): [number, number][] => [
-      [x, -h / 2],
-      [x, h / 2]
-    ]),
-    ...steps(-h / 2, h / 2, ny)
-      .slice(1, -1)
-      .flatMap((y): [number, number][] => [
-        [-w / 2, y],
-        [w / 2, y]
-      ])
-  ];
-}
 /** A ring of an engine's boot: radius and way down in shares of the engine's radius, openness. */
 type Boot = readonly [radius: number, down: number, ao: number];
 /** Zone of bare metal (skin-details.ts DETAIL.bare). */
@@ -453,6 +437,7 @@ function skirt(grid: Grid, shape: ShellShape, mounts: readonly Mount[], runs: Ru
     );
   }
   if (runs) runSkins(grid, skin, runs, lod);
+  if (shape.front.w < 0.6 * shape.rear.w && shape.length > 1) gores(grid, skin, shape.length, lod);
   // (Lane F.) Round a cluster of engines the heat shield comes out under the wall and is rolled up over its edge.
   if (mounts.length > 2) {
     const roll = Math.min(0.035 * k, 0.06),
@@ -508,6 +493,26 @@ function skirt(grid: Grid, shape: ShellShape, mounts: readonly Mount[], runs: Ru
         bolt(grid, skin.point(y + v * k, b).addScaledVector(n, 0.012 * k), n, 0.009 * k, 0.006 * k);
       }
   }
+}
+/**
+ * A wide cone is made of gores: a strap over each of its seams, one round its middle, and between them the doors to what
+ * it covers and their valves.
+ */
+function gores(grid: Grid, skin: BodySkin, length: number, lod: Lod) {
+  if (lod > 1) return;
+  const count = 8,
+    middle = -0.06 * length,
+    round = 4 * quarterGirth(skin, middle),
+    at = (share: number) => (((share + 1.5) % 1) - 0.5) * round;
+  for (let i = 0; i < count; i++) plateSheet(grid, skin, middle, at(i / count), [0.04, 0.4 * length], lod);
+  hoop(grid, skin, columnsAt(skin, 0, lod), [0.12 * length - 0.03, 0.12 * length + 0.03], 0.012, ZONE.wall);
+  for (const [share, kind] of [
+    [1.5, 'lid'],
+    [3.5, 'valves'],
+    [5.5, 'lid'],
+    [7.5, 'valves']
+  ] as const)
+    kitSheets(grid, skin, -0.2 * length, at(share / count), {kind, scale: 0.9}, lod);
 }
 /**
  * What half a fairing carries outside: a flange along either edge of the split with its latches, a band where the nose begins,

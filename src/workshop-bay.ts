@@ -1156,6 +1156,9 @@ function studioPanels(): T.Group {
   shade.layers.set(MIRRORED_LAYER);
   panels.add(shade);
   for (const x of [-5.5, 0, 5.5]) add([0.5, 16], [x, 13, 0], [6, 5.4, 4.5]);
+  // Low along both sides, as a car is photographed: a dark flank and a belly have a line of light to turn under. On
+  // white paint it is lost.
+  for (const x of [-6, 6]) add([15, 0.7], [x, 0.55, 0], [2.2, 2.3, 2.5]);
   return panels;
 }
 /** Share of the open door's daylight that the craft mirrors, and metres to which the floor it mirrors is dimmed. */

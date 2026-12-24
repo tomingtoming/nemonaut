@@ -63,6 +63,8 @@ test('declared placement and mirror rotations preserve all legacy catalog poses'
       legacyWings.has(type) ||
       PARTS[type].wing ||
       type.startsWith('radialDecoupler') ||
+      // Its struts reach from the booster to the core: a mirrored one has to look the other way, as the decoupler does.
+      type === 'boosterBrace' ||
       type.startsWith('fairingHalf')
     )
       expected.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI));

@@ -5,6 +5,7 @@ import * as T from 'three';
 import {spec, type Part} from './catalog.js';
 import {partPointToVessel, partRotation} from './part-frame.js';
 import {bodySkin} from './shape-skin.js';
+import {OPENING_VIEW} from './workshop-camera.js';
 import type {Section} from './shape.js';
 import {boundsOf, orientedBounds, overlapDepth, type OrientedBounds} from './assembly-interference.js';
 import {SKIN_RATIO} from './surface-mount.js';
@@ -179,19 +180,100 @@ function columnsOf(parts: readonly Part[]): Column[] {
   }
   return columns;
 }
-/** Arms: how many and how far apart; of a column at the side only outward ones. */
-const ROUND = [4, 3, 2].map(n => Array.from({length: n}, (_, i) => (i * 2 * Math.PI) / n)),
-  OUTWARD = [
-    [-1.2, 0, 1.2],
-    [-0.75, 0.75],
-    [-1.3, 1.3]
+// What the posts hide of the engines, as the hall's first camera sees the craft.
+const TO_VIEWER = new T.Vector3(...OPENING_VIEW).normalize(),
+  TO_RIGHT = new T.Vector3(0, 1, 0).cross(TO_VIEWER).normalize();
+interface Bell {
+  points: T.Vector3[];
+}
+/** The faces that the engines a stand has to do with show to the viewer, as points; `under`: only below this height. */
+function bellsOf(parts: readonly Part[], under = Infinity): Bell[] {
+  return parts.flatMap(p => {
+    const d = spec(p);
+    if (!d.thrust || Math.abs(wayUp(p).y) < 0.9 || p.p[1] - d.size[1] / 2 > under) return [];
+    const points: T.Vector3[] = [], // (And a hand's breadth beside it, that no post stands right at its edge.)
+      half = 1.15 * (Math.min(d.size[0], d.size[2]) / 2);
+    for (let i = -3; i <= 3; i++)
+      for (let k = 0; k < 6; k++) {
+        // (A bell is narrower at its head.)
+        const high = (k + 0.5) / 6 - 0.5,
+          wide = half * (0.95 - 0.45 * (high + 0.5));
+        points.push(
+          new T.Vector3(p.p[0], p.p[1] + high * d.size[1], p.p[2]).addScaledVector(TO_RIGHT, (i / 3) * wide)
+        );
+      }
+    return [{points}];
+  });
+}
+/** A beam in its own axes against the line from a point to the viewer. */
+function hides(b: Beam, q: T.Vector3): boolean {
+  const {turn = 0} = b,
+    [x, y, z] = [q.x - b.at[0], q.y - b.at[1], q.z - b.at[2]];
+  // (Most stand beside the line: the distance across it, seen from above.)
+  const aside = Math.abs(x * TO_RIGHT.x + z * TO_RIGHT.z);
+  if (aside > (b.size[0] + b.size[2]) / 2) return false;
+  const c = Math.cos(turn),
+    s = Math.sin(turn),
+    from = [x * c - z * s, y, x * s + z * c],
+    way = [TO_VIEWER.x * c - TO_VIEWER.z * s, TO_VIEWER.y, TO_VIEWER.x * s + TO_VIEWER.z * c];
+  let near = 0,
+    far = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const half = b.size[i] / 2;
+    if (Math.abs(way[i]) < 1e-9) {
+      if (Math.abs(from[i]) > half) return false;
+      continue;
+    }
+    const one = (-half - from[i]) / way[i],
+      two = (half - from[i]) / way[i];
+    near = Math.max(near, Math.min(one, two));
+    far = Math.min(far, Math.max(one, two));
+  }
+  return near < far;
+}
+/** Share of the engines that beams stand before, 0 to 1: of the one that is hidden most. */
+function hidden(bells: readonly Bell[], beams: readonly Beam[]): number {
+  const before = beams.filter(b => !b.round);
+  return Math.max(
+    0,
+    ...bells.map(({points}) => points.filter(q => before.some(b => hides(b, q))).length / points.length)
+  );
+}
+/** The same of a craft on its stand (for the tests, and whoever wants to know). */
+export const enginesHidden = (parts: readonly Part[], beams: readonly Beam[]): number =>
+  hidden(bellsOf(parts, Math.min(...parts.map(p => p.p[1] - spec(p).size[1] / 2)) + 1.5), beams);
+
+/** How arms can stand round a column: from the first direction on, in steps of five degrees; its price, how far it turns. */
+interface Ring {
+  first: number;
+  arms: readonly number[];
+  price: number;
+  turns: number;
+}
+const STEP = Math.PI / 36,
+  /** Where the viewer stands, seen from above. */
+  VIEWER = Math.atan2(TO_VIEWER.z, TO_VIEWER.x),
+  // Four, and the viewer looks in between two; three; four but for the one before the viewer.
+  ROUND: readonly Ring[] = [
+    {first: 9, arms: [0, 18, 36, 54], price: 0, turns: 18},
+    {first: 12, arms: [0, 24, 48], price: 1.5, turns: 24},
+    {first: 0, arms: [18, 36, 54], price: 1.7, turns: 9}
   ],
-  /** Lengths of an arm (m), steps up a body, turns of the whole. */
+  /** Where there is no room for more. */
+  PAIR: readonly Ring[] = [{first: 18, arms: [0, 36], price: 0, turns: 36}],
+  /** Of a column at the side only outward ones. */
+  OUTWARD: readonly Ring[] = [
+    {first: 0, arms: [-9, 9], price: 0, turns: 9},
+    {first: 0, arms: [-15, 15], price: 0, turns: 9},
+    {first: 0, arms: [-14, 0, 14], price: 0.5, turns: 9}
+  ],
+  /** One each is enough where there are many of them. */
+  SINGLE: readonly Ring[] = [{first: 0, arms: [0], price: 0, turns: 9}],
+  /** Lengths of an arm (m), steps up a body. */
   ARMS = [0.32, 0.55, 0.85, 1.3, 1.9, 2.6],
   RISE = 0.2,
   /** Never farther up than this from its foot. */
-  HIGHEST = 4,
-  TURNS = 16;
+  HIGHEST = 4;
 /** One post with its arm and its pad at an angle round a column. */
 function armBeams(
   {x, z}: Column,
@@ -236,54 +318,55 @@ function armBeams(
     };
   return {post, arm, pad, foot};
 }
-/** The stand of one column: as low and as short as it stays clear of everything; null: nowhere. */
-const holdColumn = (
+/** What a stand costs beside the metres up the column and of arm: posts before an engine, little air about it. */
+const VEILED = 60,
+  TIGHT = 0.8;
+/**
+ * The stand of one column: as low and as short as it stays clear of everything, and with the engines in sight of the
+ * hall's first camera; null: nowhere.
+ */
+function holdColumn(
   column: Column,
-  outward: number | null,
+  base: number,
+  rings: readonly Ring[],
   solids: readonly Solid[],
+  bells: readonly Bell[],
   deck: number,
-  /** The highest price it is worth: metres up the column, and of arm. */
-  most = Infinity
-): Beam[] | null =>
-  holdWith(FREE, column, outward, solids, deck, most) ?? holdWith(AIR, column, outward, solids, deck, most);
-function holdWith(
-  air: number,
-  column: Column,
-  outward: number | null,
-  solids: readonly Solid[],
-  deck: number,
-  /** The highest price it is worth: metres up the column, and of arm. */
-  most = Infinity
+  tall: number
 ): Beam[] | null {
-  const places = column.bodies.flatMap(body => {
-    const list: {body: (typeof column.bodies)[number]; y: number}[] = [];
-    for (let y = body.low + 0.15; y < Math.min(body.high - 0.12, column.low + HIGHEST); y += RISE)
-      list.push({body, y});
-    return list;
-  });
-  const stacked = new Set(column.bodies.map(b => b.part.id)),
-    tries = places
-      .flatMap(place => ARMS.map(long => ({...place, long, price: place.y - column.low + 1.6 * long})))
-      .filter(t => t.y - deck > 0.3 && t.price < most)
-      .sort((a, b) => a.price - b.price);
-  // Where a post found something in its way a taller one there does too.
-  const barred = new Set<string>(),
-    bars = (a: number, r: number, long: number) => [a.toFixed(3), r.toFixed(2), long].join();
-  for (const angles of outward === null ? ROUND : OUTWARD)
-    for (const {body, y, long} of tries) {
-      const thick = 0.14 * Math.min(2.2, Math.max(0.7, Math.min(spec(body.part).size[0], 5) / 2)) ** 0.7,
+  const tries = column.bodies
+      .flatMap(body => {
+        const list: {body: (typeof column.bodies)[number]; y: number; long: number; price: number}[] = [];
+        for (let y = body.low + 0.15; y < Math.min(body.high - 0.12, column.low + HIGHEST); y += RISE)
+          if (y - deck > 0.3)
+            for (const long of ARMS) list.push({body, y, long, price: y - column.low + 1.6 * long});
+        return list;
+      })
+      .sort((a, b) => a.price - b.price),
+    stacked = new Set(column.bodies.map(b => b.part.id)),
+    none = new Set<string>();
+  let best: {beams: Beam[]; price: number; veil: number} | null = null;
+  for (const air of [FREE, AIR]) {
+    // (With air about it and in nobody's view: no closer one is looked for.)
+    if (best && best.veil < 0.03) break;
+    // Where a post found something in its way a taller one there does too.
+    const barred = new Set<string>();
+    for (const {body, y, long, price} of tries) {
+      const least = price + (air === FREE ? 0 : TIGHT);
+      if (best && least >= best.price) break;
+      const {size} = spec(body.part),
+        // Stout ones under a tall craft.
+        thick =
+          0.17 * T.MathUtils.clamp(Math.max(Math.min(size[0], size[2]) / 2, tall / 12), 0.8, 2.4) ** 0.75,
         own = new Set([body.part.id]),
-        none = new Set<string>(),
-        turn = outward === null ? (angles[1] - angles[0]) / TURNS : 0.05;
-      for (let i = 0; i < TURNS; i++) {
-        // Of a column at the side to this and to that side of straight out.
-        const from =
-            outward === null ? Math.PI / 4 + i * turn : outward + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * turn,
-          beams: Beam[] = [];
-        for (const a of angles) {
-          const r = body.radius(y, from + a);
-          if (r === null || barred.has(bars(from + a, r, long))) break;
-          const {post, arm, pad, foot} = armBeams(column, r, y, from + a, long, deck, thick);
+        known = new Map<number, {beams: Beam[]; veils: number[]} | null>(),
+        make = (k: number) => {
+          const a = base + k * STEP,
+            r = body.radius(y, a);
+          if (r === null) return null;
+          const bar = [k, r.toFixed(2), long].join();
+          if (barred.has(bar)) return null;
+          const {post, arm, pad, foot} = armBeams(column, r, y, a, long, deck, thick);
           // The arm ends at the wall it holds; a pad may meet the body over or under a joint, and nothing else.
           // (The bodies over and under the one it holds may be as near as they are.)
           if (
@@ -291,17 +374,39 @@ function holdWith(
             touched(post, solids, none) ||
             touched(foot, solids, none)
           ) {
-            barred.add(bars(from + a, r, long));
-            break;
+            barred.add(bar);
+            return null;
           }
-          if (touched(arm, solids, own) || touched(arm, solids, stacked, air)) break;
-          if (touched(pad, solids, own)) break;
-          beams.push(post, arm, pad, foot);
+          if (touched(arm, solids, own) || touched(arm, solids, stacked, air) || touched(pad, solids, own))
+            return null;
+          const beams = [post, arm, pad, foot];
+          return {beams, veils: bells.map(bell => hidden([bell], beams))};
+        },
+        armAt = (step: number) => {
+          const k = ((step % 72) + 72) % 72;
+          let made = known.get(k);
+          if (made === undefined) known.set(k, (made = make(k)));
+          return made;
+        };
+      for (const ring of rings)
+        for (let i = 0; i < ring.turns; i++) {
+          if (best && least + ring.price >= best.price) break;
+          // Round about from the best view on; of a column at the side to this and to that side of straight out.
+          const from = ring.first + (i % 2 ? -1 : 1) * Math.ceil(i / 2),
+            made: {beams: Beam[]; veils: number[]}[] = [];
+          for (const k of ring.arms) {
+            const one = armAt(from + k);
+            if (!one) break;
+            made.push(one);
+          }
+          if (made.length < ring.arms.length) continue;
+          const veil = Math.max(0, ...bells.map((_, b) => made.reduce((sum, m) => sum + m.veils[b], 0))),
+            all = least + ring.price + VEILED * veil;
+          if (!best || all < best.price - 1e-6) best = {beams: made.flatMap(m => m.beams), price: all, veil};
         }
-        if (beams.length === 4 * angles.length) return beams;
-      }
     }
-  return null;
+  }
+  return best?.beams ?? null;
 }
 /** The columns that reach down to the lowest are each held where they are free: the core, and the boosters round it. */
 function launchStand(parts: readonly Part[], deck: number): Beam[] {
@@ -320,21 +425,30 @@ function launchStand(parts: readonly Part[], deck: number): Beam[] {
     core = columns.reduce((a, b) => (off(b) < off(a) ? b : a)),
     central = off(core) < 0.4,
     low = Math.min(...columns.map(c => c.low)),
+    engines = parts.filter(p => spec(p).thrust),
+    // (With an engine of their own: the fairings at the feet of fins are none.)
     boosters = columns.filter(
-      c => !(central && c === core) && c.low < low + 1.2 && c.bodies.some(b => b.high - b.low > 1.5)
-    );
-  const beams = boosters.flatMap(
-    c =>
-      holdColumn(c, Math.atan2(c.z - middle.z / middle.all, c.x - middle.x / middle.all), solids, deck) ?? []
-  );
-  // Among its boosters the core hangs on them, unless there is an easy place for its own arms.
-  if (central && (core.low < low + 1.2 || !beams.length))
-    beams.push(...(holdColumn(core, null, solids, deck, beams.length ? 1.7 : Infinity) ?? []));
+      c =>
+        !(central && c === core) &&
+        c.low < low + 1.2 &&
+        c.bodies.some(b => b.high - b.low > 1.5) &&
+        engines.some(p => Math.hypot(p.p[0] - c.x, p.p[2] - c.z) < 0.3)
+    ),
+    bells = bellsOf(parts, low + 1);
+  const tall = Math.max(...columns.flatMap(c => c.bodies.map(b => b.high))) - low,
+    hold = (c: Column, base: number, rings: readonly Ring[]) =>
+      holdColumn(c, base, rings, solids, bells, deck, tall),
+    beams = boosters.flatMap(c => {
+      const out = Math.atan2(c.z - middle.z / middle.all, c.x - middle.x / middle.all);
+      return (boosters.length > 2 ? hold(c, out, SINGLE) : null) ?? hold(c, out, OUTWARD) ?? [];
+    });
+  // Among its boosters the core hangs on them.
+  if (central && !beams.length) beams.push(...(hold(core, VIEWER, ROUND) ?? hold(core, VIEWER, PAIR) ?? []));
   if (!beams.length) return [];
-  // One round sheet of steel under all posts.
+  // One round sheet of steel under the craft and all posts.
   const posts = beams.filter(b => b.look === 'paint'),
-    x = posts.reduce((sum, b) => sum + b.at[0], 0) / posts.length,
-    z = posts.reduce((sum, b) => sum + b.at[2], 0) / posts.length,
+    x = central ? core.x : middle.x / middle.all,
+    z = central ? core.z : middle.z / middle.all,
     wide = 2 * Math.max(...posts.map(b => Math.hypot(b.at[0] - x, b.at[2] - z))) + 0.9;
   return [{size: [wide, 0.1, wide], at: [x, deck + 0.05, z], look: 'steel', round: true}, ...beams];
 }
@@ -436,33 +550,51 @@ function frame(
       at: [centre, deck + thick + block / 2, z],
       look: 'pad'
     });
-  // The pads as far out as there is room for them, and none where the hull is too narrow.
-  for (const share of wide < 0.25 ? [] : [0.62, 0.5, 0.75, 0.4]) {
+  // (Inside the zinc blocks, which sit at 0.62 of a round hull.) None where the hull is too narrow.
+  for (const share of wide < 0.25 ? [] : [0.42, 0.5, 0.62, 0.75]) {
     const pair: Beam[] = [];
     for (const side of [1, -1]) {
       const d = share * wide,
         here = underside(bodies, centre + side * d, z),
-        out = underside(bodies, centre + side * (d + 0.08), z);
-      if (here === null || out === null) break;
-      const lean = Math.atan2(out - here, 0.08),
-        post = Math.min(over(side * d, thick, thick) - 0.05, here - 0.07 * Math.cos(lean)) - deck,
-        long = Math.min(0.5, 0.5 * wide);
+        into = underside(bodies, centre + side * (d - 0.06), z),
+        out = underside(bodies, centre + side * (d + 0.06), z);
+      if (here === null || into === null || out === null) break;
+      // The pad lies flat on the hull on a head of its slope, and the post ends inside the head.
+      const lean = Math.atan2(out - into, 0.12),
+        long = Math.min(0.5, 0.5 * wide),
+        thin = 0.07,
+        deep = 0.8 * thick,
+        // (A little into the hull, whose round leaves the ends of a flat pad.)
+        sunk = 0.015,
+        along = (off: number): [number, number, number] => [
+          centre + side * (d + off * Math.sin(lean)),
+          here - off * Math.cos(lean),
+          z
+        ],
+        neck = along(thin + deep / 2 - sunk),
+        post = neck[1] - deck;
       if (post < 0.1) break;
       const column: Beam = {
           size: [thick, post, thick],
-          at: [centre + side * d, deck + post / 2, z],
+          at: [neck[0], deck + post / 2, z],
           look: 'paint'
         },
+        head: Beam = {
+          size: [Math.min(1.7 * thick, 0.8 * long), deep, 1.5 * thick],
+          at: neck,
+          lean: side * lean,
+          look: 'steel'
+        },
         pad: Beam = {
-          size: [long, 0.07, 2.4 * thick],
-          at: [centre + side * (d + 0.035 * Math.sin(lean)), here - 0.035 * Math.cos(lean), z],
+          size: [long, thin, 2.4 * thick],
+          at: along(thin / 2 - sunk),
           lean: side * lean,
           look: 'pad'
         };
-      if (touched(column, solids, held) || touched(pad, solids, held)) break;
-      pair.push(column, pad);
+      if ([column, head, pad].some(b => touched(b, solids, held))) break;
+      pair.push(column, head, pad);
     }
-    if (pair.length < 4) continue;
+    if (pair.length < 6) continue;
     beams.push(...pair);
     break;
   }

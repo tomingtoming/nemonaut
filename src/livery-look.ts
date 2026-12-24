@@ -110,7 +110,7 @@ export class LiveryLook {
       u.zoneField.value[i].fromArray(z.field);
       u.zoneEdge.value[i].set(z.at, z.half, between?.[0] ?? -1e3, between?.[1] ?? 1e3);
       u.zoneMore.value[i].set(bend?.by ?? 0, bend?.from ?? 0, bend?.ahead ? -1 : 1, z.quarters ?? 0);
-      u.zoneUse.value[i].set(z.on, SLOTS[z.slot], z.flat ? 1 : 0, z.wet ? 1 : 0);
+      u.zoneUse.value[i].set(z.on, SLOTS[z.slot], z.flat ? 1 : 0, z.wet ? 1 : z.broken ? 2 : 0);
     });
     const wanted = livery.name + '|' + livery.number;
     if (!this.atlas || this.written !== wanted) {
@@ -192,7 +192,7 @@ uniform vec4 liveryCoat[3]; // roughness, metalness, clear coat, pattern
 uniform vec4 zoneField[${MAX_ZONES}];
 uniform vec4 zoneEdge[${MAX_ZONES}]; // at, half width, from station, to station
 uniform vec4 zoneMore[${MAX_ZONES}]; // bend, bend from, way, quarters
-uniform vec4 zoneUse[${MAX_ZONES}]; // families, slot, flat, wet
+uniform vec4 zoneUse[${MAX_ZONES}]; // families, slot, flat, 1 wet or 2 broken
 uniform int zoneCount;
 uniform vec4 markBox[${MAX_MARKS}]; // station, across, half length, half height
 uniform vec4 markUv[${MAX_MARKS}];
@@ -210,6 +210,8 @@ struct Paint { vec3 color; vec4 coat; float ground; }; // ground: 1 where only t
 float liveryMarked = 0.0;
 /** How far (m) under the edge of what lies in the water; below 0: in the air. */
 float liveryWet = -1.0;
+/** 1 where a stripe that is broken stops: a joint, a flange, a hatch. */
+float liveryBreak = 0.0;
 float paintEdge(float d) { return clamp(0.5 + d / max(fwidth(d), 1e-5), 0.0, 1.0); }
 /** The paint at a point of paint space: q (a, s, h), up its normal's h (on a fin its s), family one of 1, 2, 4, 8; marks 0: none. */
 Paint liveryPaint(vec3 q, float up, int family, float marks) {
@@ -225,10 +227,11 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
     float beyond = max(0.0, (q.x - more.y) * more.z);
     float d = edge.y - abs(dot(zoneField[i], f) - edge.x + more.x * beyond * beyond);
     float cover = paintEdge(d) * paintEdge(min(q.x - edge.z, edge.w - q.x));
+    if (zoneUse[i].w > 1.5) cover *= 1.0 - liveryBreak;
     if (more.w != 0.0) cover *= paintEdge((abs(q.y) - abs(q.z)) * more.w);
     int slot = int(zoneUse[i].y);
-    liveryWet = mix(liveryWet, zoneUse[i].w > 0.5 ? max(d, 0.0) : -1.0, step(0.5, cover));
-    p.color = mix(p.color, liveryColor[slot] * (1.0 - 0.82 * zoneUse[i].z), cover);
+    liveryWet = mix(liveryWet, zoneUse[i].w > 0.5 && zoneUse[i].w < 1.5 ? max(d, 0.0) : -1.0, step(0.5, cover));
+    p.color = mix(p.color, max(liveryColor[slot] * (1.0 - 0.82 * zoneUse[i].z), vec3(0.036)), cover);
     p.ground = mix(p.ground, slot == 0 ? 1.0 : 0.0, cover);
     vec4 coat = liveryCoat[slot];
     // Anti-glare paint: black and flat whatever the finish.

@@ -33,7 +33,10 @@ test('Nothing the skin brings of itself lies on a mark, a window, a door or anot
       if (shape?.kind !== 'body') continue;
       const skin = bodySkin(shape),
         m = hull.place(p),
-        patches = (details.get(p.id) ?? []).filter(d => !d.end),
+        patches = (details.get(p.id) ?? []).filter(
+          // (A strake follows a curve: livery-layout.test.mjs looks along it.)
+          d => !d.end && d.built?.kind !== 'strake'
+        ),
         openings = bodyFeatures(shape).map(f => ({
           at: skin.point(f.y, directionAt(skin, f.y, f.girth)),
           half: [f.halfW, f.halfH]

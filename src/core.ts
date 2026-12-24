@@ -235,6 +235,32 @@ export interface FlightTelemetry {
 }
 /** The navigation target as stepBody reads it: a vessel or a start-of-step snapshot of one. */
 export type FlightTarget = PortVessel;
+/** Share of the speed a stage is thrown off with that its turn may take from any point of it. */
+const TURN_SHARE = 0.7;
+/** How much of a declared spin a stage may have so that every point of it still moves `away`, at `speed` with its middle. */
+function gentleSpin(
+  child: {parts: readonly Part[]; stats: {com: T.Vector3}; q: T.Quaternion},
+  away: T.Vector3,
+  spin: T.Vector3,
+  speed: number
+): number {
+  const arm = new T.Vector3();
+  let back = 0;
+  for (const p of child.parts) {
+    const half = new T.Vector3(...spec(p).size).multiplyScalar(0.5),
+      turn = partRotation(p);
+    for (let i = 0; i < 8; i++) {
+      arm
+        .set(i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z)
+        .applyQuaternion(turn)
+        .add(new T.Vector3(...p.p))
+        .sub(child.stats.com)
+        .applyQuaternion(child.q);
+      back = Math.max(back, -spin.clone().cross(arm).dot(away));
+    }
+  }
+  return back > 0 ? Math.min(1, (TURN_SHARE * Math.max(0, speed)) / back) : 1;
+}
 /** Per-part state maps that separation copies: a value is a Vector3 (cloned) or plain data (structured-cloned). */
 /** Throws for state the flight must hold (a lookup that cannot miss for a valid craft). */
 function missing(what: string, id: string): never {
@@ -921,6 +947,9 @@ export class Flight {
       this.vel
         .copy(originalVelocity)
         .add(this.omega.clone().cross(remaining.com.clone().applyQuaternion(this.q).sub(oldCOM)));
+      const ways: T.Vector3[] = [],
+        pushes: T.Vector3[] = [],
+        recoil = new T.Vector3();
       for (const child of children) {
         const direction = (
           releaseDirections[children.indexOf(child)] || child.stats.com.clone().sub(remaining.com)
@@ -929,17 +958,24 @@ export class Flight {
           .applyQuaternion(this.q);
         if (direction.lengthSq() < 1e-8) direction.set(0, -1, 0).applyQuaternion(this.q);
         direction.normalize();
+        ways.push(direction.clone());
         const speed = declared[children.indexOf(child)]?.speed ?? 0.5,
           impulse = direction.multiplyScalar(speed / (1 / child.stats.mass + 1 / remaining.mass));
         child.vel.addScaledVector(impulse, 1 / child.stats.mass);
         this.vel.addScaledVector(impulse, -1 / remaining.mass);
-        const spin = declared[children.indexOf(child)]?.spin;
-        if (spin)
-          child.omega.add(
-            new T.Vector3(...spin)
-              .applyQuaternion(partRotation(roots[children.indexOf(child)]))
-              .applyQuaternion(this.q)
-          );
+        pushes.push(impulse.clone().divideScalar(child.stats.mass));
+        recoil.addScaledVector(impulse, -1 / remaining.mass);
+      }
+      for (const [i, child] of children.entries()) {
+        const {spin, speed} = declared[i] ?? {};
+        if (spin) {
+          const turn = new T.Vector3(...spin).applyQuaternion(partRotation(roots[i])).applyQuaternion(this.q);
+          // Thrown off by motors, a long booster turns slower: its foot leaves too, and does not swing into the bell.
+          // (In a pair the core stays where it is, and each leaves it slower than one alone.)
+          if (speed)
+            turn.multiplyScalar(gentleSpin(child, ways[i], turn, pushes[i].sub(recoil).dot(ways[i])));
+          child.omega.add(turn);
+        }
         child.orbit = bodyOrbitState(centerOfMass(child), child.vel, child.universalTime);
       }
     }

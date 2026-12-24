@@ -10,6 +10,8 @@ const TWO_LEVELS: ReadonlySet<string> = new Set([
   'decouplerXL',
   'decouplerXXL',
   'radialDecoupler',
+  'radialDecouplerPush',
+  'boosterBrace',
   'probe',
   'battery',
   'parachute',
@@ -95,6 +97,8 @@ const TWO_LEVELS: ReadonlySet<string> = new Set([
   'dishSmall',
   'dishLarge',
   'ladder',
+  'rungs',
+  'rungsShort',
   'whipAntenna',
   'cameraMast'
 ]);

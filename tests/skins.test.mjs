@@ -9,7 +9,7 @@ import {assertShape, cutShape} from '../dist/shape.js';
 import {bodyFeatures} from '../dist/skin-body.js';
 import {preset} from '../dist/catalog.js';
 import '../dist/examples.js';
-import {deckPlace, without} from '../dist/skin-flightdeck.js';
+import {deckPlace, deckPlan, without} from '../dist/skin-flightdeck.js';
 import {SHELL_FORMS} from '../dist/shape-spec.js';
 
 const round = (d, n = 2) => ({w: d, h: d, n}),
@@ -266,7 +266,7 @@ test('the mouth of an intake leans by its rake inside the length of the body, an
     assertShape(body({use: 'tank', intake: {rake: 0}, caps: {front: {length: 0.6, blunt: 1, droop: 0}}}))
   );
 });
-test('the nose of a cabin has a flight deck glazed across its top, one that narrows with the nose', () => {
+test('the nose of a cabin has a flight deck: six panes between a level sill and a level head, dark ones where none is looked through', () => {
   const nose = body({
       length: 3.4,
       front: round(1.2),
@@ -275,17 +275,28 @@ test('the nose of a cabin has a flight deck glazed across its top, one that narr
       caps: {front: {length: 1.4, blunt: 0.5, droop: 0.1}}
     }),
     [deck, ...others] = bodyFeatures(nose),
-    [{geometry}] = buildSkin(nose),
-    zones = each(geometry, 'tone'),
-    p = vectors(geometry, 'position'),
-    f = each(geometry, 'feature').filter((_, i) => zones[i][0] === ZONE.deck);
+    plan = deckPlan(nose),
+    skin = bodySkin(nose);
   assert.equal(deck.kind, 'deck');
   assert.equal(others.length, 0, 'no windows in a barrel that closes');
-  for (const [x, y, w, h] of f) assert.ok(Math.abs(x) < w + 0.065 && Math.abs(y) < h + 0.065);
-  assert.ok(Math.max(...f.map(v => v[0])) > deck.halfW && Math.min(...f.map(v => v[0])) < -deck.halfW);
-  const at = p.filter((_, i) => zones[i][0] === ZONE.deck),
-    wide = pick => Math.max(...at.filter(pick).map(v => v.x));
-  assert.ok(wide(v => v.y > deck.y + 0.8 * deck.halfH) < 0.8 * wide(v => v.y < deck.y - 0.8 * deck.halfH));
+  assert.equal(plan.panes.length, 6);
+  assert.equal(deckPlan(body({use: 'cabin'})), null, 'none without a nose');
+  for (const {origin, x, y, corners} of plan.panes) {
+    const at = corners.map(([u, v]) => origin.clone().addScaledVector(x, u).addScaledVector(y, v)),
+      heights = at.map(p => p.z).sort((a, b) => a - b);
+    // (A pane is flat: its corners lie near the four places on the skin, not on them.)
+    for (const z of heights.slice(0, 2)) assert.ok(Math.abs(z - plan.sill) < 0.05, `sill ${z}`);
+    for (const z of heights.slice(2)) assert.ok(Math.abs(z - plan.head) < 0.05, `head ${z}`);
+    for (const p of at) {
+      assert.ok(Math.abs(skin.locate(p).out) < 0.06);
+      assert.ok(Math.abs(p.y - deck.y) < deck.halfH + 0.05);
+    }
+  }
+  const [{geometry}] = buildSkin(nose, {}, 2),
+    zones = each(geometry, 'tone'),
+    dark = vectors(geometry, 'position').filter((_, i) => zones[i][0] === ZONE.deck);
+  assert.ok(dark.length >= 6 * 4);
+  for (const p of dark) assert.ok(skin.locate(p).out > 0, 'they lie on the skin');
 });
 test('the bulkhead behind an open end stays inside a body that is slimmer there', () => {
   for (const shape of [
@@ -323,7 +334,7 @@ test('the panes of a flight deck are flat, lie under the skin, and what is behin
   for (const {shape} of [...preset('heavy-lifter'), ...preset('regional-twin')]) {
     if (shape?.kind !== 'body' || !bodyFeatures(shape).some(f => f.kind === 'deck')) continue;
     const skin = bodySkin(shape),
-      [deck] = bodyFeatures(shape);
+      plan = deckPlan(shape);
     for (const lod of [0, 1, 2]) {
       const pieces = buildSkin(shape, {glazed: true}, lod),
         glass = pieces.find(p => p.role === 'glass').geometry,
@@ -345,7 +356,7 @@ test('the panes of a flight deck are flat, lie under the skin, and what is behin
         assert.ok(Math.abs(v.length() - 1) < 0.01, 'a normal everywhere');
       assert.ok(!zones.some(z => z[0] === ZONE.deck), 'nothing painted under it');
     }
-    const {at, scale} = deckPlace(shape, deck);
+    const {at, scale} = deckPlace(shape, plan);
     assert.ok(
       skin.locate(at.clone().add({x: 0.56 * scale, y: 0, z: 0.16 * scale})).out < -0.05,
       'room for a head'

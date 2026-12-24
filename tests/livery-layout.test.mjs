@@ -16,7 +16,7 @@ import {layoutDetails} from '../dist/livery-details.js';
 import {WING_GREY, byParts} from '../dist/skin-stuff.js';
 import {examples} from '../dist/examples.js';
 import {STRUCTURES} from '../dist/shape.js';
-import {sideAt} from '../dist/skin-structure.js';
+import {sideAt, strakeUnder} from '../dist/skin-structure.js';
 import {DETAIL} from '../dist/skin-details.js';
 import {EMBLEM_ASPECT, letteringAspect} from '../dist/livery-atlas.js';
 import {craftDress, fitted} from '../dist/craft-livery.js';
@@ -304,7 +304,7 @@ test('fittings come where the work is: enough of them, clear of marks and edges 
     // (A ring or a section counts as something to look at.)
     const built = [...details.values()].flat().length - all.length;
     assert.ok(
-      all.length + built >= (least[key] ?? 0) && all.length <= 60,
+      all.length + built >= (least[key] ?? 0) && all.length <= (measured.frame.length > 50 ? 84 : 60),
       `${where}: ${all.length} fittings`
     );
     let covered = 0,

@@ -432,7 +432,6 @@ const BASE_PARTS = {
     cat: '構造',
     mass: 45,
     size: [0.3, 0.8, 0.5],
-    model: 'radialDecoupler',
     decoupler: true,
     // The nose a little faster than the foot, or the wind would swing it back into the core.
     separation: {direction: [1, 0, 0], spin: [0, 0, -0.7], speed: 5},
@@ -1373,6 +1372,18 @@ const BASE_PARTS = {
     size: [1.25, 1.5, 1.25],
     desc: '胴体後端を絞る長さ1.5 mの整流コーン。'
   },
+  // Holds a booster off its core and against swaying, above and below the fitting that lets go: it stays on the booster.
+  boosterBrace: {
+    surfaceMount: [-0.145, 0, 0, -1, 0, 0],
+    surfaceUp: [0, 1, 0],
+    mirrorRotation: [0, Math.PI, 0],
+    name: 'ブースター振れ止め',
+    code: 'BB-1',
+    cat: '構造',
+    mass: 14,
+    size: [0.29, 0.42, 0.35],
+    desc: '細い支柱を2組斜めに渡し、側面のブースターが振れるのを止める金具。側面分離装置の上と下に、ブースター側へ付けます。'
+  },
   boom1: {
     name: '支柱 1 m',
     code: 'BM-1',
@@ -2184,6 +2195,27 @@ const BASE_PARTS = {
     mass: 9,
     size: [0.4, 2, 0.12],
     desc: '機体側面に沿わせるはしご。外観用。'
+  },
+  // Step irons, mounted like the ladder: they follow a drum or a cone, and two runs meet at a bend.
+  rungs: {
+    surfaceMount: [0, 0, -0.045, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '足場金具 1 m',
+    code: 'SI-1',
+    cat: '装備',
+    mass: 5,
+    size: [0.35, 1, 0.09],
+    desc: '機体の表面に1段ずつ植える、足をかける金具。丸い胴や円錐にも沿う。外観用。'
+  },
+  rungsShort: {
+    surfaceMount: [0, 0, -0.045, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '足場金具 0.5 m',
+    code: 'SI-0.5',
+    cat: '装備',
+    mass: 3,
+    size: [0.35, 0.5, 0.09],
+    desc: '足場金具の短いもの。曲がり目や狭い所に。外観用。'
   },
   cameraMast: {
     // By the base, standing off the skin.

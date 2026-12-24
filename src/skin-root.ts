@@ -3,16 +3,7 @@
 import * as T from 'three';
 import type {WingShape} from './shape.js';
 import {wingSkin, type WingSkin} from './shape-skin.js';
-import {
-  LEADING,
-  besideRoot,
-  contour,
-  normalAt,
-  ordered,
-  tipLength,
-  type Lod,
-  type Place
-} from './skin-foil.js';
+import {besideRoot, contour, normalAt, ordered, tipLength, type Lod, type Place} from './skin-foil.js';
 import {spoilerRun} from './skin-spoiler.js';
 import {Grid, ZONE, bolt, smooth, steps, type SkinVertex} from './skin-grid.js';
 import type {Beside} from './skin-blend.js';
@@ -66,8 +57,9 @@ function fairing(skin: WingSkin, shape: WingShape, hull: Hull, lod: Lod) {
     radius = hull.radius(at),
     bottom = hull.radius(hull.around(hull.along(at), 0, pole, out)),
     height = bottom + hull.radius(hull.around(hull.along(at), Math.PI, pole, out)),
-    // Clear of the root and of the fillet on the side away from the pole.
-    edge = Math.min(1.5, angle + (0.5 * skin.thickness(0) * root + 1.5 * shape.fillet + 0.1) / radius),
+    // Clear of the root and of the fillet on the side away from the pole: it closes round the wing, a hollow's breadth
+    // of it showing on that side too, before and behind the wing as well.
+    edge = Math.min(1.62, angle + (0.8 * skin.thickness(0) * root + 2.2 * shape.fillet + 0.1) / radius),
     side = hull.radius(hull.around(hull.along(at), edge, pole, toward(hull, pole, out)));
   hull.blister = {
     lip: hull.lip(lod),
@@ -193,7 +185,8 @@ function findRoot(
   if (widest > limit - 1e-3) return null;
   const fillet = line.map(({x}) => {
       // Wider toward the trailing edge, where the flow needs it, and a tongue ahead of the nose.
-      const tongue = x < 0.08 ? 0.7 * (1 - x / 0.08) ** 2 : 0;
+      const reach = hull.blister ? 0.3 : 0.08,
+        tongue = x < reach ? 0.7 * (1 - x / reach) ** 2 : 0;
       return shape.fillet * (1 + 0.9 * x * x + tongue);
     }),
     start = cross.map((s, i) => s + Math.min(fillet[i] / shape.span, (limit - s) * 0.85));
@@ -336,7 +329,8 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
           ...(t === 1 && {n: nq}),
           // From the edge on the hull, and along it.
           skin: [p.distanceTo(b), run[i]],
-          seam: [LAP(wide) + p.distanceTo(b), 9],
+          // (On the wing's side it ends in a joint too: there the wing's own skin begins, and its bare leading edge.)
+          seam: [LAP(wide) + p.distanceTo(b), p.distanceTo(curve.q)],
           // Darkest in the hollow; open at the hull, where the body's own skin goes on.
           ao:
             1 -
@@ -360,25 +354,12 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
       });
   sheet[0] = sheet[0].map(v => ({...v, seam: [lap, 9] as const}));
   sheet.unshift(
-    beyond(lap, -0.01, 0),
-    beyond(lap, lift, 0.004),
+    // (The gap round it is drawn along its upper edge, not down the face it is let into the hull with.)
+    beyond(lap, -0.01, 0.008),
+    beyond(lap, lift, 0.0005),
     ...(lod > 1 ? [] : [beyond(lap / 2, lift, lap / 2)])
   );
-  // The bare sheath of the leading edge runs on into the fillet and ends there, round the curve of the root.
-  const front = round.map(({x}) => x <= LEADING + 1e-9),
-    nose = [front.indexOf(true), front.lastIndexOf(true)],
-    end = sheet.length - 1 - rows + Math.ceil(0.45 * rows),
-    part = (from: number, to: number, left: number, right: number, zone: number) => {
-      if (right > left)
-        grid.sheet(
-          sheet.slice(from, to + 1).map(row => row.slice(left, right + 1)),
-          zone
-        );
-    };
-  part(0, end, 0, round.length - 1, ZONE.fillet);
-  part(end, sheet.length - 1, 0, nose[0], ZONE.fillet);
-  part(end, sheet.length - 1, nose[0], nose[1], ZONE.leading);
-  part(end, sheet.length - 1, nose[1], round.length - 1, ZONE.fillet);
+  grid.sheet(sheet, ZONE.fillet);
   // The thin edge itself, between the two sides.
   const back = new T.Vector3(0, -1, 0);
   grid.sheet(
@@ -535,9 +516,16 @@ export function seatSheets(
     !hand
   );
   grid.sheet(side, ZONE.fillet, !hand);
-  // The top, darker under the fin.
+  // The top, darker under the fin. (Level across the span; at its two ends its middle line has no width to tell that from.)
+  const up = skin
+    .point(1, 0.4, 0)
+    .sub(skin.point(0, 0.4, 0))
+    .setY(0)
+    .normalize();
   grid.sheet(
-    [side[side.length - 1], row(0.12 * wide, 1, 0.55), plain(outline(top, 0, true), 0.3)],
+    [side[side.length - 1], row(0.12 * wide, 1, 0.55), plain(outline(top, 0, true), 0.3)].map(list =>
+      list.map(v => ({...v, n: up}))
+    ),
     ZONE.fillet,
     !hand
   );

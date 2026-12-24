@@ -296,7 +296,7 @@ export class AirCapture extends RocketLanding {
         ahead = climbing ? 0 : this.untilLow(m);
       // Half of the burn before the lowest point, where a push counts most.
       this.burning =
-        !this.turned && this.flown < plan.passes && high > wanted && need > 0
+        !this.turned && this.helps(plan) && high > wanted && need > 0
           ? this.burning || !(ahead > need / Math.max(0.1, full) / 2)
           : false;
     }
@@ -310,6 +310,13 @@ export class AirCapture extends RocketLanding {
       f.throttle = this.steadying ? 0.4 : 0;
     }
     if (this.manual) f.throttle = 0;
+  }
+  /**
+   * Whether the engine has a part in this pass: in the first, to stay at the planet; later only where the plan, made anew
+   * after each pass, ends with this one. (It once burnt in the second of many what the air would have taken for nothing.)
+   */
+  private helps(plan: AirCapturePlan): boolean {
+    return this.flown === 0 || (plan.passes <= 1 && plan.engine > 1);
   }
   /** Out of the air again: another pass, or up with the lowest point. */
   private outside(f: Flight, m: Motion, plan: AirCapturePlan): void {
@@ -333,6 +340,7 @@ export class AirCapture extends RocketLanding {
         this.plan = {...planFor(f, m, body, this.gently), stay: plan.goal};
       } catch {
         // (With the plan it had: only the height of the pass matters.)
+        this.plan = {...plan, passes: Math.max(1, plan.passes - 1)};
       }
       // The lowest point is set right at the highest one, where that takes least.
       if (this.plan && Math.abs(low - this.plan.low) > nearEnough(this.plan))

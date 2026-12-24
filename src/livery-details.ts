@@ -12,6 +12,7 @@ import {finish, onMark, type CraftSurfaces, type Field} from './livery-layout.js
 import {FEED, RACEWAY, bodyFeatures, directionAt} from './skin-body.js';
 import {structures} from './livery-structure.js';
 import {DOOR_ROOM} from './skin-structure.js';
+import {kitHalf, type Kit, type KitKind} from './skin-kits.js';
 import {bodyDetails, DETAIL, type DetailStyle, type SkinDetailPatch} from './skin-details.js';
 import {bodySkin, type BodySkin} from './shape-skin.js';
 
@@ -26,6 +27,7 @@ interface Wish {
   half: readonly [across: number, along: number];
   stands?: SkinDetailPatch['stands'];
   couplings?: true;
+  kit?: Kit;
   trace?: number;
 }
 class Fitter {
@@ -39,7 +41,7 @@ class Fitter {
     const air = w.stands ? 0.05 : 0.07,
       [across, along] = w.half,
       trace = w.trace ?? 0;
-    for (const reach of [0, 0.08, 0.16, 0.26, 0.38, 0.52, 0.7, 0.9]) {
+    for (const reach of [0, 0.08, 0.16, 0.26, 0.38, 0.52, 0.7, 0.9, 1.2, 1.6, 2.1]) {
       if (reach > slack) break;
       for (let k = 0; k < (reach ? 8 : 1); k++) {
         const turn = (k * Math.PI) / 4,
@@ -63,12 +65,20 @@ class Fitter {
           half: w.half,
           ...(w.stands && {stands: w.stands}),
           ...(w.couplings && {couplings: true as const}),
+          ...(w.kit && {kit: w.kit}),
           ...(trace && on.forward && {trace})
         });
         return {a, round};
       }
     }
     return null;
+  }
+  /** Radius (m) of the hull there. */
+  hullOf = (a: number): number => this.hull.radius(a);
+  /** Things that belong together, as one (skin-kits.ts). */
+  kit(kind: KitKind, a: number, round: number, scale = 1, slack = 0.9) {
+    const kit = {kind, scale};
+    return this.put({zone: DETAIL.plate, a, round, half: kitHalf(kit), kit}, slack);
   }
   /** A fitting on each side. */
   both(w: Wish, slack?: number) {
@@ -107,10 +117,19 @@ function* aircraft(fit: Fitter, hull: CraftSurfaces): Generator<void, void> {
   fit.both({zone: DETAIL.bare, a: 0.8 * nose, round: 106 * DEGREE, half: [0.05, 0.05], stands: 'vane'});
   yield;
   if (big) {
+    // Where one works standing before a flight: oxygen and water behind the crew's door, the other side's a little farther aft.
+    const wide = Math.min(1.35, 0.55 + 0.3 * size(nose + 3)),
+      far = size(nose + 3) > 2 ? 2.1 : 0.9;
+    fit.kit('service', nose + (far > 1 ? 4.6 : 3.4), 108 * DEGREE, wide, far);
+    fit.kit('service', nose + 4.6, -112 * DEGREE, wide, far);
+    // The cabin's air goes out ahead of the wing and behind it, low on the right.
+    fit.kit('outflow', 0.31 * frame.length, -122 * DEGREE, wide, far);
+    fit.kit('outflow', 0.76 * frame.length, 126 * DEGREE, wide, far);
+    yield;
     // Behind the radome: ice and temperature probes, the doors of the avionics bay, one a side and one below.
     fit.both({zone: DETAIL.bare, a: 0.5 * nose, round: 96 * DEGREE, half: [0.05, 0.05], stands: 'vane'}, 0.3);
     fit.both({zone: DETAIL.hatch, a: 0.66 * nose, round: 132 * DEGREE, half: [0.2, 0.3], trace: 0.5}, 0.9);
-    fit.both({zone: DETAIL.hatch, a: 0.95 * nose, round: 138 * DEGREE, half: [0.26, 0.38]}, 0.9);
+    for (const side of [1, -1]) fit.kit('access', 0.95 * nose, side * 138 * DEGREE);
     fit.say('ACCESS 3R-07/AVIONICS', 0.95 * nose + 0.62, 138 * DEGREE, 0.03);
     fit.put({zone: DETAIL.hatch, a: 0.62 * nose, round: Math.PI - 0.02, half: [0.3, 0.36]}, 0.9);
     // No door cut into the hull: the crew's own, behind the flight deck.
@@ -134,6 +153,42 @@ function* aircraft(fit: Fitter, hull: CraftSurfaces): Generator<void, void> {
         },
         0.7
       );
+    yield;
+    // Between the big shape and its rivets: where a system lies behind the skin its doors stand together, each with its
+    // drain or its vent and what is written on it; calm skin from one such place to the next.
+    const doors = (t: number, round: number, text: string, more: 'vent' | 'plates' | 'pair') => {
+      const at = fit.put(
+        {zone: DETAIL.hatch, a: t * frame.length, round, half: [0.24, 0.36], trace: 0.3},
+        0.9
+      );
+      if (!at) return;
+      const across = (m: number) => at.round + (Math.sign(round) * m) / size(at.a);
+      if (more === 'pair')
+        fit.put({zone: DETAIL.hatch, a: at.a + 0.82, round: at.round, half: [0.24, 0.3]}, 0.16);
+      else if (more === 'vent')
+        fit.put({zone: DETAIL.louvre, a: at.a + 0.68, round: at.round, half: [0.13, 0.18], trace: 0.6}, 0.26);
+      else
+        for (const da of [0.56, 0.84])
+          fit.put({zone: DETAIL.plate, a: at.a + da, round: at.round, half: [0.07, 0.1]}, 0.16);
+      fit.put({zone: DETAIL.plate, a: at.a - 0.2, round: across(0.46), half: [0.05, 0.05], trace: 0.5}, 0.26);
+      fit.say(text, at.a - 0.1, across(-0.36), 0.032);
+    };
+    // (A smaller hull has no room between its windows.)
+    for (const side of size(0.45 * frame.length) > 2 ? [1, -1] : []) {
+      doors(0.19, side * 64 * DEGREE, 'OXYGEN', 'plates');
+      doors(0.225, side * 106 * DEGREE, 'BATTERY/ISOLATE HERE', 'vent');
+      yield;
+      doors(0.625, side * 66 * DEGREE, 'HYDRAULIC/TEST PORT', 'pair');
+      doors(0.665, side * 100 * DEGREE, 'ACCESS 2L-14/TORQUE 9 NM', 'vent');
+    }
+    // On the crown the eyes a crane takes hold of, and more of its aerials.
+    for (const t of [0.13, 0.67]) {
+      const eye = fit.put(
+        {zone: DETAIL.plate, a: t * frame.length, round: 24 * DEGREE, half: [0.08, 0.12]},
+        0.7
+      );
+      if (eye) fit.say('HOIST HERE', eye.a + 0.42, eye.round, 0.036);
+    }
   }
   for (const side of [1, -1]) {
     const port = fit.put({
@@ -218,6 +273,26 @@ function* aircraft(fit: Fitter, hull: CraftSurfaces): Generator<void, void> {
     {zone: DETAIL.louvre, a: ahead, round: 128 * DEGREE, half: [0.09 * k + 0.02, 0.18 * k], trace: 0.35},
     0.9
   );
+  if (big) {
+    // Hydraulics and fuel come together behind the wing; the air packs' own doors lie before it.
+    fit.kit('service', behind + 0.9, 124 * DEGREE, 1.1);
+    fit.kit('service', behind + 1.6, -126 * DEGREE, 1.1);
+    for (const side of [1, -1]) fit.kit('access', ahead - 0.9, side * 140 * DEGREE);
+    fit.put({zone: DETAIL.black, a: 0.3 * frame.length, round: 0, half: [0.3, 0.85], stands: 'dome'}, 0.9);
+    yield;
+    for (const at of [0.22, 0.71])
+      fit.put(
+        {
+          zone: DETAIL.bare,
+          a: at * frame.length,
+          round: 172 * DEGREE,
+          half: [0.013, 0.07],
+          stands: 'mast',
+          trace: 0.4
+        },
+        0.9
+      );
+  }
   const drain = fit.put({zone: DETAIL.plate, a: behind, round: 158 * DEGREE, half: [0.055, 0.08]}, 0.9);
   if (drain) fit.say('WATER DRAIN', drain.a + 0.24, drain.round, 0.018);
   const refuel = fit.put(
@@ -250,7 +325,8 @@ function* aircraft(fit: Fitter, hull: CraftSurfaces): Generator<void, void> {
   yield;
   // The tail cone: the auxiliary unit's door and its air.
   const tail = big ? 0.9 * frame.length : 0.74 * frame.length;
-  fit.put({zone: DETAIL.hatch, a: tail, round: 160 * DEGREE, half: [0.16 * k, 0.26 * k]}, 0.9);
+  if (big) fit.kit('access', tail, 150 * DEGREE, 1.15);
+  else fit.put({zone: DETAIL.hatch, a: tail, round: 160 * DEGREE, half: [0.16 * k, 0.26 * k]}, 0.9);
   fit.put(
     {zone: DETAIL.louvre, a: tail - 0.5 * k, round: -115 * DEGREE, half: [0.09 * k, 0.15 * k], trace: 0.3},
     0.9
@@ -258,6 +334,29 @@ function* aircraft(fit: Fitter, hull: CraftSurfaces): Generator<void, void> {
   fit.say('!DANGER/HOT EXHAUST', tail - 0.8 * k, 100 * DEGREE, 0.024);
   yield;
   slung(fit, hull, k);
+}
+/** What a ship has on its deck and under water, what a submarine has low on its flanks. */
+function* afloat(fit: Fitter, hull: CraftSurfaces, style: 'ship' | 'submarine'): Generator<void, void> {
+  const {length} = hull.measured.frame,
+    zinc = [0.3, 0.5, 0.7];
+  if (style === 'ship') {
+    // The working deck: a hatch down to the hold with its ventilators, a winch before the stern, and between them the pots
+    // to which cargo is lashed.
+    const middle = (a: number) => fit.hullOf(a) > 1.6;
+    if (length > 9) {
+      if (middle(0.93 * length)) fit.kit('winch', 0.93 * length, 0, 1, 0.7);
+      if (middle(0.64 * length)) fit.kit('hatchway', 0.64 * length, 0, 1, 0.9);
+      yield;
+      if (middle(0.82 * length)) fit.kit('sockets', 0.82 * length, 0, 1, 0.7);
+      if (middle(0.56 * length)) fit.kit('ventilators', 0.56 * length, 0, 1, 0.9);
+      if (middle(0.14 * length)) fit.kit('hatchway', 0.17 * length, 0, 0.8, 0.9);
+      yield;
+    }
+  }
+  for (const t of zinc)
+    for (const side of [1, -1]) fit.kit('anodes', t * length, side * 142 * DEGREE, length > 9 ? 1 : 0.6, 0.5);
+  if (style === 'submarine')
+    for (const side of [1, -1]) fit.kit('access', 0.36 * length, side * 62 * DEGREE, 0.9, 0.9);
 }
 /** Doors and vents on what is slung along a fuselage: an air duct, a sponson, a tank. On its outer side, where it is free. */
 function slung(fit: Fitter, hull: CraftSurfaces, k: number) {
@@ -465,6 +564,7 @@ export function* fitting(
     for (const a of [0.1 * frame.length, 0.94 * frame.length])
       fit.both({zone: DETAIL.stencil + i, a, round: 98 * DEGREE, half: [high * stencilAspect(i), high]}, 0.9);
   }
+  if (style === 'ship' || style === 'submarine') yield* afloat(fit, hull, style);
   if (style === 'aircraft') yield* aircraft(fit, hull);
   else {
     let n = 0;
@@ -473,32 +573,58 @@ export function* fitting(
         seed = n++;
       if (shape?.kind !== 'body') continue;
       yield;
-      const wishes = bodyDetails(shape, {style, seed: (seed % 7) * 7 + 3});
+      const wishes = bodyDetails(shape, {
+        style,
+        seed: (seed % 7) * 7 + 3,
+        bare: !trunk.has(p.id) && shape.use !== 'tank'
+      });
       if (!trunk.has(p.id)) {
-        // A booster, an outrigger, a house on deck: nothing is lettered there.
+        // A booster, an outrigger, a house on deck: nothing is lettered there; labels stand where one can read them, not on
+        // the side that looks at the hull.
+        const place = hull.place(p),
+          at = new Vector3().applyMatrix4(place),
+          facing = (w: SkinDetailPatch) =>
+            new Vector3(Math.sin(w.theta), 0, Math.cos(w.theta)).transformDirection(place);
         fit.out.set(p.id, [
           ...(fit.out.get(p.id) ?? []),
-          ...wishes,
+          ...wishes.filter(
+            w =>
+              w.zone < DETAIL.stencil ||
+              w.zone >= DETAIL.bare ||
+              style !== 'rocket' ||
+              facing(w).dot(at.clone().setX(0).normalize()) > -0.1
+          ),
           ...(style === 'ship' && shape.use === 'cabin' ? house(shape, hull.place(p)) : [])
         ]);
         continue;
       }
       const skin = bodySkin(shape),
         m = hull.place(p);
+      /** What a label is about found no room: neither does the label. */
+      let gone = false;
       for (const w of wishes) {
-        const q = skin.point(w.y, w.theta).applyMatrix4(m);
-        fit.put(
+        const q = skin.point(w.y, w.theta).applyMatrix4(m),
+          round = Math.atan2(q.y, q.z - hull.level(q.x)),
+          label = w.zone >= DETAIL.stencil && w.zone < DETAIL.bare;
+        if (label && gone) continue;
+        if (w.kit) {
+          const {kind, scale} = w.kit;
+          gone = !fit.kit(kind, q.x, round, scale, 1.6) && !fit.kit(kind, q.x, round, 0.72 * scale, 2.1);
+          continue;
+        }
+        const there = fit.put(
           {
             zone: w.zone,
             a: q.x,
-            round: Math.atan2(q.y, q.z - hull.level(q.x)),
+            round,
             half: w.half,
             ...(w.stands && {stands: w.stands}),
             ...(w.couplings && {couplings: true as const}),
             ...(w.trace && {trace: w.trace})
           },
-          w.zone >= DETAIL.stencil ? 0.17 : w.couplings ? 0.9 : style === 'rocket' ? 0.55 : 0.4
+          label ? 0.17 : w.couplings ? 0.9 : style === 'rocket' ? 0.55 : 0.4
         );
+        if (!label) gone = !there;
       }
     }
   }

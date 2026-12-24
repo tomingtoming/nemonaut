@@ -31,8 +31,8 @@ import {createPlume, isPlume, releasePlume, setPlumePower, type PlumeMesh} from 
 import {state} from './app-state.js';
 import {sceneCore, editorMarkers, objects, partObject, mainRenderQuality} from './scene.js';
 import {buildSkin, type SkinLod, type SkinSurroundings} from './shape-mesh.js';
-import {bodyFeatures, type Runs, type SkinFeature} from './skin-body.js';
-import {deckPlace} from './skin-flightdeck.js';
+import type {Runs} from './skin-body.js';
+import {deckPlace, deckPlan, type DeckPlan} from './skin-flightdeck.js';
 import {shapeSkin, wingSkin} from './shape-skin.js';
 import {rootClear} from './skin-root.js';
 import {SKIN_RATIO} from './surface-mount.js';
@@ -609,11 +609,9 @@ function tailJoint(p: FlightPart, fin: FlightPart, parts: readonly FlightPart[])
 }
 const placeOf = (p: Pick<FlightPart, 'p' | 'r'>): T.Matrix4 =>
   new T.Matrix4().compose(new T.Vector3(...p.p), partRotation(p), new T.Vector3(1, 1, 1));
-/** Lane E: the glazing of a body's nose, if it has one that is seen through; on `low` its panes are painted. */
-const flightDeck = (shape: PartShape): SkinFeature | undefined =>
-  shape.kind === 'body' && mainRenderQuality().tier !== 'low'
-    ? bodyFeatures(shape).find(f => f.kind === 'deck')
-    : undefined;
+/** Lane E: the glazing of a body's nose, if it has one that is seen through; on `low` its panes are dark. */
+const flightDeck = (shape: PartShape): DeckPlan | null =>
+  shape.kind === 'body' && mainRenderQuality().tier !== 'low' ? deckPlan(shape) : null;
 /** The model of a part as it stands: the loaded one of its type, or the skin of its own shape. */
 export function partModel(
   part: Shaped & SolarPart,

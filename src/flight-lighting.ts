@@ -86,10 +86,10 @@ export const flightLight = {
   environment: 1
 };
 // Ambient occlusion by place (`high` only). Outdoors it reaches a metre and widens with distance, so a
-// building far away still stands on its ground. In the hall it is a contact effect only: half a metre,
+// building far away still stands on its ground. In the hall it is a contact effect only: a hand's breadth,
 // not widening, or every column and girder draws a soft dark halo on the wall behind it.
 const FLIGHT_OCCLUSION = {aoRadius: 0.9, aoRadiusRef: 14, aoIntensity: 4.2},
-  HALL_OCCLUSION = {aoRadius: 0.28, aoRadiusRef: 40, aoIntensity: 2.6};
+  HALL_OCCLUSION = {aoRadius: 0.13, aoRadiusRef: 40, aoIntensity: 2.2};
 const luminance = (c: T.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 /** Sunlight bounced into the shadows by day: tint of the sky side and of the ground side toward the sun's colour, and the gain. */
 const SHADOW_BOUNCE = {tint: 0.4, ground: 0.5, gain: 0.7, mirrored: 0.1};

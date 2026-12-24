@@ -292,6 +292,7 @@ export class CraftSurfaces {
         base = s ? this.under(s) : -1;
       if (!s || r < 0.12 || kind === 'shell' || base < 0 || (kind !== 'body' && spec(s.part).control))
         return null;
+      if (Math.min(a - s.front, s.aft - a) < this.edge(s)) return null;
       // Letters are wrapped round a tube only where there is one: elsewhere they would be cut off at its flats.
       if (!this.tube(a)) return null;
       return angle => {
@@ -317,6 +318,11 @@ export class CraftSurfaces {
       stuff = stuffIn(livery, part, 'body', {upper: (front + aft) / 2 < this.measured.frame.split});
     if (byParts(livery) && !takesLetters(stuff, livery)) return -1;
     return Math.max(0, UNDER.indexOf(stuff));
+  }
+  /** How much (m) of either end of a part is not painted: the ring its dome is welded to (skin-stuff.ts). */
+  private edge({part, front, aft}: Station): number {
+    const upper = (front + aft) / 2 < this.measured.frame.split;
+    return stuffIn(liveryOf(part, this.livery), part, 'body', {upper}) === STUFF.topcoat ? 0.21 : 0;
   }
   /** Whether the section at a station is round enough to wrap letters round it. */
   private tube(a: number): boolean {
