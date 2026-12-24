@@ -3,7 +3,7 @@
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
 import {targetMoon, targetMoonOrbit} from './moon-target.js';
-import {AZUKI, MOON, PRIMARY, SUN, satelliteById, type Satellite} from './bodies.js';
+import {AZUKI, MOON, PRIMARY, SUN, homeMoonById, satelliteById, type Satellite} from './bodies.js';
 import {passAhead} from './moon-leaving.js';
 import {named, namedPlace} from './body-names.js';
 import * as T from 'three';
@@ -28,6 +28,7 @@ import {mountFlightMap, mountMapPanels, type MapBurn, type MapBurnChange} from '
 import {attitudeReading} from './attitude-state.js';
 import {burningStageFuel} from './stage-fuel.js';
 import {autopilotStatus, startBurnExecution, stopBurnExecution} from './autopilot-status.js';
+import {airDoor} from './air-capture-door.js';
 import {nodeTiming, spendsPlan} from './node-timing.js';
 import {captureBurnEstimate} from './lunar-capture.js';
 import {burnPrecision} from './burn-precision.js';
@@ -209,6 +210,14 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
     replanChoice,
     replan,
     moon: moonDoor,
+    air: {
+      look: gently => (state.flight ? (airDoor()?.look(state.flight, gently) ?? null) : null),
+      start: gently => {
+        const problem = state.flight ? (airDoor()?.start(state.flight, gently) ?? '') : '';
+        if (!problem) updateOrbit();
+        return problem;
+      }
+    },
     base: () => {
       const f = state.flight;
       return f ? draftBase(f, orbitOf(f)) : null;
@@ -692,7 +701,7 @@ const moonDoor = {
     const o = orbitOf(f);
     // About the Sun there is no way to the moons of home: what lies ahead there is a planet.
     const wanted = goal ?? moonAhead(f, o),
-      to = o.bodyId === SUN.id && wanted.parent !== SUN.id ? AZUKI : wanted,
+      to = o.bodyId === SUN.id && homeMoonById(wanted.id) ? AZUKI : wanted,
       later = chained ? laterMoonStep(f, o) : null,
       step = later && (!goal || later.moon === goal) ? later : moonStep(f, o, to);
     // On the way there, with the burn into its orbit planned already.
@@ -738,7 +747,7 @@ const moonDoor = {
         selected = chainOf(f).later.length;
       } else {
         const ahead = goal ?? moonAhead(f, o),
-          to = o.bodyId === SUN.id && ahead.parent !== SUN.id ? AZUKI : ahead,
+          to = o.bodyId === SUN.id && homeMoonById(ahead.id) ? AZUKI : ahead,
           node = moonStepNode(f, o, wanted, to);
         stopBurnExecution('マニューバの変更');
         if (fixPlan(f, node)) said = '今までのマニューバと入れ替えました。';

@@ -1,6 +1,7 @@
-import {satelliteById} from './bodies.js';
+import {bodyById, satelliteById} from './bodies.js';
 import {named} from './body-names.js';
 import {coastSurfaceMargin, type CoastMarginVessel} from './coast-flight.js';
+import {groundHeight, highestGround} from './terrain.js';
 
 export interface PhysicsClockFlight extends CoastMarginVessel {
   crashed?: boolean;
@@ -39,9 +40,10 @@ export function physicalWarpStop(flight: PhysicsClockFlight, input = false, burn
   if (
     orbit &&
     satelliteById(orbit.bodyId) &&
-    orbit.periapsis < 1000 &&
     orbit.vertical < -5 &&
-    orbit.altitude <= coastSurfaceMargin(flight)
+    orbit.periapsis < 1000 + highestGround({id: orbit.bodyId}) &&
+    orbit.altitude - groundHeight(flight.pos, flight.universalTime, bodyById(orbit.bodyId)) <=
+      coastSurfaceMargin(flight, true)
   )
     return named(LUNAR_BRAKING, orbit.bodyId);
   if (!burns) return '';

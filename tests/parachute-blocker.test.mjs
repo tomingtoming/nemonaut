@@ -4,7 +4,7 @@ import {parachuteBlocker, parachuteStep, parachuteWaitReason} from '../dist/reco
 test('Parachute wait reason and actual deployment use the same strict safety boundaries', () => {
   const safe = {altitude: 4000, speed: 200, vertical: -10, density: 1};
   for (const [change, reason] of [
-    [{density: 0.03}, '大気不足'],
+    [{density: 0.003}, '大気不足'],
     [{altitude: 5000}, '高度5 km以上'],
     [{vertical: 0}, '降下待ち'],
     [{speed: 250}, '速度250 m/s以上'],

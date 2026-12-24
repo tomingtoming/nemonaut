@@ -31,34 +31,39 @@ import {
   finalDemand,
   goalUnit,
   groundVelocity,
+  sinks,
+  dragCurve,
+  type Drag,
   type Goal,
   type Motion
 } from './lander-guidance.js';
 import {
-  BURN_DONE,
+  doneAt,
   STEADY,
   burnGoal,
   brakingNeed,
   burnPace,
   fixedUnit,
   forecastLanding,
-  naturalPlace,
+  levelPlace,
   passage,
   type LanderBurn,
   type LanderCraft,
   type LandingForecast
 } from './lander-forecast.js';
 import {LandingRefusal} from './landing-reach.js';
-import {falling, planLanding, type LanderPlan} from './lander-plan.js';
+import {falling, planLanding, trimDescent, type LanderPlan} from './lander-plan.js';
 import type {LandingSettings} from './lander-settings.js';
 import {setGear, hasRetractableGear} from './landing-gear.js';
 import {attitudeTarget} from './navigation.js';
-import {atmosphere} from './planet.js';
+import {bodyAir} from './planet.js';
+import {groundHeight, hasRelief, reliefAt} from './terrain.js';
 import {engineMaxThrust, solidBurning, solidUnspent, SOLID_BURNING} from './resources.js';
 import {overWater} from './surface-frame.js';
 import {separationDue} from './stage-fuel.js';
 import {bodyOf, pointFromUnit, pointUnit, type SurfacePoint} from './surface-point.js';
 import {noseRate, thrustTurn, turnLead} from './thrust-turn.js';
+import {brakeDue, brakeWay, brakesInAir, outOfReach, solveBrake, type AirBrake} from './air-brake.js';
 const DEG = 180 / Math.PI;
 /** How much further than the attitude error, and by what of the rate (s), the SAS is asked to turn in the wind. */
 const STIFF = 5,
@@ -111,17 +116,27 @@ function withoutStage(f: Flight): Flight['parts'] {
     );
   return f.parts.filter(p => !gone.has(p.id));
 }
+/** Mach numbers at which the drag is asked for: closest where it changes. */
+const MACHS = [0.3, 0.7, 0.9, 1, 1.1, 1.3, 1.6, 2, 2.6, 3.5, 5, 7];
 /** What the laws know of the craft: its stages, and what the air of the ground leaves and adds. */
 export function craftOf(f: Flight, body: CelestialBody): LanderCraft {
   const stages = burnStages(f);
   let share = 1,
-    drag = 0,
+    drag: Drag = 0,
     hold: LanderCraft['hold'] = null;
   if (body.atmosphereTop) {
-    const air = atmosphere(0),
+    const air = bodyAir(body, 0),
       vacuum = availableEngineForce(f, 0, 0).length();
-    if (vacuum) share = availableEngineForce(f, air.density, air.pressure).length() / vacuum;
-    drag = f.bodyAerodynamics.dragArea(new T.Vector3(0, -1, 0), 0.3) / f.stats.mass;
+    if (vacuum) share = availableEngineForce(f, air.oxygen, air.pressure).length() / vacuum;
+    // An open parachute carries its part (recovery.ts: 1.5 times its area).
+    const chute = f.parts.reduce(
+        (sum, p) => sum + (spec(p).parachute ?? 0) * 1.5 * (f.chutes.get(p.id)?.fraction ?? 0),
+        0
+      ),
+      at = (mach: number) =>
+        (f.bodyAerodynamics.dragArea(new T.Vector3(0, -1, 0), mach) + chute) / f.stats.mass;
+    // At home these landings begin with a fall, slower than sound; elsewhere with an orbit.
+    drag = sinks(body) ? dragCurve(MACHS.map(mach => [mach, at(mach)] as const)) : at(0.3);
     hold = windHold(f);
   }
   return {
@@ -155,6 +170,22 @@ function turnSeconds(f: Flight, angle: number): number {
     seconds = turnTimeLeft(angle, 0, Math.min(a.x, a.z));
   return Math.min(240, (Number.isFinite(seconds) ? seconds : 60) * 1.15);
 }
+/** Seconds by which the hold is late behind a turning aim (flown: with 1 the wheels need a ninth of what they need with 0). */
+const LATE = 1;
+/**
+ * A direction along the path or against it, as it will be when the hold gets there. The wind turns with the path; a
+ * craft that the air would turn over leans on its wheels all the way down while it lags, and empties its battery.
+ */
+export function early(way: T.Vector3, m: Motion, body: {readonly mu: number}): T.Vector3 {
+  const bend = m.r
+      .clone()
+      .cross(m.v)
+      .multiplyScalar(body.mu / m.r.length() ** 3 / m.v.lengthSq()),
+    rate = bend.length();
+  return rate > 0 ? way.applyAxisAngle(bend.divideScalar(rate), rate * LATE) : way;
+}
+/** Seconds before a burn at which the craft begins to turn for it, from any attitude. */
+export const leadOf = (f: Flight): number => Math.min(120, 12 + turnSeconds(f, 180));
 /** A craft that takes longer than this for a turn of 60° swings about the way it should come down (flown). */
 const TOO_SLOW = 15;
 /** Seconds of a turn by 60° as the SAS makes it while the engine carries the weight: how fast the last metres can steer. */
@@ -226,20 +257,26 @@ export class RocketLanding {
   byThrust = false;
   /** Seconds of braking left. */
   time = NaN;
-  private passing = NaN;
-  private craft: LanderCraft | null = null;
-  private crafted = -Infinity;
-  private judged = -Infinity;
-  private looked = -Infinity;
-  private last = Infinity;
+  protected passing = NaN;
+  protected craft: LanderCraft | null = null;
+  protected crafted = -Infinity;
+  protected judged = -Infinity;
+  protected looked = -Infinity;
+  protected last = Infinity;
+  /** How it brakes through thin air, while it is fast. */
+  private air: AirBrake | null = null;
   private strained = 0;
   private corrected = false;
-  private settled = false;
-  private lead = 60;
-  private contact = NaN;
-  private steadying = false;
-  private crew = 0;
-  private harm = 0;
+  /** Small burns made on the way down so far. */
+  protected trims = 0;
+  protected settled = false;
+  protected lead = 60;
+  protected contact = NaN;
+  protected steadying = false;
+  /** How high the centre of mass stands over the ground (the goal has the ground's own height in it). */
+  protected base = 0;
+  protected crew = 0;
+  protected harm = 0;
   /**
    * The landing from the state the craft is in, planned and flown ahead without touching it; throws the reason
    * when it cannot be done. `fallback`: a target that is out of reach is given up for the place the craft can
@@ -256,7 +293,7 @@ export class RocketLanding {
       );
     if (body.id === 'planet' && !falling(m, body))
       throw Error('エンジンだけで軌道から母星へは降りられません。パラシュートのあるカプセルが必要です');
-    const lead = Math.min(120, 12 + turnSeconds(f, 180)),
+    const lead = leadOf(f),
       turn = swingSeconds(f, body),
       craft = craftOf(f, body),
       stand = standHeight(f);
@@ -303,6 +340,8 @@ export class RocketLanding {
     this.last = Infinity;
     this.contact = this.time = NaN;
     this.crew = f.parts.length;
+    this.trims = 0;
+    this.base = standHeight(f);
     this.harm = f.failureEvents.length;
     this.take(plan);
   }
@@ -336,19 +375,20 @@ export class RocketLanding {
     if (!f || !g || this.phase === 'down' || f.universalTime === this.looked) return this.forecast;
     this.looked = f.universalTime;
     this.forecast = forecastLanding(motionOf(f, g.body), g, this.craftNow(f, g), this.burns, {
-      braking: this.phase === 'brake' ? Math.max(0.5, this.time) : null,
+      braking: this.phase === 'brake' ? Math.max(0.5, this.time || 0) : null,
       final: this.phase === 'final',
       passing: this.passing
     });
     return this.forecast;
   }
-  private craftNow(f: Flight, g: Goal): LanderCraft {
+  protected craftNow(f: Flight, g: Goal): LanderCraft {
     if (!this.craft || Math.abs(f.universalTime - this.crafted) > 1 || f.parts.length !== this.crew) {
       this.craft = craftOf(f, g.body);
       this.crafted = f.universalTime;
       if (f.parts.length !== this.crew) {
         this.crew = f.parts.length;
-        g.stand = standHeight(f);
+        this.base = standHeight(f);
+        g.stand = this.base + reliefAt(g.unit, g.body);
       }
     }
     return this.craft;
@@ -370,12 +410,13 @@ export class RocketLanding {
     f.sas = true;
     f.sasMode = 'hold';
     if (this.phase !== 'down' && !this.keepThrust(f)) return;
-    const m = motionOf(f, g.body),
-      height = m.r.length() - g.body.radius - g.stand,
-      air = atmosphere(g.body.atmosphereTop ? height : Infinity),
-      force = g.body.atmosphereTop
-        ? availableEngineForce(f, air.density, air.pressure)
-        : availableEngineForce(f, 0, 0),
+    const m = motionOf(f, g.body);
+    // Over the last metres the ground under the craft counts, not the target's beside it.
+    if (hasRelief(g.body) && (this.phase === 'final' || this.phase === 'down'))
+      g.stand = this.base + groundHeight(f.pos, f.universalTime, g.body);
+    const height = m.r.length() - g.body.radius - g.stand,
+      air = bodyAir(g.body, height),
+      force = availableEngineForce(f, air.oxygen, air.pressure),
       full = force.length() / f.stats.mass,
       axis = force.lengthSq() ? force.normalize() : new T.Vector3(0, 1, 0);
     if (this.phase !== 'down' && (f.telemetry.groundContact || height < 0.04)) {
@@ -393,7 +434,7 @@ export class RocketLanding {
     else if (this.phase === 'final') this.last100(f, m, g, axis, full, craft);
   }
   /** Lights the stage that is due and drops a dry one; false when there is nothing left to burn. */
-  private keepThrust(f: Flight): boolean {
+  protected keepThrust(f: Flight): boolean {
     if (needsIgnition(f)) {
       if (!thrustAhead(f)) {
         this.stop('failed', '燃料切れ');
@@ -419,7 +460,7 @@ export class RocketLanding {
     if (!canControl(f)) this.stop('failed', '段の切り離しで制御装置を失いました');
   }
   /** Asks the SAS for a direction of the thrust and notes how far the nose is off it. */
-  private point(f: Flight, axis: T.Vector3, direction: T.Vector3): number {
+  protected point(f: Flight, axis: T.Vector3, direction: T.Vector3): number {
     this.aim = direction.clone().normalize();
     f.holdQ = attitudeTarget(f.q, axis, this.aim) ?? f.q.clone();
     const nose = axis.clone().applyQuaternion(f.q);
@@ -445,7 +486,7 @@ export class RocketLanding {
    * Points the nose for an ignition `left` seconds away. Wheels without the electricity for it leave it to
    * a weak burn shortly before (thrust-turn.ts); its push is part of what the guidance corrects anyway.
    */
-  private prepare(f: Flight, axis: T.Vector3, direction: T.Vector3, left: number): void {
+  protected prepare(f: Flight, axis: T.Vector3, direction: T.Vector3, left: number): void {
     const angle = this.point(f, axis, direction) * DEG;
     f.throttle = 0;
     if (this.manual) {
@@ -462,7 +503,7 @@ export class RocketLanding {
       if (turn && this.turning) f.throttle = turn.throttle;
     }
   }
-  private wait(f: Flight, m: Motion, g: Goal, axis: T.Vector3): void {
+  protected wait(f: Flight, m: Motion, g: Goal, axis: T.Vector3): void {
     const b = this.burns[0],
       left = this.event - m.t;
     if (!b) {
@@ -490,7 +531,7 @@ export class RocketLanding {
     }
   }
   /** Thrust for a direction the nose may not have reached yet: none far off it but what a gimbal needs. */
-  private thrust(f: Flight, share: number): number {
+  protected thrust(f: Flight, share: number): number {
     const off = this.off * DEG;
     if (off < 8) return T.MathUtils.clamp(share, 0, 1);
     if (this.craft?.hold && !f.telemetry.groundContact && off < 120 && this.windy(f))
@@ -499,11 +540,11 @@ export class RocketLanding {
     this.turning = steer > 0;
     return off > 75 ? steer : Math.max(steer, T.MathUtils.clamp(share, 0, 1) * Math.cos(this.off) ** 2);
   }
-  private windy(f: Flight): boolean {
+  protected windy(f: Flight): boolean {
     const speed = f.telemetry.surfaceSpeed ?? 0;
     return ((f.telemetry.atmosphere?.density ?? 0) * speed * speed) / 2 > 200;
   }
-  private burn(f: Flight, m: Motion, g: Goal, axis: T.Vector3, full: number): void {
+  protected burn(f: Flight, m: Motion, g: Goal, axis: T.Vector3, full: number): void {
     const b = this.burns[0],
       wanted = b && burnGoal(b, m, g);
     if (!b || !wanted) return this.stop('failed', '降下経路を計算できませんでした');
@@ -515,12 +556,12 @@ export class RocketLanding {
     this.point(f, axis, direction);
     const along = rest.dot(axis.clone().applyQuaternion(f.q));
     b.deltaV = size;
-    if (size < BURN_DONE || (size < 1.5 && along <= 0.02) || size > this.last + 30) {
+    if (size < doneAt(b) || (size < 1.5 && along <= (b.fine ? 0 : 0.02)) || size > this.last + 30) {
       f.throttle = 0;
       this.burns.shift();
       if (b.kind !== 'plane') this.lowered = true;
       this.last = Infinity;
-      this.passing = b.kind === 'plane' ? NaN : b.arrival;
+      this.passing = b.kind === 'plane' || (b.kind === 'over' && this.craft?.drag) ? NaN : b.arrival;
       this.aim = null;
       this.phase = this.burns.length ? 'wait' : 'coast';
       this.looked = -Infinity;
@@ -531,7 +572,7 @@ export class RocketLanding {
           {
             body: g.body,
             unit: g.unit,
-            stand: g.stand,
+            stand: this.base,
             touchdown: g.touchdown,
             lead: this.lead,
             turn: g.turn ?? 3
@@ -558,7 +599,7 @@ export class RocketLanding {
       since = Math.abs(f.universalTime - this.looked);
     if (!this.aim || since > (left > 200 ? 30 : left > 30 ? 5 : 1)) {
       // Without a target the place is wherever the fall leads now: a push against the wind has moved it.
-      if (!this.target && craft.drag) g.unit = naturalPlace(m, g, craft) ?? g.unit;
+      if (!this.target && craft.drag) Object.assign(g, levelPlace(m, g, craft, this.base));
       this.look();
       this.reckon();
       const at = fall(m, Math.max(0, this.event - m.t), g.body, craft.drag),
@@ -566,9 +607,13 @@ export class RocketLanding {
       this.aim = brakingDemand(at, g, time).now;
       if (this.correct(m, g, left)) return;
     }
-    if (!this.settled && left < this.lead + 25 && !craft.drag) {
+    // (Where there is thin air a stage is left at once: in the wind it would strike the craft, and what is
+    // left falls otherwise, so that the way is trimmed after it.)
+    if (!this.settled && (sinks(g.body) || (left < this.lead + 25 && !craft.drag))) {
       this.settled = true;
-      const to = Number.isFinite(this.passing) ? this.passing - m.t : passage(m, g, craft.drag, 40000);
+      const to = Number.isFinite(this.passing)
+        ? this.passing - m.t
+        : passage(m, g, craft.drag, 40000, sinks(g.body));
       if (
         Number.isFinite(to) &&
         craft.thrust().leaveFirst(brakingNeed(m, g, craft.drag, to), craft.covered)
@@ -580,12 +625,17 @@ export class RocketLanding {
     }
     // Lit by what the burn asks for at this moment, not by the clock.
     if (left < 15 && Math.abs(f.universalTime - this.judged) >= 0.1 && !this.turning) {
-      const {due, time} = brakingDue(m, g, craft.thrust(), craft.drag);
+      const {due, time} =
+        sinks(g.body) && brakesInAir(m, g)
+          ? {due: brakeDue(m, g, craft.thrust, craft.drag), time: NaN}
+          : brakingDue(m, g, craft.thrust(), craft.drag);
       this.judged = f.universalTime;
-      if (due) {
+      // (Where the weight is next to nothing no burn is ever pressing: over the target it begins all the same.)
+      if (due || m.t >= this.passing) {
         this.phase = 'brake';
         this.time = time;
         this.strained = 0;
+        this.air = null;
         if (hasRetractableGear(f.parts)) setGear(f, true);
         return;
       }
@@ -597,14 +647,18 @@ export class RocketLanding {
    * Coasting through the air: nose first on the way up, tail first on the way down, for the wind would turn the
    * craft out of any other attitude. A little thrust helps where the wheels do not hold it.
    */
-  private airborne(f: Flight, m: Motion, g: Goal, axis: T.Vector3): boolean {
+  protected airborne(f: Flight, m: Motion, g: Goal, axis: T.Vector3): boolean {
     const wind = m.v.clone().sub(groundVelocity(g.body, m.r)),
       speed = wind.length(),
-      pressure = (atmosphere(m.r.length() - g.body.radius).density * speed * speed) / 2;
-    if (pressure < 50) return false;
+      pressure = (bodyAir(g.body, m.r.length() - g.body.radius).density * speed * speed) / 2;
+    // From an orbit the faintest air counts: two metres a second taken off by a hull that flies across it are
+    // ten kilometres on the ground. There the tail goes first from the edge of the air on.
+    if (sinks(g.body) ? m.r.length() > this.windFrom(g.body) || m.r.dot(m.v) > 0 : pressure < 50)
+      return false;
     const up = m.r.clone().normalize(),
       climbing = wind.dot(up) > 0,
-      off = this.point(f, axis, !climbing ? wind.negate() : wind.dot(up) > 25 ? wind : up) * DEG;
+      against = sinks(g.body) ? early(wind.clone().negate(), m, g.body) : wind.clone().negate(),
+      off = this.point(f, axis, !climbing ? against : wind.dot(up) > 25 ? wind : up) * DEG;
     // Let go beyond a few degrees, it turns over: a short push steers it back, against the fall anyway.
     this.steadying =
       !this.manual &&
@@ -616,6 +670,7 @@ export class RocketLanding {
   }
   /** One correction half way down when the path has come out some hundred metres off. */
   private correct(m: Motion, g: Goal, left: number): boolean {
+    if (sinks(g.body)) return this.trim(m, g);
     if (this.corrected || !(this.passing > m.t) || left < 3 * this.lead || hasAir(g.body)) return false;
     const low = g.body.radius + (this.forecast ? 2000 : 0),
       at = fall(m, this.passing - m.t, g.body),
@@ -641,6 +696,26 @@ export class RocketLanding {
     this.aim = null;
     return true;
   }
+  /** From here on down (m from the centre) the tail goes first: high enough over the air for a slow craft to have turned. */
+  protected windFrom(body: CelestialBody): number {
+    return body.radius + body.atmosphereTop + 4000 + 80 * this.lead;
+  }
+  /** The same through thin air, for a chosen target: over the air, and once more if the first was not enough. */
+  private trim(m: Motion, g: Goal): boolean {
+    const time = m.t + this.lead + 5,
+      {body} = g;
+    if (!this.target || !this.craft || !this.settled || this.trims > 1) return false;
+    const then = fall(m, time + 20 - m.t, body);
+    if (then.r.length() < this.windFrom(body) || m.r.dot(m.v) > 0) return false;
+    this.trims++;
+    const {burn} = trimDescent(m, g, this.craft, time);
+    if (!burn || burn.deltaV < 0.05) return false;
+    this.burns = [burn];
+    this.phase = 'wait';
+    this.event = time;
+    this.aim = null;
+    return true;
+  }
   private brake(
     f: Flight,
     m: Motion,
@@ -651,6 +726,30 @@ export class RocketLanding {
     dt: number,
     height: number
   ): void {
+    if (sinks(g.body) && brakesInAir(m, g)) {
+      if (!this.air || Math.abs(f.universalTime - this.judged) >= 1) {
+        this.judged = f.universalTime;
+        this.air = solveBrake(
+          m,
+          g,
+          craft.thrust,
+          craft.drag,
+          craft.hold,
+          this.air ?? undefined,
+          this.air ? 2 : 5
+        );
+      }
+      this.time = NaN;
+      this.point(f, axis, brakeWay(m, g, this.air));
+      f.throttle = this.thrust(f, this.air.share);
+      return;
+    }
+    if (Number.isNaN(this.time)) {
+      const {time, load} = brakingTime(m, g, craft.thrust());
+      this.time = time;
+      // What is still too far away now is out of reach: down where the craft stops anyway.
+      if (load > 0.95 || outOfReach(m, g, full, time)) this.divert(m, g, craft);
+    }
     this.time -= dt;
     if (this.time < BRAKED || height < 0.3 * gateHeight(g)) {
       this.phase = 'final';
@@ -679,11 +778,11 @@ export class RocketLanding {
     f.throttle = this.thrust(f, demand.length() / Math.max(0.01, full));
   }
   private divert(m: Motion, g: Goal, craft: LanderCraft): void {
-    const place = naturalPlace(m, g, craft);
+    const found = levelPlace(m, g, craft, this.base);
     this.strained = 0;
-    if (!place) return;
-    if (place.angleTo(g.unit) * g.body.radius > 300) this.diverted = true;
-    g.unit = place;
+    if (!found) return;
+    if (found.unit.angleTo(g.unit) * g.body.radius > 300) this.diverted = true;
+    Object.assign(g, found);
     this.time = brakingTime(m, g, craft.thrust()).time;
   }
   private last100(f: Flight, m: Motion, g: Goal, axis: T.Vector3, full: number, craft: LanderCraft): void {

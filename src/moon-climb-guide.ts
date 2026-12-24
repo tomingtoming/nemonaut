@@ -8,9 +8,17 @@ import {MOON, type Satellite} from './bodies.js';
 import type {Flight} from './core.js';
 import {Thrust} from './lander-guidance.js';
 import {LAUNCH_ACCELERATION, apsides, climbGuide, planClimb, type CutOff} from './lunar-launch-law.js';
-import {CIRCLE_LAW, LAUNCH_TOLERANCE, launchMotion, launchTurn, nextBurn} from './lunar-launch-pilot.js';
+import {
+  CIRCLE_LAW,
+  LAUNCH_TOLERANCE,
+  climbAir,
+  launchMotion,
+  launchTurn,
+  nextBurn
+} from './lunar-launch-pilot.js';
 import type {MeantOrbit} from './lunar-launch.js';
 import {standHeight} from './rocket-landing.js';
+import {groundHeight} from './terrain.js';
 const DEG = 180 / Math.PI;
 export interface MoonClimbGuide {
   /**
@@ -45,7 +53,7 @@ export function moonClimbGuide(
     m = launchMotion(f, moon, orbit.normal, orbit.inclination),
     stages = burnStages(f),
     target = radius + orbit.altitude,
-    stand = standHeight(f),
+    stand = standHeight(f) + groundHeight(f.pos, f.universalTime, moon),
     {top, low} = apsides(m, mu),
     point = (direction: T.Vector3, up: T.Vector3) => {
       const unit = direction.clone().normalize(),
@@ -75,7 +83,8 @@ export function moonClimbGuide(
   }
   const thrust = () => new Thrust(stages, 1, true);
   if (!(Math.min(LAUNCH_ACCELERATION, thrust().now()) > 0)) return null;
-  const found = end ?? planClimb(m, thrust, target, moon, radius + stand, launchTurn(f, moon))?.end ?? null;
+  const air = climbAir(f, moon, orbit.normal, orbit.inclination),
+    found = end ?? planClimb(m, thrust, target, moon, radius + stand, launchTurn(f, moon), air)?.end ?? null;
   if (!found) return null;
   const g = climbGuide(m, m.r - radius - stand, found, target, thrust(), mu),
     lean = Math.sin(g.tilt);

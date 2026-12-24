@@ -206,8 +206,10 @@ export function engineState(f: PartActionFlight | null | undefined, id: string):
           ? '推力上限 0%'
           : d.thrustMedium === 'air' && medium.submersion >= 1
             ? '吸気口が水没'
-            : d.thrustMedium === 'air' && medium.density <= 0
-              ? '大気なし'
+            : d.thrustMedium === 'air' && medium.oxygen <= 0
+              ? medium.density > 0
+                ? '酸素なし'
+                : '大気なし'
               : d.thrustMedium === 'water' && medium.submersion <= 0
                 ? '水中でのみ作動'
                 : usesTankPropellant(p) && fuel <= 0

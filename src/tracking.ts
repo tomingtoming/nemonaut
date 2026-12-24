@@ -8,6 +8,7 @@ import {recoveryStatus} from './vessel-recovery.js';
 import {spec} from './catalog.js';
 import {loadFlight, saveFlight, type SavedFlight} from './flight-save.js';
 import {fleet, canControl, crewed, selectVessel} from './fleet.js';
+import {standsIn} from './surface-point.js';
 import {playerName} from './player-name.js';
 const anchor = (v: {parts: readonly (Shaped & {id: string})[]}): string =>
   (v.parts.find(p => spec(p).control) || v.parts[0]).id;
@@ -28,6 +29,8 @@ export function trackingList(
       vesselName: playerName(v.vesselName) || '飛行',
       name: (playerName(v.vesselName) || '飛行') + (i === 0 ? ' / 操作中' : ''),
       bodyName: v.orbit.body.name,
+      /** 'シルコ砂海 · ' where it stands on named ground. */
+      place: v.landed ? standsIn(v) : '',
       universalTime: v.universalTime,
       position: includeOrbit ? centerOfMass(v).sub(center).toArray() : undefined,
       segments: includeOrbit

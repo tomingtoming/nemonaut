@@ -147,6 +147,11 @@ def nozzle(p, pivot, contour, wall, chamber, bands, band_h=.011, band_w=.012, sp
     bands; `split`: below this height the wall is the dark radiation-cooled extension."""
     n = p.seg(n)
     y_exit, r_exit = contour[-1]
+    if not p.fine:
+        # Seen from afar a thin bright band breaks into dashes: here the bands are broader, and of the wall's own metal.
+        band_w *= 2
+        lip *= 2
+    band_m = 'steel' if p.fine else 'nickel'
     heat = heat or 0
     fine_contour = contour if p.fine else contour[::2] + ([contour[-1]] if len(contour) % 2 == 0 else [])
 
@@ -172,7 +177,7 @@ def nozzle(p, pivot, contour, wall, chamber, bands, band_h=.011, band_w=.012, sp
             r = at_height(contour, y)
             k = (at_height(contour, y - band_w) - at_height(contour, y + band_w)) / (2 * band_w)
             p.lathe([(y - band_w, r + k * band_w - .001), (y - band_w * .66, r + k * band_w * .66 + band_h), (y + band_w * .66, r - k * band_w * .66 + band_h),
-                     (y + band_w, r - k * band_w - .001)], 'steel', n, (False, False))
+                     (y + band_w, r - k * band_w - .001)], band_m, n, (False, False))
         if split:
             low = [q for q in cut(fine_contour, split, y_exit)]
             p.lathe(low[::-1], ext, n, (False, False))
@@ -184,7 +189,7 @@ def nozzle(p, pivot, contour, wall, chamber, bands, band_h=.011, band_w=.012, sp
                 p.lathe([(y - band_w * .8, r + k * band_w * .8 - .001), (y - band_w * .5, r + k * band_w * .5 + band_h), (y + band_w * .5, r - k * band_w * .5 + band_h),
                          (y + band_w * .8, r - k * band_w * .8 - .001)], ext, n, (False, False))
         # The lip: a rolled ring round the exit, so that the wall's thickness reads.
-        m = ext if split else 'steel'
+        m = ext if split else band_m
         p.lathe([(y_exit, r_exit - wall), (y_exit, r_exit - .002, .002), (y_exit + lip, r_exit, .003), (y_exit + lip * 2.6, at_height(contour, y_exit + lip * 2.6) - .0005)],
                 m, n, (False, False))
     # Inside: channel wall with soot, thickest above the middle; the injector face at the end.

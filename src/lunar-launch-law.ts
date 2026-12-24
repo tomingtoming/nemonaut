@@ -1,18 +1,28 @@
-// The laws of the automatic ascent from a body without air (lunar-launch-pilot.ts flies them, the plan below
+// The laws of the automatic ascent from a body away from home (lunar-launch-pilot.ts flies them, the plan below
 // flies them ahead on paper): the same functions in both, so what is announced is what is flown. Pure.
 //
 //  - Straight up, clear of the ground and of what stays behind.
 //  - One burn, laid over early: at every moment the thrust that brings the height and the climb to those of the
-//    cut-off together, in the time the horizontal speed still takes (as Apollo's ascent stage did). There is no
-//    air to climb out of, so the speed is gathered low, and the cut-off leaves the craft on an orbit whose
+//    cut-off together, in the time the horizontal speed still takes (as Apollo's ascent stage did). Without
+//    air to climb out of the speed is gathered low, and the cut-off leaves the craft on an orbit whose
 //    highest point is the target altitude.
+//  - Through thin air that burn is a gravity turn instead: the nose leans by the height, early and then less and
+//    less, so that the speed comes above the air. How soon it lies level is tried out with the drag in the plan.
 //  - The circle at that point.
 //
 // Where the burn ends (how high, how steeply) is tried out for the craft: a strong one ends it low and still
 // climbing a few degrees, a weak one needs its height for the long burn.
 import type {Thrust} from './lander-guidance.js';
 import type {CelestialBody} from './celestial.js';
-type Body = Pick<CelestialBody, 'radius' | 'mu'>;
+import {bodyAir} from './planet.js';
+type Body = Pick<CelestialBody, 'radius' | 'mu'> & Partial<Pick<CelestialBody, 'atmosphereTop' | 'air'>>;
+/** What the air does to a climbing craft: its drag area over its mass (m²/kg), and how fast the air goes its way (m/s). */
+export interface ClimbAir {
+  drag: number;
+  spin: number;
+  /** Whether the ground leaves the way free: radians along it, and the distance from the centre (m). */
+  clear?: (arc: number, r: number) => boolean;
+}
 /** Position and velocity in the plane of the orbit aimed at: from the centre, up, along it, and across it. */
 export interface Climb {
   r: number;
@@ -25,7 +35,14 @@ export interface CutOff {
   r: number;
   up: number;
   along: number;
+  /** The highest point of the path then, where it is another than the target: the air takes the rest off on the way. */
+  aim?: number;
+  /** Up through air: the nose leans by the height alone, from `from` (m) on, and lies level `height` (m) higher (turnTilt below). */
+  turn?: {height: number; shape: number; from: number};
 }
+/** Radians from straight up at `height` metres over the stand. */
+const turnTilt = ({height: level, shape, from}: NonNullable<CutOff['turn']>, height: number): number =>
+  (Math.PI / 2) * Math.min(1, Math.max(0, (height - from) / level) ** shape);
 /** Metres over its stand at which the craft may lean: over its own legs, or the stage it leaves there. */
 export const CLEAR_HEIGHT = 25;
 /** Greatest thrust acceleration (m/s²): 4 g, as at home. */
@@ -149,11 +166,16 @@ export function climbGuide(
     demand = climbDemand(m, end, thrust, mu, about),
     flat = Math.hypot(demand.along, demand.across) || 1,
     stop = arrest(m, height, mu);
-  let pitch = Math.atan2(demand.up, flat);
+  let pitch = end.turn ? Math.PI / 2 - turnTilt(end.turn, height) : Math.atan2(demand.up, flat);
+  if (end.turn) {
+    // It ends where the highest point is there, and not by the clock.
+    demand.left = Math.max(10, Math.hypot(end.along - m.along, m.across, end.up - m.up));
+    demand.time = Math.max(0.5, burnTime(thrust, demand.left));
+  }
   if (stop > 0.6 * a) pitch = Math.max(pitch, Math.asin(Math.min(1, stop / a)));
   const rise = height <= CLEAR_HEIGHT;
   return {
-    act: apsides(m, mu).top >= top ? 'cut' : rise ? 'rise' : 'climb',
+    act: apsides(m, mu).top >= (end.aim ?? top) ? 'cut' : rise ? 'rise' : 'climb',
     tilt: rise ? 0 : Math.PI / 2 - pitch,
     along: demand.along / flat,
     across: demand.across / flat,
@@ -176,8 +198,48 @@ export interface LaunchForecast {
   /** The burn flown: seconds, metres up and metres along the ground. */
   path: {time: number; height: number; downrange: number}[];
 }
+/** Metres over the air from which the circle may be begun. */
+const CLEAR_AIR = 6000;
 const STEP = 0.5,
   LONGEST = 1200;
+/** The share of its speed through the air that a craft keeps over `dt` seconds; `light`: its first mass over the present one. */
+function drift(m: Climb, body: Body, air: ClimbAir, light: number, dt: number): number {
+  const {atmosphereTop = 0} = body,
+    {density} = bodyAir({atmosphereTop, air: body.air}, m.r - body.radius),
+    speed = Math.hypot(m.up, m.along - air.spin, m.across);
+  return 1 - Math.min(0.5, (density * speed * air.drag * Math.max(1, light) * dt) / 2);
+}
+/** The path after the cut-off where it leaves the air; null when it does not. */
+function coastOut(m: Climb, body: Body, air: ClimbAir | null, light: number): Climb | null {
+  const edge = body.radius + (body.atmosphereTop ?? 0);
+  if (!air || m.r >= edge) return m;
+  let {r, up, along, across} = m;
+  const dt = 1;
+  for (let i = 0; i < LONGEST && r < edge; i++) {
+    const kept = drift({r, up, along, across}, body, air, light, dt),
+      flat = Math.hypot(along, across),
+      turns = 1 - (up * dt) / r;
+    up = up * kept + ((flat * flat) / r - body.mu / (r * r)) * dt;
+    along = (air.spin + (along - air.spin) * kept) * turns;
+    across *= kept * turns;
+    r += up * dt;
+    if (up <= 0) return null;
+  }
+  return {r, up, along, across};
+}
+/** Whether a path cut off here still comes out of the air, high enough for the circle at `top`. */
+export function climbsOut(m: Climb, body: Body, air: ClimbAir | null, top: number): boolean {
+  const out = coastOut(m, body, air, 1);
+  return !!out && apsides(out, body.mu).top >= outOfAir(body, top);
+}
+/** The lowest highest point (from the centre) the circle at `top` may be begun from. */
+const outOfAir = (body: Body, top: number): number =>
+  Math.min(top, body.radius + (body.atmosphereTop ?? 0) + CLEAR_AIR) - 3000;
+/** Δv (m/s) from the highest point `at.top` of a path to the circle at `top`: in one burn, or by way of an orbit up to it. */
+function circleCost(at: {top: number; low: number}, top: number, mu: number): number {
+  const speed = (r: number, other: number) => Math.sqrt((2 * mu * other) / (r * (r + other)));
+  return speed(at.top, top) - speed(at.top, at.low) + Math.abs(speed(top, top) - speed(top, at.top));
+}
 /** The burn flown ahead from `from`; null when it does not get there. */
 export function flyClimb(
   from: Climb,
@@ -187,9 +249,11 @@ export function flyClimb(
   body: Body,
   ground: number,
   turn = LAUNCH_TURN,
-  trace = false
+  trace = false,
+  air: ClimbAir | null = null
 ): LaunchForecast | null {
-  const {mu} = body,
+  const {mu, atmosphereTop = 0} = body,
+    first = thrust.now(),
     // What was burnt on it before is not this climb's.
     before = thrust.used;
   let {r, up, along, across} = from,
@@ -218,13 +282,18 @@ export function flyClimb(
     // A craft that is joined in flight is taken to point the right way already.
     pitch = time === 0 && free ? wanted : Math.min(pitch + step, Math.max(pitch - step, wanted));
     if (d.time < 0.3 || guide.act === 'cut') {
-      const at = apsides(now, mu),
+      const out = coastOut(now, body, air, a / first);
+      if (!out) return null;
+      const at = apsides(out, mu),
         coast = timeToTop(now, mu);
-      if (at.top < top - 3000) return null;
+      // (What the air takes off the highest point the circle puts back, from a height that is clear of it.)
+      if (at.top < (air ? outOfAir(body, top) : top - 3000)) return null;
       return {
         end,
         climb: thrust.used - before,
-        circle: Math.sqrt(mu / at.top) - Math.sqrt((2 * mu * at.low) / (at.top * (at.top + at.low))),
+        circle: air
+          ? circleCost(at, top, mu)
+          : Math.sqrt(mu / at.top) - Math.sqrt((2 * mu * at.low) / (at.top * (at.top + at.low))),
         burn: time,
         coast: Number.isFinite(coast) ? coast : 0,
         low: at.low - ground,
@@ -244,11 +313,18 @@ export function flyClimb(
     const keeps = 1 - (rate * dt) / r;
     along = along * keeps + h * guide.along;
     across = across * keeps + h * guide.across;
+    if (air) {
+      // (The craft grows lighter as its thrust grows stronger.)
+      const kept = drift(now, body, air, a / first, dt);
+      up *= kept;
+      along = air.spin + (along - air.spin) * kept;
+      across *= kept;
+    }
     r += ((rate + up) / 2) * dt;
     arc += (along / r) * dt;
     time += dt;
     lowest = Math.min(lowest, r - ground);
-    if (r < ground - 0.5) return null;
+    if (air?.clear ? !air.clear(arc - (air.spin * time) / body.radius, r) : r < ground - 0.5) return null;
   }
   return null;
 }
@@ -263,7 +339,12 @@ export const SAFE_LOW = 1700;
 const FALLS_BACK = 6;
 /** Heights (m) and climb angles (degrees) of the cut-off that are tried. */
 const HEIGHTS = [LEAST_CUT_OFF, 3000, 5000, 8000, 12000, 18000, 27000, 40000, 60000],
-  ANGLES = [0, 1.5, 3, 5, 7.5, 10, 14, 20];
+  ANGLES = [0, 1.5, 3, 5, 7.5, 10, 14, 20],
+  /** Heights (m) at which a turn through air may end, and its shapes: the lower, the earlier it leans. */
+  TURNS = [12000, 16000, 20000, 25000, 30000, 40000],
+  SHAPES = [0.3, 0.45],
+  /** Heights (m) up to which it goes straight up: out from between walls. */
+  STARTS = [CLEAR_HEIGHT, 1200, 3000, 6000];
 /**
  * The cheapest way from `from` to a circle at `top` (from the centre): its cut-off, its Δv and its times. Null
  * when no burn of this craft gets there. `ground`: where the centre of mass stands on the ground.
@@ -274,7 +355,8 @@ export function planClimb(
   top: number,
   body: Body,
   ground: number,
-  turn = LAUNCH_TURN
+  turn = LAUNCH_TURN,
+  air: ClimbAir | null = null
 ): LaunchForecast | null {
   let best: LaunchForecast | null = null;
   const here = from.r - ground,
@@ -284,22 +366,28 @@ export function planClimb(
       top - ground
     ],
     cost = (f: LaunchForecast) => f.climb + f.circle + (f.low < SAFE_LOW ? FALLS_BACK : 0);
-  for (const height of heights)
-    for (const angle of ANGLES) {
-      if (ground + height >= top - 1 && angle) continue;
-      const f = flyClimb(
-        from,
-        thrust(),
-        cutOffAt(ground + height, (angle * Math.PI) / 180, top, body.mu),
-        top,
-        body,
-        ground,
-        turn
-      );
-      if (f && f.lowest > (here < 50 ? -0.5 : Math.min(here * 0.3, 100)) && (!best || cost(f) < cost(best)))
-        best = f;
-    }
-  return best && flyClimb(from, thrust(), best.end, top, body, ground, turn, true);
+  const ends: CutOff[] = [];
+  if (air && from.r < body.radius + (body.atmosphereTop ?? 0) / 2) {
+    for (const height of TURNS)
+      for (const shape of SHAPES)
+        for (const over of [0, 10000])
+          for (const start of air.clear ? STARTS : [CLEAR_HEIGHT])
+            ends.push({
+              ...cutOffAt(top, 0, top, body.mu),
+              aim: top + over,
+              turn: {height, shape, from: start}
+            });
+  } else
+    for (const height of heights)
+      for (const angle of ANGLES)
+        if (ground + height < top - 1 || !angle)
+          ends.push(cutOffAt(ground + height, (angle * Math.PI) / 180, top, body.mu));
+  for (const end of ends) {
+    const f = flyClimb(from, thrust(), end, top, body, ground, turn, false, air);
+    if (f && f.lowest > (here < 50 ? -0.5 : Math.min(here * 0.3, 100)) && (!best || cost(f) < cost(best)))
+      best = f;
+  }
+  return best && flyClimb(from, thrust(), best.end, top, body, ground, turn, true, air);
 }
 /** The least any rocket needs from the ground to a circle at `top`: two sudden pushes. */
 export function idealLaunch(ground: number, top: number, mu: number): number {

@@ -7,7 +7,7 @@
 // its burn, off to a side. So every burn found is flown out along its conics and aimed again until it arrives
 // (aimed): the numbers a plan carries are those of the path the map draws. Pure: no DOM, no flight state.
 import * as T from 'three';
-import {SUN, hasAir, orbitShape, satelliteById, type OrbitingBody} from './bodies.js';
+import {PRIMARY, SUN, orbitShape, satelliteById, type OrbitingBody} from './bodies.js';
 import {bodyOrbitState, bodyState, type OrbitState} from './celestial.js';
 import {coastDrift} from './coast-orbit.js';
 import {lambertArc} from './lambert.js';
@@ -43,9 +43,11 @@ function arc(
 /** The burn (m/s) between a circle of radius r and a path that keeps `speed` far away. */
 const circleCost = (mu: number, r: number, speed: number): number =>
   Math.sqrt(speed * speed + (2 * mu) / r) - Math.sqrt(mu / r);
-/** What stopping at a planet costs: into a low circle, or nothing much where there is air to brake in. */
+/** What stopping at a planet costs: into a low circle, or nothing much at home, where a capsule brakes in the air. */
 const arrivalCost = (goal: OrbitingBody, speed: number): number =>
-  hasAir(goal) ? 0.15 * Math.max(0, speed - 900) : circleCost(goal.mu, goal.radius + aimOver(goal), speed);
+  goal.id === PRIMARY.id
+    ? 0.15 * Math.max(0, speed - 900)
+    : circleCost(goal.mu, goal.radius + aimOver(goal), speed);
 
 /** A place in the table: when to leave, when one arrives, and what that takes from a low circle to a low circle. */
 export interface TransferWindow {

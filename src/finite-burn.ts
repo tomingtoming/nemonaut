@@ -100,7 +100,7 @@ export function finiteBurnPreview(
     let count = 0;
     while (delivered < deltaV - tolerance - 1e-9) {
       const orbit = bodyOrbitState(pos, vel, time);
-      if ((orbit.altitude < 50000 && orbit.body.atmosphereTop > 0) || orbit.altitude < 1000)
+      if (orbit.altitude < (orbit.body.atmosphereTop * 5) / 7 || orbit.altitude < 1000)
         throw Error('噴射中に低高度へ入るため熱・接地を含む予測が必要です');
       atmospheric ||= orbit.altitude < orbit.body.atmosphereTop;
       const air = bodyAir(orbit.body, orbit.altitude),
@@ -139,7 +139,7 @@ export function finiteBurnPreview(
       if (time - startTime > 1200) throw Error('噴射の計算時間上限に達しました');
     }
     const orbit = bodyOrbitState(pos, vel, time);
-    if ((orbit.altitude < 50000 && orbit.body.atmosphereTop > 0) || orbit.altitude < 1000)
+    if (orbit.altitude < (orbit.body.atmosphereTop * 5) / 7 || orbit.altitude < 1000)
       throw Error('噴射中に低高度へ入るため熱・接地を含む予測が必要です');
     points.push(pos.clone());
     return {

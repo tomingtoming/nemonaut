@@ -4,7 +4,7 @@
 // with its start and stop. An operation fills the hand-made plan's own fields (#planLocation, #planDeltaV,
 // #planNormal, #planRadial), so whatever reads those works for every operation, and dragging a handle of
 // an operation's plan goes on from its numbers. orbit-map-ui.ts owns the preview and the fixed node.
-import {AZUKI, MOON, SATELLITES, satelliteById, type Satellite} from './bodies.js';
+import {MOON, WORLDS, satelliteById, type Satellite} from './bodies.js';
 import {named, namedPlace} from './body-names.js';
 import * as T from 'three';
 import {element, setText, setTitle, signatureChanged} from './dom.js';
@@ -105,6 +105,11 @@ export interface PlannerHooks {
     home(chained?: boolean): MoonStep | null;
     make(chained?: boolean, kind?: MoonStepKind, goal?: Satellite): string;
   };
+  /** Into an orbit by the air of the planet one comes to (rocket-landing-panel.ts); null where that is not offered. */
+  air: {
+    look(gently: boolean): {words: string; refusal: string} | null;
+    start(gently: boolean): string;
+  };
   /** The orbit the form computes on: the present one, or the one a plan leads to. */
   base(): DraftBase | null;
   /** Whether the form makes a plan after the last one or in the place of one; null without a plan to burn. */
@@ -179,7 +184,11 @@ const EDIT_TIP =
 const ONLY_PASSING =
   'この道すじは天体を回らないため、この種類では作れません。種類を「母星へ帰る」にすると帰る噴射を探します。自分で決めるときは「手動」、噴射地点は「今すぐ（向きがそろい次第）」です';
 export const PICK_POINT = '軌道上をクリックして噴射地点を指定してください';
-const OPERATIONS: readonly (readonly [PlannerOperation | 'manual' | 'moon' | 'home', string, string])[] = [
+const OPERATIONS: readonly (readonly [
+  PlannerOperation | 'manual' | 'moon' | 'home' | 'air',
+  string,
+  string
+])[] = [
   ['circularize', '円軌道にする', '噴射地点の高度でまるい軌道にします'],
   ['apoapsis', '遠点を変更', '噴射地点の反対側の高さ（遠点 Ap）を変えます'],
   ['periapsis', '近点を変更', '噴射地点の反対側の低さ（近点 Pe）を変えます'],
@@ -192,12 +201,15 @@ const OPERATIONS: readonly (readonly [PlannerOperation | 'manual' | 'moon' | 'ho
     'モナカへ行く噴射、モナカを回る軌道に入る噴射、母星へ帰る噴射のうち、次に要るもの'
   ],
   ['home', '母星へ帰る', 'いまの道すじから、母星の大気に入る帰り道へ移るいちばん少ない噴射を探します'],
+  [
+    'air',
+    '大気ブレーキ',
+    '大気の上の方を通りぬけて速さを落とし、その惑星を回る軌道に入ります。自動で操縦します'
+  ],
   ['manual', '手動（Δvを直接入力）', '順行・軌道面・外向きのΔvを自分で決めます']
 ];
 /** The entry of each further moon beside 「モナカへ移る」. */
-const FURTHER = [...SATELLITES, AZUKI]
-  .filter(moon => moon !== MOON)
-  .map(moon => ({moon, value: 'moon:' + moon.id}));
+const FURTHER = WORLDS.filter(moon => moon !== MOON).map(moon => ({moon, value: 'moon:' + moon.id}));
 const SCHEDULES: readonly (readonly [PlannerSchedule, string])[] = [
   ['apoapsis', '次の遠点'],
   ['periapsis', '次の近点'],
@@ -285,6 +297,11 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     inclinationField = field('新しい傾斜角', inclination, '°', '0°は東向きの赤道軌道、90°は極軌道'),
     scheduleField = field('噴射時刻', schedule),
     altitudeField = field('噴射する高度', altitude, 'km'),
+    passes = choice('planPasses', [
+      ['gently', '数回（Δv少）', '1回目は浅く通り、何周かかけて下げます。日数がかかります'],
+      ['once', '1回（早い）', '1回で低い軌道まで下げます。足りない分はエンジンで補います']
+    ]),
+    passesField = field('大気を通る回数', passes),
     manualFields = ['#planLocation', '#planDeltaV', '#planNormal', '#planRadial'].map(id => {
       const label = document.querySelector(id)?.closest('label');
       if (!label) throw Error('マニューバの入力欄が見つかりません: ' + id);
@@ -324,7 +341,8 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     periapsisField,
     inclinationField,
     scheduleField,
-    altitudeField
+    altitudeField,
+    passesField
   );
   message.before(result.element);
   message.classList.add('planMessage');
@@ -550,6 +568,8 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     currentTarget: OrbitState | null = null;
   const isManual = () => operation.value === 'manual',
     isHome = () => operation.value === 'home',
+    isAir = () => operation.value === 'air',
+    gently = () => passes.value !== 'once',
     /** One of the two searches: the next step there and back, or the way home beside it. */
     /** The moon whose entry is chosen. */
     goal = (): Satellite => FURTHER.find(e => e.value === operation.value)?.moon ?? MOON,
@@ -563,7 +583,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
   const operationNow = (): PlannerOperation | null =>
     OPERATIONS.map(([id]) => id).find(
       (id): id is PlannerOperation =>
-        id === operation.value && id !== 'manual' && id !== 'moon' && id !== 'home'
+        id === operation.value && id !== 'manual' && id !== 'moon' && id !== 'home' && id !== 'air'
     ) ?? null;
   const layout = () => {
     const op = operationNow();
@@ -576,8 +596,9 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     for (const option of schedule.options)
       option.hidden = option.value === KEPT[0] ? !editedGoal : !offered.some(id => id === option.value);
     altitudeField.hidden = !op || schedule.value !== 'altitude';
-    for (const label of manualFields) label.hidden = !!op || isMoon();
-    result.element.hidden = isMoon();
+    for (const label of manualFields) label.hidden = !!op || isMoon() || isAir();
+    result.element.hidden = isMoon() || isAir();
+    passesField.hidden = !isAir();
   };
   const kmText = (m: number) => (Number.isFinite(m) ? String(Math.max(0, Math.round(m / 100) / 10)) : '');
   const inclinationNow = (o: OrbitState) => orbitInclination(o.r, o.relativeVelocity);
@@ -720,6 +741,10 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     enabled.checked = true;
     hooks.refresh();
   };
+  passes.onchange = () => {
+    failed = '';
+    hooks.refresh();
+  };
   power.onchange = () => hooks.refresh();
   placement.onchange = () => {
     scheduleChosen = false;
@@ -748,6 +773,12 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     hooks.refresh();
   };
   const make = (execute: boolean) => {
+    if (isAir()) {
+      failed = hooks.air.start(gently());
+      if (failed) hooks.refresh();
+      else outcome('');
+      return;
+    }
     if (isMoon()) {
       failed = hooks.moon.make(
         !!hooks.base()?.chained,
@@ -915,18 +946,29 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     rendezvous.hidden = !currentTarget || 'moon' in currentTarget;
     moonNow = hooks.moon.step(chained);
     // Which moon to go to is a question only before the way there; from then on the flight answers it.
-    leaves = moonNow?.kind === 'departure' && !moonNow.adds;
+    const outward = moonNow?.kind === 'departure' && !moonNow.adds,
+      // About another planet: home, or one of its own moons. (From such a moon there is one way, back to the planet.)
+      about = o.bodyId === MOON.parent ? null : o.bodyId,
+      circling = outward || (moonNow?.kind === 'return' && !moonNow.adds),
+      offered = (moon: Satellite) => !!o.body.parent && (about ? circling && moon.parent === about : outward);
+    leaves = about ? FURTHER.some(({moon}) => offered(moon)) : outward;
+    if (goal() !== MOON && !offered(goal())) setOperation('moon');
+    const onward = leaves && about ? hooks.moon.step(chained, MOON) : null;
     if (leaves) moonNow = hooks.moon.step(chained, goal());
-    else if (goal() !== MOON) setOperation('moon');
-    for (const {value} of FURTHER) {
+    for (const {moon, value} of FURTHER) {
       const entry = operation.querySelector<HTMLOptionElement>('option[value="' + value + '"]');
-      if (entry) entry.hidden = entry.disabled = !leaves || !o.body.parent;
+      if (entry) entry.hidden = entry.disabled = !offered(moon);
     }
-    homeNow = hooks.moon.home(chained);
+    // The way home is the first entry there already.
+    homeNow = onward ? null : hooks.moon.home(chained);
     // Beside the next step while that is another one; else they are the same entry.
     const homeEntry = operation.querySelector<HTMLOptionElement>('option[value=home]');
     if (homeEntry) homeEntry.hidden = homeEntry.disabled = !homeNow;
     if (isHome() && !homeNow) setOperation('moon');
+    const airEntry = operation.querySelector<HTMLOptionElement>('option[value=air]'),
+      airy = !chained && !!hooks.air.look(gently());
+    if (airEntry) airEntry.hidden = airEntry.disabled = !airy;
+    if (isAir() && !airy) setOperation('moon');
     if (finite instanceof HTMLElement) finite.hidden = chained;
     // Another plan burns before it: there is no "now" for it.
     const nowEntry = location.querySelector<HTMLOptionElement>('option[value=now]');
@@ -937,7 +979,9 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       return;
     }
     const moonEntry = operation.querySelector<HTMLOptionElement>('option[value=moon]');
-    if (moonEntry && moonNow) setText(moonEntry, leaves && o.body.parent ? 'モナカへ移る' : moonNow.name);
+    if (moonEntry && moonNow)
+      setText(moonEntry, onward ? onward.name : leaves ? 'モナカへ移る' : moonNow.name);
+    if (isAir()) return;
     if (isMoon()) {
       if (chained && (isHome() || !moonNow?.adds))
         refusal =
@@ -1108,6 +1152,17 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     leadFor,
     compute,
     showCreator(preview, error) {
+      if (isAir()) {
+        const found = hooks.air.look(gently()),
+          why = refusal || (found?.refusal ?? '');
+        setText(message, why || failed || (found?.words ?? ''));
+        message.dataset.tone = why || failed ? 'warn' : '';
+        // It is flown from its start on: there is nothing to be made and left lying.
+        create.disabled = true;
+        createAndRun.disabled = !!why;
+        document.body.classList.remove('map-picking');
+        return false;
+      }
       if (isMoon()) {
         const step = isHome() ? homeNow : moonNow,
           why = refusal || (step?.refusal ?? '');

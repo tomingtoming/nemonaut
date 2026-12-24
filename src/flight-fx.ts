@@ -11,7 +11,9 @@ import * as T from 'three';
 import type {Flight} from './core.js';
 import {clearWake, updateWake} from './ship-wake.js';
 import {bodyState, referenceBody} from './celestial.js';
-import {atmosphere} from './planet.js';
+import {hasAir} from './bodies.js';
+import {groundHeight} from './terrain.js';
+import {bodyAir} from './planet.js';
 import {surfaceVelocity} from './surface-frame.js';
 import {SUNLIGHT} from './sunlight.js';
 import {spec} from './catalog.js';
@@ -362,7 +364,9 @@ export function updateFlightEffects(flight: Flight): void {
   const body = referenceBody(flight.pos, time),
     centre = bodyState(body, time).position,
     height = up.copy(flight.pos).sub(centre).length() - body.radius,
-    gas = body.id === 'planet' ? (flight.telemetry.atmosphere ?? atmosphere(height)) : null,
+    // The ground under the craft, from the body's centre.
+    level = body.radius + groundHeight(flight.pos, time, body),
+    gas = hasAir(body) ? (flight.telemetry.atmosphere ?? bodyAir(body, height)) : null,
     pressure = gas?.pressure ?? 0,
     thick = (gas?.density ?? 0) / SEA_LEVEL_DENSITY;
   up.normalize();
@@ -370,7 +374,7 @@ export function updateFlightEffects(flight: Flight): void {
   relative.copy(flight.vel).sub(air);
   const speed = relative.length();
   // Ground under the vessel: sea level of the body (the pad and the runway lie on it).
-  setPlumeAmbient(clock, pressure, point.copy(centre).addScaledVector(up, body.radius), up);
+  setPlumeAmbient(clock, pressure, point.copy(centre).addScaledVector(up, level), up);
   const gain = pipeline.hdr ? 1 : 0.5;
   setPlumeGain(gain);
   for (const e of exhaust) updateEnginePlume(e.mesh, flight.engineThrust.get(e.id) || 0, flight.crashed);
@@ -404,7 +408,7 @@ export function updateFlightEffects(flight: Flight): void {
     lampColor.b += light[2] * weight;
     // (A jet leaves no smoke to see: its near-clear haze was paid for in every frame and showed in none.)
     if (steady && thick > 0.004 && !jet)
-      emitSmoke(fx, mesh, dt, weight, thick, nozzle.dot(up) - centre.dot(up) - body.radius, speed);
+      emitSmoke(fx, mesh, dt, weight, thick, nozzle.dot(up) - centre.dot(up) - level, speed);
   }
   // A spent solid motor smoulders: thin smoke drifts from the casing for a few seconds.
   if (steady && thick > 0.004)
@@ -596,7 +600,7 @@ export function updateFlightEffects(flight: Flight): void {
   particles.commit(
     camera,
     up,
-    particles.origin.dot(up) - centre.dot(up) - body.radius,
+    particles.origin.dot(up) - centre.dot(up) - level,
     speed > 20 ? relative : zero,
     SUNLIGHT,
     sunColor,

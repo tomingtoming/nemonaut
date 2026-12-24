@@ -4,7 +4,9 @@
 // time and the Δv its window and the map show. A craft that turns as fast as it is told is assumed. Pure.
 import * as T from 'three';
 import {stagedBurnTime} from './burn-estimate.js';
+import {brakeDue, brakeWay, brakesInAir, pushed, solveBrake} from './air-brake.js';
 import {surfaceOrientation} from './surface-frame.js';
+import {hasRelief, levelNear, reliefAt} from './terrain.js';
 import {
   BRAKED,
   brakingDue,
@@ -21,6 +23,7 @@ import {
   velocityOver,
   velocityThrough,
   againstWind,
+  sinks,
   type WindHold,
   type Drag,
   type Goal,
@@ -38,6 +41,8 @@ export interface LanderBurn {
   /** Distance from the centre at which it passes the target. */
   low: number;
   deltaV: number;
+  /** A small one that is burnt to the last centimetres a second. */
+  fine?: boolean;
   /** Where it is aimed instead of the target, for what the air takes off the way (fixed frame). */
   aim?: T.Vector3;
 }
@@ -64,13 +69,17 @@ export function burnGoal(b: LanderBurn, m: Motion, g: Goal): T.Vector3 | null {
       g.body.mu,
       normal
     );
-  return velocityOver(m.r, goalUnit(g, b.arrival), b.low, g.body.mu, normal)?.velocity ?? null;
+  return (
+    velocityOver(m.r, goalUnit({body: g.body, unit: b.aim ?? g.unit}, b.arrival), b.low, g.body.mu, normal)
+      ?.velocity ?? null
+  );
 }
 /** The acceleration a guided burn runs at with `rest` m/s to go: easing off over its last second and a half. */
 export const burnPace = (rest: number, full: number): number =>
   Math.min(full * 0.95, Math.max(rest / 1.5, Math.min(0.3, full * 0.05)));
 /** A guided burn ends with this much (m/s) left: the braking burn takes the rest. */
 export const BURN_DONE = 0.15;
+export const doneAt = (b: LanderBurn): number => (b.fine ? 0.02 : BURN_DONE);
 export interface LandingForecast {
   /** Universal times: the first burn's ignition (null: none), the braking burn's, the gate, the touchdown. */
   burns: {kind: LanderBurn['kind']; start: number; end: number; deltaV: number}[];
@@ -107,11 +116,19 @@ export const brakingNeed = (m: Motion, g: Goal, drag: Drag, arrival: number): nu
   return 1.12 * at.v.sub(groundVelocity(g.body, at.r)).length() + 45;
 };
 const heightOf = (m: Motion, g: Goal): number => m.r.length() - g.body.radius - g.stand;
+/** Over the ground under the craft, where that is another than the target's. */
+const clearanceOf = (m: Motion, g: Goal): number =>
+  hasRelief(g.body)
+    ? m.r.length() - g.body.radius - reliefAt(fixedUnit(m.r, g, m.t), g.body)
+    : heightOf(m, g);
 /** The direction of `r` in the body's fixed frame. */
 export const fixedUnit = (r: T.Vector3, g: Pick<Goal, 'body'>, t: number): T.Vector3 =>
   r.clone().applyQuaternion(surfaceOrientation(t, g.body).invert()).normalize();
-/** Seconds until the free fall is nearest to the gate, or reaches the ground; NaN when neither comes within `most`. */
-export function passage(m: Motion, g: Goal, drag: Drag, most: number): number {
+/**
+ * Seconds until the free fall is nearest to the gate, or reaches the ground; NaN when neither comes within `most`.
+ * `down`: the ground alone counts.
+ */
+export function passage(m: Motion, g: Goal, drag: Drag, most: number, down = false): number {
   const goal = (t: number) => goalUnit(g, m.t + t).multiplyScalar(g.body.radius + g.stand + gateHeight(g)),
     far = (at: Motion, t: number) => at.r.distanceTo(goal(t)),
     gap = m.r.distanceTo(goal(0)),
@@ -136,7 +153,8 @@ export function passage(m: Motion, g: Goal, drag: Drag, most: number): number {
       return low;
     }
     const d = far(next, t);
-    if (d < best.d) best = {t, d};
+    if (down) best.t = NaN;
+    else if (d < best.d) best = {t, d};
     // Past it and leaving: this is the passage.
     else if (best.t > 0 && best.d < 0.2 * g.body.radius && d > best.d * 2 + 20000) break;
     at = next;
@@ -148,6 +166,16 @@ export function passage(m: Motion, g: Goal, drag: Drag, most: number): number {
  * demand rises towards the target and is watched backwards from there.
  */
 export function ignitionIn(m: Motion, g: Goal, thrust: Thrust, drag: Drag, arrival: number): number {
+  if (sinks(g.body)) {
+    let low = 0,
+      high = Math.max(0, arrival);
+    for (let i = 0; i < 14; i++) {
+      const mid = (low + high) / 2;
+      if (brakeDue(fall(m, mid, g.body, drag), g, () => thrust.copy(), drag)) high = mid;
+      else low = mid;
+    }
+    return high;
+  }
   const at = fall(m, Math.max(0, arrival), g.body, drag),
     speed = at.v.clone().sub(groundVelocity(g.body, at.r)).length(),
     burn = speed / Math.max(0.1, thrust.now()),
@@ -175,12 +203,28 @@ export function ignitionIn(m: Motion, g: Goal, thrust: Thrust, drag: Drag, arriv
  * that the plan did not count on, and the time left is worked out again.
  */
 export const STEADY = 3;
-/** One step under thrust. */
-function push(m: Motion, a: T.Vector3, dt: number, g: Goal, drag: Drag): Motion {
-  const half = m.r.clone().addScaledVector(m.v, dt / 2),
-    total = pull(half, m.v, g.body, drag).add(a),
-    v = m.v.clone().addScaledVector(total, dt);
-  return {r: half.addScaledVector(v, dt / 2), v, t: m.t + dt};
+/** The craft after a burn as it is flown, which takes its time and moves on meanwhile. */
+export function afterBurn(m: Motion, b: LanderBurn, g: Goal, thrust: Thrust, drag: Drag): Motion | null {
+  const length =
+      (stagedBurnTime(thrust.stages, thrust.used + b.deltaV) ?? 0) -
+      (stagedBurnTime(thrust.stages, thrust.used) ?? 0),
+    begin = Math.max(m.t, b.time - length / 2);
+  let at = fall(m, begin - m.t, g.body, drag),
+    last = Infinity;
+  for (let i = 0; i < 2400; i++) {
+    const wanted = burnGoal(b, at, g),
+      full = thrust.now();
+    if (!wanted || !full) return null;
+    const rest = wanted.sub(at.v),
+      size = rest.length();
+    if (size < doneAt(b) || size > last + 5) return at;
+    last = Math.min(last, size);
+    const a = burnPace(size, full),
+      dt = Math.min(0.5, size / a);
+    at = pushed(at, rest.setLength(a), dt, g, drag);
+    thrust.burn(a * dt);
+  }
+  return at;
 }
 /** The landing from `m` flown ahead; `braking`: the seconds the burning braking burn has left, null before it. */
 export function forecastLanding(
@@ -210,7 +254,7 @@ export function forecastLanding(
     thrust.burn(a.length() * dt);
     if (thrust.drops > before) drops.push(heightOf(step, g));
     if (step.v.clone().sub(groundVelocity(g.body, step.r)).length() > 50)
-      lowest = Math.min(lowest, heightOf(step, g));
+      lowest = Math.min(lowest, clearanceOf(step, g));
   };
   let arrival = passing;
   for (const b of burns) {
@@ -226,38 +270,53 @@ export function forecastLanding(
       if (!wanted || !full) break;
       const rest = wanted.sub(m.v),
         size = rest.length();
-      if (size < BURN_DONE || size > last + 5) break;
+      if (size < doneAt(b) || size > last + 5) break;
       last = Math.min(last, size);
       const a = burnPace(size, full),
         dt = Math.min(0.5, size / a);
-      m = push(m, rest.setLength(a), dt, g, drag);
+      m = pushed(m, rest.setLength(a), dt, g, drag);
       use(rest, dt, m);
     }
     done.push({kind: b.kind, start: begin, end: m.t, deltaV: thrust.used - spent});
-    arrival = b.kind === 'plane' ? NaN : b.arrival;
+    // (Where the air has a hand in it, the way down ends elsewhere than the arc would.)
+    arrival = b.kind === 'plane' || (b.kind === 'over' && drag) ? NaN : b.arrival;
   }
   let ignition = m.t;
   if (!final && braking === null) {
-    const to = Number.isFinite(arrival) ? arrival - m.t : passage(m, g, drag, 40000);
-    if (Number.isFinite(to) && !drag && thrust.leaveFirst(brakingNeed(m, g, drag, to), craft.covered))
+    const to = Number.isFinite(arrival) ? arrival - m.t : passage(m, g, drag, 40000, sinks(g.body));
+    if (
+      Number.isFinite(to) &&
+      (!drag || sinks(g.body)) &&
+      thrust.leaveFirst(brakingNeed(m, g, drag, to), craft.covered)
+    )
       thrust.skip();
     ignition = m.t + (Number.isFinite(to) ? ignitionIn(m, g, thrust, drag, to) : 0);
     m = fall(m, ignition - m.t, g.body, drag);
   }
+  const fast = !final && sinks(g.body) && brakesInAir(m, g);
+  if (fast) {
+    const c = solveBrake(m, g, () => thrust.copy(), drag, craft.hold);
+    for (let i = 0; i < 1200 && thrust.now() && brakesInAir(m, g) && heightOf(m, g) > 0; i++) {
+      const a = brakeWay(m, g, c).multiplyScalar(thrust.now() * c.share);
+      m = pushed(m, a, 0.5, g, drag);
+      use(a, 0.5, m);
+    }
+    load = c.share;
+  }
   if (!final) {
-    let time = braking ?? brakingTime(m, g, thrust).time,
+    let time = (fast ? null : braking) ?? brakingTime(m, g, thrust).time,
       refined = m.t;
     for (let i = 0; i < 4000 && time > BRAKED && thrust.now(); i++) {
       const dt = Math.min(0.5, Math.max(0.05, time / 25)),
         demand = brakingDemand(m, g, time).now,
         full = thrust.now();
-      if (time > STEADY) load = Math.max(load, demand.length() / full);
+      if (time > STEADY && !sinks(g.body)) load = Math.max(load, demand.length() / full);
       againstWind(demand, m, g, craft.hold);
       if (demand.length() > full) {
         demand.setLength(full);
         time = Math.max(time, brakingTime(m, g, thrust, time).time);
       }
-      m = push(m, demand, dt, g, drag);
+      m = pushed(m, demand, dt, g, drag);
       use(demand, dt, m);
       time -= dt;
       if (drag && time > STEADY && m.t - refined >= 0.5) {
@@ -274,7 +333,7 @@ export function forecastLanding(
     if (a.length() > full) a.setLength(full);
     const h = heightOf(m, g),
       dt = h > 200 ? 0.5 : h > 20 ? 0.2 : 0.1;
-    m = push(m, a, dt, g, drag);
+    m = pushed(m, a, dt, g, drag);
     use(a, dt, m);
   }
   const place = fixedUnit(m.r, g, m.t);
@@ -321,12 +380,12 @@ export function naturalPlace(start: Motion, g: Goal, craft: LanderCraft): T.Vect
         const dt = Math.min(0.5, (speed - gently) / full),
           way = wind.divideScalar(-speed);
         if (raise && sink > 0) way.addScaledVector(up, raise).normalize();
-        m = push(m, way.multiplyScalar(full), dt, g, craft.drag);
+        m = pushed(m, way.multiplyScalar(full), dt, g, craft.drag);
         thrust.burn(full * dt);
       }
       return m;
     },
-    ground = passage(start, g, craft.drag, 40000);
+    ground = passage(start, g, craft.drag, 40000, sinks(g.body));
   if (!Number.isFinite(ground)) return null;
   // Against the flight where that is enough; full thrust, raised more and more, where the ground is near.
   for (const [share, raise] of [
@@ -352,3 +411,28 @@ export function naturalPlace(start: Motion, g: Goal, craft: LanderCraft): T.Vect
   }
   return null;
 }
+/**
+ * The same on a body with a ground of its own: a level place near to where the craft stops, and that is worked out
+ * for the height the ground has there. `stand`: how high the centre of mass stands over the ground.
+ */
+export function levelPlace(start: Motion, g: Goal, craft: LanderCraft, stand: number): Goal | null {
+  if (!hasRelief(g.body)) {
+    const unit = naturalPlace(start, g, craft);
+    return unit && {...g, unit};
+  }
+  let goal = goalOn(g, fixedUnit(start.r, g, start.t), stand);
+  for (let i = 0; i < 6; i++) {
+    const place = naturalPlace(start, goal, craft);
+    if (!place) return null;
+    const next = goalOn(g, levelNear(place, g.body), stand);
+    if (Math.abs(next.stand - goal.stand) < 40) return next;
+    goal = next;
+  }
+  return goal;
+}
+/** The goal at another place, with the height the ground has there. */
+export const goalOn = (g: Goal, unit: T.Vector3, stand: number): Goal => ({
+  ...g,
+  unit,
+  stand: stand + reliefAt(unit, g.body)
+});

@@ -6,6 +6,7 @@ import {greatestDepth, SUBMERGED, waterDepth} from './dive-record.js';
 import {bodyAltitude} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import {overWater} from './surface-frame.js';
+import {standsIn} from './surface-point.js';
 import type {Flight} from './core.js';
 type Situated = Pick<Flight, 'pos' | 'q' | 'stats' | 'universalTime' | 'landed' | 'environment'> & {
   parts: readonly Shaped[];
@@ -27,7 +28,7 @@ export function inWater(f: Situated): 'under' | 'afloat' | null {
 }
 /** The word, '' where the flight's own state says it. */
 export function situation(f: Situated): string {
-  if (f.landed) return '着地';
+  if (f.landed) return standsIn(f) + '着地';
   const water = inWater(f);
   if (water) return water === 'under' ? '潜航中' : '水上';
   return f.telemetry.groundContact &&

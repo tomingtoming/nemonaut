@@ -138,7 +138,7 @@ function losesNose(
 ): {now: boolean; angle: number | null} {
   const was = known?.reading.losing ?? false,
     speed = f.telemetry.surfaceSpeed ?? 0;
-  if (grounded || !f.rocketAxes || f.orbit?.bodyId !== 'planet' || speed < 30)
+  if (grounded || !f.rocketAxes || !f.orbit?.body.atmosphereTop || speed < 30)
     return {now: false, angle: null};
   const angle =
     instrumentForward(true, f.instrumentRotation)

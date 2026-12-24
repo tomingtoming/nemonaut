@@ -1,10 +1,10 @@
 // The bodies of the game's world as one table: a tree, each body on an orbit about its parent. What a body is
 // (size, pull, air, turn, orbit, ground) is said here and nowhere else; celestial.ts works out where the bodies
 // are and which of them holds a craft. Pure: no DOM, no import-time side effects.
-import {PLANET} from './planet.js';
+import {PLANET, THIN_AIR, type Air} from './planet.js';
 
 /** What saves and files name a body by. */
-export type SatelliteId = 'moon' | 'icemoon' | 'azuki';
+export type SatelliteId = 'moon' | 'icemoon' | 'azuki' | 'kinako' | 'goma';
 export type PlanetId = 'planet';
 export type CelestialBodyId = 'sun' | PlanetId | SatelliteId;
 /** The orbit of a body about its parent; angles in radians, from the parent's equator (YZ) and from +Y. */
@@ -26,6 +26,8 @@ export interface BodyPhysics {
   readonly radius: number;
   readonly mu: number;
   readonly atmosphereTop: number;
+  /** What its air is, where that is not the home planet's (planet.ts, bodyAir). */
+  readonly air?: Air;
   readonly sphereOfInfluence?: number;
 }
 export interface CelestialBody extends BodyPhysics {
@@ -67,12 +69,14 @@ export interface Satellite extends OrbitingBody {
  * body of its own look takes other numbers first, and a GLSL of its own only where they do not do.
  */
 export interface SatelliteSurface {
-  /** A ground of its own look: `ice` (ice-ground.ts). Left out: dust and stone like the Moon's. */
-  readonly look?: 'ice';
+  /** A ground of its own look: `ice` (ice-ground.ts), `red` (red-ground.ts, on the solid hills of azuki-ground.ts). Left out: dust and stone like the Moon's. */
+  readonly look?: 'ice' | 'red';
   /** Its disc on the orbit map where that is too small for a picture: the lit side and the limb. */
   readonly disc: readonly [string, string];
   /** Its mark on the map of the tracking station. */
   readonly mark: string;
+  /** The colour of its air on the limb (#rrggbb), where it has any. */
+  readonly haze?: string;
   /** Metres of the drawn relief, by the size of the shapes: a ninth of the radius, 1/75 and 1/260 of it. */
   readonly hills: readonly [highlands: number, hills: number, rough: number];
   /** The mean of the hills and swells without the highlands: from above the ground is drawn that much lower. */
@@ -294,12 +298,13 @@ export const ICE_MOON: Satellite = satellite({
 });
 
 /**
- * The red planet, the first one beyond home. For now a bare ball: its thin air, its day and its two moons are
- * still to come. The numbers are this game's own:
+ * The red planet, the first one beyond home. The numbers are this game's own:
  *  - a third of home's pull on 330 km of radius: a low circle goes 970 m/s, and what lands on the Moon can come
  *    up again from here.
  *  - 1.5 times as far from the Sun as home, on a slightly long orbit 0.3 degrees off home's: some 300 days of six
  *    hours on the way, 1,080 m/s to leave a low orbit for it, a window every 900 days.
+ *  - thin air up to 45 km: enough to burn off the speed of an orbit, not enough to land by a parachute alone.
+ *  - A day of six and a half hours, a little longer than home's: the ground goes 89 m/s at the equator.
  *  - It stands so that the first window opens in the first days, when the way out lies near home's equator (home's
  *    axis leans against the planets' orbits; at UT 0 it leans along the way of home's own motion).
  */
@@ -308,11 +313,12 @@ export const AZUKI: Satellite = satellite({
   name: 'アズキ',
   english: 'Azuki',
   parent: 'sun',
-  reason: 'はじめて行く、よその惑星。重力は地上の3分の1で、降りても、また飛び立てる',
+  reason: 'はじめて行く、よその惑星。重力は地上の3分の1。薄い大気は、速度を落としても、止めてはくれない',
   radius: 330000,
   mu: 3.5937e11,
-  atmosphereTop: 0,
-  rotationPeriod: 0,
+  atmosphereTop: 45000,
+  air: THIN_AIR,
+  rotationPeriod: 23400,
   orbit: {
     radius: 20.9e9,
     eccentricity: 0.05,
@@ -327,16 +333,19 @@ export const AZUKI: Satellite = satellite({
     // (Of the search for a moon's departure: the way here is found by transfer windows.)
     durations: [],
     aims: [],
-    pass: [15000, 20000000],
-    mend: {low: 15000, high: 1000000, aim: 80000},
+    pass: [50000, 20000000],
+    mend: {low: 50000, high: 1000000, aim: 80000},
     homeSpeed: 840,
     homeward: {good: 10, open: 18, shut: 90},
-    start: 40000,
-    ascent: {least: 15000, usual: 40000, most: 1000000}
+    start: 60000,
+    // (Clear of the air by five kilometres.)
+    ascent: {least: 50000, usual: 60000, most: 1000000}
   },
   surface: {
+    look: 'red',
     disc: ['#d08a63', '#7c4230'],
     mark: '#c87a55',
+    haze: '#e0a878',
     hills: [900, 380, 100],
     hillMean: 260,
     highest: 3000,
@@ -356,15 +365,117 @@ export const AZUKI: Satellite = satellite({
 });
 
 /**
+ * The two small moons of the red planet, rocks rather than worlds: low orbits about them go 21 and 7 m/s, and what
+ * takes off from them needs hardly any fuel. The way to the first from a low orbit about the planet takes 320 m/s
+ * and three hours, to the second 370 m/s and fifteen, on an orbit tilted by 9 degrees.
+ */
+export const KINAKO: Satellite = satellite({
+  id: 'kinako',
+  name: 'キナコ',
+  english: 'Kinako',
+  parent: 'azuki',
+  reason: 'アズキを間近に見下ろす小さな岩。重力は地上の200分の1で、着陸はドッキングに近い',
+  radius: 12000,
+  mu: 7.2e6,
+  atmosphereTop: 0,
+  // Tide-locked: once an orbit.
+  rotationPeriod: 2 * Math.PI * Math.sqrt(2900000 ** 3 / AZUKI.mu),
+  orbit: {radius: 2900000, phase: 2.4},
+  // 2,900 km times (mu / the planet's)^(2/5).
+  sphereOfInfluence: 38300,
+  guide: {
+    durations: [7000, 8500, 10000, 11500, 13000, 15000],
+    aims: [14000, 20000, 28000],
+    pass: [1000, 32000],
+    mend: {low: 1500, high: 20000, aim: 5000},
+    // (To a low orbit about the planet.)
+    homeSpeed: 181,
+    homeward: {good: 10, open: 18, shut: 31},
+    start: 5000,
+    ascent: {least: 3000, usual: 5000, most: 20000}
+  },
+  surface: {
+    disc: ['#cdb894', '#6f6250'],
+    mark: '#c2ab84',
+    hills: [500, 40, 8],
+    hillMean: 26,
+    highest: 700,
+    swells: [3, 1, 2],
+    plains: [0.5, 0.6],
+    level: 0,
+    albedo: [0.26, 0.2],
+    tint: [
+      [1.2, 0.95, 0.62],
+      [1.1, 0.9, 0.62]
+    ],
+    plainTint: [1, 0.92, 0.75, 0.3],
+    craters: 0.8,
+    rocks: 1,
+    glow: [0.3, 0.26, 0.2]
+  }
+});
+export const GOMA: Satellite = satellite({
+  id: 'goma',
+  name: 'ゴマ',
+  english: 'Goma',
+  parent: 'azuki',
+  reason: '黒い小さなかたまり。秒速13 mで、もう重力を振り切ってしまう',
+  radius: 6000,
+  mu: 540000,
+  atmosphereTop: 0,
+  // (The same.)
+  rotationPeriod: 2 * Math.PI * Math.sqrt(9500000 ** 3 / AZUKI.mu),
+  orbit: {
+    radius: 9500000,
+    eccentricity: 0.05,
+    inclination: (9 * Math.PI) / 180,
+    node: 2.2,
+    periapsisArgument: 0.6,
+    phase: 5
+  },
+  // 9,500 km times (mu / the planet's)^(2/5).
+  sphereOfInfluence: 44500,
+  guide: {
+    durations: [40000, 47000, 54000, 61000, 68000],
+    aims: [14000, 22000, 32000],
+    pass: [1000, 38000],
+    mend: {low: 1500, high: 25000, aim: 5000},
+    homeSpeed: 140,
+    homeward: {good: 5, open: 12, shut: 31},
+    start: 5000,
+    ascent: {least: 3000, usual: 5000, most: 25000}
+  },
+  surface: {
+    disc: ['#6d655c', '#2e2a27'],
+    mark: '#7a7067',
+    hills: [900, 30, 6],
+    hillMean: 20,
+    highest: 1100,
+    swells: [2, 1, 1.5],
+    plains: [0.5, 0.6],
+    level: 0,
+    albedo: [0.07, 0.05],
+    tint: [
+      [1, 0.94, 0.88],
+      [0.96, 0.94, 0.94]
+    ],
+    plainTint: [1, 1, 1, 0],
+    craters: 1,
+    rocks: 1,
+    glow: [0.1, 0.09, 0.08]
+  }
+});
+
+/**
  * The moons of the home planet, nearest first; all worlds one can land on away from home; the planets, from the
  * Sun outwards; and all bodies, the root first.
  */
 export const SATELLITES: readonly Satellite[] = [MOON, ICE_MOON];
-export const WORLDS: readonly Satellite[] = [...SATELLITES, AZUKI];
+export const WORLDS: readonly Satellite[] = [...SATELLITES, AZUKI, KINAKO, GOMA];
 export const PLANETS: readonly OrbitingBody[] = [PRIMARY, AZUKI];
-export const BODIES: readonly CelestialBody[] = [SUN, ...PLANETS, ...SATELLITES];
+export const BODIES: readonly CelestialBody[] = [SUN, ...PLANETS, ...SATELLITES, KINAKO, GOMA];
 
-const ORBITING: readonly OrbitingBody[] = [...PLANETS, ...SATELLITES],
+const ORBITING: readonly OrbitingBody[] = [...PLANETS, ...SATELLITES, KINAKO, GOMA],
   byId = new Map<string, CelestialBody>(BODIES.map(b => [b.id, b])),
   circling = new Map<string, readonly OrbitingBody[]>(
     BODIES.map(b => [b.id, ORBITING.filter(s => s.parent === b.id)])
@@ -395,8 +506,16 @@ export const homeMoonById = (id: string | null | undefined): Satellite | null =>
   SATELLITES.find(s => s.id === id) ?? null;
 /** The moons of a planet, nearest first; none of the Sun: what goes round it are planets. */
 export const moonsOf = (body: {readonly id: string}): readonly Satellite[] => satellites.get(body.id) ?? [];
+/** The planet beyond home that a moon goes round; null for home's moons, for the planets and for what is no body. */
+export function planetOfMoon(id: string | null | undefined): Satellite | null {
+  const moon = satelliteById(id);
+  return moon && moon.parent !== SUN.id ? satelliteById(moon.parent) : null;
+}
 /** Whether a body goes round the home planet: what a craft comes home from. */
 export const aroundHome = (id: string | null | undefined): boolean => !!homeMoonById(id);
+/** An orbit whose lowest point (m) stays over this is left alone by the ground and the air. */
+export const clearHeight = (body: Pick<BodyPhysics, 'atmosphereTop'>): number =>
+  Math.max(1000, body.atmosphereTop);
 /** Whether there is air about it, of which the curves are planet.ts's. */
 export const hasAir = (body: Pick<BodyPhysics, 'atmosphereTop'>): boolean => body.atmosphereTop > 0;
 

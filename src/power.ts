@@ -2,14 +2,14 @@ import * as T from 'three';
 import RAPIER, {sharedPhysics} from './physics.js';
 
 import {spec, type Part} from './catalog.js';
-import {PLANETS, PRIMARY, SATELLITES} from './bodies.js';
+import {PRIMARY, SATELLITES, WORLDS} from './bodies.js';
 import {center} from './planet.js';
 import {isFolded} from './solar-wings.js';
 import {bodyState, sunStrength, sunward} from './celestial.js';
 await RAPIER.init();
 let chargeBuffer: Float64Array | undefined;
 const AT_HOME = [PRIMARY, ...SATELLITES],
-  ABOUT_SUN = PLANETS.filter(b => b !== PRIMARY);
+  ABOUT_SUN = WORLDS.filter(b => !SATELLITES.includes(b));
 /** The part fields the electric model reads (a catalog Part satisfies it). */
 export type PowerPart = Pick<Part, 'id' | 'type' | 'shape' | 'r' | 'reactionEnabled' | 'solarOpen'>;
 /** Stored charge (EC) by battery part id. */

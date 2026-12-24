@@ -49,6 +49,7 @@ import {
   surfaceRelativeVelocity,
   rotatingFrameCorrection
 } from './surface-frame.js';
+import {GRIP, groundHeight, groundUnder} from './terrain.js';
 import {
   lunarTransferSeed,
   createTransferGuide,
@@ -643,7 +644,7 @@ export class Flight {
     this.world.integrationParameters.normalizedAllowedLinearError = 0.005 / 100;
     this.world.integrationParameters.normalizedPredictionDistance = 0.02 / 100;
     this.ground = this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(2000, 1, 2000).setTranslation(0, -1, 0).setFriction(0.3)
+      RAPIER.ColliderDesc.cuboid(2000, 1, 2000).setTranslation(0, -1, 0).setFriction(GRIP.ball)
     );
     this.body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
@@ -695,6 +696,7 @@ export class Flight {
     if (start?.place === 'surface') {
       const moon = bodyState(start.moon, universalTime);
       this.pos.copy(moon.position).add(new T.Vector3(0, start.moon.radius + this.floor + 0.1, 0));
+      this.pos.y += groundHeight(this.pos, universalTime, start.moon);
       this.vel.copy(surfaceVelocity(centerOfMass(this), universalTime, start.moon));
       this.omega.copy(surfaceAngularVelocity(start.moon));
       this.sasMode = 'radial';
@@ -992,9 +994,13 @@ export class Flight {
       );
     }
     // Floating local physics origin: the solver never sees planet-scale coordinates.
+    // (Where the ground is no ball the solver stands on its tangent plane under the craft; a wheel feels its own.)
     const normal = localUp(this.pos),
-      height = altitude(this.pos),
-      freeFlight = height > craftRadius + 25;
+      overBall = altitude(this.pos),
+      ground = groundUnder(this.pos, startTime, reference),
+      height = ground ? overBall - ground.height : overBall,
+      upright = ground ? ground.normal : normal,
+      freeFlight = (ground ? height * normal.dot(upright) : height) > craftRadius + 25;
     // Large length units also enlarge internal contact tolerances. Use metre-scale
     // contact at low speed, keeping headroom above the solver's velocity limit.
     const solverScale = freeFlight ? 100 : Math.min(100, Math.max(1, relativeVelocity.length() / 100));
@@ -1039,8 +1045,9 @@ export class Flight {
         const center = this.pos
           .clone()
           .sub(origin)
-          .addScaledVector(normal, -height - 1);
-        const rotation = new T.Quaternion().setFromUnitVectors(up, normal);
+          .addScaledVector(normal, ground ? -height : -height - 1);
+        if (ground) center.addScaledVector(upright, -1);
+        const rotation = new T.Quaternion().setFromUnitVectors(up, upright);
         if (coast && coast.distance < craftRadius) {
           // Put the near edge of the 4 km ground box at the coastline.
           center.addScaledVector(coast.inland, 2000 - coast.distance);
@@ -1048,7 +1055,7 @@ export class Flight {
             new T.Matrix4().makeBasis(coast.inland, normal, coast.inland.clone().cross(normal))
           );
         }
-        this.ground.setEnabledPose(center, rotation);
+        this.ground.setEnabledPose(center, rotation, ground ? GRIP.relief : GRIP.ball);
       }
     }
     this.body.setTranslation(this.pos.clone().sub(origin), true);
@@ -1059,7 +1066,7 @@ export class Flight {
     this.stats = st;
     const mass = st.mass,
       com = st.com.clone().applyQuaternion(this.q).add(this.pos),
-      air = bodyAir(reference, height),
+      air = bodyAir(reference, overBall),
       density = air.density;
     this.body.resetForces(true);
     this.body.resetTorques(true);
@@ -1353,7 +1360,7 @@ export class Flight {
       this.fuel,
       this.started ? this.active : new Set(),
       this.throttle,
-      density,
+      air.oxygen,
       dt,
       air.pressure,
       p => 1 - engineSubmersion(this, p, startTime),
@@ -1612,9 +1619,11 @@ export class Flight {
               : 0;
         // The visual steers about part-local Y and rolls about the steered local X axle.
         const axle = new T.Vector3(Math.cos(steer), 0, -Math.sin(steer)).applyQuaternion(orientation);
+        const under = ground && height < craftRadius + 25 ? groundUnder(wp, startTime, reference) : null,
+          normal = under ? under.normal : upright;
         const rollingDirection = axle.clone().cross(normal).normalize();
         const motion = this.wheelMotion.get(p.id) || {angle: 0, speed: 0, steer: 0};
-        const bottom = altitude(wp) - radius;
+        const bottom = (under ? (altitude(wp) - under.height) * under.up.dot(normal) : altitude(wp)) - radius;
         motion.extension = T.MathUtils.clamp(bottom, 0, travel);
         motion.steer = steer;
         motion.speed =
@@ -1820,7 +1829,7 @@ export class Flight {
       commands,
       engine: 'Rust Rapier 0.21'
     };
-    const impactSpeed = relativeVelocity.dot(normal);
+    const impactSpeed = relativeVelocity.dot(upright);
     // A settled unpowered body stays at rest instead of acquiring solver jitter.
     // Manual/SAS/RCS commands and any produced thrust wake it immediately.
     const held =
@@ -1893,6 +1902,17 @@ export class Flight {
     );
     this.telemetry.atmosphere = air;
     this.telemetry.surfaceSpeed = endRelativeVelocity.length();
+    // (Over the plane the solver stood on, asked for once: every part of a craft is measured by it.)
+    const here = ground && !freeFlight ? groundUnder(this.pos, this.universalTime, reference) : null,
+      foot =
+        here &&
+        this.pos
+          .clone()
+          .addScaledVector(here.up, here.height - bodyAltitude(this.pos, this.universalTime, reference));
+    const overGround = (point: T.Vector3) =>
+      here && foot
+        ? point.clone().sub(foot).dot(here.normal)
+        : bodyAltitude(point, this.universalTime, reference);
     // Suspension contact already establishes support, including on a hard touchdown.
     const supported = contacts > 0 || (!freeFlight && !!this.ground && this.world.groundSupported());
     // Suspension may absorb a hard touchdown over several solver steps.
@@ -1900,16 +1920,16 @@ export class Flight {
     if (
       (!coast || coast.distance > craftRadius || supported) &&
       !freeFlight &&
-      (wheelImpactSpeed < -9 || (impactSpeed < -9 && endRelativeVelocity.dot(normal) > impactSpeed * 0.4))
+      (wheelImpactSpeed < -9 || (impactSpeed < -9 && endRelativeVelocity.dot(upright) > impactSpeed * 0.4))
     ) {
       this.crashed = true;
       const candidates = this.parts.map(p => {
         const point = boxCenter(p).applyQuaternion(this.q).add(this.pos),
           rotation = this.q.clone().multiply(partRotation(p)),
-          localNormal = normal.clone().applyQuaternion(rotation.invert()),
+          localNormal = upright.clone().applyQuaternion(rotation.invert()),
           size = spec(p).size;
         const clearance =
-          bodyAltitude(point, this.universalTime, reference) -
+          overGround(point) -
           (Math.abs(localNormal.x) * size[0] +
             Math.abs(localNormal.y) * size[1] +
             Math.abs(localNormal.z) * size[2]) /
@@ -1948,7 +1968,7 @@ export class Flight {
         scraping.push({
           id: p.id,
           load: impulse / dt,
-          slide: velocity.addScaledVector(normal, -velocity.dot(normal)).length(),
+          slide: velocity.addScaledVector(upright, -velocity.dot(upright)).length(),
           mass: partMass(p, this.fuel, this.ballast, this.thermal)
         });
       }
@@ -1972,14 +1992,11 @@ export class Flight {
           ).elements,
           d = spec(p),
           extent =
-            (Math.abs(normal.x * axes[0] + normal.y * axes[1] + normal.z * axes[2]) * d.size[0] +
-              Math.abs(normal.x * axes[4] + normal.y * axes[5] + normal.z * axes[6]) * d.size[1] +
-              Math.abs(normal.x * axes[8] + normal.y * axes[9] + normal.z * axes[10]) * d.size[2]) /
+            (Math.abs(upright.x * axes[0] + upright.y * axes[1] + upright.z * axes[2]) * d.size[0] +
+              Math.abs(upright.x * axes[4] + upright.y * axes[5] + upright.z * axes[6]) * d.size[1] +
+              Math.abs(upright.x * axes[8] + upright.y * axes[9] + upright.z * axes[10]) * d.size[2]) /
             2;
-        return (
-          !overWater(point, this.universalTime, reference) &&
-          bodyAltitude(point, this.universalTime, reference) - extent < 0.1
-        );
+        return !overWater(point, this.universalTime, reference) && overGround(point) - extent < 0.1;
       });
     this.telemetry.groundContact = touching || supported;
     this.landedTime =

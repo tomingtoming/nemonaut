@@ -3,6 +3,7 @@
 import {MOON} from './bodies.js';
 import {named} from './body-names.js';
 import {homeShort, type HomeBudget} from './lunar-launch.js';
+import {AirCapture} from './air-capture-pilot.js';
 import type {AutoWarpPhase} from './auto-warp.js';
 import {PHYSICAL_LEAD, SETTLED_ANGLE, SETTLED_RATE} from './auto-warp.js';
 import {CapsuleLanding} from './capsule-landing.js';
@@ -14,9 +15,11 @@ import {groundVelocity} from './lander-guidance.js';
 import {altitudeText, untilText} from './map-rows.js';
 import {burnStages} from './burn-estimate.js';
 import {motionOf, type RocketLanding} from './rocket-landing.js';
+import {placeAt} from './azuki-places.js';
 import {overWater} from './surface-frame.js';
 import {
   bodyOf,
+  pointUnit,
   pointBelow,
   pointDistance,
   pointFromUnit,
@@ -47,7 +50,12 @@ const missOf = (place: SurfacePoint | null, target: SurfacePoint | null): number
   place && target && place.body === target.body ? pointDistance(place, target) : NaN;
 /** '北緯 9.71° / 西経 24.90° · 目標から 1.2 km'. */
 export function placeText({place, miss}: LandingForecastView): string {
-  return place ? pointText(place) + (Number.isFinite(miss) ? ' · 目標から ' + altitudeText(miss) : '') : '';
+  const name = place && placeAt(place.body, pointUnit(place))?.name;
+  return place
+    ? (name ? name + ' · ' : '') +
+        pointText(place) +
+        (Number.isFinite(miss) ? ' · 目標から ' + altitudeText(miss) : '')
+    : '';
 }
 /** Said before the start when the way down begins with a turn of the orbit or a long wait. */
 export function firstText(plan: EntryPlan, now: number): string {
@@ -71,6 +79,8 @@ export function firstText(plan: EntryPlan, now: number): string {
 const LONG_WAIT = 3600;
 /** What the flying landing expects now; `asked`: the target the player set, also when it is given up. */
 export function pilotForecast(p: LandingPilot, asked: SurfacePoint | null = p.target): LandingForecastView {
+  // (Into an orbit: nothing touches down.)
+  if (p instanceof AirCapture) return {place: null, miss: NaN, touchdown: NaN, deltaV: p.toCome};
   const forecast = p.look(),
     place = forecast && pointFromUnit(isCapsule(p) ? 'planet' : (p.goal?.body.id ?? MOON.id), forecast.place);
   return {
@@ -91,6 +101,27 @@ const speed = (v: number) => v.toFixed(v < 100 ? 1 : 0) + ' m/s',
 export function landingPhase(p: LandingPilot, f: Flight): {phase: string; next: string} {
   const until = (t: number) => untilText(Math.max(0, t - f.universalTime)),
     turning = p.turning ? '弱い噴射で向き合わせ' : p.slewing ? '噴射の向きへ回頭中' : '';
+  if (p instanceof AirCapture) {
+    if (p.stage === 'air')
+      return {
+        phase: p.turned ? '大気の外へ戻る噴射' : p.burning ? '大気の中：エンジンも噴射' : '大気で減速中',
+        next: Number.isFinite(p.expected)
+          ? 'この通過のあとの遠点 ' + altitudeText(p.expected)
+          : 'まだ回る軌道に入っていません'
+      };
+    const lifting = p.stage === 'lift';
+    return p.phase === 'burn'
+      ? {
+          phase: lifting ? '近点を大気の外へ上げる噴射' : '通る高さを合わせる噴射',
+          next: '残り ' + rest(p.burns[0]?.deltaV ?? 0)
+        }
+      : p.phase === 'wait'
+        ? {
+            phase: turning || (lifting ? '近点を上げる噴射待ち' : '通る高さを合わせる噴射待ち'),
+            next: '点火まで ' + until(p.event)
+          }
+        : {phase: turning || '大気へ向けて慣性飛行', next: '次の動作まで ' + until(p.event)};
+  }
   if (isCapsule(p)) {
     const trim = p.leaving;
     switch (p.phase) {
@@ -226,7 +257,7 @@ export const accuracyText = (capsule: boolean): string =>
 const LEAD = 30;
 /** The wait automatic time warp may skip; null while the landing burns or steers. */
 export function landingWait(p: LandingPilot, f: Flight): AutoWarpPhase | null {
-  if (p.owner !== f || p.turning) return null;
+  if (p.owner !== f || p.turning || (p instanceof AirCapture && p.stage === 'air')) return null;
   const left = p.event - f.universalTime,
     settled = p.off < SETTLED_ANGLE && f.omega.length() < SETTLED_RATE,
     // Its attitude in the air follows the wind: that needs every step.
@@ -261,7 +292,9 @@ export function landingWait(p: LandingPilot, f: Flight): AutoWarpPhase | null {
         : 'カプセル分離まで'
       : p.phase === 'wait'
         ? '点火まで'
-        : '減速噴射まで',
+        : p instanceof AirCapture
+          ? '大気の手前まで'
+          : '減速噴射まで',
     eventIn: left,
     coast: airy ? 0 : Math.max(0, left - LEAD),
     rails: p.byThrust || settled ? '' : '姿勢合わせ中',

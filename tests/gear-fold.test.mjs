@@ -291,3 +291,28 @@ test('a leg at the edge of a narrow body: the bay ends at the side wall and noth
     assert.deepEqual(outside(craft, craft.legs[0][2]).slice(0, 4), []);
   }
 });
+test('a tyre drawn larger than its box rolls as far as the ground passes under it, turn after turn', async () => {
+  for (const type of ['gearNoseHeavy', 'gearBogieBody', 'gearMainLight']) {
+    const o = new T.Group(),
+      visual = await model(type),
+      p = part(type),
+      rolling = new T.Group(),
+      box = spec(p).size[1] / 2,
+      tyre = spec(p).leg.tyre ?? box;
+    o.add(visual);
+    makeGearLeg(o, visual, p, new T.Group(), rolling);
+    setGearLeg(o, 1);
+    // The flight turns a wheel as large as the box, and starts anew after each turn (core.ts wheelMotion).
+    let way = 0;
+    for (let i = 0; i < 400; i++) {
+      way += 0.05;
+      rolling.rotation.x = (way / box) % (2 * Math.PI);
+      poseGearLeg(o);
+    }
+    const wheel = visual.getObjectByName('GearWheel0');
+    assert.ok(
+      Math.abs(wheel.rotation.x * tyre - way) < 1e-6 * way + 1e-6,
+      `${type}: ${wheel.rotation.x * tyre} m of ${way}`
+    );
+  }
+});

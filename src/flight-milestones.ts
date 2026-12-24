@@ -3,24 +3,37 @@
 // card; the records of the space centre are kept by exploration-history.ts and lunar-achievements.ts.
 // Pure apart from the small store at the end, which carries a flight's list over a reload.
 import {storageKey} from './app-id.js';
-import {WORLDS, SUN, satelliteById, type Satellite, type SatelliteId} from './bodies.js';
-import {named} from './body-names.js';
+import {AZUKI, WORLDS, SUN, satelliteById, type Satellite, type SatelliteId} from './bodies.js';
+import {named, placed} from './body-names.js';
+import {AZUKI_PLACES, azukiPlace, type AzukiPlace, type AzukiPlaceId} from './azuki-places.js';
 /** Space begins here on the home planet (its atmosphere ends). */
 export const SPACE_ALTITUDE = 70000;
 
 /** What there is to reach at a moon. */
 const AT_MOON = ['arrival', 'orbit', 'landing'] as const;
 export type MoonDeed = (typeof AT_MOON)[number];
-export type Milestone = 'space' | 'orbit' | `${SatelliteId}-${MoonDeed}`;
+/** A landing in a named place of the red planet, beside the landing on it. */
+type PlaceMilestone = `azuki-landing-${AzukiPlaceId}`;
+export type Milestone = 'space' | 'orbit' | `${SatelliteId}-${MoonDeed}` | PlaceMilestone;
+const placeMilestone = (id: AzukiPlaceId): PlaceMilestone => `azuki-landing-${id}`;
 export const moonMilestone = (moon: Pick<Satellite, 'id'>, deed: MoonDeed): Milestone => `${moon.id}-${deed}`;
 /** In the order of their weight: the last one reached names the flight. */
 export const MILESTONES: readonly Milestone[] = [
   'space',
   'orbit',
-  ...AT_MOON.flatMap(deed => WORLDS.map(moon => moonMilestone(moon, deed)))
+  ...AT_MOON.flatMap(deed =>
+    WORLDS.flatMap((moon): Milestone[] => [
+      moonMilestone(moon, deed),
+      ...(moon.id === 'azuki' && deed === 'landing' ? AZUKI_PLACES.map(p => placeMilestone(p.id)) : [])
+    ])
+  )
 ];
-/** The moon and the deed a milestone names; null for those of home. */
-export function atMoon(m: Milestone | null | undefined): {moon: Satellite; deed: MoonDeed} | null {
+/** The moon and the deed a milestone names, and the place of it where that has a name; null for those of home. */
+export function atMoon(
+  m: Milestone | null | undefined
+): {moon: Satellite; deed: MoonDeed; place?: AzukiPlace} | null {
+  for (const place of AZUKI_PLACES)
+    if (m === placeMilestone(place.id)) return {moon: AZUKI, deed: 'landing', place};
   for (const moon of WORLDS)
     for (const deed of AT_MOON) if (m === moonMilestone(moon, deed)) return {moon, deed};
   return null;
@@ -51,6 +64,8 @@ export interface MilestoneSample {
   influence?: number;
   landed: boolean;
   crashed: boolean;
+  /** The named place it stands in. */
+  place?: AzukiPlaceId | undefined;
 }
 /** An orbit of a moon clears its hills by this much (m). */
 const MOON_CLEAR = 1000;
@@ -67,7 +82,10 @@ export function milestonesNow(s: MilestoneSample): Milestone[] {
         : ['space'];
   const reached: Milestone[] = ['space', moonMilestone(moon, 'arrival')];
   if (s.landed) {
-    if (s.surfaceSpeed < 1) reached.push(moonMilestone(moon, 'landing'));
+    if (s.surfaceSpeed < 1) {
+      reached.push(moonMilestone(moon, 'landing'));
+      if (s.place && azukiPlace(s.place)) reached.push(placeMilestone(s.place));
+    }
   } else if (
     s.periapsis >= MOON_CLEAR &&
     Number.isFinite(s.apoapsis) &&
@@ -89,7 +107,11 @@ const HOME_NEWS = {
 /** The words at the moment it happens. */
 export function milestoneNews(m: Milestone): string {
   const at = atMoon(m);
-  return at ? named(MOON_NEWS[at.deed], at.moon) : HOME_NEWS[m === 'space' ? 'space' : 'orbit'];
+  return at?.place
+    ? placed('モナカに着陸しました！', at.place)
+    : at
+      ? named(MOON_NEWS[at.deed], at.moon)
+      : HOME_NEWS[m === 'space' ? 'space' : 'orbit'];
 }
 /** The greatest of them; null for a flight inside the air. */
 export function greatest(reached: ReadonlySet<Milestone>): Milestone | null {
@@ -99,20 +121,22 @@ export function greatest(reached: ReadonlySet<Milestone>): Milestone | null {
 export function deedText(reached: ReadonlySet<Milestone>): string {
   const best = greatest(reached),
     at = atMoon(best);
-  return at
-    ? named(
-        at.deed === 'landing'
-          ? 'モナカに着陸して、ぶじに帰ってきました！'
-          : at.deed === 'orbit'
-            ? 'モナカを回って、ぶじに帰ってきました！'
-            : 'モナカのそばまで行って、ぶじに帰ってきました！',
-        at.moon
-      )
-    : best === 'orbit'
-      ? '軌道に乗って、ぶじに帰ってきました！'
-      : best === 'space'
-        ? '宇宙からぶじに帰ってきました！'
-        : 'ぶじに帰ってきました！';
+  return at?.place
+    ? placed('モナカに着陸して、ぶじに帰ってきました！', at.place)
+    : at
+      ? named(
+          at.deed === 'landing'
+            ? 'モナカに着陸して、ぶじに帰ってきました！'
+            : at.deed === 'orbit'
+              ? 'モナカを回って、ぶじに帰ってきました！'
+              : 'モナカのそばまで行って、ぶじに帰ってきました！',
+          at.moon
+        )
+      : best === 'orbit'
+        ? '軌道に乗って、ぶじに帰ってきました！'
+        : best === 'space'
+          ? '宇宙からぶじに帰ってきました！'
+          : 'ぶじに帰ってきました！';
 }
 
 const KEY = storageKey('flight-milestones'),

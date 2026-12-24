@@ -71,7 +71,7 @@ import {
 } from './flight-lifecycle.js';
 import {wireFlightControls} from './flight-controls-ui.js';
 import {persistWorkspace, restoreWorkspace, wireWorkspacePersistence} from './workspace-ui.js';
-import {wireGameData, showImportNotice} from './game-file-ui.js';
+import {wireGameData, showImportNotice, showSetDownNotice} from './game-file-ui.js';
 import {wireQuickSave} from './quick-save.js';
 import {launchAdditional, wireLaunchButtons} from './launch-ui.js';
 import {addMoonStarts} from './departure-mode.js';
@@ -328,6 +328,7 @@ async function boot() {
     catalog();
     restoreWorkspace();
     showImportNotice();
+    showSetDownNotice();
     rebuild();
     frame();
     $('#loading', 'div').hidden = true;

@@ -327,6 +327,7 @@ body:not(.touch):not(.flying):has(#designPartWindows .docked) :is(.stageStackRow
 .shapeChoice>.segments:only-child{grid-column:1/-1}
 .segments{display:flex;min-width:0}.segments.many{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}.segments.many button{border-radius:var(--r-sm)!important}
 .segments button{flex:1;padding:4px 6px;border-radius:0;white-space:nowrap}.segments.many button{padding-inline:2px;font-size:var(--t-xs)}
+.wallChoice button{display:grid;justify-items:center;gap:2px}.wallChoice svg{width:30px;height:20px;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linejoin:round;stroke-linecap:round;opacity:.85}
 .segments button:first-child{border-radius:var(--r-md) 0 0 var(--r-md)}
 .segments button:last-child{border-radius:0 var(--r-md) var(--r-md) 0}
 .shapeButtons{display:flex;flex-wrap:wrap;gap:4px}

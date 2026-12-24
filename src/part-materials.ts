@@ -226,7 +226,10 @@ const FRAGMENT_DETAIL = /* glsl */ `
     #else
     Foil film = foilAt(flatUv, px, 0.0, 1.0);
     #endif
-    slope += vec2(dot(film.slope, dFdx(flatUv)), dot(film.slope, dFdy(flatUv)));
+    // (Lane E: where the plane of projection changes on a round thing, its difference between two pixels is a leap: that
+    // drew a row of dark dots along the legs of the lander.)
+    vec2 filmX = dFdx(flatUv), filmY = dFdy(flatUv);
+    if (max(length(filmX), length(filmY)) < 1.5 * px) slope += vec2(dot(film.slope, filmX), dot(film.slope, filmY));
     diffuseColor.rgb = mix(diffuseColor.rgb * film.tint, vec3(0.5, 0.3, 0.1), film.tape) * (1.0 - film.dark);
     roughnessFactor = mix(film.rough, 0.42, film.tape);
     metalnessFactor *= 1.0 - 0.85 * film.tape;

@@ -915,7 +915,9 @@ def capsule_ring(ident='capsuleRing', level=0):
     p.lathe([(-.15, R - .003), (-.147, R), (-.06, R)], 'cowl', n, (True, False))
     p.lathe([(-.06, R), (-.058, R - .004), (-.05, R - .004), (-.048, R)], 'void', n, (False, False))
     p.lathe([(-.048, R), (.05, R)], 'graphite', n, (False, False))
-    p.lathe([(.05, R), (.05, R + .0), (.146, R), (.15, R - .003), (.15, .611), (.146, .608), (.02, .608)], 'titanium', n, (False, False))
+    p.lathe([(.05, R), (.138, R)], 'titanium', n, (False, False))
+    # The lip is a finger wide and dark: as a bright hair it broke into dashes from a few steps away.
+    p.lathe([(.138, R), (.146, R), (.15, R - .003), (.15, .611), (.146, .608), (.02, .608)], 'graphite', n, (False, False))
     # Inside: primer wall, a floor with a ring the dish sits on.
     p.lathe([(.02, .608), (.0, .59), (.0, .47), (.062, .46), (.067, .45), (.067, .42), (.03, .40), (.0, .39), (.0, 0)], 'primer', n, (False, True))
     if not p.fine:

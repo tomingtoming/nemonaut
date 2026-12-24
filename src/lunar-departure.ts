@@ -1,6 +1,7 @@
 import {PLANET, center, orbitState} from './planet.js';
 import {terminalBurnThrottle} from './maneuver-thrust-profile.js';
-import {MOON, type Satellite} from './bodies.js';
+import * as T from 'three';
+import {MOON, planetOfMoon, type Satellite} from './bodies.js';
 import {named} from './body-names.js';
 import {bodyOrbitState, bodyState, advanceCelestialOrbit, satelliteOrbit} from './celestial.js';
 import {searchCorrection} from './moon-correction.js';
@@ -71,9 +72,19 @@ export function searchLunarDeparture(
   const preparation = 120,
     phases = 48,
     periods = 2;
-  const orbit = orbitState(position, velocity);
-  if (!orbit.stable || orbit.apoapsis + PLANET.radius >= goal.orbitRadius - goal.sphereOfInfluence)
-    throw Error('母星の安全な待機軌道から計画してください');
+  // (The home planet stands still in the frame; another one moves with its moons.)
+  const parent = planetOfMoon(goal.id),
+    about = parent ?? PLANET,
+    placeOf = (t: number) => (parent ? bodyState(parent, t) : HOME_AT),
+    stateOf = (r: T.Vector3, v: T.Vector3, t: number) =>
+      parent ? bodyOrbitState(r, v, t, parent) : orbitState(r, v);
+  const orbit = stateOf(position, velocity, time);
+  if (!orbit.stable || orbit.apoapsis + about.radius >= goal.orbitRadius - goal.sphereOfInfluence)
+    throw Error(
+      parent
+        ? named('モナカの安全な周回軌道から計画してください', parent)
+        : '母星の安全な待機軌道から計画してください'
+    );
   if (!Number.isFinite(time) || time < 0) throw Error(named('モナカ遷移探索の条件が不正です', goal));
   const candidates: LunarDepartureCandidate[] = [],
     [lowest, highest] = goal.guide.pass,
@@ -85,25 +96,31 @@ export function searchLunarDeparture(
     const delay = preparation + (orbit.period * i) / phases,
       departureTime = time + delay,
       at = coastDrift(position, velocity, time, delay),
-      from = at.position.clone().sub(center);
+      start = placeOf(departureTime),
+      from = at.position.clone().sub(start.position);
     for (const duration of goal.guide.durations)
       for (const offset of tilted ? [...goal.guide.aims, FLAT] : goal.guide.aims) {
         const moon = bodyState(goal, departureTime + duration),
-          radial = moon.position.clone().sub(center).normalize(),
+          end = placeOf(departureTime + duration),
+          radial = moon.position.clone().sub(end.position).normalize(),
           target =
             offset === FLAT
-              ? moon.position.clone().sub(center).projectOnPlane(orbit.normal)
-              : moon.position.clone().addScaledVector(radial, offset).sub(center);
+              ? moon.position.clone().sub(end.position).projectOnPlane(orbit.normal)
+              : moon.position.clone().addScaledVector(radial, offset).sub(end.position);
         let arc: LambertArc;
         try {
-          arc = lambertArc(from, target, duration, PLANET.mu, orbit.normal);
+          arc = lambertArc(from, target, duration, about.mu, orbit.normal);
         } catch {
           continue;
         }
+        if (parent) {
+          arc.departure.add(start.velocity);
+          arc.arrival.add(end.velocity);
+        }
         const impulse = arc.departure.clone().sub(at.velocity),
           deltaV = impulse.length(),
-          after = orbitState(at.position, arc.departure);
-        if (deltaV > 1500 || deltaV < 0.5 || after.periapsis < PLANET.atmosphereTop + 1000) continue;
+          after = stateOf(at.position, arc.departure, departureTime);
+        if (deltaV > 1500 || deltaV < 0.5 || after.periapsis < about.atmosphereTop + 1000) continue;
         candidates.push({
           plannedAt: time,
           time: departureTime,
@@ -144,6 +161,8 @@ export function searchLunarDeparture(
   throw Error(named('探索範囲内に安全なモナカ接近案が見つかりません', goal));
 }
 
+/** The home planet as a place to start from. */
+const HOME_AT = {position: center, velocity: new T.Vector3()};
 /** The aim of a departure in the plane of the craft's own orbit: the place under or over the moon in that plane. */
 const FLAT = -1;
 /** Seconds from the departure to the soonest second burn. */

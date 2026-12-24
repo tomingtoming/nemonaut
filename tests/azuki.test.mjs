@@ -1,4 +1,4 @@
-// The first planet beyond home, for now a bare ball: where it stands, that a craft can stand on it, fly round it and
+// The first planet beyond home: where it stands, that a craft can stand on it, fly round it and
 // leave it for the Sun, what the panels give there; and the end of a craft that comes too near to the Sun.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,6 +24,7 @@ import {followOut} from '../dist/moon-leaving.js';
 import {homeNeed, flyby} from '../dist/way-home.js';
 import {milestonesNow, milestoneNews} from '../dist/flight-milestones.js';
 import {flightOutcome} from '../dist/flight-result.js';
+import {inertialToFixed} from '../dist/surface-frame.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
 
 const DAY = 21600,
@@ -64,7 +65,7 @@ test('A transfer window opens in the first weeks, near the plane of the home equ
   assert.ok(Math.abs(v.x) < 0.25 * v.length(), 'the way out lies within 15 degrees of the equator');
 });
 test('A craft circles it, and one that is too fast leaves it for the Sun', () => {
-  const {pos, vel} = moonTrial(AZUKI, 0, 40000),
+  const {pos, vel} = moonTrial(AZUKI, 0, AZUKI.guide.start),
     o = bodyOrbitState(pos, vel, 0),
     f = {parts: preset('orbiter'), landed: false, maneuver: null, throttle: 0};
   assert.ok(o.bodyId === 'azuki' && o.stable);
@@ -79,7 +80,8 @@ test('A craft circles it, and one that is too fast leaves it for the Sun', () =>
 });
 test('A practice craft stands on it, stays where it stands, and comes back out of a save', () => {
   const f = new Flight(preset('moonlander'), 'azuki-surface', 0),
-    here = () => f.pos.clone().sub(bodyState(AZUKI, f.universalTime).position);
+    // In the axes of the ground, which turns.
+    here = () => inertialToFixed(f.pos, f.universalTime, AZUKI);
   for (let i = 0; i < 600; i++) f.step(1 / 120);
   assert.equal(f.orbit.bodyId, 'azuki');
   assert.ok(f.landed && !f.crashed);
@@ -212,8 +214,9 @@ test('A stage left on a low orbit does not hold up the years of a craft that wai
   const f = new Flight(preset('orbiter'), 'azuki-orbit'),
     stage = new Flight([part('tank', [0, 0, 0])], 'azuki-orbit'),
     {position, velocity} = bodyState(AZUKI, 0),
-    low = AZUKI.radius + 2000,
-    a = (low + AZUKI.radius + 40000) / 2;
+    clear = AZUKI.atmosphereTop + 2000,
+    low = AZUKI.radius + clear,
+    a = (low + AZUKI.radius + AZUKI.guide.start) / 2;
   stage.pos.copy(position).add(new T.Vector3(0, low, 0));
   stage.vel.copy(velocity).add(new T.Vector3(0, 0, Math.sqrt(AZUKI.mu * (2 / low - 1 / a))));
   stage.orbit = bodyOrbitState(stage.pos, stage.vel, 0);
@@ -221,7 +224,7 @@ test('A stage left on a low orbit does not hold up the years of a craft that wai
   const {advanced, steps} = advanceCoastFleet(f, 20 * DAY, {maxSteps: 1000, stride: 600});
   assert.equal(advanced, 20 * DAY);
   assert.ok(steps < 800, String(steps));
-  assert.ok(Math.abs(stage.orbit.periapsis - 2000) < 1);
+  assert.ok(Math.abs(stage.orbit.periapsis - clear) < 1);
   f.dispose();
   stage.dispose();
 });

@@ -6,7 +6,7 @@ import type {BodyShape, Structure} from './shape.js';
 import {spec, type Part} from './catalog.js';
 import {wearsFoil} from './livery-frame.js';
 import {liveryScheme} from './livery-schemes.js';
-import type {PlacedMark} from './livery-plan.js';
+import type {Livery, PlacedMark} from './livery-plan.js';
 import {onMark, type CraftSurfaces} from './livery-layout.js';
 import {bodyFeatures} from './skin-body.js';
 import {bodySkin} from './shape-skin.js';
@@ -189,8 +189,39 @@ function strake(
     return out;
   });
 }
-const foiled = (hull: CraftSurfaces, p: Part): boolean =>
-  p.paint ? wearsFoil(p, hull.parts) : liveryScheme(hull.livery.scheme).secondMaterial === 'foil';
+const foiled = (parts: readonly Part[], {scheme}: Livery, p: Part): boolean =>
+  p.paint ? wearsFoil(p, parts) : liveryScheme(scheme).secondMaterial === 'foil';
+/** Why a tank shows nothing of how it is built, whatever is chosen; null: it does, where there is room. (Lane D.) */
+type Bare = 'sections' | 'slim' | 'foil';
+function bareTank(shape: BodyShape, p: Part, parts: readonly Part[], livery: Livery): Bare | null {
+  if (shape.sections) return 'sections';
+  if (Math.min(shape.front.w, shape.front.h, shape.rear.w, shape.rear.h) < 0.9) return 'slim';
+  // (Under a shroud a ship wears blankets of its own paint: nothing shows through those.)
+  return foiled(parts, livery, p) ? 'foil' : null;
+}
+/**
+ * What a tank shows of its structure, for the player who chooses it (shape-panel.ts): the way that is seen, or why none
+ * is. `list`: what was laid out on it. (Lane D.)
+ */
+export function structureSeen(
+  p: Part,
+  parts: readonly Part[],
+  livery: Livery,
+  style: string,
+  list: readonly SkinDetailPatch[]
+): {way: Structure} | {why: Bare | 'craft' | 'room'} {
+  const {shape} = p;
+  if (shape?.kind !== 'body' || style !== 'rocket') return {why: 'craft'};
+  const why = bareTank(shape, p, parts, livery);
+  if (why) return {why};
+  if (shape.structure === 'plain') return {way: 'plain'};
+  const kinds = new Set(list.map(d => d.built?.kind)),
+    raised = (['ribbed', 'corrugated', 'grid'] as const).find(way => kinds.has(way));
+  if (raised) return {way: raised};
+  const bands = kinds.has('land');
+  // Bands alone are what is left of another way where the lettering leaves its section no room.
+  return bands && (!shape.structure || shape.structure === 'welded') ? {way: 'welded'} : {why: 'room'};
+}
 /** The structure of each body of a craft. `free` asks for a body of the trunk what stands on it. */
 export function* structures(
   hull: CraftSurfaces,
@@ -206,8 +237,7 @@ export function* structures(
     const d = Math.min(shape.front.w, shape.front.h, shape.rear.w, shape.rear.h),
       trunk = hull.measured.trunk.has(p.id);
     if (style === 'rocket') {
-      // (Under a shroud a ship wears blankets of its own paint: nothing shows through those.)
-      if (shape.use !== 'tank' || shape.sections || d < 0.9 || foiled(hull, p)) continue;
+      if (shape.use !== 'tank' || bareTank(shape, p, hull.parts, hull.livery)) continue;
       yield;
       const way = structureOf(shape, trunk ? before : undefined);
       if (trunk) before = way;

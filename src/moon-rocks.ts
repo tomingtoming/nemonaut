@@ -11,6 +11,8 @@
 //    ones round large ones, with little between; on the ice moon along the great cracks, which threw them up.
 //  - A block of ice is blue where it broke, white with frost on what faces up and along its worn edges, and lets
 //    some of the sun through.
+//  - On a ground that is solid as it is drawn (azuki-ground.ts) every stone is given that ground's height where it
+//    lies, worked out here when the field takes it to a new place, and the light of a dusty sky.
 //  - A rock is lit in the vertex stage like the ground it lies on (airless: the sun, the sunlit ground's
 //    bounce on its shaded faces), with flat faces. Its shadow is the rock itself, drawn a second time flat
 //    on the ground along the sun's rays and all but black: a lunar shadow has no fill to speak of, so an
@@ -19,7 +21,9 @@ import * as T from 'three';
 import {SUN_LIGHT} from './atmosphere.js';
 import {MOON, type Satellite} from './bodies.js';
 import {brokenBlock} from './broken-stone.js';
+import {DUNES, GROUND_RADIUS, groundHeight, groundSlope} from './azuki-ground.js';
 import {iceWavesGLSL} from './ice-ground.js';
+import {redAirGLSL} from './red-air.js';
 import {SUNLIGHT} from './sunlight.js';
 import type {RenderTier} from './render-quality.js';
 import {noiseTextures} from './sky-noise.js';
@@ -100,17 +104,25 @@ function rockGeometry(shape: number, cuts: number, count: number, tile: number, 
   return geometry;
 }
 
+/** Where in its field a stone lies from the eye: the shader's own sum, with the eye's place in the tile. */
+const wrapped = (place: number, eye: number, tile: number): number => {
+  const at = place - eye + tile / 2;
+  return at - Math.floor(at / tile) * tile - tile / 2;
+};
+const DUNE_SEA = new T.Vector3(...DUNES);
+const UPRIGHT = new T.Quaternion();
 const glsl = (n: number) => (Number.isInteger(n) ? n + '.' : String(n));
 export type MoonRocks = {
   mesh: T.Group;
   /**
    * Places the fields for this frame: `eye` and `craft` are the camera and the craft from the Moon's
-   * centre (world axes, metres), `moon` the one it is. The fields empty out as the eye climbs.
+   * centre (world axes, metres), `moon` the one it is and `turned` how it stands. The fields empty out as the
+   * eye climbs.
    */
-  view(eye: T.Vector3, craft: T.Vector3, moon?: Satellite): void;
+  view(eye: T.Vector3, craft: T.Vector3, moon?: Satellite, turned?: T.Quaternion): void;
 };
 /**
- * The rock fields for a tier (none on `low`: null). `noiseFrame` takes world axes to the frame the Moon's
+ * The rock fields for a tier (none on `low`: null). `noiseFrame` takes the body's axes to the frame the Moon's
  * shader looks its noise up in, so a rock takes the albedo of the mare or the highland it lies on.
  */
 export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | null {
@@ -121,11 +133,13 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       rkTile: {value: new T.Vector2()},
       rkUp: {value: new T.Vector3(0, 0, 1)},
       rkAlt: {value: 0},
+      rkHigh: {value: 0},
+      rkLift: {value: new T.Vector3()},
       rkCraft: {value: new T.Vector3()},
       rkEye: {value: new T.Vector3()},
       rkSun: {value: SUNLIGHT},
       rkLook: terrainView.look,
-      rkNoise: {value: noiseFrame},
+      rkNoise: {value: noiseFrame.clone()},
       rkBody: {value: new T.Vector3()},
       rkAlbedo: {value: new T.Vector2()},
       rkPlains: {value: new T.Vector2()},
@@ -133,7 +147,15 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       noiseA: {value: noiseTextures().gradient}
     },
     group = new T.Group(),
-    fields: {geometry: T.InstancedBufferGeometry; count: number; tile: number; share: {value: number}}[] = [];
+    fields: {
+      geometry: T.InstancedBufferGeometry;
+      count: number;
+      tile: number;
+      share: {value: number};
+      /** On a solid ground: each stone's own height there, and the place it was worked out for. */
+      high: T.InstancedBufferAttribute;
+      cells: Float64Array;
+    }[] = [];
   group.name = 'Moon rocks';
   for (const [index, field] of FIELDS.entries())
     for (const shape of SHAPES.keys()) {
@@ -146,17 +168,22 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       material.onBeforeCompile = shader => {
         Object.assign(shader.uniforms, uniforms, {rkShare: share});
         shader.vertexShader =
-          `attribute vec4 rock;attribute vec2 mark;
+          `attribute vec4 rock;attribute vec2 mark;attribute float rockHigh;
         uniform mat3 rkAxes,rkBasis,rkNoise;uniform vec2 rkTile,rkLook;uniform vec3 rkUp,rkCraft,rkEye,rkSun;
         uniform vec3 rkBody,rkTint;uniform vec2 rkAlbedo,rkPlains;
-        uniform float rkAlt,rkShare;uniform highp sampler3D noiseA;
+        uniform float rkAlt,rkHigh,rkShare;uniform vec3 rkLift;uniform highp sampler3D noiseA;
+        #define sunDir rkSun
+        ${redAirGLSL}
+        #undef sunDir
         ${iceWavesGLSL}
         // How many of a place's stones are there: in clusters, and on ice along the great cracks.
         float lies(vec3 pn){
           vec3 at=pn*(rkBody.x/46.);
           float heap=textureLod(noiseA,at*.125,0.).x*.6+textureLod(noiseA,(at*.31+vec3(3.,7.,1.))*.125,0.).x*.4;
           float many=.05+.95*smoothstep(.53,.68,heap);
-          if(rkBody.z>.5&&heap>.4){
+          // On Azuki the wind has laid the stones bare everywhere.
+          if(rkBody.z>1.5)many=.3+.7*smoothstep(.45,.65,heap);
+          if(rkBody.z==1.&&heap>.4){
             vec4 one,two;seamPair(pn,6.4,1.,one,two);
             vec2 off=abs(vec2(one.x,two.x)-.5)*(rkBody.x/6.4)/max(vec2(length(one.yzw-pn*dot(one.yzw,pn)),length(two.yzw-pn*dot(two.yzw,pn))),vec2(.2));
             float close=min(off.x,off.y);
@@ -164,7 +191,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
           }
           return many;
         }
-        varying vec3 vRockAlbedo;varying vec4 vRockLit;varying vec3 vRockFace;
+        varying vec3 vRockAlbedo,vRockDust;varying vec4 vRockLit;varying vec3 vRockFace;
         vec3 rkRel;\n` +
           shader.vertexShader
             .replace(
@@ -176,6 +203,8 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             float da=(-(fall+dot(dq,dq))/two-dot(rkUp.xy,dq))/rkUp.z;
             da=(-(fall+dot(dq,dq)+da*da)/two-dot(rkUp.xy,dq))/rkUp.z;
             vec3 root=rkAxes*vec3(dq,da),up=rkBasis[1];
+            // (over a solid ground the field was solved on the ball itself, under the eye: each stone is lifted from there)
+            if(rkBody.z>1.5)root=root*(1.+rockHigh/rkBody.x)+rkLift*(rockHigh-rkHigh);
             // Small stones are many, boulders few; none at the field's rim or where the craft stands.
             vec3 pn=rkNoise*normalize(rkEye+root);
             float shade=mark.x,many=lies(pn),size=mix(${glsl(field.size[0])},${glsl(field.size[1])},pow(rock.z,4.));
@@ -215,11 +244,20 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             // The sun's light, the light of the ground, what comes through a block from its far side; the shadow.
             vRockLit=vec4(sunlit*diffuse*surge*foot,ground*sunlit*max(mus,0.)*(.5-.5*dot(Nw,up))*1.2*foot+.0015,
               sunlit*day*(.35+.65*pow(max(.5-.5*dot(rkSun,Nw),0.),2.)*(1.+max(dot(-V,rkSun),0.))),shade);
+            if(rkBody.z>1.5){
+              // Under dust: the sun through it, and a tan sky that leaves no shade black.
+              float high=length(rkEye+root)-rkBody.x,lampOf=${glsl(SUN_LIGHT)}*rkLook.y*.44*smoothstep(-.18,.14,mus);
+              vec3 fill=vec3(.62,.43,.28)*lampOf*(.55+.45*dot(Nw,up))*mix(.5,1.,foot);
+              vRockAlbedo=mix(vec3(.1,.05,.036),vec3(.29,.115,.055),fract(rock.w*29.3));
+              vRockDust=shade>.5?vec3(.33,.13,.06)*vec3(.62,.43,.28)*lampOf*.42:vRockAlbedo*(fill+vec3(.36,.17,.08)*vRockLit.y*.6);
+              vRockAlbedo*=dustSun(mus,high);
+              vRockLit.x=sunlit*ndl*foot;
+            }
             vRockFace=vec3(mark.y,dot(Nw,up),fract(rock.w*91.7));`
             )
             .replace('#include <worldpos_vertex>', 'vec4 worldPosition=vec4(cameraPosition+rkRel,1.);');
         shader.fragmentShader =
-          'uniform vec3 rkBody;varying vec3 vRockAlbedo;varying vec4 vRockLit;varying vec3 vRockFace;\n' +
+          'uniform vec3 rkBody;varying vec3 vRockAlbedo,vRockDust;varying vec4 vRockLit;varying vec3 vRockFace;\n' +
           shader.fragmentShader.replace(
             '#include <opaque_fragment>',
             `float rockShadow=1.;
@@ -229,13 +267,14 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
           #endif
           float rim=clamp(vRockFace.x,0.,1.),fine=fwidth(vRockFace.x),worn=1.-smoothstep(.05,.09+1.5*fine,rim);
           vec3 stone=vRockAlbedo,through=vec3(0.);
-          if(rkBody.z>.5){
+          if(rkBody.z==1.){
             // Broken ice: blue, the bluer the thicker it is behind the face; frost lies on top and on the edges.
             float frost=smoothstep(.45,.8,vRockFace.y+.25*(vRockFace.z-.5)-.12*rim);
             stone=mix(mix(vec3(.42,.68,.75),vec3(.2,.47,.58),rim),vec3(.8,.87,.9),max(frost,.75*worn));
             through=mix(vec3(.05,.17,.2),vec3(.02,.1,.13),rim)*vRockLit.z*(1.-.8*frost);
           }else stone*=1.+.35*worn*(1.-fine);
-          outgoingLight=vRockLit.w>.5?vec3(.0006)+(rkBody.z>.5?vec3(.0015,.005,.006):vec3(0.)):max(stone*(vRockLit.x*rockShadow+vRockLit.y)+through,0.);
+          if(rkBody.z>1.5)outgoingLight=max(vRockLit.w>.5?vRockDust:vRockAlbedo*(1.+.3*worn*(1.-fine))*vRockLit.x*rockShadow+vRockDust,0.);
+          else outgoingLight=vRockLit.w>.5?vec3(.0006)+(rkBody.z>.5?vec3(.0015,.005,.006):vec3(0.)):max(stone*(vRockLit.x*rockShadow+vRockLit.y)+through,0.);
           #include <opaque_fragment>`
           );
       };
@@ -246,23 +285,42 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
       mesh.userData.sharedAsset = true;
       mesh.name = 'Moon rocks';
       group.add(mesh);
-      fields.push({geometry, count, tile: field.tile, share});
+      const high = new T.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(T.DynamicDrawUsage);
+      geometry.setAttribute('rockHigh', high);
+      fields.push({
+        high,
+        geometry,
+        count,
+        tile: field.tile,
+        share,
+        cells: new Float64Array(count * 2).fill(NaN)
+      });
     }
   const up = new T.Vector3(),
+    own = new T.Vector3(),
+    back = new T.Quaternion(),
+    turn = new T.Matrix3(),
+    turn4 = new T.Matrix4(),
     e1 = new T.Vector3(),
     e2 = new T.Vector3(),
+    lean = [0, 0, 0],
+    stone = [0, 0, 0],
     axes = [new T.Vector3(1, 0, 0), new T.Vector3(0, 1, 0), new T.Vector3(0, 0, 1)],
     wrap = (v: number) => ((v % PERIOD) + PERIOD) % PERIOD;
   return {
     mesh: group,
-    view(eye, craft, moon = MOON) {
+    view(eye, craft, moon = MOON, turned = UPRIGHT) {
       const {radius, surface} = moon,
-        height = eye.length() - radius;
-      uniforms.rkBody.value.set(radius, surface.rocks, surface.look === 'ice' ? 1 : 0);
+        solid = surface.look === 'red';
+      let height = eye.length() - radius,
+        most = Math.min(1, surface.rocks);
+      uniforms.rkBody.value.set(radius, surface.rocks, surface.look === 'ice' ? 1 : solid ? 2 : 0);
       uniforms.rkAlbedo.value.set(...surface.albedo);
       uniforms.rkPlains.value.set(...surface.plains);
       uniforms.rkTint.value.set(...surface.tint[0]);
-      up.copy(eye).normalize();
+      // The stones lie still on the ground: their lattice is laid out in the body's own axes.
+      own.copy(eye).applyQuaternion(back.copy(turned).invert());
+      up.copy(own).normalize();
       // The lattice lies in the two axes the ground is flattest in; the third is solved from the sphere.
       const parts = up.toArray(),
         a = parts.reduce((best, v, i) => (Math.abs(v) > Math.abs(parts[best]) ? i : best), 0),
@@ -279,20 +337,57 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
         axes[c].z,
         axes[a].z
       );
-      uniforms.rkTile.value.set(wrap(eye.getComponent(b)), wrap(eye.getComponent(c)));
+      if (solid) own.copy(up).multiplyScalar(radius);
+      uniforms.rkTile.value.set(wrap(own.getComponent(b)), wrap(own.getComponent(c)));
       uniforms.rkUp.value.set(parts[b], parts[c], parts[a]);
       uniforms.rkAlt.value = height;
+      if (solid) {
+        uniforms.rkAlt.value = 0;
+        uniforms.rkHigh.value = height;
+        uniforms.rkLift.value.copy(eye).normalize();
+        // (hardly one in the sea of dunes: the sand has buried them)
+        most *= 0.06 + 0.94 * T.MathUtils.smoothstep(up.distanceTo(DUNE_SEA) * radius, 60000, 98000);
+        // The stones stand up from the ground as it leans under the eye.
+        height -= groundSlope(parts[0], parts[1], parts[2], lean, 4);
+        up.set(up.x - lean[0], up.y - lean[1], up.z - lean[2]).normalize();
+        up.toArray(parts);
+      }
       e1.copy(axes[b]).addScaledVector(up, -parts[b]).normalize();
       e2.crossVectors(e1, up);
       uniforms.rkBasis.value.set(e1.x, up.x, e2.x, e1.y, up.y, e2.y, e1.z, up.z, e2.z);
+      turn.setFromMatrix4(turn4.makeRotationFromQuaternion(turned));
+      uniforms.rkAxes.value.premultiply(turn);
+      uniforms.rkBasis.value.premultiply(turn);
+      uniforms.rkNoise.value.copy(noiseFrame).multiply(turn.transpose());
       uniforms.rkCraft.value.copy(craft).sub(eye);
       uniforms.rkEye.value.copy(eye);
       // By instance count, not visibility: the programs compile with the Moon's ground.
-      for (const {geometry, count, tile, share} of fields) {
+      for (const {geometry, count, tile, share, high, cells} of fields) {
         share.value =
-          Math.min(1, surface.rocks) *
-          (1 - T.MathUtils.smoothstep(height, Math.min(tile, 100), Math.min(tile * 2.5, 200)));
+          most * (1 - T.MathUtils.smoothstep(height, Math.min(tile, 100), Math.min(tile * 2.5, 200)));
         geometry.instanceCount = Math.ceil(count * Math.min(1, share.value * 1.15));
+        if (!solid) continue;
+        // A stone's height is worked out anew only when the field, moving with the eye, wraps it to another place.
+        const places = geometry.attributes.rock.array,
+          atB = own.getComponent(b),
+          atC = own.getComponent(c),
+          tileB = wrap(atB),
+          tileC = wrap(atC),
+          side = Math.sign(own.getComponent(a));
+        let moved = false;
+        for (let i = 0; i < geometry.instanceCount; i++) {
+          const pb = atB + wrapped(places[4 * i], tileB, tile),
+            pc = atC + wrapped(places[4 * i + 1], tileC, tile);
+          if (Math.abs(cells[2 * i] - pb) < 0.5 && Math.abs(cells[2 * i + 1] - pc) < 0.5) continue;
+          cells[2 * i] = pb;
+          cells[2 * i + 1] = pc;
+          stone[a] = (side * Math.sqrt(GROUND_RADIUS ** 2 - pb * pb - pc * pc)) / GROUND_RADIUS;
+          stone[b] = pb / GROUND_RADIUS;
+          stone[c] = pc / GROUND_RADIUS;
+          high.array[i] = groundHeight(stone[0], stone[1], stone[2]);
+          moved = true;
+        }
+        if (moved) high.needsUpdate = true;
       }
     }
   };

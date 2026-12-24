@@ -370,7 +370,8 @@ def lattice(ident, level, bays):
             m = (lo + hi) / 2
             for s in (-1, 1):
                 u, v = f @ V((s * (a - .02), lo, a)), f @ V((-s * (a - .02), hi, a))
-                tube(p, [u, v], .0095, 'steel', 10 if bays == 1 else 8)
+                # (Thicker and painted in the light level: a hair of bright steel would be a row of dots there.)
+                p.pipe([u, v], .0095 if p.fine else .0165, 'steel' if p.fine else 'gloss', 10 if bays == 1 else 8, 0, 'outlet')
                 if p.fine:
                     for t in (.14,):
                         p.lathe([(-.03, .011), (-.026, .0155), (.026, .0155), (.03, .011)], 'cadmium', 10, (True, True), along(v - u, u.lerp(v, t)))

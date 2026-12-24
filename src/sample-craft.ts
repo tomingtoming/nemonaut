@@ -530,15 +530,19 @@ function heavyLifter(): Part[] {
   // (Lane E: full at the front bogie's bay already.)
   const [sponson] = c.place(
     hold,
-    body(19.4, oval(1.9, 2.2, 3), oval(1.9, 2.2, 3), {
-      sections: [{at: 0.6, ...oval(2.3, 2.6, 3.6)}],
-      caps: {front: cap(4.2, 0.6), rear: cap(5.2, 0.4)},
+    body(20, oval(1.9, 2.2, 3), oval(1.9, 2.2, 3), {
+      sections: [
+        {at: 0.1, ...oval(2.3, 2.6, 3.6)},
+        {at: 0.9, ...oval(2.3, 2.6, 3.6)}
+      ],
+      caps: {front: cap(4.2, 0.6), rear: cap(4.6, 0.4)},
       edges: [{angle: 1.15, from: 0.04, to: 0.96, depth: 0.06}]
     }),
-    [2.95, axis - 1.25, -2.1],
+    [2.95, axis - 1.25, -2.4],
     {copies: 'mirror', lying: true}
   );
-  for (const z of [0.2, -4]) c.place(sponson, 'gearBogieBody', [2.95, 0.6, z], {copies: 'mirror'});
+  // (Lane E: far enough apart that one sees two bogies.)
+  for (const z of [0.7, -4]) c.place(sponson, 'gearBogieBody', [2.95, 0.6, z], {copies: 'mirror'});
   c.place(deck, 'gearNoseHeavy', [0, 0.55, 18]);
   // The payload hangs low at the front of the hold, on a rack that ends above the doors: let go, it is below the
   // fuselage before the wind has carried it to the hold's rear wall (cargo-drop.ts).

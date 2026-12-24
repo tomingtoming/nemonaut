@@ -12,6 +12,7 @@ import {orbitCapability} from './orbit-capability.js';
 import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {bodyUp} from './celestial.js';
+import {placeUnder} from './surface-point.js';
 import {atmosphere} from './planet.js';
 import {straightUp} from './aero-stability.js';
 import {availableEngineForce} from './descent.js';
@@ -218,7 +219,8 @@ function followMilestones(f: Flight, m: Memory): void {
       influence:
         o.body.sphereOfInfluence === undefined ? undefined : o.body.sphereOfInfluence - o.body.radius,
       landed: f.landed,
-      crashed: f.crashed
+      crashed: f.crashed,
+      place: f.landed ? placeUnder(f)?.id : undefined
     }).filter(k => !reached.has(k) && !m.given?.has(k));
   // A practice flight that begins in orbit has not earned it; any other was simply first seen there.
   if (first && state.practiceSession) {
@@ -321,7 +323,7 @@ const MOONWARD_FOR = 1000;
 /** Where a path that reaches the Moon's distance meets it (moon-encounter.ts remembers a coasting craft's). */
 function moonward(f: Flight, m: Memory): GuideInput['moonward'] {
   const o = f.orbit;
-  if (!o || !moonsOf(o.body).length || o.periapsis < SPACE_ALTITUDE || !(o.apoapsis > MOON_WARD)) {
+  if (!o || o.bodyId !== PRIMARY.id || o.periapsis < SPACE_ALTITUDE || !(o.apoapsis > MOON_WARD)) {
     m.moonward = null;
     return undefined;
   }

@@ -1,4 +1,4 @@
-import {MOON, PRIMARY, moonsOf, satelliteById, type Satellite} from './bodies.js';
+import {MOON, PRIMARY, moonsOf, planetOfMoon, satelliteById, type Satellite} from './bodies.js';
 import {bodyTexts, named} from './body-names.js';
 import {mountManeuverStop, type StopFlight} from './maneuver-stop.js';
 import {maneuverBurnAvailable, type ManeuverBurnVessel} from './maneuver-controls.js';
@@ -43,8 +43,15 @@ export function mountDeparturePanel(
     goal = document.createElement('select');
   // Where to: asked only where there is more than one moon.
   goal.setAttribute('aria-label', '行き先');
-  for (const moon of moonsOf(PRIMARY)) goal.append(new Option(moon.name, moon.id));
-  if (goal.options.length > 1) element(panel, '.departurePlan', 'button').before(goal);
+  element(panel, '.departurePlan', 'button').before(goal);
+  let around = '';
+  /** The moons of the planet the craft is at. */
+  const offer = (body: string) => {
+    if (body === around) return;
+    around = body;
+    goal.replaceChildren(...moonsOf({id: body}).map(moon => new Option(moon.name, moon.id)));
+  };
+  offer(PRIMARY.id);
   const chosen = (): Satellite => satelliteById(goal.value) ?? MOON;
   goal.onchange = () => {
     message = '';
@@ -99,6 +106,7 @@ export function mountDeparturePanel(
       message = '';
       panel.open = !!meta;
     }
+    if (moonsOf({id: f.orbit?.bodyId ?? ''}).length) offer(f.orbit.bodyId);
     if (meta) goal.value = meta.body ?? MOON.id;
     goal.disabled = !!meta && !node?.complete;
     const moon = chosen(),
@@ -113,7 +121,11 @@ export function mountDeparturePanel(
     const status = element(panel, '.departureStatus', 'p'),
       numbers = element(panel, '.departureNumbers', 'p');
     if (!meta || !node) {
-      status.textContent = message || '母星の周回軌道・点火済み段・推力0から計画します。';
+      status.textContent =
+        message ||
+        (planetOfMoon(moon.id)
+          ? named('モナカの周回軌道・点火済み段・推力0から計画します。', planetOfMoon(moon.id))
+          : '母星の周回軌道・点火済み段・推力0から計画します。');
       numbers.textContent = '';
       return;
     }

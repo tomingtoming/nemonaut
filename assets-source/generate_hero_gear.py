@@ -454,7 +454,7 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
         if fold == 'up':
             hw = width / 2 + clear + .02
             z0, z1 = axles[-1] - R - clear, axles[0] + R + clear
-            opening(p, [(-hw, hw, z0, z1, 1.7)], reach)
+            opening(p, [(-hw, hw, z0, z1, 1.88)], reach)
             for s_, name in ((-1, 'GearDoorL'), (1, 'GearDoorR')):
                 lid(p, name, *((-hw, 0) if s_ < 0 else (0, hw)), z0, z1, s_ * hw, reach)
         elif inward:
@@ -719,9 +719,9 @@ SPECS = {
     'gearMainTwinBody': dict(R=.35, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.07, travel=.36, fold='forward', kind='main'),
     'gearMainTwin': dict(R=.35, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.07, travel=.36, fold='inward', kind='main'),
     # Heavy lifter.
-    'gearNoseHeavy': dict(R=.55, w=.40, track=.70, axles=(0,), reach=1.9, sink=.34, strut=.14, travel=.5, fold='forward', kind='nose'),
+    'gearNoseHeavy': dict(R=.70, w=.40, track=.70, axles=(0,), reach=1.9, sink=.34, strut=.14, travel=.5, fold='forward', kind='nose', lift=.15),
     'gearBogie': dict(R=.6, w=.42, track=.98, axles=(1.32, 0, -1.32), reach=1.9, sink=.34, strut=.14, travel=.5, fold='inward', kind='bogie'),
-    'gearBogieBody': dict(R=.6, w=.46, track=.94, axles=(1.32, -1.32), reach=1.9, sink=.34, strut=.155, travel=.5, fold='up', kind='bogie'),
+    'gearBogieBody': dict(R=.74, w=.46, track=.94, axles=(1.32, -1.32), reach=1.9, sink=.34, strut=.155, travel=.5, fold='up', kind='bogie', lift=.14),
 }
 def raised(ident, level, spec):
     p, lift = gear(ident, level, **spec), spec.get('lift', 0)

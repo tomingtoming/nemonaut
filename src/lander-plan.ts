@@ -8,16 +8,21 @@ import {
   fall,
   goalUnit,
   ignitionLoads,
+  sinks,
   groundVelocity,
   velocityOver,
   velocityThrough,
+  type Drag,
   type Goal,
   type Motion
 } from './lander-guidance.js';
 import {
+  afterBurn,
   burnGoal,
   fixedUnit,
   forecastLanding,
+  goalOn,
+  levelPlace,
   naturalPlace,
   passage,
   type LanderBurn,
@@ -26,7 +31,9 @@ import {
 } from './lander-forecast.js';
 import {hasAir} from './bodies.js';
 import type {CelestialBody} from './celestial.js';
-import {atmosphere} from './planet.js';
+import {bodyAir} from './planet.js';
+import {PLAIN} from './azuki-ground.js';
+import {hasRelief, levelNear, reliefAt, tooSteep} from './terrain.js';
 export interface LanderRequest {
   body: CelestialBody;
   /** The target in the body's fixed frame; null: wherever it is convenient. */
@@ -67,10 +74,10 @@ const conic = (m: Motion, mu: number) => {
     climbing: m.r.dot(m.v) > 0
   };
 };
-/** The free path of the craft meets the ground without any burn. */
+/** The free path of the craft meets the ground without any burn: in thin air also from a little over it. */
 export function falling(m: Motion, body: CelestialBody): boolean {
   const c = conic(m, body.mu);
-  return c.low < body.radius + 400 && (c.energy < 0 || !c.climbing);
+  return c.low < body.radius + (sinks(body) ? DIPS[0] + PLAIN + 1000 : 400) && (c.energy < 0 || !c.climbing);
 }
 /** How high over the target the lowest point of the way down lies: what the braking burn will sink. */
 function passHeight(body: CelestialBody, thrust: Thrust): number {
@@ -222,6 +229,110 @@ function anywhere(m: Motion, request: LanderRequest, low: number): Way | null {
   }
   return best;
 }
+/** Heights (m) the way down from an orbit is aimed at where there is air: it is the air that brings it lower. */
+const DIPS = [18000, 14000, 9000, 5000, 1500];
+/**
+ * From an orbit down through the air: the same burns as without it, but for a path that ends short of where it
+ * would lead, by what the air takes off. Without a target the place is where that is; with one the burn is aimed
+ * beyond it, by as much as the last try fell short.
+ */
+function downThroughAir(m: Motion, goal: Goal, request: LanderRequest, craft: LanderCraft): Way[] {
+  const {body, lead, unit} = request,
+    ways: Way[] = [];
+  for (const dip of DIPS) {
+    const low = body.radius + (hasRelief(body) ? PLAIN : 0) + dip;
+    if (m.r.length() < low + 100) continue;
+    if (unit) {
+      const [first] = overTarget(m, request, low, unit, lead)?.burns ?? [];
+      if (!first) continue;
+      const goalThere = goalOn(goal, unit, request.stand),
+        aim = unit.clone(),
+        at = fall(m, first.time - m.t, body);
+      let burn: LanderBurn | null = first;
+      for (let k = 0; burn && k < 6; k++) {
+        const down: Motion | null = afterBurn(m, burn, goal, craft.thrust(), craft.drag),
+          place = down && falling(down, body) && naturalPlace(down, goalThere, craft);
+        if (!place) burn = null;
+        else if (place.angleTo(unit) * body.radius < 300) break;
+        else {
+          aim.add(unit).sub(place).normalize();
+          const next = burnOver(at, body, aim, low);
+          burn = next && {...next, aim: aim.clone()};
+        }
+      }
+      if (burn) ways.push({burns: [burn], unit, cost: burn.deltaV});
+      continue;
+    }
+    const at = fall(m, lead, body),
+      round = at.r.clone().cross(at.v).normalize();
+    for (const angle of [80, 125, 150, 170]) {
+      const over = at.r
+        .clone()
+        .normalize()
+        .applyAxisAngle(round, (angle * Math.PI) / 180);
+      const way = velocityOver(at.r, over, low, body.mu, round);
+      if (!way) continue;
+      const arrival = at.t + way.time,
+        // (As the ground will have turned by then.)
+        aimed: LanderBurn = {
+          kind: 'over',
+          time: at.t,
+          arrival,
+          low,
+          deltaV: way.velocity.sub(at.v).length(),
+          aim: fixedUnit(over, {body}, arrival)
+        },
+        down = afterBurn(m, aimed, goal, craft.thrust(), craft.drag),
+        place = down && falling(down, body) && levelPlace(down, goal, craft, request.stand);
+      if (place) ways.push({burns: [aimed], unit: place.unit, cost: aimed.deltaV});
+    }
+  }
+  return ways;
+}
+/**
+ * On the way down already, but still over the air: the small burn at `time` that brings the end of the fall over the
+ * target. A tenth of a metre a second is kilometres there. Null where the path leads to it well enough.
+ */
+export function trimDescent(
+  m: Motion,
+  goal: Goal,
+  craft: LanderCraft,
+  time: number
+): {burn: LanderBurn | null; off: number} {
+  const {body, unit} = goal,
+    place = naturalPlace(m, goal, craft),
+    off = place ? place.angleTo(unit) * body.radius : Infinity;
+  if (!place || off < 400) return {burn: null, off};
+  const at = fall(m, time - m.t, body),
+    // The lowest point of the path: where, how low and when.
+    ahead = at.v
+      .clone()
+      .cross(at.r.clone().cross(at.v))
+      .divideScalar(body.mu)
+      .sub(at.r.clone().normalize())
+      .normalize(),
+    low = conic(at, body.mu).low,
+    way = velocityOver(at.r, ahead, low, body.mu, at.r.clone().cross(at.v));
+  if (!way) return {burn: null, off};
+  const arrival = at.t + way.time,
+    aim = fixedUnit(ahead, {body}, arrival);
+  let best: {burn: LanderBurn; off: number} | null = null;
+  for (let k = 0, now = place; k < 8; k++) {
+    aim.add(unit).sub(now).normalize();
+    const burn: LanderBurn = {kind: 'over', time, arrival, low, deltaV: 0, aim: aim.clone(), fine: true},
+      wanted = burnGoal(burn, at, goal);
+    if (!wanted) break;
+    burn.deltaV = wanted.sub(at.v).length();
+    const down = afterBurn(m, burn, goal, craft.thrust(), craft.drag),
+      next = down && naturalPlace(down, goal, craft);
+    if (!next) break;
+    const left = next.angleTo(unit) * body.radius;
+    if (!best || left < best.off) best = {burn, off: left};
+    if (left < 150) break;
+    now = next;
+  }
+  return best && best.off < off / 2 && best.burn.deltaV < 60 ? best : {burn: null, off};
+}
 /** Above this dynamic pressure (Pa) no burn across the wind is planned: the craft could not hold it. */
 const CALM = 700;
 /** Bends a fall over to the target. In the air the aim is moved by what the drag takes off the way. */
@@ -231,17 +342,17 @@ function throughTarget(
   low: number,
   unit: T.Vector3,
   natural: number,
-  drag: number
+  drag: Drag
 ): Way[] {
   const {body, lead} = request,
     ways: Way[] = [],
-    airy = drag > 0,
+    airy = !!drag,
     height = airy ? body.radius + request.stand + 3 * GATE_HEIGHT : low;
   for (const share of airy ? [0, 0.15, 0.3, 0.45, 0.6] : [0]) {
     const at = fall(m, airy ? lead * 0.6 + natural * share : Math.min(lead, natural * 0.4), body, drag),
       wind = at.v.clone().sub(groundVelocity(body, at.r)).length();
     if (at.r.length() < height + (airy ? 400 : 1500 - low + body.radius)) continue;
-    if (airy && (atmosphere(at.r.length() - body.radius).density * wind * wind) / 2 > CALM) continue;
+    if (airy && (bodyAir(body, at.r.length() - body.radius).density * wind * wind) / 2 > CALM) continue;
     const rest = airy ? passage(at, {body, unit, stand: request.stand, touchdown: 0}, drag, 4000) : natural;
     for (let i = 0; i < (airy ? 12 : 40); i++) {
       const time = airy ? rest * (0.8 + 0.05 * i) : rest * 0.35 * 1.045 ** i,
@@ -295,14 +406,22 @@ export function planLanding(
   request: LanderRequest,
   craft: LanderCraft
 ): LanderPlan | LanderRefusal {
-  const {body, unit} = request,
+  const {body} = request;
+  let {unit} = request;
+  if (unit && tooSteep(unit, body)) {
+    // Beside a slope there may be room: that is where it lands.
+    unit = levelNear(unit, body, 2500);
+    if (tooSteep(unit, body))
+      return {refusal: '目標地点は急な斜面で、近くに降りられる平らな所がありません', elsewhere: true};
+  }
+  const base = request.stand,
     thrust = craft.thrust(),
     weight = body.mu / body.radius ** 2,
-    height = m.r.length() - body.radius - request.stand,
+    height = m.r.length() - body.radius - base - reliefAt(unit ?? fixedUnit(m.r, {body}, m.t), body),
     goalAt = (u: T.Vector3): Goal => ({
       body,
       unit: u,
-      stand: request.stand,
+      stand: base + reliefAt(u, body),
       touchdown: request.touchdown,
       turn: request.turn,
       gate: gateFor(height, request.turn)
@@ -322,7 +441,7 @@ export function planLanding(
     low = body.radius + passHeight(body, thrust),
     ways: Way[] = [];
   if (falling(m, body)) {
-    const own = naturalPlace(m, goalAt(m.r.clone().normalize()), craft);
+    const own = levelPlace(m, goalAt(m.r.clone().normalize()), craft, base)?.unit;
     if (!own) {
       if (!unit)
         return {
@@ -337,7 +456,17 @@ export function planLanding(
     if (unit) {
       for (const ignite of ignitionLoads(craft.drag)) ways.push({burns: [], unit, cost: 0, ignite});
       const natural = passage(m, goalAt(unit), craft.drag, 40000);
-      if (natural > 30) ways.push(...throughTarget(m, request, low, unit, natural, craft.drag));
+      if (natural > 30)
+        ways.push(
+          ...throughTarget(
+            m,
+            {...request, unit, stand: base + reliefAt(unit, body)},
+            low,
+            unit,
+            natural,
+            craft.drag
+          )
+        );
     }
   } else if (c.energy >= 0 && c.climbing)
     return {
@@ -345,6 +474,8 @@ export function planLanding(
     };
   else if (c.high > (body.sphereOfInfluence ?? Infinity) && c.climbing)
     return {refusal: 'このままでは' + body.name + 'の重力圏を出ます。先に周回軌道に入ってください'};
+  else if (sinks(body))
+    ways.push(...downThroughAir(m, goalAt(unit ?? m.r.clone().normalize()), {...request, unit}, craft));
   else if (unit) {
     const one = overTarget(m, request, low, unit, request.lead),
       two = overTargetInTwo(m, request, low, unit);
@@ -365,7 +496,9 @@ export function planLanding(
         short = {...need, left: thrust.left() - need.deltaV};
       continue;
     }
-    if (!best || forecast.deltaV < best.forecast.deltaV) best = {goal, burns: way.burns, forecast};
+    // (Hours on the way down cost electricity: a long way has to save something.)
+    const cost = (l: LandingForecast) => l.deltaV + (sinks(body) ? HASTE * (l.touchdown - m.t) : 0);
+    if (!best || cost(forecast) < cost(best.forecast)) best = {goal, burns: way.burns, forecast};
   }
   if (best) return best;
   if (!unit)

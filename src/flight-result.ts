@@ -1,7 +1,7 @@
 // How a flight ended, in plain words, for the result card (flight-flow-ui.ts): what broke and why, or
 // that the craft is down safe, with the height and time of the flight. Pure: no DOM, no state.
 import {PLANET} from './planet.js';
-import {MOON, PRIMARY, type Satellite} from './bodies.js';
+import {MOON, PRIMARY, planetOfMoon, type Satellite} from './bodies.js';
 import {named} from './body-names.js';
 import {spec, typeOnly, type PartType} from './catalog.js';
 import {formatDuration} from './orbit-plan.js';
@@ -83,12 +83,14 @@ function nextStep(best: Milestone | null): string[] {
 const standing = (moon: Satellite): string =>
   moon.id === MOON.id
     ? '母星から1万1400 km、モナカの上に立っています。飛び立って、母星へ帰りましょう。'
-    : moon.parent !== PRIMARY.id
-      ? named('モナカの上に立っています。太陽を回る、もうひとつの惑星です。', moon)
-      : '母星までの距離 ' +
-        (Math.round((moon.orbitRadius - PLANET.radius) / 1e5) * 100).toLocaleString('en-US') +
-        ' km' +
-        named('。モナカの上に立っています。飛び立って、母星へ帰りましょう。', moon);
+    : planetOfMoon(moon.id)
+      ? named('モナカの上に立っています。惑星を回る小さな衛星です。', moon)
+      : moon.parent !== PRIMARY.id
+        ? named('モナカの上に立っています。太陽を回る、もうひとつの惑星です。', moon)
+        : '母星までの距離 ' +
+          (Math.round((moon.orbitRadius - PLANET.radius) / 1e5) * 100).toLocaleString('en-US') +
+          ' km' +
+          named('。モナカの上に立っています。飛び立って、母星へ帰りましょう。', moon);
 /** What to try after breaking a craft that does not launch upright. */
 function groundAdvice(i: OutcomeInput): string {
   if (i.craft !== 'aircraft') return '段差や岸の手前では、速度を落としましょう。';

@@ -64,29 +64,86 @@ function curve(points: readonly (readonly number[])[], h: number): number {
   }
   return points[points.length - 1][1];
 }
-/** Molar mass of air (kg/mol), the molar gas constant (J/(mol·K)) and air's ratio of specific heats. */
-const MOLAR_MASS = 0.0289644,
-  GAS_CONSTANT = 8.314462618,
-  HEAT_RATIO = 1.4;
-/** Speed of sound (m/s) in air at `temperature` (K): sqrt(gamma R T / M), 340.3 m/s at 288.15 K. */
-export const soundSpeed = (temperature: number): number =>
-  Math.sqrt((HEAT_RATIO * GAS_CONSTANT * temperature) / MOLAR_MASS);
-export function atmosphere(h: number) {
-  const temp = curve(temperature, h),
-    p = h >= PLANET.atmosphereTop ? 0 : Math.max(0, curve(pressure, h)) * 1000;
+/**
+ * The air of a body: its curves over the height, as rows of [height (m), value, slope below, slope above], and
+ * what gas it is.
+ */
+export interface Air {
+  /** In kPa. */
+  readonly pressure: readonly (readonly number[])[];
+  /** In K. */
+  readonly temperature: readonly (readonly number[])[];
+  /** kg/mol. */
+  readonly molarMass: number;
+  /** The ratio of the specific heats. */
+  readonly heatRatio: number;
+  /** Fire burns in it: engines that breathe the air run. */
+  readonly oxygen: boolean;
+}
+export const HOME_AIR: Air = {pressure, temperature, molarMass: 0.0289644, heatRatio: 1.4, oxygen: true};
+/**
+ * The air of the red planet: carbon dioxide, a hundredth of home's pressure on the plains (4,500 m over the ball) and
+ * twice that on the floor of the great canyon; every four kilometres half of it is gone. A descent begins to feel it
+ * at 25 km; a parachute in it lets a craft fall four times as fast as at home.
+ */
+export const THIN_AIR: Air = {
+  pressure: [
+    [0, 2.5404, 0, -0.0004234],
+    [2250, 1.746, -0.000291, -0.000291],
+    [4500, 1.2, -0.0002, -0.0002],
+    [7500, 0.72784, -0.00012131, -0.00012131],
+    [11000, 0.40616, -0.000067693, -0.000067693],
+    [15000, 0.20853, -0.000034756, -0.000034756],
+    [19000, 0.10705, -0.000017846, -0.000017846],
+    [24000, 0.046497, -0.0000077629, -0.0000077629],
+    [30000, 0.016994, -0.0000028775, -0.0000028775],
+    [37000, 0.0048962, -9.5879e-7, -9.5879e-7],
+    [45000, 0, 0, 0]
+  ],
+  temperature: [
+    [0, 225, 0, -0.0022],
+    [20000, 183, -0.0019, -0.0019],
+    [45000, 150, 0, 0]
+  ],
+  molarMass: 0.04401,
+  heatRatio: 1.3,
+  oxygen: false
+};
+/** The molar gas constant (J/(mol·K)). */
+const GAS_CONSTANT = 8.314462618;
+/** Speed of sound (m/s) in air at `temperature` (K): sqrt(gamma R T / M), 340.3 m/s at 288.15 K at home. */
+export const soundSpeed = (temperature: number, air = HOME_AIR): number =>
+  Math.sqrt((air.heatRatio * GAS_CONSTANT * temperature) / air.molarMass);
+/** The state of the air at a place. */
+export interface AirState {
+  pressure: number;
+  temperature: number;
+  density: number;
+  soundSpeed: number;
+  /** The density of air that an engine can burn its fuel with (kg/m³). */
+  oxygen: number;
+}
+function airAt(air: Air, top: number, h: number): AirState {
+  const temp = curve(air.temperature, h),
+    p = h >= top ? 0 : Math.max(0, curve(air.pressure, h)) * 1000,
+    density = (p * air.molarMass) / (GAS_CONSTANT * temp);
   return {
     pressure: p,
     temperature: temp,
-    density: (p * MOLAR_MASS) / (GAS_CONSTANT * temp),
-    soundSpeed: soundSpeed(temp)
+    density,
+    soundSpeed: soundSpeed(temp, air),
+    oxygen: air.oxygen ? density : 0
   };
 }
+/** The air of the home planet; whoever means the air about a craft asks bodyAir. */
+export const atmosphere = (h: number): AirState => airAt(HOME_AIR, PLANET.atmosphereTop, h);
 /** Conditions where there is no air (the Moon, space): the 3 K of empty space and no density. */
-export const VACUUM: Readonly<ReturnType<typeof atmosphere>> = Object.freeze({
+export const VACUUM: Readonly<AirState> = Object.freeze({
   pressure: 0,
   temperature: 3,
   density: 0,
-  soundSpeed: soundSpeed(3)
+  soundSpeed: soundSpeed(3),
+  oxygen: 0
 });
 export function orbitState(pos: T.Vector3, vel: T.Vector3) {
   const r = radial(pos),
@@ -120,6 +177,7 @@ export function orbitState(pos: T.Vector3, vel: T.Vector3) {
 }
 /** The air of a body at a height over it: the one place that says which body has which. */
 export const bodyAir = (
-  body: {readonly atmosphereTop: number},
+  body: {readonly atmosphereTop: number; readonly air?: Air},
   height: number
-): Readonly<ReturnType<typeof atmosphere>> => (body.atmosphereTop > 0 ? atmosphere(height) : VACUUM);
+): Readonly<AirState> =>
+  body.atmosphereTop > 0 ? airAt(body.air ?? HOME_AIR, body.atmosphereTop, height) : VACUUM;

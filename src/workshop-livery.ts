@@ -33,6 +33,7 @@ export function workshopDresser(parts: readonly Part[], design: boolean): Dresse
   else own = new LiveryLook(dress.livery, dress.frame);
   restyle(own);
   shown = made ?? craftDresser(parts, dress, mainRenderQuality().tier, own, later);
+  laying = later;
   if (later) settle(parts, shown);
   return shown;
 }
@@ -74,6 +75,7 @@ export function marksChanged(parts: readonly Part[], ids: readonly string[]) {
       o = objects.get(id);
     if (part && o) refit(o, part, shown);
   }
+  laying = later;
   if (later) settle(parts, shown);
 }
 /** Lays the craft out in the background and puts everything in its place, unless it has been changed again. */
@@ -87,6 +89,7 @@ function settle(parts: readonly Part[], as: Dresser) {
   }, true);
 }
 function place(parts: readonly Part[]): true {
+  laying = false;
   if (!own) return true;
   const dress = craftDress(parts, true, craftName());
   own.set(dress.livery, dress.frame);
@@ -97,6 +100,9 @@ function place(parts: readonly Part[]): true {
   }
   return true;
 }
+/** Lane D: whether the lettering and the fittings are still where they were before the last change. */
+let laying = false;
+export const layingOutCraft = (): boolean => laying;
 /** The dresser of the craft on the stand, for parts that are off it for the moment; null without a craft. */
 export const standingDresser = (): Dresser | null => shown;
 /** The dresser of a part that no craft stands for yet: the livery the craft that begins with it will have. */

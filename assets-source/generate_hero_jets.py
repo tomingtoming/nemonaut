@@ -327,7 +327,7 @@ def jet_afterburner(ident='jetAfterburner', level=0):
                     seam_line(p, s, [(a, a_ + (b_ - a_) * u) for u in (0, .33, .66, 1)], .004)
                 p.bolts(s.r(b_ - .014) - .001, b_ - .014, 56, 'steel', .0042, radial=True)
         # Actuation ring, its fourteen rams between the shingles and the petals.
-        p.lathe([(-.548, .45), (-.548, .497, .004), (-.52, .5, .004), (-.52, .47)], 'steel', n, (False, False))
+        p.lathe([(-.548, .45), (-.548, .497, .004), (-.52, .5, .004), (-.52, .47)] if p.fine else [(-.565, .45), (-.565, .497), (-.505, .503), (-.505, .47)], 'steel' if p.fine else 'titanium', n, (False, False))
     petals(p, [(-.545, .482), (-.72, .47), (-.95, .425), (-1.2, .375)], t=.013, heat=(.22, .74))
     # The liner with its screech holes, flame holders deep inside.
     with p.tone(soot=lambda v: .22 + .25 * max(0, (-.3 - v.y) / .25)):

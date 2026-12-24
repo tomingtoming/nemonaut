@@ -101,8 +101,7 @@ def docking(ident, level, D, H, lug):
     ym = y0 + .62 * H
     p.lathe([(y0 + .33 * H, R - .012 * k), (y0 + .36 * H, rs + .05 * R), (ym - .02 * H, rs + .02 * R)], 'graphite', n, (False, False))
     p.lathe([(ym - .02 * H, rs + .02 * R), (ym, rs), (ym, rt + .02 * R), (ym - .04 * H, rt), (y0 + .12 * H, rt)], 'aluminium', n, (False, False))
-    for r in (.665 * R, .705 * R):
-        w = .010 * R
+    for r, w in ((.665 * R, .010 * R), (.705 * R, .010 * R)) if p.fine else ((.685 * R, .030 * R),):
         p.lathe([(ym - .001, r - w), (ym + .012 * H, r - w * .6), (ym + .012 * H, r + w * .6), (ym - .001, r + w)][::-1], 'rubber', n, (False, False))
     hooks = 12
     if p.fine:

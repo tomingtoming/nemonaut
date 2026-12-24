@@ -3,6 +3,10 @@
 // chooses the pilot for the craft: down under the parachute (capsule-landing.ts) or on the engine
 // (rocket-landing.ts), reports it to the indicator, and stops it by the common rules (pilot-takeover.ts).
 import type {Vector3} from 'three';
+import {LOW_ENOUGH, captureWords} from './air-capture.js';
+import {registerAirDoor} from './air-capture-door.js';
+import {AZUKI_PLACES} from './azuki-places.js';
+import {AirCapture} from './air-capture-pilot.js';
 import {HELD} from './attitude-hold.js';
 import {attitudeReading} from './attitude-state.js';
 import {autoWarpToggle} from './auto-warp-ui.js';
@@ -45,6 +49,7 @@ import {
   type LandingForecastView,
   type LandingPilot
 } from './landing-readout.js';
+import {sinks} from './lander-guidance.js';
 import {homeBudget} from './lunar-launch.js';
 import {isControlTarget, preserveManualControlEdit} from './manual-control-edit.js';
 import {altitudeText, untilText} from './map-rows.js';
@@ -63,7 +68,9 @@ import {
   validPoint,
   type SurfacePoint
 } from './surface-point.js';
-export const LANDING_NAME = '自動着陸';
+export const LANDING_NAME = '自動着陸',
+  AIR_NAME = '大気ブレーキ';
+const nameOf = (p: LandingPilot | null): string => (p instanceof AirCapture ? AIR_NAME : LANDING_NAME);
 const DEG = 180 / Math.PI,
   /** Milliseconds between two forecasts of a landing that has not been started. */
   LOOK_EVERY = 4000;
@@ -111,7 +118,8 @@ const PLACES: readonly {id: string; name: string; point: SurfacePoint}[] = [
       latitude: (s.north / PRIMARY.radius) * DEG,
       longitude: (s.east / PRIMARY.radius) * DEG
     }
-  }))
+  })),
+  ...AZUKI_PLACES.map(p => ({id: 'azuki-' + p.id, name: p.name, point: p.landing}))
 ];
 const placeName = (p: SurfacePoint): string =>
   PLACES.find(q => q.point.body === p.body && pointDistance(q.point, p) < 5)?.name ?? '';
@@ -226,6 +234,22 @@ export function mountRocketLanding(
     messageOf = f;
     landedNews = done;
     refusedAt = Infinity;
+    if (pilot instanceof AirCapture) {
+      const {gently} = pilot;
+      message = '';
+      noteAutopilotStop(
+        AIR_NAME,
+        reason,
+        done
+          ? {done}
+          : {
+              resume: () => brake(f, gently),
+              resumable: () => getState().flight === f && !f.crashed && !airLook(f, gently)?.refusal
+            }
+      );
+      looked = -Infinity;
+      return;
+    }
     message = done
       ? reason +
         ' · ' +
@@ -243,6 +267,48 @@ export function mountRocketLanding(
           }
     );
     looked = -Infinity;
+  };
+  let airKnown: {
+    flight: Flight;
+    gently: boolean;
+    at: number;
+    found: {words: string; refusal: string} | null;
+  } | null = null;
+  const airLook = (f: Flight, gently: boolean): {words: string; refusal: string} | null => {
+    const now = performance.now();
+    if (airKnown?.flight === f && airKnown.gently === gently && now - airKnown.at < LOOK_EVERY)
+      return airKnown.found;
+    const body = f.orbit?.body;
+    let found: {words: string; refusal: string} | null = null;
+    if (body && !f.landed && !f.crashed && f.rocketAxes && sinks(body) && !(f.orbit.apoapsis < LOW_ENOUGH))
+      try {
+        const {plan, body: about} = AirCapture.look(f, gently);
+        found = {words: captureWords(plan, about), refusal: ''};
+      } catch (e) {
+        found = {words: '', refusal: words(e)};
+      }
+    airKnown = {flight: f, gently, at: now, found};
+    return found;
+  };
+  /** Starts the braking by air; '' or why it does not. */
+  const brake = (f: Flight, gently: boolean): string => {
+    try {
+      AirCapture.look(f, gently);
+      claim();
+      setPlansAside(f);
+      const next = new AirCapture();
+      next.begin(f, gently);
+      pilot = next;
+      metrics.autopilot('landing');
+      noteAutopilotStart();
+      airKnown = null;
+      sync();
+      return '';
+    } catch (e) {
+      return words(e);
+    } finally {
+      refresh();
+    }
   };
   const stop = (reason = '停止ボタン') => {
     const f = flying();
@@ -450,7 +516,7 @@ export function mountRocketLanding(
       return o;
     };
     option('', '場所から選ぶ…');
-    const named = PLACES.map(p => option(p.id, p.name));
+    const named = PLACES.map(p => ({entry: option(p.id, p.name), body: p.point.body}));
     option('below', '機体の真下');
     const foreseen = option('foreseen', 'いまの予測着地点');
     places.onchange = () => {
@@ -523,7 +589,7 @@ export function mountRocketLanding(
           point = settings.target,
           grounded = f.landed || !!f.telemetry.groundContact,
           name = point ? placeName(point) : '',
-          home = referenceBody(f.pos, f.universalTime).id === 'planet',
+          here = referenceBody(f.pos, f.universalTime).id,
           ahead = own || grounded || f.crashed ? null : look(f),
           expected = own
             ? pilotForecast(own, point)
@@ -543,7 +609,7 @@ export function mountRocketLanding(
         }
         filled = !!point;
         fill(touchdown, String(settings.touchdown));
-        for (const o of named) o.hidden = o.disabled = !home;
+        for (const {entry, body} of named) entry.hidden = entry.disabled = body !== here;
         foreseen.disabled = !expected?.place;
         setText(picker, pickingGround() ? '選ぶのをやめる' : '地図で選ぶ');
         const locked = !!own;
@@ -591,7 +657,7 @@ export function mountRocketLanding(
                 ? homeWarning(expected?.home) || (expected?.first ?? '')
                 : !own && !grounded && planCount(f)
                   ? '着陸を始めると、残りのマニューバ' + planCount(f) + '件は外れます（停止すれば戻せます）'
-                  : grounded && !home
+                  : grounded && here !== PRIMARY.id
                     ? TAKE_OFF
                     : ''
         );
@@ -671,7 +737,7 @@ export function mountRocketLanding(
       return;
     }
     if (pickingGround() && !mapOpen()) pickGround(null);
-    setText(button, pilot?.owner === f ? LANDING_NAME + ' · ' + landingPhase(pilot, f).phase : LANDING_NAME);
+    setText(button, pilot?.owner === f ? nameOf(pilot) + ' · ' + landingPhase(pilot, f).phase : LANDING_NAME);
   }
   function refresh() {
     update();
@@ -739,6 +805,7 @@ export function mountRocketLanding(
       });
     return marks;
   });
+  registerAirDoor({look: airLook, start: brake});
   registerAutopilot(() => {
     const f = flying();
     if (!f || !pilot) return null;
@@ -748,7 +815,7 @@ export function mountRocketLanding(
     return {
       id: 'landing',
       ...(touchdownIn > 0 ? {touchdownIn} : {}),
-      name: LANDING_NAME,
+      name: nameOf(pilot),
       phase:
         phase +
         (powerless && !pilot.turning ? '（電力切れ）' : '') +
@@ -838,7 +905,7 @@ export function mountRocketLanding(
     },
     release: () => {
       const f = flying();
-      return f ? {name: LANDING_NAME, owner: f, settings: {...HELD, throttle: 0}} : null;
+      return f ? {name: nameOf(pilot), owner: f, settings: {...HELD, throttle: 0}} : null;
     }
   };
 }

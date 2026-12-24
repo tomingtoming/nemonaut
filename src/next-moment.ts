@@ -2,7 +2,8 @@
 // burn that is planned, the edge of the Moon's sphere of influence, the point nearest to the Moon, the last quiet
 // minute before the air, the touchdown under the parachute. Of several the one that comes first. The warp itself
 // and its end are auto-warp.ts and auto-warp-ui.ts. Pure: no DOM, no flight state.
-import {satelliteById} from './bodies.js';
+import {hasAir, satelliteById} from './bodies.js';
+import {groundHeight} from './terrain.js';
 import {named, namedPlace} from './body-names.js';
 import type {OrbitState} from './celestial.js';
 import {airEntry, airLead} from './air-entry.js';
@@ -66,13 +67,15 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
   const {orbit: o} = i,
     now = o.universalTime,
     atMoon = !!satelliteById(o.bodyId),
+    // Its lowest point lies in the air of a world away from home: the air comes first.
+    dips = atMoon && hasAir(o.body) && o.periapsis < o.body.atmosphereTop,
     found: (Moment & {time: number})[] = [];
   if (i.ignitionIn !== null && i.ignitionIn > APPROACH_LEAD + 5)
     found.push({
       ...{kind: 'burn', label: BURN_WARP, short: '噴射前まで加速', point: null, refusal: ''},
       time: i.ignitionIn
     });
-  if (atMoon) {
+  if (atMoon && !dips) {
     const low = passesMoon(o) && o.vertical < 0 ? apsisPlan(o).periapsis?.time : null;
     if (low) {
       const hits = o.periapsis < MOON_CLEAR;
@@ -98,7 +101,7 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
       // Nothing after it counts where the ground ends the way.
       if (hits) return found;
     }
-  } else {
+  } else if (!atMoon) {
     const met = followEncounter(o),
       enter = met?.enter;
     if (enter != null)
@@ -118,7 +121,7 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
         }
       });
   }
-  const home = homeward(o),
+  const home = dips ? {orbit: o, from: 0} : homeward(o),
     down = home && airEntry(home.orbit),
     returning = atMoon || i.orbited || o.vertical < 0;
   if (home && down && returning) {
@@ -153,8 +156,11 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
 export function nextMoment(i: MomentInput): Moment | null {
   const {orbit: o} = i;
   if (i.landed) return null;
-  if (i.chute && o.bodyId === 'planet' && o.altitude < o.body.atmosphereTop) {
-    const left = descentTime(o.altitude, i.chute);
+  if (i.chute && o.altitude < o.body.atmosphereTop) {
+    const left = descentTime(
+      o.altitude - groundHeight(o.r.clone().add(o.center), o.universalTime, o.body),
+      i.chute
+    );
     return left - GROUND_LEAD > 5 && Number.isFinite(left)
       ? {
           ...{kind: 'ground', label: GROUND_WARP, short: '着地手前まで加速', refusal: ''},

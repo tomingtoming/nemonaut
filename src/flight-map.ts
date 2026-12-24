@@ -6,6 +6,7 @@ import {
   PRIMARY,
   SATELLITES,
   SUN,
+  WORLDS,
   bodyById,
   isBodyId,
   moonsOf,
@@ -51,7 +52,8 @@ import {altitudeText, mapRows, untilText} from './map-rows.js';
 import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
 import {autopilotStatus} from './autopilot-status.js';
 import {groundMarks, groundPicked, pickingGround} from './landing-map.js';
-import {pointBelow, pointPosition, type SurfacePoint} from './surface-point.js';
+import {AZUKI_PLACES} from './azuki-places.js';
+import {pointBelow, pointPosition, standsIn, type SurfacePoint} from './surface-point.js';
 import {warpingToPoint, warpToPoint} from './auto-warp-ui.js';
 import {POINT_LEAD, type WarpPoint} from './auto-warp.js';
 import {edgeWords, followOut, homeText, leavingWarp, passAhead, type MoonLeaving} from './moon-leaving.js';
@@ -250,6 +252,9 @@ const PLAN_COLOR = '#7de6ef',
  * autopilot's bar, the planner, the legend. The orbit is centred and sized in it.
  */
 const FRAME = {left: 274, top: 128, right: 348, bottom: 40};
+/** The named places of a body are written on it from this radius on (px). */
+const PLACES_FROM = 70,
+  PLACE_COLOR = '#e3c3ab';
 /** An orbit drawn smaller than this (its half length, px) keeps its labels for the pointer. */
 const CROWDED = 60;
 /** The default view. */
@@ -1026,7 +1031,13 @@ export function mountFlightMap(
       if (f) placeCraft.show(f.vesselId, playerName(f.vesselName) || '機体');
       setText(
         placeText,
-        '操縦中 · ' + vesselSituation({orbit: own, landed: !!f?.landed, crashed: !!f?.crashed})
+        '操縦中 · ' +
+          vesselSituation({
+            orbit: own,
+            landed: !!f?.landed,
+            crashed: !!f?.crashed,
+            place: f?.landed ? standsIn(f) : ''
+          })
       );
       placeFocus.hidden = focus === 'craft';
       putCard(placeCard, at, at.aside);
@@ -2047,11 +2058,12 @@ export function mountFlightMap(
         // edge: a line there is taken for a limit that an orbit crossing it on screen has passed.
         const depth = (r * b.atmosphereTop) / b.radius,
           inner = Math.max(0, r - depth * 1.2),
+          tint = satelliteById(b.id)?.surface.haze ?? '#6db4e0',
           haze = ctx.createRadialGradient(x, y, inner, x, y, r + depth);
-        haze.addColorStop(0, '#6db4e000');
-        haze.addColorStop((r - inner) / (r + depth - inner), '#6db4e06e');
-        haze.addColorStop((r + depth * 0.35 - inner) / (r + depth - inner), '#6db4e02c');
-        haze.addColorStop(1, '#6db4e000');
+        haze.addColorStop(0, tint + '00');
+        haze.addColorStop((r - inner) / (r + depth - inner), tint + '6e');
+        haze.addColorStop((r + depth * 0.35 - inner) / (r + depth - inner), tint + '2c');
+        haze.addColorStop(1, tint + '00');
         ctx.fillStyle = haze;
         ctx.beginPath();
         ctx.arc(x, y, r + depth, 0, Math.PI * 2);
@@ -2059,7 +2071,7 @@ export function mountFlightMap(
         ctx.fill();
         if (depth > 2)
           lines.push([
-            '#5ea9d870',
+            b.id === PRIMARY.id ? '#5ea9d870' : tint + '70',
             'band',
             b.name + 'の大気（高度 ' + altitudeText(b.atmosphereTop) + 'まで）'
           ]);
@@ -2067,6 +2079,20 @@ export function mountFlightMap(
       // Seen from so far that a moon stands in its planet, the planet's name is enough.
       if ((satelliteById(b.id)?.orbitRadius ?? Infinity) * scale > 12)
         want('body:' + b.id, x, y + Math.max(2, r) + 4, b.name, '#bdc8d5', 0, 1);
+      // The named places on the side one sees, once the ball is large enough to have room for them.
+      if (b.id === 'azuki' && r > PLACES_FROM) {
+        const middle = project(pos)[2];
+        for (const place of AZUKI_PLACES)
+          for (const [i, label] of place.labels.entries()) {
+            const [px, py, depth] = project(pointPosition(label, time));
+            if (depth <= middle || px < 4 || py < 4 || px > w - 4 || py > h - 4) continue;
+            ctx.fillStyle = PLACE_COLOR;
+            ctx.beginPath();
+            ctx.arc(px, py, 2, 0, Math.PI * 2);
+            ctx.fill();
+            want('place:' + place.id + i, px, py, place.name, PLACE_COLOR, 0, -1, 7);
+          }
+      }
     }
     for (const vessel of vessels)
       if (!vessel.stopped)
@@ -2078,7 +2104,9 @@ export function mountFlightMap(
     orbitHits = [];
     tracks.clear();
     tracks.set(0, o);
-    for (const s of [...(solar ? PLANETS : []), ...SATELLITES]) {
+    // (No orbit of a moon is drawn that would be a dot.)
+    const moons = WORLDS.filter(s => s.parent !== SUN.id && s.orbitRadius * scale > 6);
+    for (const s of [...(solar ? PLANETS : []), ...moons]) {
       const about = place3(s.parent);
       path(
         moonOrbit(s).map(p => p.clone().add(about)),
@@ -2098,8 +2126,8 @@ export function mountFlightMap(
       pick: number | null = null,
       who = ''
     ) => {
-      // (About the Sun a place is drawn as seen from there: the frame of the map goes round with the planet.)
-      const from = e.body.parent === SUN.id ? SUN : null,
+      // (About the Sun or another planet a place is drawn as seen from there: the map's frame goes with home.)
+      const from = e.body.parent === PRIMARY.id ? null : bodyById(e.body.parent),
         there = (p: EncounterPoint): T.Vector3 =>
           from ? p.position.clone().sub(bodyState(from, p.time).position).add(place3(from.id)) : p.position;
       // On the part before the Moon's sphere of influence a burn can be put.
@@ -2228,9 +2256,13 @@ export function mountFlightMap(
         (vessels.length > 1 ? '他の機体 1〜' + vessels.length : '他の機体 1') + '（カーソルを合わせると名前）'
       ]);
     const near = [
-      ...SATELLITES.filter(s => s.orbitRadius * scale < Math.hypot(w, h) && s.orbitRadius * scale > 12).map(
-        s => named('モナカの軌道', s)
-      ),
+      ...moons
+        .filter(s => {
+          const [x, y] = project(place3(s.parent)),
+            r = s.orbitRadius * scale;
+          return r > 12 && r < Math.hypot(w, h) && x > -r && y > -r && x < w + r && y < h + r;
+        })
+        .map(s => named('モナカの軌道', s)),
       ...(solar ? ['惑星の軌道'] : [])
     ];
     if (near.length) lines.push(['#6d7784', 'solid', near.join('・')]);
@@ -2373,8 +2405,12 @@ export function mountFlightMap(
       if (!e || solar !== (e.body.parent === SUN.id)) continue;
       const seen = focus === e.body.id,
         moon = place3(e.body.id),
-        // Both as seen from the Sun, where they meet there.
-        shift = solar ? place3(SUN.id).clone().sub(bodyState(SUN, e.time).position) : new T.Vector3(),
+        // Both as seen from what the two go round, where that is not home.
+        round = bodyById(e.body.parent),
+        shift =
+          round === PRIMARY
+            ? new T.Vector3()
+            : place3(round.id).clone().sub(bodyState(round, e.time).position),
         then = e.moon.clone().add(shift),
         [mx, my] = project(seen ? moon : then),
         own = seen ? e.position.clone().sub(e.moon).add(moon) : e.position.clone().add(shift);

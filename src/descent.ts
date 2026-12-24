@@ -8,6 +8,7 @@ import {engineBurn, type FuelNetworks, type ResourcePart, type EngineSet} from '
 import {engineSubmersion} from './engine-medium.js';
 import {bodyAir} from './planet.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
+import {groundHeight, hasRelief} from './terrain.js';
 import {centerOfMass} from './center-of-mass.js';
 
 // Geometry is evaluated at the lowest part, not the vehicle origin or COM.
@@ -74,20 +75,18 @@ export function availableEngineForce(v: DescentVessel, density: number, pressure
 
 /** The vessel fields the clearance reads. */
 export type ClearanceVessel = Pick<DescentVessel, 'pos' | 'q' | 'vel' | 'universalTime' | 'stats' | 'parts'>;
-/** Height of the lowest box corner of any part above the reference sphere of the orbit state's body. */
+/** Height of the lowest box corner of any part above the ground under the craft. */
 function lowestClearance(
   v: Pick<DescentVessel, 'pos' | 'q' | 'parts'>,
-  o: Pick<ReturnType<typeof bodyOrbitState>, 'center' | 'body'>
+  o: Pick<ReturnType<typeof bodyOrbitState>, 'center' | 'body' | 'universalTime'>
 ): number {
+  const radius = o.body.radius + (hasRelief(o.body) ? groundHeight(v.pos, o.universalTime, o.body) : 0);
   let clearance = Infinity;
   for (const p of v.parts) {
     const rotation = v.q.clone().multiply(partRotation(p)),
       c = boxCenter(p).applyQuaternion(v.q).add(v.pos);
     for (const corner of boxCorners(spec(p).size))
-      clearance = Math.min(
-        clearance,
-        corner.applyQuaternion(rotation).add(c).distanceTo(o.center) - o.body.radius
-      );
+      clearance = Math.min(clearance, corner.applyQuaternion(rotation).add(c).distanceTo(o.center) - radius);
   }
   return clearance;
 }
@@ -108,7 +107,7 @@ export function descentTelemetry(v: DescentVessel): DescentTelemetry {
     up = o.r.clone().normalize(),
     clearance = lowestClearance(v, o);
   const air = bodyAir(o.body, o.altitude);
-  const force = availableEngineForce(v, air.density, air.pressure);
+  const force = availableEngineForce(v, air.oxygen, air.pressure);
   const velocity = surfaceRelativeVelocity(com, v.vel, v.universalTime, o.body),
     speed = velocity.length();
   const thrust = force.length(),

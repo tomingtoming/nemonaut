@@ -11,6 +11,8 @@ export interface MediumFlight {
 }
 export interface EngineMedium {
   density: number;
+  /** The density of the air an engine there can burn its fuel with. */
+  oxygen: number;
   submersion: number;
 }
 export function hasVacuumEngine(parts: readonly Shaped[]): boolean {
@@ -21,8 +23,10 @@ export function hasVacuumEngine(parts: readonly Shaped[]): boolean {
 export function engineMedium(f: MediumFlight, p: AeroPart, time: number = f.universalTime): EngineMedium {
   const body = referenceBody(f.pos, time),
     height = bodyAltitude(f.pos, time, body);
+  const {density, oxygen} = bodyAir(body, height);
   return {
-    density: bodyAir(body, height).density,
+    density,
+    oxygen,
     submersion: engineSubmersion(f, p, time, body)
   };
 }

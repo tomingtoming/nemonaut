@@ -31,9 +31,31 @@ test('Blender exports preserve assembly dimensions, origins and finite mesh data
       bounds.expandByObject(o);
     const size = bounds.getSize(new Vector3()),
       center = bounds.getCenter(new Vector3());
+    // A tyre declared larger than its box (`leg.tyre`): by that much, and only upward, fore and aft.
+    const tyre = part.leg?.tyre,
+      more = tyre === undefined ? 0 : tyre - part.size[1] / 2,
+      claimed = [part.size[0], part.size[1] + 2 * more, part.size[2] + 2 * more];
+    if (tyre !== undefined) {
+      assert.ok(
+        wheels.length > 0 && more > 0.01,
+        `${id}: a declared tyre is a wheel's, and larger than the box`
+      );
+      for (const wheel of wheels) {
+        const own = new Box3().setFromObject(wheel);
+        assert.ok(
+          Math.abs(own.max.y - own.min.y - 2 * tyre) < 0.002,
+          `${id}: ${wheel.name} is as large as declared`
+        );
+        assert.ok(Math.abs(own.max.z - own.min.z - 2 * tyre) < 0.002, `${id}: ${wheel.name} is round`);
+        assert.ok(
+          Math.abs(own.min.y + part.size[1] / 2) < 0.002,
+          `${id}: ${wheel.name} stands on the contact point`
+        );
+      }
+    }
     for (let axis = 0; axis < 3; axis++)
-      assert.ok(Math.abs(size.getComponent(axis) - part.size[axis]) < 0.002, `${id}: dimension ${axis}`);
-    assert.ok(Math.abs(center.y) < 0.002 && Math.abs(center.z) < 0.002, `${id}: centered Y/Z`);
+      assert.ok(Math.abs(size.getComponent(axis) - claimed[axis]) < 0.002, `${id}: dimension ${axis}`);
+    assert.ok(Math.abs(center.y - more) < 0.002 && Math.abs(center.z) < 0.002, `${id}: centered Y/Z`);
     assert.ok(Math.abs(center.x) < 0.002, `${id}: centered X`);
     let triangles = 0;
     gltf.scene.traverse(o => {

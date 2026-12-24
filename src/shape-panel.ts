@@ -3,6 +3,9 @@
 // set changes (an end closed, a control surface added); otherwise only the values are written.
 import * as T from 'three';
 import type {FlightPart} from './core.js';
+import type {Dresser} from './dress.js';
+import {structureSeen} from './livery-structure.js';
+import {layingOutCraft, standingDresser} from './workshop-livery.js';
 import {
   applyShape,
   commitShape,
@@ -10,6 +13,7 @@ import {
   joinEnd,
   previewShape,
   previewTurn,
+  settlingShape,
   type EditOptions
 } from './shape-edit.js';
 import {limitCut, limitShape, roomForSection, withEnd, withSection, type StackShape} from './shape-fit.js';
@@ -21,6 +25,7 @@ import {ROLE_NAMES, partName} from './shape-names.js';
 import {jointOf, neighbourAt, sameSection} from './shape-neighbours.js';
 import {
   SHAPE_LIMITS,
+  STRUCTURES,
   exponentOf,
   squareness,
   withStation,
@@ -34,6 +39,7 @@ import {
   type PartShape,
   type ShellShape,
   type Station,
+  type Structure,
   type WingShape
 } from './shape.js';
 
@@ -73,6 +79,22 @@ export function newCut(
   return limitCut(wing, {key: 'c' + n, role: roleFor(p, wing, (from + to) / 2), from, to, chord});
 }
 
+/** おまかせ, リブ, 波板, 三角格子, 溶接, なし: a piece of wall each. */
+const WALL_PICTURES = [
+  'M6 14l5-5M12 3l.8 2.2 2.2.8-2.2.8L12 9l-.8-2.2L9 6l2.2-.8zM18 9l.5 1.5 1.5.5-1.5.5L18 13l-.5-1.5L16 11l1.5-.5z',
+  'M2 3h20M2 13h20M5 3v10M8.5 3v10M12 3v10M15.5 3v10M19 3v10',
+  'M2 13c1.7 0 1.7-10 3.3-10s1.7 10 3.4 10 1.7-10 3.3-10 1.7 10 3.4 10 1.6-10 3.3-10 1.7 10 3.3 10',
+  'M2 3h20M2 13h20M2 13l5-10 5 10 5-10 5 10M4.5 8h15',
+  'M2 2v12M22 2v12M2 5.5h20M2 10.5h20',
+  'M3 3h18v10H3z'
+].map(d => `<svg viewBox="0 0 24 16" aria-hidden="true"><path d="${d}"/></svg>`);
+const WALL_NAMES: Readonly<Record<Structure, string>> = {
+  ribbed: 'リブ',
+  corrugated: '波板',
+  grid: '三角格子',
+  welded: '溶接',
+  plain: 'なし'
+};
 export interface ShapePanel {
   element: HTMLElement;
   update(): void;
@@ -350,7 +372,7 @@ export function mountShapePanel(
       ] as const,
       first.use,
       use => {
-        const {fill: _, bay: _bay, intake, light, ...rest} = now();
+        const {fill: _, bay: _bay, intake, light, structure, ...rest} = now();
         applyShape(
           id,
           {
@@ -358,7 +380,8 @@ export function mountShapePanel(
             use,
             ...(use === 'bay' && {bay: {from: 0.12, to: 0.88, half: 1.15}}),
             ...(intake && (use === 'tank' || use === 'empty') && {intake}),
-            ...(light && use === 'empty' && {light})
+            ...(light && use === 'empty' && {light}),
+            ...(structure && use === 'tank' && {structure})
           },
           options()
         );
@@ -476,11 +499,69 @@ export function mountShapePanel(
     );
     // What belongs to one content alone stands last, so that nothing moves when the content changes. (造り: lane F.)
     if (first.bay) doors(now, set);
+    if (first.use === 'tank') wall(first, now);
     if (first.use === 'empty')
       made(first.light, light => {
         const {light: _, ...rest} = now();
         applyShape(id, {...rest, ...(light && {light})}, options());
       });
+  }
+
+  /** How a tank's wall is built, as it shows on a rocket: a row with a picture each, and what is to be seen of it. */
+  function wall(first: BodyShape, now: () => BodyShape) {
+    const note = document.createElement('small'),
+      line = choice(
+        element,
+        '壁のつくり',
+        [
+          ['auto', 'おまかせ'],
+          ['ribbed', 'リブ'],
+          ['corrugated', '波板'],
+          ['grid', '三角格子'],
+          ['welded', '溶接'],
+          ['plain', 'なし']
+        ] as const,
+        first.structure ?? 'auto',
+        way => {
+          // (The panel is built anew only when the craft has its new skin: the press is answered at once.)
+          for (const b of line.querySelectorAll('button'))
+            b.setAttribute('aria-pressed', String(b.dataset.way === way));
+          note.hidden = true;
+          const {structure: _, ...rest} = now();
+          applyShape(id, {...rest, ...(way !== 'auto' && {structure: way})}, options());
+        }
+      );
+    line.classList.add('wallChoice');
+    for (const [i, b] of [...line.querySelectorAll('button')].entries()) {
+      b.dataset.way = (['auto', ...STRUCTURES] as const)[i];
+      b.insertAdjacentHTML('afterbegin', WALL_PICTURES[i]);
+    }
+    note.className = 'shapeNote';
+    element.append(note);
+    const tell = () => {
+      const p = find(),
+        craft = standingDresser();
+      if (!p || !craft || layingOutCraft() || editingShape() || settlingShape()) return;
+      const text = wallNote(p, craft);
+      if (note.textContent !== text) note.textContent = text;
+      note.hidden = !text;
+    };
+    tell();
+    // (The lettering finds its place between the frames after a change, and may take the room.)
+    const timer = setInterval(() => (note.isConnected ? tell() : clearInterval(timer)), 250);
+  }
+  function wallNote(p: FlightPart, {dress, style, details, tier}: Dresser): string {
+    if (tier === 'low') return 'この端末の画質では描きません';
+    const seen = structureSeen(p, parts(), dress.of(p).livery, style, details.get(p.id) ?? []),
+      asked = p.shape?.kind === 'body' && p.shape.structure;
+    if ('way' in seen) return asked ? '' : 'いまは「' + WALL_NAMES[seen.way] + '」';
+    return {
+      craft: 'ロケットのタンクだけに見えます',
+      sections: '途中に断面のあるタンクには出ません',
+      slim: '太さ 0.9 m より細いタンクには出ません',
+      foil: '金色の断熱材に包まれていて見えません',
+      room: '機名やマークをよけると、出す場所がありません。タンクを長くするか、マークを動かします'
+    }[seen.why];
   }
 
   const own = () => find();
@@ -1007,6 +1088,7 @@ export function mountShapePanel(
           ? [
               s.use,
               !!s.intake,
+              s.structure,
               !!s.caps?.front,
               !!s.caps?.rear,
               shownSection,

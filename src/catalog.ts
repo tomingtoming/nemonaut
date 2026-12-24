@@ -117,7 +117,10 @@ export type PartDefinition = {
     reach: number;
     pivot: number;
     fold: 'forward' | 'inward' | 'up';
-    /** Radius (m) of the tyres as they are drawn, where that is more than half the box. */
+    /**
+     * Radius (m) of the tyres as they are drawn, where that is more than half the box. They touch the ground where the
+     * box does; the axle stands higher, and they reach out fore and aft by as much (tests/assets.test.mjs).
+     */
     tyre?: number;
   };
   /** Landing gear that folds away in flight: G toggles it for the whole vessel. */
@@ -2001,16 +2004,16 @@ const BASE_PARTS = {
     surfaceMount: [0, 1.9, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
     name: '大型双輪前脚',
-    code: 'NL-1.1',
+    code: 'NL-1.4',
     cat: '走行',
     mass: 620,
     size: [1.1, 1.1, 1.1],
     wheel: true,
-    leg: {reach: 1.9, pivot: 2.24, fold: 'forward'},
+    leg: {reach: 1.9, pivot: 2.24, fold: 'forward', tyre: 0.7},
     suspensionTravel: 0.5,
     retractable: true,
     steer: 1.0,
-    desc: '直径1.1 mの双輪操向前脚。長さ1.9 m。大型輸送機用。'
+    desc: '直径1.4 mの双輪操向前脚。長さ1.9 m。大型輸送機用。'
   },
   gearBogie: {
     surfaceUpright: true,
@@ -2032,15 +2035,15 @@ const BASE_PARTS = {
     surfaceMount: [0, 1.9, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
     name: '四輪ボギー主脚（胴体用）',
-    code: 'MB-1.2',
+    code: 'MB-1.48',
     cat: '走行',
     mass: 2600,
     size: [1.4, 1.2, 3.84],
     wheel: true,
-    leg: {reach: 1.9, pivot: 2.24, fold: 'up'},
+    leg: {reach: 1.9, pivot: 2.24, fold: 'up', tyre: 0.74},
     suspensionTravel: 0.5,
     retractable: true,
-    desc: '直径1.2 mの車輪4本を梁で支える主脚。太い胴体の脇に付け、真上へ引き込む。大型輸送機用。'
+    desc: '直径1.48 mの車輪4本を梁で支える主脚。太い胴体の脇に付け、真上へ引き込む。大型輸送機用。'
   },
   parachute: {
     surfaceMount: [0, -0.2, 0, 0, -1, 0],

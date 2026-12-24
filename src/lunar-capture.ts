@@ -1,8 +1,8 @@
 import * as T from 'three';
 import {spec, type Part} from './catalog.js';
-import {satelliteById} from './bodies.js';
+import {SUN, clearHeight, hasAir, satelliteById} from './bodies.js';
 import {named} from './body-names.js';
-import {bodyOrbitState} from './celestial.js';
+import {advanceCelestialOrbit, bodyOrbitState, circlesMoon} from './celestial.js';
 import {apsisPlan} from './orbit-plan.js';
 import {coastDrift} from './coast-orbit.js';
 import {fuelNetworks, engineBurn, type EngineSet} from './resources.js';
@@ -101,6 +101,30 @@ export function captureBurnEstimate(vessel: BurnEstimateVessel, deltaV: number):
   };
 }
 
+/** Whether the burn as it is flown, in one direction and with its time, leaves a closed orbit clear of ground and air. */
+function staysAfter(
+  middle: {position: T.Vector3; velocity: T.Vector3},
+  impulse: T.Vector3,
+  burn: CaptureBurnEstimate,
+  mass: number,
+  midTime: number
+): boolean {
+  const start = coastDrift(middle.position, middle.velocity, midTime, -burn.duration / 2),
+    n = Math.max(40, Math.ceil(burn.duration / 2)),
+    dt = burn.duration / n,
+    direction = impulse.clone().normalize();
+  let pos = start.position,
+    vel = start.velocity;
+  for (let i = 0; i < n; i++) {
+    const now = midTime - burn.duration / 2 + i * dt,
+      push = burn.thrust / (mass - (burn.fuelRequired * (i + 0.5)) / n),
+      next = advanceCelestialOrbit(pos, vel, direction.clone().multiplyScalar(push), dt, now);
+    pos = next.pos;
+    vel = next.vel;
+  }
+  const o = bodyOrbitState(pos, vel, midTime + burn.duration / 2);
+  return circlesMoon(o) && o.periapsis > clearHeight(o.body);
+}
 export function lunarCapturePlan(vessel: LunarCaptureVessel): LunarCapturePlan {
   const time = vessel.universalTime,
     pos = centerOfMass(vessel),
@@ -112,8 +136,14 @@ export function lunarCapturePlan(vessel: LunarCaptureVessel): LunarCapturePlan {
   if (orbit.energy < 0 && orbit.apoapsis + moon.radius < moon.sphereOfInfluence)
     throw Error(about('既にモナカ重力圏内の周回軌道です'));
   if (orbit.vertical >= 0) throw Error(about('モナカの近点を通過済みです。次回の接近を計画してください'));
-  if (orbit.periapsis < 1000)
-    throw Error(about('近点がモナカに近すぎます。先に衝突を避ける軌道へ修正してください'));
+  if (orbit.periapsis < clearHeight(moon))
+    throw Error(
+      about(
+        hasAir(moon) && orbit.periapsis > 0
+          ? '近点がモナカの大気の中です。先に大気より上へ上げてください'
+          : '近点がモナカに近すぎます。先に衝突を避ける軌道へ修正してください'
+      )
+    );
   const peri = apsisPlan(orbit).periapsis;
   if (!peri || peri.time === null || !Number.isFinite(peri.time) || peri.time <= 0)
     throw Error(about('モナカの近点を通過済み、または到達時刻を求められません'));
@@ -133,7 +163,12 @@ export function lunarCapturePlan(vessel: LunarCaptureVessel): LunarCapturePlan {
   if (!burn.enough) warnings.push('現在の点火段では推進剤または噴射時間が不足');
   if (startTime - time < 60) warnings.push('噴射開始までの姿勢調整時間が不足（60秒必要）');
   const localScale = Math.sqrt((moon.radius + orbit.periapsis) ** 3 / moon.mu);
-  if (burn.duration > localScale * 0.1) warnings.push('長時間噴射のため瞬間噴射の予測との差が大きい');
+  // At a planet hundreds of metres a second have to go: a long burn is flown ahead rather than refused.
+  if (
+    burn.duration > localScale * 0.1 &&
+    !(moon.parent === SUN.id && burn.enough && staysAfter(at, impulse, burn, vessel.stats.mass, midTime))
+  )
+    warnings.push('長時間噴射のため瞬間噴射の予測との差が大きい');
   return {
     time,
     midTime,

@@ -22,6 +22,8 @@ import {MIRRORED_LAYER, PlaceEnvironment} from './place-environment.js';
 import {contentTier} from './render-quality.js';
 import {shadowBias, sunPenumbra} from './flight-shadows.js';
 import {LEG, beamsOf, standKind, STAND_HEIGHT, type Beam} from './craft-stand.js';
+import {groundPlane} from './deck-contact.js';
+import {spec} from './catalog.js';
 import {hallLight} from './hall-light.js';
 import {buildProps, PROP_KINDS, type PropKind} from './hangar-props.js';
 
@@ -58,6 +60,10 @@ type HallUniforms = {
 // the craft stands on the deck instead of hovering over it.
 const FLOOR_TOP = -0.175,
   DECK_TOP = 0.19,
+  /** How far the turntable reaches into the floor; air under a tyre; how high over the deck the shade of a foot lies. */
+  DECK_ROOT = 0.6,
+  UNDER_TYRE = 0.002,
+  SHADE_OVER = 0.006,
   KEY_DIRECTION = new T.Vector3(),
   SURFACE = {floor: 0, deck: 1, shell: 2};
 const HALL_VERTEX_PARS = /* glsl */ `
@@ -375,6 +381,10 @@ type Bay = {
   stand: T.Group;
   standMaterial: T.MeshStandardMaterial;
   standKey: string;
+  /** The soft dark under every foot of a craft that stands on its own, and what it was drawn for. */
+  prints: T.Group;
+  printMaterial: T.MeshBasicMaterial;
+  printKey: string;
 };
 let built: Bay | null = null;
 /** The craft as the camera sees it, for what stands before it. */
@@ -386,8 +396,9 @@ export function buildWorkshopBay() {
     workshopDeck = new T.Group();
   // The room's own y = 0 is the floor.
   room.position.y = FLOOR_TOP;
-  const stand = new T.Group();
-  bay.add(room, workshopDeck, stand);
+  const stand = new T.Group(),
+    prints = new T.Group();
+  bay.add(room, workshopDeck, stand, prints);
   const uniforms: HallUniforms = {
     hallNoise: {value: surfaceNoise()},
     hallOrigin: {value: new T.Vector3()},
@@ -429,10 +440,16 @@ export function buildWorkshopBay() {
   const grid = asUnderlay(new T.GridHelper(80, 80, GRID_CENTRE, GRID_LINE), uniforms);
   bay.add(grid);
   const platform = new T.Mesh(
-    new T.CylinderGeometry(4.7, 4.9, DECK_TOP - FLOOR_TOP, 96),
+    // (It goes on into the floor, so that no gap opens where it leans after the wheels.)
+    new T.CylinderGeometry(
+      4.7,
+      4.9 + (0.2 * DECK_ROOT) / (DECK_TOP - FLOOR_TOP),
+      DECK_TOP - FLOOR_TOP + DECK_ROOT,
+      96
+    ),
     hallSurface(uniforms, SURFACE.deck, T.FrontSide)
   );
-  platform.position.y = (DECK_TOP + FLOOR_TOP) / 2;
+  platform.position.y = (DECK_TOP + FLOOR_TOP - DECK_ROOT) / 2;
   platform.receiveShadow = true;
   workshopDeck.add(platform);
   // The turntable's edge is a lit guide strip: bright enough to read in the dark hall, below bloom.
@@ -485,7 +502,16 @@ export function buildWorkshopBay() {
     hallKey: '',
     stand,
     standMaterial: new T.MeshStandardMaterial({roughness: 0.55, metalness: 0.2}),
-    standKey: ''
+    standKey: '',
+    prints,
+    printMaterial: new T.MeshBasicMaterial({
+      color: '#000000',
+      alphaMap: footShade(),
+      transparent: true,
+      depthWrite: false,
+      fog: false
+    }),
+    printKey: ''
   };
 }
 let shownBay = '';
@@ -1200,6 +1226,88 @@ function glideFloor(): void {
   bay.position.y = T.MathUtils.lerp(floorGlide.from, state.workshopFloor, t * t * (3 - 2 * t));
   workshopBay().uniforms.hallOrigin.value.copy(bay.position);
 }
+/** A round shade, darkest in the middle. */
+function footShade(): T.DataTexture {
+  const n = 64,
+    data = new Uint8Array(n * n * 4);
+  for (let i = 0; i < n * n; i++) {
+    const r = Math.hypot((i % n) + 0.5 - n / 2, Math.floor(i / n) + 0.5 - n / 2) / (n / 2),
+      dark = 215 * Math.max(0, 1 - r) ** 1.4;
+    data.set([dark, dark, dark, 255], 4 * i);
+  }
+  const map = new T.DataTexture(data, n, n);
+  map.magFilter = map.minFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+/** Lists of points apart where there is a gap in them along an axis. */
+function apart(points: readonly T.Vector3[], axis: 'x' | 'z', gap: number): T.Vector3[][] {
+  const groups: T.Vector3[][] = [];
+  for (const q of [...points].sort((a, b) => a[axis] - b[axis])) {
+    const last = groups.at(-1),
+      before = last?.at(-1);
+    if (last && before && q[axis] - before[axis] < gap) last.push(q);
+    else groups.push([q]);
+  }
+  return groups;
+}
+/** Where a wheel or a leg touches the ground, every tyre by itself: what is drawn of it just over its lowest point. */
+function printsOf(id: string): {x: number; z: number; wide: number; long: number}[] {
+  const points: T.Vector3[] = [];
+  objects.get(id)?.traverseVisible(m => {
+    if (!(m instanceof T.Mesh)) return;
+    const from: unknown = m.geometry.getAttribute('position');
+    if (!(from instanceof T.BufferAttribute || from instanceof T.InterleavedBufferAttribute)) return;
+    for (let i = 0; i < from.count; i++)
+      points.push(new T.Vector3().fromBufferAttribute(from, i).applyMatrix4(m.matrixWorld));
+  });
+  const low = points.reduce((y, q) => Math.min(y, q.y), Infinity);
+  return apart(
+    points.filter(q => q.y < low + 0.05),
+    'z',
+    0.3
+  )
+    .flatMap(axle => apart(axle, 'x', 0.3))
+    .map(tyre => {
+      const {min, max} = new T.Box3().setFromPoints(tyre);
+      return {x: (min.x + max.x) / 2, z: (min.z + max.z) / 2, wide: max.x - min.x, long: max.z - min.z};
+    });
+}
+/** Sets the turntable under the wheels, each of them on it, with its shade; without wheels it is level. */
+function setDeck(parts: Bay, own: boolean, origin: readonly number[]): void {
+  const {workshopDeck, prints, printMaterial, shaftGeometry} = parts,
+    plane = own ? groundPlane(state.parts) : null,
+    [x, y, z] = origin,
+    key = JSON.stringify([plane && state.parts.map(p => [p.type, p.p, p.r]), origin]);
+  for (const o of [workshopDeck, prints]) {
+    o.rotation.x = plane ? -Math.atan(plane.rise) : 0;
+    o.position.y = plane ? plane.height + plane.rise * z - UNDER_TYRE - (y + DECK_TOP) : 0;
+  }
+  if (key === parts.printKey) return;
+  parts.printKey = key;
+  for (const old of [...prints.children]) {
+    old.removeFromParent();
+    if (old instanceof T.InstancedMesh) old.dispose();
+  }
+  if (!plane) return;
+  // The shade is wider than what touches, as the tyre bends away over it.
+  const feet = state.parts
+      .filter(p => spec(p).wheel || LEG.test(p.type))
+      .flatMap(p => printsOf(p.id))
+      .map(f => ({...f, wide: 1.35 * f.wide + 0.12, long: 1.35 * f.long + 0.12})),
+    mesh = new T.InstancedMesh(shaftGeometry, printMaterial, feet.length),
+    at = new T.Object3D();
+  if (!feet.length) return;
+  for (const [i, f] of feet.entries()) {
+    at.position.set(f.x - x, DECK_TOP + SHADE_OVER, f.z - z);
+    at.rotation.x = -Math.PI / 2;
+    at.scale.set(f.wide, f.long, 1);
+    at.updateMatrix();
+    mesh.setMatrixAt(i, at.matrix);
+  }
+  mesh.renderOrder = 1;
+  prints.add(mesh);
+}
 const STAND_LOOK = {steel: STEEL, paint: SAFETY, pad: '#1b1e20'} as const;
 function drawStand(parts: Bay, beams: readonly Beam[], origin: readonly number[]): void {
   const {stand, standMaterial, boxGeometry, roundGeometry} = parts,
@@ -1261,6 +1369,7 @@ export function updateWorkshop() {
   state.workshopFloor = layout.origin[1];
   floorGlide = {from: before, start: performance.now()};
   drawStand(parts, beamsOf(state.parts, kind, layout.origin[1] + DECK_TOP), layout.origin);
+  setDeck(parts, kind === 'own', layout.origin);
   uniforms.hallOrigin.value.copy(bay.position);
   workshopDeck.scale.set(layout.platformScale, 1, layout.platformScale);
   const top = bounds.isEmpty() ? 5 : Math.max(5, Math.ceil((bounds.max.y - layout.origin[1]) / 2.5) * 2.5),

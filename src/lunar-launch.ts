@@ -5,7 +5,7 @@ import {ascentPlane, joinedPlane} from './ascent-plane.js';
 import {ignitionReadiness, inFlight} from './ascent-readiness.js';
 import {formatAltitude} from './ascent-status.js';
 import {burnStages} from './burn-estimate.js';
-import {MOON, PRIMARY, SUN, satelliteById, type Satellite} from './bodies.js';
+import {MOON, PRIMARY, SUN, planetOfMoon, satelliteById, type Satellite} from './bodies.js';
 import {nextWindow} from './planet-transfer.js';
 import {named} from './body-names.js';
 import {bodyState, bodyUp, referenceBody} from './celestial.js';
@@ -23,10 +23,11 @@ import {
 } from './homeward-window.js';
 import {Thrust} from './lander-guidance.js';
 import {apsides, planClimb} from './lunar-launch-law.js';
-import {LAUNCH_TOLERANCE, LunarLaunchPilot, launchMotion} from './lunar-launch-pilot.js';
+import {LAUNCH_TOLERANCE, LunarLaunchPilot, climbAir, launchMotion} from './lunar-launch-pilot.js';
 import {lunarLaunchSettings, type LunarLaunchSettings} from './lunar-launch-settings.js';
 import {searchLunarReturn} from './lunar-return.js';
 import {standHeight} from './rocket-landing.js';
+import {reliefAt} from './terrain.js';
 import {solidUnspent} from './resources.js';
 /** Seconds from the start until the burn for home could come: the way up, half a round and the planning. */
 const HOME_AFTER = 2400;
@@ -125,7 +126,7 @@ export function wayHome(normal: T.Vector3, altitude: number, time: number, body:
         moon.position.add(side.multiplyScalar(r)),
         moon.velocity.add(along.multiplyScalar(Math.sqrt(body.mu / r))),
         then,
-        {phases: 24}
+        {phases: 24, ...(planetOfMoon(body.id) && {targetPeriapsis: planetOfMoon(body.id)?.guide.mend.aim})}
       ).deltaV,
       wait
     };
@@ -151,12 +152,14 @@ export function homeBudget(
   time: number,
   moon: Satellite = MOON
 ): HomeBudget | null {
+  // (From a moon of another planet the way home is a voyage of its own.)
+  if (planetOfMoon(moon.id)) return null;
   const stages = burnStages(f),
     left = stages.reduce((sum, s) => sum + s.dv, 0) - spent,
     up = site.clone().normalize(),
     asked = lunarLaunchSettings(f, moon),
     plane = homewardPlane(up, time + HOME_AFTER, moon),
-    ground = moon.radius + standHeight(f),
+    ground = moon.radius + reliefAt(up, moon) + standHeight(f),
     after = () => {
       const thrust = new Thrust(stages, 1, true);
       thrust.burn(spent);
@@ -167,7 +170,9 @@ export function homeBudget(
       after,
       moon.radius + asked.altitude,
       moon,
-      ground
+      ground,
+      undefined,
+      climbAir(f, moon, null, 0)
     ),
     home = wayHome(ascentPlane(up, plane.inclination, plane.south), asked.altitude, time, moon);
   return climb && Number.isFinite(home.deltaV)

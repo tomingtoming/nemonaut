@@ -4,6 +4,7 @@ import {showBrakeState} from './flight-controls.js';
 // autopilot. No import-time side effects (the storage key is a constant string); app.ts calls wireQuickSave.
 import {QUICK_SAVE_KEY as flightSaveKey, MAX_QUICK_SAVE_LENGTH} from './game-storage.js';
 import {readSave, saveText} from './paint-save.js';
+import {SET_DOWN, craftSetDown} from './set-down.js';
 import {worldFromFlight} from './world-save.js';
 import {loadFlight, type SavedFlight} from './flight-save.js';
 import {savedDemo, stoppedPilots} from './pilot-release.js';
@@ -77,8 +78,10 @@ export function restoreFlight(data: SavedFlight) {
   };
   let restored;
   try {
+    craftSetDown();
     const restoredWorld = worldFromFlight(data);
     restored = loadFlight(data);
+    const moved = craftSetDown() > 0;
     // The switch for fine steering is the player's, not the flight's: loading leaves it alone.
     const precise = !!state.flight && precisionOn();
     if (state.flight) endFlight();
@@ -114,6 +117,7 @@ export function restoreFlight(data: SavedFlight) {
       '飛行を復元しました · 一時停止 · T+ ' +
         formatDuration(restoredFlight.time) +
         (stopped.length ? ' · 自動操縦は停止：' + stopped.join('・') : '') +
+        (moved ? ' · ' + SET_DOWN : '') +
         (demo ? ' · 実演はなくなりました。続きは「' + demo + '」で飛べます' : '')
     );
     // An ascent or a burn that was flying at the save can go on from here: the indicator offers it.

@@ -38,7 +38,7 @@ import {
 } from './coast-orbit.js';
 import {powerStep, type PowerPart, type PowerReading, type ChargeMap} from './power.js';
 import {THERMAL, type ThermalState, type ThermalMap} from './thermal.js';
-import {atmosphere} from './planet.js';
+import {VACUUM, bodyAir} from './planet.js';
 import {engineBurn} from './resources.js';
 import {centerOfMass} from './center-of-mass.js';
 
@@ -194,10 +194,11 @@ function deadline(v: BurnScheduleVessel, passed?: CoastOptions['passed']): numbe
   return burn ? burn.cutoff + 15 : Infinity;
 }
 
-export function coastSurfaceMargin(v: CoastMarginVessel): number {
+/** `powered`: for a craft that lands by its engine although there is air. */
+export function coastSurfaceMargin(v: CoastMarginVessel, powered = false): number {
   const o = bodyOrbitState(center(v), v.vel, v.universalTime),
     fall = Math.max(0, -o.vertical);
-  if (hasAir(o.body) || fall < 5) return 1000;
+  if ((hasAir(o.body) && !powered) || fall < 5) return 1000;
   const thrust = [
       ...engineBurn(
         v.networks,
@@ -546,10 +547,7 @@ export function advanceWorldCoast(
       const next = drift(dt),
         turn = parked ? surfaceOrientation(dt, body) : new T.Quaternion(),
         q = v.q.clone().premultiply(turn),
-        air =
-          parked && body.id === 'planet'
-            ? atmosphere(c.distanceTo(start.position) - body.radius)
-            : {density: 0, pressure: 0, temperature: 3};
+        air = parked ? bodyAir(body, c.distanceTo(start.position) - body.radius) : VACUUM;
       const charge = new Map<string, number>(v.charge),
         thermal = new Map<string, ThermalState>([...v.thermal].map(([id, s]) => [id, {...s}])),
         observations = new Map<string, ObservationState>(

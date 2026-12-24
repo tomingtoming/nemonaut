@@ -74,6 +74,7 @@ import {sasCaption} from './attitude-state.js';
 import {formatAltitude, formatFixed} from './orbit-readout.js';
 import {formatDuration} from './orbit-plan.js';
 import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
+import {groundHeight} from './terrain.js';
 import {state} from './app-state.js';
 import {stayInHall, stepView} from './workshop-view.js';
 import {showing} from './hall-light.js';
@@ -332,7 +333,7 @@ export function startFrameLoop(
                   ? -Infinity
                   : Math.max(1000, flown.orbit?.body.atmosphereTop ?? 70000),
               chute:
-                hangsFromChute(flown) && flown.orbit?.bodyId === 'planet' && !(flown.orbit.altitude > 70000)
+                hangsFromChute(flown) && flown.orbit && flown.orbit.altitude <= flown.orbit.body.atmosphereTop
                   ? level
                   : null,
               throttle: flown.throttle,
@@ -741,9 +742,10 @@ export function startFrameLoop(
     if (state.flight) {
       const time = state.flight.universalTime,
         body = referenceBody(controls.target, time),
-        targetAltitude = bodyAltitude(controls.target, time);
+        ground = groundHeight(controls.target, time, body),
+        targetAltitude = bodyAltitude(controls.target, time) - ground;
       controls.maxPolarAngle = groundPolarLimit(
-        body.radius,
+        body.radius + ground,
         targetAltitude,
         camera.position.distanceTo(controls.target),
         Math.max(CAMERA_GROUND_MARGIN, camera.near * 2),
@@ -761,7 +763,11 @@ export function startFrameLoop(
     if (state.flight) {
       const body = referenceBody(controls.target, state.flight.universalTime);
       if (!overWater(camera.position, state.flight.universalTime, body))
-        constrainSurfaceCamera(controls, bodyState(body, state.flight.universalTime).position, body.radius);
+        constrainSurfaceCamera(
+          controls,
+          bodyState(body, state.flight.universalTime).position,
+          body.radius + groundHeight(camera.position, state.flight.universalTime, body)
+        );
     }
     if (!state.flight) updatePlacementCopies();
     showAside(!state.flight && !showing(), asideInHand());

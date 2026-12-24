@@ -8,6 +8,7 @@ import {bodyState, bodyUp, bodyOrbitState} from './celestial.js';
 import {
   FlightScenery,
   MOON_NOISE_FRAME,
+  SOLID_EDGES,
   moonMaterial,
   setMoonCap,
   setMoonRelief,
@@ -15,6 +16,8 @@ import {
   surfaceMaterial
 } from './flight-scenery.js';
 import {bodyGround, type BodyGround} from './body-ground.js';
+import {solidGround} from './solid-ground.js';
+import {HIGHEST, groundHeight as azukiHeight} from './azuki-ground.js';
 import {moonRocks, type MoonRocks} from './moon-rocks.js';
 import {CAP_COARSE_GROWTH, CAP_FINE_FROM, CAP_GROWTH, CAP_RING_MAX, CAP_SPOKES} from './surface-shaders.js';
 import {warmNoise} from './sky-noise.js';
@@ -40,6 +43,8 @@ interface MoonView {
   globeMaterial: T.Material;
   patch: T.Mesh;
   patchMaterial: T.Material;
+  /** The rings of that cap (m from the craft). */
+  rings: readonly number[];
   /** What the cap covers of the standing ground now. */
   cap: {up: T.Vector3; reach: number} | null;
 }
@@ -61,7 +66,9 @@ const PATCH_EXTENT = 0.62,
   // The globe is cut out a little inside the cap's rim so the two overlap.
   PATCH_CUT = Math.cos(PATCH_EXTENT - 0.012);
 /** How far the Moon's cap reaches from the craft in metres: to the farthest hills one sees from the ground. */
-const MOON_CAP = 32000;
+const MOON_CAP = 32000,
+  /** On a small body the cap ends at this share of its radius, where the ground bends away. */
+  capOf = (radius: number): number => Math.min(MOON_CAP, radius * 0.6);
 /** The rings of a surface cap: their distances from the craft in metres, out to `extent`. */
 function capRings(extent: number): number[] {
   const arcs: number[] = [];
@@ -198,17 +205,30 @@ function* worldStages(time: number): Generator<void, void, void> {
   for (const moon of WORLDS) {
     const globeMaterial = moonMaterial({tier, ground: true, moon}),
       patchMaterial = moonMaterial({tier, relief: true, moon}),
-      ground = bodyGround(moon.radius, globeMaterial, moon.surface.highest),
+      solid = moon.surface.look === 'red',
+      ground = solid
+        ? solidGround(moon.radius, globeMaterial, azukiHeight, HIGHEST, SOLID_EDGES[tier])
+        : bodyGround(moon.radius, globeMaterial, moon.surface.highest),
       globe = ground.mesh,
-      patch = new T.Mesh(surfaceCap(moon.radius, MOON_CAP), patchMaterial);
+      patch = new T.Mesh(surfaceCap(moon.radius, capOf(moon.radius)), patchMaterial);
     globe.layers.set(1);
     globe.renderOrder = 6;
+    globe.receiveShadow = solid;
     patch.receiveShadow = true;
     patch.frustumCulled = false;
     patch.visible = false;
     patch.renderOrder = 5;
     scenery.track(globeMaterial, patchMaterial);
-    moonViews.push({moon, ground, globe, globeMaterial, patch, patchMaterial, cap: null});
+    moonViews.push({
+      moon,
+      ground,
+      globe,
+      globeMaterial,
+      patch,
+      patchMaterial,
+      rings: capRings(capOf(moon.radius)),
+      cap: null
+    });
     testWorld.add(globe, patch);
     yield;
   }
@@ -291,8 +311,8 @@ function placeCap(cap: T.Mesh, up: T.Vector3, radius: number, center: T.Vector3)
 export function viewMoonGround(eye: T.PerspectiveCamera): void {
   for (const {ground, globe, cap} of moonViews) if (globe.visible) ground.view(eye, globe.position, cap);
 }
-const moonEye = new T.Vector3();
-const moonRings = capRings(MOON_CAP);
+const moonEye = new T.Vector3(),
+  moonBack = new T.Quaternion();
 /**
  * A moon: its standing ground (body-ground.ts) and, near it, the cap under the craft (`up` is null while the
  * craft belongs to the planet). The cap is exact where the craft stands and carries the fine shapes, but what
@@ -304,7 +324,7 @@ function updateMoonGround(
   craft: T.Vector3,
   camera: T.PerspectiveCamera
 ) {
-  const {moon, ground, globe, globeMaterial, patch, patchMaterial} = view,
+  const {moon, ground, globe, globeMaterial, patch, patchMaterial, rings: moonRings} = view,
     center = globe.position,
     height = craft.distanceTo(center) - moon.radius,
     eyeHeight = camera.position.distanceTo(center) - moon.radius;
@@ -312,9 +332,25 @@ function updateMoonGround(
     patch.visible = globe.visible = false;
     return;
   }
+  // A solid ground is one mesh from the feet of a craft to the horizon.
+  if (moon.surface.look === 'red') {
+    view.cap = null;
+    patch.visible = false;
+    ground.view(camera, center);
+    if (rocks && up) {
+      rocks.mesh.visible = true;
+      rocks.view(
+        rockEye.copy(camera.position).sub(center),
+        rockCraft.copy(flightCenter()).sub(center),
+        moon,
+        globe.quaternion
+      );
+    }
+    return;
+  }
   let ring = -1;
   if (up) {
-    const reach = MOON_CAP * Math.max(0, 1 - Math.max(0, height - 100) / 2400) ** 2.5;
+    const reach = capOf(moon.radius) * Math.max(0, 1 - Math.max(0, height - 100) / 2400) ** 2.5;
     while (ring + 1 < moonRings.length && moonRings[ring + 1] <= reach) ring++;
     if (moonRings[Math.max(ring, 0)] < 300) ring = -1;
   }
@@ -328,11 +364,20 @@ function updateMoonGround(
   }
   if (rocks && up) {
     rocks.mesh.visible = true;
-    rocks.view(rockEye.copy(camera.position).sub(center), rockCraft.copy(flightCenter()).sub(center), moon);
+    rocks.view(
+      rockEye.copy(camera.position).sub(center),
+      rockCraft.copy(flightCenter()).sub(center),
+      moon,
+      globe.quaternion
+    );
   }
   setMoonRelief(
     [globeMaterial, patchMaterial],
-    moonEye.copy(camera.position).sub(center).normalize(),
+    moonEye
+      .copy(camera.position)
+      .sub(center)
+      .applyQuaternion(moonBack.copy(globe.quaternion).invert())
+      .normalize(),
     eyeHeight,
     height,
     // (what lies well under the cap is not drawn at all)

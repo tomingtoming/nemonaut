@@ -3,7 +3,7 @@
 // Written for a first flight on the home planet; other starts (orbit, the Moon, boats) get nothing.
 // Pure: no DOM, no state.
 import {PLANET} from './planet.js';
-import {MOON, type Satellite} from './bodies.js';
+import {MOON, hasAir, type Satellite} from './bodies.js';
 import {named} from './body-names.js';
 import {spec, type Part} from './catalog.js';
 import type {Prompt} from './flight-prompt.js';
@@ -214,7 +214,8 @@ function promptFor(i: GuideInput): GuidePrompt | null {
       ? {key: i.touch ? '全推力' : 'Z', text: '母星へ帰るときは、全開で離陸。まっすぐ上へ'}
       : null;
   if (i.guided && !i.onGround) return climbPrompt(i, i.touch ? '次段' : 'Space', isDry(i));
-  if (!i.fromHome) return i.onGround ? null : (burnCoach(i) ?? entryPrompt(i) ?? sightPrompt(i));
+  if (!i.fromHome)
+    return i.onGround ? null : (burnCoach(i) ?? thinAirPrompt(i) ?? entryPrompt(i) ?? sightPrompt(i));
   if (!i.rocket && !i.aircraft) return null;
   if (!i.rocket) {
     if (i.onGround && i.rollingOut)
@@ -416,6 +417,20 @@ function fallPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt 
       level: 'warn'
     };
   return dry ? {key: stageKey, text: '降下中 · 次の段のエンジンに点火して上昇へ戻す', level: 'warn'} : null;
+}
+/** Down through the thin air of another world under a parachute: it slows the craft, but not enough to land. */
+function thinAirPrompt(i: GuideInput): GuidePrompt | null {
+  if (!i.about || !hasAir(i.about) || i.altitude > i.about.atmosphereTop || i.vertical > -5 || i.thrusting)
+    return null;
+  return i.chute === 'open'
+    ? {
+        key: '',
+        text: '空気が薄く、パラシュートだけでは止まれません。地面の手前でエンジンを噴いて減速',
+        level: 'warn'
+      }
+    : i.chute === 'armed'
+      ? {key: '', text: 'パラシュート待機中：高度5 kmより下で、十分に遅くなるとひらきます'}
+      : null;
 }
 /** The way home, once it is one (`returning`). */
 function returnPrompt(i: GuideInput, stageKey: string): GuidePrompt | null {

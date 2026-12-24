@@ -2,6 +2,7 @@ import {fleet, canControl} from './fleet.js';
 import {relativeState, type NavigationVessel} from './relative-navigation.js';
 import {centerOfMass} from './center-of-mass.js';
 import {bodyOrbitState, type OrbitState} from './celestial.js';
+import {standsIn} from './surface-point.js';
 import {playerName} from './player-name.js';
 export interface MapVessel extends NavigationVessel {
   detached: MapVessel[];
@@ -19,6 +20,8 @@ export interface MapVesselEntry {
   orbit: OrbitState;
   stopped: boolean | undefined;
   landed: boolean;
+  /** 'シルコ砂海 · ' where it stands on named ground. */
+  place: string;
   crashed: boolean;
   /** It has a working control unit: the player can take control of it. */
   controllable: boolean;
@@ -40,6 +43,7 @@ export function mapVessels(root: MapVessel): MapVesselEntry[] {
         orbit: bodyOrbitState(position, v.vel, v.universalTime),
         stopped: v.landed || v.crashed,
         landed: !!v.landed,
+        place: v.landed ? standsIn(v) : '',
         crashed: !!v.crashed,
         controllable: canControl(v),
         target: root.navigationTarget === v,

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {terminalBurnThrottle} from './maneuver-thrust-profile.js';
-import {orbitingById, satelliteById, homeMoonById} from './bodies.js';
+import {PRIMARY, orbitingById, planetOfMoon, satelliteById, homeMoonById, type Satellite} from './bodies.js';
 import {named} from './body-names.js';
 import {
   bodyState,
@@ -119,7 +119,7 @@ export function returnCandidate(
 ): ReturnCandidate | null {
   if (!Number.isFinite(deltaV) || deltaV <= 0) throw Error('帰還噴射量が不正です');
   const orbit = bodyOrbitState(position, velocity, time);
-  if (!homeMoonById(orbit.bodyId)) return null;
+  if (!homeMoonById(orbit.bodyId) && !planetOfMoon(orbit.bodyId)) return null;
   const impulse = orbit.relativeVelocity.clone().normalize().multiplyScalar(deltaV),
     afterVelocity = velocity.clone().add(impulse),
     exit = lunarEscape(position, afterVelocity, time);
@@ -127,6 +127,11 @@ export function returnCandidate(
   return {time, position: position.clone(), velocity: velocity.clone(), impulse, afterVelocity, deltaV, exit};
 }
 
+/** Whether a lowest point (m) is one to come back at: in the air of home, or over that of another planet. */
+const within = (periapsis: number, planet: Satellite | null): boolean =>
+  planet
+    ? periapsis > planet.guide.pass[0] && periapsis < planet.guide.pass[1]
+    : periapsis >= 10000 && periapsis < PLANET.atmosphereTop;
 // A bounded first search over one orbit. Refinement changes burn magnitude,
 // preserving the sampled orbital phase and the actual lunar orbital plane.
 export function searchLunarReturn(
@@ -137,8 +142,7 @@ export function searchLunarReturn(
 ): LunarReturnSearch {
   if (
     !Number.isFinite(targetPeriapsis) ||
-    targetPeriapsis < 10000 ||
-    targetPeriapsis >= PLANET.atmosphereTop ||
+    !within(targetPeriapsis, planetOfMoon(referenceBody(position, time).id)) ||
     !Number.isInteger(phases) ||
     phases < 8 ||
     phases > 192 ||
@@ -188,7 +192,12 @@ export function searchLunarReturn(
       prior = candidate;
     }
   }
-  if (!best) throw Error('この軌道では探索範囲内に母星帰還案が見つかりません');
+  if (!best)
+    throw Error(
+      planetOfMoon(orbit.bodyId)
+        ? named('この軌道からモナカを回る軌道へ戻る噴射は見つかりません', planetOfMoon(orbit.bodyId))
+        : 'この軌道では探索範囲内に母星帰還案が見つかりません'
+    );
   return {...best, plannedAt: time, targetPeriapsis};
 }
 
@@ -346,6 +355,7 @@ export function lunarReturnPlan(
   if (!plan.burn.enough) plan.warnings.push('現在の点火段では推進剤が不足しています');
   if (plan.startTime - vessel.universalTime < 60) plan.warnings.push('姿勢調整の60秒を確保できません');
   const orbit = bodyOrbitState(plan.position, plan.velocity, plan.time);
+  const planet = planetOfMoon(orbit.bodyId);
   if (plan.burn.duration > Math.sqrt(orbit.r.length() ** 3 / orbit.body.mu) * 0.1)
     plan.warnings.push('噴射が長すぎてこの帰還案の適用範囲を越えます');
   plan.finite = plan.warnings.length ? null : predictReturnBurn(vessel, plan);
@@ -353,10 +363,13 @@ export function lunarReturnPlan(
     !plan.finite ||
     plan.finite.exit.orbit.energy >= 0 ||
     plan.finite.exit.orbit.vertical >= 0 ||
-    plan.finite.exit.orbit.periapsis < 10000 ||
-    plan.finite.exit.orbit.periapsis >= PLANET.atmosphereTop
+    !within(plan.finite.exit.orbit.periapsis, planet)
   )
-    plan.warnings.push('有限時間の噴射では母星の大気へ安全に接近する範囲に入りません');
+    plan.warnings.push(
+      planet
+        ? named('有限時間の噴射では、モナカを回る安全な軌道に入りません', planet)
+        : '有限時間の噴射では母星の大気へ安全に接近する範囲に入りません'
+    );
   plan.ready = plan.warnings.length === 0;
   return plan;
 }
@@ -369,6 +382,7 @@ export function lunarReturnNode(
   if (plan.plannedAt !== vessel.universalTime) throw Error('時刻が進んだため帰還案を再計算してください');
   const finite = plan.finite;
   if (!finite) throw Error('有限噴射の帰還予測がありません');
+  const back = finite.exit.orbit.bodyId;
   return {
     universalTime: plan.startTime,
     time: vessel.time + plan.startTime - vessel.universalTime,
@@ -377,13 +391,26 @@ export function lunarReturnNode(
     impulse: plan.impulse.toArray(),
     remaining: plan.impulse.toArray(),
     complete: false,
-    returnPlan: {
-      targetPeriapsis: plan.targetPeriapsis,
-      midTime: plan.time,
-      duration: plan.burn.duration,
-      deltaV: plan.deltaV,
-      predictedPeriapsis: finite.exit.orbit.periapsis,
-      exitTime: finite.exit.time
-    }
+    // Back to another planet it is a departure to there.
+    ...(back !== PRIMARY.id
+      ? {
+          departure: {
+            midTime: plan.time,
+            duration: plan.burn.duration,
+            deltaV: plan.deltaV,
+            periapsis: finite.exit.orbit.periapsis,
+            body: back
+          }
+        }
+      : {
+          returnPlan: {
+            targetPeriapsis: plan.targetPeriapsis,
+            midTime: plan.time,
+            duration: plan.burn.duration,
+            deltaV: plan.deltaV,
+            predictedPeriapsis: finite.exit.orbit.periapsis,
+            exitTime: finite.exit.time
+          }
+        })
   };
 }

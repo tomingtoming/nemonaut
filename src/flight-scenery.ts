@@ -22,6 +22,8 @@ import {
 } from './atmosphere.js';
 import {MIRRORED_LAYER, PlaceEnvironment, type PlaceView} from './place-environment.js';
 import {iceGLSL, iceParsGLSL} from './ice-ground.js';
+import {HAZE, dustBefore, dustSun} from './red-air.js';
+import {redGLSL, redParsGLSL, redVertexGLSL, redVertexParsGLSL} from './red-ground.js';
 import {currentEnvironment} from './hangar-environment.js';
 import {craterTable, noiseTextures} from './sky-noise.js';
 import {coastGLSL} from './coast.js';
@@ -131,6 +133,9 @@ export const CITY_LIGHTS = true;
 /** Tiers whose ground takes the 2D detail tiles, and how many scales of them. */
 const GROUND_DETAIL: Record<RenderTier, number> = {low: 0, medium: 1, high: 2};
 
+/** Edges to a side of the tiles of a solid ground (solid-ground.ts). */
+export const SOLID_EDGES: Record<RenderTier, number> = {low: 12, medium: 16, high: 20};
+
 export type BodyKind = 'planet' | 'moon';
 export interface BodyMaterialOptions {
   tier?: RenderTier;
@@ -171,6 +176,8 @@ interface BodyUniforms {
   moonDir: T.IUniform<T.Vector3>;
   moonLight: T.IUniform<number>;
   camTile: T.IUniform<T.Vector3>;
+  /** What the dusty air of a planet puts before one of its moons: light, and the share that comes through. */
+  throughDust: T.IUniform<T.Vector4>;
   siteEye: T.IUniform<T.Vector3>;
 }
 /**
@@ -239,15 +246,18 @@ function bodyMaterial(
       moonDir: {value: new T.Vector3(0, 1, 0)},
       moonLight: {value: 0},
       camTile: {value: new T.Vector3()},
+      throughDust: {value: new T.Vector4(0, 0, 0, 1)},
       siteEye: {value: new T.Vector3(0, 1e9, 0)}
     };
   bodyUniforms.set(material, uniforms);
   const planet = kind === 'planet',
     ice = !planet && moon.surface.look === 'ice',
+    // Hills that are there for the physics too: a mesh of its own (solid-ground.ts) and nothing of the Moon's relief.
+    red = !planet && moon.surface.look === 'red',
     cloudy = planet && clouds,
     // The globes are only seen from far above: the tiles' mipmaps would have faded to nothing there.
     // (Ice has no loose ground to lay the tiles on.)
-    detail = globe ? 0 : Math.min(GROUND_DETAIL[tier], ice ? 1 : 2),
+    detail = globe ? 0 : Math.min(GROUND_DETAIL[tier], ice || red ? 1 : 2),
     // The shade of the woods around the launch site (scenery-vegetation.ts): not on `low`, which draws few trees.
     canopied = planet && !globe && tier !== 'low';
   material.onBeforeCompile = shader => {
@@ -275,6 +285,7 @@ function bodyMaterial(
       moonDir: uniforms.moonDir,
       moonLight: uniforms.moonLight,
       camTile: uniforms.camTile,
+      throughDust: uniforms.throughDust,
       siteEye: uniforms.siteEye,
       lookGain: terrainView.look,
       ...cloudView,
@@ -296,7 +307,7 @@ function bodyMaterial(
     if (detail) {
       const tiles = groundTextures();
       shader.uniforms.turfMap = {value: tiles.turf};
-      shader.uniforms.earthMap = {value: planet ? tiles.earth : tiles.regolith};
+      shader.uniforms.earthMap = {value: planet || red ? tiles.earth : tiles.regolith};
     }
     shader.fragmentShader =
       defines(DETAIL[tier].surface, tier, cloudy) +
@@ -306,7 +317,7 @@ function bodyMaterial(
       (detail ? `#define GROUND_DETAIL ${detail}\n` : '') +
       (ice ? '#define ICE_GROUND\n' : '') +
       (canopied ? '#define CANOPY_SHADE\n' : '') +
-      ((relief || ground) && tier !== 'low' ? '#define BODY_RELIEF\n' : '') +
+      ((relief || ground) && !red && tier !== 'low' ? '#define BODY_RELIEF\n' : '') +
       // The rims' shadows in the Moon's craters; `low` keeps its old cost there.
       (!planet && tier !== 'low' ? '#define CRATER_SHADOWS\n' : '') +
       bodyParsGLSL +
@@ -316,13 +327,23 @@ function bodyMaterial(
       skyAmbientGLSL +
       (planet
         ? cloudGLSL + waterGLSL + coastGLSL + siteGroundGLSL + meadowGLSL
-        : craterGLSL + (ice ? iceParsGLSL : '')) +
+        : craterGLSL + (ice ? iceParsGLSL : red ? redParsGLSL : '')) +
       (canopied ? canopyGLSL : '') +
-      ((relief || ground) && tier !== 'low' ? (planet ? planetReliefSlopeGLSL : moonReliefSlopeGLSL) : '') +
+      ((relief || ground) && !red && tier !== 'low'
+        ? planet
+          ? planetReliefSlopeGLSL
+          : moonReliefSlopeGLSL
+        : '') +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
-        (planet ? planetGLSL : ice ? iceGLSL : airlessGLSL) + '#include <opaque_fragment>'
+        (planet ? planetGLSL : ice ? iceGLSL : red ? redGLSL : airlessGLSL) + '#include <opaque_fragment>'
       );
+    if (red) {
+      shader.vertexShader =
+        redVertexParsGLSL(SOLID_EDGES[tier]) +
+        shader.vertexShader.replace('#include <project_vertex>', redVertexGLSL(SOLID_EDGES[tier]));
+      return;
+    }
     if (ground && mainDepthEncoding() !== 'reversed')
       shader.fragmentShader =
         'uniform float groundCut;\n' +
@@ -345,7 +366,9 @@ function bodyMaterial(
           );
   };
   material.customProgramCacheKey = () =>
-    ['body', kind, ice ? 'ice' : '', tier, globe, cloudy, relief, ground, CITY_LIGHTS].join('-');
+    ['body', kind, ice ? 'ice' : red ? 'red' : '', tier, globe, cloudy, relief, ground, CITY_LIGHTS].join(
+      '-'
+    );
   return material;
 }
 /** The planet's surface: land, sea and (unless switched off) the cloud layer seen from above. */
@@ -399,7 +422,8 @@ function moonHighland(up: T.Vector3, {radius, surface}: Satellite): number {
   return ((surface.hills[0] * sum) / 7) * (1 - surface.level * plainAt(highlandAt, surface));
 }
 /**
- * Tells the materials that draw the Moon's hills where the eye is: its direction from the Moon's centre and
+ * Tells the materials that draw the Moon's hills where the eye is: its direction from the Moon's centre (in the
+ * Moon's own axes) and
  * its height, and the height of the craft it follows, which counts instead where the two are together
  * (metres); `fold` is what the standing ground's view() gave. From a few kilometres up everything here depends on heights alone, so a craft that flies level
  * leaves the hills as they are; see moonReliefVertexGLSL for what the numbers do.
@@ -451,6 +475,8 @@ export interface BodyMedium {
   hazeDensity: number;
   moonDir: T.Vector3;
   moonLight: number;
+  /** The eye is under dusty air: straight up there, the eye's height, the sun's (sine). */
+  dust?: {up: T.Vector3; high: number; mu: number; body: string} | null;
 }
 /**
  * A body's centre from the eye, for a shader. Its single precision loses a planet's limb from a million
@@ -510,7 +536,17 @@ export function viewBody(
     own.y - (uniforms.kind === 'moon' ? uniforms.moon.radius : PLANET.radius),
     own.z
   );
-  if (uniforms.kind === 'moon') return;
+  if (uniforms.kind === 'moon') {
+    const dust = water?.dust;
+    uniforms.throughDust.value.set(0, 0, 0, 1);
+    if (dust && uniforms.moon.id !== dust.body) {
+      const to = moon.clone().sub(eye).normalize(),
+        {light, through} = dustBefore(to.dot(dust.up), dust.high, dust.mu, to.dot(SUNLIGHT));
+      const [r, g, b] = light.map(v => v * SUN_LIGHT);
+      uniforms.throughDust.value.set(r, g, b, through);
+    }
+    return;
+  }
   uniforms.surfaceTime.value = wrap(time, WAVE_PERIOD);
   const clouds = cloudClock(time);
   uniforms.cloudFrame.value.copy(clouds.frame);
@@ -621,6 +657,8 @@ export interface SkyUniforms {
   skyGain: T.IUniform<number>;
   hazeColor: T.IUniform<T.Color>;
   hazeDensity: T.IUniform<number>;
+  /** The eye's height over a near ball with dusty air, and its radius; radius 0 where there is none. */
+  redAir: T.IUniform<T.Vector2>;
   waterColor: T.IUniform<T.Color>;
   starVis: T.IUniform<number>;
   skyTime: T.IUniform<number>;
@@ -795,6 +833,7 @@ export class FlightScenery {
         skyGain: {value: skyGain(0)},
         hazeColor: {value: new T.Color(0, 0, 0)},
         hazeDensity: {value: 0},
+        redAir: {value: new T.Vector2()},
         waterColor: {value: new T.Color(0, 0, 0)},
         starVis: {value: 0},
         skyTime: {value: 0},
@@ -905,6 +944,18 @@ export class FlightScenery {
     // The Milky Way gains them only under air: in space the view is exposed for a sunlit planet at any
     // hour (flight-lighting's SPACE look), and a glow that bright reads as fog over the black.
     u.starVis.value *= T.MathUtils.lerp(MILKY_WAY_IN_SPACE, dark, Math.min(1, air * 4));
+    // Azuki's dust by day hides them too, up to some 25 km.
+    const dusty = nearGround.look === 'red',
+      dustHigh = u.moonRel.value.length() - nearRadius,
+      dustMu = dusty ? -u.moonRel.value.dot(SUNLIGHT) / u.moonRel.value.length() : 0,
+      dustDay = T.MathUtils.smoothstep(dustMu, -0.2, 0.05),
+      dustAir = dusty ? Math.exp(-Math.max(dustHigh, 0) / HAZE.height) : 0;
+    u.redAir.value.set(dustHigh, dusty ? nearRadius : 0);
+    if (dusty) {
+      const seen = 1 - dustDay * T.MathUtils.smoothstep(dustAir, 0.004, 0.05);
+      this.stars.material.opacity *= seen;
+      u.starVis.value *= seen;
+    }
     // Water takes red first, then green: the deep is blue-black.
     this.waterFog.color
       .setRGB(0.02 * Math.exp(-depth / 18), 0.13 * Math.exp(-depth / 90), 0.19 * Math.exp(-depth / 160))
@@ -942,7 +993,10 @@ export class FlightScenery {
       hazeColor: this.airFog.color,
       hazeDensity: this.airFog.density,
       moonDir,
-      moonLight: 0.07 * phase
+      moonLight: 0.07 * phase,
+      dust: dusty
+        ? {up: u.moonRel.value.clone().normalize().negate(), high: dustHigh, mu: dustMu, body: near.moon.id}
+        : null
     };
     for (const m of materials) if (m) viewBody(m, camera.position, time, water);
     for (const m of this.tracked) viewBody(m, camera.position, time, water);
@@ -974,8 +1028,25 @@ export class FlightScenery {
       ambient.intensity = 0.35 * (1 - moonHeight / nearRadius);
       ambient.color.setRGB(0.05, 0.06, 0.08);
       if (ambient instanceof T.HemisphereLight) ambient.groundColor.setRGB(1, 0.97, 0.93);
+      if (dusty) {
+        // Under its dust the sky is a lamp as well, tan like the ground's own light.
+        const dim = dustSun(dustMu, Math.max(dustHigh, 0));
+        light.color.setRGB(light.color.r * dim[0], light.color.g * dim[1], light.color.b * dim[2]);
+        ambient.color.setRGB(
+          0.05 + 0.6 * dustAir * dustDay,
+          0.06 + 0.4 * dustAir * dustDay,
+          0.08 + 0.24 * dustAir * dustDay
+        );
+        if (ambient instanceof T.HemisphereLight) ambient.groundColor.setRGB(1, 0.62, 0.4);
+      }
     }
-    if (view) this.syncEnvironment(view, {mu, air, up, depth, eye: camera.position, alt});
+    if (view)
+      this.syncEnvironment(
+        view,
+        dusty
+          ? {mu: dustMu, air: dustAir, up, depth, eye: camera.position, alt: dustHigh}
+          : {mu, air, up, depth, eye: camera.position, alt}
+      );
     if (view && this.clouds) {
       // Marched inside the frame's own render call (as its scene's onBeforeRender), so that whatever
       // times the frame times the clouds too.

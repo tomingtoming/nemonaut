@@ -24,12 +24,15 @@ import {askChoice} from './choice-dialog.js';
 import {loadDesigns} from './design-library-ui.js';
 import {AUTOSAVE_KEY, QUICK_SAVE_KEY} from './game-storage.js';
 import {storageKey} from './app-id.js';
+import {SET_DOWN, craftSetDown} from './set-down.js';
 import {state} from './app-state.js';
 import {$, errorMessage, showModal} from './ui-common.js';
 import {persistWorkspace} from './workspace-ui.js';
 import {playerName} from './player-name.js';
 
 const IMPORTED_KEY = storageKey('game-file-imported');
+/** The file that is being imported holds craft that were under the ground (set-down.ts). */
+let setDownInFile = false;
 const describe = (s: GameFileSummary): string =>
   formatUniversalTime(s.universalTime) +
   ' · 機体 ' +
@@ -201,6 +204,8 @@ function confirmRestore(b: StoredBackup, line: string) {
         run: () => {
           // What is set aside is the game as it is now, stored first as on leaving the page.
           persistWorkspace();
+          setDownInFile = false;
+          craftSetDown();
           replace(keepBackup => restoreBackup(localStorage, b, {keepBackup}), true, 'restored');
         }
       },
@@ -250,7 +255,11 @@ async function chosen() {
   try {
     if (file.size > MAX_GAME_FILE_BYTES) throw Error('ファイルが大きすぎます');
     status('ファイルを確認しています…');
-    confirmImport(file.name, readGameFile(await file.text()));
+    const text = await file.text();
+    craftSetDown();
+    const content = readGameFile(text);
+    setDownInFile = craftSetDown() > 0;
+    confirmImport(file.name, content);
   } catch (e) {
     // Nothing was written: the dialog stays and says why.
     if (!$('#modal', 'dialog').open || !document.getElementById('gameDataStatus')) openGameData();
@@ -335,7 +344,9 @@ function replace(
   try {
     sessionStorage.setItem(
       IMPORTED_KEY,
-      (done === 'restored' ? 'restored-' : '') + (kept ? 'backup' : 'plain')
+      (done === 'restored' ? 'restored-' : '') +
+        (kept ? 'backup' : 'plain') +
+        (setDownInFile || craftSetDown() > 0 ? '-setdown' : '')
     );
   } catch {}
   location.reload();
@@ -352,9 +363,16 @@ export function showImportNotice() {
     (imported.startsWith('restored-')
       ? 'バックアップのゲームに戻しました。'
       : 'ファイルからゲームを読み込みました。') +
-    (imported.endsWith('backup')
+    (imported.includes('backup')
       ? '以前のゲームはブラウザ内に退避してあります。「セーブデータ」から戻せます。'
-      : '');
+      : '') +
+    (imported.endsWith('setdown') ? SET_DOWN + '。' : '');
+}
+/** After the start: parked craft that an older game had left under the ground of today stand on it now. */
+export function showSetDownNotice() {
+  if (!craftSetDown() || state.workspaceError) return;
+  const notice = $('#centerNotice', 'p');
+  notice.textContent = (notice.textContent ?? '') + SET_DOWN + '。';
 }
 export function wireGameData() {
   $('#centerData', 'button').onclick = openGameData;

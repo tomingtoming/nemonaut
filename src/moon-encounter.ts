@@ -148,7 +148,8 @@ export function moonEncounter(
   let before = at(start);
   for (let i = 0; i <= STEPS; i++) {
     const p = at(start + (horizon * i) / STEPS),
-      out = p.position.distanceTo(o.center);
+      // (Another planet has moved on by then, and its moons with it.)
+      out = p.position.distanceTo(o.body.parent === SUN.id ? bodyState(o.body, p.time).position : o.center);
     let met: {moon: OrbitingBody; low: number; high: number} | null = null;
     for (const n of near) {
       const {moon} = n,

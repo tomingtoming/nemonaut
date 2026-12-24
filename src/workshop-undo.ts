@@ -53,6 +53,8 @@ function join(now: string) {
   if (!oneIdea(changeOf(first, second.raw), changeOf(second, now))) return;
   history.pop();
   first.at = second.at;
+  // Tried and taken back: nothing is left of the idea.
+  if (changeOf(first, now).kind === 'none') history.pop();
 }
 /** To be called before a change: the design as it is now can be come back to. */
 export function checkpoint() {

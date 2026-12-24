@@ -8,13 +8,14 @@ import {orbitInclination} from './ascent-plane.js';
 import {turnTimeLeft, angularAcceleration, attitudeAuthority} from './attitude-authority.js';
 import {wheelsFallShort} from './autopilot-power.js';
 import {burnStages, guidedBurn, type BurnLaw, type BurnStage, type GuidedBurn} from './burn-estimate.js';
+import {hasAir} from './bodies.js';
 import {bodyState, referenceBody, type CelestialBody} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import {keplerDrift} from './coast-orbit.js';
 import type {Flight} from './core.js';
 import {availableEngineForce} from './descent.js';
 import {hasRetractableGear, setGear} from './landing-gear.js';
-import {Thrust} from './lander-guidance.js';
+import {Thrust, groundVelocity} from './lander-guidance.js';
 import {
   CLEAR_HEIGHT,
   LAUNCH_ACCELERATION,
@@ -23,14 +24,19 @@ import {
   SAFE_LOW,
   apsides,
   climbGuide,
+  climbsOut,
   planClimb,
   timeToTop,
   turningThrust,
   type Climb,
+  type ClimbAir,
   type CutOff,
   type LaunchForecast
 } from './lunar-launch-law.js';
 import {attitudeTarget} from './navigation.js';
+import {bodyAir} from './planet.js';
+import {surfaceOrientation} from './surface-frame.js';
+import {groundHeight, hasRelief, reliefAt} from './terrain.js';
 import {spec} from './catalog.js';
 import {standHeight, swingSeconds} from './rocket-landing.js';
 import {separationDue} from './stage-fuel.js';
@@ -43,6 +49,8 @@ export const LAUNCH_TOLERANCE = 1000,
 const TOP_SHORT = 2000;
 /** The burn at the apsis: full thrust, easing off over its last 0.8 s. */
 export const CIRCLE_LAW: BurnLaw = {limit: LAUNCH_ACCELERATION, floor: 0.25, constant: 0.8};
+/** Dynamic pressure (Pa) from which the nose is kept in the wind. */
+const GUSTY = 30;
 /** Seconds before the ignition at which the coast ends for the clocks. */
 const READY = 10;
 export interface LaunchTarget {
@@ -97,6 +105,49 @@ export function launchMotion(
 /** Degrees a second this craft turns its nose by, as the way up is flown ahead with. */
 export const launchTurn = (f: Flight, body: CelestialBody): number =>
   T.MathUtils.clamp(60 / swingSeconds(f, body), 1.5, LAUNCH_TURN);
+/** Whether the way up along that orbit is clear of the ground: radians along it, and the distance from the centre. */
+function clearWay(
+  f: Flight,
+  body: CelestialBody,
+  at: T.Vector3,
+  plane: T.Vector3,
+  inclination: number
+): (arc: number, r: number) => boolean {
+  const back = surfaceOrientation(f.universalTime, body).invert(),
+    up = at.clone().normalize(),
+    along = inclinedTangent(plane, up, inclination).normalize().applyQuaternion(back);
+  up.applyQuaternion(back);
+  const here = reliefAt(up, body);
+  return (arc, r) => {
+    const ground = reliefAt(
+        up.clone().multiplyScalar(Math.cos(arc)).addScaledVector(along, Math.sin(arc)).normalize(),
+        body
+      ),
+      // Close to its stand it needs none, a kilometre on some hundred metres.
+      room = Math.min(300, 0.15 * Math.abs(arc) * body.radius);
+    return ground <= here || r - body.radius > ground + room;
+  };
+}
+/** What the air of the body does to this craft on its way up; null without air. */
+export function climbAir(
+  f: Flight,
+  body: CelestialBody,
+  plane: T.Vector3 | null,
+  inclination: number
+): ClimbAir | null {
+  if (!hasAir(body)) return null;
+  const at = centerOfMass(f).sub(bodyState(body, f.universalTime).position);
+  return {
+    // (Most of it falls between the speed of sound, where it is greatest, and twice that.)
+    drag:
+      Math.max(...[1.1, 2].map(mach => f.bodyAerodynamics.dragArea(new T.Vector3(0, 1, 0), mach))) /
+      f.stats.mass,
+    ...(plane && hasRelief(body) ? {clear: clearWay(f, body, at, plane, inclination)} : {}),
+    spin: plane
+      ? groundVelocity(body, at).dot(inclinedTangent(plane, at.clone().normalize(), inclination))
+      : 0
+  };
+}
 export interface NextBurn {
   /** Seconds until the apsis the burn belongs to. */
   wait: number;
@@ -166,7 +217,10 @@ export class LunarLaunchPilot {
   private about = NaN;
   private last = Infinity;
   private judged = -Infinity;
+  private checked = -Infinity;
   private lastTime = NaN;
+  /** Over the ball: the ground it starts from, and the centre of mass standing on that (m). */
+  private site = 0;
   private stand = 0;
   private crew = 0;
   private burning = false;
@@ -191,7 +245,8 @@ export class LunarLaunchPilot {
   begin(f: Flight, flying: boolean): string {
     if (!this.plane) throw TypeError('No launch plane');
     this.crew = f.parts.length;
-    this.stand = standHeight(f);
+    this.site = groundHeight(f.pos, f.universalTime, this.body);
+    this.stand = standHeight(f) + this.site;
     const m = launchMotion(f, this.body, this.plane, this.inclination),
       {top, low} = apsides(m, this.body.mu),
       influence = this.body.sphereOfInfluence ?? Infinity;
@@ -232,7 +287,8 @@ export class LunarLaunchPilot {
       this.top,
       this.body,
       this.body.radius + this.stand,
-      launchTurn(f, this.body)
+      launchTurn(f, this.body),
+      climbAir(f, this.body, this.plane, this.inclination)
     );
     this.end = this.forecast?.end ?? this.end;
     this.about = NaN;
@@ -277,7 +333,7 @@ export class LunarLaunchPilot {
     }
     if (f.parts.length !== this.crew) {
       this.crew = f.parts.length;
-      this.stand = standHeight(f);
+      this.stand = standHeight(f) + this.site;
     }
     if (!this.plane) throw TypeError('No launch plane');
     f.sas = true;
@@ -334,7 +390,7 @@ export class LunarLaunchPilot {
     const end = this.end;
     if (!end) return;
     // A craft that hung back and is now over its cut-off, or was pushed off its way, gets a new one.
-    if (top >= this.top || this.about < 0.05) {
+    if (top >= (this.end?.aim ?? this.top) || this.about < 0.05) {
       if (top >= this.top - TOP_SHORT && (m.up > 0 || low - this.body.radius > SAFE_LOW)) {
         f.throttle = 0;
         this.enter('coast');
@@ -411,6 +467,21 @@ export class LunarLaunchPilot {
         centre: dv / Math.max(0.01, full) / 2
       };
     f.throttle = 0;
+    // The air has taken more off than was planned: on with the burn, before the craft falls back.
+    if (
+      hasAir(this.body) &&
+      m.r < this.body.radius + this.body.atmosphereTop &&
+      Math.abs(f.universalTime - this.checked) >= 1
+    ) {
+      this.checked = f.universalTime;
+      if (
+        !climbsOut(m, this.body, climbAir(f, this.body, this.plane, this.inclination), this.top) &&
+        this.replan(f, m)
+      ) {
+        this.enter('climb');
+        return;
+      }
+    }
     this.circleDv = dv;
     this.circleBurn = burn.duration;
     if (this.reached(m) || dv < 0.15) {
@@ -419,7 +490,14 @@ export class LunarLaunchPilot {
     }
     const left = wait - burn.centre;
     this.ignitionIn = this.nextIn = Math.max(0, left);
-    if (dv > 0.15) this.prepare(f, axis, direction, left);
+    const wind = hasAir(this.body) ? m.velocity.clone().sub(groundVelocity(this.body, m.position)) : null,
+      windy =
+        wind && bodyAir(this.body, m.r - this.body.radius).density * wind.lengthSq() > 2 * GUSTY
+          ? wind
+          : null;
+    // Through what is left of the air the nose stays in the wind.
+    if (windy) this.point(f, axis, windy);
+    else if (dv > 0.15) this.prepare(f, axis, direction, left);
     const slew =
       this.off < 2 / DEG
         ? READY
@@ -428,7 +506,7 @@ export class LunarLaunchPilot {
           : this.turnSeconds(f) + READY;
     this.coastRemaining = Math.max(0, left - slew);
     // Lit when the nose is there; a craft that is late burns as soon as it is.
-    if (left <= 0 && !manualOff(this) && (this.off < 4 / DEG || left < -20 || wait <= 0)) {
+    if (left <= 0 && !windy && !manualOff(this) && (this.off < 4 / DEG || left < -20 || wait <= 0)) {
       this.enter('circle');
       this.burning = false;
     }

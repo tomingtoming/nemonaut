@@ -11,7 +11,8 @@
 //    should be, with the rest as its reserve.
 //  - The last metres: straight down on a speed that a part of the thrust can always stop, upright.
 import * as T from 'three';
-import {atmosphere} from './planet.js';
+import {PRIMARY, hasAir} from './bodies.js';
+import {bodyAir} from './planet.js';
 import {keplerDrift} from './coast-orbit.js';
 import {lambertArc} from './lambert.js';
 import type {CelestialBody} from './celestial.js';
@@ -39,7 +40,7 @@ export interface Goal {
   /** Seconds the craft takes for a turn of 60°; a slow one is asked for slower corrections. */
   turn?: number;
 }
-export const ignitionLoad = (g: Goal, drag: number): number => g.ignite ?? ignitionLoads(drag)[0];
+export const ignitionLoad = (g: Goal, drag: Drag): number => g.ignite ?? ignitionLoads(drag)[0];
 /** The braking burn ends this high over the ground (the lowest part), sinking this fast. */
 export const GATE_HEIGHT = 70,
   GATE_SPEED = 9;
@@ -55,19 +56,47 @@ export const BRAKED = 0.1;
  * is kept in the air, where the wind limits which way the craft may push; the earlier ones cost more and
  * reach further.
  */
-export const ignitionLoads = (drag: number): readonly number[] => (drag ? [0.7, 0.5, 0.35] : [0.85]);
+export const ignitionLoads = (drag: Drag): readonly number[] => (drag ? [0.7, 0.5, 0.35] : [0.85]);
 /** The body's direction of the goal at a time. */
 export const goalUnit = (g: Pick<Goal, 'body' | 'unit'>, t: number): T.Vector3 =>
   g.unit.clone().applyQuaternion(surfaceOrientation(t, g.body));
 export const spinOf = (body: CelestialBody): T.Vector3 => surfaceAngularVelocity(body);
 export const groundVelocity = (body: CelestialBody, r: T.Vector3): T.Vector3 => spinOf(body).cross(r);
-/** Drag area over mass (m²/kg) of the craft falling tail first; 0 on the Moon. */
-export type Drag = number;
+/**
+ * Drag area over mass (m²/kg) of the craft falling tail first; 0 on the Moon. Down from the speed of an orbit it
+ * goes by the Mach number, which decides by kilometres where the craft comes down.
+ */
+export type Drag = number | ((mach: number) => number);
+/** A curve through these points (Mach number, drag area over mass), level beyond them. */
+export function dragCurve(points: readonly (readonly [number, number])[]): Drag {
+  return mach => {
+    let [at, value] = points[0];
+    if (mach <= at) return value;
+    for (const [next, area] of points) {
+      if (mach <= next) return next > at ? value + ((area - value) * (mach - at)) / (next - at) : area;
+      [at, value] = [next, area];
+    }
+    return value;
+  };
+}
 const AIR_STEP = 1.5;
 /** Falls freely for `dt` seconds: exactly in a vacuum, in steps through the air. */
 export function fall(m: Motion, dt: number, body: CelestialBody, drag: Drag = 0): Motion {
   if (!(dt > 0)) return {r: m.r.clone(), v: m.v.clone(), t: m.t};
-  if (!drag || m.r.length() > body.radius + body.atmosphereTop * 1.5) {
+  const edge = body.radius + body.atmosphereTop * 1.5;
+  if (drag && sinks(body) && m.r.length() > edge) {
+    // A long fall from an orbit: without drag down to the edge of the air, and on from there with it.
+    let at = m;
+    for (let left = dt; left > 0;) {
+      const wait = Math.min(left, Math.max(5, (at.r.length() - edge) / 3000)),
+        next = keplerDrift(at.r, at.v, body.mu, wait);
+      at = {r: next.position, v: next.velocity, t: at.t + wait};
+      left -= wait;
+      if (at.r.length() <= edge) return fall(at, left, body, drag);
+    }
+    return at;
+  }
+  if (!drag || m.r.length() > edge) {
     const at = keplerDrift(m.r, m.v, body.mu, dt);
     return {r: at.position, v: at.velocity, t: m.t + dt};
   }
@@ -89,7 +118,9 @@ export function pull(r: T.Vector3, v: T.Vector3, body: CelestialBody, drag: Drag
   if (drag && radius < body.radius + body.atmosphereTop) {
     const wind = v.clone().sub(groundVelocity(body, r)),
       speed = wind.length(),
-      push = (atmosphere(Math.max(0, radius - body.radius)).density * speed * drag) / 2;
+      air = bodyAir(body, Math.max(0, radius - body.radius)),
+      area = typeof drag === 'number' ? drag : drag(speed / air.soundSpeed),
+      push = (air.density * speed * area) / 2;
     // A step never turns the wind round, however thick the air.
     a.addScaledVector(wind, -Math.min(push, 1 / AIR_STEP));
   }
@@ -189,6 +220,13 @@ export class Thrust {
     }
     return this.endless ? this.dry() : this.now();
   }
+  /** The same engine as it is now, to be burnt on paper. */
+  copy(): Thrust {
+    const other = new Thrust(this.stages, this.share, this.endless);
+    other.index = this.index;
+    other.spent = this.spent;
+    return other;
+  }
   /** Leaves the lit stage with what is in it. */
   skip(): void {
     this.index++;
@@ -229,15 +267,18 @@ function leaned(demand: T.Vector3, back: T.Vector3, most: number): T.Vector3 {
   const way = back.clone().applyAxisAngle(axis.normalize(), most);
   return demand.copy(way.multiplyScalar(Math.max(0.01, demand.dot(way))));
 }
+/** Away from home a craft comes down from an orbit through the air by its engine; at home a capsule does. */
+export const sinks = (body: CelestialBody): boolean => hasAir(body) && body.id !== PRIMARY.id;
 /** The most (rad) a craft leans from upright to go sideways through the air. */
 const LEAN_AIR = Math.PI / 4;
 /** `demand` turned against the wind as far as the air forces it: `m` flies tail first through it. */
 export function againstWind(demand: T.Vector3, m: Motion, g: Goal, hold: WindHold | null): T.Vector3 {
   if (!hold || !demand.lengthSq()) return demand;
-  leaned(demand, m.r.clone().normalize(), LEAN_AIR);
+  // (From an orbit the flight itself is level, and so is the thrust against it.)
+  if (!sinks(g.body)) leaned(demand, m.r.clone().normalize(), LEAN_AIR);
   const wind = m.v.clone().sub(groundVelocity(g.body, m.r)),
     speed = wind.length(),
-    density = atmosphere(Math.max(0, m.r.length() - g.body.radius)).density;
+    density = bodyAir(g.body, Math.max(0, m.r.length() - g.body.radius)).density;
   // On the way up the craft slows down by its weight alone.
   if (speed < 5 || wind.dot(m.r) > 0) return demand;
   return leaned(demand, wind.divideScalar(-speed), hold((density * speed * speed) / 2));
@@ -250,7 +291,8 @@ function gateAt(g: Goal, t: number): {r: T.Vector3; v: T.Vector3} {
 }
 /**
  * The thrust acceleration now and at the end of a braking burn that reaches the gate in `time` seconds. The
- * drag is left out: it fades with the speed that is being taken away, and what it helps is a reserve.
+ * drag is left out: it fades with the speed that is being taken away, and what it helps is a reserve. (Down from an
+ * orbit through thin air another law comes before this one: air-brake.ts.)
  */
 export function brakingDemand(m: Motion, g: Goal, time: number): {now: T.Vector3; end: T.Vector3} {
   const free = fall(m, time, g.body),

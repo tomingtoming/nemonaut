@@ -8,6 +8,7 @@ export interface TrackingMapRow<Id = string> {
   name: string;
   status: string;
   bodyName: string;
+  place?: string;
   altitude: number;
   universalTime: number;
   position: readonly number[];
@@ -142,6 +143,7 @@ export function mountTrackingMap<Id>(
       ? '選択：' +
         selectedRow.name +
         ' · ' +
+        (selectedRow.place ?? '') +
         selectedRow.status +
         ' · ' +
         selectedRow.bodyName +

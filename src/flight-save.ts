@@ -23,6 +23,7 @@ import {restoreSeparationCounters} from './separation-name.js';
 export const PHYSICS_MODEL = 'rotating-primary-v1';
 import {validUniversalTime, setUniversalTime} from './universal-time.js';
 import {fleet} from './fleet.js';
+import {setDown} from './set-down.js';
 import {createThermal, type ThermalState} from './thermal.js';
 import {resolveTargets, type DockingPortPair} from './relative-navigation.js';
 import {createCharge} from './power.js';
@@ -580,6 +581,7 @@ export function loadFlight(
       if (value.universalTime !== undefined) checkTimes(value);
       setUniversalTime(f, time);
       restoreSeparationCounters(all);
+      setDown(all);
       for (const v of all) v.orbit = bodyOrbitState(centerOfMass(v), v.vel, time);
       for (const v of all) updateNavigationFrame(v);
       resolveTargets(f, {strict: true});

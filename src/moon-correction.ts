@@ -5,7 +5,7 @@
 // Pure: no DOM, no flight state.
 import * as T from 'three';
 import {bodyState, bodyOrbitState, type OrbitState} from './celestial.js';
-import {satelliteById, type Satellite} from './bodies.js';
+import {planetOfMoon, satelliteById, type Satellite} from './bodies.js';
 import {coastDrift} from './coast-orbit.js';
 import {moonEncounter, type MoonEncounter} from './moon-encounter.js';
 
@@ -115,8 +115,10 @@ export function searchCorrection(
     velocity = o.relativeVelocity.clone().add(o.bodyVelocity),
     pass = moonEncounter(o, [moon]);
   if (!pass || pass.time <= now + lead + 600) return null;
+  // A burn this small cannot be planned: near a small moon the same change is made later, where it takes more.
+  const least = planetOfMoon(moon.id) ? 0.7 : 0;
   let best: PassCorrection | null = null;
-  for (const share of MOMENTS) {
+  for (const share of least ? [...MOMENTS, 0.9, 0.95] : MOMENTS) {
     const wait = lead + (pass.time - now - lead) * share;
     let at: Moment;
     try {
@@ -145,7 +147,7 @@ export function searchCorrection(
         met = moonEncounter(after),
         led = met?.enter != null && met.body !== moon ? null : moonEncounter(after, [moon]);
       if (led?.enter != null && Math.abs(led.altitude - aim) < Math.max(CLOSE_AT_LEAST, CLOSE * aim)) {
-        if (!best || dv.length() < best.deltaV - 0.2)
+        if (dv.length() >= least && (!best || dv.length() < best.deltaV - 0.2))
           best = {...at, impulse: dv, deltaV: dv.length(), altitude: led.altitude};
         break;
       }

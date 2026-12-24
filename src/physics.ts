@@ -216,9 +216,10 @@ export class Collider {
     this.groundState().rotation = {x: q.x, y: q.y, z: q.z, w: q.w};
     this.world.syncGround();
   }
-  /** setEnabled(true), setTranslation and setRotation in one engine call (not a Rapier JS method). */
-  setEnabledPose(t: Vec3, q: Quat) {
+  /** setEnabled(true), setTranslation, setRotation and the friction in one engine call (not a Rapier JS method). */
+  setEnabledPose(t: Vec3, q: Quat, friction?: number) {
     const ground = this.groundState();
+    if (friction !== undefined) ground.friction = friction;
     ground.enabled = true;
     ground.translation = {x: t.x, y: t.y, z: t.z};
     ground.rotation = {x: q.x, y: q.y, z: q.z, w: q.w};

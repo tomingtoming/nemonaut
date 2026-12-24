@@ -20,7 +20,7 @@ import {instrumentRotation, usesAxialControls} from './command-frame.js';
 import type {Flight, FlightPart} from './core.js';
 import {stageThrustDiagnostics} from './design-diagnostics.js';
 import {shroudedEngines} from './engine-shrouds.js';
-import {atmosphere, PLANET} from './planet.js';
+import {atmosphere, bodyAir, PLANET} from './planet.js';
 import {createFuel, engineIsp, engineMaxThrust, fuelNetworks, stageDrain, vacuumIsp} from './resources.js';
 import {controlAcceleration, weakness} from './sas-gain.js';
 /** The SAS's answer to an error, in full torques per radian: the plain command, and the one for heavy craft. */
@@ -50,6 +50,8 @@ export interface AirState {
   wheels?: number;
   speed: number;
   altitude: number;
+  /** The body whose air it is; left out: home's. */
+  around?: Parameters<typeof bodyAir>[0];
 }
 export interface AirGrip {
   /** The air's torque per radian off the flight over the SAS's; above 1 the nose runs away, below 0 the air brings it back. */
@@ -64,7 +66,7 @@ export interface AirGrip {
 }
 /** The air's torque away from the flight and its push across the nose, with the nose off it by PROBE about x or z. */
 function off(parts: readonly Part[], body: BodyAerodynamics, s: AirState, side: T.Vector3) {
-  const air = atmosphere(s.altitude),
+  const air = bodyAir(s.around ?? PLANET, s.altitude),
     velocity = NOSE.clone()
       .multiplyScalar(Math.cos(PROBE))
       .addScaledVector(side, Math.sin(PROBE))
@@ -86,7 +88,7 @@ function off(parts: readonly Part[], body: BodyAerodynamics, s: AirState, side: 
 }
 /** How the air and the controls stand against each other in this state. `body`: the hull model of these parts. */
 export function airGrip(parts: readonly FlightPart[], body: BodyAerodynamics, s: AirState): AirGrip {
-  const {density} = atmosphere(s.altitude),
+  const {density} = bodyAir(s.around ?? PLANET, s.altitude),
     pressure = (density * s.speed * s.speed) / 2,
     {inertia} = attitudeAuthority(parts, {fuel: new Map(s.fuel), wheels: 0}),
     alpha = controlAcceleration({
@@ -224,15 +226,17 @@ function hullOf(parts: FlightPart[]): BodyAerodynamics {
 export function flightGrip(f: Flight): AirGrip | null {
   const altitude = f.orbit?.altitude ?? 0,
     speed = f.telemetry.surfaceSpeed ?? 0;
-  if (!f.rocketAxes || f.orbit?.bodyId !== 'planet' || f.landed || f.telemetry.groundContact) return null;
-  if ((atmosphere(altitude).density * speed * speed) / 2 < THIN || !isUpright(f.parts)) return null;
+  if (!f.rocketAxes || !f.orbit || f.landed || f.telemetry.groundContact) return null;
+  const around = f.orbit.body;
+  if ((bodyAir(around, altitude).density * speed * speed) / 2 < THIN || !isUpright(f.parts)) return null;
   return airGrip(f.parts, hullOf(f.parts), {
     com: f.stats.com,
     fuel: f.fuel,
     thrust: f.engineThrust,
     wheels: f.reactionEnabled ? (f.telemetry.power?.ratio ?? 1) : 0,
     speed,
-    altitude
+    altitude,
+    around
   });
 }
 interface Climb {

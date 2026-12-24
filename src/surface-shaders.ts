@@ -9,6 +9,7 @@
 //    which every such octave's tile divides; coarser octaves use the unit direction from the centre.
 //  - The volumes are mip-mapped, so an octave fades by itself as it shrinks below a pixel: nothing
 //    shimmers and nothing needs a distance test.
+import {redAirGLSL, redSkyGLSL} from './red-air.js';
 import {iceReliefGLSL} from './ice-ground.js';
 import {RELIEF_SLOPE_RANGE} from './ground-texture.js';
 
@@ -397,6 +398,7 @@ uniform mat3 surfaceRotation,noiseToFixed;
 uniform vec3 planetRel,moonRel,sunDir,camDetail,seaCenter,north,waterColor,patchDir,hazeColor,moonDir;
 uniform float surfaceTime,seaChord,waterDepth,patchCos,skyGain,day,hazeDensity,moonLight;
 uniform vec3 camTile,siteEye;
+uniform vec4 throughDust;
 uniform vec2 lookGain;
 #ifdef BODY_RELIEF
 varying vec2 vLift;
@@ -967,7 +969,8 @@ export const airlessGLSL = `
   // stars. Nothing of it where the sun shines.
   colour+=albedo*vec3(.6,.74,1.)*(.22*(1.-smoothstep(-.12,.02,dot(p,sunF)))*(.35+.65*max(dot(N,V),0.)));
   vec3 trans,haze=scatter(-planetRel,rd,dist,sunDir,trans);
-  outgoingLight=colour*trans+haze*skyGain;
+  // (Azuki's moons, seen from under its dust.)
+  outgoingLight=(colour*trans+haze*skyGain)*throughDust.w+throughDust.rgb;
 }
 `;
 
@@ -1085,7 +1088,9 @@ export const skyFragmentGLSL = `
 varying vec3 direction;
 uniform vec3 sunDir,up,planetRel,moonRel,waterColor,hazeColor;uniform vec4 moonGlow;
 uniform float air,day,waterDepth,starVis,skyTime,skyGain,hazeDensity;
-// The Milky Way: a narrow bright lane with dust in it inside a much fainter wide one, brighter toward the
+// Near a body with dusty air: the eye's height over its ball, the ball's radius (0: no such air near).
+uniform vec2 redAir;
+${redAirGLSL}${redSkyGLSL}// The Milky Way: a narrow bright lane with dust in it inside a much fainter wide one, brighter toward the
 // galaxy's centre. It fades to nothing before it is left out, so it has no edge.
 vec3 milkyWay(vec3 d){
   float lat=dot(d,vec3(.4122,.3533,-.8398)),wide=exp(-lat*lat*13.),fade=smoothstep(.03,.2,wide);
@@ -1142,7 +1147,7 @@ void main(){
       colour+=trans*vec3(1.,.95,.86)*(pow(s,2600.)*2.2+pow(s,220.)*.1);
       // Kept out of the roll-off below, which would flatten it into the glow round it.
       sunDisc=trans*vec3(1.,.95,.86)*(disc*(9.+4.*smoothstep(.99997,1.,s)));
-      colour+=trans*milkyWay(d)*starVis;
+      if(starVis>0.)colour+=trans*milkyWay(d)*starVis;
 #endif
 #ifdef CLOUDS
       float near=0.;
@@ -1167,6 +1172,20 @@ void main(){
         }
       }
 #endif
+    }
+    if(redAir.y>0.){
+      vec3 upA=normalize(-moonRel);float m=dot(d,upA);
+#ifdef ENV_PASS
+      if(m>-.02)
+#endif
+      {
+        // Seen from above it is the air over the edge that shines, by the hour it has there.
+        if(m<0.)upA=normalize(upA-d*m);
+        vec3 through=dustSun(dot(upA,sunDir),redAir.x);
+        float veil=dustSky(m,redAir.x,redAir.y);
+        sunDisc*=through;
+        colour=mix(colour,dustGlow(d,upA)*SUN_L*DUST_LIGHT,veil);
+      }
     }
 #ifndef ENV_PASS
     // The sky sinks into the same low haze the ground fades to, so the two meet softly.

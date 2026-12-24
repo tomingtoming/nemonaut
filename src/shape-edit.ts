@@ -254,6 +254,8 @@ const SHARE = 5;
  * are made a piece a frame, and exchanged when all are there.
  */
 let settling: {pulled: Session; work: Iterator<void>; frame: number} | null = null;
+/** Whether the craft still waits for the skin of its last change. */
+export const settlingShape = (): boolean => !!settling;
 function settleOn() {
   if (!settling) return;
   if (state.flight || state.atCenter) {

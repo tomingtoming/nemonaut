@@ -1,7 +1,7 @@
 // What a recovered craft brought home: its name, the greatest thing it did, when it reached what, and the
 // figures its flight kept. Shown once at the space centre (tracking-recovery.ts). A craft that has reached
 // nothing gets no result: its one line stays enough. Pure: no DOM.
-import {named} from './body-names.js';
+import {named, placed} from './body-names.js';
 import {historyActionLabel} from './departure-mode.js';
 import {
   atMoon,
@@ -31,7 +31,13 @@ export interface RecoveryResult {
 const MOON_STEP = {arrival: 'モナカの重力圏', orbit: 'モナカを回る軌道', landing: 'モナカに着陸'} as const;
 function stepName(m: Milestone): string {
   const at = atMoon(m);
-  return at ? named(MOON_STEP[at.deed], at.moon) : m === 'space' ? '宇宙に到達' : '母星を回る軌道';
+  return at?.place
+    ? placed(MOON_STEP.landing, at.place)
+    : at
+      ? named(MOON_STEP[at.deed], at.moon)
+      : m === 'space'
+        ? '宇宙に到達'
+        : '母星を回る軌道';
 }
 /** The launch pad (surface-point.ts counts from it). */
 const PAD: SurfacePoint = {body: 'planet', latitude: 0, longitude: 0};
