@@ -29,6 +29,7 @@ import {recoveryStatus} from './vessel-recovery.js';
 import {
   chuteStays,
   guidePrompt,
+  isDry,
   flightGoal,
   MOON_WARD,
   SPACE_ALTITUDE,
@@ -522,6 +523,14 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     push = f.telemetry.engineForce?.length() ?? 0,
     thrusting = push > 1,
     reachesOrbit = orbitReach(f),
+    engineReady = f.parts.some(
+      p =>
+        spec(p).thrust &&
+        f.active.has(p.id) &&
+        !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0.001)
+    ),
+    nextStage = next ? next.actions.filter(a => a.effective).map(a => a.kind) : [],
+    figures = climbFigures(f),
     climb = {
       altitude: f.orbit?.altitude ?? 0,
       vertical: f.orbit?.vertical ?? 0,
@@ -530,8 +539,10 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
       thrusting,
       reachesOrbit,
       uprightTo: straightUp(f)?.leanFrom,
-      ...climbFigures(f),
+      ...figures,
       inserting: m.inserting,
+      dry: isDry({thrusting, engineReady, nextStage, stageAbove: figures.stageAbove}),
+      throttled: f.throttle === 0,
       ...(m.leaving && !f.landed && !f.telemetry.groundContact
         ? {programme: MOON_CLIMB, guided: moonClimb(f, thrusting)}
         : {})
@@ -562,13 +573,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     ...climb,
     speed: f.telemetry.surfaceSpeed ?? 0,
     aborted: lastStoppedAutopilot()?.done === false,
-    throttled: f.throttle === 0,
-    engineReady: f.parts.some(
-      p =>
-        spec(p).thrust &&
-        f.active.has(p.id) &&
-        !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0.001)
-    ),
+    engineReady,
     tilt,
     correcting,
     ...steering,
@@ -585,7 +590,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     nodeTime: timing && push > 1 ? (timing.burnTime ?? (timing.remaining * f.stats.mass) / push) : undefined,
     nodeOver: overrun(f, m, thrusting, !!timing && timing.ignitionIn < COACH_FROM),
     nodeKey: timing?.direction ? nodeKey(f, timing.direction, touch, m.named) : undefined,
-    nextStage: next ? next.actions.filter(a => a.effective).map(a => a.kind) : [],
+    nextStage,
     chute: chuteState(f),
     chuteStays: chuteStays(f.parts, f.stage),
     planned: !!f.maneuver,

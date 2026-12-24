@@ -20,9 +20,10 @@ def frame_between(origin, y_dir, z_hint):
 
 
 # ---------------------------------------------------------------- lander leg
-def lander_leg(ident, level, W, H, Z, r, foot, spread, k, sink):
+def lander_leg(ident, level, W, H, Z, r, foot, spread, k, sink, braces=.36):
     """W x H x Z box; `r` radius of the main strut, `foot` radius of the dish, `spread` half distance of the A-frame's
-    lugs, `k` scale of small things, `sink`: how deep the lugs reach behind the mounting plane."""
+    lugs, `k` scale of small things, `sink`: how deep the lugs reach behind the mounting plane, `braces`: how high the
+    A-frame's lugs sit, as a share of the height."""
     p = Hero(ident, (W, H, Z), None, level)
     z0, z1 = -Z / 2, Z / 2
     y0, y1 = -H / 2, H / 2
@@ -107,7 +108,7 @@ def lander_leg(ident, level, W, H, Z, r, foot, spread, k, sink):
             p.lathe([(r * .05, r * .52), (r * .3, r * .52), (r * .36, r * .44), (r * .36, 0)], 'cadmium', 6, (False, True), along(V(across) * s, e), flat=True)
     lug(top + axis * r * .2, (1, 0, 0), r * 1.55)
     # A-frame: two tubes from low lugs, set wide, to the collar; a cross tie; struts taper at their ends.
-    low = y0 + H * .36
+    low = y0 + H * braces
     for s in (-1, 1):
         q = V((s * spread, low, z0 + sink + r * 2.0))
         lug(q, (1, 0, 0), r * .95)
@@ -336,7 +337,7 @@ def rover_wheel(ident='roverWheel', level=0, R=.375, W=.42):
 
 BUILDERS = {
     # The 4.2 m descent stage of the design sheet: foot circle 9.5 m, and a 1.25 m to 2.5 m probe's.
-    'landerLeg': lambda i, l: lander_leg(i, l, 1.85, 2.7, 3.2, .1, .46, .72, 1.0, .1),
+    'landerLeg': lambda i, l: lander_leg(i, l, 1.85, 2.7, 3.2, .1, .46, .72, 1.0, .1, .4815),
     'landerLegSmall': lambda i, l: lander_leg(i, l, .78, 1.35, 1.4, .044, .22, .3, .5, .062),
     'roverWheel': lambda i, l: rover_wheel(i, l),
 }

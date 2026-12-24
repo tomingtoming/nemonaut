@@ -71,7 +71,8 @@ export const HERO_FINISHES: readonly Finish[] = [
   ['fastener', [0.62, 0.61, 0.59], 1, 0.5, 0, 0, 0.1],
   ['pyrolytic', [0.075, 0.075, 0.078], 0.1, 0.66, 0, HERO_PATTERN.plies, 0.2],
   ['nickel', [0.56, 0.52, 0.46], 1, 0.36, 0.1, 0, 0.2],
-  ['seam', [0.1, 0.105, 0.11], 0, 0.6, 0, HERO_PATTERN.seam, 0],
+  // (Lane C: a gap is darker than any paint: at a tenth it was a pale wire on black.)
+  ['seam', [0.02, 0.02, 0.022], 0, 0.95, 0, HERO_PATTERN.seam, 0],
   ['anodBlack', [0.032, 0.033, 0.037], 0.4, 0.42, 0, 0, 0],
   // Cooled walls by their number of tubes, given as 100 + tubes.
   ['tubes160', [0.55, 0.52, 0.48], 1, 0.34, 0, 260, 0.4],
@@ -240,8 +241,9 @@ export const HERO_PATTERN_FRAGMENT = /* glsl */ `
     diffuseColor.rgb *= 1.0 + (over - 0.5) * 0.3 * show;
     roughnessFactor += (over - 0.5) * 0.12 * show;
   } else if (partDetail.z > 7.5) {
-    // A panel gap drawn as a thin strip: once it is narrower than a pixel it pales instead of flickering.
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52), smoothstep(0.0015, 0.0075, px));
+    // A panel gap drawn as a thin strip, dark on every paint. (Narrower than a pixel it goes under the skin instead of
+    // flickering: part-materials.ts. It used to pale there, a white wire on a dark craft.)
+    roughnessFactor = 1.0;
   } else if (partDetail.z > 6.5) {
     // Quilted blanket: pillows between stitched seams.
     vec2 q = flatUv / 0.075, a = abs(fract(q) - 0.5) * 2.0;

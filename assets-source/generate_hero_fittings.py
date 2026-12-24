@@ -318,11 +318,20 @@ def arm_folded(ident='armFolded', level=0):
         p.cyl(c, r, w, 'anodBlack', n, .006, axis)
         p.cyl(c, r * .55, w + .014, 'aluminium', p.seg(20), .003, axis)
     p.lathe([(0, .075), (.09, .07, .006), (.10, .055)], 'white', n, (False, True), move(-.38, y0 + .024, -.03))
-    joint((-.38, .01, -.03), .055, .13)
+    # The shoulder's housing reaches up round the root of the upper arm.
+    joint((-.38, .01, -.002), .055, .186)
     a, b, c = V((-.38, .01, .055)), V((.36, .02, .055)), V((-.12, .08, -.03))
     tube(p, [a, b], .03, 'white', 18)
     joint((.36, .02, .02), .05, .17)
-    tube(p, [V((.36, .025, -.045)), c + V((0, 0, -.015))], .026, 'white', 18)
+    a2, b2 = V((.36, .025, -.045)), c + V((0, 0, -.015))
+    tube(p, [a2, b2], .026, 'white', 18)
+    # Each link is flanged to the housings it runs between.
+    for u, w, r, d in ((a, b, .03, .050), (b, a, .03, .046), (a2, b2, .026, .046), (b2, a2, .026, .038)):
+        t_ = (w - u).normalized()
+        f_ = along(t_, u + t_ * d)
+        p.lathe([(-.012, r * .9), (-.012, r + .010, .002), (.006, r + .010, .002), (.008, r + .004), (.030, r + .003, .001), (.032, r * .98)], 'aluminium', p.seg(26), (False, False), f_)
+        if p.fine:
+            p.bolts(r + .0065, .006, 8, 'steel', .0032, at=f_)
     joint(tuple(c + V((0, 0, -.015))), .042, .11)
     t = c + V((-.10, -.0, -.02))
     p.lathe([(-.05, .07), (.05, .07, .006), (.06, .05), (.06, 0)], 'graphite', n, (True, True), move(*t) @ turn('Z', math.pi / 2))

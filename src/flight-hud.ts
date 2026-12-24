@@ -274,7 +274,7 @@ export function updateSpeed(f: Flight, value: HTMLElement, label: HTMLElement, a
   setText(value, speed.toFixed(1));
   setText(label, SPEED_LABELS[mode]);
   const touch = document.body.classList.contains('touch');
-  setText(auto, automatic ? (touch ? '自動' : '自動切替') : touch ? '固定' : '固定中');
+  setText(auto, automatic ? (touch ? '速度 自動' : '自動切替') : touch ? '速度 固定中' : '固定中');
   const pressed = String(automatic);
   if (auto.getAttribute('aria-pressed') !== pressed) auto.setAttribute('aria-pressed', pressed);
 }

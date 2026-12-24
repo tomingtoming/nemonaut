@@ -113,7 +113,13 @@ export type PartDefinition = {
    * hangs from lies `reach` above, its trunnion at `pivot`; it folds forward, inward to the craft's
    * middle, or goes straight up. `size` is the wheels' alone.
    */
-  leg?: {reach: number; pivot: number; fold: 'forward' | 'inward' | 'up'};
+  leg?: {
+    reach: number;
+    pivot: number;
+    fold: 'forward' | 'inward' | 'up';
+    /** Radius (m) of the tyres as they are drawn, where that is more than half the box. */
+    tyre?: number;
+  };
   /** Landing gear that folds away in flight: G toggles it for the whole vessel. */
   retractable?: boolean;
   /** A wheel without a brake, such as a light aircraft's steered nose wheel: B leaves it rolling freely. */
@@ -784,6 +790,45 @@ const BASE_PARTS = {
     reactionTorque: 7000,
     battery: 1000,
     desc: '耐熱外殻と姿勢制御を備える有人カプセル。'
+  },
+  // Lane E: two more pods of the same size, joints, mass and equipment as `capsule`; only their build differs.
+  capsuleEarly: {
+    // Nose first the pod is a blunt cone (about 0.35 on its base circle). Base first it stays a bluff
+    // face: the descent rides on the heat shield and the parachute.
+    axialDrag: [0.28, 0.4],
+    surfaceRound: true,
+    name: '弾道カプセル',
+    code: 'EB-1',
+    cat: '指令',
+    mass: 620,
+    size: [1.25, 1.3, 1.25],
+    // The pressure hull's own volume (a 1.25 m to 0.6 m frustum): with a heat shield and a parachute the
+    // pod floats about a third out of the water after a splashdown.
+    volume: 0.9,
+    control: true,
+    commandFrame: 'axial',
+    reactionTorque: 7000,
+    battery: 1000,
+    desc: '波板の外殻と細い首をもつ、初期の有人カプセル。大きさ・つなぎ口・装備はコマンドポッドと同じ。'
+  },
+  capsuleWide: {
+    // Nose first the pod is a blunt cone (about 0.35 on its base circle). Base first it stays a bluff
+    // face: the descent rides on the heat shield and the parachute.
+    axialDrag: [0.28, 0.4],
+    surfaceRound: true,
+    name: '広窓カプセル',
+    code: 'EW-1',
+    cat: '指令',
+    mass: 620,
+    size: [1.25, 1.3, 1.25],
+    // The pressure hull's own volume (a 1.25 m to 0.6 m frustum): with a heat shield and a parachute the
+    // pod floats about a third out of the water after a splashdown.
+    volume: 0.9,
+    control: true,
+    commandFrame: 'axial',
+    reactionTorque: 7000,
+    battery: 1000,
+    desc: '立った壁と丸い肩、大きな窓の新しい有人カプセル。大きさ・つなぎ口・装備はコマンドポッドと同じ。'
   },
   capsuleNose: {
     // Goes on the pod's docking ring and rounds its cone off; the escape tower stands on its flat top.
@@ -1986,7 +2031,7 @@ const BASE_PARTS = {
     surfaceUpright: true,
     surfaceMount: [0, 1.9, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
-    name: '六輪ボギー主脚（胴体用）',
+    name: '四輪ボギー主脚（胴体用）',
     code: 'MB-1.2',
     cat: '走行',
     mass: 2600,
@@ -1995,7 +2040,7 @@ const BASE_PARTS = {
     leg: {reach: 1.9, pivot: 2.24, fold: 'up'},
     suspensionTravel: 0.5,
     retractable: true,
-    desc: '直径1.2 mの車輪6本を梁で支える主脚。太い胴体の脇に付け、真上へ引き込む。大型輸送機用。'
+    desc: '直径1.2 mの車輪4本を梁で支える主脚。太い胴体の脇に付け、真上へ引き込む。大型輸送機用。'
   },
   parachute: {
     surfaceMount: [0, -0.2, 0, 0, -1, 0],

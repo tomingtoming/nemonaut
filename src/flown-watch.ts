@@ -39,6 +39,8 @@ export interface Surroundings {
   air: number;
   /** Engines burning, 0 to 1. */
   thrust: number;
+  /** Half the craft's width (m). */
+  wide: number;
   speed: number;
   touching: boolean;
   afloat: boolean;
@@ -54,7 +56,9 @@ export function wearOn(
   dt: number,
   heat: {flux: number; temperature: number; ablated: number},
   low: number,
-  clearance: number
+  clearance: number,
+  /** Metres of its origin behind the craft's front in the air. */
+  behind = 0
 ): Flown {
   let next = f;
   const back = partRotation(p).invert(),
@@ -69,7 +73,7 @@ export function wearOn(
     // Where the air came from counts by how much more it burnt.
     const w = own(now.wind).map((c, i) => c * (hot - f.scorch) + f.wind[i] * f.scorch),
       long = Math.hypot(...w) || 1;
-    next = {...next, scorch: hot, wind: [w[0] / long, w[1] / long, w[2] / long]};
+    next = {...next, scorch: hot, wind: [w[0] / long, w[1] / long, w[2] / long], behind, wide: now.wide};
   }
   if (now.thrust > 0 && now.air > 0.02)
     next = {...next, soot: clamp(next.soot + (dt / SOOT) * now.thrust * Math.min(1, 2 * now.air))};
@@ -109,6 +113,14 @@ export function watchFlown(flight: Flight): FlightPart[] | null {
     now = surroundings(flight),
     lows = flight.parts.map(p => now.up.dot(new T.Vector3(...p.p)) - Math.min(...spec(p).size) / 2),
     lowest = Math.min(...lows),
+    // How far each part reaches toward the hot air.
+    ahead = flight.parts.map(p => now.wind.dot(new T.Vector3(...p.p))),
+    // (Of the craft's body: a nozzle that stands out of it is in the fire altogether.)
+    front = Math.max(
+      ...flight.parts.map((p, i) =>
+        halfWidth(p) > 0.6 * now.wide ? ahead[i] + reach(p, now.wind) : -Infinity
+      )
+    ),
     changed: FlightPart[] = [];
   for (const [i, p] of flight.parts.entries()) {
     const thermal = flight.thermal.get(p.id);
@@ -122,7 +134,7 @@ export function watchFlown(flight: Flight): FlightPart[] | null {
         temperature: thermal?.temperature ?? 288,
         ablated: known.ablator ? 1 - (thermal?.ablator ?? known.ablator) / known.ablator : 0
       },
-      f = wearOn(known.f, p, now, dt, heat, lows[i] - lowest, now.height + lowest);
+      f = wearOn(known.f, p, now, dt, heat, lows[i] - lowest, now.height + lowest, front - ahead[i]);
     if (f === known.f) continue;
     known.f = f;
     const code = flownCode(f);
@@ -133,6 +145,16 @@ export function watchFlown(flight: Flight): FlightPart[] | null {
     changed.push(p);
   }
   return changed;
+}
+/** Half of how wide a part's body is across its axis (m); 0 for a wing or a panel. */
+function halfWidth(p: FlightPart): number {
+  const {size, wing, solarPanels, thrust} = spec(p);
+  return wing || solarPanels || thrust ? 0 : Math.min(size[0], size[2]) / 2;
+}
+/** Half the length of a part's box along a direction of the craft. */
+function reach(p: FlightPart, way: T.Vector3): number {
+  const v = way.clone().applyQuaternion(partRotation(p).invert()).toArray();
+  return spec(p).size.reduce((sum, s, i) => sum + (s / 2) * Math.abs(v[i]), 0);
 }
 function surroundings(flight: Flight): Surroundings {
   const time = flight.universalTime,
@@ -165,6 +187,7 @@ function surroundings(flight: Flight): Surroundings {
     height,
     air: home ? (flight.telemetry.atmosphere ?? atmosphere(height)).density / 1.225 : 0,
     thrust: most ? clamp((3 * thrust) / most) : 0,
+    wide: Math.min(12, Math.max(0.3, ...flight.parts.map(halfWidth))),
     speed,
     touching: flight.telemetry.contacts > 0 && speed > 0.5,
     afloat: flight.afloat,

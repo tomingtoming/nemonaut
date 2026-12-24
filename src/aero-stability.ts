@@ -150,7 +150,8 @@ export function climbStability(parts: readonly FlightPart[]): ClimbStability | n
   return last.answer;
 }
 let last: {key: string; answer: ClimbStability | null} | null = null;
-function flyClimb(parts: readonly FlightPart[]): ClimbStability | null {
+/** The climb itself, worked out anew: for trials that must not push out the answer kept (Lane D, fin-cure.ts). */
+export function flyClimb(parts: readonly FlightPart[]): ClimbStability | null {
   if (!parts.length || !usesAxialControls(parts, PARTS) || !isUpright(parts)) return null;
   const {stages} = stageThrustDiagnostics(parts),
     fuel = createFuel(parts);

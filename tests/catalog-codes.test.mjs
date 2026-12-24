@@ -19,7 +19,7 @@ test('model numbers use the same catalog quantity throughout each variant family
     [['AD', 'DC', 'CN', 'CR'], part => Math.max(...part.stackDiameters) * 100], // larger mating diameter, cm
     [['NA'], part => Math.min(...part.stackDiameters) * 100], // nacelle adapter: engine diameter, cm
     [['SW', 'RF', 'ST', 'TP', 'EL', 'FP', 'FR', 'AL', 'RD', 'WI', 'TW', 'TS', 'TE'], part => part.size[0]], // span, m
-    [['NG', 'MG', 'RW', 'NL', 'ML', 'MB'], part => part.size[1]], // wheel diameter, m
+    [['NG', 'MG', 'RW', 'NL', 'ML', 'MB'], part => (part.leg?.tyre ? 2 * part.leg.tyre : part.size[1])], // wheel diameter, m
     [['FC', 'MC'], part => part.size[1]], // cabin length, m
     [['ET'], part => part.size[1]], // tower height, m
     [['BT'], part => part.ballast / 1000], // ballast capacity, tonnes

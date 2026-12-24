@@ -59,6 +59,16 @@ vPartTone = partTone;
 int finish = int(partTone.z * 255.0 + 0.5);
 vHeroSurface = heroSurface[finish];
 vHeroDetail = heroDetail[finish];
+if (vHeroDetail.z > 7.5 && vHeroDetail.z < 8.5) {
+  // Lane C: a panel gap is a strip a few millimetres wide on the skin: gone once a pixel is wider (HERO_PATTERN.seam).
+  #ifdef USE_BATCHING
+  vec4 there = modelViewMatrix * (batchingMatrix * vec4(position, 1.0));
+  #else
+  vec4 there = modelViewMatrix * vec4(position, 1.0);
+  #endif
+  float pixel = -there.z * 2.0 / (projectionMatrix[1][1] * 1000.0);
+  transformed -= normal * 0.006 * smoothstep(0.0045, 0.0075, pixel);
+}
 #ifdef USE_BATCHING
 vPartEye = partPos - position + (inverse(modelMatrix * batchingMatrix) * vec4(cameraPosition, 1.0)).xyz;
 #else
@@ -121,7 +131,9 @@ float partGrid(vec2 q, float cell, float width, float px) {
 const FLOWN_MAIN = /* glsl */ `
 {
   float unused = 0.0;
-  flownOn(vec2(vPartPos.x + 0.71 * vPartPos.z, vPartPos.y), diffuseColor.rgb, roughnessFactor, metalnessFactor, unused);
+  float radius_ = length(vPartPos.xz);
+  float turn_ = atan(vPartPos.x, vPartPos.z);
+  flownOn(vec2(vPartPos.x + 0.71 * vPartPos.z, vPartPos.y), vec3(turn_, radius_, vPartPos.y), diffuseColor.rgb, roughnessFactor, metalnessFactor, unused);
 }
 `;
 const FRAGMENT_DETAIL = /* glsl */ `

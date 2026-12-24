@@ -30,6 +30,8 @@ import {hasRetractableGear} from './landing-gear.js';
 export interface ControlRow {
   action: string;
   how: string;
+  /** `how` is a remark, not a key: it is not drawn as one. */
+  remark?: true;
 }
 export type VesselParts = readonly Pick<
   Part,
@@ -147,7 +149,7 @@ export function vesselControls(
       {action: '全推力 / 停止', how: touch ? '「全推力」「推力0」ボタン' : axisLabel(throttleKeys)},
       {action: '推力を少しずつ', how: touch ? '推力のつまみ' : throttleAdjustLabel}
     );
-    if (water) rows.push({action: 'スクリュー', how: '水中でだけ働く'});
+    if (water) rows.push({action: 'スクリュー', how: '水中でだけ働く', remark: true});
   }
   if (hasNextStage(parts, stage))
     rows.push({
@@ -166,13 +168,13 @@ export function vesselControls(
     rows.push({action: toggleRcs.action, how: touch ? '「RCS」の切替' : toggleRcs.code.slice(3)});
     rows.push({action: 'RCSで平行移動', how: touch ? '「RCS並進」ボタン' : translationKeyLabel});
   }
-  if (has(d => d.ballast)) rows.push({action: '浮く / 沈む', how: '「機器」のバラスト'});
+  if (has(d => d.ballast)) rows.push({action: '浮く / 沈む', how: '「機器」のバラスト', remark: true});
   if (has(d => d[armChutes.capability]))
     rows.push({
       action: armChutes.action,
       how: touch ? `「${armChutes.action}」ボタン` : armChutes.code.slice(3)
     });
-  if (has(d => d.docking)) rows.push({action: 'ドッキング', how: '「ドッキング」ボタン'});
+  if (has(d => d.docking)) rows.push({action: 'ドッキング', how: '「ドッキング」ボタン', remark: true});
   rows.push(
     {action: '一時停止', how: touch ? '「Ⅱ」ボタン' : 'P'},
     {action: '軌道マップ', how: touch ? '「軌道マップ」ボタン' : 'M'},

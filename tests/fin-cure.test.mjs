@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {CraftBuilder, body, cap, round} from '../dist/craft-builder.js';
+import {preset} from '../dist/catalog.js';
+import '../dist/sample-craft.js';
+import {climbStability, DESIGN_LIMIT} from '../dist/aero-stability.js';
+import {cureOf} from '../dist/fin-cure.js';
+import {steersInWater, waterlineOf, weightOf} from '../dist/craft-figures.js';
+
+const run = parts => {
+  const search = cureOf(parts);
+  for (let i = 0; i < 9; i++) {
+    const next = search.next();
+    if (next.done) return next.value;
+  }
+  throw Error('It does not end');
+};
+/** A wide nose on a slender rocket: the air turns it over. */
+function topHeavy(finned) {
+  const c = new CraftBuilder('vab'),
+    nose = c.root(body(4, round(2.4), round(2.4), {caps: {front: cap(1.4)}}), [0, 14, 0]),
+    pod = c.join(nose, 'probe'),
+    tank = c.join(pod, body(7, round(1.25), round(1.25), {use: 'tank', fill: 0.95}));
+  c.join(tank, 'engineSeaMedium');
+  return {parts: c.done(), tank, finned};
+}
+test('a rocket the air turns over is told a cure, and it is one', () => {
+  const {parts, tank} = topHeavy(),
+    before = climbStability(parts);
+  assert.ok(before && before.worst.share > DESIGN_LIMIT, String(before?.worst.share));
+  const cure = run(parts);
+  assert.notEqual(cure.kind, 'larger');
+  if (cure.kind === 'four') assert.equal(cure.at, tank.id);
+});
+test('fins on the boosters leave with them: the core is told to wear its own', () => {
+  // Triton with a long neck, and fins on its boosters alone.
+  const parts = preset('booster-launcher')
+      .filter(p => p.shape?.kind !== 'wing' || Math.abs(p.p[0]) > 2)
+      .map(p => structuredClone(p)),
+    neck = parts.find(p => p.shape?.kind === 'body' && p.shape.use !== 'tank');
+  for (const p of parts) if (p.p[1] > neck.p[1]) p.p[1] += 3;
+  neck.shape.length += 3;
+  neck.p[1] += 1.5;
+  const {worst} = climbStability(parts);
+  assert.ok(worst.share > DESIGN_LIMIT && worst.stage > 0, JSON.stringify(worst));
+  const cure = run(parts);
+  assert.equal(cure.kind, 'four');
+  assert.ok(Math.abs(parts.find(p => p.id === cure.at).p[0]) < 0.3);
+});
+test('a ship with a screw and no rudder is known not to steer', () => {
+  const made = preset('research-ship'),
+    parts = made.parts ?? made,
+    steers = list => {
+      const weight = weightOf(list);
+      return steersInWater(list, weight, waterlineOf(list, weight));
+    };
+  assert.equal(steers(parts), true);
+  assert.equal(steers(parts.filter(p => !/rudder|sternPlane/i.test(p.type))), false);
+});

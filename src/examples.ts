@@ -5,7 +5,7 @@ export const examples = {
   'heavy-lifter': [
     'Condor / 44',
     '4発重輸送機',
-    '高翼・T尾翼 · 全長52 m · 腹の扉から探査機を空中投下 · 六輪ボギー×4',
+    '高翼・T尾翼 · 全長52 m · 腹の扉から探査機を空中投下 · 四輪ボギー×4',
     'runway'
   ],
   'moon-expedition': [

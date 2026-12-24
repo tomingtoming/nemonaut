@@ -12,7 +12,7 @@ import {updateSolarVisual} from './solar-wing-visual.js';
 import {fitGearLegs} from './gear-legs.js';
 import {shellAbout, stowedLeg} from './enclosed.js';
 import {updateStowedLeg} from './leg-stow.js';
-import {cutPetals, opensInPetals, updatePetals} from './shroud-petals.js';
+import {cutPetals, petalShroud, updatePetals} from './shroud-petals.js';
 import {fitSaddles} from './saddles.js';
 import {syncEngineShrouds, drawnGimbal} from './engine-shrouds.js';
 import {createEnginePlume, updateEnginePlume} from './engine-plume.js';
@@ -54,7 +54,8 @@ export function updateDebrisVisuals(root: Flight, now: number) {
           target.add(flame);
           o.userData.debrisFlame = flame;
         }
-        if (opensInPetals(f.parts, p)) cutPetals(o, p);
+        const shroud = petalShroud(f.parts, p);
+        if (shroud) cutPetals(o, p, shroud);
         group.add(o);
       }
       const built = group;

@@ -15,7 +15,8 @@ import {stowPose} from '../dist/leg-stow.js';
 import {Flight} from '../dist/core.js';
 import {partRotation} from '../dist/part-frame.js';
 import {bodySkin, shellSkin} from '../dist/shape-skin.js';
-import {cutPetals, opensInPetals, updatePetals} from '../dist/shroud-petals.js';
+import {shellStack} from '../dist/shell-stack.js';
+import {cutPetals, petalShroud, updatePetals} from '../dist/shroud-petals.js';
 
 const parts = new URL('../dist/assets/parts/', import.meta.url),
   models = new Map();
@@ -140,7 +141,8 @@ test('what is carried under a shell stays inside it', async () => {
     for (const p of craft) {
       const list = await triangles(p);
       // (A folded solar wing is drawn folded: solar-wing-visual.ts.)
-      if (!list?.length || isFolded(p)) continue;
+      // (Nor is a wall of a shroud, whose own plate stays behind: shroud-petals.ts.)
+      if (!list?.length || isFolded(p) || shellStack(craft, p).length > 1) continue;
       const out = payloadThroughShell(craft, p, moved(list, stowPose(p, stowedLeg(craft, p) ? 1 : 0)));
       if (out > 0.01) through.push(`${kind}: ${p.type} ${out.toFixed(2)} m through its shell`);
     }
@@ -150,17 +152,17 @@ test('what is carried under a shell stays inside it', async () => {
 test('the legs under a shroud are folded, and stay so until it has drawn off them', () => {
   const craft = preset('moon-expedition'),
     legs = craft.filter(p => spec(p).landingLeg),
-    shroud = craft.find(p => p.shape?.kind === 'shell' && p.shape.length > 4),
+    shroud = craft.filter(p => craft.some(q => spec(q).landingLeg) && shellStack(craft, p).length > 1),
     held = drop =>
       shellAbout(
         {
           pos: new T.Vector3(),
           q: new T.Quaternion(),
-          detached: [{parts: [shroud], pos: new T.Vector3(0, -drop, 0), q: new T.Quaternion()}]
+          detached: [{parts: shroud, pos: new T.Vector3(0, -drop, 0), q: new T.Quaternion()}]
         },
         legs[0]
       );
-  assert.ok(legs.length === 4 && legs.every(p => stowedLeg(craft, p)));
+  assert.ok(legs.length === 4 && shroud.length === 2 && legs.every(p => stowedLeg(craft, p)));
   assert.deepEqual([0, 0.5, 2].map(held), [true, true, false]);
 });
 test('the shroud opens in petals as the lander leaves it, and they pass through nothing of it', () => {
@@ -170,60 +172,73 @@ test('the shroud opens in petals as the lander leaves it, and they pass through 
     whole = v => new T.Matrix4().compose(v.pos, v.q, new T.Vector3(1, 1, 1)),
     point = new T.Vector3();
   try {
-    assert.ok(craft.every(p => !opensInPetals(craft, p)));
+    assert.ok(craft.every(p => !petalShroud(craft, p)));
     for (let i = 0; i < 3; i++) f.stageNext();
     f.throttle = 0;
-    const spent = f.detached.find(v => v.parts.some(p => opensInPetals(v.parts, p))),
-      shroud = spent.parts.find(p => opensInPetals(spent.parts, p)),
-      o = new T.Group(),
+    const spent = f.detached.find(v => v.parts.some(p => petalShroud(v.parts, p))),
+      shroud = spent.parts.filter(p => petalShroud(spent.parts, p)),
       start = f.universalTime,
-      // The bodies of the ship, the legs folded.
-      solid = f.parts.flatMap(p => {
-        if (p.shape?.kind === 'body') return [{at: pose(p), skin: bodySkin(p.shape)}];
-        if (p.shape?.kind === 'shell') return [{at: pose(p), skin: shellSkin(p.shape)}];
-        return (spec(p).landingLeg ? spec(p).collisionBoxes : []).map(b => ({
-          at: pose(p)
-            .multiply(stowPose(p))
-            .multiply(new T.Matrix4().makeTranslation(...b.center))
-            .multiply(new T.Matrix4().makeRotationFromEuler(new T.Euler(...(b.rotation ?? [0, 0, 0])))),
-          box: b.size
-        }));
+      leg = f.parts.find(p => spec(p).landingLeg),
+      // The ship: its bodies, the boxes of what stands on them, the legs folded or on their way out.
+      solids = share =>
+        f.parts.flatMap(p => {
+          if (p.shape?.kind === 'body') return [{at: pose(p), skin: bodySkin(p.shape)}];
+          if (p.shape?.kind === 'shell') return [{at: pose(p), skin: shellSkin(p.shape)}];
+          const boxes = spec(p).landingLeg
+            ? spec(p).collisionBoxes
+            : p.type === 'escapeTower'
+              ? []
+              : [{center: [0, 0, 0], size: spec(p).size}];
+          return boxes.map(b => ({
+            at: pose(p)
+              .multiply(stowPose(p, share))
+              .multiply(new T.Matrix4().makeTranslation(...b.center))
+              .multiply(new T.Matrix4().makeRotationFromEuler(new T.Euler(...(b.rotation ?? [0, 0, 0])))),
+            box: b.size,
+            type: p.type
+          }));
+        }),
+      walls = shroud.map(p => {
+        const o = new T.Group();
+        for (const {geometry} of buildSkin(p.shape, {}, 2)) o.add(new T.Mesh(geometry));
+        cutPetals(o, p, petalShroud(spent.parts, p));
+        assert.equal(o.userData.petals.length, 4);
+        return {o, p};
       });
-    for (const {geometry} of buildSkin(shroud.shape, {}, 2)) o.add(new T.Mesh(geometry));
-    cutPetals(o, shroud);
-    assert.equal(o.userData.petals.length, 4);
+    assert.equal(walls.length, 2);
+    let share = 1;
     let through = [];
     for (let i = 0; i < 6 * 120; i++) {
       if (i % 12 === 0) {
-        updatePetals(o, f.universalTime, false);
-        o.updateMatrixWorld(true);
-        const toShip = whole(f).invert().multiply(whole(spent)).multiply(pose(shroud));
-        for (const petal of o.userData.petals)
-          petal.traverse(m => {
-            if (!(m instanceof T.Mesh)) return;
-            const at = m.geometry.getAttribute('position');
-            for (let k = 0; k < at.count; k += 3)
-              for (const s of solid) {
-                point.fromBufferAttribute(at, k).applyMatrix4(m.matrixWorld).applyMatrix4(toShip);
-                point.applyMatrix4(s.at.clone().invert());
-                const deep = s.box
-                  ? Math.min(...['x', 'y', 'z'].map((c, j) => s.box[j] / 2 - Math.abs(point[c])))
-                  : Math.min(s.skin.size[1] / 2 - Math.abs(point.y), -s.skin.locate(point).out);
-                if (deep > 0.03)
-                  through.push(`${(f.universalTime - start).toFixed(1)} s: ${deep.toFixed(2)} m`);
-              }
-          });
+        if (!shellAbout(f, leg)) share = Math.max(0, share - 0.1 / 1.6);
+        const solid = solids(share * share * (3 - 2 * share)).map(s => ({...s, back: s.at.clone().invert()}));
+        for (const {o, p} of walls) {
+          updatePetals(o, f.universalTime, false);
+          o.updateMatrixWorld(true);
+          const toShip = whole(f).invert().multiply(whole(spent)).multiply(pose(p));
+          for (const petal of o.userData.petals)
+            petal.traverse(m => {
+              if (!(m instanceof T.Mesh)) return;
+              const at = m.geometry.getAttribute('position');
+              for (let k = 0; k < at.count; k += 5)
+                for (const s of solid) {
+                  point.fromBufferAttribute(at, k).applyMatrix4(m.matrixWorld).applyMatrix4(toShip);
+                  point.applyMatrix4(s.back);
+                  const deep = s.box
+                    ? Math.min(...['x', 'y', 'z'].map((c, j) => s.box[j] / 2 - Math.abs(point[c])))
+                    : Math.min(s.skin.size[1] / 2 - Math.abs(point.y), -s.skin.locate(point).out);
+                  if (deep > 0.03)
+                    through.push(
+                      `${(f.universalTime - start).toFixed(1)} s: ${s.type ?? 'hull'} ${deep.toFixed(2)} m`
+                    );
+                }
+            });
+        }
       }
       f.step(1 / 120);
     }
     assert.deepEqual(through.slice(0, 5), []);
-    assert.ok(
-      !shellAbout(
-        f,
-        f.parts.find(p => spec(p).landingLeg)
-      ),
-      'the legs are free after six seconds'
-    );
+    assert.equal(share, 0, 'the legs are out after six seconds');
   } finally {
     f.dispose();
   }

@@ -5,6 +5,7 @@ import {flightOutcome} from '../dist/flight-result.js';
 import {warpRefusal} from '../dist/warp-refusal.js';
 import {ownDesignName} from '../dist/design-name.js';
 import {craftSummary} from '../dist/craft-summary.js';
+import {worstFirst} from '../dist/craft-findings.js';
 import {beginnerRocket, isStarterCraft, BEGINNER_NAME} from '../dist/beginner-craft.js';
 import {stagingHazards} from '../dist/stage-defaults.js';
 import {Flight} from '../dist/core.js';
@@ -212,28 +213,18 @@ test('a changed sample is saved under its own name', () => {
   assert.equal(ownDesignName(BEGINNER_NAME, beginnerRocket(), 'land'), BEGINNER_NAME);
   assert.equal(ownDesignName(BEGINNER_NAME, beginnerRocket().slice(0, -1), 'land'), BEGINNER_NAME + ' Mk2');
 });
-test('the craft panel sums its checks up in one line', () => {
-  assert.deepEqual(
-    craftSummary([
-      [true, 'a'],
-      [true, 'b']
-    ]),
-    {ok: true, text: 'この機体は出発できます'}
-  );
-  assert.equal(
-    craftSummary([
-      [true, 'a'],
-      [false, '推力が不足']
-    ]).text,
-    'なおすところ：推力が不足'
-  );
-  assert.match(
-    craftSummary([
-      [false, 'x'],
-      [false, 'y']
-    ]).text,
-    /2 つ/
-  );
+test('the craft panel sums up what was found in one line, the worst first', () => {
+  assert.deepEqual(craftSummary([]), {ok: true, text: 'この機体は出発できます'});
+  const found = worstFirst([
+    {text: '安定が弱い', grave: 45},
+    {text: 'エンジンがありません', grave: 90},
+    {text: '回ってしまう', grave: 72}
+  ]);
+  assert.deepEqual(craftSummary(found), {
+    ok: false,
+    text: 'なおすところが 3 つあります：エンジンがありません'
+  });
+  assert.deepEqual(craftSummary(found.slice(2)), {ok: false, text: 'なおすところ：安定が弱い'});
 });
 test('the beginner rocket reaches space and brings its capsule home under the parachute', () => {
   const parts = beginnerRocket();
@@ -267,7 +258,9 @@ test('the beginner rocket reaches space and brings its capsule home under the pa
     assert.equal(f.crashed, false);
     assert.equal(f.landed, true);
     assert.deepEqual(f.failureEvents, []);
-    assert.ok(f.parts.some(p => p.type === 'capsule') && !f.parts.some(p => p.type.startsWith('engine')));
+    assert.ok(
+      f.parts.some(p => /^capsule(Early)?$/.test(p.type)) && !f.parts.some(p => p.type.startsWith('engine'))
+    );
   } finally {
     f.dispose();
   }

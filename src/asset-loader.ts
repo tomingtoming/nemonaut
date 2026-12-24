@@ -5,6 +5,7 @@ import {openThumbnailCache, usableThumbnail} from './thumbnail-cache.js';
 import {idleTurn} from './idle-work.js';
 import {BUILD_ID} from './build-id.js';
 import * as T from 'three';
+import {compileReady} from './compile-ready.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {PARTS} from './catalog.js';
 import {mainRenderQuality} from './scene.js';
@@ -301,7 +302,7 @@ export async function renderThumbnails(
         eye = center.clone().addScaledVector(toEye, distance);
       // A part seen for the first time needs its programs compiled for this renderer (tens of
       // milliseconds): done on the GPU's side while the page goes on, where the browser can.
-      await thumbRenderer.compileAsync(clone, tc, ts);
+      await compileReady(thumbRenderer, clone, tc, ts);
       await idleTurn();
       ts.add(clone);
       tc.position.copy(eye);

@@ -46,15 +46,16 @@ export function formatAltitude(m: number): string {
 const until = (seconds: number): string => (Number.isFinite(seconds) ? formatDuration(seconds) : '—');
 /** How the flying ascent throttles, by its settings. */
 type PilotLaw = Partial<Pick<AscentPrototype, 'law' | 'thrustShare'>>;
-/** The orbit numbers of the insertion: where the apsides are, and what circularising at the apoapsis costs. */
-export function insertionNumbers(f: Flight, acceleration = 0, pilot: PilotLaw | null = null) {
+/** The orbit numbers of the insertion: where the apsides are, and what circularising at the apoapsis costs (`low`: at the periapsis, by braking). */
+export function insertionNumbers(f: Flight, acceleration = 0, pilot: PilotLaw | null = null, low = false) {
   const o = orbitState(centerOfMass(f), f.vel),
     bound = o.energy < 0,
     // Circularising pays off only at an apoapsis in space.
-    apsis = bound && o.apoapsis > PLANET.atmosphereTop ? o.apoapsis + PLANET.radius : NaN,
+    apsis =
+      bound && o.apoapsis > PLANET.atmosphereTop ? (low ? o.periapsis : o.apoapsis) + PLANET.radius : NaN,
     semiMajor = bound ? -PLANET.mu / (2 * o.energy) : NaN,
-    circularDv =
-      Math.sqrt(PLANET.mu / apsis) - Math.sqrt(Math.max(0, PLANET.mu * (2 / apsis - 1 / semiMajor)));
+    faster = Math.sqrt(PLANET.mu / apsis) - Math.sqrt(Math.max(0, PLANET.mu * (2 / apsis - 1 / semiMajor))),
+    circularDv = low ? -faster : faster;
   return {
     apoapsis: bound ? o.apoapsis : NaN,
     periapsis: o.periapsis,
@@ -201,7 +202,7 @@ export function ascentReadout(
       plane: null
     },
     path = pilot.options?.path.on ? pilot.options.path : null,
-    n = insertionNumbers(f, pilot.burnAcceleration, pilot),
+    n = insertionNumbers(f, pilot.burnAcceleration, pilot, pilot.phase === '近点へ慣性飛行'),
     // The same rows as beside the navball.
     orbit = orbitReadout(
       bodyOrbitState(centerOfMass(f), f.vel, f.universalTime),
@@ -211,6 +212,9 @@ export function ascentReadout(
     // Burning, the time to the cut-off that the line above counts.
     burn = burning ? pilot.nextIn : n.circularBurn,
     raising = pilot.phase === '遠点上昇',
+    // An orbit that is wide of the target is mended at the apsis nearer to it, which can be the lowest point.
+    down = pilot.phase === '近点へ慣性飛行',
+    coasting = down || pilot.phase === '遠点へ慣性飛行',
     powered = raising || pilot.phase === '垂直上昇' || pilot.phase === '重力ターン' || burning,
     raise = raising ? raiseLeft(f, target, pilot) : NaN,
     next =
@@ -226,8 +230,8 @@ export function ascentReadout(
               : '高度35 kmで遠点上昇へ · あと約 ') + until(pilot.nextIn)
           : pilot.phase === '遠点上昇'
             ? '目標遠点で噴射停止まで ' + until(raise)
-            : pilot.phase === '遠点へ慣性飛行'
-              ? '円軌道化噴射まで ' + until(pilot.ignitionIn)
+            : coasting
+              ? (down ? '近点での噴射まで ' : '円軌道化噴射まで ') + until(pilot.ignitionIn)
               : pilot.phase === '円軌道化'
                 ? burning
                   ? '噴射終了まで ' + until(pilot.nextIn)
@@ -242,15 +246,13 @@ export function ascentReadout(
   return {
     phase:
       (((raising || pilot.phase === '重力ターン') && headingChange(f, pilot.plane ?? null)) ||
-        (pilot.phase === '遠点へ慣性飛行' && noseOff(f, pilot.command ?? null) > TURNING
-          ? pilot.phase + '（向き合わせ中）'
-          : '') ||
+        (coasting && noseOff(f, pilot.command ?? null) > TURNING ? pilot.phase + '（向き合わせ中）' : '') ||
         (pilot.phase === '円軌道化' && turningPhase(f, pilot.command ?? null, burning)) ||
         pilot.phase) + (limited && ' · ' + limited),
     next,
     rows: [
       ['遠点 現在 / 目標', formatAltitude(n.apoapsis) + ' / ' + formatAltitude(target)],
-      ['遠点まで', orbit.toApoapsis],
+      down ? ['近点まで', orbit.toPeriapsis] : ['遠点まで', orbit.toApoapsis],
       ['近点', formatAltitude(n.periapsis)],
       ['円軌道化 Δv', Number.isFinite(n.circularDv) ? n.circularDv.toFixed(1) + ' m/s' : '—'],
       ['円軌道化 噴射時間', Number.isFinite(burn) ? burn.toFixed(1) + ' 秒' : '—'],

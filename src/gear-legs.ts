@@ -36,6 +36,9 @@ interface Leg {
   slide: T.Object3D;
   slideY: number;
   wheels: T.Object3D[];
+  /** The wheels' share of the turn of `rolling`, and its angle when they were last turned. */
+  rolls: number;
+  rolled: number;
   link: Linkage | null;
   linkEnd: T.Vector3;
   brace: Linkage | null;
@@ -83,9 +86,10 @@ export function makeGearLeg(
   steering: T.Object3D,
   rolling: T.Object3D
 ) {
-  const fold = legFold({type: part.type, shape: part.shape, p: [part.p[0], part.p[1], part.p[2]]}),
+  const fold = legFold({type: part.type, shape: part.shape, p: [part.p[0], part.p[1], part.p[2]]}, true),
     body = visual.getObjectByName('GearLeg'),
     slide = visual.getObjectByName('GearSlide');
+  const {size, leg: own} = spec(part);
   if (!fold || !body || !slide) throw Error('脚のモデルが壊れています: ' + part.type);
   visual.scale.x = fold.side;
   const swing = new T.Group(),
@@ -121,6 +125,8 @@ export function makeGearLeg(
       slide,
       slideY: slide.position.y,
       wheels,
+      rolls: size[1] / 2 / (own?.tyre ?? size[1] / 2),
+      rolled: 0,
       link,
       linkEnd: link ? link.b.position.clone() : new T.Vector3(),
       brace,
@@ -201,7 +207,11 @@ export function poseGearLeg(o: T.Object3D) {
   leg.slide.position.y = leg.slideY - out;
   leg.slide.rotation.y = steer;
   if (leg.collar) leg.collar.rotation.y = steer;
-  for (const wheel of leg.wheels) wheel.rotation.x = rolling.rotation.x;
+  // The angle is that of a wheel as large as the box; a larger tyre turns by less for the same way.
+  const turned = rolling.rotation.x - leg.rolled;
+  leg.rolled = rolling.rotation.x;
+  for (const wheel of leg.wheels)
+    wheel.rotation.x += Math.atan2(Math.sin(turned), Math.cos(turned)) * leg.rolls;
   if (leg.link) {
     // Both ends turn with the steering about the strut's middle.
     const {link} = leg,
@@ -280,20 +290,22 @@ function skinHeights(reach: number, field: Field, points: Float32Array, key: str
 const STOWED = 0.055;
 /** Folds the leg so far that its wheels lie `STOWED` m inside the skin all over, whatever way it curves there. */
 function stow(leg: Leg, p: LegPart, reach: number, field: Field, key: string) {
-  const [width, height, length] = spec(p).size,
-    radius = height / 2,
+  const [width, height] = spec(p).size,
+    radius = spec(p).leg?.tyre ?? height / 2,
+    // The axle of a tyre larger than its box stands higher by so much.
+    rise = radius - height / 2,
     half = width / 2,
-    beam = length / 2 - radius,
-    fold = legFold({type: p.type, shape: p.shape, p: [p.p[0], p.p[1], p.p[2]]}),
+    fold = legFold({type: p.type, shape: p.shape, p: [p.p[0], p.p[1], p.p[2]]}, true),
     points: number[] = [],
     bottoms: number[] = [];
   if (!fold) return;
   const flat = Math.abs(fold.axis.z) > 0.5,
     lying = Math.PI / 2 + (-fold.angle - Math.PI / 2),
     // The axle's middle when up, in the model's own frame (starboard: inboard is -X).
-    away = fold.pivot.y * Math.sin(lying),
-    y = fold.lift || fold.pivot.y - fold.pivot.y * Math.cos(lying),
-    axles = beam > 0.1 ? [-beam, 0, beam] : [0];
+    long = fold.pivot.y - rise,
+    away = long * Math.sin(lying),
+    y = fold.lift ? fold.lift + rise : fold.pivot.y - long * Math.cos(lying),
+    axles = leg.wheels.map(wheel => wheel.position.z);
   for (const axle of axles)
     for (let i = -4; i <= 4; i++)
       for (const side of [-1, 0, 1]) {
@@ -442,9 +454,9 @@ export function fitGearLegs(
     for (const skin of skins) cuts.set(skin, [...(cuts.get(skin) ?? []), ...openings]);
     stow(leg, p, reach, field, pose);
     // A wing is thin, and so are some bodies: the roof of a bay stays under their upper skin. Seen upside down, that skin is the first one.
+    const onWing = mother.shape?.kind === 'wing';
     const thin =
-      mother.shape?.kind === 'wing' ||
-      (mother.shape?.kind === 'body' && Math.min(mother.shape.front.h, mother.shape.rear.h) < 1.4);
+      onWing || (mother.shape?.kind === 'body' && Math.min(mother.shape.front.h, mother.shape.rear.h) < 1.4);
     let above: SkinField | null = null;
     const ceiling = (x: number, z: number) => {
       above ??= new SkinField(
@@ -453,7 +465,8 @@ export function fitGearLegs(
         new T.Box3(new T.Vector3(-4.5, -reach - 2.5, -4.5), new T.Vector3(4.5, -reach + 0.5, 4.5))
       );
       const top = above.over(x, z, -reach - 2.5, v);
-      return top === null ? Infinity : -top - 0.025;
+      // (Lane D: behind a wing, over its flap, the bay of a leg made for a body ends level with it.)
+      return top === null ? (onWing && !/Twin|Bogie/.test(p.type) ? reach + 0.06 : Infinity) : -top - 0.025;
     };
     for (const name of [
       'GearBay',

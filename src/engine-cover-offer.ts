@@ -10,7 +10,7 @@ import {disposeGhost, ghostOf, partModels} from './part-ghost.js';
 import {partPointToVessel} from './part-frame.js';
 import {sceneCore} from './scene.js';
 import {pointer, raycaster} from './workshop-pick.js';
-import {showing} from './show-view.js';
+import {showing} from './hall-light.js';
 import {notify} from './ui-common.js';
 import {painting} from './workshop-paint.js';
 import {checkpoint} from './workshop-undo.js';

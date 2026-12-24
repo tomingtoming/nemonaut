@@ -41,6 +41,7 @@ import {applySetting, applyActionGroup, deleteSelected, select, shelvePart} from
 import {openPaint} from './workshop-paint.js';
 import {cancelPlacement, pickUp} from './workshop-place.js';
 import {mountShapePanel} from './shape-panel.js';
+import {mountPose} from './part-pose.js';
 import {moonStepNode, type MoonStepKind} from './moon-mission.js';
 import {fixGuidedPlan} from './orbit-map-ui.js';
 import {keys, physicsClock} from './flight-shared.js';
@@ -162,7 +163,8 @@ export function mountPartWindowPanels(): PartWindowPanels {
         () => state.parts.find(p => p.id === id),
         () => state.parts,
         linked
-      )
+      ),
+    mountPose
   );
   windows = {partWindows, designPartWindows};
   return windows;

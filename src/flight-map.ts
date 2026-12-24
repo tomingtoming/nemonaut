@@ -1253,15 +1253,13 @@ export function mountFlightMap(
         width: cw,
         height: ch
       },
-      fitted = document.body.classList.contains('touch')
-        ? fitCard(
-            wanted,
-            {left: 8, top: 8, right: host.width - 8, bottom: seen - 8},
-            cardObstacles(host),
-            {x, y},
-            Math.max(96, need ?? 0)
-          )
-        : null,
+      fitted = fitCard(
+        wanted,
+        {left: 8, top: 8, right: host.width - 8, bottom: seen - 8},
+        cardObstacles(host),
+        {x, y},
+        Math.max(96, need ?? 0)
+      ),
       put =
         fitted ??
         clearCard(
@@ -1284,12 +1282,12 @@ export function mountFlightMap(
     e.style.top = put.top + 'px';
     e.style.maxHeight = fitted && fitted.height < ch ? fitted.height + 'px' : '';
   };
-  /** What a card on a phone's map must not cover. */
+  /** What a card on the map must not cover. */
   const cardObstacles = (host: DOMRect): ScreenBox[] =>
     [
       ...overlay.querySelectorAll<HTMLElement>(
-        '.mapToolbar,#closeOrbitMap,.mapTimeStrip,.mapReadings>details:not([open]),#mapThrottle>button,' +
-          '#mapFlightState,#orbitCaution,#groundHint:not([hidden])'
+        '.mapToolbar,#closeOrbitMap,.mapTimeStrip,.mapReadings>details,.mapTargets,#mapThrottle>button,' +
+          '#mapFlightState,#orbitCaution,.mapLegend>span,#groundHint:not([hidden])'
       ),
       ...document.querySelectorAll<HTMLElement>('#autopilotBar:not([hidden])')
     ].flatMap(o => {

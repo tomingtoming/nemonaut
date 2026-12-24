@@ -112,7 +112,11 @@ export function gearFold(position: number): {angle: number; scale: number} {
 }
 
 /** A leg that folds by itself (catalog.ts `leg`): how it lies when it is up. */
-export function legFold(part: Pick<GearPart, 'type' | 'shape' | 'p'>) {
+export function legFold(
+  part: Pick<GearPart, 'type' | 'shape' | 'p'>,
+  /** As its picture folds, whose tyres may be larger than the box that touches the ground (`leg.tyre`). */
+  drawn = false
+) {
   const d = spec(part),
     leg = d.leg;
   if (!leg) return null;
@@ -127,8 +131,12 @@ export function legFold(part: Pick<GearPart, 'type' | 'shape' | 'p'>) {
     };
   const inward = leg.fold === 'inward',
     // Turned until the wheels lie inside: a little past level, as far as their half height there asks.
-    half = inward ? d.size[0] / 2 : d.size[1] / 2,
-    past = Math.asin(T.MathUtils.clamp((half + 0.06 - (leg.pivot - leg.reach)) / leg.pivot, 0, 0.7)),
+    box = d.size[1] / 2,
+    tyre = (drawn && leg.tyre) || box,
+    half = inward ? d.size[0] / 2 : tyre,
+    // From the trunnion to the axle.
+    long = leg.pivot - (tyre - box),
+    past = Math.asin(T.MathUtils.clamp((half + 0.06 - (leg.pivot - leg.reach)) / long, 0, 0.7)),
     side = part.p[0] < 0 ? -1 : 1;
   return {
     pivot: new T.Vector3(0, leg.pivot, 0),

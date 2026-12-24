@@ -113,7 +113,7 @@ export async function readSaves(dist, folder) {
   await get('examples.js');
   const {PARTS} = await get('catalog.js'),
     // Parts whose shape the player gives stand in a list of their own (shape-spec.ts).
-    known = {...PARTS, ...(await get('shape-spec.js').catch(() => ({}))).SHAPED},
+    known = {...PARTS, ...(await get('shape-spec.js').catch(() => ({}))).SHAPED_PARTS},
     {loadFlight} = await get('flight-save.js'),
     {loadCraft} = await get('craft-save.js'),
     storage = await get('game-storage.js'),

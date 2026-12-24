@@ -93,6 +93,7 @@ class Hero(Part):
         self.settle = False  # moved to the middle of its box, whose size is then the catalogue's to take
         self.flex = None  # (swinging node, vertex -> share of the swing): what bends between an engine and its base plate
         self.apart = set()  # nodes that swing away (doors): they neither shade the others nor are shaded by them
+        self.dim = {}  # node -> share of the light that reaches it where the craft shades it, not the part
         self.soften = {}  # node -> exponent (< 1) that opens up its baked shading
 
     def seg(self, n):
@@ -855,7 +856,7 @@ class Hero(Part):
             degree = np.maximum(1, np.bincount(ea, minlength=count))
             for _ in range(2):
                 value = .55 * value + .45 * np.bincount(ea, weights=value[eb], minlength=count) / degree
-            m['open'] = value[ids] ** self.soften.get(name, 1)
+            m['open'] = value[ids] ** self.soften.get(name, 1) * self.dim.get(name, 1)
 
 
 def write_glb(path, part, meshes):

@@ -6,14 +6,16 @@ import type {Shaped} from './shape.js';
 
 /** Seconds a leg takes to swing out. */
 const SWING = 1.6;
-/** Radians by which the folded leg hangs steeper: its strut a little short of upright, the foot beside the hull. */
-const FOLD = 0.5;
+/** Radians by which a folded leg's strut hangs past upright: its foot is under the hull. */
+const UNDER = 0.1;
 /** The bolt at the head of a leg that splays (landerLeg, landerLegSmall), from its boxes; null for other parts. */
 function head(p: Shaped): readonly number[] | null {
   const d = spec(p),
     boxes = d.collisionBoxes;
   return d.landingLeg && boxes?.[1]?.rotation ? (boxes.at(-1)?.center ?? null) : null;
 }
+/** Radians a leg swings between the two: the slant of its strut, and a little more. */
+const foldOf = (p: Shaped): number => Math.abs(spec(p).collisionBoxes?.[1]?.rotation?.[0] ?? 0) + UNDER;
 /** Where a leg folded by `share` (0 down, 1 folded) stands, in the part's own axes; no move for any other part. */
 export function stowPose(p: Shaped, share = 1): T.Matrix4 {
   const at = head(p);
@@ -21,7 +23,7 @@ export function stowPose(p: Shaped, share = 1): T.Matrix4 {
   const [x, y, z] = at;
   return new T.Matrix4()
     .makeTranslation(x, y, z)
-    .multiply(new T.Matrix4().makeRotationX(share * FOLD))
+    .multiply(new T.Matrix4().makeRotationX(share * foldOf(p)))
     .multiply(new T.Matrix4().makeTranslation(-x, -y, -z));
 }
 /** The middle of the foot of a folded leg, in the part's own axes. */

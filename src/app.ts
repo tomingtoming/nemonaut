@@ -8,6 +8,7 @@ import {wireTouchPartWindows} from './touch-part-windows.js';
 import {mountFailureLog} from './failure-feedback.js';
 import {mountUiChrome} from './ui-chrome.js';
 import {mountCraftNames} from './craft-rename.js';
+import {mountToastPlace} from './toast-place.js';
 import {mountAutopilotIndicator} from './autopilot-indicator.js';
 import {mountFlightFlow} from './flight-flow-ui.js';
 import {FailureVisuals} from './failure-visuals.js';
@@ -36,7 +37,7 @@ import {holdIdleWork, idleWork} from './idle-work.js';
 import {warmShaders} from './warm-shaders.js';
 import {transitPending} from './transition-veil.js';
 import {rebuildCraft, skinsToMake} from './part-visuals.js';
-import {prepareDress, prepareDresser} from './workshop-livery.js';
+import {followName, prepareDress, prepareDresser} from './workshop-livery.js';
 import {dropSettling} from './shape-edit.js';
 import {updatePaint} from './workshop-paint.js';
 import {renderAside} from './workshop-aside.js';
@@ -261,6 +262,7 @@ $('#modal', 'dialog').addEventListener('click', e => {
   if (e.target === $('#modal', 'dialog')) $('#modal', 'dialog').close();
 });
 wireWorkshopToolbar();
+followName(rebuild);
 mountOrbitMapPanels(() => {
   maneuverPanel.stop('スロットル操作');
   orbitalPanel.stop('スロットル操作');
@@ -370,5 +372,6 @@ const {maneuverPanel, orbitalPanel, landingPanel} = mountFlightPanels(thrustOver
 // Chrome over the finished layout: glass tier, stats bar, status line, prompts (ui-chrome.ts).
 mountUiChrome();
 mountCraftNames();
+mountToastPlace();
 mountAutopilotIndicator(document, keys);
 mountFlightFlow();

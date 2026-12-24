@@ -32,8 +32,8 @@ export const BUILD: Record<LiveryClass, number> = {
  * skin bends by between its frames, frames per panel, stagger of neighbouring strips, width of a strip (m).
  */
 export const BUILDS: readonly {seam: T.Vector4Tuple; panel: T.Vector4Tuple}[] = [
-  {seam: [0.012, 0.17, 1, 0], panel: [0.0035, 4, 0, 2.4]},
-  {seam: [0.0028, 0.72, 0, 0.028], panel: [0.0085, 3, 1, 0.5]},
+  {seam: [0.012, 0.24, 1, 0], panel: [0.0055, 4, 0, 2.4]},
+  {seam: [0.0028, 0.72, 0, 0.028], panel: [0.011, 3, 1, 0.5]},
   // (Lane B: a ship is faired. Seven times as much looked like hammered metal once the hall lit its bottom.)
   {seam: [0.012, 0.1, 1, 0], panel: [0.002, 8, 0.5, 1.6]},
   {seam: [0.007, 0.5, 0, 0], panel: [0.003, 2, 0.5, 0.8]},
@@ -102,7 +102,8 @@ export class LiveryLook {
       u.liveryColor.value[i].fromArray(linearColor(c));
       u.liveryCoat.value[i].fromArray(coats[i]);
     });
-    u.liveryWear.value = livery.wear;
+    // (The middle of the slider is a craft that is well kept: wear shows late, and then quickly.)
+    u.liveryWear.value = livery.wear ** 2.5;
     u.zoneCount.value = Math.min(MAX_ZONES, zones.length);
     zones.slice(0, MAX_ZONES).forEach((z, i) => {
       const {bend, between} = z;
@@ -203,6 +204,8 @@ uniform vec4 buildSeam;
 uniform vec4 buildPanel;
 uniform float liveryWear; // 0 new, 1 worn
 struct Paint { vec3 color; vec4 coat; };
+/** 1 where a mark of the livery stands: rivets, seams and tape keep off it. */
+float liveryMarked = 0.0;
 float paintEdge(float d) { return clamp(0.5 + d / max(fwidth(d), 1e-5), 0.0, 1.0); }
 /** The paint at a point of paint space: q (a, s, h), up its normal's h (on a fin its s), family one of 1, 2, 4, 8; marks 0: none. */
 Paint liveryPaint(vec3 q, float up, int family, float marks) {
@@ -251,7 +254,7 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
     uv /= box.zw;
     // (A plate is a margin larger than its letters.)
     vec2 room = use.y >= ${PLATE}.0 ? 1.0 + 0.36 * box.w / box.zw : vec2(1.0);
-    if (abs(uv.x) < room.x && abs(uv.y) < room.y) { hit = i; at = uv; }
+    if (abs(uv.x) < room.x && abs(uv.y) < room.y) { hit = i; at = uv; liveryMarked = marks; }
   }
   // How the picture's pixels lie on the lettering: seen aslant they are long and narrow.
   vec2 atX = dFdx(at), atY = dFdy(at);

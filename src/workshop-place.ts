@@ -91,6 +91,8 @@ import {
 import {workshopEmptyPress, workshopClick} from './camera-up.js';
 import {cloneModel, layCover} from './part-visuals.js';
 import {shapeKey, type PartShape, type Section, type Shaped, type ShellShape} from './shape.js';
+import {gearStrip, zoneOf} from './gear-strip.js';
+import {groundOf, tooShort, type GearZone} from './gear-zone.js';
 import {closedEnd, fitBody, fitShell, sectionAt, withEnd, wrapEngine} from './shape-fit.js';
 import {neighbourAt, sameSection} from './shape-neighbours.js';
 import {completeShapes, reshape, uprightShape} from './reshape.js';
@@ -411,6 +413,12 @@ let chosenShape: PartShape | undefined;
 let hostShape: Placed['host'] | null = null;
 /** A single part as it is carried: a wing with the control surfaces cut from it. */
 function heldGhost({type, shape}: PlacedPart): T.Object3D {
+  // The first wing makes an aircraft of what was a rocket to the paint shop, whose fins are red: as a ghost that would
+  // look like a refusal, so it is shown unpainted.
+  if (state.bayMode === 'sph' && shape?.kind === 'wing' && !state.parts.some(p => p.shape?.kind === 'wing')) {
+    const plain: FlightPart = {id: '·held', type, p: [0, 0, 0], r: [0, 0, 0], parent: null, stage: 0, shape};
+    return ghostOf(partModels(completeShapes([plain]), undefined, null));
+  }
   if (shape?.kind !== 'wing' || !shape.cuts.length) return ghostOf(carriedModel({type, shape}));
   const alone: FlightPart = {id: '·held', type, p: [0, 0, 0], r: [0, 0, 0], parent: null, stage: 0, shape};
   return ghostOf(partModels(completeShapes([alone])));
@@ -471,7 +479,7 @@ export function beginPlacement(
   scene.add(state.ghost);
   state.ghost.visible = false;
   $('#placement', 'div').hidden = false;
-  placementHint(placementSubject());
+  placementHint(placementSubject() + (!branch && zoneOf({type, shape}) ? ' · 車輪は緑の所へ' : ''));
   $$('.partcard', 'button').forEach(b =>
     b.classList.toggle('active', !branch && (b.dataset.card ?? b.dataset.type) === card)
   );
@@ -898,14 +906,77 @@ function atStation(held: Shaped, hit: Hit, body: SkinBody): (SkinPoint & {marks:
       });
   return {...place, marks};
 }
+/** How much deeper (m) a leg may go in; pixels from which the strip where a wheel may stand (gear-zone.ts) draws the
+ * hand to it, and its best place. */
+const DEEPER = 0.65,
+  STRIP = 90,
+  BEST = 16;
+/** What stands over a place in the strip, for a wheel to hang from. */
+function overZone(held: Shaped, zone: GearZone, aimed: number, along: number): Hit | null {
+  // A nose wheel is one, on the middle.
+  const x = zone.role === 'nose' ? 0 : aimed;
+  const side = x < -0.02 ? -1 : 1,
+    // (A leg made for the body stays there, beside its middle.)
+    pair = zone.aside && !held.type.endsWith('Body'),
+    places: [number, number][] = [];
+  // Out to where the wing gives it a hold, along the strip from the place that is meant.
+  if (pair)
+    for (const out of [0, 0.25, 0.5])
+      for (const by of [0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5]) {
+        const there = along + by;
+        if (there >= zone.rear && there <= zone.front)
+          places.push([side * (Math.max(Math.abs(x), zone.aside) + out), there]);
+      }
+  places.push([x, along], [side * 0.2, along]);
+  for (const [across, there] of places) {
+    const met = hitPart(
+        true,
+        new T.Raycaster(new T.Vector3(across + 1e-4, zone.ground - 5, there), new T.Vector3(0, 1, 0))
+      ),
+      part = met && partById(state.parts, met.id);
+    if (met && part && part.shape?.kind !== 'cut' && !spec(part).thrust) return met;
+  }
+  return null;
+}
+/** The place inside the strip that is nearest to the pointer: on the wing where a pair stands wide enough, or on the body. */
+function intoZone(held: Shaped, zone: GearZone, hit: Hit): Hit {
+  const px = pixel(hit.point),
+    {x, y, z} = hit.point,
+    along = Math.abs(z - zone.best) < BEST * px ? zone.best : T.MathUtils.clamp(z, zone.rear, zone.front);
+  if (Math.abs(along - z) > STRIP * px) return hit;
+  const met = overZone(held, zone, x, along);
+  return met && Math.abs(met.point.y - y) < 3 ? met : hit;
+}
+/** The strip itself pointed at, beside the craft: what is over that place. */
+function onStrip(held: Shaped): Hit | null {
+  const zone = zoneOf(held, state.movingBranch?.ids),
+    strip = zone && gearStrip(),
+    met = strip?.visible
+      ? raycaster.intersectObject(strip, true).find(h => h.object instanceof T.Mesh)
+      : undefined;
+  if (!zone || !met) return null;
+  const {x, z} = met.point;
+  return overZone(
+    held,
+    zone,
+    // As near to the body as it stands safely: the legs are the shorter for it.
+    Math.sign(x) * zone.aside,
+    Math.abs(z - zone.best) < BEST * pixel(met.point)
+      ? zone.best
+      : T.MathUtils.clamp(z, zone.rear, zone.front)
+  );
+}
 /** The carried part on the skin under a hit; `snaps` off puts it exactly where the pointer is. */
-function onSkin(held: Shaped, hit: Hit, snaps: boolean): Placed {
+function onSkin(held: Shaped, pointed: Hit, snaps: boolean): Placed {
+  const zone = snaps ? zoneOf(held, state.movingBranch?.ids) : null,
+    hit = zone ? intoZone(held, zone, pointed) : pointed;
   const parent = partById(state.parts, hit.id),
     body = skinBody(parent),
     // A fin with a rudder belongs on the centre line: twin fins stand clearly off it.
     reach = ATTRACT * pixel(hit.point) * (isRudderFin(held) ? 3.5 : 1),
     ringed = isSkinRing(parent),
-    station = snaps && !ringed ? atStation(held, hit, body) : null,
+    // (Main gear in its strip stands as wide as it must, not at the usual place under the belly.)
+    station = snaps && !ringed && !(zone?.aside && hit !== pointed) ? atStation(held, hit, body) : null,
     contact = station
       ? {point: station.point, normal: station.normal}
       : ringed || !snaps
@@ -968,6 +1039,12 @@ function onSkin(held: Shaped, hit: Hit, snaps: boolean): Placed {
     pose.pos.addScaledVector(target.normal, -SUNK * Math.min(front.w, front.h, rear.w, rear.h));
   }
   if (snaps) rollStraight(held, target.point, pose);
+  // All wheels on one ground: a leg that is too long goes as much deeper into the craft.
+  const ground = zone && groundOf(state.parts.filter(p => !state.movingBranch?.ids.has(p.id)));
+  if (ground !== null && target.normal.y < -0.5) {
+    const deeper = ground - (pose.pos.y - Math.min(spec(held).size[1], spec(held).size[2]) / 2);
+    if (deeper > 0.005 && deeper < DEEPER) pose.pos.y += deeper;
+  }
   turnAbout(target.point, pose);
   // A cambered wing's upper side looks up; on a fin, which has none, it does not matter.
   const shape =
@@ -1242,7 +1319,10 @@ function placeOn(held: Shaped, at: Aim, free: boolean): Placed | null {
     const hit = hitSkin(at);
     return hit && onSkin(held, hit, false);
   }
-  const hit = hitPart();
+  const hit = hitPart(),
+    // (A wheel aimed at the green strip in the air under the wing is meant for what is over it.)
+    meant = hit ? null : onStrip(held);
+  if (meant) return onSkin(held, {...meant}, true);
   if (spec(held).surfaceCentred) {
     if (!hit) return null;
     // A fairing half goes on the end face of the part under the payload, whatever stands on its node:
@@ -1331,6 +1411,31 @@ function placeLoose(held: Shaped, q: T.Quaternion): T.Vector3 | null {
   }
   return pos;
 }
+/**
+ * With the mirror on, a part right beside the middle would stand half in its own twin: it goes to the middle, where it
+ * is one (symmetry-placement.ts leaves the twin out there).
+ */
+function toMiddle(held: Shaped, {attachment}: Placed, pos: T.Vector3, q: T.Quaternion) {
+  if (symmetryMode() !== 'mirror' || symmetryAxis() !== 'vessel' || attachment.mode !== 'surface') return;
+  const [w, h, d] = spec(held).size,
+    across = [w, h, d].reduce(
+      (sum, size, i) => sum + Math.abs(new T.Vector3().setComponent(i, size).applyQuaternion(q).x),
+      0
+    ),
+    // Leaning to a side it is one of a pair.
+    level = [0, 1, 2].every(i => {
+      const x = Math.abs(new T.Vector3().setComponent(i, 1).applyQuaternion(q).x);
+      return x < 0.09 || x > 0.996;
+    });
+  if (level && Math.abs(pos.x) < 0.3 * across) pos.x = 0;
+}
+/** Whether the wheel in the hand is so short, where it is held, that the craft would lie on its belly. */
+const onBelly = (held: Shaped, pos: T.Vector3): boolean =>
+  !!zoneOf(held, state.movingBranch?.ids) &&
+  tooShort(
+    state.parts.filter(p => !state.movingBranch?.ids.has(p.id)),
+    pos.y - Math.min(spec(held).size[1], spec(held).size[2]) / 2
+  );
 function posePlacement(e: Aim) {
   if (!state.placing) return;
   aim = {clientX: e.clientX, clientY: e.clientY, altKey: e.altKey};
@@ -1368,7 +1473,9 @@ function posePlacement(e: Aim) {
       }
       refusePlacement(
         !hitPart()
-          ? 'ここには付きません · 機体に近づけてください'
+          ? zoneOf(held, state.movingBranch?.ids)
+            ? '車輪は緑の所へ · 緑の中をクリックすると、その上の機体に付きます'
+            : 'ここには付きません · 機体に近づけてください'
           : touchUi()
             ? 'この部品は端に付きます · 光る丸をタップ（「自由に置く」なら側面にも）'
             : 'この部品は端に付きます · 光る丸に近づけてください（Alt なら側面にも）',
@@ -1386,6 +1493,7 @@ function posePlacement(e: Aim) {
         ? state.movingBranch.parent
         : state.selected || state.parts[0]?.id || null;
   }
+  if (placed && !free) toMiddle(held, placed, pos, q);
   shape.position.copy(pos);
   shape.quaternion.copy(q);
   shape.visible = true;
@@ -1413,6 +1521,7 @@ function posePlacement(e: Aim) {
     placementSubject() +
       ' · ' +
       placementWhere(state.pendingPose) +
+      (onBelly(held, pos) ? ' · ⚠ この脚では腹が地面につきます。もっと長い脚を' : '') +
       (merged(state.pendingPose) ? ' · 中央に1つ' : '') +
       (sizeLabel ? ' · ' + (mismatch ? '⚠ ' : '') + sizeLabel : '') +
       overlapWords(met)

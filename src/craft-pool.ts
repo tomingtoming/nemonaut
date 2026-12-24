@@ -6,8 +6,8 @@
 // Pure three.js, no game state; craft-batch.ts decides what is in which pool.
 import * as T from 'three';
 
-/** Rows of a mesh in the texture beside its matrix: paintX, paintY, paintZ, paintInfo, paintStain; flownA, flownB (flown-look.ts). */
-export const PAINT_ROWS = 7,
+/** Rows of a mesh in the texture beside its matrix: paintX, paintY, paintZ, paintInfo, paintStain; flownA to flownD (flown-look.ts). */
+export const PAINT_ROWS = 9,
   /** The first of the rows of its history, and how many there are. */
   FLOWN_ROW = 5;
 /** How a pool keeps an attribute: fewer bytes than the models' floats where that shows nowhere. */

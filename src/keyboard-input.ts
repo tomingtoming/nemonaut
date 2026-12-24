@@ -33,6 +33,7 @@ import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 import {frame} from './scene.js';
 import {undo, redo} from './workshop-undo.js';
+import {nudgeSelected} from './part-pose.js';
 import {deleteSection, toggleOutline} from './shape-handles.js';
 import {cancelPlacement, discardCarried, freePlacement, pickUp, turnPlacement} from './workshop-place.js';
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
@@ -100,6 +101,11 @@ let copied: string | null = null;
 export function wireKeyboard() {
   wireKeyboardReturn(() => !!state.flight && !state.atCenter && !$('#modal', 'dialog').open);
   window.addEventListener('keydown', e => {
+    // Outside a field "select all" would only paint the whole interface blue.
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyA') {
+      const field = e.target;
+      if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) e.preventDefault();
+    }
     if (state.atCenter) return;
     if (state.flight && ['F5', 'F9'].includes(e.code)) {
       e.preventDefault();
@@ -248,6 +254,16 @@ export function wireKeyboard() {
 export const cameraKeys = new Set<string>();
 export function wireCameraKeys() {
   window.addEventListener('keydown', e => {
+    // With a part selected in the hall they move it (part-pose.ts); without one, the view.
+    if (
+      !e.altKey &&
+      !$('#modal', 'dialog').open &&
+      !(e.target instanceof Element && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) &&
+      nudgeSelected(e)
+    ) {
+      e.preventDefault();
+      return;
+    }
     if (
       state.atCenter ||
       !isCameraKey(e.code) ||

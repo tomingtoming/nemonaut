@@ -156,7 +156,8 @@ for (const [type, side, {d, n = 2, x, wing: panel}] of Object.entries(MOUNTINGS)
       for (; n && n !== visual; n = n.parent) named = n.name || named;
       const names = [];
       for (n = m; n && n !== visual; n = n.parent) names.push(n.name);
-      if (/^GearDoor/.test(m.name)) {
+      // (A door of several finishes has a mesh for each, named after it: they are measured with it.)
+      if (/^GearDoor/.test(m.name) && !/^GearDoor/.test(m.parent?.name)) {
         const box = new T.Box3();
         m.children.forEach(c => c.geometry && box.expandByObject(c));
         doors.push(m);

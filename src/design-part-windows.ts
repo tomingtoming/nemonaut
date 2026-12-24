@@ -3,6 +3,7 @@ import {spec} from './catalog.js';
 import {partName} from './shape-names.js';
 import {partSettings, type SettablePart} from './part-settings.js';
 import {symmetryTargets} from './symmetry.js';
+import type {PosePanel} from './part-pose.js';
 import type {ShapePanel} from './shape-panel.js';
 import {floatingWindow, type FloatingWindow} from './floating-window.js';
 import {closest} from './dom.js';
@@ -19,6 +20,7 @@ export interface DesignPartWindow extends FloatingWindow {
   groups: Map<string, GroupRowControl>;
   link: HTMLInputElement;
   shape?: ShapePanel;
+  pose?: PosePanel;
   /** The rows of the settings, and what they were made for. */
   settings: HTMLElement;
   kind: string;
@@ -54,7 +56,9 @@ export function mountDesignPartWindows(
   paint: DesignPaint | null = null,
   actions: readonly DesignPartAction[] = [],
   /** The sliders of a part that has a shape of its own (shape-panel.ts). */
-  shape: ((id: string, linked: () => boolean) => ShapePanel) | null = null
+  shape: ((id: string, linked: () => boolean) => ShapePanel) | null = null,
+  /** Where it stands and how it is turned (part-pose.ts). */
+  pose: ((id: string, linked: () => boolean) => PosePanel) | null = null
 ): DesignPartWindows {
   const host = document.createElement('div');
   host.id = 'designPartWindows';
@@ -85,6 +89,7 @@ export function mountDesignPartWindows(
         targets = symmetryTargets(parts, id, w.link.checked);
       closest(w.link, 'label', 'label').hidden = group.length < 2;
       w.shape?.update();
+      w.pose?.update();
       if (w.kind !== kindOf(p)) fillSettings(id, w, p);
       for (const s of partSettings(p)) {
         const row = w.rows.get(s.key);
@@ -232,6 +237,10 @@ export function mountDesignPartWindows(
     // Beside the craft, not over it: the view makes room (workshop-centre.ts). A pinned one stays where it is.
     if (![...windows.values()].some(other => other.element.classList.contains('docked')))
       w.element.classList.add('docked');
+    if (pose) {
+      w.pose = pose(id, () => w.link.checked);
+      w.content.append(w.pose.element);
+    }
     w.link.onchange = update;
     w.settings.className = 'partSettings';
     w.content.append(w.settings);

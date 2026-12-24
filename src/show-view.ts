@@ -4,7 +4,7 @@
 import * as T from 'three';
 import {state} from './app-state.js';
 import {editorMarkers, sceneCore, selectionOverlays} from './scene.js';
-import {setHallMood, type HallMood} from './hall-light.js';
+import {setHallMood, setShowing, type HallMood} from './hall-light.js';
 import {showFinished} from './workshop-bay.js';
 import {workshopFrame} from './workshop-layout.js';
 import {workshopOverlays} from './workshop-panels.js';
@@ -40,7 +40,6 @@ interface Look {
 let look: Look | null = null,
   turning = true,
   last = 0;
-export const showing = (): boolean => !!look;
 
 /** One frame: on round the craft, and gently to where the hand has sent the view. */
 export function stepShow(now: number): void {
@@ -146,6 +145,7 @@ export function mountShowView(body: HTMLElement = document.body): () => void {
       eye: camera.position.clone(),
       target: controls.target.clone()
     };
+    setShowing(true);
     hands.clear();
     handOnView();
     body.classList.add('showView');
@@ -158,6 +158,7 @@ export function mountShowView(body: HTMLElement = document.body): () => void {
     const {camera, controls} = sceneCore(),
       {hidden, eye, target} = look;
     look = null;
+    setShowing(false);
     for (const o of hidden) o.visible = true;
     camera.position.copy(eye);
     controls.target.copy(target);

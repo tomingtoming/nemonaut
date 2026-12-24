@@ -71,6 +71,7 @@
 //    work without it. It is null on `low`, `medium` and after a depth fallback.
 //  - Branch on `pipeline.hdr` (false on `low`) only when an effect cannot be made tier independent.
 import * as T from 'three';
+import {compileReady} from './compile-ready.js';
 import {RenderGovernor, renderLadder, type RenderLevel} from './render-governor.js';
 import type {RenderQuality, RenderTier} from './render-quality.js';
 import {VIEW_DEPTH_GLSL, depthRange} from './scene-depth.js';
@@ -603,12 +604,9 @@ export class RenderPipeline {
       // Programs depend on where they draw (tone mapping and colour space are the composite's here).
       target = this.active ? this.prepare(performance.now()) : null;
       renderer.setRenderTarget(target);
-      const compiled = renderer.compileAsync(scene, camera, within);
+      const compiled = compileReady(renderer, scene, camera, within);
       renderer.setRenderTarget(null);
-      return compiled.then(
-        () => undefined,
-        () => undefined
-      );
+      return compiled;
     } catch {
       renderer.setRenderTarget(null);
       return Promise.resolve();

@@ -247,6 +247,9 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
     const on = (target: Element) => (touch ? target : null);
     place(q('.hudreadings.altimeter'), on(bar));
     place(q('#flightPause'), on(bar));
+    // The switches of the console are one grid: beside the figure and the ball there is no room for more.
+    place(q('#navigationAuto'), on(q('.navSwitches') ?? bar));
+    place(q('#touchSasToggle'), on(q('.navSwitches') ?? bar));
     // The orbit and plan rows leave the console for a block of their own at the left of the view.
     place(q('#flightReadouts'), on(hud));
     place(q('#openOrbitMap'), on(bar));
@@ -302,6 +305,20 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
       if (body.classList.contains('touch')) mapSheets();
       else sheetsChanged();
     }).observe(overlay, {attributes: true, attributeFilter: ['hidden']});
+  // What stands on the console follows its height: a craft with many switches has a row more.
+  const switches = q('.navSwitches');
+  if (switches instanceof HTMLElement)
+    onInstrumentTick(() => {
+      // Four of them fill two columns, more take three (style.css).
+      const few = [...switches.children].filter(e => e.getClientRects().length).length <= 4;
+      if ((switches.dataset.few === '1') !== few) switches.dataset.few = few ? '1' : '';
+    });
+  const navConsole = q('.navpanel');
+  if (navConsole)
+    new ResizeObserver(() => {
+      const height = navConsole.getBoundingClientRect().height;
+      if (height) document.documentElement.style.setProperty('--console-h', Math.round(height) + 'px');
+    }).observe(navConsole);
   arrange();
   new MutationObserver(() => {
     arrange();

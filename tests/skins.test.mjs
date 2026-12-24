@@ -256,7 +256,8 @@ test('the mouth of an intake leans by its rake inside the length of the body, an
   assert.ok(raked.top > 1.45 && raked.top <= 1.5 + 1e-6);
   assert.ok(raked.top - raked.bottom > 0.5);
   assert.ok(Math.abs(at(0).top - at(0).bottom) < 1e-6);
-  assert.ok(raked.dark.some(([zone, ao]) => zone === ZONE.cove && ao < 0.06));
+  const duct = raked.dark.filter(([zone]) => zone === ZONE.boot).map(([, ao]) => ao);
+  assert.ok(Math.max(...duct) > 0.7 && Math.min(...duct) < 0.3, 'lit at the mouth, dark at its end');
   assert.throws(() => assertShape(body({use: 'cabin', intake: {rake: 0}})));
   assert.throws(() =>
     assertShape(body({use: 'tank', intake: {rake: 0}, caps: {front: {length: 0.6, blunt: 1, droop: 0}}}))

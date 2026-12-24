@@ -68,6 +68,7 @@ interface Shelf {
   cat: string;
   types: readonly PartType[];
 }
+const JETS = 'ジェットとプロペラ';
 /** What stays, as one looks for it: by what it is for, small before large. */
 const SHELVES: readonly Shelf[] = [
   {
@@ -83,7 +84,7 @@ const SHELVES: readonly Shelf[] = [
   {name: '外付けタンク', cat: '燃料', types: ['tankSphere']},
   {name: '固体ブースター', cat: '推進', types: ['srbSmall', 'srbMedium', 'srbLarge', 'escapeTower']},
   {
-    name: 'ジェットとプロペラ',
+    name: JETS,
     cat: '推進',
     types: [
       'jet',
@@ -117,6 +118,22 @@ const SHELVES: readonly Shelf[] = [
     cat: '構造',
     types: ['boom1', 'boom2', 'boom4', 'girder', 'truss', 'deckPanel', 'marineFrame']
   },
+  {
+    name: '飛行機の引き込み脚',
+    cat: '走行',
+    types: [
+      'gearMainLight',
+      'gearNoseLight',
+      'gearMainTwin',
+      'gearMainTwinBody',
+      'gearNoseTwin',
+      'gearBogie',
+      'gearBogieBody',
+      'gearNoseHeavy'
+    ]
+  },
+  {name: '出したままの車輪', cat: '走行', types: ['lightMaingear', 'lightNosegear', 'maingear', 'nosegear']},
+  {name: '探査車の車輪', cat: '走行', types: ['wheel', 'roverWheel']},
   {name: '帰還', cat: '装備', types: ['parachute', 'capsuleNose']},
   {
     name: '電源と放熱',
@@ -205,13 +222,16 @@ export interface Row<Entry> {
 }
 /** The stock parts that are offered, on their shelves in order; `entries` are those that match group and search. */
 export function onShelves<Entry extends readonly [type: string, part: {cat: string}]>(
-  entries: readonly Entry[]
+  entries: readonly Entry[],
+  /** In the hall of the aircraft what they fly with comes first. */
+  aircraft = false
 ): Row<Entry>[] {
   const left = new Map(entries.filter(([type]) => !RETIRED.has(type)).map(e => [e[0], e])),
     rows: Row<Entry>[] = [];
   const cats = [...new Set([...CATEGORIES, ...entries.map(([, part]) => part.cat)])];
   for (const cat of cats) {
     const shelves = SHELVES.filter(s => s.cat === cat);
+    if (aircraft) shelves.sort((a, b) => Number(b.name === JETS) - Number(a.name === JETS));
     for (const {name, types} of shelves) {
       const found = types.flatMap(type => {
         const entry = left.get(type);

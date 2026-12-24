@@ -6,6 +6,9 @@
 import * as T from 'three';
 import type {BodyShape, PartShape, WingShape} from './shape.js';
 import {bodySkin, wingSkin, type BodySkin} from './shape-skin.js';
+import {Grid} from './skin-grid.js';
+import {builtSheets, couplingSheets, doorSheets, type Built} from './skin-structure.js';
+import type {Lod} from './skin-foil.js';
 import {STENCILS, stencilAspect} from './livery-atlas.js';
 import type {LaidCover} from './skin-cover.js';
 import {MARK_KINDS, markAspect, markAxes, outwardOf, roundSkin, type Mark} from './marks.js';
@@ -42,6 +45,10 @@ export interface SkinDetailPatch {
   end?: {way: 1 | -1; x: number; z: number};
   /** A thing that stands on the skin instead of a patch in it: `half` is half its width and its length. */
   stands?: 'blade' | 'pitot' | 'beacon' | 'vane' | 'camera';
+  /** Lane B: not a patch but what stands out all round there; `half` is half the girth and half its length. */
+  built?: Built;
+  /** Lane B: a plate with couplings that stand on it. */
+  couplings?: true;
 }
 /** A steady random number of a seed, 0…1. */
 function dice(seed: number) {
@@ -90,31 +97,47 @@ export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): Ski
       // The umbilical: a plate with its couplings, a smaller one beside it, what they are for, a drain below.
       const half = [0.13 * big + 0.05, 0.2 * big + 0.06] as const,
         lox = roll() < 0.5;
-      add(DETAIL.plate, y, low, half[0], half[1]);
-      stencil(lox ? 'LOX FILL/DRAIN' : 'FUEL FILL/DRAIN', y + half[1] + 0.13, low, 0.036 * big + 0.012, true);
+      list.push({zone: DETAIL.plate, y, theta: low, half, couplings: true});
+      stencil(lox ? 'LOX FILL/DRAIN' : 'FUEL FILL/DRAIN', y + half[1] + 0.13, low, 0.058 * big + 0.014, true);
       if (large) {
         add(DETAIL.plate, y - 0.08, low - radians(0.34 + half[0]), 0.07, 0.1);
-        stencil('N2 PURGE', y - 0.27, low - radians(0.34 + half[0]), 0.02, true);
-        stencil('EXT POWER/28 V DC', y + 0.12, low - radians(0.34 + half[0]), 0.026, true);
+        stencil('N2 PURGE', y - 0.27, low - radians(0.34 + half[0]), 0.034, true);
+        stencil('EXT POWER/28 V DC', y + 0.12, low - radians(0.34 + half[0]), 0.036, true);
       }
     }
     if (large) {
       // The vent under the upper dome, a hatch to its valves, and the cameras' targets.
       const top = to - Math.min(0.75, run * 0.2);
       add(DETAIL.louvre, top, high, 0.12, 0.16);
-      stencil('VENT/KEEP CLEAR', top - 0.3, high, 0.034, true);
+      stencil('VENT/KEEP CLEAR', top - 0.34, high, 0.055, true);
       if (roll() < 0.7) {
         add(DETAIL.hatch, top - 0.05, high + radians(0.62), 0.2, 0.26);
         for (const dy of [-0.12, 0.12]) add(DETAIL.hold, top - 0.05 + dy, high + radians(1.02), 0.07, 0.03);
-        stencil('ACCESS 2L-14/TORQUE 9 NM', top - 0.44, high + radians(0.62), 0.026, true);
+        stencil('ACCESS 2L-14/TORQUE 9 NM', top - 0.44, high + radians(0.62), 0.042, true);
+      }
+      // Down a long tank a fitting every few metres, by turns on either side: a door to a sensor, a line's plate, a
+      // vent, each with its label.
+      for (let at = y + 2.1, n = 0; at < top - 1.5; at += 2.3, n++) {
+        const side = n % 2 ? -0.36 * Math.PI : 0.4 * Math.PI,
+          kind = n % 3;
+        if (kind === 0) add(DETAIL.hatch, at, side, 0.19 * big + 0.05, 0.26 * big + 0.06);
+        else if (kind === 1) add(DETAIL.plate, at, side, 0.1, 0.15);
+        else add(DETAIL.louvre, at, side, 0.13, 0.17);
+        stencil(
+          ['ACCESS 2L-14/TORQUE 9 NM', 'N2 PURGE', 'VENT/KEEP CLEAR'][kind],
+          at - 0.46,
+          side,
+          kind ? 0.05 : 0.044,
+          true
+        );
       }
       for (const theta of [0.8, -0.8]) stencil('@', to - 0.62, theta * Math.PI, 0.11 * big + 0.02, true);
       if (run > 4)
         for (const theta of [0.8, -0.8]) stencil('@', from + 0.62, theta * Math.PI, 0.11 * big + 0.02, true);
-      stencil('Q1', to - 0.45, 0.14 * Math.PI, 0.05, true);
-      stencil('Q3', to - 0.45, -0.86 * Math.PI, 0.05, true);
+      stencil('Q1', to - 0.45, 0.14 * Math.PI, 0.1, true);
+      stencil('Q3', to - 0.45, -0.86 * Math.PI, 0.1, true);
     }
-    stencil('^TIE DOWN', from + 0.22, 0.7 * Math.PI, 0.03, true);
+    stencil('^TIE DOWN', from + 0.22, 0.7 * Math.PI, 0.045, true);
   } else if (style === 'submarine') {
     // Flood slots in two ordered rows along the casing, round hatches on the crown.
     const slots = Math.min(3, 0.5 * run - 0.4);
@@ -131,10 +154,8 @@ export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): Ski
         stencil('SEA CHEST', at - 0.42, side * 0.72 * Math.PI, 0.03);
       }
   } else if (style === 'ship') {
-    // Sea chests low, doors to the lockers, draught marks at both ends, upright on the side.
+    // Sea chests low, doors to the lockers. (Draught marks: livery-details.ts.)
     for (const side of [1, -1]) {
-      for (const at of [from + 0.12 * run, to - 0.12 * run])
-        if (run > 3) stencil('#86420', at, side * 0.62 * Math.PI, 0.11, true);
       const at = from + run * (0.3 + 0.4 * roll());
       add(DETAIL.louvre, at, side * 0.42 * Math.PI, 0.12, 0.3);
       if (roll() < 0.5) add(DETAIL.plate, at - 0.8, side * 0.45 * Math.PI, 0.07, 0.1);
@@ -147,15 +168,8 @@ export function bodyDetails(shape: BodyShape, {style, seed}: DetailOptions): Ski
     add(DETAIL.louvre, from + run * 0.62, -side * 0.5 * Math.PI, Math.min(0.1, 0.18 * size), 0.16);
     stencil('NO STEP', from + run * 0.82, 0.02 * Math.PI, 0.025, true);
   } else {
-    // Labels sewn to the blankets.
-    stencil(
-      'MLI/DO NOT TOUCH',
-      from + run * (0.3 + 0.3 * roll()),
-      (0.2 + 0.1 * roll()) * Math.PI,
-      0.03,
-      true
-    );
-    stencil('^TIE DOWN', from + 0.2, -0.3 * Math.PI, 0.025, true);
+    // (Nothing is lettered on blankets: on their folds a label falls to pieces.)
+    return list;
   }
   // Nothing hangs over an end.
   return list.filter(
@@ -417,6 +431,19 @@ class PatchData {
         else index.push(a, a + w + 1, a + 1, a, a + w, a + w + 1);
       }
   }
+  /** Sheets made elsewhere. */
+  take(sheets: Grid) {
+    if (sheets.empty) return;
+    const g = sheets.geometry(),
+      base = this.data.position.length / 3,
+      own = g.getIndex();
+    for (const [name] of PATCH_ATTRIBUTES)
+      if (name === 'feature')
+        for (let i = 0; i < g.getAttribute('position').count; i++) this.data.feature.push(0, 0, 0, 1);
+      else this.data[name].push(...g.getAttribute(name).array);
+    if (own) for (let i = 0; i < own.count; i++) this.index.push(base + own.getX(i));
+    g.dispose();
+  }
   /** A closed solid from rings of points, smooth along and round, its creases where rings lie close together. */
   solid(rings: readonly (readonly T.Vector3[])[], zone: number) {
     const {data, index} = this,
@@ -641,12 +668,20 @@ function standOn(
 /** One geometry of all the patches of a body, with the attributes the skin's material reads; null without any. */
 export function detailGeometry(
   shape: BodyShape,
-  details: readonly SkinDetailPatch[]
+  details: readonly SkinDetailPatch[],
+  lod: Lod = 1
 ): T.BufferGeometry | null {
   if (!details.length) return null;
   const skin = bodySkin(shape),
     data = new PatchData();
-  for (const {zone, y, theta, half, trace = 0, stands, end} of details) {
+  for (const {zone, y, theta, half, trace = 0, stands, end, built, couplings} of details) {
+    if (built || couplings) {
+      const relief = new Grid();
+      if (built) builtSheets(relief, shape, y, 2 * half[1], built, lod);
+      else couplingSheets(relief, skin, y, theta, half, lod);
+      data.take(relief);
+      continue;
+    }
     if (end) {
       const flat = (end.way * shape.length) / 2,
         normal = new T.Vector3(0, end.way, 0),
@@ -688,6 +723,7 @@ export function detailGeometry(
       row = (i: number) => spread(i, ny, long + tail / 2) - tail / 2,
       middle = girths(skin, y, AROUND),
       at0 = at(middle, theta),
+      top = at(middle, 0),
       rows = Array.from({length: ny + 1}, (_, i) => girths(skin, y + row(i), AROUND));
     data.sheet(nx, ny, (i, j) => {
       const u = spread(j, nx, wide),
@@ -712,6 +748,11 @@ export function detailGeometry(
         open: 1 + trace
       };
     });
+    if (zone === DETAIL.door) {
+      const relief = new Grid();
+      doorSheets(relief, skin, {y, girth: at0 - top, halfW: half[0], halfH: half[1]}, lod);
+      data.take(relief);
+    }
   }
   return data.geometry();
 }

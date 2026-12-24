@@ -151,7 +151,10 @@ export function mountShapePanel(
     };
     number.onchange = () => {
       const v = Number(number.value);
-      if (!Number.isFinite(v) || number.value === '') return;
+      if (!Number.isFinite(v) || number.value === '') {
+        put(read());
+        return;
+      }
       write(T.MathUtils.clamp(v, min, max), read());
       commitShape();
     };

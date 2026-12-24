@@ -14,6 +14,9 @@ export interface Section {
   h: number;
   n: number;
 }
+/** How the wall of a rocket's tank is built, as it shows from outside; 'plain': nothing shows (skin-structure.ts). */
+export const STRUCTURES = ['ribbed', 'corrugated', 'grid', 'welded', 'plain'] as const;
+export type Structure = (typeof STRUCTURES)[number];
 /** A closed, rounded end. It is part of the body's `length`; its base is the body's section at that end. */
 export interface Cap {
   length: number;
@@ -99,6 +102,8 @@ export interface BodyShape {
   light?: true;
   /** Share of the volume that holds propellant in a tank; 1 when absent. */
   fill?: number;
+  /** Lane B: how a rocket's tank is built, as it shows outside; absent: by its measures (livery-structure.ts). Drawing only. */
+  structure?: Structure;
   /** Ends whose skin does not run on smoothly into a neighbour of the same section. */
   crease?: {front?: true; rear?: true};
   /**
@@ -260,6 +265,7 @@ const SECTION_KEYS = ['w', 'h', 'n'],
     'caps',
     'use',
     'fill',
+    'structure',
     'crease',
     'joint',
     'slope',
@@ -405,6 +411,8 @@ class Checker {
       if (v.use !== 'tank') this.fail('燃料の割合');
       this.within(v.fill, body.fill, '燃料の割合');
     }
+    if (v.structure !== undefined && (v.use !== 'tank' || !STRUCTURES.some(way => way === v.structure)))
+      this.fail('造り');
     if (v.crease !== undefined) {
       const crease = this.record(v.crease, ['front', 'rear'], '継ぎ目');
       for (const c of Object.values(crease)) if (c !== true) this.fail('継ぎ目');
@@ -611,6 +619,7 @@ export function normalizeShape(s: PartShape): PartShape {
       use: s.use,
       ...(s.light && {light: s.light}),
       ...(s.use === 'tank' && s.fill !== undefined && fine(s.fill) !== 1 && {fill: fine(s.fill)}),
+      ...(s.use === 'tank' && s.structure && {structure: s.structure}),
       ...(crease && {crease}),
       ...(joint && {joint}),
       ...(slopes && {slope: slopes}),

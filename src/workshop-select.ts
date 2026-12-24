@@ -26,6 +26,7 @@ import {$, $$, dataValue, notify, errorMessage} from './ui-common.js';
 import {sceneCore, selectionOverlays, editorMarkers, objects, partObject} from './scene.js';
 import {updateWorkshop} from './workshop-bay.js';
 import {checkpoint} from './workshop-undo.js';
+import {mountPose} from './part-pose.js';
 import {workshopOverlays, clearInterferenceHighlight, renderAssemblyTree} from './workshop-panels.js';
 import {cancelPlacement, beginPlacement, pickUp} from './workshop-place.js';
 import {closeCut} from './shape-edit.js';
@@ -90,7 +91,8 @@ function renderInspector() {
     )
     .join(
       ''
-    )}<div class="xyz"><span>m</span>${p.p.map((v, i) => `<input aria-label="位置 ${'XYZ'[i]}" data-field="p" data-axis="${i}" type="number" step="0.1" value="${v.toFixed(2)}">`).join('')}</div><div class="xyz"><span>°</span>${p.r.map((v, i) => `<input aria-label="回転 ${'XYZ'[i]}" data-field="r" data-axis="${i}" type="number" step="15" value="${Math.round((v * 180) / Math.PI)}">`).join('')}</div><label class="field">作動ステージ<select id="partStage">${Array.from({length: 10}, (_, i) => `<option value="${i}" ${p.stage === i ? 'selected' : ''}>${String(i).padStart(2, '0')}</option>`).join('')}</select></label><div class="actions"><button id="duplicate">同じ部品をもう1つ</button><button id="duplicateBranch">付いている部品ごと複製</button><button id="moveBranch">外して付けなおす</button><button id="shelveBranch">棚にしまう</button><button id="deletePart" class="danger">${descendants(state.parts, p.id).size} 部品を削除</button></div>`;
+    )}<label class="field">作動ステージ<select id="partStage">${Array.from({length: 10}, (_, i) => `<option value="${i}" ${p.stage === i ? 'selected' : ''}>${String(i).padStart(2, '0')}</option>`).join('')}</select></label><div class="actions"><button id="duplicate">同じ部品をもう1つ</button><button id="duplicateBranch">付いている部品ごと複製</button><button id="moveBranch">外して付けなおす</button><button id="shelveBranch">棚にしまう</button><button id="deletePart" class="danger">${descendants(state.parts, p.id).size} 部品を削除</button></div>`;
+  element(root, '.actions', 'div').before(mountPose(p.id, () => state.linkSymmetry).element);
   const feed = fuelNetworks(state.parts).network.get(p.id);
   if (feed && (feed.engines.length || feed.tanks.length)) {
     const button = document.createElement('button');
@@ -120,26 +122,6 @@ function renderInspector() {
     el.indeterminate = targets.some(q => (q[operation] !== false) !== (p[operation] !== false));
     el.onchange = () => applySetting(operation, el.checked);
   });
-  elements(root, '[data-field]', 'input').forEach(
-    el =>
-      (el.onchange = () => {
-        const v = Number(el.value);
-        if (!Number.isFinite(v) || Math.abs(v) > 1000) return;
-        try {
-          const pose = {position: [...p.p], rotation: [...p.r]};
-          pose[el.dataset.field === 'r' ? 'rotation' : 'position'][Number(el.dataset.axis)] =
-            el.dataset.field === 'r' ? (v * Math.PI) / 180 : v;
-          const next = editSymmetryPose(state.parts, p.id, pose, state.linkSymmetry);
-          notifyReleased(state.parts, next);
-          checkpoint();
-          state.parts = next;
-          hooks.rebuild();
-        } catch (e) {
-          notify(errorMessage(e));
-          renderInspector();
-        }
-      })
-  );
   if (symmetryTargets(state.parts, p.id, state.linkSymmetry).some(q => q.stage !== p.stage))
     $('#partStage', 'select').insertAdjacentHTML('afterend', '<small>段が混在</small>');
   $('#partStage', 'select').onchange = () => applySetting('stage', +$('#partStage', 'select').value);
@@ -240,6 +222,12 @@ export function cancelGizmoDrag(): boolean {
   return true;
 }
 export function wireSelection() {
+  // One click on a number takes all of it, ready to be written over.
+  document.addEventListener('focusin', e => {
+    const field = e.target;
+    if (!state.flight && field instanceof HTMLInputElement && field.type === 'number')
+      setTimeout(() => field.select());
+  });
   wirePaint();
   const {controls} = sceneCore();
   const {gizmo} = editorMarkers();

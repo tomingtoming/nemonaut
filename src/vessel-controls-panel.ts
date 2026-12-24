@@ -181,6 +181,7 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
             dd = document.createElement('dd');
           dt.textContent = row.action;
           dd.textContent = row.how;
+          dd.classList.toggle('remark', !!row.remark);
           return [dt, dd];
         })
       );

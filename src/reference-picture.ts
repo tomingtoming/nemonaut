@@ -16,7 +16,7 @@ import {
   type ReferenceSide
 } from './reference-plane.js';
 import {sceneCore} from './scene.js';
-import {showing} from './show-view.js';
+import {showing} from './hall-light.js';
 import {notify} from './ui-common.js';
 import {faceView} from './workshop-view.js';
 

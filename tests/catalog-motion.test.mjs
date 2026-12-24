@@ -66,7 +66,8 @@ for (const [id, part] of Object.entries(PARTS)) {
       const wheels = scene.children.filter(o => /Wheel\d$/.test(o.name));
       for (const wheel of wheels.length ? wheels : [scene]) {
         const size = new Box3().setFromObject(wheel).getSize(new Vector3());
-        assert.ok(Math.abs(size.y - part.size[1]) < 0.002);
+        // (A tyre may be drawn larger than the box that touches the ground.)
+        assert.ok(Math.abs(size.y - (part.leg?.tyre ? 2 * part.leg.tyre : part.size[1])) < 0.002);
         assert.ok(Math.abs(size.z - size.y) < 0.002, 'wheel rolls around local X');
       }
     });

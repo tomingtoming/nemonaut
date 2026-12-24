@@ -52,6 +52,8 @@ const TWO_LEVELS: ReadonlySet<string> = new Set([
   'landerLegSmall',
   'cockpitFighter',
   'capsule',
+  'capsuleEarly',
+  'capsuleWide',
   'capsuleNose',
   'heatShieldSmall',
   'capsuleRing',

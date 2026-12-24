@@ -20,7 +20,7 @@ export function mountBuoyancyPanel(
   baseComMarker: {material: T.Material}
 ): BuoyancyPanel {
   const button = document.createElement('button');
-  button.textContent = '浮力中心';
+  button.innerHTML = '◇<span>浮力</span>';
   button.title = '全没時の浮力中心と重心';
   button.setAttribute('aria-pressed', 'false');
   element(document, '.viewactions', 'div').append(button);
@@ -65,7 +65,11 @@ export function mountBuoyancyPanel(
       window.element.hidden = false;
       const docked = document.querySelector('#designPartWindows .docked')?.getBoundingClientRect(),
         right = docked?.left ?? document.documentElement.clientWidth;
-      if (!window.element.dataset.placed) window.element.style.left = Math.max(330, right - 290) + 'px';
+      if (!window.element.dataset.placed) {
+        // Under the buttons of the top right corner, its own among them.
+        const under = Math.max(100, button.getBoundingClientRect().bottom + 8);
+        Object.assign(window.element.style, {left: Math.max(330, right - 290) + 'px', top: under + 'px'});
+      }
       window.element.dataset.placed = '1';
     }
     window.element.hidden = !visible;

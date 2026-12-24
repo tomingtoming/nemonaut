@@ -160,7 +160,7 @@ test('Halcyon Ascent leaves its lower stage on the Moon and reaches an orbit rou
       'phase ' + phase + ' fuel ' + f.fuelRatio
     );
     assert.equal(f.detached.length, 1);
-    assert.ok(f.detached[0].parts.some(p => p.type === 'landerLegSmall'));
+    assert.ok(f.detached[0].parts.some(p => spec(p).landingLeg));
     f.dispose();
   }
 });

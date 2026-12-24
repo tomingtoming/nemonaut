@@ -360,7 +360,7 @@ function seat(parts: readonly Part[], deck: number): Beam[] {
       ];
 }
 /** The lowest height of the bodies over a place of the ground plan; null: nothing there that could rest on a frame. */
-function underside(bodies: readonly Part[], x: number, z: number): number | null {
+export function underside(bodies: readonly Part[], x: number, z: number): number | null {
   let low: number | null = null;
   for (const p of bodies) {
     const at = (v: number | null) => {
@@ -496,3 +496,5 @@ export function beamsOf(parts: readonly Part[], kind: StandKind, deck: number): 
   const beams = kind === 'launch' ? launchStand(parts, deck) : cradle(parts, deck);
   return beams.length ? beams : seat(parts, deck);
 }
+/** A body that lies along the craft: something to stand on from below. */
+export const holdsUp = (p: Part): boolean => holds(p) && Math.abs(wayUp(p).z) > 0.9 && spec(p).size[1] > 0.5;

@@ -20,6 +20,8 @@ const burnt = {
     ...CLEAN,
     scorch: 0.8,
     wind: [0, -1, 0],
+    behind: 2.3,
+    wide: 1.2,
     dust: 0.4,
     ground: 'regolith',
     up: [0, 0, 1],
@@ -35,6 +37,7 @@ test('A history comes back from the paint, before marks and livery; what is not 
   assert.ok(isPaintId(paint));
   assert.ok(Math.abs(f.scorch - 0.8) < 0.04 && f.ground === 'regolith' && f.salt === 1 && f.level === -1.25);
   assert.deepEqual(f.wind, [0, -1, 0]);
+  assert.ok(f.behind === 2.3 && f.wide === 1.2);
   assert.equal(marksOf({paint})[0].text, '星*^|%');
   assert.deepEqual(readLivery(paint), readLivery(livery));
   assert.equal(flownCode(CLEAN), '');
@@ -148,6 +151,9 @@ test('A capsule that comes home is scorched on the side it met the air with', ()
     scorched.every(h => h.wind[1] < -0.8),
     JSON.stringify(scorched)
   );
+  // The shield met it first; the capsule stands behind.
+  const of = type => readFlown(f.parts.find(p => p.type.startsWith(type)).paint);
+  assert.ok(of('heatShield').behind < 0.5 && of('capsule').behind > of('heatShield').behind + 0.3);
   f.dispose();
 });
 test('Dust comes from open ground near by, salt from the sea; each settles low', () => {
@@ -176,6 +182,17 @@ test('Dust comes from open ground near by, salt from the sea; each settles low',
   assert.ok(Math.abs(f.level) < 0.01, `the water stood at ${f.level}`);
   assert.equal(wearOn(CLEAN, p, {...wet, height: 20}, 1, cold, 0, 0), CLEAN, 'the mast stays dry');
   assert.ok(spec(p).size[1] > 0);
+});
+test('What stands on a skin is told to the shader by its direction and height', () => {
+  const rows = flownRows(burnt, new T.Matrix4().elements, [
+      {round: Math.PI / 2, y: 1},
+      {round: -Math.PI / 2, y: -12}
+    ]),
+    read = c => [(((c - 1) % 256) / 256) * 2 * Math.PI, Math.floor((c - 1) / 256) * 0.1 - 12.8];
+  assert.equal(rows.length, 16);
+  assert.ok(Math.abs(read(rows[12])[0] - Math.PI / 2) < 0.03 && Math.abs(read(rows[12])[1] - 1) < 0.06);
+  assert.ok(Math.abs(read(rows[13])[0] - 1.5 * Math.PI) < 0.03 && Math.abs(read(rows[13])[1] + 12) < 0.06);
+  assert.deepEqual([...rows.slice(14)], [0, 0]);
 });
 test('The rows of a mesh that is turned in its part point the same way', () => {
   const m = new T.Matrix4().makeRotationX(0.7).setPosition(1, 2, 3),

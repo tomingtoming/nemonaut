@@ -1,6 +1,8 @@
 // The skins of bodies: the lofted barrel and its caps, with patches for windows, doors and hatches, and what an
 // open end shows: the flush edge of the wall and the domed bulkhead behind it. Used by shape-mesh.ts.
 import * as T from 'three';
+import {edgeOf} from './section-edge.js';
+import {ductAt, ductDepth, lipOf} from './intake-duct.js';
 import type {BodyEnd, BodyShape, EdgeLine} from './shape.js';
 import {bodySkin, type BodySkin} from './shape-skin.js';
 import type {Bow} from './skin-bow.js';
@@ -168,7 +170,7 @@ class Mouth {
     const s = skin.end('front'),
       long = skin.size[1],
       rake = skin.shape.intake?.rake ?? 0;
-    this.lip = Math.min(0.045 * Math.min(s.w, s.h), 0.08);
+    this.lip = lipOf(skin.shape);
     // The skin behind gives way over twice the deepest step, so that no rings cross.
     const deep = Math.min(Math.tan(Math.abs(rake)) * s.h, 0.38 * long);
     this.slope = (Math.sign(rake) * deep) / s.h;
@@ -188,7 +190,6 @@ function duct(grid: Grid, skin: BodySkin, mouth: Mouth, lod: Lod) {
     half = skin.size[1] / 2,
     from = half - 1.6 * lip,
     round = columnsAt(skin, from, lod),
-    deep = Math.min(1.7 * Math.min(s.w, s.h), 0.85 * skin.size[1]),
     ring = (inward: number, y: number, ao: number): SkinVertex[] =>
       round.map(a => {
         // From the edge of the outer skin, wherever the lean of the mouth has left it.
@@ -206,17 +207,39 @@ function duct(grid: Grid, skin: BodySkin, mouth: Mouth, lod: Lod) {
     ),
     ZONE.leading
   );
-  // It narrows a little toward the engine; the light falls off with depth.
-  const back = steps(0, 1, [9, 6, 4][lod]).map(t =>
-    ring(
-      2 * lip + 0.06 * Math.min(s.w, s.h) * smooth(0, 1, t),
-      from - (deep - (half - from)) * t,
-      0.75 * (1 - t) ** 1.7 + 0.03
-    )
-  );
-  const cut = Math.floor(back.length / 2);
-  grid.sheet(back.slice(0, cut + 1), ZONE.inside);
-  grid.sheet(back.slice(cut), ZONE.cove);
+  // The wall follows the bend of the body to the compressor (intake-duct.ts); the light falls off with depth, and where
+  // its frames are riveted together a line runs round it.
+  const start = (half - from) / ductDepth(skin.shape),
+    light = (t: number) => 0.24 + 0.62 * (1 - t) ** 1.5,
+    wall = (t: number): T.Vector3[] => {
+      const {y, x, z, section} = ductAt(skin.shape, t);
+      return round.map(a => {
+        const out = edgeOf(section, Math.sin(a), Math.cos(a)),
+          p = new T.Vector3(x + out * Math.sin(a), y, z + out * Math.cos(a));
+        return p.setY(mouth.lean(y, p.z));
+      });
+    },
+    // It begins at the very edge the lip ends with, and is its own a little way in.
+    first = wall(start),
+    joins = ring(2 * lip, from, 1).map(({p}, i) => p.clone().sub(first[i])),
+    wallAt = (t: number, ao: number): SkinVertex[] =>
+      wall(t).map((p, i) => ({
+        p: p.addScaledVector(joins[i], 1 - smooth(start, start + 0.3, t)),
+        skin: [(-round[i] / 2) * Math.min(s.w, s.h), p.y],
+        ao
+      })),
+    seams = lod === 2 ? [] : [0.2, 0.4, 0.6, 0.8],
+    places = [
+      ...steps(start, 1, [16, 9, 5][lod]).map(t => ({t, ao: light(t)})),
+      ...seams.flatMap(t => [
+        {t: t - 0.006, ao: light(t)},
+        {t: t - 0.002, ao: 0.4 * light(t)},
+        {t: t + 0.002, ao: 0.4 * light(t)},
+        {t: t + 0.006, ao: light(t)}
+      ])
+    ].sort((a, b) => a.t - b.t),
+    back = places.filter(({t}, i) => !i || t - places[i - 1].t > 1e-4).map(({t, ao}) => wallAt(t, ao));
+  grid.sheet(back, ZONE.boot);
   const last = back[back.length - 1],
     middle = last.reduce((sum, v) => sum.add(v.p), new T.Vector3()).divideScalar(last.length),
     n = new T.Vector3(0, 1, 0);

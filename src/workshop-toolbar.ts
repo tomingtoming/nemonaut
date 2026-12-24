@@ -19,12 +19,14 @@ import {hooks} from './app-hooks.js';
 import {$, $$, dataValue, notify, errorMessage, showModal} from './ui-common.js';
 import {editorMarkers, frame} from './scene.js';
 import {THUMBNAIL_PLACEHOLDER, assetThumbnail} from './asset-loader.js';
-import {checkpoint, undo, redo} from './workshop-undo.js';
+import {checkpoint, mountUndoList, undo, redo} from './workshop-undo.js';
 import {showNodes, cancelPlacement, beginPlacement, dragOut} from './workshop-place.js';
 import {leaveOut, mountWorkshopView} from './workshop-view.js';
 import {openReferences, referenceSheets} from './reference-picture.js';
+import {gearStrip} from './gear-strip.js';
 import {engineGhost} from './engine-cover-offer.js';
 import {mountShowView} from './show-view.js';
+import {mountBuildSteps} from './build-steps.js';
 import {SHAPE_CARDS, type ShapeCard} from './shape-cards.js';
 import {completeShapes} from './reshape.js';
 import {partsPicture} from './part-picture.js';
@@ -223,8 +225,10 @@ export function wireWorkshopToolbar() {
     setBay('sph');
     offerAircraftSamples();
   };
-  mountWorkshopView(mountShowView(), openReferences);
-  leaveOut(() => [referenceSheets(), engineGhost()].filter(o => o !== null));
+  const look = mountShowView();
+  mountWorkshopView(look, openReferences);
+  mountBuildSteps(look);
+  leaveOut(() => [referenceSheets(), engineGhost(), gearStrip()].filter(o => o !== null));
   mountSecondView();
   $('#com', 'button').onclick = () => {
     comMarker.visible = !comMarker.visible;
@@ -232,8 +236,9 @@ export function wireWorkshopToolbar() {
   };
   // Touch-only (hidden without body.touch): cancel placement like Esc.
   $('#placementCancel', 'button').onclick = () => setMode('select');
-  $('#undo', 'button').onclick = undo;
+  $('#undo', 'button').onclick = () => undo();
   $('#redo', 'button').onclick = redo;
+  mountUndoList();
   $$('[data-mode]', 'button').forEach(
     b =>
       (b.onclick = () => {
@@ -362,7 +367,7 @@ export function catalog() {
     heading = (text: string) => `<h3 class="partShelf">${text}</h3>`,
     list = $('#parts', 'div');
   list.innerHTML = lean
-    ? onShelves(shown)
+    ? onShelves(shown, state.bayMode === 'sph')
         .map(row => (row.heading ? heading(row.heading) : '') + row.entries.map(card).join(''))
         .join('')
     : shown.map(card).join('');

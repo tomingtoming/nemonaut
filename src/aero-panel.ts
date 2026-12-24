@@ -48,7 +48,7 @@ export function airCheck(parts: readonly FlightPart[], climb: ClimbStability): [
         false,
         '空力的に不安定：全開で上昇すると ' +
           from +
-          'から空気に負けて転倒します · 尾部（いちばん下）にフィンを4枚'
+          'から空気に負けて転倒します · 尾部（いちばん下）に、大きめのフィンを4枚'
       ];
 }
 let latest: AeroVerdict | null = null;

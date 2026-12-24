@@ -441,6 +441,9 @@ export function shoeSheets(grid: Grid, skin: WingSkin, root: Root, line: readonl
     }
   }
 }
+/** How far (m) the seat of a turning fin reaches beside it; its flange twice as far, and three times ahead. */
+export const seatWidth = (skin: WingSkin): number =>
+  Math.min(0.4, Math.max(0.03, 1.1 * skin.thickness(0) * skin.panel.root));
 /**
  * The seat of a rocket's fin that turns as a whole: a streamlined block on the stage, bolted down by a flange, with a flat top
  * the fin turns over. Gives the span fraction the fin itself begins at; 0 where there is no seat.
@@ -459,7 +462,7 @@ export function seatSheets(
   const high = 0.075 * root,
     low = Math.max(...cross),
     top = low + high / span,
-    wide = Math.min(0.4, Math.max(0.03, 1.1 * skin.thickness(0) * root)),
+    wide = seatWidth(skin),
     lip = hull.lip(lod),
     xs = steps(0, 1, [14, 8, 4][lod]),
     turn = steps(0, Math.PI / 2, [7, 4, 2][lod]),
@@ -476,7 +479,7 @@ export function seatSheets(
             .add(new T.Vector3(0, along, 0))
             .addScaledVector(across, flat ? 0 : out),
         oneSide = (way: number) => [
-          ...turn.map(t => at(0, 2.4 * d * Math.cos(t), way * (half(0.02) + d) * Math.sin(t))),
+          ...turn.map(t => at(0, 1.6 * d * Math.cos(t), way * (half(0.02) + d) * Math.sin(t))),
           ...xs.slice(1, -1).map(x => at(x, 0, way * (half(x) + d))),
           ...turn.map(t => at(1, -1.3 * d * Math.sin(t), way * (half(1) + d) * Math.cos(t)))
         ];

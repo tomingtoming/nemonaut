@@ -4,6 +4,7 @@
 // a target of its own, with the programs of the main picture, and read back without stopping the page; only when the hand
 // or the craft has moved. No import-time side effects.
 import * as T from 'three';
+import {compileReady} from './compile-ready.js';
 import {onDemand} from './second-view-tone.js';
 import {guideLines} from './placement-guide.js';
 import {selectionOverlays, editorMarkers, sceneCore} from './scene.js';
@@ -126,10 +127,7 @@ function draw({target, camera}: View) {
     renderer.setRenderTarget(target);
     if (ready === 'no') {
       ready = 'soon';
-      void renderer.compileAsync(scene, camera).then(
-        () => (ready = 'yes'),
-        () => (ready = 'yes')
-      );
+      void compileReady(renderer, scene, camera).then(() => (ready = 'yes'));
     } else renderer.render(scene, camera);
   } finally {
     renderer.setRenderTarget(before);

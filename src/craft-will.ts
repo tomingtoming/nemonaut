@@ -11,6 +11,7 @@ import {
   fouledScrews,
   liftOffOf,
   rudderStrengthOf,
+  steersInWater,
   strengthOf,
   waterlineOf,
   weightOf,
@@ -22,6 +23,13 @@ import {hooks} from './app-hooks.js';
 import {followStart} from './start-place.js';
 import {editorMarkers, objects, sceneCore, selectionOverlays} from './scene.js';
 import {partName} from './shape-names.js';
+import {airCheck} from './aero-panel.js';
+import {climbStability} from './aero-stability.js';
+import {tellFindings} from './craft-findings.js';
+import {cureOf} from './fin-cure.js';
+import {showGearStrip} from './gear-strip.js';
+import {tailRoom} from './gear-zone.js';
+import {showParts} from './show-parts.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 
@@ -40,16 +48,29 @@ const PAUSE = 220,
    */
   NARROW = (16 * Math.PI) / 180,
   TIPS = (3 * Math.PI) / 180,
+  /** With less room than this under the tail the nose does not come up far enough. */
+  SCRAPES = (6 * Math.PI) / 180,
   /** No wing breaks and no jet pulls on beyond this (m/s): not worth a warning. */
   STRONG = 400,
   /** No ship goes faster than this (m/s). */
   SHIP = 30;
-type Line = 'strength' | 'runway' | 'yaw' | 'water' | 'rudder';
+type Line = 'strength' | 'air' | 'runway' | 'yaw' | 'water' | 'rudder';
 interface Told {
   value: string;
   note: string;
   bad: boolean;
+  /** For the one verdict (craft-findings.ts): how bad, and the parts it speaks of. */
+  grave?: number;
+  parts?: readonly string[];
 }
+const NAMES: Readonly<Record<Line, string>> = {
+  strength: '折れる速さ',
+  air: '上昇',
+  runway: '離陸',
+  yaw: '向き',
+  water: '喫水',
+  rudder: '舵'
+};
 let cell: HTMLElement | null = null,
   timer = 0,
   weakest = '',
@@ -58,7 +79,9 @@ let cell: HTMLElement | null = null,
   fouled = false,
   floating: Waterline | null = null,
   surface: T.Mesh | null = null,
-  wantsWater = false;
+  wantsWater = false,
+  /** The parts the line 「上昇」 speaks of. */
+  lit: readonly string[] = [];
 const lines = new Map<Line, {button: HTMLButtonElement; now: string; before: string}>();
 const degrees = (rad: number) => Math.round((rad * 180) / Math.PI) + '°';
 
@@ -67,19 +90,27 @@ function mount(): HTMLElement {
   const made = document.createElement('div');
   made.id = 'craftWill';
   made.hidden = true;
-  for (const [line, name, title, show] of [
+  for (const [line, title, show] of [
     [
       'strength',
-      '折れる速さ',
       '海面の空気の中で、これより速いときに操縦桿をいっぱいに引くと翼が折れる速さ。押すと、いちばん先に折れる翼を示します。',
       showWeakest
     ],
     [
+      'air',
+      'まっすぐ上がるあいだ、空気が機体を倒す力と、舵とエンジンの首振りが支える力をくらべます。押すと、なおす所を示します。',
+      () => showParts(lit)
+    ],
+    [
       'runway',
-      '離陸',
       '操縦桿を引いて滑走路を離れるおよその速さ（フラップなし）。押すと、重心と空力中心を示します。',
       () => {
         if (straighten()) return;
+        // It sits on its tail or its nose, or does not get off: the strip shows where the wheels belong.
+        if (lines.get('runway')?.button.classList.contains('warn')) {
+          showGearStrip();
+          return;
+        }
         const {comMarker, aeroMarker} = editorMarkers(),
           on = !(comMarker.visible && aeroMarker.visible);
         comMarker.visible = aeroMarker.visible = on;
@@ -87,13 +118,11 @@ function mount(): HTMLElement {
     ],
     [
       'yaw',
-      '向き',
       '機首が風のほうへ戻る力と、横へ振れる力をくらべます。負けると、滑走でも空でも機体が回ります。押すと、垂直尾翼を示します。',
       showFin
     ],
     [
       'water',
-      '喫水',
       '静かな水に浮かべたときの水面と傾き。押すと、水面を機体に重ねて示します。',
       () => {
         wantsWater = !wantsWater;
@@ -102,7 +131,6 @@ function mount(): HTMLElement {
     ],
     [
       'rudder',
-      '舵',
       '水中でこれより速いときに舵をいっぱいに切ると、舵かひれが折れる速さ。スクリューに当たる舵も知らせます。押すと、その部品を示します。',
       showRudder
     ]
@@ -112,7 +140,7 @@ function mount(): HTMLElement {
     button.title = title;
     button.innerHTML = '<span></span><b></b><small></small>';
     const label = button.querySelector('span');
-    if (label) label.textContent = name;
+    if (label) label.textContent = NAMES[line];
     button.onclick = show;
     made.append(button);
     lines.set(line, {button, now: '', before: ''});
@@ -158,13 +186,20 @@ function straighten(): boolean {
   notify('車輪をまっすぐにしました（Ctrl+Z で戻せます）');
   return true;
 }
+const gear = () => state.parts.filter(p => spec(p).wheel).map(p => p.id);
+/** The upright surfaces, the largest first. */
+function finOf(): string[] {
+  const up = (p: (typeof state.parts)[number]) =>
+    Math.abs(new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y);
+  return state.parts
+    .filter(p => spec(p).wing && up(p) < 0.6 && p.shape?.kind !== 'cut')
+    .sort((a, b) => (spec(b).wing ?? 0) - (spec(a).wing ?? 0))
+    .map(p => p.id);
+}
 /** The fin that holds the nose into the wind, or word that there is none. */
 function showFin() {
-  const up = (p: (typeof state.parts)[number]) =>
-      Math.abs(new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y),
-    fin = state.parts
-      .filter(p => spec(p).wing && up(p) < 0.6 && p.shape?.kind !== 'cut')
-      .sort((a, b) => (spec(b).wing ?? 0) - (spec(a).wing ?? 0))[0];
+  const [first] = finOf(),
+    fin = state.parts.find(p => p.id === first);
   if (!fin) {
     notify('垂直尾翼がありません。胴体のうしろの上に「垂直尾翼」を付けてください');
     return;
@@ -239,12 +274,19 @@ function work() {
   const parts = state.parts,
     host = mount();
   if (state.flight || state.atCenter) return;
+  const start = $('#environment', 'select'),
+    before = start.value;
   followStart();
+  // The checks of the panel speak of the place it starts from.
+  if (start.value !== before) hooks.updateInfo();
   const rocket = usesAxialControls(parts, PARTS),
     winged = !rocket && parts.some(p => spec(p).wing && !spec(p).controlAxis),
     afloat = parts.some(p => spec(p).cat === '船舶') || $('#environment', 'select').value === 'water';
-  host.hidden = !parts.length || (!winged && !afloat);
+  const climb = rocket && $('#environment', 'select').value === 'land' ? climbStability(parts) : null,
+    tumbles = !!climb && !airCheck(parts, climb)[0];
+  host.hidden = !parts.length || (!winged && !afloat && !tumbles);
   if (host.hidden) {
+    tellFindings('will', []);
     floating = null;
     drawSurface();
     return;
@@ -254,10 +296,21 @@ function work() {
     edited = craft !== seen;
   seen = craft;
   let strength: Told | null = null,
+    air: Told | null = null,
     runway: Told | null = null,
     yaw: Told | null = null,
     water: Told | null = null,
     steering: Told | null = null;
+  if (tumbles) {
+    air = {
+      value: '転倒する',
+      note: cured?.craft === craft ? cured.note : 'なおし方を調べています…',
+      bad: true,
+      grave: 58
+    };
+    if (cured?.craft !== craft) seekCure(craft);
+    else air.parts = lit = cured.parts;
+  }
   if (winged) {
     const s = strengthOf(parts, weight),
       body = createBodyAerodynamics(parts, true);
@@ -278,14 +331,24 @@ function work() {
         yaw = {
           value: hold < ROUND ? '回ってしまう' : '安定が弱い',
           note: '垂直尾翼が小さい',
-          bad: true
+          bad: true,
+          grave: hold < ROUND ? 72 : 45,
+          parts: finOf()
         };
       const off = liftOffOf(parts, weight, (flow, density, sound) =>
         bodyDrag(body, new T.Quaternion(), flow, density, sound, weight.com)
       );
       runway =
         off === 'none'
-          ? {value: 'できない', note: '翼か尾翼の力が足りない', bad: true}
+          ? parts.some(p => spec(p).thrust)
+            ? {
+                value: 'できない',
+                note:
+                  tailRoom(parts) < SCRAPES ? '脚が短く、機首を上げると尾をこする' : '翼か尾翼の力が足りない',
+                bad: true,
+                grave: 74
+              }
+            : {value: 'できない', note: 'エンジンがない', bad: true}
           : off && {
               value: '約' + Math.round(off.speed / 5) * 5 + ' m/s',
               note: off.speed > 110 && off.limit === 'nose' ? '機首が上がりにくい' : '',
@@ -295,15 +358,23 @@ function work() {
         runway = {
           value: 'まっすぐ走れない',
           note: '車輪が ' + (crooked / (Math.PI / 180)).toFixed(1) + '° 横を向いている · 押すと直す',
-          bad: true
+          bad: true,
+          grave: 66,
+          parts: crookedWheels(parts).map(w => w.id)
         };
       else if (stance && Math.min(stance.back, stance.fore) < TIPS)
         runway =
           stance.back < TIPS
-            ? {value: '尻もちをつく', note: '主脚をうしろへ動かす', bad: true}
-            : {value: '前にのめる', note: '前脚を前へ動かす', bad: true};
+            ? {value: '尻もちをつく', note: '主脚をうしろへ動かす', bad: true, grave: 65, parts: gear()}
+            : {value: '前にのめる', note: '前脚を前へ動かす', bad: true, grave: 65, parts: gear()};
       else if (runway && stance && stance.side < NARROW)
-        runway = {value: '横に倒れやすい', note: '左右の車輪の間をひろげる', bad: true};
+        runway = {
+          value: '横に倒れやすい',
+          note: '左右の車輪の間をひろげる',
+          bad: true,
+          grave: 55,
+          parts: gear()
+        };
     } finally {
       body.dispose();
     }
@@ -311,7 +382,7 @@ function work() {
   floating = null;
   if (afloat) {
     const w = waterlineOf(parts, weight);
-    if (w === 'sinks') water = {value: '沈む', note: '重すぎます', bad: true};
+    if (w === 'sinks') water = {value: '沈む', note: '重すぎます', bad: true, grave: 78};
     else if (w) {
       floating = w;
       const over = w.heel > 0.6;
@@ -322,13 +393,25 @@ function work() {
           : over
             ? '重心を下げるか、幅を広げる'
             : '横 ' + degrees(w.heel) + ' · 前後 ' + degrees(w.trim),
-        bad: over || w.dry.length > 0 || w.heel > 0.09
+        bad: over || w.dry.length > 0 || w.heel > 0.09,
+        grave: over ? 76 : w.dry.length ? 70 : 35,
+        parts: w.dry
       };
       const r = rudderStrengthOf(parts, weight, w),
         [clash] = fouledScrews(parts);
       rudder = clash?.part ?? r?.weakest ?? '';
       fouled = !!clash;
-      if (clash) steering = {value: 'スクリューに当たる', note: '舵を後ろへ離す', bad: true};
+      const screws = parts.some(p => spec(p).thrust && spec(p).thrustMedium === 'water');
+      if (clash)
+        steering = {
+          value: 'スクリューに当たる',
+          note: '舵を後ろへ離す',
+          bad: true,
+          grave: 56,
+          parts: [clash.part]
+        };
+      else if (screws && !steersInWater(parts, weight, w))
+        steering = {value: 'ない', note: '「吊り下げ舵」をスクリューの後ろへ付ける', bad: true, grave: 52};
       else if (r)
         steering =
           r.speed > SHIP
@@ -337,6 +420,30 @@ function work() {
     }
   }
   tell('strength', strength, edited);
+  tell('air', air, edited);
+  tellFindings(
+    'will',
+    (
+      [
+        ['air', air],
+        ['runway', runway],
+        ['yaw', yaw],
+        ['water', water],
+        ['rudder', steering]
+      ] as const
+    ).flatMap(([line, told]) =>
+      told?.bad && told.grave
+        ? [
+            {
+              text: NAMES[line] + '：' + told.value + (told.note ? ' · ' + told.note : ''),
+              grave: told.grave,
+              parts: told.parts ?? [],
+              ...(line === 'runway' && {gear: true as const})
+            }
+          ]
+        : []
+    )
+  );
   tell('runway', runway, edited);
   tell('yaw', yaw, edited);
   tell('water', water, edited);
@@ -351,6 +458,35 @@ function work() {
     }, TOLD);
   }
   drawSurface();
+}
+/** The cure of a rocket that would tumble, for the craft it was worked out for. */
+let cured: {craft: string; note: string; parts: readonly string[]} | null = null,
+  seeking = 0;
+function seekCure(craft: string) {
+  clearTimeout(seeking);
+  const {parts} = state,
+    search = cureOf(parts),
+    step = () => {
+      if (state.parts !== parts || state.flight) return;
+      const next = search.next();
+      if (!next.done) {
+        seeking = window.setTimeout(step, 30);
+        return;
+      }
+      const cure = next.value;
+      cured = {
+        craft,
+        note:
+          cure.kind === 'larger'
+            ? '下のフィンを ' + cure.times.toFixed(2) + ' 倍に'
+            : cure.kind === 'four'
+              ? 'いちばん下に長さ ' + cure.span.toFixed(1) + ' m のフィンを4枚'
+              : '上を軽く細くするか、推力を下げる',
+        parts: cure.kind === 'larger' ? cure.fins : cure.kind === 'four' ? [cure.at] : []
+      };
+      work();
+    };
+  seeking = window.setTimeout(step, 60);
 }
 /** The craft has changed, or its stand: the figures follow when the building pauses. */
 export function updateCraftWill(): void {

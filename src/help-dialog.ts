@@ -72,7 +72,10 @@ const WORKSHOP_KEYS: Rows = [
   ['V', '対称に並べる中心を切替：機体の中心軸 / 付ける相手の部品の軸'],
   ['Delete', '選んだ部品を、付いている部品ごと削除'],
   ['Ctrl+Z / Ctrl+Y', '元に戻す / やり直す'],
-  ['矢印キー', '視点を回す'],
+  [
+    '矢印 / PageUp / PageDown',
+    '選んだ部品を 5 cm ずつ動かす（Shift 1 cm、Ctrl 25 cm）。何も選んでいなければ視点を回す'
+  ],
   ['PageUp · PageDown', '視点を拡大縮小']
 ];
 const FLIGHT_KEYS: Rows = [

@@ -102,7 +102,7 @@ uniform sampler2D markWordsMap;
 ${MARK_GLSL}
 ${FLOWN_FRAGMENT_PARS}
 ${FOIL_GLSL}
-float skinCoat = 0.0, skinOpen = 1.0;
+float skinCoat = 0.0, skinOpen = 1.0, skinGap = 0.0;
 float hash11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 float hash21(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -171,7 +171,8 @@ float quad(vec2 p, vec2 a, vec2 b, vec2 c, vec2 d, float r) {
 `;
 const DETAIL = /* glsl */ `
 {
-  vec2 s = vSkin.xy, edges = vSkin.zw;
+  // (Distances: a sample outside its sliver reads them far below nothing, and what fades with them would grow past all bounds.)
+  vec2 s = vSkin.xy, edges = max(vSkin.zw, vec2(0.0));
   vec3 q = vPaint.xyz;
   int zone = int(vZone.x + 0.5), family = int(vPaintInfo.x + 0.5) & 15;
   bool panel = int(vPaintInfo.x + 0.5) > 15; // a wing's skin, not a body's
@@ -201,13 +202,20 @@ const DETAIL = /* glsl */ `
   float rough = paint.coat.x, metal = paint.coat.y, coat = paint.coat.z, dark = 0.0, seams = 1.0;
   float pattern = paint.coat.w;
 
-  vec4 cloud = texture2D(partNoise, s * vec2(0.21, 0.17) + seed);
+  bool ship_ = craftBuild.x > 1.5 && craftBuild.x < 2.5 && !panel;
+  // (The plating of a ship is one side from bow to stern: its dirt goes by the ship, not by the piece.)
+  vec2 lies_ = ship_ ? vec2(q.z + 0.45 * abs(q.y), q.x) : s;
+  vec4 cloud = texture2D(partNoise, lies_ * vec2(0.21, 0.17) + (ship_ ? 0.0 : seed));
   #ifndef SKIN_PLAIN
-  vec4 grain = texture2D(partNoise, s * 2.3);
+  vec4 grain = texture2D(partNoise, lies_ * 2.3);
   #else
   vec4 grain = vec4(0.5);
   #endif
 
+  // Wings are painted, also where the hull is bare metal: grey, half matt. Only the leading edge is polished.
+  if (panel && metal > 0.5 && pattern < 0.5 && craftBuild.x > 0.5 && craftBuild.x < 1.5) {
+    color = vec3(0.4, 0.415, 0.43); metal = 0.0; rough = 0.44; coat = 0.12;
+  }
   // The decks of a ship are laid with grit under grey-green paint, to a hand from the edge.
   if (craftBuild.x > 1.5 && craftBuild.x < 2.5 && !panel && zone < 2 && family == 1) {
     float deck = smoothstep(0.9, 0.93, vPaint.w);
@@ -255,7 +263,7 @@ const DETAIL = /* glsl */ `
     vec3 bolts = rivets(abs(off) - 0.03, s.x, 0.055, max(pxA, 1e-5));
     dark = max(dark, bolts.x);
     #endif
-    float strip_ = inside(abs(fract(turn) - 0.5) * whole_ / 10.0 - 0.009, max(fwidth(s.x), 1e-5))
+    float strip_ = seamCover((fract(turn) - 0.5) * whole_ / 10.0, 0.005, max(fwidth(s.x), 1e-5))
       * radome * inside(0.17 * ends - q.x, pxA) * inside(q.x - 0.93 * ends, pxA);
     color = mix(color, vec3(0.5, 0.49, 0.46), strip_); metal = mix(metal, 0.9, strip_); rough = mix(rough, 0.4, strip_);
   }
@@ -279,29 +287,41 @@ const DETAIL = /* glsl */ `
     float mine = hash21(vec2(strip * 3.1 + seed * 17.0, piece));
     // Each sheet took the paint, or the rolling mill, a little differently.
     float vary = (mine - 0.5) * seams * (pattern > 0.5 ? 0.3 : 1.0);
-    color *= 1.0 + vary * mix((craftBuild.x < 0.5 ? 0.09 : 0.05) + 0.11 * liveryWear, 0.02, metal);
-    rough += vary * mix(0.12 + 0.22 * liveryWear, 0.015, metal);
+    color *= 1.0 + vary * mix((craftBuild.x < 0.5 ? 0.13 : ship_ ? 0.03 : craftBuild.x > 1.5 ? 0.05 : 0.15) + 0.11 * liveryWear, 0.02, metal);
+    rough += vary * mix((craftBuild.x < 1.5 ? 0.34 : 0.07) + 0.2 * liveryWear, 0.015, metal);
     // A sheet or two of a craft that has been about was replaced, and has not faded with the rest.
     float fresh = step(0.965, hash21(vec2(mine, seed + 3.3))) * liveryWear * seams * (1.0 - metal) * step(pattern, 0.5);
     color *= 1.0 + 0.07 * fresh;
-    float weld = buildSeam.z, bold = craftBuild.x > 0.5 && craftBuild.x < 1.5 ? 2.2 : 1.0,
-      gap = max(boldCover(dU, buildSeam.x, pxU, bold), boldCover(dV, buildSeam.x, pxV, bold)) * seams;
+    // Where a hull tapers, lines along it run together and break from facet to facet: there they give way.
+    float lengthwise = panel ? 1.0 : 1.0 - 0.8 * smoothstep(0.25, 1.1, length(vec2(dFdx(vZone.z), dFdy(vZone.z))) / max(length(vec2(dFdx(s.y), dFdy(s.y))), 1e-6));
+    if (craftBuild.x < 1.5) {
+      // Between hull and rivet: every barrel, every section came from another batch, a shade warmer or cooler, a shade
+      // duller; and the frames behind the sheet show through it as faint lines, the stringers fainter still.
+      float barrel = hash21(vec2(floor(panel ? P : (V + 0.13) / max(run, 1.0)) * 1.7, seed * 23.0)) - 0.5;
+      color *= 1.0 + barrel * (panel ? 0.0 : 0.17) * seams * (1.0 - metal) * vec3(1.04, 1.0, 0.94);
+      rough += barrel * 0.26 * seams * (1.0 - metal);
+      float frame_ = abs(V - floor(V + 0.5)) * pitch, rib_ = abs(U * 2.0 - floor(U * 2.0 + 0.5)) * 0.5 * stripWide;
+      float seen_ = (1.0 - metal) * seams * step(pattern, 0.5);
+      color *= 1.0 - seen_ * ((craftBuild.x < 0.5 ? 0.085 : 0.05) * smoothstep(0.055, 0.01, frame_) * min(1.0, 0.05 / pxV) + (craftBuild.x < 0.5 ? 0.045 : 0.018) * lengthwise * smoothstep(0.03, 0.006, rib_) * min(1.0, 0.02 / pxU));
+    }
+    float weld = buildSeam.z, bold = craftBuild.x < 1.5 ? 2.2 : 1.0,
+      gap = max(lengthwise * boldCover(dU, buildSeam.x, pxU, bold), boldCover(dV, buildSeam.x, pxV, bold)) * seams;
     dark = max(dark, gap * buildSeam.y);
     if (craftBuild.x < 0.5 && !panel) {
       // The barrels of a tank meet in a thicker land, milled a little brighter, with its two edges.
       float land = inside(abs(dV) - 0.05, pxV);
-      color *= 1.0 - 0.055 * land;
+      color *= 1.0 - 0.13 * land; rough -= 0.1 * land;
       dark = max(dark, 0.2 * seams * seamCover(abs(dV) - 0.05, 0.003, pxV));
     }
+    #ifdef SKIN_PLAIN
     if (craftBuild.x > 0.5 && craftBuild.x < 1.5 && !panel && craftBuild.y > 0.9) {
-      // Where the sections of a fuselage were joined: a butt strap all round, wider than any other seam.
+      // Where the sections of a fuselage were joined: a butt strap all round. (Drawn only where
+      // it does not stand on the skin itself: skin-structure.ts.)
       float bay_ = V * pitch / 3.0, dJ = (bay_ - floor(bay_ + 0.5)) * 3.0;
       dark = max(dark, seams * 0.62 * seamCover(dJ, 0.006, pxV) * max(1.0, min(0.5 * pxV / 0.006, 2.5)));
       color *= 1.0 - 0.028 * seams * inside(abs(dJ) - 0.055, pxV);
-      #ifndef SKIN_PLAIN
-      dark = max(dark, seams * rivets(abs(dJ) - 0.03, s.x, 0.03, px).x);
-      #endif
     }
+    #endif
     #ifndef SKIN_PLAIN
     // A gap shades a finger's breadth of its edge; a weld is a low bead with a duller skin.
     float lip = min(abs(dU), abs(dV));
@@ -338,13 +358,13 @@ const DETAIL = /* glsl */ `
       g += ((slack.ra - 0.5) * 0.75 + facet(s / 0.16 + cloud.rg * 9.0) * 0.12 * near_) * cloth;
       dark = max(dark, cloth * near_ * (0.75 * inside(tie * 0.3 - 0.007, px) + 0.2 * exp(-tie * 0.3 / 0.018)));
       // The edge of every blanket is bound with tape.
-      float bind = cloth * inside(min(abs(dU), abs(dV)) - 0.028, px);
+      float bind = (1.0 - liveryMarked) * cloth * inside(min(abs(dU), abs(dV)) - 0.028, px);
       color = mix(color, vec3(0.62, 0.47, 0.2), 0.75 * bind); rough = mix(rough, 0.34, bind); metal = mix(metal, 0.6, bind);
       dark = max(dark, 0.3 * cloth * seamCover(min(abs(dU), abs(dV)) - 0.028, 0.003, px));
     }
     slope += panel ? vec2(g.y, -g.x) : g;
     #endif
-    if (weld < 0.5 && craftBuild.x > 2.5 && craftBuild.x < 3.5) color *= mine > 0.93 ? 0.9 : 1.0;
+    if (weld < 0.5 && craftBuild.x > 2.5 && craftBuild.x < 3.5) rough += mine > 0.9 ? 0.03 : 0.0;
   }
 
   // ---- (lane B) the edge of a fairing or a fillet on the hull: a gap, and a row of screws on either edge
@@ -357,6 +377,28 @@ const DETAIL = /* glsl */ `
     dark = max(dark, 0.8 * max(r1.x, r2.x));
     #endif
   }
+  #ifndef SKIN_PLAIN
+  if (zone == 3 && craftBuild.x > 0.5 && craftBuild.x < 1.5 && min(edges.x, edges.y) > 0.05 && edges.x + edges.y > 1.6) {
+    // A large fairing is made of panels too, each screwed on along its edges.
+    vec2 cell3 = vec2(edges.x / 1.1, s.y / 1.5), off3 = (cell3 - floor(cell3 + 0.5)) * vec2(1.1, 1.5);
+    float tone3 = hash21(floor(cell3) + 5.1) - 0.5;
+    color *= 1.0 + 0.13 * tone3; rough += 0.26 * tone3;
+    dark = max(dark, 0.6 * max(boldCover(off3.x, 0.0035, max(fwidth(edges.x), 1e-5), 2.2), boldCover(off3.y, 0.0035, max(fwidth(s.y), 1e-5), 2.2)));
+    dark = max(dark, 0.7 * rivets(abs(off3.x) - 0.022, s.y, 0.045, px).x);
+  }
+  if (extras >= 4 && zone < 2) {
+    // A payload fairing: shells of sandwich, their acoustic blankets held by plugs in rows. (Door, vents
+    // and latches stand out of the skin: skin-shell.ts.)
+    vec2 sheet = vec2(s.x / 1.3, s.y / 2.1), of4 = (sheet - floor(sheet + 0.5)) * vec2(1.3, 2.1);
+    float tone4 = hash21(floor(sheet) + 2.7) - 0.5;
+    color *= 1.0 + 0.12 * tone4; rough += 0.3 * tone4;
+    dark = max(dark, 0.42 * max(boldCover(of4.x, 0.004, pxU, 2.0), boldCover(of4.y, 0.004, max(fwidth(s.y), 1e-5), 2.0)));
+    vec2 plug = vec2(s.x, s.y + 0.21 * mod(floor(s.x / 0.42), 2.0)) / 0.42; plug = (fract(plug) - 0.5) * 0.42;
+    float r4 = length(plug), keep4 = step(0.09, min(abs(of4.x), abs(of4.y)));
+    color *= 1.0 - 0.17 * keep4 * inside(r4 - 0.032, px);
+    dark = max(dark, 0.4 * keep4 * seamCover(r4 - 0.032, 0.004, px));
+  }
+  #endif
   // ---- the joint to the next part: a flush gap, its screws, a breath of shade
   if (!panel && (zone < 2 || zone == 11 || zone == 18) && edges.x + edges.y > 0.02) {
     float near_ = min(edges.x, edges.y), pxS = max(fwidth(s.y), 1e-5);
@@ -417,7 +459,7 @@ const DETAIL = /* glsl */ `
       dark = max(dark, 0.45 * seamCover(d - 0.048, 0.002, pxF));
     } else if (zone == 31 || zone == 32) {
       float d = roundBox(p, h, zone == 31 ? min(0.14, 0.3 * min(h.x, h.y)) : 0.03);
-      float line_ = boldCover(d, zone == 31 ? 0.007 : 0.005, pxF, 4.0);
+      float line_ = boldCover(d, zone == 31 ? 0.007 : 0.006, pxF, 5.0);
       dark = max(dark, 0.85 * line_);
       dark = max(dark, 0.4 * seamCover(d - 0.05, 0.002, pxF));
       #ifndef SKIN_PLAIN
@@ -580,7 +622,7 @@ const DETAIL = /* glsl */ `
         vec2 uv = (vec2(mod(float(number), ${STENCIL_CELL.columns}.0), floor(float(number) / ${STENCIL_CELL.columns}.0)) * cell + at) / vec2(${ATLAS.width}.0, ${ATLAS.height}.0);
         float perPixel = pxF * (cell.y - 12.0) / (2.0 * half2.y);
         float ink = clamp((textureLod(lettering, uv, log2(max(perPixel, 1.0))).a - 0.5) * 16.0 / max(perPixel, 0.5) + 0.5, 0.0, 1.0);
-        ink *= clamp(2.4 - perPixel * 0.3, 0.0, 1.0) * 0.9;
+        ink *= clamp(3.2 - perPixel * 0.3, 0.0, 1.0) * 0.95;
         bool warning = number == 1 || number == 8 || number == 15 || number == 20;
         float bright = dot(color, vec3(0.3, 0.6, 0.1));
         vec3 shade = bright > 0.22 ? (warning ? vec3(0.5, 0.02, 0.012) : vec3(0.03, 0.032, 0.036)) : (warning ? vec3(0.72, 0.4, 0.03) : vec3(0.6));
@@ -591,7 +633,7 @@ const DETAIL = /* glsl */ `
     if (zone >= 32 && zone <= 35) {
       // What leaves a vent or a drain runs aft and thins out: a few soft threads, not a stain.
       // (How far its patch goes on behind it is carried by the openness, over 1: the threads are gone by then.)
-      float behind = -p.y * aftward - h.y, run_ = max(vZone.y - 1.0, 0.05), share_ = behind / run_;
+      float behind = -p.y * aftward - h.y, run_ = max(vZone.y - 1.0, 0.05), share_ = max(behind, 0.0) / run_;
       float thread = texture2D(partNoise, vec2(p.x * 2.3 + own + 0.05 * behind, own * 7.0 + 0.12 * behind)).g;
       float trace_ = 2.4 * liveryWear * smoothstep(0.0, 0.02, behind) * exp(-2.0 * share_) * smoothstep(1.0, 0.55, share_)
         * smoothstep(1.05, 0.55, abs(p.x) / h.x) * smoothstep(0.38, 0.7, thread);
@@ -627,7 +669,7 @@ const DETAIL = /* glsl */ `
     color *= film.tint;
     rough = film.rough; metal = 0.86;
     dark = max(dark, film.dark);
-    color = mix(color, vec3(0.5, 0.3, 0.1), film.tape); metal = mix(metal, 0.1, film.tape); rough = mix(rough, 0.42, film.tape);
+    color = mix(color, vec3(0.5, 0.3, 0.1), film.tape * (1.0 - liveryMarked)); metal = mix(metal, 0.1, film.tape); rough = mix(rough, 0.42, film.tape);
   }
   #else
   if (pattern > 0.5 && pattern < 1.5) {
@@ -658,10 +700,11 @@ const DETAIL = /* glsl */ `
     if (craftBuild.x > 1.5 && craftBuild.x < 2.5) {
       if (!panel && family == 1) {
         // A ship: rust weeps from the deck's edge down the side, and where feet go the deck is worn to its primer.
-        float wander = s.y + 0.03 * (texture2D(partNoise, vec2(s.y * 0.4, s.x * 0.35)).g - 0.5), lane = floor(wander / 0.03), chance = hash11(lane + seed * 311.0), side_ = abs(fract(wander / 0.03) - 0.5) * 2.0;
-        float under = max(0.0, abs(s.x) - 0.25 * whole), edge_ = smoothstep(0.75, 0.2, vPaint.w);
-        float weep = step(0.985 - 0.05 * liveryWear, chance) * (0.35 + 0.65 * fract(chance * 91.0)) * exp(-under / (0.1 + 0.5 * fract(chance * 57.0))) * (1.0 - side_ * side_) * edge_ * step(-0.2, vPaint.w);
-        color *= 1.0 - liveryWear * 0.8 * weep * vec3(0.35, 0.65, 0.85); rough += 0.2 * weep; coat *= 1.0 - weep;
+        // By stations of the ship, each from a height of its own, so that no edge of a plate cuts it.
+        float wander = q.x + 0.03 * (texture2D(partNoise, vec2(q.x * 0.4, q.z * 0.35)).g - 0.5), lane = floor(wander / 0.03), chance = hash11(lane + 17.3), side_ = abs(fract(wander / 0.03) - 0.5) * 2.0;
+        float under = craftEnds.z * (0.95 - 0.8 * fract(chance * 31.0)) - q.z;
+        float weep = step(1.0 - 0.055 * liveryWear, chance) * (0.35 + 0.65 * fract(chance * 91.0)) * smoothstep(0.0, 0.03, under) * exp(-max(under, 0.0) / (0.1 + 0.5 * fract(chance * 57.0))) * (1.0 - side_ * side_) * smoothstep(0.85, 0.5, abs(vPaint.w)) * step(0.0, q.z + 0.3 * craftEnds.z);
+        color *= 1.0 - min(1.0, 2.0 * liveryWear) * 0.7 * weep * vec3(0.35, 0.65, 0.85); rough += 0.2 * weep; coat *= 1.0 - weep;
         float trod = smoothstep(0.9, 0.95, vPaint.w) * smoothstep(0.4, 0.62, grain.g * 0.45 + cloud.g * 0.55);
         color = mix(color, vec3(0.27, 0.27, 0.25), 0.4 * liveryWear * trod);
       }
@@ -686,15 +729,20 @@ const DETAIL = /* glsl */ `
   // (Low: a film of dirt for all of it.)
   color *= 1.0 - 0.3 * liveryWear * step(pattern, 0.5) * (1.0 - 0.6 * metal) * smoothstep(0.35, 0.75, cloud.g * 0.6 + 0.35 * dark + 0.1);
   #endif
-  if (craftBuild.x < 0.5 && family != 8) {
-    // The foot of a stage stands in its own fire: scorched from below, in licks, brown before it is black.
-    float from = (q.x - craftEnds.y) / max(craftBuild.y, 0.3), lick = mix(0.5, texture2D(partNoise, panel ? vec2(s.x * 0.6, s.y * 0.07) : vec2(s.x * 0.7, s.y * 0.11)).g, panel ? 0.55 : 1.0);
-    // (What its engines have burnt since it was built counts like years.)
-    float worn_ = max(liveryWear, vFlownOf.y), reach = 1.3 + 2.4 * worn_, burnt = smoothstep(-reach, 0.4, from + (lick - 0.5) * 1.6) * min(1.0, 0.25 + 1.4 * worn_);
-    float black_ = smoothstep(-0.75 * reach, 0.35, from + (lick - 0.5) * 1.9 + (panel ? 0.0 : (cloud.g - 0.5) * 0.5)) * min(1.0, (panel ? 1.2 : 1.7) * worn_);
-    color *= mix(vec3(1.0), vec3(0.58, 0.47, 0.37), 0.8 * burnt);
-    color = mix(color, vec3(0.03, 0.027, 0.024), min(0.85, 1.1 * black_)); metal *= 1.0 - 0.7 * black_;
-    rough = mix(rough, 0.85, min(1.0, 0.5 * burnt + black_)); coat *= 1.0 - burnt;
+  float sooty = vPaintStain.w < 0.0 ? 0.0 : max(smoothstep(0.3, 1.0, liveryWear), vFlownOf.y);
+  if (craftBuild.x < 0.5 && family != 8 && sooty > 0.0) {
+    // What the engines of the first stage throw back on it: a film, dense at its foot and thinner upward, with a
+    // ragged upper edge one can see; the same on every colour it lies on. Fine streaks of one width stand on it, each
+    // from a bolt or a ring; at the rings themselves it was wiped off.
+    vec2 round2 = vec2(q.y + 0.71 * q.z, q.x);
+    float up_ = craftEnds.y + 0.35 * craftBuild.y - q.x, tall = min(craftBuild.y, 2.2) * (0.7 + 2.6 * sooty);
+    float ragged = tall * (0.82 + 0.36 * texture2D(partNoise, round2 * vec2(0.23, 0.012)).g + 0.14 * texture2D(partNoise, round2 * vec2(1.1, 0.02)).r);
+    float film_ = smoothstep(1.0, 0.9, up_ / ragged) * (0.3 + 0.7 * pow(clamp(1.0 - up_ / ragged, 0.0, 1.0), 0.6));
+    float lane_ = floor(s.x / 0.032), of2 = hash21(vec2(lane_, floor(V / max(buildPanel.y, 1.0)))), mid_ = abs(fract(s.x / 0.032) - 0.5) * 2.0;
+    float line2 = step(0.88, of2) * (1.0 - mid_ * mid_) * (0.3 + 0.7 * fract(of2 * 57.0)) * smoothstep(1.3, 0.8, up_ / ragged) * clamp(0.03 / pxU, 0.0, 1.0) * (panel ? 0.0 : 1.0);
+    float ring_ = !panel && edges.x + edges.y > 0.02 ? smoothstep(0.02, 0.07, min(edges.x, edges.y)) : 1.0;
+    float a_ = min(0.94, sooty * 1.25) * min(1.0, film_ + 0.16 * line2) * mix(0.45, 1.0, ring_);
+    color = mix(color, vec3(0.046, 0.041, 0.037), a_); metal *= 1.0 - a_; rough = mix(rough, 0.86, a_); coat *= 1.0 - a_;
   } else if (craftBuild.x > 3.5 && zone < 40) {
     // Dust: thrown up by the wheels, or by the engine on landing; it lies low, and in what faces up.
     float low = craftBuild.x < 4.5 ? smoothstep(1.0, -1.1, q.z / max(craftEnds.z, 0.1)) : smoothstep(-1.2, 0.3, (q.x - craftEnds.y) / max(craftBuild.y, 0.3));
@@ -718,16 +766,26 @@ const DETAIL = /* glsl */ `
     rough = mix(rough, 0.78, 0.6 * below); coat *= 1.0 - 0.75 * below;
   }
   #endif
-  float soot = paintSoot(q, cloud.g) * mix(0.35, 1.5, liveryWear);
+  float soot = paintSoot(q, cloud.g) * mix(0.12, 1.5, liveryWear);
   color = mix(color, vec3(0.02, 0.018, 0.016), clamp(soot, 0.0, 0.75));
   rough = mix(rough, 0.9, soot * 0.7); metal *= 1.0 - 0.7 * soot; coat *= 1.0 - soot;
 
-  flownOn(s, color, rough, metal, coat);
+{
+    // (By where it lies on the craft, seen slantwise: unrolled there is a cut along the keel, and part by part it would
+    // begin anew at every joint.)
+    flownOn(vec2(q.y + 0.71 * q.z, q.x), panel ? vec3(0.0) : vec3(s.x / whole * 6.2832, whole / 6.2832, s.y), color, rough, metal, coat);
+  }
+
+  // Nothing is riveted, sewn or taped across a mark.
+  dark *= 1.0 - 0.85 * liveryMarked;
+  // A gap gives nothing back: with the sheen of the paint in it, it stood out as a white wire on a dark one.
+  skinGap = smoothstep(0.12, 0.6, dark);
+  skinOpen *= 1.0 - 0.95 * skinGap;
 
   // The material's own colour tints: white, darker on a wreck.
-  diffuseColor.rgb *= color * (1.0 - clamp(dark, 0.0, 0.95));
+  diffuseColor.rgb *= max(color, vec3(0.0)) * (1.0 - clamp(dark, 0.0, 0.95));
   roughnessFactor = clamp(rough + 0.25 * dark, 0.045, 1.0);
-  metalnessFactor = metal * (1.0 - 0.6 * clamp(dark, 0.0, 1.0));
+  metalnessFactor = clamp(metal, 0.0, 1.0) * (1.0 - 0.6 * clamp(dark, 0.0, 1.0));
   skinCoat = clamp(coat, 0.0, 1.0) * (1.0 - clamp(dark * 1.5, 0.0, 1.0));
   #ifndef SKIN_PLAIN
   normal = normalize(normal - slope.x * across - slope.y * along);
@@ -740,7 +798,7 @@ const OPENNESS = /* glsl */ `
 {
   reflectedLight.indirectDiffuse *= skinOpen;
   reflectedLight.directDiffuse *= mix(1.0, skinOpen, 0.35);
-  reflectedLight.directSpecular *= mix(1.0, skinOpen, 0.45);
+  reflectedLight.directSpecular *= mix(1.0, skinOpen, 0.45) * (1.0 - 0.95 * skinGap);
   #if defined( USE_CLEARCOAT )
     clearcoatSpecularIndirect *= skinOpen;
   #endif

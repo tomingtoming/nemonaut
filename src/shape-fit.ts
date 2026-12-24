@@ -208,13 +208,19 @@ export function limitShape(shape: PartShape): PartShape {
 }
 
 /** How much a pod's wall narrows forward at its foot (m of width per m): what flows on from it goes on at that. */
-export const WALLS: Readonly<Record<string, number>> = {capsule: -0.35};
+export const WALLS: Readonly<Record<string, number>> = {
+  capsule: -0.35,
+  capsuleEarly: -0.35,
+  capsuleWide: -0.35
+};
 /**
  * Round ends (front, rear; m) of stock parts whose interface the catalogue leaves open: what is put on them, or told to
  * go with them, takes this size.
  */
 const ROUND_ENDS: Readonly<Record<string, readonly [number | null, number | null]>> = {
   capsule: [null, 1.25],
+  capsuleEarly: [null, 1.25],
+  capsuleWide: [null, 1.25],
   probe: [1.25, 1.25],
   cockpit: [null, 1.25],
   lightCabin: [null, 1.25],

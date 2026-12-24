@@ -7,8 +7,9 @@ import * as T from 'three';
 import {spec, type Part} from './catalog.js';
 import {partRotation} from './part-frame.js';
 import {bodySkin, wingSkin} from './shape-skin.js';
+import {DOOR_ROOM} from './skin-structure.js';
 import {bodyFeatures, directionAt} from './skin-body.js';
-import {standing} from './skin-root.js';
+import {seatWidth, standing} from './skin-root.js';
 import type {WingShape} from './shape.js';
 import {
   FAMILY,
@@ -267,7 +268,9 @@ export class CraftSurfaces {
       const {r, level} = this.onLine(a),
         s = this.stationAt(a);
       // A loaded model has panels and windows of its own that are not known here; old stock bodies are plain.
-      if (!s || r < 0.12 || (spec(s.part).shape?.kind !== 'body' && spec(s.part).control)) return null;
+      // (Nor on a wall between stages: it is ribbed, and ends in rings and clamps.)
+      const kind = s && spec(s.part).shape?.kind;
+      if (!s || r < 0.12 || kind === 'shell' || (kind !== 'body' && spec(s.part).control)) return null;
       // Letters are wrapped round a tube only where there is one: elsewhere they would be cut off at its flats.
       if (!this.tube(a)) return null;
       return angle => {
@@ -378,6 +381,12 @@ export class CraftSurfaces {
     for (let i = 1; i < this.line.length; i++)
       if (!side && Math.abs(this.line[i].r - this.line[i - 1].r) > 0.32 * this.step)
         field.block(i * this.step, 0, this.step, whole);
+    // (Lane B: the wall between two stages and the skirt round the engines stand on ribs, rings and clamps.)
+    for (const s of this.trunk) {
+      const {shape} = spec(s.part);
+      if (shape?.kind === 'shell' && shape.form !== 'fairing')
+        field.block((s.front + s.aft) / 2, 0, (s.aft - s.front) / 2, whole);
+    }
     // What a skin has cut into it, and what a rocket's tank carries along it.
     for (const s of this.trunk) {
       const {shape} = spec(s.part);
@@ -387,8 +396,10 @@ export class CraftSurfaces {
         const y = f.y,
           theta = directionAt(skin, y, f.girth),
           at = skin.point(y, theta).applyMatrix4(s.toPaint),
-          hv = across(at.x, f.halfW + 0.09);
-        field.block(at.x, angle(at), f.halfH + 0.09, hv);
+          // (Lane B: round a door stand its frame, its hinges and its gutter.)
+          room = f.kind === 'door' ? DOOR_ROOM : 0.09,
+          hv = across(at.x, f.halfW + room);
+        field.block(at.x, angle(at), f.halfH + room, hv);
       }
       if (frame.axis === 'up')
         // Raceway and feed line (skin-body.ts).
@@ -613,6 +624,12 @@ export class CraftSurfaces {
       for (let s = 0; s <= 1; s += Math.min(0.2, 0.25 / shape.span))
         for (let x = -0.08; x <= 1.12; x += Math.min(0.1, 0.15 / shape.root))
           for (const side of [1, -1] as const) add(skin.point(s, Math.min(1, Math.max(0, x)), side), reach);
+      // (Lane B: a fin that turns as a whole has a seat on its stage, wider than itself and longer.)
+      if (shape.moves === 'all' && shape.section === 'wedge') {
+        const wide = seatWidth(skin);
+        for (let y = -0.6 * wide; y <= shape.root + 1.2 * wide; y += 0.12)
+          add(skin.point(0, 1, 0).add(new T.Vector3(0, y, 0)), 2.2 * wide);
+      }
       // The fairing laid over the hull from one wing to the other: a sheet of its own, whose edge cuts letters.
       for (const q of this.blister(p, shape)) out.push({q: q.applyMatrix4(m), room: 0.14});
       return out;

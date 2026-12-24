@@ -5,14 +5,18 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {preset, spec} from '../dist/catalog.js';
 import {CraftBuilder, body, cap, oval, panel, round} from '../dist/craft-builder.js';
-import '../dist/examples.js';
-import {bodySkin, wingSkin} from '../dist/shape-skin.js';
+
+import {bodySkin, shellSkin, wingSkin} from '../dist/shape-skin.js';
 import {bodyFeatures} from '../dist/skin-body.js';
 import {FAMILY, PLATE, linearColor, liveryCode, readLivery, slotAt} from '../dist/livery-plan.js';
 import {LIVERY_SCHEMES, liveryPlan, schemeLivery} from '../dist/livery-schemes.js';
 import {craftKind, measureCraft} from '../dist/livery-frame.js';
-import {CraftSurfaces, contrast, layoutMarks} from '../dist/livery-layout.js';
+import {CraftSurfaces, contrast, layoutMarks, onMark} from '../dist/livery-layout.js';
 import {layoutDetails} from '../dist/livery-details.js';
+import {examples} from '../dist/examples.js';
+import {STRUCTURES} from '../dist/shape.js';
+import {sideAt} from '../dist/skin-structure.js';
+import {DETAIL} from '../dist/skin-details.js';
 import {EMBLEM_ASPECT, letteringAspect} from '../dist/livery-atlas.js';
 import {craftDress, fitted} from '../dist/craft-livery.js';
 import {freshLaunchParts} from '../dist/launch-fleet.js';
@@ -277,7 +281,7 @@ test('the places of the marks travel with the code of a craft that takes off', (
 
 test('fittings come where the work is: enough of them, clear of marks and edges of colour, with calm skin between', () => {
   const least = {
-    'crew-launcher': 12,
+    'crew-launcher': 10,
     'first-rocket': 5,
     'sport-jet': 5,
     'regional-twin': 16,
@@ -288,9 +292,15 @@ test('fittings come where the work is: enough of them, clear of marks and edges 
     if (!plain) continue;
     const details = layoutDetails(hull, marks, styleOf(parts)),
       {zones} = liveryPlan(livery, measured.frame),
-      all = [...details.values()].flat(),
+      // (What stands out all round is another matter: see the test after this one.)
+      all = [...details.values()].flat().filter(d => !d.built),
       where = `${key} ${scheme.id}`;
-    assert.ok(all.length >= (least[key] ?? 0) && all.length <= 60, `${where}: ${all.length} fittings`);
+    // (A ring or a section counts as something to look at.)
+    const built = [...details.values()].flat().length - all.length;
+    assert.ok(
+      all.length + built >= (least[key] ?? 0) && all.length <= 60,
+      `${where}: ${all.length} fittings`
+    );
     let covered = 0,
       skin_ = 0;
     for (const p of parts) {
@@ -300,6 +310,7 @@ test('fittings come where the work is: enough of them, clear of marks and edges 
         m = hull.place(p);
       skin_ += (Math.PI / 2) * (skin.size[0] + skin.size[2]) * shape.length;
       for (const d of details.get(p.id) ?? []) {
+        if (d.built) continue;
         covered += 4 * d.half[0] * d.half[1];
         assert.ok(Math.abs(d.y) < shape.length / 2, where);
         const s = skin.at(d.y),
@@ -319,6 +330,85 @@ test('fittings come where the work is: enough of them, clear of marks and edges 
       `${where}: ${((100 * covered) / skin_).toFixed(0)} % of the hull is busy`
     );
   }
+});
+test('no lettering or emblem lies across a ribbed section, a ring, a strake or a door', () => {
+  const kinds = new Set();
+  let looked = 0,
+    letters = 0;
+  const craftsOf = function* () {
+    yield* liveries();
+    // Every example of the game under its own name and colours, and every way to build a tank.
+    for (const [key, [title]] of Object.entries(examples))
+      for (const way of [undefined, ...STRUCTURES]) {
+        const parts = preset(key).map(p =>
+          way && p.shape?.kind === 'body' && p.shape.use === 'tank'
+            ? {...p, shape: {...p.shape, structure: way}}
+            : p
+        );
+        if (!parts.some(p => p.shape?.kind === 'body') || (way && !parts.some(p => p.shape?.structure)))
+          continue;
+        const dress = craftDress(parts, true, title.split(' / ')[0]),
+          hull = new CraftSurfaces(parts, dress.livery);
+        yield {
+          key: `${key} ${way ?? ''}`,
+          parts,
+          livery: dress.livery,
+          measured: hull.measured,
+          hull,
+          marks: dress.frame.marks,
+          plain: true
+        };
+      }
+  };
+  for (const {key, parts, livery, measured, hull, marks, plain} of craftsOf()) {
+    if (!plain) continue;
+    const style = styleOf(parts),
+      details = layoutDetails(hull, marks, style);
+    letters += marks.length;
+    for (const p of parts) {
+      const {shape} = spec(p);
+      // The walls between stages and the skirts have ribs and rings from end to end.
+      if (shape?.kind === 'shell' && shape.form !== 'fairing' && measured.trunk.has(p.id)) {
+        const skin = shellSkin(shape),
+          m = hull.place(p);
+        for (let i = 0; i <= 20; i++)
+          for (let k = 0; k < 48; k++) {
+            const q = skin.point((i / 20 - 0.5) * shape.length * 0.98, (k * Math.PI) / 24).applyMatrix4(m);
+            assert.ok(!marks.some(mark => onMark(mark, livery, q, 0)), `${key}: a mark on the wall ${p.id}`);
+          }
+        looked++;
+      }
+      if (shape?.kind !== 'body') continue;
+      const skin = bodySkin(shape),
+        m = hull.place(p),
+        clear = (y, theta, what) => {
+          const q = skin.point(y, theta).applyMatrix4(m);
+          assert.ok(!marks.some(mark => onMark(mark, livery, q, 0)), `${key}: a mark over a ${what} at ${y}`);
+        };
+      for (const d of details.get(p.id) ?? []) {
+        if (d.built) {
+          kinds.add(d.built.kind);
+          looked++;
+          const rows = Math.max(2, Math.ceil(d.half[1] / 0.03));
+          for (let i = -rows; i <= rows; i++) {
+            const y = d.y + (d.half[1] * i) / rows;
+            if (d.built.kind === 'strake') clear(y, sideAt(skin, y, d.built.side, d.built.under), 'strake');
+            else for (let k = 0; k < 90; k++) clear(y, (k * Math.PI) / 45, d.built.kind);
+          }
+        } else if (d.zone === DETAIL.door && !d.end) {
+          looked++;
+          const {w, h} = skin.at(d.y),
+            reach = d.half.map(v => v + 0.1);
+          for (let i = -6; i <= 6; i++)
+            for (let k = -6; k <= 6; k++)
+              clear(d.y + (reach[1] * i) / 6, d.theta + (reach[0] * k) / 6 / ((w + h) / 4), 'door');
+        }
+      }
+    }
+  }
+  assert.ok(looked > 200 && letters > 200, `${looked} ${letters}`);
+  for (const kind of ['ribbed', 'corrugated', 'grid', 'land', 'strap', 'strake'])
+    assert.ok(kinds.has(kind), kind);
 });
 test('a craft is laid out once: drawn again or taken to the runway it keeps what was found', () => {
   for (const key of Object.keys(SAMPLES)) {

@@ -121,6 +121,10 @@ export interface GuideInput {
   periapsis: number;
   /** What the next Space press does; empty when nothing is left. */
   nextStage: readonly ('engine' | 'separate' | 'chute')[];
+  /** An engine waits in a stage above, be it the next or a later one. */
+  stageAbove?: boolean;
+  /** The next stage drops tanks or motors that are spent, whatever burns meanwhile. */
+  dropDue?: boolean;
   /** none: no parachute aboard. */
   chute: 'none' | 'stowed' | 'armed' | 'open';
   /** The part of the craft that stays after the next stage still carries a parachute and a cockpit. */
@@ -324,8 +328,13 @@ function sightPrompt(i: GuideInput): GuidePrompt | null {
     return offer('home', '母星へ落ちていく帰り道。ひと押しで、近づく母星が見えます（F2で計器をかくす）');
   return null;
 }
-/** The lit stage is empty and the next one has an engine. */
-const isDry = (i: GuideInput): boolean => !i.thrusting && !i.engineReady && i.nextStage.includes('engine');
+/** The lit stage is empty and one above it has an engine. */
+export const isDry = (
+  i: Pick<GuideInput, 'thrusting' | 'engineReady' | 'nextStage' | 'stageAbove'>
+): boolean => !i.thrusting && !i.engineReady && (i.nextStage.includes('engine') || !!i.stageAbove);
+/** What the press does that leads on from an empty stage. */
+const stageOn = (i: GuideInput): string =>
+  i.nextStage.includes('engine') ? '次の段のエンジンに点火' : '空の段を切り離す';
 /** With the engine off and a plan to burn, the plan says when to burn: the hint says the same. */
 function planPrompt(i: GuideInput): GuidePrompt | null {
   if (!i.pending || i.thrusting || i.ignitionIn === undefined) return null;
@@ -344,6 +353,9 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
   const pending = !!i.pending && i.ignitionIn !== undefined,
     // A plan says when the next burn is due.
     climb = {...i, dry, ...(pending ? {topIn: i.ignitionIn, insertion: 0} : {})};
+  // Spent boosters are dead weight, whatever the craft does meanwhile.
+  if (i.dropDue && (i.thrusting || !i.throttled))
+    return {key: stageKey, text: '空になったブースターを切り離す'};
   if (i.thrusting)
     return pending && i.altitude > PLAN_BURN && (i.ignitionIn ?? 0) < PLAN_NEAR
       ? burnCoach(i)
@@ -352,6 +364,8 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
   const plan = planPrompt(i);
   if (plan) return plan;
   const {phase} = climbAim(climb);
+  // In the middle of the burn into orbit there is nothing to wait for.
+  if (phase === 'insert' && dry) return {key: stageKey, text: 'この段は燃料切れ · ' + stageOn(i)};
   if (phase === 'coast' || phase === 'light') return climbCoach(climb);
   // The throttle is closed on a stage that can still burn (after an autopilot's stop, a cut-off): the
   // next stage is not due yet.
@@ -363,7 +377,7 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
         (i.touch ? '全開で上昇を続ける' : '全開（Shiftで少しずつ）') +
         (i.apoapsis >= SPACE_ALTITUDE ? ' · このままでも最高点 ' + km(i.apoapsis) : '')
     };
-  if (dry) return {key: stageKey, text: '次の段のエンジンに点火'};
+  if (dry) return {key: stageKey, text: stageOn(i)};
   if (i.altitude >= SPACE_ALTITUDE)
     return i.planned
       ? null

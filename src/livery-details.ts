@@ -9,7 +9,9 @@ import {spec, type Part} from './catalog.js';
 import {STENCILS, stencilAspect} from './livery-atlas.js';
 import type {PlacedMark} from './livery-plan.js';
 import {finish, onMark, type CraftSurfaces, type Field} from './livery-layout.js';
-import {bodyFeatures, directionAt} from './skin-body.js';
+import {FEED, RACEWAY, bodyFeatures, directionAt} from './skin-body.js';
+import {structures} from './livery-structure.js';
+import {DOOR_ROOM} from './skin-structure.js';
 import {bodyDetails, DETAIL, type DetailStyle, type SkinDetailPatch} from './skin-details.js';
 import {bodySkin, type BodySkin} from './shape-skin.js';
 
@@ -23,6 +25,7 @@ interface Wish {
   /** Half size round the hull and along it (m). */
   half: readonly [across: number, along: number];
   stands?: SkinDetailPatch['stands'];
+  couplings?: true;
   trace?: number;
 }
 class Fitter {
@@ -59,6 +62,7 @@ class Fitter {
           theta: on.theta,
           half: w.half,
           ...(w.stands && {stands: w.stands}),
+          ...(w.couplings && {couplings: true as const}),
           ...(trace && on.forward && {trace})
         });
         return {a, round};
@@ -346,8 +350,11 @@ function tidy(
     own = hull.byHand(p),
     kept: SkinDetailPatch[] = [],
     there: {y: number; girth: number; half: readonly [number, number]}[] = [],
-    free = (d: SkinDetailPatch, moved = false): boolean => {
-      const girth = girthAt(skin, d.y, d.theta),
+    free = (at: SkinDetailPatch, moved = false): boolean => {
+      // (Round a door stand its frame, its hinges and its gutter.)
+      const room = at.zone === DETAIL.door ? DOOR_ROOM : 0,
+        d = room ? {...at, half: [at.half[0] + room, at.half[1] + room] as const} : at,
+        girth = girthAt(skin, d.y, d.theta),
         whole = 2 * Math.abs(girthAt(skin, d.y, Math.PI)),
         apart = (o: (typeof there)[number], air: number) => {
           const round = Math.abs(girth - o.girth);
@@ -374,6 +381,12 @@ function tidy(
     };
   for (const d of wishes) {
     if (d.end) {
+      kept.push(d);
+      continue;
+    }
+    if (d.built) {
+      // (Its place was found clear of the marks: livery-structure.ts.)
+      there.push({y: d.y, girth: girthAt(skin, d.y, d.theta), half: d.half});
       kept.push(d);
       continue;
     }
@@ -405,6 +418,20 @@ export const windowsAhead = (hull: CraftSurfaces): CraftDetails =>
         : [];
     })
   );
+/** What stands on a body, for its structure: on the trunk all that is in the field, on a booster the runs of its tank. */
+const standsOn = (hull: CraftSurfaces, field: Field, p: Part) => {
+  const {shape} = spec(p),
+    m = hull.place(p),
+    q = new Vector3();
+  if (shape?.kind !== 'body' || !hull.measured.trunk.has(p.id))
+    return (_: number, theta: number, __: number, half: number) =>
+      [RACEWAY, FEED].every(a => Math.abs(Math.atan2(Math.sin(theta - a), Math.cos(theta - a))) > 0.2 + half);
+  const skin = bodySkin(shape);
+  return (y: number, theta: number, halfY: number, half: number) => {
+    skin.point(y, theta, q).applyMatrix4(m);
+    return field.clear(q.x, Math.atan2(q.y, q.z - hull.level(q.x)), halfY, half, true) >= 0;
+  };
+};
 /** The fittings of every body of the craft. */
 export const layoutDetails = (
   hull: CraftSurfaces,
@@ -417,9 +444,27 @@ export function* fitting(
   marks: readonly PlacedMark[],
   style: DetailStyle
 ): Generator<void, CraftDetails> {
-  const fit = new Fitter(hull, yield* hull.round(marks)),
+  const field = yield* hull.round(marks),
+    fit = new Fitter(hull, field),
     {trunk} = hull.measured;
   yield;
+  // Lane B: first how it is built, where no mark is; the fittings find their places round that.
+  if (style === 'rocket' || style === 'aircraft' || style === 'ship')
+    for (const [id, list] of yield* structures(hull, marks, style, p => standsOn(hull, field, p))) {
+      const p = hull.parts.find(q => q.id === id);
+      if (p && trunk.has(id) && style !== 'ship')
+        for (const {y, half} of list)
+          field.block(new Vector3(0, y, 0).applyMatrix4(hull.place(p)).x, 0, half[1] + 0.03, Math.PI);
+      fit.out.set(id, [...list]);
+    }
+  if (style === 'ship') {
+    // Draught marks on either side at the bow and at the stern, where the side is of one colour.
+    const {frame} = hull.measured,
+      i = STENCILS.indexOf('#02468'),
+      high = 0.11;
+    for (const a of [0.1 * frame.length, 0.94 * frame.length])
+      fit.both({zone: DETAIL.stencil + i, a, round: 98 * DEGREE, half: [high * stencilAspect(i), high]}, 0.9);
+  }
   if (style === 'aircraft') yield* aircraft(fit, hull);
   else {
     let n = 0;
@@ -431,10 +476,11 @@ export function* fitting(
       const wishes = bodyDetails(shape, {style, seed: (seed % 7) * 7 + 3});
       if (!trunk.has(p.id)) {
         // A booster, an outrigger, a house on deck: nothing is lettered there.
-        fit.out.set(
-          p.id,
-          style === 'ship' && shape.use === 'cabin' ? [...wishes, ...house(shape, hull.place(p))] : wishes
-        );
+        fit.out.set(p.id, [
+          ...(fit.out.get(p.id) ?? []),
+          ...wishes,
+          ...(style === 'ship' && shape.use === 'cabin' ? house(shape, hull.place(p)) : [])
+        ]);
         continue;
       }
       const skin = bodySkin(shape),
@@ -448,9 +494,10 @@ export function* fitting(
             round: Math.atan2(q.y, q.z - hull.level(q.x)),
             half: w.half,
             ...(w.stands && {stands: w.stands}),
+            ...(w.couplings && {couplings: true as const}),
             ...(w.trace && {trace: w.trace})
           },
-          w.zone >= DETAIL.stencil ? 0.17 : 0.4
+          w.zone >= DETAIL.stencil ? 0.17 : w.couplings ? 0.9 : style === 'rocket' ? 0.55 : 0.4
         );
       }
     }

@@ -5,13 +5,14 @@ import * as T from 'three';
 import {Flight} from '../dist/core.js';
 import {launchIntoFleet} from '../dist/launch-fleet.js';
 import {preset} from '../dist/catalog.js';
-import '../dist/examples.js';
+import {examples} from '../dist/examples.js';
+import {orbitCapability} from '../dist/orbit-capability.js';
 import {climbFigures, climbSteering, nodeKey, steerKey, steerKeyName} from '../dist/steer-key.js';
 import {yawCommand} from '../dist/flight-keyboard.js';
 import {instrumentForward} from '../dist/command-frame.js';
 import {compassFrame} from '../dist/navigation.js';
 import {bodyUp} from '../dist/celestial.js';
-import {guidePrompt} from '../dist/flight-guide.js';
+import {guidePrompt, isDry} from '../dist/flight-guide.js';
 import {climbAim, insertionRuns, judge, MOON_CLIMB} from '../dist/climb-coach.js';
 import {moonClimb} from '../dist/moon-climb-coach.js';
 import {stagePlan} from '../dist/staging.js';
@@ -168,6 +169,7 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
   const f = launchIntoFleet(null, {parts: preset(name), environment: moon ? 'moon-surface' : 'land', name}),
     named = {lean: null, node: null},
     seen = [],
+    misled = [],
     m = {max: 0, orbited: false, inserting: false};
   let press = '',
     next = 0,
@@ -187,6 +189,12 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
           if (!thrusting) break;
         }
         const nose = new T.Vector3(0, 1, 0).applyQuaternion(f.q),
+          following = stagePlan(f.parts).find(s => s.stage === f.stage + 1),
+          nextStage = following ? following.actions.filter(a => a.effective).map(a => a.kind) : [],
+          engineReady = [...f.active].some(id =>
+            f.networks.network.get(id)?.tanks.some(x => f.fuel.get(x.id) > 0.001)
+          ),
+          figures = climbFigures(f),
           climb = {
             altitude: o.altitude,
             vertical: o.vertical,
@@ -194,15 +202,16 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
             periapsis: o.periapsis,
             thrusting,
             reachesOrbit: true,
-            ...climbFigures(f),
+            ...figures,
             inserting: m.inserting,
+            dry: isDry({thrusting, engineReady, nextStage, stageAbove: figures.stageAbove}),
+            throttled: f.throttle === 0,
             ...(moon ? {programme: MOON_CLIMB, guided: moonClimb(f, thrusting)} : {})
           },
           steering = climbSteering(f, climb, false, named),
           tilt = (nose.angleTo(bodyUp(f.pos, f.universalTime)) * 180) / Math.PI,
           correcting = (m.correcting =
             judge(climbAim(climb), tilt, steering.heading, m.correcting) !== 'good'),
-          following = stagePlan(f.parts).find(s => s.stage === f.stage + 1),
           hint = guidePrompt({
             ...climb,
             ...{
@@ -216,19 +225,17 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
             ...{
               onGround: moon ? f.landed : o.altitude < 60,
               moon: moon ? 'falling' : null,
-              crashed: false,
-              throttled: f.throttle === 0
+              crashed: false
             },
-            engineReady: [...f.active].some(id =>
-              f.networks.network.get(id)?.tanks.some(x => f.fuel.get(x.id) > 0.001)
-            ),
-            nextStage: following ? following.actions.filter(a => a.effective).map(a => a.kind) : [],
+            engineReady,
+            nextStage,
             maxAltitude: m.max,
             orbited: m.orbited,
             tilt,
             correcting,
             ...steering
           });
+        if (climb.dry && /まだ上がります/.test(hint?.text ?? '')) misled.push(Math.round(t));
         climbDone = !!climb.guided?.done;
         m.inserting = insertionRuns(climb) && (m.inserting || !m.orbited);
         first ||= /使うのは (.)/.exec(hint?.text ?? '')?.[1] ?? '';
@@ -258,6 +265,7 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
       orbited: m.orbited,
       crashed: f.crashed,
       seen,
+      misled,
       first,
       periapsis: f.orbit.periapsis,
       apoapsis: f.orbit.apoapsis
@@ -267,7 +275,20 @@ function flyByHints(name, {wrongKey = null, seconds = 1500, moon = false} = {}) 
   }
 }
 
-for (const name of ['launcher', 'atlas', 'lunar-expedition', 'crew-launcher', 'moon-expedition'])
+// Every rocket of the list that starts from the pad and can reach an orbit, and the stock ones its tests fly.
+const LAUNCHERS = [
+  ...Object.keys(examples).filter(
+    k => examples[k][3] === 'land' && orbitCapability(preset(k), 'land')?.verdict === 'enough'
+  ),
+  'launcher',
+  'atlas',
+  'lunar-expedition'
+].filter((k, i, all) => all.indexOf(k) === i);
+test('the list has its launchers', () => {
+  for (const k of ['crew-launcher', 'fairing-launcher', 'booster-launcher', 'moon-expedition'])
+    assert.ok(LAUNCHERS.includes(k), LAUNCHERS.join());
+});
+for (const name of LAUNCHERS)
   test(`${name} reaches orbit by the hints alone, also after a wrong key`, () => {
     // Two seconds of a wrong key at the worst moment tumble the 100 t Atlas: no hint flies that out.
     for (const wrongKey of name === 'atlas' ? [null] : [null, 'KeyW']) {
@@ -276,6 +297,7 @@ for (const name of ['launcher', 'atlas', 'lunar-expedition', 'crew-launcher', 'm
       if (process.env.COACH_LOG)
         console.log(name, wrongKey, flown.first, flown.periapsis, flown.apoapsis, '\n' + told);
       assert.equal(flown.first, 'D', 'off the pad D is the way east');
+      assert.deepEqual(flown.misled, [], 'an empty stage under a full one is named');
       assert.ok(flown.orbited && !flown.crashed, told);
       assert.ok(flown.periapsis >= 70000 && flown.apoapsis < 300000, told);
     }

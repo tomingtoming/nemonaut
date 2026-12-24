@@ -6,6 +6,7 @@ import {idleWork} from './idle-work.js';
 import {lettersOf, type Livery} from './livery-plan.js';
 import {lettered} from './livery-schemes.js';
 import {$} from './ui-common.js';
+import {state} from './app-state.js';
 import {LiveryLook} from './livery-look.js';
 import {craftDresser, refit, restyle, type Dresser} from './dress.js';
 import {mainRenderQuality, objects} from './scene.js';
@@ -119,4 +120,18 @@ function showWaiting() {
   waiting = null;
   own.set(named, laidOut(standing, named));
   restyle(own);
+}
+/** The name and the number on the hull are those of the craft's name: painted anew once another is typed. */
+export function followName(paint: () => void): void {
+  const field = $('#craftName', 'input');
+  let timer = 0;
+  const look = () => {
+    clearTimeout(timer);
+    if (!state.flight && !state.atCenter && state.parts.length) paint();
+  };
+  field.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(look, 500);
+  });
+  field.addEventListener('change', look);
 }

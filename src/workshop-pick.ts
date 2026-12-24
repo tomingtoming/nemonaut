@@ -12,8 +12,8 @@ export function pointer(e: {clientX: number; clientY: number}) {
   raycaster.setFromCamera(mouse, camera);
 }
 /** The nearest part under the pointer; `outside` skips faces seen from behind (the inside of a hollow part). */
-export function hitPart(outside = false) {
-  const hits = raycaster.intersectObjects(
+export function hitPart(outside = false, ray = raycaster) {
+  const hits = ray.intersectObjects(
     [...objects.values()].filter(o => !state.movingBranch?.ids.has(o.userData.partId)),
     true
   );
@@ -21,7 +21,7 @@ export function hitPart(outside = false) {
     if (
       outside &&
       h.face &&
-      h.face.normal.clone().transformDirection(h.object.matrixWorld).dot(raycaster.ray.direction) > 0
+      h.face.normal.clone().transformDirection(h.object.matrixWorld).dot(ray.ray.direction) > 0
     )
       continue;
     let o: T.Object3D | null = h.object;

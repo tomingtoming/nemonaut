@@ -1,5 +1,5 @@
 // Looks for pixels that burn a hole into the picture: every sample craft in its hall, seen from many sides, and in each
-// picture the scene as it is before bloom and tone mapping. A value that is no number, infinite, less than none or above the limit is
+// picture the scene as it is before bloom and tone mapping (on low, which has neither, drawn once more into floats). A value that is no number, infinite, less than none or above the limit is
 // reported with its place and with what stands there (part, mesh, zone of a skin). Ends with 1 when there is one.
 // Usage: node tools/burnt-pixels.mjs [--dist dir] [--tiers high,medium] [--craft key,key…] [--limit 40] [--step 30] [--shots dir]
 //   NODE_PATH must reach a `playwright` package (see shots-common.mjs).
@@ -43,7 +43,7 @@ async function look({azimuth, elevation, near, limit}) {
   const {sceneCore} = await import(new URL('scene.js', location.href).href),
     {state} = await import(new URL('app-state.js', location.href).href),
     T = await import('three'),
-    {craftRoot, camera, controls, pipeline, renderer} = sceneCore(),
+    {craftRoot, camera, controls, pipeline, renderer, scene} = sceneCore(),
     ball = new T.Box3().setFromObject(craftRoot).getBoundingSphere(new T.Sphere()),
     [a, e] = [azimuth, elevation].map(v => (v * Math.PI) / 180),
     away = near * ball.radius + 1.2;
@@ -61,11 +61,19 @@ async function look({azimuth, elevation, near, limit}) {
   );
   controls.update();
   for (let i = 0; i < 3; i++) await new Promise(resolve => requestAnimationFrame(resolve));
-  const target = pipeline.scene,
-    {width, height} = target,
+  let target = pipeline.scene;
+  if (!target) {
+    // On low it is drawn straight to the canvas, whose bytes hide what is no number: once more into floats.
+    const size = renderer.getDrawingBufferSize(new T.Vector2());
+    target = new T.WebGLRenderTarget(size.x, size.y, {type: T.HalfFloatType, samples: 4});
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+  }
+  const {width, height} = target,
     data = new Uint16Array(width * height * 4);
   renderer.readRenderTargetPixels(target, 0, 0, width, height, data);
   renderer.setRenderTarget(null);
+  if (target !== pipeline.scene) target.dispose();
   const most = T.DataUtils.toHalfFloat(limit),
     least = T.DataUtils.toHalfFloat(0.001),
     found = [];

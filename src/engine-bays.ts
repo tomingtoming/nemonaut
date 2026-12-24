@@ -4,6 +4,7 @@
 // drawn; nothing of it is a part.
 import * as T from 'three';
 import {spec, type Part} from './catalog.js';
+import {edgeOf} from './section-edge.js';
 import type {Section, ShellShape} from './shape.js';
 
 /** Engines that stand on the plate of a skirt: where (its own axes, m), and how wide. */
@@ -20,10 +21,7 @@ const WALL = 0.035,
   TOUCH = 0.08;
 
 const between = (a: number, b: number, t: number) => a + (b - a) * t;
-/** Distance of a section's edge from its middle in the direction (x, z) of length one. */
-export function edgeOf({w, h, n}: Section, x: number, z: number): number {
-  return (Math.abs((2 * x) / w) ** n + Math.abs((2 * z) / h) ** n) ** (-1 / n);
-}
+export {edgeOf};
 /** The section of a skirt at its base plate, inside the wall, and the height of that plate over the part's middle. */
 export function plateOf({front, rear, length, inset}: ShellShape): {section: Section; y: number} {
   const t = inset / length,

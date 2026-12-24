@@ -1,6 +1,7 @@
 // Design library dialogs: the stored designs in this browser, saving
 // the workshop design and the launch library of the pad, runway and workshop. Calls up into app.ts through
 // app-hooks. No import-time side effects.
+import {offerShow} from './build-steps.js';
 import {transit} from './transition-veil.js';
 import {storageKey} from './app-id.js';
 import {
@@ -43,13 +44,19 @@ export function loadDesigns(): import('./design-library.js').DesignLibrary {
     0
   );
 }
+/** A new name, which the craft wears too. */
+function rename(name: string) {
+  const field = $('#craftName', 'input');
+  field.value = name;
+  field.dispatchEvent(new Event('change'));
+}
 export function saveDesign() {
   try {
     // A changed sample is saved under a name of its own, so that the list does not hold two different
     // craft both called like the sample.
     const typed = $('#craftName', 'input').value,
       name = ownDesignName(typed, state.parts, $('#environment', 'select').value);
-    if (name !== typed) $('#craftName', 'input').value = name;
+    if (name !== typed) rename(name);
     const library = appendDesign(loadDesigns(), {
       name,
       parts: state.parts,
@@ -64,6 +71,7 @@ export function saveDesign() {
         library.designs.length +
         '件'
     );
+    offerShow();
     return true;
   } catch (e) {
     notify('保存できませんでした：' + errorMessage(e));
@@ -90,7 +98,7 @@ export function requestSave(then: () => void = () => {}): void {
       field.focus();
       return;
     }
-    $('#craftName', 'input').value = name;
+    rename(name);
     $('#modal', 'dialog').close();
     if (saveDesign()) then();
   };

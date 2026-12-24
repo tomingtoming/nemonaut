@@ -55,3 +55,9 @@ export const hallLight = (): HallLight => HALL_LIGHTS[mood];
 export function setHallMood(next: HallMood): void {
   mood = next;
 }
+let looked = false;
+/** Whether the finished craft is being looked at (show-view.ts sets it). */
+export const showing = (): boolean => looked;
+export function setShowing(on: boolean): void {
+  looked = on;
+}

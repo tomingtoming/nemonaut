@@ -41,13 +41,14 @@ import {marksOf, takesMarks, type Mark} from './marks.js';
 import {wingSkin} from './shape-skin.js';
 import type {WingShape} from './shape.js';
 import type {PaintRole} from './paint.js';
-import {flownRows, type Flown} from './flown.js';
+import {flownRows, type Flown, type Snag} from './flown.js';
 import {wearHistory} from './craft-batch.js';
 import type {RenderTier} from './render-quality.js';
 
 const PAINT_ROWS = ['paintX', 'paintY', 'paintZ'] as const,
   PAINT_ATTRIBUTES = [...PAINT_ROWS, 'paintInfo', 'paintStain'] as const,
-  OWN_ATTRIBUTES: readonly string[] = [...PAINT_ATTRIBUTES, 'flownA', 'flownB'],
+  FLOWN_ATTRIBUTES = ['flownA', 'flownB', 'flownC'] as const,
+  OWN_ATTRIBUTES: readonly string[] = [...PAINT_ATTRIBUTES, ...FLOWN_ATTRIBUTES],
   /** Zone of a rocket's raceway (skin-grid.ts ZONE). */
   RACEWAY = 9;
 /** The materials of a look, made as they are needed; they go with it. */
@@ -128,6 +129,8 @@ export interface Dresser {
   index: Map<string, number>;
   /** Exits of engines and thrusters in paint space, with the size of the soot they leave. */
   soot: {id: string; at: T.Vector3; size: number}[];
+  /** It lives in space only. */
+  airless: boolean;
   style: DetailStyle;
   /** A mark that is in the hand is not on its part meanwhile. */
   lifted?: {id: string; index: number} | null;
@@ -158,6 +161,11 @@ export function craftDresser(
       at = new T.Vector3(0, d.rcsThrust ? 0 : -d.size[1] / 2, 0).applyMatrix4(place).applyMatrix4(toPaint);
     soot.push({id: p.id, at, size: d.rcsThrust ? 0.22 : Math.min(1.6, 0.6 * d.size[0])});
   }
+  // Craft that never fly in air have no engine for it, and nothing on them is sooty from one.
+  const burners = parts
+      .map(p => spec(p))
+      .filter(d => d.thrust && d.thrustMedium === 'independent' && !d.decoupler),
+    airless = burners.length > 0 && burners.every(d => (d.ispSeaLevel ?? d.isp ?? 0) < 0.5 * (d.isp ?? 1));
   const style: DetailStyle = kind === 'jet' || kind === 'transport' ? 'aircraft' : kind,
     wings = new Set(parts.filter(p => !!spec(p).wing).map(p => p.id)),
     onWing = new Set(parts.filter(p => spec(p).leg && p.parent && wings.has(p.parent)).map(p => p.id));
@@ -176,6 +184,7 @@ export function craftDresser(
     look,
     index: new Map(parts.map((p, i) => [p.id, i])),
     soot,
+    airless,
     style
   };
 }
@@ -252,6 +261,7 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
   if ((d.shape?.kind === 'body' || d.shape?.kind === 'wing') && (!low || list.length)) {
     const key =
       JSON.stringify(d.shape) +
+      craft.tier +
       craft.style +
       (seed % 5) +
       family +
@@ -271,7 +281,7 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
                 clearOfMarks(d.shape, wingDetails(d.shape, seed % 5), toPaint, livery, frame)
               )
             : null;
-      else geometry = detailGeometry(d.shape, list);
+      else geometry = detailGeometry(d.shape, list, craft.tier === 'high' ? 0 : 1);
       detailModels.set(key, geometry);
     }
     if (geometry) {
@@ -498,7 +508,7 @@ const hasZone = (visual: T.Object3D, wanted: number): boolean => {
   });
   return found;
 };
-/** Family (+16 on a wing's skin), strips of panels (negative: its nose points aft), seed (+1 a cold tank, +2 a raceway runs over it), frame pitch. */
+/** Family (+16 on a wing's skin), strips of panels (negative: its nose points aft), seed (+1 a cold tank, +2 a raceway runs over it, +4 a payload fairing), frame pitch. */
 function info(
   p: Part,
   craft: Dresser,
@@ -530,7 +540,7 @@ function info(
   return [
     FAMILY[family],
     aft * Math.max(2, Math.round(round / strip / large)),
-    chance + (cold ? 1 : 0) + (runs ? 2 : 0),
+    chance + (cold ? 1 : 0) + (runs ? 2 : 0) + (shape.kind === 'shell' && shape.form === 'fairing' ? 4 : 0),
     length / Math.max(1, Math.round(length / (0.5 * large)))
   ];
 }
@@ -539,7 +549,8 @@ function stain(p: Part, craft: Dresser, toPaint: T.Matrix4): T.Vector4Tuple {
   const {size} = spec(p),
     fromPaint = toPaint.clone().invert(),
     v = new T.Vector3();
-  let best: T.Vector4Tuple = [0, 0, 0, 0],
+  // (Below 0: no soot at all, skin-material.ts.)
+  let best: T.Vector4Tuple = [0, 0, 0, craft.airless ? -1 : 0],
     nearest = Infinity;
   for (const e of craft.soot) {
     if (e.id === p.id) continue;
@@ -581,23 +592,23 @@ function hang(mesh: T.Mesh, m: T.Matrix4, about: T.Vector4Tuple, soot: T.Vector4
   );
   mesh.geometry = own;
   // (Its history, flown-look.ts, for as long as no pool draws it.)
-  own.setAttribute('flownA', new T.InstancedBufferAttribute(Float32Array.of(0, 0, 0, 1), 4));
-  own.setAttribute('flownB', new T.InstancedBufferAttribute(new Float32Array(4), 4));
+  for (const [i, name] of FLOWN_ATTRIBUTES.entries())
+    own.setAttribute(name, new T.InstancedBufferAttribute(Float32Array.of(0, 0, 0, i ? 0 : 1), 4));
   mesh.userData.dressed = true;
 }
-/** Shows what a part has been through (flown.ts) on all of its meshes. `root`: its object. */
-export function showFlown(root: T.Object3D, flown: Flown) {
+/** Shows what a part has been through (flown.ts) on all of its meshes. `root`: its object; `snags`: what stands on it. */
+export function showFlown(root: T.Object3D, flown: Flown, snags: readonly Snag[] = []) {
   root.updateWorldMatrix(true, true);
   const back = root.matrixWorld.clone().invert(),
     m = new T.Matrix4();
   root.traverse(o => {
     if (!(o instanceof T.Mesh)) return;
-    const rows = flownRows(flown, m.multiplyMatrices(back, o.matrixWorld).elements);
+    const rows = flownRows(flown, m.multiplyMatrices(back, o.matrixWorld).elements, snags);
     wearHistory(o, rows);
     if (!o.userData.dressed) return;
     const g: T.BufferGeometry = o.geometry;
-    g.setAttribute('flownA', new T.InstancedBufferAttribute(rows.slice(0, 4), 4));
-    g.setAttribute('flownB', new T.InstancedBufferAttribute(rows.slice(4), 4));
+    for (const [i, name] of FLOWN_ATTRIBUTES.entries())
+      g.setAttribute(name, new T.InstancedBufferAttribute(rows.slice(4 * i, 4 * i + 4), 4));
   });
 }
 /** Frees what dressing made for the meshes under `root`; the shared buffers stay with their owners. */

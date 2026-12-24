@@ -271,15 +271,14 @@ export function bulwarkSheets(grid: Grid, shape: BodyShape, lod: Lod) {
     // (Judged at the half turn: the inner side.)
     side.clone().negate()
   );
-  if (lod > 1) return;
   for (const [a, b] of ports) {
     // Each port has a rolled rim, as thick as a wrist, and bars across: daylight comes through, no one goes.
     const [low, high] = [1, 2].map(k => ys.map((_, i) => face(i, 1)[k].lerp(face(i, -1)[k], 0.5))),
       radius = 0.5 * thick + 0.012,
-      corner = 0.05,
+      corner = lod > 1 ? 0.025 : 0.05,
       at = (y: number, t: number) => along(low, y).lerp(along(high, y), t),
       tall = at(a, 0).distanceTo(at(a, 1)),
-      turn = steps(0, Math.PI / 2, lod ? 2 : 4),
+      turn = steps(0, Math.PI / 2, [4, 2, 1][lod]),
       point = (y: number, up: number) => at(y, up / tall),
       loop = [
         ...turn.map(t => point(b - corner * (1 - Math.sin(t)), corner * (1 - Math.cos(t)))),
@@ -287,12 +286,15 @@ export function bulwarkSheets(grid: Grid, shape: BodyShape, lod: Lod) {
         ...turn.map(t => point(a + corner * (1 - Math.sin(t)), tall - corner * (1 - Math.cos(t)))),
         ...turn.map(t => point(a + corner * (1 - Math.cos(t)), corner * (1 - Math.sin(t))))
       ];
-    rod([...loop, loop[0].clone()], radius, lod ? 6 : 10);
+    // (On low darker, for no light is held back in its hollows there: the opening has to have an edge.)
+    rod([...loop, loop[0].clone()], radius, [10, 6, 4][lod], lod > 1 ? 0.55 : 1);
+    if (lod > 1) continue;
     for (const t of [1 / 3, 2 / 3]) {
       const y = a + (b - a) * t;
       rod([at(y, 0), at(y, 1)], 0.011, lod ? 4 : 8, 0.85);
     }
   }
+  if (lod > 1) return;
   for (const y of frames) {
     // A frame: a plate on edge from the deck up to the bar, narrower at its head, closed along its free side.
     const foot = along(feet, y)

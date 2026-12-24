@@ -5,6 +5,7 @@ import {addPresets, type Part} from './catalog.js';
 import {liveryScheme, schemeLivery} from './livery-schemes.js';
 import {liveryCode} from './livery-plan.js';
 import {measureFrame} from './livery-frame.js';
+import type {CoverShape} from './shape.js';
 import {paintCraft} from './paint.js';
 
 /** A single-seat sport and trainer jet, 12 m long and 9 m across: Hawk and T-7 class. */
@@ -113,8 +114,15 @@ function sportJet(): Part[] {
  * A pod that comes home: the cap with its parachute on top, under a tower that pulls it away if the launch goes wrong,
  * the heat shield below, and the ring that lets it go. Returns the ring.
  */
-export function returnPod(c: CraftBuilder, at: number, ring: number, chute: number, tower?: number): Part {
-  const pod = c.root('capsule', [0, at, 0]),
+export function returnPod(
+  c: CraftBuilder,
+  at: number,
+  ring: number,
+  chute: number,
+  tower?: number,
+  type: 'capsule' | 'capsuleEarly' | 'capsuleWide' = 'capsule'
+): Part {
+  const pod = c.root(type, [0, at, 0]),
     nose = c.join(pod, 'capsuleNose', {stage: chute}, 0);
   if (tower !== undefined) c.join(nose, 'escapeTower', {stage: tower}, 0);
   return c.join(c.join(pod, 'heatShieldSmall'), 'capsuleRing', {stage: ring});
@@ -151,10 +159,29 @@ function fins(
     {copies: '4', sink: 0.02}
   );
 }
+/** The covers of a stage: what runs down its side in a duct, and small pods. */
+const duct = (length: number, width = 0.26): CoverShape => ({
+    kind: 'cover',
+    form: 'duct',
+    length,
+    width,
+    height: 0.4 * width,
+    front: 0.3,
+    rear: 0.3
+  }),
+  pod = (length: number, width: number, height: number): CoverShape => ({
+    kind: 'cover',
+    form: 'blister',
+    length,
+    width,
+    height,
+    front: 0.45 * length,
+    rear: 0.3 * length
+  });
 /** A two-stage crew launcher, 20 m tall, five engines in its base: a small Falcon 9 or Soyuz. */
 function crewLauncher(): Part[] {
   const c = new CraftBuilder('vab'),
-    ring = returnPod(c, 16.7, 2, 3, 1),
+    ring = returnPod(c, 16.7, 2, 3, 1, 'capsuleWide'),
     neck = c.join(ring, body(0.9, round(1.25), round(1.6))),
     upper = c.join(neck, body(2.15, round(1.6), round(1.6), {use: 'tank'})),
     split = c.join(
@@ -176,78 +203,76 @@ function crewLauncher(): Part[] {
   return c.done();
 }
 const quad = (d: number) => oval(d, d, 3.6);
-/**
- * The ship that lands on the Moon and comes home: under the pod a small ascent stage, which leaves the wide descent
- * stage with its legs behind. `ring` hangs over it; the stages are numbered from `first`, the descent engine's.
- * Returns the descent engine, on which it stands in a stack.
- */
 export function moonShip(c: CraftBuilder, ring: Part, first: number): Part {
-  const ascent = c.join(
-      ring,
-      // Its shoulder closes the shroud of the launcher.
-      body(0.95, round(1.25), round(1.5), {
-        use: 'tank',
-        fill: 0.84,
-        sections: [{at: 0.84, ...round(1.84), crease: true}]
-      })
-    ),
-    split = c.join(ascent, interstage(1.1, round(1.5), round(1.62), 0.02), {stage: first + 1}),
-    // A wide, low box in foil with its propellant inside: the ship cannot tip over on it.
+  const ascent = c.join(ring, body(0.85, round(1.25), round(1.95), {use: 'tank', fill: 0.68})),
+    split = c.join(ascent, interstage(1.02, round(1.95), round(2.1), 0.02), {stage: first + 1}),
+    // Square with bevelled edges, in foil, its propellant inside.
     descent = c.join(
       split,
-      body(1.09, round(1.62), quad(2.1), {
+      body(0.8, round(2.1), quad(2.5), {
         use: 'tank',
-        fill: 0.92,
-        sections: [{at: 0.87, ...quad(2.1), crease: true}]
+        fill: 0.8,
+        sections: [{at: 0.8, ...quad(2.5), crease: true}]
       })
     ),
-    foot = c.join(descent, skirt(0.72, quad(2.1), quad(1.85), 0.63)),
-    motor = c.join(foot, 'engineCluster', {stage: first}),
-    side = 1.05;
-  c.mount(ascent, 'engineVacSmall', [0.4, ascent.p[1] - 0.475, 0], [0, -1, 0], {
+    // The engine stands in the foot; its bell hangs free between the legs.
+    foot = c.join(descent, skirt(1.1, quad(2.5), quad(2.5), 0.94)),
+    motor = c.join(foot, 'engineVacMedium', {stage: first}),
+    side = 1.25,
+    low = foot.p[1] - 0.55;
+  c.mount(ascent, 'engineVacSmall', [0.5, ascent.p[1] - 0.425, 0], [0, -1, 0], {
     copies: '3',
     stage: first + 1
   });
-  // It stands on its pads, the engine clear of the ground.
-  c.mount(descent, 'landerLegSmall', [side, descent.p[1] - 0.52, 0], [1, 0, 0], {copies: '4'});
-  // Low between the legs, where the shroud of the launcher is widest.
-  c.mount(foot, 'rcs', [0.7, foot.p[1] + 0.05, 0.7], [1, 0, 1], {copies: '4'});
-  // The way down beside the front leg, from the deck to where the pads stand.
-  c.place(descent, 'dishPost', [-0.62, descent.p[1] + 0.83, -0.78]);
-  c.mount(descent, 'ladder', [0.28, descent.p[1] - 0.18, side], [0, 0, 1]);
+  c.mount(foot, 'landerLeg', [side, low + 0.91, 0], [1, 0, 0], {copies: '4'});
+  // Thrusters on its corners, between the legs.
+  c.mount(foot, 'rcs', [1, low + 0.95, 1], [1, 0, 1], {copies: '4'});
+  // From a porch on the edge of the box a ladder goes down beside the front leg.
+  c.mount(foot, 'ladder', [0.76, low + 0.8, side], [0, 0, 1]);
+  c.mount(descent, 'dishSmall', [-0.78, low + 1.45, side], [0, 0, 1]);
   return motor;
 }
 /** The Moon ship alone, as it arrives in its orbit. */
 function moonLander(): Part[] {
   const c = new CraftBuilder('vab');
-  moonShip(c, returnPod(c, 6.6, 2, 3), 0);
+  moonShip(c, returnPod(c, 7.4, 2, 3), 0);
   return paintCraft(c.done(), schemeLivery(liveryScheme('regolith')));
 }
 /** A three-stage launcher with a crewed Moon ship under its shroud, 27 m tall: there and back with one crew. */
 function moonExpedition(): Part[] {
   const c = new CraftBuilder('vab'),
     wide = 4.2,
-    ship = moonShip(c, returnPod(c, 25, 4, 5, 1), 2),
-    // One taper, from the pod to a stack of a single diameter; it closes on the ship's upper stage.
-    shoulder = c.parts.find(p => p.shape?.kind === 'body') ?? ship,
-    // From its shoulder down to its engine's end; the shroud reaches on to under the pads.
-    up = shoulder.p[1] + 0.32 - (ship.p[1] - 0.336),
-    shroud = c.join(ship, interstage(up + 0.8, round(1.9), round(wide), up), {stage: 2}),
-    upper = c.join(shroud, body(1.35, round(wide), round(wide), {use: 'tank', fill: 0.6})),
+    base = 4.9,
+    ship = moonShip(c, returnPod(c, 27, 4, 5, 1), 2),
+    ascent = c.parts.find(p => p.shape?.kind === 'body') ?? ship,
+    // The shroud: a cone that closes under the pod, over the whole ship, and a straight wall down past the legs.
+    mouth = ascent.p[1] + 0.425,
+    cone = 1.7,
+    motor = ship.p[1] - 0.9,
+    inset = mouth - cone - motor,
+    shroud = c.join(ship, interstage(inset + 1.4, round(wide), round(wide), inset), {stage: 2}),
+    upper = c.join(shroud, body(1.35, round(wide), round(wide), {use: 'tank', fill: 0.95})),
+    // Wider at every step down.
     split = c.join(
       c.join(upper, 'engineVacLarge', {stage: 1}),
-      interstage(3.5, round(wide), round(wide), 3),
+      interstage(3.6, round(wide), round(base), 3),
       {
         stage: 1
       }
     ),
-    lower = c.join(split, body(6.9, round(wide), round(wide), {use: 'tank', fill: 0.74})),
-    foot = c.join(lower, skirt(1.7, round(wide), round(wide), 0.2));
+    lower = c.join(split, body(8, round(base), round(base), {use: 'tank', fill: 0.56})),
+    foot = c.join(lower, skirt(1.9, round(base), round(base + 0.5), 0.25));
+  c.place(shroud, skirt(cone, round(1.3), round(wide), 0), [0, mouth - cone / 2, 0]);
   // One large engine fills its base, as the first Saturns' and Titans' did.
-  c.join(foot, 'engineSeaLarge', {thrustLimit: 0.56});
-  // Fins hold it against the wind at the head; they turn, for one engine cannot stop a roll. (Lane E: on the tank, for
-  // their middle is above the skirt: held to that they came to hang below its edge.)
-  fins(c, lower, wide / 2, foot.p[1] - 0.85, 3.2, 4.6, {steer: true});
+  c.join(foot, 'engineSeaXL', {thrustLimit: 0.6});
+  // Four fairings down its foot, as a Saturn's, carry the fins; those turn, for one engine cannot stop a roll.
+  const [fairing] = c.place(
+    lower,
+    body(3.2, round(1), round(1.7), {caps: {front: cap(1.7, 0.9)}}),
+    [base / 2 - 0.05, foot.p[1] + 0.6, 0],
+    {copies: '4'}
+  );
+  fins(c, fairing, base / 2 + 0.7, foot.p[1] - 0.95, 2.8, 3.6, {steer: true});
   // Under the shroud the ship wears its own blankets and foil, laid out over the ship alone.
   const parts = c.done(),
     cut = parts.findIndex(p => p.id === shroud.id),
@@ -294,7 +319,7 @@ function scoutRover(): Part[] {
 /** The first rocket: one stage, up and down again under the parachute. Redstone class. */
 function firstRocket(): Part[] {
   const c = new CraftBuilder('vab'),
-    ring = returnPod(c, 9.6, 1, 2),
+    ring = returnPod(c, 9.6, 1, 2, undefined, 'capsuleEarly'),
     bay = c.join(ring, body(1.9, round(1.25))),
     tank = c.join(bay, body(3.1, round(1.25), round(1.25), {use: 'tank', fill: 0.68})),
     foot = c.join(tank, skirt(1, round(1.25), round(1.25), 0.08));
@@ -494,15 +519,23 @@ function heavyLifter(): Part[] {
     [1, 0, 0],
     {copies: 'mirror'}
   );
-  // Sponsons along the lower sides carry the bogies, two of six wheels a side, clear of the belly doors.
+  // (Lane B: along the crown the cables run under a cover from the wing box to the flight deck.)
+  c.mount(
+    fore,
+    {kind: 'cover', form: 'spine', length: 7.4, width: 0.7, height: 0.17, front: 1.6, rear: 0.6},
+    [0, axis + 3.2, fore.p[2]],
+    [0, 1, 0]
+  );
+  // Sponsons along the lower sides carry the bogies, two of four large wheels a side, clear of the belly doors.
+  // (Lane E: full at the front bogie's bay already.)
   const [sponson] = c.place(
     hold,
-    body(18, oval(1.9, 2.2, 3), oval(1.9, 2.2, 3), {
+    body(19.4, oval(1.9, 2.2, 3), oval(1.9, 2.2, 3), {
       sections: [{at: 0.6, ...oval(2.3, 2.6, 3.6)}],
       caps: {front: cap(4.2, 0.6), rear: cap(5.2, 0.4)},
       edges: [{angle: 1.15, from: 0.04, to: 0.96, depth: 0.06}]
     }),
-    [2.95, axis - 1.25, -2.8],
+    [2.95, axis - 1.25, -2.1],
     {copies: 'mirror', lying: true}
   );
   for (const z of [0.2, -4]) c.place(sponson, 'gearBogieBody', [2.95, 0.6, z], {copies: 'mirror'});
@@ -637,6 +670,10 @@ function tugLauncher(): Part[] {
   c.join(foot, 'engineCluster', {stage: 0});
   c.mount(foot, 'engineCluster', [0.42, plate, 0.42], [0, -1, 0], {copies: '4', gimbalEnabled: false});
   fins(c, foot, 0.89, foot.p[1] - 0.6, 1, 1.5);
+  // Cable ducts down both sides of the tank; at its head the pods that turn the empty stage, at its foot those that brake it.
+  c.mount(lower, duct(7.2, 0.3), [wide / 2, lower.p[1] - 0.3, 0], [1, 0, 0], {copies: '2'});
+  c.mount(lower, pod(1, 0.42, 0.17), [0.62, top - 1, 0.62], [1, 0, 1], {copies: '4'});
+  c.mount(lower, pod(1.5, 0.36, 0.15), [0.62, lower.p[1] - 3.3, 0.62], [1, 0, 1], {copies: '4'});
   c.mount(
     lower,
     {
@@ -668,7 +705,7 @@ function boosterLauncher(): Part[] {
         stage: 2
       }
     ),
-    core = c.join(split, body(8.6, round(wide), round(wide), {use: 'tank'})),
+    core = c.join(split, body(8.9, round(wide), round(wide), {use: 'tank'})),
     foot = c.join(core, skirt(1.3, round(wide), round(1.6), 0.1));
   c.join(foot, 'engineSeaMedium', {thrustLimit: 0.9});
   const [link] = c.mount(core, 'radialDecoupler', [wide / 2, core.p[1] - 2.6, 0], [1, 0, 0], {
@@ -690,16 +727,44 @@ function boosterLauncher(): Part[] {
       const foot = c.join(b, skirt(1.1, round(1.25), round(1.34), 0.08));
       c.join(foot, 'engineSeaMedium', {thrustLimit: 0.9});
     }
-  fins(c, foot, 0.77, foot.p[1] - 0.65, 1.25, 1.8, {between: true});
+  // Fins on the boosters' far sides, and on the core in two pairs, turned away from where the boosters stand.
+  const fin = (span: number, root: number) =>
+      panel({
+        span,
+        root,
+        tip: 0.45 * root,
+        lead: 40,
+        thick: [0.045, 0.05],
+        section: 'wedge',
+        tipStyle: 'cut',
+        fillet: 0.08
+      }),
+    feet = c.parts.filter(p => p.shape?.kind === 'shell' && Math.abs(p.p[0]) > 1);
+  for (const b of feet) {
+    const away = Math.sign(b.p[0]);
+    c.mount(b, fin(1.35, 1.9), [b.p[0] + 0.63 * away, b.p[1] + 0.9, 0], [away, 0, 0], {sink: 0.02});
+  }
+  for (const x of [0.57, -0.57])
+    c.mount(foot, fin(1.3, 1.9), [0.77 * x, foot.p[1] + 0.85, 0.77 * 0.82], [x, 0, 0.82], {
+      copies: '2',
+      sink: 0.02
+    });
+  // Motors in pods at nose and foot push each booster off; ducts run down the core.
+  c.mount(side, pod(0.9, 0.34, 0.15), [out + 0.62, core.p[1] + 1.5, 0], [1, 0, 0], {copies: '2'});
+  c.mount(side, pod(0.9, 0.34, 0.15), [out + 0.62, core.p[1] - 2.6, 0], [1, 0, 0], {copies: '2'});
+  // (Beside the name, which stands to the front.)
+  c.mount(core, duct(6), [-0.77 * (wide / 2), core.p[1] + 1, 0.64 * (wide / 2)], [-0.77, 0, 0.64], {
+    copies: '2'
+  });
   // The boosters stand off on a fitting at their shoulders and one at their feet, above and below the one that lets go.
   for (const y of [core.p[1] + 1.7, core.p[1] - 4.1])
     c.strut(side, [out + 0.04, y, 0], [wide / 2 - 0.05, y, 0], 0.24, '2');
   return c.done();
 }
 /** The crew ship alone in space: the pod on a service stage with its engine, thrusters and panels. */
-function crewShip(): Part[] {
+function crewShip(pod: 'capsule' | 'capsuleWide' = 'capsuleWide'): Part[] {
   const c = new CraftBuilder('vab'),
-    ring = returnPod(c, 5.2, 1, 2),
+    ring = returnPod(c, 5.2, 1, 2, undefined, pod),
     service = c.join(ring, body(2.1, round(1.25), round(1.25), {use: 'tank'}));
   c.join(service, 'engineVacMedium', {stage: 0});
   c.mount(service, 'rcs', [0.44, service.p[1] + 0.6, 0.44], [1, 0, 1], {copies: '4'});
@@ -710,8 +775,8 @@ const SAMPLES: Record<string, () => Part[]> = {
   'space-tug': spaceTug,
   'fairing-launcher': tugLauncher,
   'booster-launcher': boosterLauncher,
-  'crew-ship': crewShip,
-  'crew-return': crewShip,
+  'crew-ship': () => crewShip(),
+  'crew-return': () => crewShip('capsule'),
   'moon-departure': moonLander,
   'research-sub': researchSub,
   'research-ship': researchShip,

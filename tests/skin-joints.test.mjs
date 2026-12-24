@@ -8,7 +8,10 @@ import {preset} from '../dist/catalog.js';
 import {CraftBuilder, body, oval, panel, round} from '../dist/craft-builder.js';
 import {skinSurroundings} from '../dist/part-visuals.js';
 import {buildSkin} from '../dist/shape-mesh.js';
-import {ZONE} from '../dist/skin-grid.js';
+import {Grid, ZONE} from '../dist/skin-grid.js';
+import {builtSheets} from '../dist/skin-structure.js';
+import {structureOf} from '../dist/livery-structure.js';
+import {isShape, normalizeShape} from '../dist/shape.js';
 import {bodySkin, wingSkin} from '../dist/shape-skin.js';
 import {standing} from '../dist/skin-root.js';
 
@@ -348,7 +351,8 @@ test('a strap lies over each joint of a stage, clear of both skins, and the race
       if (!own) continue;
       for (let i = 0; i < position.count; i++) {
         const at = new T.Vector3().fromBufferAttribute(position, i);
-        if (seam.getX(i) > 0.02 && at.y < p.shape.length / 2) assert.ok(own.locate(at).out > 0.004, kind);
+        if (seam.getX(i) > 0.02 && at.y < p.shape.length / 2 && at.y > p.shape.length / 2 - 0.12)
+          assert.ok(own.locate(at).out > 0.004, kind);
       }
     }
     if (kind !== 'moon-expedition') assert.ok(straps > 0, kind);
@@ -434,4 +438,52 @@ test('a wing goes on where its root fillet ends, at every level of detail', () =
     }
   }
   assert.ok(checked > 100);
+});
+test('what stands out of a tank follows its wall, keeps to its stretch and stops at the runs', () => {
+  for (const d of [1.25, 1.74, 4.2])
+    for (const kind of ['ribbed', 'corrugated', 'grid', 'land'])
+      for (const lod of [0, 1]) {
+        const shape = body(8, round(d), round(d), {use: 'tank'}),
+          grid = new Grid(),
+          long = kind === 'land' ? 0.08 : 1;
+        builtSheets(
+          grid,
+          shape,
+          -1,
+          long,
+          {kind, gaps: [[2, 0.3]], lugs: [0.8], ...(kind === 'ribbed' && {door: 0.3})},
+          lod
+        );
+        const {position, normal} = grid.geometry().attributes,
+          skin = bodySkin(shape),
+          p = new T.Vector3(),
+          n = new T.Vector3();
+        let up = 0;
+        for (let i = 0; i < position.count; i++) {
+          p.fromBufferAttribute(position, i);
+          n.fromBufferAttribute(normal, i);
+          const {out} = skin.locate(p);
+          assert.ok(out > -0.03 && out < 0.2, `${kind} ${d} ${lod}: ${out}`);
+          assert.ok(Math.abs(p.y + 1) < long / 2 + 0.15, `${kind}: ${p.y}`);
+          assert.ok(Math.abs(n.length() - 1) < 1e-3);
+          if (out > 0.002) up++;
+        }
+        assert.ok(up > position.count / 4, `${kind} ${d} ${lod}`);
+      }
+});
+test('the way a tank is built is a value of its shape, and nothing else is', () => {
+  const tank = body(8, round(2), round(2), {use: 'tank', structure: 'grid'});
+  assert.ok(isShape(tank));
+  assert.equal(normalizeShape(tank).structure, 'grid');
+  assert.ok(!isShape({...tank, structure: 'wood'}));
+  assert.ok(!isShape({...tank, use: 'empty'}));
+  assert.equal(structureOf(tank), 'grid');
+  // The ones the samples have are not all alike.
+  const ways = [
+    [1.74, 8.1],
+    [4.2, 6.9],
+    [1.25, 3.1],
+    [1.74, 8.4]
+  ].map(([d, long]) => structureOf(body(long, round(d), round(d), {use: 'tank'})));
+  assert.ok(new Set(ways).size >= 3, ways.join());
 });

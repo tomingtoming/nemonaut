@@ -64,7 +64,7 @@ test('the paint of a mesh stays its own when the table of places grows', () => {
     for (let k = 0; k < size; k++) assert.equal(data[(width * width + slot * PAINT_ROWS) * 4 + k], i + 1);
   // What a part goes through is written over its own rows only.
   const at = i => (width * width + items[i].slot * PAINT_ROWS) * 4;
-  pool.rewrite(items[7], FLOWN_ROW, new Float32Array(8).fill(-1));
+  pool.rewrite(items[7], FLOWN_ROW, new Float32Array(size - FLOWN_ROW * 4).fill(-1));
   assert.equal(data[at(7) + FLOWN_ROW * 4 - 1], 8);
   assert.equal(data[at(7) + FLOWN_ROW * 4], -1);
   assert.equal(data[at(7) + size - 1], -1);

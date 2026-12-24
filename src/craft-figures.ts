@@ -288,6 +288,17 @@ export interface Waterline {
   /** Water engines whose screw stands in the air. */
   dry: string[];
 }
+/** Whether anything under the water turns the craft to a side: a rudder, or a screw that swings. */
+export function steersInWater(parts: readonly FigurePart[], {com}: Weight, {up, level}: Waterline): boolean {
+  return parts.some(p => {
+    const d = spec(p);
+    if (new T.Vector3(...p.p).dot(up) > level + d.size[1] / 2) return false;
+    return (
+      (d.thrustMedium === 'water' && !!d.gimbal) ||
+      (!!d.wing && Math.abs(controlDeflection(p, com, {yaw: 1})) > 0.02)
+    );
+  });
+}
 /** How the craft lies in still water; 'sinks' when it is heavier than the water it can displace. */
 export function waterlineOf(parts: readonly FigurePart[], {mass, com}: Weight): Waterline | 'sinks' | null {
   if (!mass) return null;

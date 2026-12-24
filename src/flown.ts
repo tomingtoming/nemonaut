@@ -1,6 +1,6 @@
 // What a part has been through in flight: scorched by the air, sooty from its own engines, dusty from the ground,
-// salted by the sea. It stands at the head of the part's paint while the flight runs, `^scorch.x.y.z.soot.dust.ground.
-// salt.x.y.z.level^` in whole numbers, so that staging, docking and wrecks carry it along; saves hold it beside the
+// salted by the sea. It stands at the head of the part's paint while the flight runs, `^scorch.x.y.z.behind.wide.soot.
+// dust.ground.salt.x.y.z.level^` in whole numbers, so that staging, docking and wrecks carry it along; saves hold it beside the
 // paint (paint-save.ts), and a craft that takes off from a hall is clean (craft-livery.ts frozenLivery). Pure.
 import {FLOWN} from './marks.js';
 
@@ -14,6 +14,9 @@ export interface Flown {
   salt: number;
   /** Where the hot air came from, in the part's axes; length 1, or 0 while it is not scorched. */
   wind: readonly [number, number, number];
+  /** How far (m) the part's origin lies behind the front of the craft, seen from the hot air, and half the craft's width. */
+  behind: number;
+  wide: number;
   ground: Ground;
   /** Up, in the part's axes, when dust or salt last settled, and how high along it the water stood (m). */
   up: readonly [number, number, number];
@@ -25,13 +28,15 @@ export const CLEAN: Flown = {
   dust: 0,
   salt: 0,
   wind: [0, 0, 0],
+  behind: 0,
+  wide: 1,
   ground: 'soil',
   up: [0, 0, 0],
   level: 0
 };
 const STEPS = 15,
   CODE =
-    /^\^(\d{1,2})((?:\.-?\d){3})\.(\d{1,2})\.(\d{1,2})\.([0-2])\.(\d{1,2})((?:\.-?\d){3})\.(-?\d{1,5})\^/,
+    /^\^(\d{1,2})((?:\.-?\d){3})\.(-?\d{1,4})\.(\d{1,3})\.(\d{1,2})\.(\d{1,2})\.([0-2])\.(\d{1,2})((?:\.-?\d){3})\.(-?\d{1,5})\^/,
   whole = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * STEPS),
   way = (v: readonly number[]) => v.map(c => Math.round(Math.min(1, Math.max(-1, c)) * 9) || 0).join('.');
 /** The code of a history; '' for a clean part. */
@@ -41,6 +46,8 @@ export function flownCode(f: Flown): string {
   return `^${[
     scorch,
     way(f.wind),
+    Math.round(Math.min(999, Math.max(-99, f.behind)) * 10),
+    Math.round(Math.min(12, Math.max(0.1, f.wide)) * 10),
     soot,
     dust,
     GROUNDS.indexOf(f.ground),
@@ -58,7 +65,7 @@ const direction = (text: string): [number, number, number] => {
 export function readFlown(paint: string | undefined): Flown | null {
   const m = paint?.startsWith('^') ? CODE.exec(paint) : null;
   if (!m) return null;
-  const [scorch, soot, dust, salt] = [m[1], m[3], m[4], m[6]].map(v => Number(v) / STEPS);
+  const [scorch, soot, dust, salt] = [m[1], m[5], m[6], m[8]].map(v => Number(v) / STEPS);
   if (Math.max(scorch, soot, dust, salt) > 1) return null;
   return {
     scorch,
@@ -66,9 +73,11 @@ export function readFlown(paint: string | undefined): Flown | null {
     dust,
     salt,
     wind: direction(m[2]),
-    ground: GROUNDS[Number(m[5])],
-    up: direction(m[7]),
-    level: Number(m[8]) / 100
+    behind: Number(m[3]) / 10,
+    wide: Math.min(12, Math.max(0.1, Number(m[4]) / 10)),
+    ground: GROUNDS[Number(m[7])],
+    up: direction(m[9]),
+    level: Number(m[10]) / 100
   };
 }
 /** The same paint with another history. */
@@ -86,8 +95,20 @@ export function neverFlown<P extends {paint?: string}>(parts: readonly P[]): P[]
     return copy;
   });
 }
-/** The two rows the shaders read (flown-look.ts), in the axes of a mesh: `m` takes the mesh's axes to the part's. */
-export function flownRows(f: Flown, m: readonly number[]): Float32Array {
+/** Something that stands on a part's skin and leaves a wake in the hot air: direction round its Y axis from +Z, and height. */
+export interface Snag {
+  round: number;
+  y: number;
+}
+/** A snag as one number: 1/256 of a turn, 0.1 m; 0 is none. */
+const snagCode = (s: Snag | undefined): number =>
+  s
+    ? 1 +
+      (Math.floor((((s.round / (2 * Math.PI)) % 1) + 1) * 256) & 255) +
+      256 * Math.min(255, Math.max(0, Math.round((s.y + 12.8) * 10)))
+    : 0;
+/** The rows the shaders read (flown-look.ts), in the axes of a mesh: `m` takes the mesh's axes to the part's. */
+export function flownRows(f: Flown, m: readonly number[], snags: readonly Snag[] = []): Float32Array {
   const turn = ([x, y, z]: readonly number[]) => {
       const v = [0, 4, 8].map(i => m[i] * x + m[i + 1] * y + m[i + 2] * z);
       return v;
@@ -100,6 +121,12 @@ export function flownRows(f: Flown, m: readonly number[]): Float32Array {
     ...wind.map(c => (c / long) * f.scorch),
     1 + pack,
     ...up,
-    f.up[0] * m[12] + f.up[1] * m[13] + f.up[2] * m[14] - f.level
+    f.up[0] * m[12] + f.up[1] * m[13] + f.up[2] * m[14] - f.level,
+    // Metres behind the front at the mesh's origin, half the craft's width, and which way along the part the air ran.
+    f.behind - (f.wind[0] * m[12] + f.wind[1] * m[13] + f.wind[2] * m[14]),
+    f.wide,
+    f.wind[1] > 0 ? -1 : 1,
+    0,
+    ...[0, 1, 2, 3].map(i => snagCode(snags[i]))
   );
 }

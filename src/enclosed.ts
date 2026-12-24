@@ -6,7 +6,8 @@ import type {CargoBox} from './cargo-geometry.js';
 import {spec, type Part} from './catalog.js';
 import {foldedBox, isFolded} from './solar-wings.js';
 import {canStow, stowedFoot, stowPose} from './leg-stow.js';
-import {opensInPetals} from './shroud-petals.js';
+import {shellStack} from './shell-stack.js';
+import {petalShroud} from './shroud-petals.js';
 import {partRotation} from './part-frame.js';
 import {bodySkin, shellAxis, shellSkin, type BodySkin} from './shape-skin.js';
 
@@ -15,7 +16,7 @@ const placeOf = (p: Pick<Part, 'p' | 'r'>): T.Matrix4 =>
   new T.Matrix4().compose(new T.Vector3(...p.p), partRotation(p), new T.Vector3(1, 1, 1));
 /** Something closed all round: its inner room as a skin, and the matrix from the craft's axes to the skin's. */
 interface Room {
-  skin: BodySkin;
+  skin: Pick<BodySkin, 'locate'> & {size: readonly number[]};
   toOwn: T.Matrix4;
   /** The parts that make it. */
   walls: ReadonlySet<string>;
@@ -28,9 +29,9 @@ function rooms(parts: Vessel, open = false): Room[] {
     if (shape?.kind === 'body' && shape.use === 'bay' && !p.cargoOpen)
       found.push({skin: bodySkin(shape), toOwn: placeOf(p).invert(), walls: new Set([p.id])});
     if (shape?.kind !== 'shell' || shape.form === 'skirt') continue;
-    const toOwn = placeOf(p).invert(),
-      skin = shellSkin(shape);
+    const toOwn = placeOf(p).invert();
     if (shape.form === 'fairing') {
+      const skin = shellSkin(shape);
       // Its other half, face to face about the axis of the stack.
       toOwn.premultiply(new T.Matrix4().makeTranslation(-shellAxis(shape), 0, 0));
       const half = shape,
@@ -53,15 +54,34 @@ function rooms(parts: Vessel, open = false): Room[] {
       if (other) found.push({skin, toOwn, walls: new Set([p.id, other.id])});
       continue;
     }
+    // Walls that stand on each other are one room: told of once, for the lowest.
+    const stack = shellStack(parts, p),
+      low = stack[0],
+      high = stack[stack.length - 1];
+    if (low.id !== p.id) continue;
+    const height = stack.reduce((sum, s) => sum + s.shape.length, 0),
+      middle = (height - low.shape.length) / 2,
+      one = stack.map(s => ({at: s.over - middle, half: s.shape.length / 2, skin: shellSkin(s.shape)})),
+      skin =
+        stack.length === 1
+          ? shellSkin(shape)
+          : {
+              size: [shape.rear.w, height, shape.rear.h],
+              locate(v: T.Vector3) {
+                const wall = one.find(w => v.y < w.at + w.half) ?? one[one.length - 1];
+                return wall.skin.locate(v.clone().setY(v.y - wall.at));
+              }
+            };
+    toOwn.premultiply(new T.Matrix4().makeTranslation(0, -middle, 0));
     // An interstage is closed where the stages above and below fill its two ends.
     const closed = [1, -1].every(end =>
       parts.some(q => {
         if (q === p || (q.shape?.kind !== 'body' && !spec(q).stackDiameters)) return false;
         const at = new T.Vector3(...q.p).applyMatrix4(toOwn),
           size = spec(q).size,
-          wide = end > 0 ? shape.front.w : shape.rear.w;
+          wide = end > 0 ? high.shape.front.w : shape.rear.w;
         // Or a stage reaches in through the opening and fills it with its shoulder.
-        const across = (end * shape.length) / 2 - at.y;
+        const across = (end * height) / 2 - at.y;
         if (
           q.shape?.kind === 'body' &&
           Math.hypot(at.x, at.z) < 0.05 &&
@@ -71,12 +91,12 @@ function rooms(parts: Vessel, open = false): Room[] {
           return true;
         return (
           Math.hypot(at.x, at.z) < 0.05 &&
-          Math.abs(end * at.y - shape.length / 2 - size[1] / 2) < 0.05 &&
+          Math.abs(end * at.y - height / 2 - size[1] / 2) < 0.05 &&
           size[0] > 0.96 * wide
         );
       })
     );
-    if (closed || open) found.push({skin, toOwn, walls: new Set([p.id])});
+    if (closed || open) found.push({skin, toOwn, walls: new Set(stack.map(s => s.id))});
   }
   return found;
 }
@@ -177,7 +197,7 @@ export function shellAbout(f: Placed & {detached: readonly Placed[]}, p: Part): 
     return rooms(v.parts, true).some(({skin, toOwn, walls}) => {
       const own = at.clone().applyMatrix4(toOwn);
       // One that opens in petals is out of the way but for its foot.
-      if (own.y > CLEAR - skin.size[1] / 2 && v.parts.some(q => walls.has(q.id) && opensInPetals(v.parts, q)))
+      if (own.y > CLEAR - skin.size[1] / 2 && v.parts.some(q => walls.has(q.id) && petalShroud(v.parts, q)))
         return false;
       if (Math.abs(own.y) > skin.size[1] / 2 + 0.3) return false;
       own.y = T.MathUtils.clamp(own.y, -skin.size[1] / 2, skin.size[1] / 2);

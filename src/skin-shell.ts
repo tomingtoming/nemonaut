@@ -109,7 +109,7 @@ const wallRows = (from: number, to: number, lod: Lod): number[] =>
   steps(from, to, Math.max(1, Math.ceil((to - from) / [2, 3, 6][lod])));
 
 /** A hoop round a skin between two heights, `out` proud, with chamfers wide enough to hold the light. */
-function hoop(
+export function hoop(
   grid: Grid,
   skin: BodySkin,
   thetas: readonly number[],
@@ -133,7 +133,7 @@ function hoop(
     grid.sheet([a, b], zone);
 }
 /** Bolt heads round a skin at a height, `out` from it. */
-function boltRow(grid: Grid, skin: BodySkin, y: number, out: number, count: number, size: number) {
+export function boltRow(grid: Grid, skin: BodySkin, y: number, out: number, count: number, size: number) {
   for (let i = 0; i < count; i++) {
     const a = Math.PI * (1 - (2 * (i + 0.5)) / count),
       n = skin.normal(y, a);
@@ -141,7 +141,7 @@ function boltRow(grid: Grid, skin: BodySkin, y: number, out: number, count: numb
   }
 }
 /** A block fixed on a skin, its edges bevelled: [width round, length along, height]. */
-function block(
+export function block(
   grid: Grid,
   skin: BodySkin,
   y: number,
@@ -185,7 +185,7 @@ function block(
   );
 }
 /** Directions on a rocket's skin that its raceway and feed line take: nothing else is fixed there. */
-const taken = (theta: number, reach: number): boolean =>
+export const taken = (theta: number, reach: number): boolean =>
   [RACEWAY, RACEWAY - Math.PI].some(
     a => Math.abs(Math.atan2(Math.sin(theta - a), Math.cos(theta - a))) < reach
   );
@@ -346,7 +346,7 @@ function interstage(grid: Grid, shape: ShellShape, runs: Runs | undefined, lod: 
   }
 }
 /** Places round a rectangle about its middle, at about this pitch. */
-function rectangle(w: number, h: number, pitch: number): [number, number][] {
+export function rectangle(w: number, h: number, pitch: number): [number, number][] {
   const nx = Math.max(1, Math.round(w / pitch)),
     ny = Math.max(1, Math.round(h / pitch));
   return [
@@ -463,6 +463,74 @@ function skirt(grid: Grid, shape: ShellShape, mounts: readonly Mount[], runs: Ru
       }
   }
 }
+/**
+ * What half a fairing carries outside: a flange along either edge of the split with its latches, a band where the nose begins,
+ * vents above the foot, a bolted door to the payload.
+ */
+function fairingFittings(
+  grid: Grid,
+  skin: BodySkin,
+  x: number,
+  [low, high]: readonly [number, number],
+  k: number,
+  lod: Lod
+) {
+  const own = new Grid(),
+    room = high - low,
+    d = skin.size[0];
+  if (room < 0.8) return;
+  const w = 0.035 * k,
+    edge = (2 * w + 0.012) / d,
+    flange = [
+      [-w, 0],
+      [-0.8 * w, 0.012 * k],
+      [0.8 * w, 0.012 * k],
+      [w, 0]
+    ] as const,
+    latches = Math.max(2, Math.round(room / (0.75 * k)));
+  for (const a of [edge, Math.PI - edge]) {
+    along(
+      own,
+      skin,
+      a,
+      flange,
+      {from: low, to: high, ends: {front: false, rear: false}, fade: 0.05},
+      ZONE.fillet,
+      2
+    );
+    for (const y of steps(low + 0.12 * k, high - 0.12 * k, latches)) {
+      block(own, skin, y, a, [0.075 * k, 0.16 * k, 0.03 * k], ZONE.fillet);
+      if (lod === 0)
+        for (const v of [-0.05, 0.05]) {
+          const n = skin.normal(y + v * k, a);
+          bolt(own, skin.point(y + v * k, a).addScaledVector(n, 0.03 * k), n, 0.012 * k, 0.008 * k);
+        }
+    }
+  }
+  const middle = low + 0.16 * room,
+    slots = lod ? [0] : [-0.045, 0, 0.045];
+  for (const a of [Math.PI / 2 - 0.75, Math.PI / 2 + 0.75]) {
+    block(own, skin, middle, a, [0.24 * k, 0.17 * k, 0.01 * k], ZONE.fillet);
+    for (const v of slots) {
+      block(own, skin, middle + v * k, a, [0.18 * k, (lod ? 0.1 : 0.022) * k, 0.012 * k], ZONE.cove);
+      if (lod === 0)
+        block(own, skin, middle + (v + 0.017) * k, a, [0.19 * k, 0.008 * k, 0.022 * k], ZONE.fillet);
+    }
+  }
+  const door = [0.36 * k, 0.46 * k] as const,
+    at = low + 0.42 * room;
+  if (room > 1.6) {
+    block(own, skin, at, Math.PI / 2, [door[0] + 0.06 * k, door[1] + 0.06 * k, 0.008 * k], ZONE.fillet);
+    block(own, skin, at, Math.PI / 2, [door[0], door[1], 0.015 * k], ZONE.fillet);
+    if (lod === 0)
+      for (const [u, v] of rectangle(door[0] - 0.05 * k, door[1] - 0.05 * k, 0.09 * k)) {
+        const a = Math.PI / 2 + (2 * u) / d,
+          n = skin.normal(at + v, a);
+        bolt(own, skin.point(at + v, a).addScaledVector(n, 0.015 * k), n, 0.009 * k, 0.006 * k);
+      }
+  }
+  grid.add(own, new T.Matrix4().makeTranslation(x, 0, 0));
+}
 function fairing(grid: Grid, shape: ShellShape, lod: Lod) {
   const skin = shellSkin(shape),
     x = shellAxis(shape),
@@ -511,6 +579,7 @@ function fairing(grid: Grid, shape: ShellShape, lod: Lod) {
     );
   // Latches along the split, and the hinges at the foot.
   const k = Math.sqrt(shape.front.w);
+  if (lod < 2) fairingFittings(grid, skin, x, [shoulder, half - nose], k, lod);
   if (lod < 2)
     for (const theta of [Math.PI / 2 - 0.9, Math.PI / 2, Math.PI / 2 + 0.9]) {
       const moved = new Grid();

@@ -4,6 +4,8 @@
 import * as T from 'three';
 import type {FlightPart} from './core.js';
 import {vesselPointToPart} from './part-frame.js';
+import {shellSkin} from './shape-skin.js';
+import {shellStack, type StackedShell} from './shell-stack.js';
 
 /** Seconds the petals take, and how far (rad) they swing. */
 const SWING = 1.4,
@@ -11,22 +13,28 @@ const SWING = 1.4,
   PETALS = 4;
 /** Above the foot of the shell the petals are hinged; what is lower stays on the stage. */
 export const PETAL_HINGE = 0.1;
-/** Whether a shell opens in petals once nothing holds its mouth: a cone that narrows over the room for a payload. */
-export function opensInPetals(parts: readonly FlightPart[], p: FlightPart): boolean {
-  const {shape} = p;
+/** The shroud a part is a wall of, where that opens in petals once nothing holds its mouth: a cone that narrows over the
+ * room for a payload, with a straight wall under it or without. Else null. */
+export function petalShroud(parts: readonly FlightPart[], p: FlightPart): StackedShell[] | null {
+  const stack = shellStack(parts, p),
+    low = stack.at(0),
+    high = stack.at(-1);
   if (
-    shape?.kind !== 'shell' ||
-    shape.form !== 'interstage' ||
-    shape.front.w > 0.75 * shape.rear.w ||
-    shape.inset < 0.5 * shape.rear.w
+    !low ||
+    !high ||
+    low.shape.form !== 'interstage' ||
+    high.shape.front.w > 0.75 * low.shape.rear.w ||
+    low.shape.inset < 0.4 * low.shape.rear.w
   )
-    return false;
+    return null;
   // Nothing stands in it or on its wall.
-  return parts.every(q => {
-    if (q === p) return true;
-    const at = vesselPointToPart(p, new T.Vector3(...q.p));
-    return at.y < -shape.length / 2 + 0.3 || Math.hypot(at.x, at.z) > shape.rear.w;
-  });
+  const base = parts.find(q => q.id === low.id) ?? p,
+    empty = parts.every(q => {
+      if (stack.some(s => s.id === q.id)) return true;
+      const at = vesselPointToPart(base, new T.Vector3(...q.p));
+      return at.y < -low.shape.length / 2 + 0.3 || Math.hypot(at.x, at.z) > low.shape.rear.w;
+    });
+  return empty ? stack : null;
 }
 /** The triangles of a geometry for which `mine` holds, with points of their own. */
 function piece(from: T.BufferGeometry, mine: (middle: T.Vector3) => boolean): T.BufferGeometry | null {
@@ -72,14 +80,19 @@ function piece(from: T.BufferGeometry, mine: (middle: T.Vector3) => boolean): T.
   geometry.setIndex(out);
   return geometry;
 }
-/** Parts the wall of a shell's visual into its petals. */
-export function cutPetals(o: T.Object3D, p: FlightPart): void {
-  const {shape} = p;
-  if (shape?.kind !== 'shell' || o.userData.petals) return;
-  const foot = -shape.length / 2 + PETAL_HINGE,
+/** Parts the wall of a shell's visual into its petals; `stack`: the shroud it belongs to (petalShroud()). */
+export function cutPetals(o: T.Object3D, p: FlightPart, stack: readonly StackedShell[]): void {
+  const own = stack.find(s => s.id === p.id),
+    low = stack.at(0);
+  if (!own || !low || o.userData.petals) return;
+  const {shape} = own,
+    skin = shellSkin(shape),
+    foot = -low.shape.length / 2 + PETAL_HINGE - own.over,
     turn = (2 * Math.PI) / PETALS,
+    // The base plate of a skirt would be a floor in the way: a shroud has none.
+    plate = (v: T.Vector3) => shape.form === 'skirt' && skin.locate(v).out < -0.12,
     petalOf = (v: T.Vector3) =>
-      v.y < foot ? -1 : Math.floor((Math.atan2(v.z, v.x) + 2 * Math.PI) / turn) % PETALS,
+      plate(v) ? null : v.y < foot ? -1 : Math.floor((Math.atan2(v.z, v.x) + 2 * Math.PI) / turn) % PETALS,
     meshes: T.Mesh[] = [];
   o.traverse(m => {
     if (m instanceof T.Mesh) meshes.push(m);
@@ -91,7 +104,7 @@ export function cutPetals(o: T.Object3D, p: FlightPart): void {
     hinge.name = 'shroud-petal';
     hinge.position
       .copy(out)
-      .multiplyScalar(shape.rear.w / 2)
+      .multiplyScalar(low.shape.rear.w / 2)
       .setY(foot);
     // Up turns toward the outside about it.
     hinge.userData.axis = new T.Vector3(0, 1, 0).cross(out);
@@ -101,12 +114,12 @@ export function cutPetals(o: T.Object3D, p: FlightPart): void {
     for (let i = -1; i < PETALS; i++) {
       const geometry = piece(mesh.geometry, v => petalOf(v) === i);
       if (!geometry) continue;
-      const own = mesh.clone(false);
-      own.geometry = geometry;
-      if (i < 0) mesh.parent?.add(own);
+      const cut = mesh.clone(false);
+      cut.geometry = geometry;
+      if (i < 0) mesh.parent?.add(cut);
       else {
-        own.position.sub(petals[i].position);
-        petals[i].add(own);
+        cut.position.sub(petals[i].position);
+        petals[i].add(cut);
       }
     }
   for (const mesh of meshes) mesh.removeFromParent();

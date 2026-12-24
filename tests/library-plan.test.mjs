@@ -35,3 +35,15 @@ test('the library offers shapes; one word in the address shows the old parts for
   assert.equal(shapesOnly('?library=shapes'), true);
   assert.equal(shapesOnly('?library=all'), false);
 });
+
+test('in the hall of the aircraft the jets come before the rocket engines, and legs that fold before bare wheels', () => {
+  const entries = Object.entries(PARTS).filter(([, d]) => !d.hidden),
+    first = (cat, aircraft) =>
+      onShelves(
+        entries.filter(([, d]) => d.cat === cat),
+        aircraft
+      )[0].entries[0][0];
+  assert.equal(first('推進', true), 'jet');
+  assert.equal(first('推進', false), 'engineSeaSmall');
+  assert.equal(first('走行', true), 'gearMainLight');
+});

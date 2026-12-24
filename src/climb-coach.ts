@@ -73,6 +73,9 @@ export interface ClimbState {
   insertion?: number;
   /** The burn at the top has begun and runs: it goes on, wherever the highest point moves meanwhile. */
   inserting?: boolean;
+  /** The lit stage is empty and an engine waits above it; the throttle is closed. */
+  dry?: boolean;
+  throttled?: boolean;
   /** Compass course (degrees) the craft moves on now, without the turning ground. */
   course?: number | null;
   /** The air would turn this craft over when it leans (aero-stability.ts): the height (m) up to which it goes straight up. */
@@ -98,6 +101,11 @@ export const IGNITION_NOW = 3;
 const NEXT_STAGE = 45;
 /** With this little time (s) to the burn at the top a running engine goes on. */
 const RUN_ON = 15;
+/**
+ * A stage ran empty near the end of the burn at the top: the next one goes on with it. Earlier than that it waits for
+ * the highest point: burnt at once, long before it, its push would only carry the craft higher.
+ */
+const ranDry = (i: ClimbState): boolean => !!i.dry && !i.throttled && i.periapsis > 0;
 /** What the climb wants of the craft now. */
 export function climbAim(i: ClimbState): ClimbAim {
   if (i.guided) return i.guided;
@@ -114,7 +122,7 @@ export function climbAim(i: ClimbState): ClimbAim {
     flat = {tilt: 90 - raise, course: i.course ?? way.course};
   // A weak engine needs its whole climb for the speed: in thick air it goes on along the programme.
   const lean = {tilt: way.lean(i.altitude), course: way.course};
-  if (i.inserting && i.thrusting) return {phase: 'insert', ...flat, ignitionIn};
+  if (i.inserting && (i.thrusting || ranDry(i))) return {phase: 'insert', ...flat, ignitionIn};
   if (due)
     return i.altitude >= way.thin
       ? {phase: i.thrusting ? 'insert' : 'light', ...flat, ignitionIn}
@@ -182,15 +190,13 @@ export interface ClimbInput extends ClimbState {
   pushedOff?: number;
   /** A lit engine has fuel: opening the throttle is enough. */
   engineReady: boolean;
-  /** The lit stage is empty and the next one has an engine; the throttle is closed. */
-  dry?: boolean;
-  throttled?: boolean;
   /** Δv (m/s) the circle at the top takes, and what the craft has left. */
   insertionDv?: number;
   dvLeft?: number;
 }
 /** Whether the burn at the top runs, from whether it ran before: what `ClimbState.inserting` asks to be remembered. */
-export const insertionRuns = (i: ClimbState): boolean => i.thrusting && climbAim(i).phase === 'insert';
+export const insertionRuns = (i: ClimbState): boolean =>
+  (i.thrusting || (!!i.inserting && ranDry(i))) && climbAim(i).phase === 'insert';
 const WINDS = ['北へ ', '北東へ ', '東へ ', '南東へ ', '南へ ', '南西へ ', '西へ ', '北西へ '];
 /** Toward the nearest of the eight winds. */
 const wind = (course: number): string => WINDS[Math.round((((course % 360) + 360) % 360) / 45) % 8];

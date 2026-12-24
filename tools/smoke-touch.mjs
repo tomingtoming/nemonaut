@@ -442,7 +442,7 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     }, sceneModule);
   const partPos = () =>
     page.evaluate(() =>
-      [...document.querySelectorAll('#selection input[data-field=p]')].map(i => i.value).join(',')
+      [...document.querySelectorAll('#selection .partPose .posePlaces input')].map(i => i.value).join(',')
     );
   const cameraMoved = (a, b) => a.camera.some((v, i) => Math.abs(v - b.camera[i]) > 1e-3);
   // The view may have moved to keep the placed part in the picture: look for a part anew.

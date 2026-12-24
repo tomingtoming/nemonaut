@@ -582,6 +582,7 @@ def intake_face(ident='intake-face', level=0):
     section, its inner edge is the round casing."""
     p = Hero(ident, (4, .8, 4), None, level)
     p.apart |= {'Wall'}
+    p.dim.update({ident: .5, 'Wall': .35})  # deep in a duct
     p.lathe([(.16, 1.03), (.20, 1.0, .01), (.02, 1.0), (-.25, .99)][::-1], 'aluminium', 56, (False, False), flip=True)
     p.lathe([(-.25, 1.0), (-.25, 0)], 'void', 32, (False, True))
     # Inlet guide struts carry the nose bearing.

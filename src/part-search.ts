@@ -91,7 +91,17 @@ const EVERYDAY: readonly (readonly [words: string, parts: readonly PartType[]])[
   ],
   [
     '人 乗員 操縦席 運転席 pilot crew seat',
-    ['capsule', 'cockpit', 'lightCabin', 'cockpitFighter', 'transportCockpit', 'cockpitLarge', 'marineCabin']
+    [
+      'capsule',
+      'capsuleEarly',
+      'capsuleWide',
+      'cockpit',
+      'lightCabin',
+      'cockpitFighter',
+      'transportCockpit',
+      'cockpitLarge',
+      'marineCabin'
+    ]
   ],
   ['無人 コンピューター computer unmanned', ['probe']],
   [

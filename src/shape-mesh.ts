@@ -11,6 +11,7 @@ import {diverterSheets} from './skin-diverter.js';
 import {strapSheet, type Stacked} from './skin-joint.js';
 import {coverSheets} from './skin-cover.js';
 import {bulwarkSheets, coamingSheets} from './skin-ship.js';
+import {fuselageSheets} from './skin-structure.js';
 import {weldSheets} from './skin-weld.js';
 import type {HullBody} from './skin-hull.js';
 import type {Behind} from './skin-root.js';
@@ -52,6 +53,8 @@ export interface SkinSurroundings {
   above?: Stacked;
   /** Lane C: it wears blankets: more rings, for their lumps (skin-material.ts). */
   wrapped?: true;
+  /** It is a piece of an aircraft's fuselage (skin-structure.ts). */
+  fuselage?: true;
   /** The raceway and feed line of a rocket's stage run over this part. */
   runs?: Runs;
 }
@@ -79,6 +82,7 @@ export function buildSkin(shape: PartShape, around: SkinSurroundings = {}, lod: 
     bulwarkSheets(weld, shape, lod);
     diverterSheets(weld, shape, around.bodies ?? [], lod);
     if (around.above) strapSheet(weld, shape, around.above, lod);
+    if (around.fuselage) fuselageSheets(weld, shape, lod);
     if (!shape.bay)
       return [
         ...piece('skin', bodySkins(shape, lod, around.runs, undefined, around.wrapped)),

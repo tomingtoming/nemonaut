@@ -346,6 +346,10 @@ export function mountWorkshopView(lookAt: () => void, reference: () => void): vo
   frame.title = '機体全体（角度はそのまま） F';
   frame.after(open, photo, turntable);
   actions.append(list);
+  // How much of the top edge the buttons take: the figures left of them keep clear (style.css).
+  new ResizeObserver(() => {
+    if (actions.offsetWidth) document.body.style.setProperty('--actions-w', actions.offsetWidth + 'px');
+  }).observe(actions);
   const {canvas} = sceneCore();
   // Any hand on the view takes it over from a move under way.
   for (const type of ['pointerdown', 'wheel'] as const)

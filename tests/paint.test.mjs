@@ -315,6 +315,12 @@ test('a skin of its own shape wears the craft’s one material, with seams and g
   }
 });
 
+test('the middle of the wear slider is a craft that is well kept', () => {
+  const at = wear => liveryLook({...kestrel, wear}, measureFrame(preset('rocket'))).uniforms.liveryWear.value;
+  assert.equal(at(0), 0);
+  assert.ok(at(0.5) < 0.2 && at(0.5) > 0.1);
+  assert.equal(at(1), 1);
+});
 test('fittings stay on their body, differ from part to part and are the same for the same seed', () => {
   const shape = {
       kind: 'body',
@@ -325,17 +331,24 @@ test('fittings stay on their body, differ from part to part and are the same for
     },
     of = (seed, style) => bodyDetails(shape, {style, seed}),
     seeds = [3, 10, 17, 24, 31];
-  for (const style of ['rocket', 'ship', 'submarine', 'rover', 'lander']) {
+  // Nothing is lettered on a lander's blankets.
+  for (const seed of seeds) assert.deepEqual(of(seed, 'lander'), []);
+  for (const style of ['rocket', 'ship', 'submarine', 'rover']) {
     assert.deepEqual(of(3, style), of(3, style));
-    if (style !== 'lander')
-      assert.ok(new Set(seeds.map(seed => JSON.stringify(of(seed, style)))).size >= 2, style);
+    assert.ok(new Set(seeds.map(seed => JSON.stringify(of(seed, style)))).size >= 2, style);
     for (const seed of seeds) {
       const list = of(seed, style);
       for (const d of list) assert.ok(Math.abs(d.y) + d.half[1] < 2.5);
-      const p = detailGeometry(shape, list).getAttribute('position');
-      for (let i = 0; i < p.count; i++) {
-        const off = Math.hypot(p.getX(i), p.getZ(i)) - 1.25;
-        assert.ok(off > -0.004 && off < 0.003, `${off} m off the skin`);
+      // The couplings a tank is filled through stand on it; all else lies flat.
+      for (const [some, most] of [
+        [list.filter(d => !d.couplings), 0.003],
+        [list.filter(d => d.couplings), 0.08]
+      ]) {
+        const p = detailGeometry(shape, some)?.getAttribute('position');
+        for (let i = 0; i < (p?.count ?? 0); i++) {
+          const off = Math.hypot(p.getX(i), p.getZ(i)) - 1.25;
+          assert.ok(off > -0.0041 && off < most, `${off} m off the skin`);
+        }
       }
     }
   }

@@ -19,7 +19,6 @@ body.touch .backupList .choiceActions button{min-height:44px}
 #flightGoal[hidden],#flightResult[hidden]{display:none}
 #flightGoal.done{border-color:var(--ok);color:var(--ok)}
 #flightGoal button{padding:2px var(--s3);font-size:var(--t-sm);white-space:nowrap}
-.flying #toast{top:calc(var(--edge-t) + 144px)}
 #flightResult{position:fixed;left:50%;top:24%;transform:translateX(-50%);z-index:24;width:min(460px,92vw);padding:var(--s5);background:var(--surface-panel);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--shadow-dialog);pointer-events:auto}
 #flightResult[data-kind="crashed"]{border-color:var(--danger)}
 #flightResult[data-kind="landed"],#flightResult[data-kind="splashed"]{border-color:var(--ok)}
@@ -31,7 +30,7 @@ body.touch .backupList .choiceActions button{min-height:44px}
 .flightChecklist li{padding-left:1.3em;text-indent:-1.3em}
 .flightChecklist li.ok{color:var(--ok)}
 .flightChecklist li.warn{color:var(--warn)}
-#craftSummary{margin:var(--s2) 0;font-size:var(--t-md);line-height:1.6;color:var(--ok)}
+#craftSummary{display:block;width:100%;text-align:left;white-space:normal;background:transparent;border-color:transparent;box-shadow:none;padding:4px 0;margin:var(--s2) 0;font-size:var(--t-md);font-weight:400;line-height:1.6;color:var(--ok)}#craftSummary:not(:disabled):hover{text-decoration:underline}
 #craftSummary.warn{color:var(--warn)}
 /* くわしく見る opens more of the same panel: a quiet text row with a chevron, never heavier than 出発. */
 #craftMore{display:flex;align-items:center;gap:var(--s1);width:auto;margin:0 0 var(--s2) calc(var(--s2) * -1);padding:var(--s1) var(--s2);font-size:var(--t-sm);font-weight:500;color:var(--accent-hi);background:transparent;border-color:transparent;box-shadow:none}

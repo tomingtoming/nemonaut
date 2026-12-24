@@ -113,7 +113,7 @@ def wheel(p, x, R, w, rim, brake_side):
     plain = (lambda prof: [q[:2] for q in prof]) if many else (lambda prof: prof)  # without the small chamfers
     h = w / 2 - (.0014 if p.fine else 0)  # the lettering stands proud of the widest line
     f = move(x, 0, 0) @ turn('Z', -math.pi / 2)  # local Y = X
-    n = (40 if getattr(p, 'many', False) else 72 if .3 < R < .5 else 64) if p.fine else 16 if getattr(p, 'many', False) else 32
+    n = (40 if len(p.wheels) > 2 else 56 if many else 72 if .3 < R < .5 else 64) if p.fine else (16 if len(p.wheels) > 2 else 24) if many else 32
     side = R - rim
     if p.fine:
         half = [(-h * .60, rim * .985), (-h * .74, rim * 1.02), (-h * .90, rim + side * .13), (-h, rim + side * .45), (-h * .97, rim + side * .72), (-h * .925, rim + side * .83),
@@ -156,7 +156,7 @@ def wheel(p, x, R, w, rim, brake_side):
         r0, r1 = rim * .40, rim * .845
         if not p.fine:
             lathe(p, [(h * .66, rim * 1.13), (yw(r1) + .001, rim * .80), (h * .62, rim * .30), (h * .62, 0)] if outer and many else [(h * .66, rim * 1.13), (h * .3, rim * .85), (h * .3, 0)] if many else [(h * .60, rim), (h * .66, rim * 1.13), (yw(r1) + .001, rim * .87), (yw(r0), r0), (h * .52, rim * .33), (h * .66, rim * .2), (h * .66, 0)] if outer else [(h * .60, rim), (h * .66, rim * 1.13), (h * .3, rim * .85), (h * .3, 0)],
-                  paint, 10 if many else 16, (False, True), g)
+                  paint, (10 if len(p.wheels) > 2 else 16) if many else 16, (False, True), g)
             continue
         # Rim: bead seat, flange, the drop to the web.
         lathe(p, plain([(h * .52, rim * 1.0), (h * .64, rim * 1.055, .002), (h * .70, rim * 1.045, .002), (h * .70, rim * 1.0), (h * .60, rim * .935), (yw(r1) + h * .10, rim * .895), (yw(r1) + .001, r1)])[::-1], paint, p.seg(72), (False, False), g, flip=False)
@@ -220,18 +220,23 @@ def brake(p, x, r, w, hoses=6, side=1):
         p.bolt(f @ polar(a, r * .80, w * .40), max(.005, r * .04), 'cadmium')
 
 
-def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kind, rim_ratio=.56, scale=1.0):
+def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kind, rim_ratio=.56, scale=1.0, lift=0.0):
     """`track`: distance between a pair's wheels (0: a single wheel between a fork or on a stub); `axles`: Z of each axle
     row; `strut`: radius of the outer cylinder; `kind`: 'nose', 'main', 'bogie'."""
     width = track + w if track else w
     p = Hero(ident, (width, 2 * R, 2 * R + axles[0] - axles[-1]), 'GearLeg', level)
+    # `lift`: the axle stands that much over the part's middle, for a wheel larger than the part's box: it touches the ground
+    # where the box does.
+    p._frame = move(0, lift, 0)
+    reach -= lift
     if len(axles) > 1:
         p.thrift = .44
         p.cull = True
-        p.many = True  # six wheels: each a little plainer
+        p.many = True  # so many wheels: each a little plainer
     if not p.fine:
         # The small chamfers of pins and axles are not seen from where this level is drawn.
         p.cyl = lambda c, r, h, m, n=24, chamfer=0, axis='Y', **kw: Part.cyl(p, c, r, h, m, n, 0, axis, **kw)
+    p.wheels = axles
     rim = R * rim_ratio
     k = strut / .05
     top = reach + sink
@@ -290,7 +295,7 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
                 # Brake rods: each axle's housing held to the beam.
                 for z in axles:
                     for s in (-1, 1):
-                        p.pipe([V((s * bw * .5, -strut * .5, z * .55)), V((s * (track / 2 - w * .55), -strut * .9, z - (strut if z >= 0 else -strut) * .4))], strut * .17, 'cadmium', 10, 0, ('lug', 'outlet'))
+                        p.pipe([V((s * bw * .45, -strut * .5, z * .55)), V((s * (track / 2 - w * .55), -strut * .9, z - (strut if z >= 0 else -strut) * .4))], strut * .17, 'cadmium', 10, 0, ('lug', 'outlet'))
             else:
                 p.lathe([(-strut * .95, strut * .7), (-strut * .7, strut * .95, .004), (strut * .7, strut * 1.0, .004), (strut * 1.3, strut * .74)], 'gloss', n, (True, False))
             rows = axles
@@ -449,7 +454,7 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
         if fold == 'up':
             hw = width / 2 + clear + .02
             z0, z1 = axles[-1] - R - clear, axles[0] + R + clear
-            opening(p, [(-hw, hw, z0, z1, 2 * R + .5)], reach)
+            opening(p, [(-hw, hw, z0, z1, 1.7)], reach)
             for s_, name in ((-1, 'GearDoorL'), (1, 'GearDoorR')):
                 lid(p, name, *((-hw, 0) if s_ < 0 else (0, hw)), z0, z1, s_ * hw, reach)
         elif inward:
@@ -578,8 +583,8 @@ def lid(p, name, x0, x1, z0, z1, hinge, reach, hang=True):
     ribs, hinge arms. `hinge`: the X of its turning edge."""
     p.origins[name] = (hinge, reach, (z0 + z1) / 2)
     p.apart.add(name)
-    g, T_ = .0045, .024
     w, L = x1 - x0, z1 - z0
+    g, T_ = .0045, max(.024, min(.05, .06 * w))
     nx = (max(4, min(9, round(w / .07))) if p.fine else 3) + 1
     nz = (max(5, min(24, round(L / .09))) if p.fine else 6) + 1
     xs = [x0 + g + (w - 2 * g) * j / (nx - 1) for j in range(nx)]
@@ -601,7 +606,8 @@ def lid(p, name, x0, x1, z0, z1, hinge, reach, hang=True):
                 out.append(V((x, reach + y, z)))
             return out
         edge = inset(0, T_)
-        strip(p, rim_, edge, 'cowl', away)
+        # Its edge is bare: seen from the side a door shows how thick it is.
+        strip(p, rim_, edge, 'aluminium', away)
         if p.fine:
             a, b, d = inset(.012, T_), inset(.016, T_ + .004), inset(.026, T_ + .004)
             e, f_ = inset(.03, T_), inset(.045, .006)
@@ -713,8 +719,16 @@ SPECS = {
     'gearMainTwinBody': dict(R=.35, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.07, travel=.36, fold='forward', kind='main'),
     'gearMainTwin': dict(R=.35, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.07, travel=.36, fold='inward', kind='main'),
     # Heavy lifter.
-    'gearNoseHeavy': dict(R=.55, w=.36, track=.74, axles=(0,), reach=1.9, sink=.34, strut=.125, travel=.5, fold='forward', kind='nose'),
+    'gearNoseHeavy': dict(R=.55, w=.40, track=.70, axles=(0,), reach=1.9, sink=.34, strut=.14, travel=.5, fold='forward', kind='nose'),
     'gearBogie': dict(R=.6, w=.42, track=.98, axles=(1.32, 0, -1.32), reach=1.9, sink=.34, strut=.14, travel=.5, fold='inward', kind='bogie'),
-    'gearBogieBody': dict(R=.6, w=.42, track=.98, axles=(1.32, 0, -1.32), reach=1.9, sink=.34, strut=.14, travel=.5, fold='up', kind='bogie'),
+    'gearBogieBody': dict(R=.6, w=.46, track=.94, axles=(1.32, -1.32), reach=1.9, sink=.34, strut=.155, travel=.5, fold='up', kind='bogie'),
 }
-build_all({ident: (lambda i, l, s=s: gear(i, l, **s)) for ident, s in SPECS.items()})
+def raised(ident, level, spec):
+    p, lift = gear(ident, level, **spec), spec.get('lift', 0)
+    for points in (p.origins, p.marks):
+        for name, (x, y, z) in list(points.items()):
+            points[name] = (x, y + lift, z)
+    return p
+
+
+build_all({ident: (lambda i, l, s=s: raised(i, l, s)) for ident, s in SPECS.items()})

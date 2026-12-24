@@ -6,6 +6,8 @@ import {instrumentForward} from './command-frame.js';
 import {bodyUp, type OrbitState} from './celestial.js';
 import {burnStages, stagedBurnTime, type BurnStage} from './burn-estimate.js';
 import {apsisPlan} from './orbit-plan.js';
+import {usesTankPropellant} from './resources.js';
+import {separationDue} from './stage-fuel.js';
 import {pitchKeys, yawKeys} from './flight-keyboard.js';
 import {climbAim, type ClimbState} from './climb-coach.js';
 import {compassFrame, compassHeading} from './navigation.js';
@@ -103,7 +105,10 @@ export function nodeKey(
   return named.node ? steerKeyName(named.node, touch) : '';
 }
 /** The Δv left aboard and the time a burn of it takes, worked out again when a second has passed. */
-const stores = new WeakMap<object, {at: number; stage: number; stages: BurnStage[]}>();
+const stores = new WeakMap<
+  object,
+  {at: number; stage: number; stages: BurnStage[]; dropDue: boolean; stageAbove: boolean}
+>();
 type ClimbingCraft = Parameters<typeof burnStages>[0] & {
   pos: T.Vector3;
   time: number;
@@ -111,6 +116,11 @@ type ClimbingCraft = Parameters<typeof burnStages>[0] & {
   universalTime: number;
   orbit?: OrbitState | null;
 };
+/** What the next stages hold: tanks or motors that are spent and only weigh, and an engine still to be lit. */
+const stagesAhead = (f: ClimbingCraft) => ({
+  dropDue: separationDue(f.parts, f.fuel, f.stage),
+  stageAbove: f.parts.some(p => p.stage > f.stage && usesTankPropellant(p))
+});
 /** The figures of the burn at the top of a climb. */
 export function climbFigures(f: ClimbingCraft): {
   topIn?: number;
@@ -118,12 +128,14 @@ export function climbFigures(f: ClimbingCraft): {
   insertionDv?: number;
   dvLeft?: number;
   course?: number | null;
+  dropDue?: boolean;
+  stageAbove?: boolean;
 } {
   const o = f.orbit;
   if (!o || o.energy >= 0) return {};
   let store = stores.get(f);
   if (!store || store.stage !== f.stage || Math.abs(f.time - store.at) >= 1)
-    stores.set(f, (store = {at: f.time, stage: f.stage, stages: burnStages(f)}));
+    stores.set(f, (store = {at: f.time, stage: f.stage, stages: burnStages(f), ...stagesAhead(f)}));
   const top = apsisPlan(o).apoapsis,
     need = Math.max(0, top?.deltaV ?? 0),
     left = store.stages.reduce((sum, s) => sum + s.dv, 0);
@@ -132,6 +144,8 @@ export function climbFigures(f: ClimbingCraft): {
     insertionDv: need,
     insertion: stagedBurnTime(store.stages, Math.min(need, left)) ?? undefined,
     dvLeft: left,
+    dropDue: store.dropDue,
+    stageAbove: store.stageAbove,
     course: compassHeading(o.relativeVelocity, f.pos, f.universalTime)
   };
 }

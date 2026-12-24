@@ -9,6 +9,7 @@ import {flapSetting} from './aero.js';
 import {fitPylonFairings, fitTurbofan} from './turbofan-visuals.js';
 import {disposeFlex} from './engine-flex.js';
 import {fitActuators} from './actuators.js';
+import {wearHistoryOf} from './flown-show.js';
 import {fitDetail} from './detail-levels.js';
 import {offerLevels} from './skin-levels.js';
 import {drawInPools} from './craft-batch.js';
@@ -118,6 +119,7 @@ function aroundKey(around: SkinSurroundings): string {
     around.behind ? aroundKey(around.behind.on) : '',
     around.folded ? shapeKey(around.folded) : '',
     around.wrapped ? 'wrapped' : '',
+    around.fuselage ? 'fuselage' : '',
     around.runs ? 'run' + JSON.stringify(around.runs) : '',
     around.above ? 'above' + shapeKey(around.above) : '',
     ...(around.mounts ?? []).map(m => [m.x, m.z, m.radius].map(v => Math.round(v * 1e3)).join()),
@@ -302,6 +304,8 @@ export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): S
       ...(above && {above}),
       ...(wearsFoil(p, parts) && {wrapped: true as const})
     };
+  if (p.shape.kind === 'body' && p.attachment?.mode !== 'surface' && flies(parts))
+    return {...stage, fuselage: true};
   if (p.shape.kind === 'body' && p.attachment?.mode === 'surface') {
     // Mounted on another body's side: the two are joined by a fillet (skin-weld.ts).
     const mother = parts.find(q => q.id === p.parent),
@@ -332,6 +336,9 @@ function isRocket(parts: readonly FlightPart[]): boolean {
   rockets.set(parts, {count: parts.length, rocket});
   return rocket;
 }
+/** Whether a part list is an aircraft: wings with control surfaces. */
+const flies = (parts: readonly FlightPart[]): boolean =>
+  parts.some(p => p.shape?.kind === 'wing' && p.shape.cuts.length > 0);
 /**
  * The body or skirt that stands on a rocket's part wall to wall, with one section at the joint. An interstage or a fairing has
  * joints of its own, made to part (skin-shell.ts).
@@ -655,6 +662,7 @@ export function makePartVisual(
     if (o.userData.gimbal instanceof T.Object3D) fitActuators(o.userData.gimbal, visual);
     if (hasGearLeg(o)) fitGearLegs(state.flight?.parts ?? state.parts, id => objects.get(id), p.id);
     fitSaddles(state.flight?.parts ?? state.parts, id => objects.get(id), p.id);
+    wearHistoryOf(o, p, parts);
   });
   if (spec(p).controlAxis || spec(p).flapAngles || spec(p).trimmable) {
     const hinge = makeSurfaceHinge(visual, skinHinge ? {...spec(p), hingePivot: skinHinge.pivot} : spec(p));
@@ -725,6 +733,8 @@ export function makePartVisual(
   syncCargoVisual(o, p, spec(p));
   o.position.fromArray(p.p);
   o.rotation.set(...p.r);
+  // Lane C: what it has flown through, on a stage that has just come off too.
+  wearHistoryOf(o, p, parts);
   return o;
 }
 /** The hinge line a skin was made with (shapeModel). */

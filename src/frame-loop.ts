@@ -76,7 +76,8 @@ import {formatDuration} from './orbit-plan.js';
 import {bodyAltitude, bodyState, bodyUp, referenceBody} from './celestial.js';
 import {state} from './app-state.js';
 import {stayInHall, stepView} from './workshop-view.js';
-import {showing, stepShow} from './show-view.js';
+import {showing} from './hall-light.js';
+import {stepShow} from './show-view.js';
 import {updateSecondView} from './second-view.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
@@ -100,6 +101,7 @@ import {
 import {updateFlightChallenges} from './exploration-ui.js';
 import {asideInHand, updatePlacementCopies} from './workshop-place.js';
 import {showAside} from './workshop-aside.js';
+import {updateGearStrip} from './gear-strip.js';
 import {updateEngineOffer} from './engine-cover-offer.js';
 import {updateReferences} from './reference-picture.js';
 import {fadeRest} from './outline-fade.js';
@@ -765,6 +767,7 @@ export function startFrameLoop(
     showAside(!state.flight && !showing(), asideInHand());
     updateShapeHandles();
     updateEngineOffer();
+    updateGearStrip(now);
     fadeRest();
     updateReferences();
     if (!state.flight) warmFlightWorld();

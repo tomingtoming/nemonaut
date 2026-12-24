@@ -482,9 +482,9 @@ export class AscentPrototype {
           .addScaledVector(gradient, error)
           .normalize();
       };
-    const coast = (push = tangent): {command: T.Vector3; throttle: number} => {
+    const coast = (push = tangent, down = false): {command: T.Vector3; throttle: number} => {
       this.insertion = 'coast';
-      this.phase = '遠点へ慣性飛行';
+      this.phase = down ? '近点へ慣性飛行' : '遠点へ慣性飛行';
       // Engine off: along the flight while the air would turn the vessel, then where the
       // circularisation will push.
       return {command: inAir ? prograde : push.clone(), throttle: 0};
@@ -496,8 +496,7 @@ export class AscentPrototype {
       else {
         // The burn is centred on an apsis and moves the other one to the target: on the way up the
         // apoapsis, and in a closed orbit left outside the tolerance the apsis nearer the target.
-        // That correction is untested: in every run so far the next apsis came after the 1200 s the
-        // tests and comparisons fly, and none completed through it.
+        // (Flown to its end in tests/ascent-from-orbit.test.mjs.)
         const closed = o.periapsis >= PLANET.atmosphereTop,
           atPeriapsis = closed && Math.abs(o.periapsis - target) < Math.abs(o.apoapsis - target),
           apsis = (atPeriapsis ? o.periapsis : o.apoapsis) + PLANET.radius,
@@ -517,7 +516,7 @@ export class AscentPrototype {
         if (ignition > turn) {
           this.coastRemaining = ignition - turn;
           this.nextIn = this.coastRemaining;
-          return coast(push);
+          return coast(push, atPeriapsis);
         }
         this.ignition = f.universalTime + ignition;
         this.insertion = 'circularise';

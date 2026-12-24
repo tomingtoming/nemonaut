@@ -1,0 +1,38 @@
+// Lights parts up on the craft for a few seconds, for whatever speaks of them. No import-time side effects.
+import * as T from 'three';
+import {state} from './app-state.js';
+import {objects, sceneCore} from './scene.js';
+import {frameCraft} from './workshop-view.js';
+
+const LIT = 4000;
+let boxes: T.Box3Helper[] = [],
+  timer = 0;
+export function clearShown(): void {
+  clearTimeout(timer);
+  for (const b of boxes) {
+    b.removeFromParent();
+    b.dispose();
+  }
+  boxes = [];
+}
+export function showParts(ids: readonly string[]): void {
+  clearShown();
+  if (state.flight || state.atCenter) return;
+  const {scene, camera} = sceneCore();
+  let away = false;
+  for (const id of ids) {
+    const object = objects.get(id);
+    if (!object) continue;
+    const box = new T.Box3().setFromObject(object),
+      helper = new T.Box3Helper(box, '#ffb14d'),
+      at = box.getCenter(new T.Vector3()).project(camera);
+    if (helper.material instanceof T.Material)
+      Object.assign(helper.material, {depthTest: false, transparent: true});
+    helper.renderOrder = 22;
+    scene.add(helper);
+    boxes.push(helper);
+    away ||= Math.abs(at.x) > 0.9 || Math.abs(at.y) > 0.9 || at.z > 1;
+  }
+  if (away) frameCraft();
+  timer = window.setTimeout(clearShown, LIT);
+}
