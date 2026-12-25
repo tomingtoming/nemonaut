@@ -2,6 +2,7 @@
 // do on the way up and on the way home, the goal of the flight, and the one-time arrival in space.
 // Written for a first flight on the home planet; other starts (orbit, the Moon, boats) get nothing.
 // Pure: no DOM, no state.
+import {probeRelease} from './probe-release.js';
 import {PLANET} from './planet.js';
 import {landsByChute} from './planet-air.js';
 import {MOON, hasAir, type Satellite} from './bodies.js';
@@ -172,6 +173,10 @@ export interface GuideInput {
   ascentReady?: boolean;
   /** The next stage lets a probe go for its landing, and the ship flies on. */
   shipStays?: boolean;
+  /** The nose points back along the path: what is let go now leaves the way it brakes. */
+  facesBack?: boolean;
+  /** The craft had a parachute, and it broke. */
+  chuteLost?: boolean;
   /** The highest point of this flight so far (m). */
   maxAltitude: number;
   touch: boolean;
@@ -199,19 +204,11 @@ export function chuteStays(
   const kept = parts.filter(p => !gone.has(p.id));
   return kept.some(p => spec(p).parachute) && kept.some(p => spec(p).control);
 }
-/** Whether the next stage lets a probe go that lands by its parachute, from a ship that can fly on without it. */
-export function shipStays(
+/** Whether the next stage lets a probe go that lands by itself, from a ship that flies on without it. */
+export const shipStays = (
   parts: readonly Pick<Part, 'id' | 'type' | 'shape' | 'stage' | 'parent'>[],
   stage: number
-): boolean {
-  if (!chuteStays(parts, stage)) return false;
-  const after = new Map(parts.map(p => [p.id, p])),
-    leaves = (p: (typeof parts)[number]): boolean => {
-      const on = p.parent ? after.get(p.parent) : undefined;
-      return !!on && ((!!spec(p).decoupler && p.stage === stage + 1) || leaves(on));
-    };
-  return parts.some(p => spec(p).control && leaves(p));
-}
+): boolean => probeRelease(parts, stage) === stage + 1;
 /** Below this periapsis one pass through the air brings a craft down. */
 const ENTRY_PERIAPSIS = 35000;
 /**
@@ -456,7 +453,7 @@ function thinAirPrompt(i: GuideInput): GuidePrompt | null {
     ? {
         key: '',
         ...(landsByChute(i.about)
-          ? {text: 'パラシュートで降下中。まわりの空気は熱く、電子機器がもつのは数分です'}
+          ? {text: 'パラシュートで降下中。まわりの空気は熱く、電子機器はやがて止まります'}
           : {
               text: '空気が薄く、パラシュートだけでは止まれません。地面の手前でエンジンを噴いて減速',
               level: 'warn' as const
@@ -613,7 +610,13 @@ function moonGoal(i: GuideInput, reached: ReadonlySet<Milestone>): Goal {
   if (i.ascending) return {text: '目標：モナカを回る軌道に乗る', action: null, done: false};
   if (i.about && landsByChute(i.about) && !pending) {
     // (None takes off there.)
-    const down = i.chute !== 'none' && !i.piloted ? 'moon' : null;
+    const down = i.chute !== 'none' && !i.piloted ? 'moon' : null,
+      noChute =
+        i.chute !== 'none'
+          ? null
+          : i.chuteLost
+            ? 'パラシュートを失いました。モナカの地上へは、もう安全に降りられません'
+            : 'パラシュートがないと、モナカの熱い地上へは降りられません';
     if (i.moon === 'landed')
       return {
         text:
@@ -630,11 +633,15 @@ function moonGoal(i: GuideInput, reached: ReadonlySet<Milestone>): Goal {
       };
     if (i.moon === 'orbit' && !reached.has('moon-landing'))
       return {
-        text: !i.shipStays
-          ? 'モナカを回っています！ つぎは、パラシュートで熱い地上へ'
-          : i.touch
-            ? 'モナカを回っています！ 次段で探査機を放し、熱い地上へ'
-            : 'モナカを回っています！ Spaceで探査機を放し、パラシュートで熱い地上へ',
+        text: noChute
+          ? noChute
+          : !i.shipStays
+            ? 'モナカを回っています！ 逆行へ噴射して降り、パラシュートで熱い地上へ'
+            : !i.facesBack
+              ? 'モナカを回っています！ まずSASを「逆行」に。探査機を放すのはそのあと'
+              : i.touch
+                ? 'モナカを回っています！ 次段で探査機を放し、全推力で減速'
+                : 'モナカを回っています！ Spaceで探査機を放し、Zで減速して熱い地上へ',
         action: down,
         done: true
       };
@@ -642,7 +649,7 @@ function moonGoal(i: GuideInput, reached: ReadonlySet<Milestone>): Goal {
       return {
         text: i.measured
           ? 'モナカの空気を観測中 ' + i.measured
-          : '目標：パラシュートで、熱で止まる前にモナカの地上へ',
+          : (noChute ?? '目標：パラシュートで、熱で止まる前にモナカの地上へ'),
         action: down,
         done: false
       };

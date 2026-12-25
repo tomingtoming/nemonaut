@@ -282,7 +282,7 @@ function heights(shape: BodyShape, skin: BodySkin, lod: Lod, wrapped = false): n
 }
 /**
  * What a body's use puts in its skin: rows of windows and a door in a cabin, the glazing of the flight deck in the
- * nose of one, a service hatch on a tank. Sizes are
+ * nose of one. Sizes are
  * those of people, whatever the body's size.
  */
 export function bodyFeatures(shape: BodyShape): SkinFeature[] {
@@ -319,16 +319,7 @@ export function bodyFeatures(shape: BodyShape): SkinFeature[] {
     }
     return out;
   }
-  if (shape.use === 'tank' && run > 1.6 && Math.min(s.w, s.h) > 0.9)
-    return [
-      {
-        kind: 'hatch',
-        girth: quarter * 0.86,
-        y: skin.y0 + Math.min(0.55, run * 0.22),
-        halfW: 0.2,
-        halfH: 0.15
-      }
-    ];
+  // (The service hatch of a tank is laid out with its fittings, clear of what stands on it: skin-details.ts.)
   return deck;
 }
 /** Metres round from the top centre line to the middle of the side. */
@@ -736,8 +727,6 @@ function openEnd(grid: Grid, shape: BodyShape, skin: BodySkin, end: BodyEnd, lod
     across = Math.min(s.w, s.h),
     wall = Math.min(0.03, 0.03 * across),
     tank = shape.use === 'tank',
-    depth = Math.min(shape.length * 0.45, (tank ? 0.26 : 0.1) * across),
-    rise = tank ? depth * 0.9 : depth * 0.25,
     directions = new Round(skin, [40, 28, 16][lod]).at(out * shape.length * 0.5),
     count = directions.length - 1,
     face = new T.Vector3(0, out, 0),
@@ -756,6 +745,14 @@ function openEnd(grid: Grid, shape: BodyShape, skin: BodySkin, end: BodyEnd, lod
       }),
     inner = 1 - (2 * wall) / across,
     turned = end === 'rear';
+  // (Lane E: no deeper than its wall stays in the skin, where a short body leans or widens steeply.)
+  let depth = Math.min(shape.length * 0.45, (tank ? 0.26 : 0.1) * across);
+  for (let i = 0; i < 9; i++) {
+    if ([0.5, 1].every(t => ring(inner, y - out * t * depth, 1).every(({p}) => skin.locate(p).out < 0)))
+      break;
+    depth *= 0.6;
+  }
+  const rise = tank ? depth * 0.9 : depth * 0.25;
   // The wall's face stands two millimetres back: at a joint it would show through between the two skins.
   const edge = y - 0.002 * out;
   grid.sheet([ring(1 - 0.004 / across, edge, 1, face), ring(inner, edge, 1, face)], ZONE.frame, turned);

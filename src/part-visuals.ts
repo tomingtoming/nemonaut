@@ -6,18 +6,14 @@ import {markGeometry, type LaidMark} from './skin-details.js';
 import {makeSurfaceHinge} from './surface-hinge.js';
 import {fitSpoilers, trackFlap, updateWingVisual} from './wing-spoilers.js';
 import {flapSetting} from './aero.js';
-import {fitPylonFairings, fitTurbofan} from './turbofan-visuals.js';
+import {fitTurbofan} from './turbofan-visuals.js';
 import {disposeFlex} from './engine-flex.js';
 import {fitActuators} from './actuators.js';
 import {wearHistoryOf} from './flown-show.js';
 import {fitDetail} from './detail-levels.js';
 import {offerLevels} from './skin-levels.js';
-import {drawInPools} from './craft-batch.js';
 import {armSide, makeRoverWheel} from './rover-wheel.js';
 import {disposePierced} from './skin-openings.js';
-import {fitEngineSkirts} from './engine-skirts.js';
-import {fitEngineBays} from './engine-bays.js';
-import {fitIntakeFaces} from './intake-faces.js';
 import {fitSaddles} from './saddles.js';
 import {makeSolarWing} from './solar-wing-visual.js';
 import {foldsUp, type SolarPart} from './solar-wings.js';
@@ -29,13 +25,14 @@ import {syncCargoVisual} from './cargo-geometry.js';
 import {disposeWreckVisual} from './failure-visuals.js';
 import {createPlume, isPlume, releasePlume, setPlumePower, type PlumeMesh} from './engine-plume.js';
 import {state} from './app-state.js';
-import {sceneCore, editorMarkers, objects, partObject, mainRenderQuality} from './scene.js';
-import {drawnBody} from './skin-tail.js';
+import {objects, mainRenderQuality} from './scene.js';
+import {drawnBody, drawnWing} from './skin-tail.js';
+import {strapHalf} from './skin-joint.js';
 import {buildSkin, type SkinLod, type SkinSurroundings} from './shape-mesh.js';
 import type {Runs} from './skin-body.js';
-import {deckPlace, deckPlan, type DeckPlan} from './skin-flightdeck.js';
+import {deckPlace, deckPlan, type DeckStand} from './skin-flightdeck.js';
 import {shapeSkin, wingSkin} from './shape-skin.js';
-import {rootClear} from './skin-root.js';
+import {footOf, rootClear} from './skin-root.js';
 import {SKIN_RATIO} from './surface-mount.js';
 import {partRotation} from './part-frame.js';
 import {liveryMaterial} from './livery.js';
@@ -46,7 +43,6 @@ import type {HullBody} from './skin-hull.js';
 import {assetModel, withFlightDeck} from './asset-loader.js';
 import {isClear, tunePartModel} from './part-materials.js';
 import {dressCover, dressPart, undress, type Dresser} from './dress.js';
-import {workshopDresser} from './workshop-livery.js';
 import {wearsFoil} from './livery-frame.js';
 import {engineMaxThrust} from './resources.js';
 import {screwRotor, screwSpinStep, screwSpinTarget} from './screw-spin.js';
@@ -124,7 +120,7 @@ function aroundKey(around: SkinSurroundings): string {
     around.fuselage ? 'fuselage' : '',
     around.glazed ? 'glazed' : '',
     around.runs ? 'run' + JSON.stringify(around.runs) : '',
-    around.above ? 'above' + shapeKey(around.above) : '',
+    around.above ? 'above' + shapeKey(around.above) + JSON.stringify(around.stops ?? []) : '',
     ...(around.mounts ?? []).map(m => [m.x, m.z, m.radius].map(v => Math.round(v * 1e3)).join()),
     ...(around.bodies ?? []).flatMap(b => [
       shapeKey(b.shape),
@@ -286,6 +282,12 @@ export function layCover(ghost: T.Object3D, held: FlightPart, parts: readonly Fl
 }
 /** Lane D: a part drawn anew looks again at what stands against it. */
 export const forgetSkin = (id: string): boolean => drawnWith.delete(id);
+/** Lane D: finds out for every part of a craft what its skin runs on into, before its objects are made. */
+export function surroundAll(parts: readonly FlightPart[]): ReadonlyMap<string, SkinSurroundings> {
+  drawnWith.clear();
+  for (const p of parts) if (p.shape) drawnWith.set(p.id, skinSurroundings(p, parts));
+  return drawnWith;
+}
 /** What stands against a part and shows in its skin (shape-mesh.ts). */
 export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): SkinSurroundings {
   if (!p.shape) return {};
@@ -293,7 +295,7 @@ export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): S
   if (p.shape.kind === 'cut') {
     const wing = parts.find(q => q.id === p.parent);
     if (wing?.shape?.kind !== 'wing') return {};
-    const clear = rootClear(wing.shape, drawnWith.get(wing.id) ?? skinSurroundings(wing, parts));
+    const clear = clearOf(wing.shape, drawnWith.get(wing.id) ?? skinSurroundings(wing, parts));
     return clear > p.shape.from ? {clear} : {};
   }
   if (p.shape.kind === 'cover') {
@@ -307,6 +309,7 @@ export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): S
     stage = {
       ...(runs && {runs}),
       ...(above && {above}),
+      ...(above && {stops: onJoint(p, parts)}),
       ...(wearsFoil(p, parts) && {wrapped: true as const})
     };
   if (p.shape.kind === 'body' && p.attachment?.mode !== 'surface' && flies(parts))
@@ -330,6 +333,27 @@ export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): S
       })
   };
 }
+/**
+ * Lane D: what was worked out for a wing on the bodies it stands on, for the next time it is asked: every edit asks for every
+ * wing, and a root is tenths of a second of work for an airliner on a phone.
+ */
+function remembered<V>(store: Map<string, V>, shape: WingShape, on: SkinSurroundings, make: () => V): V {
+  const key = JSON.stringify([shape, on]),
+    known = store.get(key) ?? make();
+  store.delete(key);
+  store.set(key, known);
+  if (store.size > 60)
+    for (const oldest of store.keys()) {
+      store.delete(oldest);
+      break;
+    }
+  return known;
+}
+const clearances = new Map<string, number>(),
+  feet = new Map<string, readonly T.Vector3[]>();
+/** Where the flaps of a wing begin. */
+const clearOf = (shape: WingShape, on: SkinSurroundings): number =>
+  shape.cuts.length ? remembered(clearances, shape, on, () => rootClear(shape, on)) : 0;
 /** Whether a part list is a rocket: engines that bring their own oxidizer, and no wheels to land on. */
 const rockets = new WeakMap<readonly FlightPart[], {count: number; rocket: boolean}>();
 function isRocket(parts: readonly FlightPart[]): boolean {
@@ -366,6 +390,43 @@ function stackedOn(p: FlightPart, parts: readonly FlightPart[]): Stacked | undef
       return shape;
   }
   return undefined;
+}
+/** Where the foot of a fin crosses the upper joint of the part it stands beside: directions round it, half the angle of each. */
+function onJoint(p: FlightPart, parts: readonly FlightPart[]): [number, number][] {
+  const {shape} = p;
+  if (shape?.kind !== 'body' && shape?.kind !== 'shell') return [];
+  const reach = strapHalf(shape) + 0.01,
+    toOwn = placeOf(p).invert(),
+    upper = shape.length / 2;
+  return parts.flatMap((q): [number, number][] => {
+    if (q.shape?.kind !== 'wing') return [];
+    const m = toOwn.clone().multiply(placeOf(q)),
+      at = new T.Vector3().applyMatrix4(m);
+    if (Math.abs(at.y - upper) > q.shape.root + 1 || Math.hypot(at.x, at.z) > 4 * shape.front.w + 2)
+      return [];
+    const wing = drawnWing(q.shape),
+      on = wingSurroundings(q, q.shape.root, parts),
+      foot = remembered(feet, wing, on, () => footOf(wing, on, 1)).map(v => v.clone().applyMatrix4(m)),
+      angles: number[] = [],
+      middle = Math.atan2(at.x, at.z),
+      turn = (v: T.Vector3) => {
+        const a = Math.atan2(v.x, v.z) - middle;
+        return Math.atan2(Math.sin(a), Math.cos(a));
+      };
+    for (const [i, b] of foot.entries()) {
+      const a = foot[(i + foot.length - 1) % foot.length];
+      // Every place of the foot over the strap, and where its line crosses either edge of it.
+      if (Math.abs(b.y - upper) < reach) angles.push(turn(b));
+      for (const y of [upper - reach, upper + reach])
+        if ((a.y - y) * (b.y - y) < 0) angles.push(turn(a.clone().lerp(b, (y - a.y) / (b.y - a.y))));
+    }
+    if (!angles.length) return [];
+    const [low, high] = [Math.min(...angles), Math.max(...angles)],
+      near = (v: number) => Math.round(v * 1e4) / 1e4;
+    return [
+      [near(middle + (low + high) / 2), near((high - low) / 2 + 0.02 / Math.max(0.3, shape.front.w / 2))]
+    ];
+  });
 }
 const strapped = ({shape}: FlightPart): Stacked | undefined =>
   (shape?.kind === 'body' && !shape.caps && !shape.intake) ||
@@ -610,9 +671,12 @@ function tailJoint(p: FlightPart, fin: FlightPart, parts: readonly FlightPart[])
 }
 const placeOf = (p: Pick<FlightPart, 'p' | 'r'>): T.Matrix4 =>
   new T.Matrix4().compose(new T.Vector3(...p.p), partRotation(p), new T.Vector3(1, 1, 1));
-/** Lane E: the glazing of a body's nose, if it has one that is seen through; on `low` its panes are dark. */
-const flightDeck = (shape: PartShape): DeckPlan | null =>
-  shape.kind === 'body' && mainRenderQuality().tier !== 'low' ? deckPlan(shape) : null;
+/** Lane E: what stands behind the panes of a body's nose, if one sees through them; on `low` they are dark. */
+function flightDeck(shape: PartShape): DeckStand | null {
+  if (shape.kind !== 'body' || mainRenderQuality().tier === 'low') return null;
+  const plan = deckPlan(shape);
+  return plan && deckPlace(shape, plan);
+}
 /** The model of a part as it stands: the loaded one of its type, or the skin of its own shape. */
 export function partModel(
   part: Shaped & SolarPart,
@@ -635,9 +699,9 @@ export function partModel(
     m.userData.sharedAsset = true;
   });
   // What stands behind the panes.
-  if (deck && shape.kind === 'body') {
+  if (deck) {
     const inside = new T.Group(),
-      {at, scale} = deckPlace(shape, deck);
+      {model: kind, at, scale} = deck;
     // Modelled with +Y up and +Z forward; a body's up is +Z, its way forward +Y, its starboard side +X.
     inside.quaternion.setFromRotationMatrix(
       new T.Matrix4().makeBasis(new T.Vector3(-1, 0, 0), new T.Vector3(0, 0, 1), new T.Vector3(0, 1, 0))
@@ -645,7 +709,7 @@ export function partModel(
     inside.position.copy(at);
     inside.scale.setScalar(scale);
     model.add(inside);
-    withFlightDeck(() => inside.add(cloneModel('flight-deck')), stands);
+    withFlightDeck(kind, () => inside.add(cloneModel(kind)), stands);
   }
   if (shape.kind === 'cover')
     lieOn(model, new LaidCover(shape, around.bodies ?? [], skinLod(mainRenderQuality().tier)));
@@ -749,11 +813,13 @@ export function makePartVisual(
     if (rotor) o.userData.rotor = rotor;
   }
   if (spec(p).rcsThrust) {
+    // From the bells as they are drawn; the force acts at the block's own size (rcs.ts).
+    const {size, center} = spec(p).drawn ?? {size: spec(p).size, center: [0, 0, 0]};
     o.userData.rcsPlumes = RCS_DIRECTIONS.map(direction => {
       // The plume runs along its -Y: turn +Y to the thrust direction, opposite to the exhaust.
       const plume = createPlume('rcs', RCS_PLUME.radius, RCS_PLUME.length);
       plume.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(...direction));
-      plume.position.copy(rcsOutlet(spec(p).size, direction));
+      plume.position.copy(rcsOutlet(size, direction)).add(new T.Vector3().fromArray(center));
       o.add(plume);
       return plume;
     });
@@ -910,77 +976,45 @@ function isStrut(value: unknown): value is {mount: T.Object3D; top: T.Vector3; w
     typeof value.width === 'number'
   );
 }
-/** Rebuilds the objects of the workshop craft (state.parts) under craftRoot, with the wheel mounts. */
-export function rebuildCraft() {
-  const {craftRoot} = sceneCore(),
-    {gizmo} = editorMarkers();
-  gizmo.detach();
-  disposeVisuals(craftRoot);
-  craftRoot.clear();
-  objects.clear();
-  drawnWith.clear();
-  // Lane C.
-  const craft = workshopDresser(state.parts, !state.flight);
-  for (const p of state.parts) {
-    const o = makePartVisual(p, state.parts, craft);
-    craftRoot.add(o);
-    objects.set(p.id, o);
-  }
-  drawInPools(craftRoot);
-  fitPylonFairings(state.parts, id => objects.get(id));
-  fitEngineSkirts(state.parts, id => objects.get(id));
-  fitEngineBays(
-    state.parts,
-    id => objects.get(id),
-    () => cloneModel('engine-bay')
-  );
-  fitIntakeFaces(
-    state.parts,
-    id => objects.get(id),
-    () => cloneModel('intake-face')
-  );
-  fitGearLegs(state.parts, id => objects.get(id));
-  fitSaddles(state.parts, id => objects.get(id));
-  for (const p of state.parts) {
-    if (!spec(p).wheel || spec(p).leg || spec(p).arm) continue;
-    const parent = state.parts.find(a => a.id === p.parent);
-    if (!parent) continue;
-    // A drive wheel standing on a surface by its hub needs no strut.
-    if (p.attachment?.mode === 'surface' && !isRetractable(p.type)) continue;
-    const wheel = partObject(p.id),
-      from = new T.Vector3(...p.p),
-      to = gearStrutTop(p, parent);
-    if (to) {
-      const fold = wheel.userData.gearFold,
-        inner = wheel.userData.gearInner;
-      if (fold instanceof T.Group && inner instanceof T.Group) {
-        // Fold about the strut's top, in the wheel's own axes: where the physics puts the folded mass.
-        fold.position.copy(gearFoldPivot(p, parent));
-        inner.position.copy(fold.position).negate();
-      }
-      // The strut lives in the wheel's own frame, where the resting axle is the origin: the top fitting
-      // and the tube hang from a fixed point there, the fork rides on the steered, sprung wheel.
-      const holder = inner instanceof T.Group ? inner : wheel,
-        steering = wheel.userData.steeringVisual,
-        mount = cloneModel('gear-strut'),
-        forkEnd = mount.getObjectByName('StrutFork'),
-        width = 0.12 * gearStrutScale(p.type),
-        top = to.sub(from).applyQuaternion(wheel.quaternion.clone().invert());
-      holder.add(mount);
-      // The end fittings' shadows fall within the tube's and the wheel's. As casters they are six of the
-      // strut's nine draws in the shadow pass: a CPU cost on many-wheeled craft.
-      for (const name of ['StrutTop', 'StrutFork'])
-        mount.getObjectByName(name)?.traverse(m => (m.castShadow = false));
-      wheel.userData.strut = {mount, top, width};
-      poseStrut(mount, top, width, 0);
-      if (forkEnd && steering instanceof T.Group) {
-        // Uniform in strut widths, leaning with the resting strut, turning and travelling with the wheel.
-        forkEnd.removeFromParent();
-        forkEnd.position.set(0, 0, 0);
-        forkEnd.quaternion.copy(mount.quaternion);
-        forkEnd.scale.setScalar(width);
-        steering.add(forkEnd);
-      }
+/** Gives a wheel without a leg of its own the strut it stands on, from its parent (landing-gear.ts). */
+export function fitStrut(p: FlightPart, parts: readonly FlightPart[], wheel: T.Object3D) {
+  if (!spec(p).wheel || spec(p).leg || spec(p).arm) return;
+  const parent = parts.find(a => a.id === p.parent);
+  if (!parent) return;
+  // A drive wheel standing on a surface by its hub needs no strut.
+  if (p.attachment?.mode === 'surface' && !isRetractable(p.type)) return;
+  const from = new T.Vector3(...p.p),
+    to = gearStrutTop(p, parent);
+  if (to) {
+    const fold = wheel.userData.gearFold,
+      inner = wheel.userData.gearInner;
+    if (fold instanceof T.Group && inner instanceof T.Group) {
+      // Fold about the strut's top, in the wheel's own axes: where the physics puts the folded mass.
+      fold.position.copy(gearFoldPivot(p, parent));
+      inner.position.copy(fold.position).negate();
+    }
+    // The strut lives in the wheel's own frame, where the resting axle is the origin: the top fitting
+    // and the tube hang from a fixed point there, the fork rides on the steered, sprung wheel.
+    const holder = inner instanceof T.Group ? inner : wheel,
+      steering = wheel.userData.steeringVisual,
+      mount = cloneModel('gear-strut'),
+      forkEnd = mount.getObjectByName('StrutFork'),
+      width = 0.12 * gearStrutScale(p.type),
+      top = to.sub(from).applyQuaternion(wheel.quaternion.clone().invert());
+    holder.add(mount);
+    // The end fittings' shadows fall within the tube's and the wheel's. As casters they are six of the
+    // strut's nine draws in the shadow pass: a CPU cost on many-wheeled craft.
+    for (const name of ['StrutTop', 'StrutFork'])
+      mount.getObjectByName(name)?.traverse(m => (m.castShadow = false));
+    wheel.userData.strut = {mount, top, width};
+    poseStrut(mount, top, width, 0);
+    if (forkEnd && steering instanceof T.Group) {
+      // Uniform in strut widths, leaning with the resting strut, turning and travelling with the wheel.
+      forkEnd.removeFromParent();
+      forkEnd.position.set(0, 0, 0);
+      forkEnd.quaternion.copy(mount.quaternion);
+      forkEnd.scale.setScalar(width);
+      steering.add(forkEnd);
     }
   }
 }

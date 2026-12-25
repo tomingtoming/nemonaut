@@ -298,7 +298,7 @@ body.touch #viewButton,body.touch #shelf.empty{display:none}
 #secondView button{position:absolute;right:5px;top:5px;width:24px;height:24px;padding:0;line-height:1;background:#0e171cb0;border-color:transparent}
 #shapeHint{position:absolute;left:0;top:0;z-index:3;pointer-events:none;padding:5px 12px;border-radius:var(--r-pill);background:#07161be6;border:1px solid var(--accent-line);color:var(--text);font-size:var(--t-sm);white-space:nowrap}
 #shapeHint[hidden]{display:none}
-#engineOffer{position:absolute;left:0;top:0;z-index:3;padding:6px 12px;border-radius:var(--r-pill);background:#07161be6;border:1px solid var(--accent-line);color:var(--text);font-size:var(--t-sm);white-space:nowrap}#engineOffer[hidden]{display:none}body.touch #engineOffer{min-height:44px}
+#engineOffer{position:absolute;left:0;top:0;z-index:3;padding:6px 12px;border-radius:var(--r-pill);background:#07161be6;border:1px solid var(--accent-line);color:var(--text);font-size:var(--t-sm);white-space:nowrap}#engineOffer[hidden]{display:none}.stepOffer{position:absolute;left:0;top:0;z-index:3;display:flex;gap:6px}.stepOffer[hidden]{display:none}.stepOffer button{padding:6px 12px;border-radius:var(--r-pill);background:#07161be6;border:1px solid var(--accent-line);color:var(--text);font-size:var(--t-sm);white-space:nowrap}body.touch .stepOffer{justify-content:center;align-items:center;pointer-events:none}body.touch .stepOffer[data-way]::before{content:attr(data-way);padding:8px 10px;border-radius:var(--r-pill);background:#07161be6;color:var(--accent);font-weight:700}body.touch .stepOffer button{min-height:44px;pointer-events:auto}body.touch #engineOffer{min-height:44px}
 #photoButton{display:grid;place-items:center}#photoButton svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round}
 #startPlace{width:auto;max-width:150px;padding:8px 6px;font-size:var(--t-sm)}
 .at-center #startPlace,.flying #startPlace{display:none}
@@ -336,7 +336,6 @@ body:not(.touch):not(.flying):has(#designPartWindows .docked) :is(.stageStackRow
 .shapeNote{min-height:1.4em;color:var(--text-3);font-size:var(--t-xs);line-height:1.4}
 .shapeRow.off{opacity:.4}
 #placement{pointer-events:none}#placement button{pointer-events:auto}
-#placement.low{top:auto!important;bottom:calc(var(--edge-b) + 60px)}
 body.noLaunch:not(.flying) #viewport>.metrics :is(div:has(>#twr),div:has(>#dv),#orbitNeed){display:none!important}
 .shapeCut{display:grid;gap:4px;margin:4px 0 0;padding:4px 8px 8px;border:1px solid var(--line);border-radius:var(--r-md)}
 .shapeCut .shapeRow{grid-template-columns:70px 1fr 62px 16px}
@@ -391,6 +390,8 @@ body:not(.touch):not(.inspector-closed):not(.flying) #toolbar{max-width:calc(100
 html[lang=en] body:not(.touch):not(.inspector-closed):not(.flying) #toolbar :is(kbd,.keyhint){display:none}
 #toolbar .keyhint{font:600 12px var(--font-mono);color:var(--text-3);margin-left:2px}
 #paintPanel{position:absolute;bottom:calc(var(--edge-b) + 98px);left:calc(var(--edge-l) + var(--lib-w) + var(--s2));width:300px;max-height:calc(100% - var(--edge-b) - 188px);/* One height for both of its pages: their tabs stay under the pointer. */height:min(650px,calc(100% - var(--edge-b) - 150px));display:flex;flex-direction:column;gap:var(--s2);padding:var(--s3);font-size:var(--t-xs);z-index:3}
+/* Where the library was, under the craft's figures. */
+body:not(.touch).library-closed #paintPanel{left:var(--edge-l);height:min(650px,calc(100% - var(--edge-b) - var(--bar-h) - var(--edge) - 190px))}
 #paintPanel[hidden],#paintPanel [hidden]{display:none!important}
 .flying #paintPanel{display:none}
 #paintPanel small{color:var(--text-3)}
@@ -483,11 +484,11 @@ body:not(.flying) .stageStackIcons{row-gap:9px;column-gap:6px;padding-top:3px}
 .check.warn i{color:var(--warn)}
 /* A selected part comes first in the craft panel (workshop): the panel opened for a part shows that part,
    name and code at the top, then the craft's summary and checks. Order only; the markup stays. */
-body:not(.flying):not(.inspector-closed):not(.at-center) #inspector:has(#selection .parttitle){display:flex;flex-direction:column}
-body:not(.flying) #inspector:has(#selection .parttitle)>*{flex:none;order:0}
-body:not(.flying) #inspector:has(#selection .parttitle)>.panelhead{order:-3}
-body:not(.flying) #inspector:has(#selection .parttitle)>.sectionlabel:has(+ #selection){order:-2;border-top:0;margin-top:0;padding-top:var(--s2)}
-body:not(.flying) #inspector:has(#selection .parttitle)>#selection{order:-1;padding-bottom:var(--s3);margin-bottom:var(--s1);border-bottom:1px solid var(--line)}
+body:not(.flying):not(.inspector-closed):not(.at-center) #inspector.partShown{display:flex;flex-direction:column}
+body:not(.flying) #inspector.partShown>*{flex:none;order:0}
+body:not(.flying) #inspector.partShown>.panelhead{order:-3}
+body:not(.flying) #inspector.partShown>.sectionlabel:has(+ #selection){order:-2;border-top:0;margin-top:0;padding-top:var(--s2)}
+body:not(.flying) #inspector.partShown>#selection{order:-1;padding-bottom:var(--s3);margin-bottom:var(--s1);border-bottom:1px solid var(--line)}
 #selection{scroll-margin-top:84px}
 body.touch #selection{scroll-margin-top:104px}
 .parttitle{display:flex;justify-content:space-between;align-items:center;gap:var(--s2)}
@@ -1856,7 +1857,7 @@ body.touch #autopilotBar>.autoWarp{min-height:44px}
 #planPowerNote[hidden]{display:none}
 #maneuverResult{white-space:pre-line}
 /* Stage · fuel · charge · Δv · climb. */
-body:not(.touch) .mapCraft:not(:has(div[hidden])){grid-template-columns:.36fr .8fr 1fr 1.42fr 1.5fr;gap:0 8px}
+body:not(.touch) .mapCraft.full{grid-template-columns:.36fr .8fr 1fr 1.42fr 1.5fr;gap:0 8px}
 .mapCraft div{gap:4px}
 .mapCraft div[hidden]{display:none}
 .mapCraft div[data-tone=warn] :is(b,small){color:var(--warn)}
@@ -1865,20 +1866,20 @@ body:not(.touch) .mapCraft:not(:has(div[hidden])){grid-template-columns:.36fr .8
 #flightMenu .autopilotEntry[hidden],#appMenu .autopilotEntry[hidden]{display:none}
 /* Where the strip is narrow the five go into two rows: stage, fuel, charge over Δv and climb. */
 @media(max-width:1400px){
-  body:not(.touch) .mapCraft:not(:has(div[hidden])){grid-template-columns:repeat(6,1fr);gap:2px 8px}
-  body:not(.touch) .mapCraft:not(:has(div[hidden]))>:nth-child(-n+3){grid-column:span 2}
-  body:not(.touch) .mapCraft:not(:has(div[hidden]))>:nth-child(n+4){grid-column:span 3}
-  body:not(.touch) .mapTimeStrip:has(.mapCraft):not(:has(.mapCraft div[hidden]))~.mapTargets{top:calc(var(--edge-t) + 237px);max-height:calc(100dvh - 325px)}
+  body:not(.touch) .mapCraft.full{grid-template-columns:repeat(6,1fr);gap:2px 8px}
+  body:not(.touch) .mapCraft.full>:nth-child(-n+3){grid-column:span 2}
+  body:not(.touch) .mapCraft.full>:nth-child(n+4){grid-column:span 3}
+  body:not(.touch) .mapTimeStrip:has(.mapCraft.full)~.mapTargets{top:calc(var(--edge-t) + 237px);max-height:calc(100dvh - 325px)}
 }
 @media(orientation:portrait){
-  body.touch .mapCraft:not(:has(div[hidden])){grid-template-columns:repeat(6,1fr)}
-  body.touch .mapCraft:not(:has(div[hidden]))>:nth-child(-n+3){grid-column:span 2}
-  body.touch .mapCraft:not(:has(div[hidden]))>:nth-child(n+4){grid-column:span 3}
+  body.touch .mapCraft.full{grid-template-columns:repeat(6,1fr)}
+  body.touch .mapCraft.full>:nth-child(-n+3){grid-column:span 2}
+  body.touch .mapCraft.full>:nth-child(n+4){grid-column:span 3}
 }
 @media(orientation:landscape){
-  body.touch .mapCraft:not(:has(div[hidden])){grid-template-columns:repeat(6,auto);gap:0 4px}
-  body.touch .mapCraft:not(:has(div[hidden]))>:nth-child(-n+3){grid-column:span 2}
-  body.touch .mapCraft:not(:has(div[hidden]))>:nth-child(n+4){grid-column:span 3}
+  body.touch .mapCraft.full{grid-template-columns:repeat(6,auto);gap:0 4px}
+  body.touch .mapCraft.full>:nth-child(-n+3){grid-column:span 2}
+  body.touch .mapCraft.full>:nth-child(n+4){grid-column:span 3}
 }
 /* Beside or above an open sheet there is one line for each: the plan's sheet has the whole of it. */
 body.touch.sheet-open #autopilotBar.onMap:is([data-kind=warned],[data-kind=stopped]) p{flex-wrap:nowrap;white-space:nowrap;min-height:1.4em}
@@ -2355,3 +2356,6 @@ html[lang=en] body:not(.touch):not(.flying) .stageStackIcons{grid-template-colum
   body.touch #flightBar .altimeter strong,body.touch #flightBar .altimeter>div:nth-child(n+2) strong{font-size:16px}
   body.touch #flightBar .altimeter span{font-size:10px}
 }
+
+/* ── Why an autopilot did not start ── */
+#cruiseStatus.refused{padding:7px 9px;border:1px solid var(--warn);border-radius:var(--r-md);color:var(--warn);font-weight:600}

@@ -1335,7 +1335,9 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         timing = nodeTiming(f),
         automatic = burning ? burnTiming() : null,
         seconds = automatic?.burnTime ?? timing?.burnTime ?? null,
-        known = !!timing?.enough && seconds !== null && Number.isFinite(seconds),
+        // A burn into orbit goes on with the next stage by itself.
+        across = !!timing?.staged && !!node.capture?.staged,
+        known = !!timing && (timing.enough || across) && seconds !== null && Number.isFinite(seconds),
         dt = node.universalTime - f.universalTime,
         ignition =
           node.onAlignment || timing?.partial || !known ? null : (automatic?.ignitionIn ?? timing.ignitionIn),
@@ -1414,9 +1416,11 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
           ? timing.slowFinish !== null && !automatic
             ? '手動 ' + untilText(seconds) + ' · 自動 ' + untilText(timing.slowFinish)
             : untilText(seconds) +
-              (timing.slowFinish !== null
-                ? '（100%・最後は絞る）'
-                : thrustText(f, total, automatic ? timing.planThrottle : timing.throttle))
+              (across
+                ? '（途中で次の段に点火）'
+                : timing.slowFinish !== null
+                  ? '（100%・最後は絞る）'
+                  : thrustText(f, total, automatic ? timing.planThrottle : timing.throttle))
           : why
             ? '—（' + why + '）'
             : '—',

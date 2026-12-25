@@ -75,7 +75,7 @@ def frame_between(origin, y_dir, z_hint):
 
 
 # ---------------------------------------------------------------- petals
-def petals(p, rings_, count=14, t=.012, heat=(.2, .7), inner=.42):
+def petals(p, rings_, count=14, t=.012, heat=(.2, .7), inner=.42, coat='paleCeramic'):
     """Variable nozzle. `rings_` = [(y, r_outside)] from the hinge down to the exit. Master flaps with a spine and rounded
     tips; the seals between them, narrower, of another alloy and visibly lower; a unison ring at the hinge
     line whose links pull every master; inside, pale ceramic-coated flaps sooted along the flow."""
@@ -121,8 +121,8 @@ def petals(p, rings_, count=14, t=.012, heat=(.2, .7), inner=.42):
             for a in angles(count, half):
                 rows = [[polar_point(a + u * half * .955, r - (.004 if abs(u) < .5 else 0), y) for u in (-1, -.4, .4, 1)] for y, r in ins]
                 for ra, rb in zip(rows, rows[1:]):
-                    p.add(ra + rb, [(i, 4 + i, 5 + i, 1 + i) for i in range(3)], 'paleCeramic', flip=True)
-        p.lathe([(y, r + .004) for y, r in ins][::-1], 'interior' if p.fine else 'paleCeramic', p.seg(56), (False, False))
+                    p.add(ra + rb, [(i, 4 + i, 5 + i, 1 + i) for i in range(3)], coat, flip=True)
+        p.lathe([(y, r + .004) for y, r in ins][::-1], 'interior' if p.fine else coat, p.seg(56), (False, False))
         p.lathe([(y1 + .002, outer.r(y1) - t * 1.4), (y1 + .002, outer.r(y1) - t)], 'hot', count * 2, (False, False))
 
 
@@ -328,10 +328,10 @@ def jet_afterburner(ident='jetAfterburner', level=0):
                 p.bolts(s.r(b_ - .014) - .001, b_ - .014, 56, 'steel', .0042, radial=True)
         # Actuation ring, its fourteen rams between the shingles and the petals.
         p.lathe([(-.548, .45), (-.548, .497, .004), (-.52, .5, .004), (-.52, .47)] if p.fine else [(-.565, .45), (-.565, .497), (-.505, .503), (-.505, .47)], 'steel' if p.fine else 'titanium', n, (False, False))
-    petals(p, [(-.545, .482), (-.72, .47), (-.95, .425), (-1.2, .375)], t=.013, heat=(.22, .74))
+    petals(p, [(-.545, .482), (-.72, .47), (-.95, .425), (-1.2, .375)], t=.013, heat=(.22, .74), inner=.3, coat='pyrolytic')
     # The liner with its screech holes, flame holders deep inside.
-    with p.tone(soot=lambda v: .22 + .25 * max(0, (-.3 - v.y) / .25)):
-        p.lathe([(-.55, .435), (-.42, .438), (-.3, .44), (-.12, .44), (.05, .44)][::-1], 'paleCeramic', p.seg(56), (False, False))
+    with p.tone(soot=lambda v: .62 + .2 * max(0, (-.3 - v.y) / .25)):
+        p.lathe([(-.55, .435), (-.42, .438), (-.3, .44), (-.12, .44), (.05, .44)][::-1], 'niobium', p.seg(56), (False, False))
         if p.fine:
             for j, y in enumerate((-.5, -.44, -.38)):
                 for a in angles(28, (j % 2) * math.pi / 28):
@@ -535,7 +535,7 @@ def aft_fairing(p, L, R, f, ce, skin, core):
 
 
 # ---------------------------------------------------------------- pylons
-def pylon(ident, level, size, top, foot, t=.40):
+def pylon(ident, level, size, top, foot, t=.45):
     """Swept engine pylon: Y fore and aft, +Z the wing's side, -Z the engine's. `top` and `foot` = (leading,
     trailing edge) at either end. Thin in between, flared into the wing; steel heat shield low at the back."""
     W, L, H = size
@@ -543,10 +543,10 @@ def pylon(ident, level, size, top, foot, t=.40):
 
     def at(c, z, sx):
         s = (z + H / 2) / H
-        # Straight edges and flat sides, as deep below as above; only the last hand under the wing flares into it.
+        # Straight edges and flat sides, as deep below as above; the upper third flares into the wing.
         lead = foot[0] + (top[0] - foot[0]) * s
         trail = foot[1] + (top[1] - foot[1]) * s
-        up = max(0, (s - .82) / .18) ** 2
+        up = max(0, (s - .62) / .38) ** 2.2
         half = t * W * (1 - .06 * s)
         half += (W / 2 - half) * up
         # A box with a round nose and a drawn-out tail, not an aerofoil.

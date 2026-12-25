@@ -97,7 +97,9 @@ export function fitSaddles(
       skins = new SkinField(
         [parent],
         toField,
-        new T.Box3(new T.Vector3(-reach, -REACH, -reach), new T.Vector3(reach, REACH, reach))
+        new T.Box3(new T.Vector3(-reach, -REACH, -reach), new T.Vector3(reach, REACH, reach)),
+        // (Lane D: on the skin itself: what is fixed on it a few millimetres high moves when the craft is laid out anew.)
+        mesh => mesh.name === 'details' || mesh.name === 'marks'
       );
     for (const mesh of fresh) bend(mesh, toField, skins);
   }

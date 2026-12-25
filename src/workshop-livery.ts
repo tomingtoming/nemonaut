@@ -4,15 +4,15 @@
 import {craftDress, laidOut, layingOut, provisional} from './craft-livery.js';
 import {idleWork} from './idle-work.js';
 import {lettersOf, readLivery, type Livery} from './livery-plan.js';
-import {liveryIn} from './marks.js';
+import {liveryIn, takesMarks} from './marks.js';
 import {builtLivery} from './skin-stuff.js';
 import {lettered} from './livery-schemes.js';
 import {$} from './ui-common.js';
 import {state} from './app-state.js';
 import {LiveryLook} from './livery-look.js';
-import {craftDresser, refit, restyle, type Dresser} from './dress.js';
+import {craftDresser, fittedIn, fittings, refit, restyle, type Dresser} from './dress.js';
 import {mainRenderQuality, objects} from './scene.js';
-import type {Part} from './catalog.js';
+import {spec, type Part} from './catalog.js';
 
 let own: LiveryLook | null = null,
   shown: Dresser | null = null,
@@ -93,26 +93,32 @@ export function marksChanged(parts: readonly Part[], ids: readonly string[]) {
 }
 /** Lays the craft out in the background and puts everything in its place, unless it has been changed again. */
 function settle(parts: readonly Part[], as: Dresser) {
-  const work = layingOut(parts, as.dress.livery, as.style);
+  const work = settling(parts, as);
   idleWork(left => {
     if (shown !== as || !own) return true;
-    do if (work.next().done) return place(parts);
+    do if (work.next().done) return true;
     while (left() > 0);
     return false;
   }, true);
 }
-function place(parts: readonly Part[]): true {
-  laying = false;
-  if (!own) return true;
-  const dress = craftDress(parts, true, craftName());
-  own.set(dress.livery, dress.frame);
-  shown = craftDresser(parts, dress, mainRenderQuality().tier, own);
+function* settling(parts: readonly Part[], as: Dresser): Generator<void, void> {
+  yield* layingOut(parts, as.dress.livery, as.style);
+  if (!own) return;
+  const dress = craftDress(parts, true, craftName()),
+    now = craftDresser(parts, dress, mainRenderQuality().tier, own);
+  yield;
+  // Only what has other fittings than before, a part a step.
   for (const p of parts) {
-    const o = objects.get(p.id);
-    if (o && shown.details.has(p.id)) refit(o, p, shown);
+    const o = objects.get(p.id),
+      visual = o && takesMarks(spec(p).shape) && fittedIn(o, p);
+    if (!o || !visual || visual.userData.fittedWith === fittings(p, now)) continue;
+    refit(o, p, now);
+    yield;
   }
+  own.set(dress.livery, dress.frame);
+  shown = now;
+  laying = false;
   laidOutNow();
-  return true;
 }
 /** Lane D: called when everything on the craft has a new place without its parts having been made anew. */
 let laidOutNow = (): void => {};

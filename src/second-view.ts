@@ -18,6 +18,8 @@ const WIDE = 280,
   FINE = 1.5,
   /** Milliseconds between two pictures. */
   PACE = 40,
+  /** On a slow machine it takes no more than this share of the time. */
+  SHARE = 0.25,
   /** Least height (m) of what is shown. */
   LEAST = 2.4,
   BOARD = new T.Color('#1b2a33');
@@ -43,7 +45,11 @@ let view: View | null = null,
   drawn = '',
   last = 0,
   reading = false,
+  took = 0,
+  asked = false,
+  held: T.Object3D | null = null,
   ready: 'no' | 'soon' | 'yes' = 'no';
+let known = false;
 const wanted = () => localStorage.getItem(storageKey('second-view')) !== 'off';
 /** Whether there is room for it, and a pointer that hovers. */
 const fits = () => !document.body.classList.contains('touch') && innerWidth >= 1100 && innerHeight >= 640;
@@ -107,6 +113,24 @@ function make(): View | null {
     bytes: new Uint16Array(w * h * 4)
   });
 }
+let measured = '',
+  place: DOMRect | null = null;
+/** Where the view stands or will stand while a part is in the hand; null where it is not wanted. */
+export function secondViewPlace(): DOMRect | null {
+  if (!state.parts.length || !fits() || !wanted()) return null;
+  const box = make()?.box,
+    size = innerWidth + 'x' + innerHeight;
+  if (!box) return null;
+  if (measured === size) return place;
+  measured = size;
+  const {hidden} = box;
+  box.style.visibility = hidden ? 'hidden' : '';
+  box.hidden = false;
+  place = box.getBoundingClientRect();
+  box.hidden = hidden;
+  box.style.visibility = '';
+  return place;
+}
 function hide() {
   if (view) view.box.hidden = true;
   drawn = '';
@@ -127,7 +151,12 @@ function draw({target, camera}: View) {
     renderer.setRenderTarget(target);
     if (ready === 'no') {
       ready = 'soon';
-      void compileReady(renderer, scene, camera).then(() => (ready = 'yes'));
+      // (Of what is held: the rest of the scene has been drawn with the same programs already. The first time all of it.)
+      const own = held;
+      void compileReady(renderer, known && own ? own : scene, camera, scene).then(() => {
+        known = true;
+        if (held === own) ready = 'yes';
+      });
     } else renderer.render(scene, camera);
   } finally {
     renderer.setRenderTarget(before);
@@ -149,7 +178,23 @@ export function updateSecondView(now: number): void {
     hide();
     return;
   }
-  if (reading || ready === 'soon' || now - last < PACE) return;
+  // Another thing in the hand may bring a material that this view has not drawn yet.
+  if (ghost !== held) {
+    held = ghost;
+    ready = 'no';
+    last = now;
+  }
+  if (asked || reading || ready === 'soon' || now - last < Math.max(PACE, took / SHARE)) return;
+  // A task of its own, after the main picture: the hand does not wait for both.
+  asked = true;
+  setTimeout(() => {
+    asked = false;
+    if (state.ghost === held && state.pendingPose && state.placing && !state.flight) picture(made, now);
+  });
+}
+function picture(made: View, now: number) {
+  const {ghost} = state;
+  if (!ghost?.visible) return;
   const {camera: main, controls} = sceneCore(),
     d = main.position.clone().sub(controls.target).normalize();
   // (A little play, so that it does not flicker between the two at the edge.)
@@ -196,7 +241,9 @@ export function updateSecondView(now: number): void {
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   last = now;
+  const start = performance.now();
   draw(made);
+  took = performance.now() - start;
   if (ready !== 'yes') return;
   drawn = key;
   reading = true;

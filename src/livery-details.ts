@@ -74,6 +74,28 @@ class Fitter {
     }
     return null;
   }
+  /** On one side of the hull at a height, whatever colours it lies across. */
+  sideways(w: Wish, side: number, h: number) {
+    for (const da of [0, 0.3, -0.3, 0.6, -0.6, 1]) {
+      const a = w.a + da,
+        level = this.hull.level(a);
+      // The direction in which the side stands at that height.
+      let round = 0;
+      for (let k = 60; k < 175; k++) {
+        const q = this.hull.at(a, (side * k * Math.PI) / 180);
+        if (q && q.z <= h) {
+          round = (side * k * Math.PI) / 180;
+          break;
+        }
+      }
+      const on = round && level !== undefined ? this.hull.onPart(a, round) : null;
+      if (!on) continue;
+      const list = this.out.get(on.part.id) ?? [];
+      this.out.set(on.part.id, list);
+      list.push({zone: w.zone, y: on.y, theta: on.theta, half: w.half});
+      return;
+    }
+  }
   /** Radius (m) of the hull there. */
   hullOf = (a: number): number => this.hull.radius(a);
   /** Things that belong together, as one (skin-kits.ts). */
@@ -179,6 +201,20 @@ function* aircraft(fit: Fitter, hull: CraftSurfaces): Generator<void, void> {
       doors(0.19, side * 64 * DEGREE, 'OXYGEN', 'plates');
       doors(0.225, side * 106 * DEGREE, 'BATTERY/ISOLATE HERE', 'vent');
       yield;
+      // The door by the hold for what does not go in over the ramp.
+      for (const [at, scale] of [0.6, 0.63, 0.66, 0.57].flatMap(at => [1, 0.8].map(k => [at, k] as const)))
+        if (
+          fit.put(
+            {
+              zone: DETAIL.door,
+              a: at * frame.length,
+              round: side * 82 * DEGREE,
+              half: [1.15 * scale, 0.75 * scale]
+            },
+            0.7
+          )
+        )
+          break;
       doors(0.625, side * 66 * DEGREE, 'HYDRAULIC/TEST PORT', 'pair');
       doors(0.665, side * 100 * DEGREE, 'ACCESS 2L-14/TORQUE 9 NM', 'vent');
     }
@@ -432,25 +468,69 @@ const MOVES: readonly (readonly [along: number, round: number])[] = [
   ...[0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5, 0.8, -0.8].map(along => [along, 0] as const),
   ...[0.35, -0.35, 0.6, -0.6].flatMap(round => [0, 0.4, -0.4].map(along => [along, round] as const))
 ];
+/** On a round body also to the next free angle (radians), whichever side of it that is. */
+const TURNS: readonly (readonly [along: number, turn: number])[] = [
+  0.3, -0.3, 0.55, -0.55, 0.85, -0.85, 1.2, -1.2, 1.6, -1.6, 2.1, -2.1, 2.6, -2.6
+].flatMap(turn => [0, 0.25, -0.25].map(along => [along, turn] as const));
+/** Whether another part stands on a body there, a hand's breadth allowed: a duct, a strut, a thruster, a panel's hinge. */
+function standing(hull: CraftSurfaces, p: Part): (q: Vector3) => boolean {
+  const boxes = hull.parts
+      .filter(o => o !== p && o.attachment?.mode === 'surface' && (o.parent === p.id || p.parent !== o.id))
+      .filter(o => o.parent === p.id || !hull.measured.trunk.has(o.id))
+      .map(o => {
+        const {size, shape} = spec(o),
+          at = hull.place(o),
+          // A fin's root is a line on the skin, and what is let into it stands with it.
+          air = shape?.kind === 'cover' ? 0.03 : 0.05;
+        return {
+          back: at.clone().invert(),
+          half: size.map(c => c / 2 + air),
+          middle: new Vector3().applyMatrix4(at),
+          reach: Math.hypot(...size) / 2 + 0.1
+        };
+      }),
+    v = new Vector3();
+  return q =>
+    boxes.some(b => {
+      if (b.middle.distanceTo(q) > b.reach) return false;
+      v.copy(q).applyMatrix4(b.back);
+      return Math.abs(v.x) < b.half[0] && Math.abs(v.y) < b.half[1] && Math.abs(v.z) < b.half[2];
+    });
+}
 /** Air (m) round a window, a door or a mark in which nothing else is put. */
 const AIR = 0.05;
 /**
  * The one rule for all that is put on a body, wherever it came from: nothing over a window, a door or a hatch cut
- * into it, over a mark, or over another fitting. What is in the way moves along the body to where it is free, or goes.
+ * into it, over a mark, over another fitting, over what stands on it or runs along it. What is in the way moves along the
+ * body to where it is free, on a round one to the next free angle, or goes, and its label with it.
  */
 function tidy(
   hull: CraftSurfaces,
   p: Part,
   shape: BodyShape,
   wishes: readonly SkinDetailPatch[],
-  marks: readonly PlacedMark[]
+  marks: readonly PlacedMark[],
+  runs = false
 ): SkinDetailPatch[] {
-  const skin = bodySkin(shape),
+  const stood = standing(hull, p),
+    skin = bodySkin(shape),
     m = hull.place(p),
     openings = bodyFeatures(shape).map(f => ({y: f.y, girth: f.girth, half: [f.halfW, f.halfH] as const})),
     own = hull.byHand(p),
     kept: SkinDetailPatch[] = [],
-    there: {y: number; girth: number; half: readonly [number, number]}[] = [],
+    // The tunnel of its cables and its feed line, from end to end (skin-body.ts).
+    there: {y: number; girth: number; half: readonly [number, number]}[] = runs
+      ? [RACEWAY, FEED].map(a => {
+          const {w, h} = skin.at(0);
+          return {
+            y: 0,
+            girth: girthAt(skin, 0, a),
+            half: [Math.min(0.22, 0.018 * (w + h) + 0.05), shape.length / 2] as const
+          };
+        })
+      : [],
+    {w: wide, h: tall, n: square} = skin.at(0),
+    round_ = square < 2.6 && Math.abs(wide - tall) < 0.15 * tall,
     free = (at: SkinDetailPatch, moved = false): boolean => {
       // (Round a door stand its frame, its hinges and its gutter.)
       const room = at.zone === DETAIL.door ? DOOR_ROOM : 0,
@@ -475,12 +555,21 @@ function tidy(
           if (moved && hull.colourAt(q) !== ground) return false;
           if (marks.some(k => onMark(k, hull.livery, q, AIR))) return false;
           if (own.some(o => o.q.distanceTo(q) < o.room)) return false;
+          if (stood(q)) return false;
         }
       }
       there.push({y: d.y, girth, half: d.half});
       return true;
     };
-  for (const d of wishes) {
+  /** Where the last fitting went from where it was wished: what is written about it goes along. */
+  let shift: readonly [along: number, turn: number] | null = [0, 0];
+  for (const wish of wishes) {
+    const label = wish.zone >= DETAIL.stencil && wish.zone < DETAIL.bare && !wish.kit;
+    if (label && !shift) continue;
+    const d: SkinDetailPatch =
+      label && shift && (shift[0] || shift[1])
+        ? {...wish, y: wish.y + shift[0], theta: wish.theta + shift[1]}
+        : wish;
     if (d.end) {
       kept.push(d);
       continue;
@@ -491,21 +580,28 @@ function tidy(
       kept.push(d);
       continue;
     }
-    const moved = MOVES.map(([along, round]): SkinDetailPatch =>
-      along || round
-        ? {
-            ...d,
-            y: d.y + along,
-            ...(round && {theta: directionAt(skin, d.y, girthAt(skin, d.y, d.theta) + round)})
-          }
-        : d
-    ).find(
+    const moves: SkinDetailPatch[] = [
+      ...MOVES.map(([along, round]): SkinDetailPatch =>
+        along || round
+          ? {
+              ...d,
+              y: d.y + along,
+              ...(round && {theta: directionAt(skin, d.y, girthAt(skin, d.y, d.theta) + round)})
+            }
+          : d
+      ),
+      ...(round_ && !label
+        ? TURNS.map(([along, turn]) => ({...d, y: d.y + along, theta: d.theta + turn}))
+        : [])
+    ];
+    const moved = moves.find(
       at => at.y - at.half[1] > skin.y0 + 0.07 && at.y + at.half[1] < skin.y1 - 0.07 && free(at, at !== d)
     );
     // (What is cut into a nose or a tail beyond the barrel's ends was put there on purpose.)
     const past = d.y - d.half[1] <= skin.y0 + 0.07 || d.y + d.half[1] >= skin.y1 - 0.07;
-    if (moved) kept.push(moved);
-    else if (past && free(d)) kept.push(d);
+    const stays = moved ?? (past && free(d) ? d : null);
+    if (stays) kept.push(stays);
+    if (!label) shift = stays && [stays.y - wish.y, stays.theta - wish.theta];
   }
   return kept;
 }
@@ -559,12 +655,15 @@ export function* fitting(
       fit.out.set(id, [...list]);
     }
   if (style === 'ship') {
-    // Draught marks on either side at the bow and at the stern, where the side is of one colour.
+    // Draught marks on either side at the bow and at the stern: they count from the keel up, down through the water's line.
     const {frame} = hull.measured,
       i = STENCILS.indexOf('#02468'),
-      high = 0.11;
-    for (const a of [0.1 * frame.length, 0.94 * frame.length])
-      fit.both({zone: DETAIL.stencil + i, a, round: 98 * DEGREE, half: [high * stencilAspect(i), high]}, 0.9);
+      high = 0.12,
+      half = [high * stencilAspect(i), high] as const,
+      water = hull.waterline() ?? frame.bottom + 0.3 * (frame.height - frame.bottom);
+    for (const a of [0.115 * frame.length, 0.93 * frame.length])
+      for (const side of [1, -1])
+        fit.sideways({zone: DETAIL.stencil + i, a, round: 0, half}, side, water + 0.12);
   }
   if (style === 'ship' || style === 'submarine') yield* afloat(fit, hull, style);
   if (style === 'aircraft') yield* aircraft(fit, hull);
@@ -635,7 +734,7 @@ export function* fitting(
       {shape} = spec(p);
     if (!list || shape?.kind !== 'body') continue;
     yield;
-    fit.out.set(p.id, tidy(hull, p, shape, list, marks));
+    fit.out.set(p.id, tidy(hull, p, shape, list, marks, style === 'rocket' && shape.use === 'tank'));
   }
   return fit.out;
 }

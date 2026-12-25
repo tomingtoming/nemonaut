@@ -96,3 +96,26 @@ test('A time never reads 21 minutes 60 seconds', () => {
   assert.equal(duration(1319.8), '22分0秒');
   assert.equal(duration(59.7), '1分0秒');
 });
+test('A shield that breaks at touchdown is told on the card of the landing: the craft stands and works', () => {
+  const moon = satelliteById(OBORO.id),
+    base = {
+      crashed: false,
+      failure: null,
+      settled: 'land',
+      flew: true,
+      reached: new Set(),
+      onMoon: moon,
+      maxAltitude: 1.1e5,
+      time: 1133,
+      chute: false,
+      chuteUsed: false
+    },
+    shed = {type: 'heatShieldSmall', speed: 39.2},
+    o = flightOutcome({...base, shed});
+  assert.equal(o.kind, 'landed');
+  assert.ok(
+    o.lines.some(l => l.includes('秒速 39 m') && l.includes('本体は動いています')),
+    o.lines.join()
+  );
+  assert.equal(flightOutcome({...base, failure: {type: 'wing', cause: 'impact', speed: 12}}).kind, 'crashed');
+});

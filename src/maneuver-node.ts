@@ -17,6 +17,8 @@ export interface ManeuverOrbitBurn extends ManeuverBurnWindow {
   body?: string;
   /** Of a departure that needs a second burn on the way, into the plane of the moon's orbit: its Δv (m/s). */
   mend?: number;
+  /** Of a capture that the lit stage does not hold: the automatic burn goes on with the next one. */
+  staged?: true;
 }
 export interface ManeuverReturnPlan extends ManeuverBurnWindow {
   predictedPeriapsis: number;
@@ -213,6 +215,7 @@ export function validateManeuverNode(
       c.deltaV > 10000 ||
       c.periapsis < 1000 ||
       c.periapsis > 2500000 ||
+      (c.staged !== undefined && c.staged !== true) ||
       Math.abs(c.midTime - value.universalTime - c.duration / 2) > 0.001 ||
       Math.abs(c.deltaV - new T.Vector3(...value.impulse).length()) > 0.001
     )

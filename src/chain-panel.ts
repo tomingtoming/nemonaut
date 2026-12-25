@@ -10,6 +10,7 @@ import {element, setText, setTitle, signatureChanged} from './dom.js';
 import type {OrbitState} from './celestial.js';
 import type {Flight} from './core.js';
 import {craftDeltaV} from './chain-flight.js';
+import {acrossText} from './moon-mission.js';
 import {autoWarpToggle} from './auto-warp-ui.js';
 import {chainOf} from './maneuver-chain.js';
 import type {ManeuverNodeRecord} from './maneuver-node.js';
@@ -56,6 +57,8 @@ export interface ChainRow {
   orbit: OrbitState | null;
   refusal: string;
   estimate: boolean;
+  /** It is a burn into orbit about a world, which goes on with the next stage by itself. */
+  capture?: boolean;
   done: boolean;
   /** Part of it is burnt. */
   begun: boolean;
@@ -297,7 +300,9 @@ export function mountChainPanel(panel: HTMLElement, hooks: ChainPanelHooks): Cha
       );
       const wanted = left.reduce((n, p) => n + (p.refusal ? 0 : p.deltaV), 0),
         has = craftDeltaV(f),
-        partial = left.some(p => p.refusal);
+        partial = left.some(p => p.refusal),
+        crossing = left.find(p => p.capture && !p.refusal),
+        before = left.reduce((n, p) => n + (crossing && p.index < crossing.index ? p.deltaV : 0), 0);
       setText(
         sum,
         '合計 Δv ' +
@@ -306,7 +311,7 @@ export function mountChainPanel(panel: HTMLElement, hooks: ChainPanelHooks): Cha
           ' / 機体の残り ' +
           Math.round(has) +
           ' m/s' +
-          (wanted > has ? '：足りません' : '')
+          (wanted > has ? '：足りません' : crossing ? acrossText(f, crossing.deltaV, before) : '')
       );
       sum.dataset.tone = wanted > has ? 'warn' : '';
       setTitle(

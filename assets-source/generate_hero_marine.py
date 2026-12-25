@@ -126,9 +126,15 @@ def rail_run(p, pts, height, m='gloss', rails=3, r=.017, post=.02, feet=True, sp
             p.bolts(.034, .008, 4, 'galvanised', .006, at=move(*q), phase=.78)
 
 
-def person(p, at_, suit='suit', seated=True, trim='accent', head=None):
-    """A crew member facing -Z (forward) in a frame with Y up; `at_`: the seat's top or the feet."""
+def person(p, at_, suit='suit', seated=True, trim='accent', head=None, pose='steer'):
+    """A crew member facing -Z (forward) in a frame with Y up; `at_`: the seat's top or the feet. Seated ones `steer` (a stick
+    in the right hand) or `reach`: lean forward to a screen, a word to the one beside them."""
     with p.at(at_):
+        if seated and pose == 'reach':
+            crew(p, (0, .095, .035), (-.012, .505, -.045), (.10, .12, -1),
+                 [((-.292, .285, -.175), (-.185, .235, -.405), (.18, .02, -1), (.15, -1, -.05), .35), ((.262, .20, -.075), (.135, .125, -.255), (-.30, -.12, -1), (.0, -1, .12), .3)],
+                 [((-.125, .115, -.40), (-.150, -.445, -.30), (-.10, 0, -1)), ((.105, .120, -.40), (.135, -.445, -.455), (.12, 0, -1))], suit, trim, (-.62, -.10, -1), head=head)
+            return
         if seated:
             crew(p, (0, .095, .035), (0, .515, .055), (0, .05, -1),
                  [((-.262, .24, -.045), (-.155, .185, -.255), (.12, -.10, -1), (.05, -1, .05)), ((.275, .23, -.07), (.215, .16, -.315), (-.05, .02, -1), (-1, -.15, 0))],
@@ -198,7 +204,7 @@ def bow_research(ident='bowResearch', level=0):
         for sx in (-1, 1):
             swivel_chair(p, move(sx * .34, -.64, .18))
             person(p, move(sx * .34, -.10, .12), 'navy' if sx < 0 else 'overall', True, 'yellow' if sx < 0 else 'white',
-                   dict(cap='watch' if sx > 0 else None, skin='faceDeep' if sx < 0 else 'face'))
+                   dict(cap='watch' if sx > 0 else None, skin='faceDeep' if sx < 0 else 'face'), 'reach' if sx > 0 else 'steer')
         p.box((0, -.25, -.52), (.95, .1, .22), 'anodBlack', .02, turn('X', -.0))
         for x in (-.32, 0, .32):
             p.box((x, -.185, -.545), (.25, .06, .14), 'anodBlack', .012)

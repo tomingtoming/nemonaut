@@ -34,7 +34,15 @@ test('Blender exports preserve assembly dimensions, origins and finite mesh data
     // A tyre declared larger than its box (`leg.tyre`): by that much, and only upward, fore and aft.
     const tyre = part.leg?.tyre,
       more = tyre === undefined ? 0 : tyre - part.size[1] / 2,
-      claimed = [part.size[0], part.size[1] + 2 * more, part.size[2] + 2 * more];
+      // A part drawn smaller than its box says so; larger only the one canopy named here.
+      own = part.drawn?.size ?? part.size,
+      claimed = [own[0], own[1] + 2 * more, own[2] + 2 * more];
+    if (part.drawn && id !== 'cockpitFighter')
+      assert.ok(
+        own.every((v, axis) => v <= part.size[axis] + 1e-9),
+        `${id}: drawn out of its box`
+      );
+    if (part.drawn) center.sub(new Vector3(...part.drawn.center));
     if (tyre !== undefined) {
       assert.ok(
         wheels.length > 0 && more > 0.01,
@@ -70,6 +78,33 @@ test('Blender exports preserve assembly dimensions, origins and finite mesh data
   }
 });
 
+test('of the jet’s nose only the canopy stands out of the box, by less than a hand’s breadth', async () => {
+  const [, , deep] = PARTS.cockpitFighter.size;
+  for (const file of [partModelUrl('cockpitFighter'), fineModelUrl('cockpitFighter')]) {
+    const data = await readFile(new URL('../dist/' + file, import.meta.url)),
+      {scene} = await new GLTFLoader().parseAsync(
+        data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+        ''
+      );
+    scene.updateMatrixWorld(true);
+    let out = 0;
+    scene.traverse(o => {
+      if (!o.isMesh) return;
+      const at = o.geometry.getAttribute('position'),
+        v = new Vector3();
+      for (let i = 0; i < at.count; i++) {
+        v.fromBufferAttribute(at, i).applyMatrix4(o.matrixWorld);
+        if (v.z < deep / 2 + 0.003) continue;
+        out++;
+        assert.ok(
+          v.z < deep / 2 + 0.1 && Math.abs(v.x) < 0.4 && v.y > -1.55 && v.y < 0.15,
+          v.toArray().join()
+        );
+      }
+    });
+    assert.ok(out > 10);
+  }
+});
 test('the lower level of a hero part keeps its moving nodes and is much lighter', async () => {
   const load = async file => {
     const data = await readFile(new URL('../dist/' + file, import.meta.url)),

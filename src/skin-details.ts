@@ -12,6 +12,7 @@ import {kitHalf, kitPatches, kitSheets, kitTurn, type Kit, type KitKind} from '.
 import {directionAt as directionOf} from './skin-body.js';
 import type {Lod} from './skin-foil.js';
 import {STENCILS, stencilAspect} from './livery-atlas.js';
+import {drawnBody} from './skin-tail.js';
 import type {LaidCover} from './skin-cover.js';
 import {MARK_KINDS, markAspect, markAxes, outwardOf, roundSkin, type Mark} from './marks.js';
 
@@ -108,6 +109,9 @@ export function bodyDetails(shape: BodyShape, {style, seed, bare = false}: Detai
       big = Math.min(1, size / 2),
       large = size > 1.1 && run > 1.6,
       y = from + Math.min(1.1, run * 0.22);
+    // The way in, low on the side; it is the first to choose its place.
+    if (shape.use === 'tank' && run > 1.6 && size > 0.9)
+      kit('access', from + Math.max(0.42, Math.min(0.55, run * 0.22)), 0.43 * Math.PI, 0.72);
     if (large || roll() < 0.6) {
       // The umbilical: a plate with its couplings, a smaller one beside it, what they are for, a drain below.
       const half = [0.13 * big + 0.05, 0.2 * big + 0.06] as const,
@@ -118,24 +122,24 @@ export function bodyDetails(shape: BodyShape, {style, seed, bare = false}: Detai
         lox ? 'LOX FILL/DRAIN' : 'FUEL FILL/DRAIN',
         y + (large ? 0.8 : half[1] + 0.13),
         low,
-        0.058 * big + 0.014,
+        0.07 * big + 0.02,
         true
       );
       if (large) {
         add(DETAIL.plate, y - 0.08, low - radians(0.56 + half[0]), 0.07, 0.1);
-        stencil('N2 PURGE', y - 0.27, low - radians(0.56 + half[0]), 0.034, true);
-        stencil('EXT POWER/28 V DC', y + 0.12, low - radians(0.56 + half[0]), 0.036, true);
+        stencil('N2 PURGE', y - 0.27, low - radians(0.56 + half[0]), 0.05, true);
+        stencil('EXT POWER/28 V DC', y + 0.12, low - radians(0.56 + half[0]), 0.05, true);
       }
     }
     if (large) {
       // The vent under the upper dome, a hatch to its valves, and the cameras' targets.
       const top = to - Math.min(0.75, run * 0.2);
       add(DETAIL.louvre, top, high, 0.12, 0.16);
-      stencil('VENT/KEEP CLEAR', top - 0.34, high, 0.055, true);
+      stencil('VENT/KEEP CLEAR', top - 0.36, high, 0.075, true);
       if (roll() < 0.7) {
         kit('access', top - 0.05, high + radians(0.62), 0.9);
         for (const dy of [-0.12, 0.12]) add(DETAIL.hold, top - 0.05 + dy, high + radians(1.02), 0.07, 0.03);
-        stencil('ACCESS 2L-14/TORQUE 9 NM', top - 0.44, high + radians(0.62), 0.042, true);
+        stencil('ACCESS 2L-14/TORQUE 9 NM', top - 0.44, high + radians(0.62), 0.062, true);
       }
       // Down a long tank a fitting every few metres, by turns on either side: a door to a sensor, a line's plate, a
       // vent, each with its label.
@@ -149,7 +153,7 @@ export function bodyDetails(shape: BodyShape, {style, seed, bare = false}: Detai
           ['ACCESS 2L-14/TORQUE 9 NM', 'N2 PURGE', 'VENT/KEEP CLEAR'][kind],
           at - 0.46,
           side,
-          kind ? 0.05 : 0.044,
+          kind ? 0.07 : 0.062,
           true
         );
       }
@@ -200,6 +204,16 @@ export function bodyDetails(shape: BodyShape, {style, seed, bare = false}: Detai
     stencil('BATTERY/ISOLATE HERE', from + run * 0.3 - 0.36, side * 0.5 * Math.PI, 0.02);
     add(DETAIL.louvre, from + run * 0.62, -side * 0.5 * Math.PI, Math.min(0.1, 0.18 * size), 0.16);
     stencil('NO STEP', from + run * 0.82, 0.02 * Math.PI, 0.025, true);
+    // Along either edge of its deck: lids over connectors, eyes to lift it by, what they are for.
+    for (const way of [1, -1])
+      for (const [t, what] of [0.12, 0.27, 0.44, 0.6, 0.78, 0.9].entries())
+        add(
+          [DETAIL.hold, DETAIL.hatch, DETAIL.plate, DETAIL.louvre, DETAIL.hatch, DETAIL.hold][t],
+          from + run * what,
+          way * 0.36 * Math.PI,
+          [0.045, 0.06, 0.045, 0.055, 0.06, 0.045][t],
+          [0.045, 0.13, 0.07, 0.1, 0.1, 0.045][t]
+        );
   } else {
     // (Nothing is lettered on blankets: on their folds a label falls to pieces.)
     return list;
@@ -298,7 +312,8 @@ export function markGeometry(
   /** Of a cover (lane E): how it lies. */
   cover?: LaidCover
 ): T.BufferGeometry | null {
-  const round = roundSkin(shape),
+  // (On the skin as it is drawn: a back that is drawn lower than it is reckoned would have its marks in the air.)
+  const round = roundSkin(shape.kind === 'body' ? drawnBody(shape) : shape),
     data = new PatchData();
   let any = false;
   // Each lies over the ones put on before it, so that two that cross do not flicker into each other.

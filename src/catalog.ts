@@ -13,6 +13,8 @@ export type PartDefinition = {
   cat: string;
   mass: number;
   size: number[];
+  /** The model's own box where it is not drawn as `size` says, which the physics keeps (tests/assets.test.mjs). */
+  drawn?: {size: number[]; center: PartVector};
   desc: string;
   fuel?: number;
   shroudSupport?: boolean;
@@ -795,6 +797,7 @@ const BASE_PARTS = {
     rcsThrust: 120,
     rcsIsp: 65,
     size: [0.48, 0.48, 0.48],
+    drawn: {size: [0.29, 0.18, 0.29], center: [0, -0.14, 0]},
     desc: '6方向・各120 N。内蔵単一推進剤12 kg。配置と重心で姿勢制御の効きが変わります。'
   },
   capsule: {
@@ -948,7 +951,7 @@ const BASE_PARTS = {
     reactionTorque: 500,
     battery: 400,
     vault: {conductance: 25, capacity: 40000, melts: 303, store: 1.8e6, load: 40},
-    desc: '厚い殻と断熱材の中に機器を入れた、重い無人探査機。まわりが熱くても、中の蓄冷材がとけきるまで機器を冷やす。オボロの地上で30分ほど動く。降りるにはパラシュートが要る。'
+    desc: '厚い殻と断熱材の中に機器を入れた、重い無人探査機。まわりが熱くても、中の蓄冷材がとけきるまで機器を冷やす。オボロの地上で40分ほど動く。降りるにはパラシュートが要る。'
   },
   cockpit: {
     // A faired fuselage nose with its canopy. Subsonic, a nose blended into its fuselage has almost
@@ -1010,6 +1013,8 @@ const BASE_PARTS = {
     cat: '指令',
     mass: 520,
     size: [1.25, 3.3, 1.25],
+    // (Lane B: the canopy stands 8 cm out of the box; contact and drag know nothing of it.)
+    drawn: {size: [1.25, 3.3, 1.33], center: [0, 0, 0.04]},
     desc: '水滴型キャノピーの単座コックピット。',
     control: true,
     commandFrame: 'forward',
@@ -1998,15 +2003,15 @@ const BASE_PARTS = {
     surfaceMount: [0, 0.75, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
     name: '軽ジェット主脚',
-    code: 'ML-0.55',
+    code: 'ML-0.62',
     cat: '走行',
     mass: 42,
     size: [0.19, 0.55, 0.55],
     wheel: true,
-    leg: {reach: 0.75, pivot: 0.91, fold: 'forward'},
+    leg: {reach: 0.75, pivot: 0.91, fold: 'forward', tyre: 0.31},
     suspensionTravel: 0.25,
     retractable: true,
-    desc: '直径55 cmのブレーキ付き主脚。胴体下面へ前方に折り畳む。小型ジェット用。'
+    desc: '直径62 cmのブレーキ付き主脚。胴体下面へ前方に折り畳む。小型ジェット用。'
   },
   gearNoseTwin: {
     surfaceUpright: true,
@@ -2029,30 +2034,30 @@ const BASE_PARTS = {
     surfaceMount: [0, 1.3, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
     name: '双輪主脚（翼用）',
-    code: 'ML-0.7',
+    code: 'ML-0.8',
     cat: '走行',
     mass: 260,
     size: [0.69, 0.7, 0.7],
     wheel: true,
-    leg: {reach: 1.3, pivot: 1.5, fold: 'inward'},
+    leg: {reach: 1.3, pivot: 1.5, fold: 'inward', tyre: 0.4},
     suspensionTravel: 0.36,
     retractable: true,
-    desc: '直径70 cmの双輪主脚。翼の下に付け、胴体側へ折り畳む。中心線から1.95 m以上離して。中型機用。'
+    desc: '直径80 cmの双輪主脚。翼の下に付け、胴体側へ折り畳む。中心線から1.95 m以上離して。中型機用。'
   },
   gearMainTwinBody: {
     surfaceUpright: true,
     surfaceMount: [0, 1.3, 0, 0, 1, 0],
     surfaceUp: [0, 0, 1],
     name: '双輪主脚（胴体用）',
-    code: 'MB-0.7',
+    code: 'MB-0.8',
     cat: '走行',
     mass: 260,
     size: [0.69, 0.7, 0.7],
     wheel: true,
-    leg: {reach: 1.3, pivot: 1.5, fold: 'forward'},
+    leg: {reach: 1.3, pivot: 1.5, fold: 'forward', tyre: 0.4},
     suspensionTravel: 0.36,
     retractable: true,
-    desc: '直径70 cmの双輪主脚。平らな胴体の下に付け、前へ折り畳む。中型機用。'
+    desc: '直径80 cmの双輪主脚。平らな胴体の下に付け、前へ折り畳む。中型機用。'
   },
   gearNoseHeavy: {
     surfaceUpright: true,
@@ -2639,6 +2644,7 @@ const BASE_PARTS = {
     cat: '装備',
     mass: 38,
     size: [0.95, 0.3, 0.3],
+    drawn: {size: [0.885, 0.3, 0.247], center: [-0.0325, 0, -0.0115]},
     desc: '探査車の縁に畳んだ採取アーム。外観用。'
   },
   powerUnit: {
@@ -2649,6 +2655,7 @@ const BASE_PARTS = {
     cat: '装備',
     mass: 45,
     size: [0.5, 0.45, 0.5],
+    drawn: {size: [0.42, 0.4313, 0.49], center: [0, -0.0093, 0]},
     desc: '冷却フィンの付いた箱。外観用で、発電しません。'
   },
   navLightRed: {

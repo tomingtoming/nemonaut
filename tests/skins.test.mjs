@@ -6,7 +6,8 @@ import {buildSkin} from '../dist/shape-mesh.js';
 import {ZONE} from '../dist/skin-grid.js';
 import {Hull} from '../dist/skin-hull.js';
 import {bodySkin, wingSkin} from '../dist/shape-skin.js';
-import {assertShape, cutShape, isShape, normalizeShape} from '../dist/shape.js';
+import {FIN_LOOKS, assertShape, cutShape, isShape, normalizeShape} from '../dist/shape.js';
+import {drawnBody, drawnWing} from '../dist/skin-tail.js';
 import {contactShapes} from '../dist/contact-shapes.js';
 import {bodyDragBoxes} from '../dist/body-drag.js';
 import {bodyFeatures} from '../dist/skin-body.js';
@@ -124,6 +125,7 @@ test('what is drawn beyond a body weighs nothing, meets no air and touches nothi
     };
   for (const more of [
     {look: 'pod'},
+    {look: 'dorsal'},
     {tail: {length: 1.8, lift: 0.3, mouth: 0.15}},
     {tail: {length: 0.4, lift: -0.2, mouth: 0}}
   ]) {
@@ -407,4 +409,50 @@ test('no source carries the marks of a merge that was not finished: inside a sha
   const src = new URL('../src/', import.meta.url);
   for (const name of readdirSync(src).filter(n => n.endsWith('.ts')))
     assert.ok(!/^(<{7}|>{7}) /m.test(readFileSync(new URL(name, src), 'utf8')), name);
+});
+test('the families of fins and the lower back are drawn only: figures, contact and datum stay, no fin hangs lower than its panel', () => {
+  const figures = (type, s) => {
+      const part = {id: 'x', type, p: [0, 5, 0], r: [0, 0, 0], shape: s},
+        {shape: _, ...own} = spec(part);
+      return JSON.stringify([
+        own,
+        contactShapes(part),
+        bodyDragBoxes([{...part, parent: null}]).map(({shape: __, ...box}) => box)
+      ]);
+    },
+    fin = normalizeShape(wing({section: 'wedge', span: 1, root: 1.5, tip: 0.6, sweep: 0.5, tipStyle: 'cut'})),
+    low = s => Math.min(...buildSkin(s).flatMap(q => vectors(q.geometry, 'position').map(v => v.y))),
+    outlines = new Set(
+      [fin, ...FIN_LOOKS.map(look => normalizeShape({...fin, look}))].map(s => {
+        assert.ok(isShape(s));
+        assert.equal(figures('shapedWing', s), figures('shapedWing', fin));
+        assert.ok(low(s) > low(fin) - 0.12, `${s.look}: ${low(s)} under ${low(fin)}`);
+        const drawn = drawnWing(s);
+        // The root's own quarter chord is where the panel has it.
+        assert.ok(wingSkin(drawn).point(0, 0.25).distanceTo(wingSkin(fin).point(0, 0.25)) < 1e-9);
+        for (const lod of [0, 1, 2])
+          for (const piece of buildSkin(s, {}, lod)) assertSound(piece, `${s.look} lod ${lod}`);
+        return drawn.tip.toFixed(3) + drawn.sweep.toFixed(3);
+      })
+    );
+  assert.equal(outlines.size, 4);
+  assert.ok(!isShape({...fin, section: undefined, look: 'plate'}) && !isShape({...fin, look: 'pod'}));
+  const oval = (w, h) => ({w, h, n: 2.2}),
+    back = normalizeShape(
+      body({
+        length: 4,
+        front: round(1.25),
+        rear: oval(1.1, 1.32),
+        shift: [0, 0.03],
+        sections: [{at: 0.5, ...oval(1.2, 1.36)}]
+      })
+    ),
+    lower = normalizeShape({...back, look: 'spine'}),
+    [was, is] = [back, drawnBody(lower)].map(bodySkin);
+  assert.equal(figures('shapedBody', lower), figures('shapedBody', back));
+  for (const y of [-1.9, -1, 0]) {
+    assert.ok(Math.abs(is.point(y, Math.PI).z - was.point(y, Math.PI).z) < 0.02, 'the belly stays');
+    assert.ok(is.point(y, 0).z < was.point(y, 0).z - 0.1, 'the back comes down');
+  }
+  assert.ok(is.point(2, 0).distanceTo(was.point(2, 0)) < 1e-9, 'the end behind the canopy stays');
 });

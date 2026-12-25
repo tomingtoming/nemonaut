@@ -54,52 +54,54 @@ def saddle(p, y0, w, h, corner, m='graphite', t=.006, bolts=True, inner=None):
 
 # ---------------------------------------------------------------- thrusters
 def rcs(ident='rcs', level=0):
-    """Thruster block on a saddle: a padded housing with a bolted cover, split along its middle, out of whose four sides and
-    top short canted bells look through scorched heat shields; a heater patch, two valves with their lines, a plug."""
-    S = .24
-    p = Hero(ident, (.48, .48, .48), None, level)
-    saddle(p, -S, .40, .40, .07, 'cowl', .007)
-    n = p.seg(36)
-    p.lathe([(-S, .125), (-S + .02, .115, .006), (-.155, .088), (-.12, .088)], 'cowl', n, (False, False))
-    # The housing: broad below, its corners cut, narrower toward the top.
+    """Thruster block: a low fairing with cut corners on its bed plate; out of each slope and of its flat top looks one short
+    nozzle, wide open and dark, in a scorched shield. Lower than the part's box: the jets are reckoned from the middle of
+    that box, .10 above the bells on the slopes (`drawn` in the catalogue)."""
+    S, T, B, A = .24, -.05, .145, -.150  # skin, the top bell's lip, half the width over the bells, height of the bells' axes
+    p = Hero(ident, (2 * B, .18, 2 * B), None, level)
+    p.middle = V((0, T - .09, 0))
+    saddle(p, -S, .30, .30, .06, 'forged', .006)
+    n = p.seg(32)
+
     def ring(y, w, c):
         return [V((x, y, z)) for x, z in ((w, -w + c), (w, w - c), (w - c, w), (-w + c, w), (-w, w - c), (-w, -w + c), (-w + c, -w), (w - c, -w))]
-    rows = [ring(-.150, .078, .030), ring(-.128, .118, .036), ring(-.066, .138, .036), ring(-.0635, .1335, .036), ring(-.0585, .1335, .036), ring(-.056, .138, .036), ring(.052, .134, .036), ring(.112, .100, .034), ring(.126, .080, .030)]
+    rows = [ring(-.2299, .134, .040), ring(-.212, .134, .040), ring(-.205, .129, .040), ring(-.105, .079, .026), ring(-.094, .068, .024)]
     if not p.fine:
-        rows = [rows[i] for i in (0, 1, 2, 6, 7, 8)]
+        rows = [rows[0], rows[1], rows[3], rows[4]]
     p.loft(rows, 'cowl', (False, True), flip=True)
-    def bell(f, r0):
-        """Along the frame's Y, out of the housing at `r0`: shield, then the bell to S."""
-        shield = [(r0 - .010, .074), (r0 + .003, .072, .002), (r0 + .006, .056), (r0 - .004, .044)]
-        p.lathe(shield, 'pyrolytic', n, (False, False), f)
-        with p.tone(heat=lambda v: min(.62, .2 + .5 * max(abs(v.x), abs(v.y), abs(v.z)) / S)):
-            p.lathe([(r0 - .03, .020), (r0 + .012, .024), (r0 + .035, .034), (r0 + .062, .043), (S, .049)], 'niobium', n, (False, False), f)
-        with p.tone(heat=.45, soot=.45):
-            p.lathe([(S, .049), (S - .002, .0455), (r0 + .062, .0395), (r0 + .035, .030), (r0 + .008, .015), (r0 + .008, 0)], 'niobium', n, (False, True), f)
+
+    def bell(f, r0, r1, wall):
+        """Along the frame's Y: throat at `r0`, lip at `r1`; the shield lies on the fairing, `wall`: how its slope leans."""
+        with p.tone(heat=.35):
+            p.lathe([(r0, .020), (r0 + (r1 - r0) * .45, .031), (r1, .039)], 'niobium', n, (False, False), f)
+        p.lathe([(r1, .039), (r1 + .0002, .0365), (r1 - .004, .0345)], 'steel', n, (False, False), f)
+        with p.tone(soot=lambda v: .9):
+            p.lathe([(r1 - .004, .0345), (r0 + (r1 - r0) * .4, .024), (r0 - .006, .011), (r0 - .006, 0)], 'anodBlack', n, (False, True), f)
+        with p.tone(heat=.5, soot=.35):
+            p.box((0, 0, 0), (.088, .008, .092), 'pyrolytic', .003, wall)
         if p.fine:
-            p.bolts(.064, r0 + .0045, 8, 'steel', .0042, at=f)
+            for x in (-.037, .037):
+                for z in (-.039, .039):
+                    p.bolt(wall @ move(x, .004, z), .0042)
+    slope = math.atan2(.050, .100)
     for a in range(4):
-        f = turn('Y', a * math.pi / 2) @ turn('Z', -math.pi / 2)  # Y of the frame outwards along X
-        bell(f, .136)
-    bell(Matrix.Identity(4), .126)
+        out = turn('Y', a * math.pi / 2)
+        bell(out @ move(0, A, 0) @ turn('Z', -math.pi / 2), .078, B, out @ move(.1035, A, 0) @ turn('Z', slope - math.pi / 2))
+    bell(Matrix.Identity(4), -.118, T, move(0, -.0935, 0))
     if not p.fine:
         return p
-    # On the cut corners: a heater patch under tape, a data plate, the lines with their valves.
+    # The joint round the fairing's foot; a heater patch, a data plate, and the lines that come up through the skin.
+    for a in angles(8, math.pi / 8):
+        out = V((math.cos(a), 0, math.sin(a)))
+        p.bolt(Matrix.Translation(out * .146 + V((0, -.221, 0))) @ along(out).to_3x3().to_4x4(), .0045)
     for i, a in enumerate(angles(4, math.pi / 4)):
         out = V((math.cos(a), 0, math.sin(a)))
-        f = frame_between(out * .1685 + V((0, -.005, 0)), (0, 1, 0), out)
+        lean = (out + V((0, .52, 0))).normalized()
+        f = frame_between(out * .131 + V((0, -.160, 0)), (0, 1, 0), lean)
         if i in (0, 2):
-            p.box((0, 0, 0), (.040, .062, .003), 'kapton', .001, f)
-            for y in (-.029, .029):
-                p.box((0, y, .002), (.046, .008, .001), 'foilSilver', 0, f)
+            p.box((0, 0, 0), (.030, .050, .003), 'kapton', .001, f)
         else:
-            p.box((0, .014, 0), (.036, .024, .002), 'ptfe', .0006, f)
-        for y in (-.050, .042):
-            p.bolt(Matrix.Translation(out * .1685 + V((0, y, 0))) @ along(out).to_3x3().to_4x4(), .0045)
-        q = out * .150 + V((0, -.128, 0))
-        p.pipe([out * .165 + V((0, -S + .006, 0)), out * .165 + V((0, -.155, 0)), q], .0055, 'steel', 8, .02, ('outlet', 'outlet'))
-    p.box((.0, -.172, .092), (.070, .030, .018), 'anodBlack', .003)
-    p.harness([(.025, -.172, .10), (.05, -.150, .125), (.055, -.122, .128)], .0045, bend=.02, ends=('in', 'in'), clamps=0)
+            p.box((0, .008, 0), (.030, .020, .002), 'ptfe', .0006, f)
     return p
 
 
@@ -226,7 +228,18 @@ def solar(ident, level, L, W, T, panels, cell):
     r = min(T * .42, .05)
     step = .55 * T
     n = p.seg(28)
-    # Root: a bracket on the hull with the hinge's drum and its motor.
+    # The drive: a drum let into the hull that turns the whole wing about its boom, its fixed ring bolted down round it, a dark
+    # joint between the two. It stands no higher than the hinge, for the folded panels lie flat over it.
+    D = .135 * math.sqrt(min(W, 2))
+    top_ = x0 + r * .98
+    X = turn('Z', -math.pi / 2)
+    with p.node('ReachDrive'):
+        p.lathe([(x0 - .045, D), (top_ - .006, D, .002), (top_ - .004, D * .97, .001), (top_ - .004, D * .80), (top_ - .016, D * .795)], 'forged', p.seg(56), (False, False), X)
+        p.lathe([(top_ - .016, D * .80), (top_ - .016, D * .745)], 'void', p.seg(56), (False, False), X)
+        p.lathe([(top_ - .016, D * .75), (top_ - .002, D * .745, .002), (top_, D * .70, .001), (top_ - .002, D * .42), (top_ - .002, 0)], 'aluminium', p.seg(56), (False, True), X)
+        p.bolts(D * .885, top_ - .004, 16, 'steel', .0052, at=X)
+        p.bolts(D * .60, top_ - .002, 8, 'steel', .0045, phase=.2, at=X)
+    # Root: the hinge's knuckles on the drum.
     p.lathe([(-.11 * W, r * .62), (.11 * W, r * .62)], 'anodBlack', n, (True, True), move(x0 + r, 0, 0))
     for s in (-1, 1):
         p.lathe([(-.022 * W, r), (.022 * W, r)], 'aluminium', n, (True, True), move(x0 + r, s * .10 * W, 0))
@@ -234,8 +247,22 @@ def solar(ident, level, L, W, T, panels, cell):
     p.origins['SolarYoke'] = (x0 + r, 0, 0)
     with p.node('SolarYoke'):
         p.lathe([(-.075 * W, r * .84), (.075 * W, r * .84)], 'anodBlack', n, (True, True), move(x0 + r, 0, 0))
+        # Two arms of box section, broad at the hinge, held apart by a tie; lugs where they meet the bar the first panel hangs on.
         for s in (-1, 1):
-            tube(p, [V((x0 + r, s * W * .06, 0)), V((x0 + yoke - .004, s * W * .42, 0))], r * .42, 'white', 12, 0, True)
+            a_, b_ = V((x0 + r, s * W * .062, 0)), V((x0 + yoke - .010, s * W * .40, 0))
+            f = frame_between(a_, b_ - a_, (0, 0, 1))
+            long = (b_ - a_).length
+            wide, deep = min(.036, W * .036), T * .22
+            rows = [[V((x * k, y, z)) for x, z in rounded_rect(2 * wide, 2 * deep, deep * .4, 1)] for y, k in ((0, 1), (long * .5, .72), (long, .55))]
+            with p.at(f):
+                p.loft(rows, 'white', flip=True)
+                p.box((0, long - .016, 0), (wide * 1.35, .026, T * .42), 'aluminium', .002)
+                if p.fine:
+                    # Lightening holes, dark.
+                    for y in (.22, .38, .54, .70):
+                        for z in (-1, 1):
+                            p.lathe([(0, wide * .40), (.0006, wide * .38), (.0006, 0)], 'anodBlack', 14, (False, True), move(0, long * y, z * deep) @ turn('X', z * math.pi / 2))
+        p.box((x0 + r + (yoke - r) * .56, 0, 0), (.016, W * .48, T * .26), 'aluminium', .002)
         p.box((x0 + yoke - .008, 0, 0), (.016, W * .90, T * .30), 'white', 0)
         if p.fine:
             tube(p, [(x0 + r * 1.6, 0, -r * .5), (x0 + yoke * .7, W * .13, -r * .5), (x0 + yoke - .02, W * .16, -T * .16)], min(.006, T * .07), 'kapton', 7, .03)
@@ -369,10 +396,11 @@ def dish(ident, level, D, H, post=0.0):
 # ---------------------------------------------------------------- rover's things
 def arm_folded(ident='armFolded', level=0):
     """Sampling arm stowed along a deck's edge: 0.9 m along X; shoulder, two links side by side, turret with drill and scoop."""
-    p = Hero(ident, (.95, .3, .3), None, level)
+    p = Hero(ident, (.885, .3, .247), None, level)
+    p.middle = V((-.0325, 0, -.0115))
     y0 = -.15
-    p.box((0, y0 + .006, 0), (.95, .012, .3), 'cowl', .003)
-    p.box((-.38, y0 + .012, 0), (.17, .024, .27), 'cowl', .004)
+    # Three pads on the wall, no wider than the shoulder needs: a plate all along would stand out over a body's round edges.
+    p.box((-.38, y0 + .010, 0), (.19, .020, .215), 'cowl', .004)
     n = p.seg(28)
 
     def joint(c, r, w, axis='Z'):
@@ -401,42 +429,52 @@ def arm_folded(ident='armFolded', level=0):
     p.box((t.x, t.y + .0, t.z + .065), (.06, .08, .04), 'gloss', .006)
     for x in (-.02, .25):
         p.box((x, y0 + .06, .02), (.03, .12, .15), 'aluminium', .004)
-        p.box((x, y0 + .008, .02), (.09, .016, .2), 'cowl', .003)
+        p.box((x, y0 + .006, .02), (.09, .012, .17), 'cowl', .003)
     if p.fine:
         for x in (-.02, .25):
             p.box((x, .055, .055), (.026, .012, .08), 'strap', .003)
         p.harness([(-.35, .03, .09), (-.25, .044, .092), (.2, .052, .092), (.32, .05, .10)], .006, bend=.04, ends=('in', 'in'), clamps=.18, stand=(0, 0, -1))
         for sx in (-1, 1):
             for sz in (-1, 1):
-                p.bolt(move(-.38 + sx * .075, y0 + .024, sz * .12), .007)
+                p.bolt(move(-.38 + sx * .080, y0 + .020, sz * .092), .007)
     p.box((.36, y0 + .07, .02), (.05, .13, .06), 'aluminium', .004)
+    p.box((.36, y0 + .006, .02), (.10, .012, .17), 'cowl', .003)
     return p
 
 
 def power_unit(ident='powerUnit', level=0):
     """Radioisotope power unit: a barrel with eight cooling fins, end caps, a cradle on its base, a warning trefoil's plate."""
-    p = Hero(ident, (.5, .45, .5), None, level)
+    p = Hero(ident, (.42, .4313, .49), None, level)
+    p.middle = V((0, -.0093, 0))
     y0 = -.225
     n = p.seg(40)
     c = .015
     f = move(0, c, 0) @ turn('X', math.pi / 2)  # barrel along Z
-    p.lathe([(-.245, 0), (-.245, .07), (-.225, .105, .008), (.225, .105, .008), (.245, .07), (.245, 0)], 'white', n, (True, True), f)
+    p.lathe([(-.245, 0), (-.245, .066), (-.240, .078, .004), (-.228, .078, .003), (-.222, .100, .006), (.222, .100, .006), (.228, .078, .003), (.240, .078, .004), (.245, .066), (.245, 0)], 'white', n, (True, True), f)
+    # Eight fins, all alike: broad where they grow out of the barrel, a rounded edge, their ends drawn in.
     for a in angles(8, math.pi / 8):
-        p.prism([(.10, -.215), (.200, -.215), (.206, -.20), (.206, .20), (.200, .215), (.10, .215)], .005, 'graphite', f @ turn('Y', a))
-        if p.fine:
-            p.prism([(.1, -.215), (.125, -.215), (.105, .0), (.125, .215), (.1, .215)], .014, 'white', f @ turn('Y', a))
-    for z in (-.15, .15):
+        with p.at(f @ turn('Y', a)):
+            def fin(y, r):
+                half = [(.096, .0135), (.112, .0080), (.135, .0062), (r - .004, .0046), (r, .0026)]
+                return [V((x, y, z)) for x, z in half + [(x, -z) for x, z in reversed(half)]]
+            rows = [fin(-.212, .180), fin(-.204, .200), fin(-.19, .206), fin(.19, .206), fin(.204, .200), fin(.212, .180)] if p.fine else [fin(-.21, .195), fin(-.19, .206), fin(.19, .206), fin(.21, .195)]
+            p.loft(rows, 'graphite', (True, True), flip=True)
+    # A cradle on a plate behind its upper half: the lower one hangs free below the body's edge.
+    for z in (.02, .18):
         p.box((0, y0 + .02, z), (.30, .04, .05), 'aluminium', .004)
         for s in (-1, 1):
             tube(p, [V((s * .12, y0 + .03, z)), V((s * .055, c - .08, z))], .012, 'aluminium', 10)
-    p.box((0, y0 + .006, 0), (.5, .012, .5), 'cowl', .003)
+    p.box((0, y0 + .006, .10), (.42, .012, .22), 'cowl', .004)
+    if p.fine:
+        for x in (-.185, .185):
+            for z in (.015, .185):
+                p.bolt(move(x, y0 + .012, z), .007)
     p.box((0, c + .1055, 0), (.09, .003, .09), 'yellow', 0)
     if p.fine:
         for a in angles(3, .52):
             g = move(0, c + .1078, 0) @ turn('Y', a)
             p.add([g @ V((.008, 0, -.004)), g @ V((.032, 0, -.017)), g @ V((.036, 0, 0)), g @ V((.032, 0, .017)), g @ V((.008, 0, .004))], [(4, 3, 2, 1, 0)], 'graphite')
         p.bolts(.09, .226, 10, 'steel', .005, at=f)
-    p.box((0, .2245, 0), (.002, .001, .002), 'graphite', 0)
     return p
 
 

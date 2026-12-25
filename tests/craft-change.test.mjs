@@ -58,6 +58,18 @@ test('the same thing done on to the same part is one idea, anything else is not'
   assert.equal(oneIdea(second, nose), false);
   assert.equal(oneIdea(change([], parts), change([], parts)), false);
 });
+test('a section put into an outline is undone apart from the pull that follows it', () => {
+  const body = parts.find(p => p.shape?.kind === 'body'),
+    sections = body.shape.sections ?? [],
+    as = shape => parts.map(p => (p.id === body.id ? {...p, shape: {...p.shape, ...shape}} : p)),
+    one = as({sections: [...sections, {at: 0.41, w: 1, h: 1}]}),
+    two = as({sections: [...sections, {at: 0.41, w: 1, h: 1.2}]}),
+    three = as({sections: [...sections, {at: 0.41, w: 1, h: 1.3}]}),
+    change = (a, b) => craftChange(draft(a), draft(b));
+  assert.match(change(parts, one).text, /の形を変えた$/);
+  assert.equal(oneIdea(change(parts, one), change(one, two)), false);
+  assert.equal(oneIdea(change(one, two), change(two, three)), true);
+});
 test('the arrows go where the player sees them go', () => {
   const v = (...a) => new T.Vector3(...a).normalize(),
     ask = (code, right, forward) => nudgeOf(code, v(...right), v(...forward));

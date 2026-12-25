@@ -480,7 +480,7 @@ export const OBORO: Satellite = satellite({
   english: 'Oboro',
   parent: 'sun',
   reason:
-    '雲におおわれた、あつい惑星。パラシュートだけで降りられるが、地上で動けるのは数分。戻ってくるのは、いちばんむずかしい',
+    '雲におおわれた、あつい惑星。パラシュートだけで降りられるが、地上の熱で電子機器はやがて止まる。戻ってくるのは、いちばんむずかしい',
   radius: 640000,
   mu: 3.52256e12,
   atmosphereTop: 95000,

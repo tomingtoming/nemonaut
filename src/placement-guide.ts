@@ -18,7 +18,8 @@ const lines: T.Mesh[] = [],
   WIDTH = 2.4,
   rod = new T.CylinderGeometry(0.5, 0.5, 1, 6),
   up = new T.Vector3(0, 1, 0);
-let tag: HTMLElement | null = null;
+let tag: HTMLElement | null = null,
+  frame: {left: number; top: number; w: number; h: number} | null = null;
 function label(): HTMLElement {
   if (!tag) {
     tag = document.createElement('div');
@@ -58,8 +59,15 @@ export function showGuides(marks: readonly SnapMark[], at: {clientX: number; cli
   const text = label();
   text.hidden = !words.length;
   if (!words.length) return;
-  const r = viewport.getBoundingClientRect();
-  text.textContent = words.join(' · ');
+  const said = words.join(' · ');
+  if (text.textContent !== said) text.textContent = said;
+  // (The view fills its place in the page; where that is changes with the window only. To ask in every move of the hand lays
+  // the page out each time.)
+  if (!frame || frame.w !== innerWidth || frame.h !== innerHeight) {
+    const {left, top} = viewport.getBoundingClientRect();
+    frame = {left, top, w: innerWidth, h: innerHeight};
+  }
+  const r = frame;
   text.style.transform = `translate(${Math.round(at.clientX - r.left + 18)}px,${Math.round(at.clientY - r.top + 16)}px)`;
 }
 /** The lines as they stand in the scene: as wide as the main view wants them. */

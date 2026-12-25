@@ -17,6 +17,8 @@ export interface Struck {
   parked: boolean;
   /** It was a part of this craft before: a stage, a payload. */
   own: boolean;
+  /** Above the air. */
+  inSpace?: boolean;
 }
 export interface OutcomeInput {
   crashed: boolean;
@@ -24,6 +26,8 @@ export interface OutcomeInput {
   failure: {type: PartType; cause: FailureCause; speed: number; origin?: FailureOrigin} | null;
   /** A part lost earlier in the flight, which went on without it. */
   lost?: {type: PartType; cause: FailureCause; origin?: FailureOrigin} | null;
+  /** What the touchdown broke off a craft that stands and works on. */
+  shed?: {type: PartType; speed: number} | null;
   /** What was flown; a rocket when left out. */
   craft?: 'rocket' | 'aircraft' | 'other';
   /** The vessel whose hit began the break-up, when it was one. */
@@ -203,7 +207,9 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
       ? LET_GO
       : struck
         ? struck.own
-          ? '切り離したものは、風で後ろへ流されます。速度を落としてから切り離しましょう。'
+          ? struck.inSpace
+            ? '宇宙では、切り離したものはすぐ近くを一緒に飛びつづけます。そちらへ向けて噴射しないように、離れる向きを向いてから切り離しましょう。'
+            : '切り離したものは、風で後ろへ流されます。速度を落としてから切り離しましょう。'
           : struck.parked
             ? '出発する前に、じゃまな機体を回収するか、手前で飛びこえましょう。'
             : 'ほかの機体の近くでは、速度をそろえて、間をあけましょう。'
@@ -229,11 +235,18 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
     };
   }
   if (!i.settled || !i.flew) return null;
-  const loss = i.lost
-    ? i.lost.origin
-      ? [rammed(i.lost.origin), LET_GO]
-      : [spec(typeOnly(i.lost.type)).name + LOST_BY[i.lost.cause]]
-    : [];
+  const loss = i.shed
+    ? [
+        spec(typeOnly(i.shed.type)).name +
+          ' が、秒速 ' +
+          Math.round(i.shed.speed) +
+          ' m の着地でこわれました。本体は動いています。'
+      ]
+    : i.lost
+      ? i.lost.origin
+        ? [rammed(i.lost.origin), LET_GO]
+        : [spec(typeOnly(i.lost.type)).name + LOST_BY[i.lost.cause]]
+      : [];
   const where = i.place ? ['着地点 ' + i.place] : [];
   if (i.onMoon)
     return {

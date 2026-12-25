@@ -81,6 +81,8 @@ const between = (a: Slope, b: Slope): Slope => {
 };
 export class BodySkin {
   readonly kind = 'body';
+  /** The datum, from the middle of the rear section as the shape gives it. */
+  readonly middle: readonly [number, number];
   readonly size: readonly [number, number, number];
   /** Heights between which the section runs from the rear to the front one; beyond them are the caps. */
   readonly y0: number;
@@ -95,7 +97,11 @@ export class BodySkin {
   readonly slopes: Record<BodyEnd, Slope>;
   /** What a ship's bow has instead of its rounded upper edges. */
   readonly bow: Bow | null;
-  constructor(readonly shape: BodyShape) {
+  /** `middle`: the datum it is drawn about, in place of the middle of its own box. */
+  constructor(
+    readonly shape: BodyShape,
+    middle?: readonly [number, number]
+  ) {
     const {length, front, rear, shift = [0, 0], caps, sections = []} = shape,
       low = [Math.min(-rear.w / 2, shift[0] - front.w / 2), Math.min(-rear.h / 2, shift[1] - front.h / 2)],
       high = [Math.max(rear.w / 2, shift[0] + front.w / 2), Math.max(rear.h / 2, shift[1] + front.h / 2)];
@@ -105,8 +111,7 @@ export class BodySkin {
         low[i] = Math.min(low[i], middle - half);
         high[i] = Math.max(high[i], middle + half);
       }
-    const x = (low[0] + high[0]) / 2,
-      z = (low[1] + high[1]) / 2;
+    const [x, z] = (this.middle = middle ?? [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2]);
     this.size = [high[0] - low[0], length, high[1] - low[1]];
     this.y0 = -length / 2 + (caps?.rear?.length ?? 0);
     this.y1 = length / 2 - (caps?.front?.length ?? 0);
@@ -484,6 +489,19 @@ export function bodySkin(shape: BodyShape): BodySkin {
   let skin = bodies.get(shape);
   if (!skin) bodies.set(shape, (skin = new BodySkin(shape)));
   return skin;
+}
+/** A body drawn otherwise than it is reckoned with, about the same datum; `lift`: how far (m) its rear section's middle was moved. */
+export function drawBodyAs(own: BodyShape, drawn: BodyShape, lift = 0): BodyShape {
+  const [x, z] = bodySkin(own).middle;
+  bodies.set(drawn, new BodySkin(drawn, [x, z - lift]));
+  return drawn;
+}
+/** The same for a panel with the same root. */
+export function drawWingAs(own: WingShape, drawn: WingShape): WingShape {
+  const skin = new WingSkin(drawn);
+  skin.origin.copy(wingSkin(own).origin);
+  wings.set(drawn, skin);
+  return drawn;
 }
 /** The skin of a wing, or of the piece of its wing that a control surface is. */
 export function wingSkin(shape: WingShape | CutShape): WingSkin {

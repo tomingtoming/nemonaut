@@ -28,6 +28,7 @@ import {symmetryTargets} from './symmetry.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, notify, errorMessage} from './ui-common.js';
+import {libraryAside} from './panel-switches.js';
 import {checkpoint} from './workshop-undo.js';
 import {playerName} from './player-name.js';
 import {markClick, marking, markPage, marksRebuilt, openMarks} from './workshop-marks.js';
@@ -416,11 +417,14 @@ export function wirePaint() {
     update();
   };
   back.onclick = () => commit(null);
+  let libraryBack = () => {};
   open.onclick = () => {
     if (state.flight) return;
     panel.hidden = !panel.hidden;
     // Closed, the panel lets go of the marks too.
     if (panel.hidden) openMarks(false);
+    libraryBack();
+    libraryBack = panel.hidden ? () => {} : libraryAside();
     open.classList.toggle('active', !panel.hidden);
     open.setAttribute('aria-expanded', String(!panel.hidden));
     update();

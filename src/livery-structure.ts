@@ -201,15 +201,17 @@ function sheerLine(hull: CraftSurfaces, bodies: readonly (readonly [Part, BodySh
  * The rubbing strake of a ship's hull, on both sides from the stern to where the bow closes: one fair line, as far under the
  * edge of the deck as it takes to pass the lettering. Where it cannot pass, it runs out before it and begins again behind it.
  */
-function strake(
+function* strake(
   hull: CraftSurfaces,
   marks: readonly PlacedMark[],
   bodies: readonly (readonly [Part, BodyShape])[]
-): Map<string, SkinDetailPatch[]> {
+): Generator<void, Map<string, SkinDetailPatch[]>> {
   const line = sheerLine(hull, bodies),
     q = new Vector3(),
-    lay = (under: number) =>
-      line.flatMap(({p, shape, skin, over}) => {
+    // (Lane D: a body and a side at a time, each a step of its own.)
+    lay = function* (under: number) {
+      const all: {id: string; long: number; patch: SkinDetailPatch}[] = [];
+      for (const {p, shape, skin, over} of line) {
         const m = hull.place(p),
           byHand = hull.byHand(p),
           half = shape.length / 2,
@@ -229,8 +231,8 @@ function strake(
           ys = Array.from({length: Math.ceil(shape.length / 0.1) + 1}, (_, i) =>
             Math.min(end, i * 0.1 - half)
           );
-        return ([1, -1] as const).flatMap(side => {
-          const out: {id: string; long: number; patch: SkinDetailPatch}[] = [];
+        for (const side of [1, -1] as const) {
+          yield;
           let start: number | null = null;
           for (const [i, y] of ys.entries()) {
             const last = i === ys.length - 1,
@@ -244,7 +246,7 @@ function strake(
               onward = (end: number) =>
                 Math.abs(Math.abs(end) - half) < 0.02 && line.some(o => o.p !== p && meets(hull, p, end, o));
             if (long > 1)
-              out.push({
+              all.push({
                 id: p.id,
                 long,
                 patch: {
@@ -263,16 +265,17 @@ function strake(
               });
             start = null;
           }
-          return out;
-        });
-      }),
+        }
+      }
+      return all;
+    },
     whole = 2 * line.reduce((sum, b) => sum + b.shape.length, 0),
     /** Unbroken from end to end is best, then what leaves out least. */
-    worth = (list: ReturnType<typeof lay>) =>
+    worth = (list: readonly {long: number}[]) =>
       list.reduce((sum, b) => sum + b.long, 0) / whole - 0.12 * (list.length - 2 * line.length);
-  let best = lay(0.42);
+  let best = yield* lay(0.42);
   for (const under of [0.34, 0.5, 0.58, 0.26, 0.66, 0.74, 0.82, 0.9]) {
-    const list = lay(under);
+    const list = yield* lay(under);
     if (worth(list) > worth(best) + 0.02) best = list;
   }
   const out = new Map<string, SkinDetailPatch[]>();
@@ -373,7 +376,7 @@ export function* structures(
   }
   if (decks.length) {
     yield;
-    for (const [id, list] of strake(hull, marks, decks)) out.set(id, list);
+    for (const [id, list] of yield* strake(hull, marks, decks)) out.set(id, list);
   }
   return out;
 }

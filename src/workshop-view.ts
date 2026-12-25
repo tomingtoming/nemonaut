@@ -5,7 +5,7 @@
 import * as T from 'three';
 import {OPENING_VIEW, keepAboveFloor, keepInHall, viewDirection, type NamedView} from './workshop-camera.js';
 import {editorMarkers, objects, sceneCore, selectionOverlays, setWorkshopFog, workshopShot} from './scene.js';
-import {freeView} from './workshop-free-view.js';
+import {freeView, recentView} from './workshop-free-view.js';
 import {followFill, hallRoom, seenFromBelow, showUnderside} from './workshop-bay.js';
 import {hideGuides} from './placement-guide.js';
 import {workshopOverlays} from './workshop-panels.js';
@@ -179,7 +179,7 @@ export function lookAtPart(id: string): void {
 export function keepInView(ids: Iterable<string>): void {
   if (!inWorkshop()) return;
   const {camera, viewport} = sceneCore(),
-    {left, right, top, bottom} = freeView(),
+    {left, right, top, bottom} = recentView(),
     {clientWidth: w, clientHeight: h} = viewport,
     corner = new T.Vector3(),
     boxes = [...ids].flatMap(id => {

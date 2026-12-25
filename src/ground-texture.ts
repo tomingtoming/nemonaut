@@ -180,6 +180,8 @@ type Relief = {
   /** Fine grain and soft clods, as fractions of the tallest stone. */
   grain: number;
   clods: number;
+  /** The stones are broken ones, flat faces and sharp edges, lying as they fell. */
+  broken?: boolean;
 };
 /**
  * Bare ground as a height field: grain, clods, stones and pits. R is the albedo modulation (mean one
@@ -210,6 +212,30 @@ function* paintRelief(options: Relief): Painter<Uint8Array> {
         albedo[i * 3] *= shade;
       }
   };
+  // A flake: a polygon of five to seven sides, its top a plane that leans, its edge steep.
+  const chip = (cx: number, cy: number, radius: number, tall: number, shade: number) => {
+    const sides = 5 + Math.floor(3 * random()),
+      turn = random() * Math.PI * 2,
+      lean = [0.7 * (random() - 0.5), 0.7 * (random() - 0.5)],
+      cuts = Array.from({length: sides}, (_, k) => {
+        const a = turn + ((k + 0.6 * (random() - 0.5)) * 2 * Math.PI) / sides,
+          far = 0.62 + 0.38 * random();
+        return [Math.cos(a) / far, Math.sin(a) / far];
+      }),
+      reach = Math.ceil(radius * 1.4);
+    for (let dy = -reach; dy <= reach; dy++)
+      for (let dx = -reach; dx <= reach; dx++) {
+        const x = dx / radius,
+          y = dy / radius;
+        let d = 0;
+        for (const cut of cuts) d = Math.max(d, cut[0] * x + cut[1] * y);
+        if (d >= 1 || x * x + y * y > 1.96) continue;
+        const i = wrap(Math.round(cy) + dy) * SIZE + wrap(Math.round(cx) + dx),
+          top = 0.55 * tall * (1 + lean[0] * x + lean[1] * y);
+        height[i] += radius * top * Math.min(1, ((1 - d) * radius) / 1.6);
+        albedo[i * 3] *= shade;
+      }
+  };
   for (let k = 0; k < options.pits; k++) {
     yield;
     const radius = 3 + 34 * random() ** 4,
@@ -225,9 +251,13 @@ function* paintRelief(options: Relief): Painter<Uint8Array> {
   }
   for (let k = 0; k < options.stones; k++) {
     if (k % 16 === 0) yield;
-    const radius = 1.2 + 11 * random() ** 4,
+    const radius = options.broken ? 0.8 + 11 * random() ** 11 : 1.2 + 11 * random() ** 4,
       tall = 0.5 + 0.5 * random(),
       shade = 0.78 + 0.5 * random();
+    if (options.broken) {
+      chip(random() * SIZE, random() * SIZE, radius * 1.5, 0.8 * tall, 1 + 0.35 * (shade - 1));
+      continue;
+    }
     // A flattened dome with a steep foot.
     stamp(random() * SIZE, random() * SIZE, radius, d =>
       d < 1 ? [tall * Math.pow(1 - d * d, 0.6), shade] : [0, 1]
@@ -280,19 +310,35 @@ function* paintRelief(options: Relief): Painter<Uint8Array> {
 /** Height change per texel that the relief tiles' G and B channels reach at 0 and 1. */
 export const RELIEF_SLOPE_RANGE = 1.5;
 
-export type GroundTextures = {turf: T.DataTexture; earth: T.DataTexture; regolith: T.DataTexture};
+export type GroundTextures = {
+  turf: T.DataTexture;
+  earth: T.DataTexture;
+  regolith: T.DataTexture;
+  chips: T.DataTexture;
+};
 let textures: GroundTextures | undefined;
 const painters = [
   paintTurf,
   // Soil and sand: grit, clods and a scatter of pebbles.
   () => paintRelief({seed: 4409, stones: 1500, pits: 60, rimmed: false, grain: 1.2, clods: 5}),
   // Regolith: dust pocked by small impacts, with fewer, sharper stones.
-  () => paintRelief({seed: 2861, stones: 520, pits: 150, rimmed: true, grain: 0.9, clods: 4.5})
+  () => paintRelief({seed: 2861, stones: 520, pits: 150, rimmed: true, grain: 0.9, clods: 4.5}),
+  // Broken rock under dust: flakes of all sizes over coarse grit.
+  () =>
+    paintRelief({
+      seed: 9203,
+      stones: 1300,
+      pits: 0,
+      rimmed: false,
+      grain: 1.7,
+      clods: 4,
+      broken: true
+    })
 ];
 const painted: Uint8Array[] = [];
 /** The tile being painted, between two turns of the warm-up. */
 let painting: Painter<Uint8Array> | undefined;
-/** Paints on from where it stopped, up to the next yield; true once all three tiles are painted. */
+/** Paints on from where it stopped, up to the next yield; true once all tiles are painted. */
 function paintOn(): boolean {
   if (painted.length >= painters.length) return true;
   painting ??= painters[painted.length]();
@@ -307,8 +353,8 @@ function paintOn(): boolean {
 export function groundTextures(): GroundTextures {
   if (textures) return textures;
   while (!paintOn());
-  const [turf, earth, regolith] = painted.map(texture);
-  return (textures = {turf, earth, regolith});
+  const [turf, earth, regolith, chips] = painted.map(texture);
+  return (textures = {turf, earth, regolith, chips});
 }
 let warming = false;
 /** Paints the tiles a little at a time in the background (idle-work.ts); a first use finishes the rest. */

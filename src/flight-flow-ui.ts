@@ -10,7 +10,7 @@ import {boundFor, goodArrival, planetById} from './planet-mission.js';
 import {passAhead} from './moon-leaving.js';
 import * as T from 'three';
 import {orbitCapability} from './orbit-capability.js';
-import {spec} from './catalog.js';
+import {spec, typeOnly} from './catalog.js';
 import type {Flight} from './core.js';
 import {bodyUp} from './celestial.js';
 import {heatClock, hotGround} from './heat-clock.js';
@@ -306,6 +306,11 @@ function moonPath(f: Flight): GuideInput['moon'] {
     ? 'orbit'
     : 'passing';
 }
+/** The nose is within 25 degrees of the way back along the orbit. */
+const facesBack = (f: Flight): boolean =>
+  !!f.orbit &&
+  new T.Vector3(0, 1, 0).applyQuaternion(f.q).dot(f.orbit.relativeVelocity) <
+    -Math.cos((25 * Math.PI) / 180) * f.orbit.relativeVelocity.length();
 function chuteState(f: Flight): GuideInput['chute'] {
   const states = [...f.chutes.values()].map(c => c.status);
   if (!withChute(f)) return 'none';
@@ -546,6 +551,7 @@ function watchCollisions(): void {
       own:
         (!!f.vesselName && other.vesselName.startsWith(f.vesselName + ' / ')) ||
         [f, other].every(v => v.parts.some(p => state.launchPartOrigins.has(p.id))),
+      inSpace: !!f.orbit && f.orbit.altitude > f.orbit.body.atmosphereTop,
       at: f.universalTime
     };
   };
@@ -637,6 +643,8 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     chute: chuteState(f),
     chuteStays: chuteStays(f.parts, f.stage),
     shipStays: shipStays(f.parts, f.stage),
+    facesBack: facesBack(f),
+    chuteLost: !withChute(f) && f.failureEvents.some(e => spec(typeOnly(e.type)).parachute),
     planned: !!f.maneuver,
     pending: !!f.maneuver && !f.maneuver.complete,
     between: !timing && chainOf(f).later.length > 0,
@@ -711,6 +719,14 @@ function brokenNow(f: Flight, m: Memory) {
   const failure = firstFailure(f);
   return failure && (f.crashed || !flewOn(failure.time, m.flyingAt)) ? failure : null;
 }
+/** It stands, still under control, and nothing went on touchdown but its heat shield; or its probe works on whatever went. */
+const landedWithout = (f: Flight, m: Memory): boolean =>
+  !f.crashed &&
+  canControl(f) &&
+  ((m.sounding?.stood ?? 0) > 0 ||
+    f.failureEvents
+      .filter(e => !flewOn(e.time, m.flyingAt))
+      .every(e => e.cause === 'impact' && !e.origin && !!spec(typeOnly(e.type)).heatShield));
 const flewOn = (failed: number, flying: number | undefined): boolean =>
   flying !== undefined && flying - failed > FLEW_ON;
 /** Under this width (px) the goal and its button have one line only with the shorter words. */
@@ -1015,8 +1031,10 @@ export function mountFlightFlow(): void {
       ? m.crashedAt !== null && now - m.crashedAt > 1500
       : m.settledAt !== null && now - m.settledAt > 2000;
     if (due && (!m.resultShown || (f.crashed && !m.endShown)) && !$('#modal', 'dialog').open) {
-      const failure = brokenNow(f, m),
-        lost = failure ? null : firstFailure(f),
+      const broke = brokenNow(f, m),
+        shed = broke && landedWithout(f, m) ? broke : null,
+        failure = shed ? null : broke,
+        lost = broke ? null : firstFailure(f),
         outcome = flightOutcome({
           crashed: f.crashed,
           failure: failure
@@ -1030,6 +1048,7 @@ export function mountFlightFlow(): void {
           lost: lost
             ? {type: lost.type, cause: lost.cause, ...(lost.origin && {origin: rammedBy(f, lost.origin)})}
             : null,
+          shed: shed && {type: shed.type, speed: shed.speed},
           craft: m.craft,
           struck: struckBy(failure, m.struck),
           // A rover that stops after a bump has not "landed": only rockets, aircraft and what dived get that card.

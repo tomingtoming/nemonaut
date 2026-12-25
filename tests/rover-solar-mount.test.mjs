@@ -13,7 +13,10 @@ test('rover and courier solar panels touch their parent core in actual exported 
       data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
       ''
     );
-    bounds.set(type, new Box3().setFromObject(scene));
+    // What reaches into the hull (the drum of a wing's drive) is not part of the size, as in assets.test.mjs.
+    const box = new Box3();
+    for (const o of scene.children) if (!/^(Saddle|Reach)/.test(o.name)) box.expandByObject(o);
+    bounds.set(type, box);
   }
   const worldBounds = p =>
     bounds

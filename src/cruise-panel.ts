@@ -329,8 +329,7 @@ export function mountCruisePanel(
         inputError = null;
         const reason = cruiseReadiness(f) || cruiseTargetReadiness(f, next);
         if (reason) {
-          message = reason;
-          update();
+          refuse(() => cruiseReadiness(f) || cruiseTargetReadiness(f, next), reason);
           return;
         }
         claim();
@@ -473,7 +472,10 @@ export function mountCruisePanel(
         inputError = null;
         const next = settingsNow(),
           reason = returnReadiness(f, next.speed, runwaySelection.end);
-        if (reason) throw Error(reason);
+        if (reason) {
+          refuse(() => returnReadiness(f, next.speed, runwaySelection.end), reason);
+          return;
+        }
         claim();
         stop();
         owner = f;
@@ -520,6 +522,29 @@ export function mountCruisePanel(
     );
     shown = f;
   }
+  /** A start that was refused, and what asks again whether it would be now. */
+  let refused: {why: () => string | null; text: string} | null = null;
+  function refuse(why: () => string | null, text: string): void {
+    refused = {why, text};
+    inputError = text;
+    notice(text);
+    update();
+  }
+  /** The reason follows the flight; when nothing is in the way any more, the panel says that. */
+  function askAgain(): void {
+    if (!refused) return;
+    if (inputError !== refused.text) {
+      refused = null;
+      return;
+    }
+    const text = refused.why();
+    if (text) refused.text = text;
+    else {
+      refused = null;
+      message = '条件がそろいました。もう一度押すと始まります';
+    }
+    inputError = text;
+  }
   function update(): void {
     const {flight: f, atCenter} = getState();
     if (
@@ -552,7 +577,9 @@ export function mountCruisePanel(
         : landing.state === 'ready'
           ? `着陸準備完了 · ${runwaySelection.end}`
           : null;
+    askAgain();
     const out = element(panel.content, 'output', 'output');
+    out.classList.toggle('refused', !!inputError);
     out.textContent =
       inputError ||
       (returning.owner && returning.message) ||

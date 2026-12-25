@@ -66,7 +66,7 @@ import {hangsFromChute} from './recovery.js';
 import {formatUniversalTime} from './universal-time.js';
 import {canControl, fleet} from './fleet.js';
 import {onSteeredWheels, releaseBrakeForDrive} from './vessel-controls.js';
-import {spec} from './catalog.js';
+import {spec, typeOnly} from './catalog.js';
 import type {FlightPart} from './core.js';
 import {closest, element, setText, setTitle} from './dom.js';
 import {followDive, SUBMERGED, waterDepth} from './dive-record.js';
@@ -105,6 +105,7 @@ import {asideInHand, updatePlacementCopies} from './workshop-place.js';
 import {showAside} from './workshop-aside.js';
 import {updateGearStrip} from './gear-strip.js';
 import {updateEngineOffer} from './engine-cover-offer.js';
+import {updateStepOffer} from './step-offer.js';
 import {updateReferences} from './reference-picture.js';
 import {fadeRest} from './outline-fade.js';
 import {updateShapeHandles} from './shape-handles.js';
@@ -227,6 +228,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     }
     gameAudio.update(state.flight, state.atCenter, flightPause.paused || flightPause.held);
     if (state.flight) meetFleet(state.flight);
+    let chuteGone = false;
     if (state.flight && !state.atCenter)
       for (const v of [state.flight, ...allDebris(state.flight)])
         for (const e of isStranger(v, state.flight) ? [] : (v.failureEvents ?? [])) {
@@ -239,8 +241,16 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
             const owner = failureOwner(v, state.flight);
             notify((owner && owner + '：') + failureCaption(e));
             metrics.failure(e.cause);
+            // The one loss that changes how the flight can end is told last, and longer.
+            if (
+              v === state.flight &&
+              spec(typeOnly(e.type)).parachute &&
+              !state.flight.parts.some(p => spec(p).parachute)
+            )
+              chuteGone = true;
           }
         }
+    if (chuteGone) notify('パラシュートを失いました', 'warn');
     // The heat loop warns once when it crosses the warning level and once when it passes the limit.
     const heatState = state.flight?.heat?.state ?? 'ok';
     if (heatState !== shownHeat) {
@@ -781,6 +791,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     showAside(!state.flight && !showing(), asideInHand());
     updateShapeHandles();
     updateEngineOffer();
+    updateStepOffer();
     updateGearStrip(now);
     fadeRest();
     updateReferences();

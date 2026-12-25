@@ -6,9 +6,9 @@
 import {drawnBody} from './skin-tail.js';
 import * as T from 'three';
 import {spec, type Part} from './catalog.js';
-import {readLivery, FAMILY, type Family, type Livery, type LiveryFrame} from './livery-plan.js';
+import {liveryCode, readLivery, FAMILY, type Family, type Livery, type LiveryFrame} from './livery-plan.js';
 import {paintMatrix, partFamily} from './livery-frame.js';
-import {fewFittings, fitted, type CraftDress} from './craft-livery.js';
+import {detailStyle, fewFittings, fitted, type CraftDress} from './craft-livery.js';
 import type {CraftDetails} from './livery-details.js';
 import {BUILD, BUILDS, liveryLook, onLookDropped, LiveryLook} from './livery-look.js';
 import {liveryScheme} from './livery-schemes.js';
@@ -30,9 +30,9 @@ import {
   type WingDetailPatch
 } from './skin-details.js';
 import {letteringAspect} from './livery-atlas.js';
-import {markLine} from './mark-letters.js';
+import {lineCode, markLine} from './mark-letters.js';
 import {coverOf} from './skin-cover.js';
-import {marksOf, takesMarks, type Mark} from './marks.js';
+import {markAxes, marksOf, takesMarks, type Mark} from './marks.js';
 import {wingSkin} from './shape-skin.js';
 import type {WingShape} from './shape.js';
 import type {PaintRole} from './paint.js';
@@ -133,6 +133,8 @@ export interface Dresser {
   onWing: ReadonlySet<string>;
   /** The fittings of each body. */
   details: CraftDetails;
+  /** Lane D: they are those from before an edit: new ones are being laid out, and what stands keeps what it wears. */
+  asBefore: boolean;
 }
 const SOOT_REACH = 1.6;
 export function craftDresser(
@@ -144,8 +146,7 @@ export function craftDresser(
   asBefore = false
 ): Dresser {
   // What a skin carries goes with the way it is built: the kind of craft its design is made for.
-  const {kind} = liveryScheme(dress.livery.scheme),
-    toPaint = paintMatrix(dress.frame),
+  const toPaint = paintMatrix(dress.frame),
     soot: Dresser['soot'] = [];
   for (const p of parts) {
     const d = spec(p);
@@ -161,13 +162,14 @@ export function craftDresser(
       .map(p => spec(p))
       .filter(d => d.thrust && d.thrustMedium === 'independent' && !d.decoupler),
     airless = burners.length > 0 && burners.every(d => (d.ispSeaLevel ?? d.isp ?? 0) < 0.5 * (d.isp ?? 1));
-  const style: DetailStyle = kind === 'jet' || kind === 'transport' ? 'aircraft' : kind,
+  const style = detailStyle(dress.livery),
     wings = new Set(parts.filter(p => !!spec(p).wing).map(p => p.id)),
     onWing = new Set(parts.filter(p => spec(p).leg && p.parent && wings.has(p.parent)).map(p => p.id));
   return {
     dress,
     tier,
     onWing,
+    asBefore,
     details:
       !parts.length || (tier === 'low' && style !== 'ship')
         ? new Map()
@@ -305,7 +307,9 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
       visual.add(mesh);
     }
   }
-  const laid = d.shape ? laidMarks(p, livery, craft.lifted?.id === p.id ? craft.lifted.index : -1) : [];
+  const laid = d.shape
+    ? laidMarks(p, livery, frame, craft.lifted?.id === p.id ? craft.lifted.index : -1)
+    : [];
   if (d.shape && laid.length) {
     const cover = coverOf(whole),
       // (Lane E: how a cover lies depends on its hull.)
@@ -323,6 +327,8 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
     }
   }
   if (takesMarks(d.shape)) visual.userData.fitted = p.id;
+  whole.userData.fittedWith = fittings(p, craft);
+  whole.userData.lifted = liftedOff(p, craft);
   wear(
     visual,
     craft.style === 'rocket' && standsAlone(p) ? inOneColour(toPaint) : toPaint,
@@ -339,6 +345,42 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
         : undefined
     }
   );
+}
+const lookIds = new WeakMap<LiveryLook, number>();
+let looksSeen = 0;
+/** Lane D: all that dressing a part depends on beside the part itself and its fittings, to tell whether it must be dressed anew. */
+export function dressCode(p: Part, craft: Dresser): string {
+  const {livery, frame} = craft.dress.of(p),
+    look = craft.look && livery === craft.dress.livery ? craft.look : liveryLook(livery, frame),
+    toPaint = paintMatrix(frame).multiply(paintPlace(p));
+  let id = lookIds.get(look);
+  if (id === undefined) lookIds.set(look, (id = ++looksSeen));
+  return JSON.stringify([
+    id,
+    liveryCode(livery, false),
+    craft.tier,
+    craft.style,
+    craft.airless,
+    craft.onWing.has(p.id),
+    craft.index.get(p.id),
+    toPaint.elements,
+    frame.axis,
+    frame.split,
+    frame.width,
+    stain(p, craft, toPaint)
+  ]);
+}
+/** Lane D: which of its marks is in the hand. */
+export const liftedOff = (p: Part, craft: Dresser): number =>
+  craft.lifted?.id === p.id ? craft.lifted.index : -1;
+/** Lane D: what the fittings of a part are made of beside its own shape, to tell whether they are still the ones it has. */
+export function fittings(p: Part, craft: Dresser): string {
+  const {shape} = spec(p);
+  return JSON.stringify([
+    craft.details.get(p.id) ?? [],
+    shape?.kind === 'wing' && (craft.dress.of(p).frame.marks ?? []).filter(m => m.face === 'wing'),
+    liftedOff(p, craft)
+  ]);
 }
 /** Changes the fittings of a body that is dressed already for those its craft has now; `root` is the part's object. */
 export function refit(root: T.Object3D, p: Part, craft: Dresser) {
@@ -361,17 +403,26 @@ export function fittedIn(root: T.Object3D, p: Pick<Part, 'id'>): T.Object3D | nu
   return visual;
 }
 /** The marks of a part as they are painted in a livery: with their words, and what the shader needs of each. */
-function laidMarks(p: Part, livery: Livery, without = -1): LaidMark[] {
-  return marksOf(p).flatMap((mark, i) => (i === without ? [] : layMark(mark, livery)));
+function laidMarks(p: Part, livery: Livery, frame: LiveryFrame, without = -1): LaidMark[] {
+  return marksOf(p).flatMap((mark, i) =>
+    i === without ? [] : layMark(mark, livery, 0, hangs(p, frame, mark))
+  );
 }
 const IN_HAND = 1,
   NO_PLACE = 2;
-function layMark(mark: Mark, livery: Livery, flags = 0): LaidMark[] {
+function layMark(mark: Mark, livery: Livery, flags: number, down: boolean): LaidMark[] {
   const words = wordsOf(mark, livery),
     lettered = mark.kind === 'number' || mark.kind === 'name' || mark.kind === 'text';
   if (lettered && !words) return [];
-  const {cell, aspect} = lettered ? markLine(words) : {cell: 0, aspect: 1};
-  return [{mark, aspect, code: cell + 64 * mark.ink + 512 * flags}];
+  const line = lettered ? markLine(words, down) : null;
+  return [{mark, aspect: line?.aspect ?? 1, code: (line ? lineCode(line) : 0) + 64 * mark.ink + 512 * flags}];
+}
+/** Whether a mark is read from its top down on a craft that stands: Japanese is then written with each letter upright. */
+function hangs(p: Part, frame: LiveryFrame, mark: Mark): boolean {
+  if (frame.axis !== 'up') return false;
+  // How far aft, which is down, one goes along the part's Y.
+  const aft = new T.Vector3(0, 1, 0).transformDirection(paintMatrix(frame).multiply(paintPlace(p))).x;
+  return aft * markAxes(mark).read[1] > 0.9;
 }
 /** What a mark says on a craft in this livery. */
 export const wordsOf = (mark: Mark, livery: Livery): string =>
@@ -389,7 +440,7 @@ export function showMark(root: T.Object3D, p: Part, craft: Dresser, mark: Mark, 
   hideMark(root, p);
   const {livery, frame} = craft.dress.of(p),
     look = craft.look && livery === craft.dress.livery ? craft.look : liveryLook(livery, frame),
-    laid = layMark(mark, livery, IN_HAND + (fits ? 0 : NO_PLACE)),
+    laid = layMark(mark, livery, IN_HAND + (fits ? 0 : NO_PLACE), hangs(p, frame, mark)),
     geometry = markGeometry(shape, laid, 0.006, coverOf(visual));
   if (!geometry) return;
   const model = new T.Group(),

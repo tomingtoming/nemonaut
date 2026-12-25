@@ -8,7 +8,7 @@
 import * as T from 'three';
 import {satelliteById} from './bodies.js';
 import {named} from './body-names.js';
-import {bodyOrbitState, bodyState, type OrbitState} from './celestial.js';
+import {bodyOrbitState, bodyState, circlesMoon, type OrbitState} from './celestial.js';
 import {coastDrift} from './coast-orbit.js';
 import {maneuverPreview, mapPointEpoch, type ManeuverComponents} from './maneuver.js';
 import {
@@ -42,6 +42,8 @@ export interface ChainPlace {
   burn?: ManeuverComponents;
   /** Its thrust follows its size, as the planner chose it. */
   auto?: boolean;
+  /** Of 'moon': the world it goes into orbit about, whatever becomes of the path. */
+  body?: string;
 }
 export interface LaterPlan {
   /** As it is expected now; made again when its turn comes. */
@@ -164,7 +166,19 @@ export function moonArrival(o: OrbitState): {
   inside: OrbitState;
 } | null {
   const met = followEncounter(o);
-  if (met?.enter == null) return null;
+  if (met?.enter == null) {
+    // There already, on its way down to the lowest point: the pass is this one.
+    const wait =
+      satelliteById(o.bodyId) && !circlesMoon(o) && o.vertical < 0 ? apsisPlan(o).periapsis?.time : null;
+    if (wait == null || !(wait > 0)) return null;
+    const {position, velocity} = orbitPoint(o);
+    return {
+      enter: o.universalTime,
+      epoch: o.universalTime + wait,
+      ...coastDrift(position, velocity, o.universalTime, wait),
+      inside: o
+    };
+  }
   const {enter} = met;
   const {position, velocity} = orbitPoint(o),
     at = coastDrift(position, velocity, o.universalTime, enter - o.universalTime),
@@ -388,7 +402,7 @@ export function savedChain(f: ChainVessel): SavedChain | undefined {
 const amount = (x: unknown, limit: number) => typeof x === 'number' && Math.abs(x) <= limit;
 function validPlace(place: ChainPlace, node: ManeuverNodeRecord): boolean {
   if (!place || typeof place !== 'object') return false;
-  const {at, turns, after, anomaly, direction, burn, auto} = place;
+  const {at, turns, after, anomaly, direction, burn, auto, body} = place;
   return (
     ['goal', 'angle', 'after', 'moon'].includes(at) &&
     (turns === undefined || (amount(turns, 1000) && turns >= 0)) &&
@@ -404,6 +418,7 @@ function validPlace(place: ChainPlace, node: ManeuverNodeRecord): boolean {
         typeof burn === 'object' &&
         [burn.prograde, burn.normal, burn.radial].every(x => amount(x, 10000)))) &&
     (auto === undefined || auto === true) &&
+    (body === undefined || (at === 'moon' && typeof body === 'string' && !!satelliteById(body))) &&
     (at !== 'goal' || !!node.goal) &&
     (at !== 'angle' || (!!burn && !!direction)) &&
     (at !== 'after' || (after !== undefined && (!!burn || !!node.goal)))

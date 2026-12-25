@@ -273,8 +273,13 @@ function bodyMaterial(
     dim = cloud && relief,
     cloudy = planet && clouds,
     // The globes are only seen from far above: the tiles' mipmaps would have faded to nothing there.
-    // (Ice has no loose ground to lay the tiles on.)
-    detail = globe ? 0 : Math.min(GROUND_DETAIL[tier], cloud ? 0 : ice || red ? 1 : 2),
+    // (On `low` the other bodies take one scale in place of the finest noise, which costs more; the home planet none.)
+    detail =
+      globe || (cloud && !dim)
+        ? 0
+        : dim && tier !== 'low'
+          ? 2
+          : Math.min(planet ? GROUND_DETAIL[tier] : Math.max(1, GROUND_DETAIL[tier]), ice || red ? 1 : 2),
     // The shade of the woods around the launch site (scenery-vegetation.ts): not on `low`, which draws few trees.
     canopied = planet && !globe && tier !== 'low';
   material.onBeforeCompile = shader => {
@@ -324,7 +329,7 @@ function bodyMaterial(
     if (detail) {
       const tiles = groundTextures();
       shader.uniforms.turfMap = {value: tiles.turf};
-      shader.uniforms.earthMap = {value: planet || red ? tiles.earth : tiles.regolith};
+      shader.uniforms.earthMap = {value: dim || red ? tiles.chips : planet ? tiles.earth : tiles.regolith};
     }
     shader.fragmentShader =
       defines(DETAIL[tier].surface, tier, cloudy) +
@@ -834,6 +839,11 @@ export class FlightScenery {
   /** Draws the environment map from the place itself; null on `low`, which mirrors the sky model alone. */
   /** The dome of the clouded planet, from the first time one comes near it; it takes the other's place. */
   private cloudDome: CloudDome | null = null;
+  /**
+   * Where that dome hangs, there from the start: what comes into the group later is thrown out when the next flight begins
+   * (flight-world.ts buildTestWorld), and then a sky was missing from the second flight on.
+   */
+  private readonly later = new T.Object3D();
   private readonly group: T.Object3D;
   declare place: PlaceEnvironment | null;
   /** A map that is wanted, with the state it is for. */
@@ -855,6 +865,7 @@ export class FlightScenery {
   };
   constructor(group: T.Object3D, tier: RenderTier = 'high') {
     this.group = group;
+    group.add(this.later);
     this.tier = tier;
     this.tracked = [];
     this.biomeAt = null;
@@ -966,11 +977,7 @@ export class FlightScenery {
     const from = camera.position.clone().sub(middle),
       high = from.length() - body.radius,
       mu = from.normalize().dot(SUNLIGHT);
-    if (high > 30 * body.radius) {
-      if (this.cloudDome) this.cloudDome.mesh.visible = false;
-      this.sky.visible = true;
-      return null;
-    }
+    if (high > 30 * body.radius) return null;
     if (!this.cloudDome) {
       const dome = (this.cloudDome = new CloudDome(
         this.uniforms,
@@ -980,7 +987,7 @@ export class FlightScenery {
         NOISE_FRAME
       ));
       dome.mesh.renderOrder = this.sky.renderOrder;
-      this.group.add(dome.mesh);
+      this.later.add(dome.mesh);
       dome.prepare(view?.renderer ?? null, camera, view?.scene);
     }
     this.cloudDome.mesh.position.copy(camera.position);
@@ -1023,6 +1030,11 @@ export class FlightScenery {
     this.sky.position.copy(camera.position);
     const cloudy =
       nearGround.look === 'cloud' ? this.nearCloud(camera, near.moon, near.center, time, view) : null;
+    // (Said in every frame: the last flight may have ended under the clouds.)
+    if (!cloudy) {
+      if (this.cloudDome) this.cloudDome.mesh.visible = false;
+      this.sky.visible = true;
+    }
     this.stars.position.copy(camera.position);
     // The day sky outshines the stars until the air is a tenth of the ground's (about 35 km up).
     this.stars.material.opacity = u.starVis.value =

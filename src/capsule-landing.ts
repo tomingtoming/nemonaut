@@ -25,6 +25,7 @@ import type {LandingSettings} from './lander-settings.js';
 import {SLEW, SLEWED, motionOf} from './rocket-landing.js';
 import {overWater} from './surface-frame.js';
 import {bodyOf, pointBelow, pointFromUnit, pointUnit, type SurfacePoint} from './surface-point.js';
+import {probeRelease} from './probe-release.js';
 import {solidBurning, SOLID_BURNING} from './resources.js';
 import {noseRate, thrustTurn, turnLead} from './thrust-turn.js';
 const DEG = 180 / Math.PI;
@@ -246,12 +247,32 @@ export class CapsuleLanding {
     }
     return availableEngineForce(f, 0, 0).lengthSq() > 0;
   }
+  /**
+   * A probe with a braking stage of its own is let go before anything burns: the ship that brought it stays in its
+   * orbit. The nose points the way of the burn by then, so that the probe leaves it behind.
+   */
+  private letGo(f: Flight, left: number): void {
+    const at = probeRelease(f.parts, f.stage);
+    if (at === null || !this.stages || (this.off > 2 / DEG && left > 20)) return;
+    for (let before = f.stage - 1; f.stage < at && f.stage > before;) {
+      before = f.stage;
+      f.stageNext();
+      this.stages.presses -= f.stage - before;
+    }
+    // Its own engine is weaker or stronger than the ship's: the burn stays centred on its moment.
+    if (this.rest) {
+      const lasting = stagedBurnTime(burnStages(f), this.rest.length()) ?? this.lasting;
+      this.event += (this.lasting - lasting) / 2;
+      this.lasting = lasting;
+    }
+  }
   private wait(f: Flight, m: Motion): void {
     const left = this.event - m.t;
     if (!this.rest) {
       this.phase = 'coast';
       return;
     }
+    if (left < 40 && !this.plane) this.letGo(f, left);
     if (left < 40 && !this.lit(f)) return this.stop('failed', '減速噴射に使えるエンジンと燃料がありません');
     // Aimed once more from the orbit as it is shortly before the burn, when nothing pushes any more.
     if (!this.refined && !this.plane && left < 30 && this.capsule && this.target) {

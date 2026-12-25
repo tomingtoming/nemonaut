@@ -90,10 +90,16 @@ export function mountToastPlace(): void {
     timer = window.setTimeout(watch, LOOK);
   };
   // Another text (also the English put in for the Japanese) has another size.
+  // (Measured just before it is drawn, when the page has to be laid out anyway: not in the middle of the click that says it.)
+  let asked = false;
   new MutationObserver(() => {
-    if (!toast.textContent || body.classList.contains('at-center')) return;
-    place();
-    watch();
+    if (!toast.textContent || body.classList.contains('at-center') || asked) return;
+    asked = true;
+    requestAnimationFrame(() => {
+      asked = false;
+      place();
+      watch();
+    });
   }).observe(toast, {childList: true, characterData: true, subtree: true});
   window.addEventListener('resize', () => {
     if (toast.classList.contains('show')) place();

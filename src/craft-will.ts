@@ -13,7 +13,7 @@ import {
   rudderStrengthOf,
   steersInWater,
   strengthOf,
-  waterlineOf,
+  afloatOf,
   weightOf,
   yawHoldOf,
   type Waterline
@@ -24,7 +24,8 @@ import {followStart} from './start-place.js';
 import {editorMarkers, objects, sceneCore, selectionOverlays} from './scene.js';
 import {partName} from './shape-names.js';
 import {airCheck} from './aero-panel.js';
-import {climbStability} from './aero-stability.js';
+import {follow} from './follow-edit.js';
+import {climbing} from './aero-stability.js';
 import {tellFindings} from './craft-findings.js';
 import {cureOf} from './fin-cure.js';
 import {showGearStrip} from './gear-strip.js';
@@ -142,7 +143,7 @@ function mount(): HTMLElement {
     ],
     [
       'heat',
-      '熱い空気の惑星オボロに降りたあと、電子機器が熱で止まるまでの時間。切り離す段をのぞいた、降りる部分で計算します。押すと、その部分を示します。',
+      '熱い空気の惑星オボロに降りたあと、電子機器が熱で止まるまでの時間。切り離す段をのぞいた、降りる部分で計算します。長い旅で冷えて着くと、もっと長くなります。押すと、その部分を示します。',
       () => showParts(landsWith(state.parts).map(p => p.id))
     ]
   ] as const) {
@@ -281,7 +282,8 @@ function drawSurface() {
   surface.scale.set(size.x + 3, size.z + 3, 1);
   surface.visible = true;
 }
-function work() {
+/** Works all of it out, in steps between which the hall is drawn (after-edit.ts). */
+function* work(): Generator<void, void> {
   const parts = state.parts,
     host = mount();
   if (state.flight || state.atCenter) return;
@@ -293,7 +295,7 @@ function work() {
   const rocket = usesAxialControls(parts, PARTS),
     winged = !rocket && parts.some(p => spec(p).wing && !spec(p).controlAxis),
     afloat = parts.some(p => spec(p).cat === '船舶') || $('#environment', 'select').value === 'water';
-  const climb = rocket && $('#environment', 'select').value === 'land' ? climbStability(parts) : null,
+  const climb = rocket && $('#environment', 'select').value === 'land' ? yield* climbing(parts) : null,
     tumbles = !!climb && !airCheck(parts, climb)[0];
   // How long it works on the hot planet: for a craft that is made for it, or one that starts there.
   const hot = parts.some(p => spec(p).vault) || $('#environment', 'select').value.startsWith(OBORO.id);
@@ -353,6 +355,7 @@ function work() {
     else air.parts = lit = cured.parts;
   }
   if (winged) {
+    yield;
     const s = strengthOf(parts, weight),
       body = createBodyAerodynamics(parts, true);
     if (s) {
@@ -363,6 +366,7 @@ function work() {
           : {value: Math.round(s.speed) + ' m/s', note: s.load.toFixed(0) + ' g', bad: s.speed < 220};
     }
     try {
+      yield;
       const crooked = Math.max(0, ...crookedWheels(parts).map(w => Math.abs(w.angle))),
         stance = stanceOf(parts, weight),
         hold = yawHoldOf(parts, weight, (flow, density, sound) =>
@@ -376,6 +380,7 @@ function work() {
           grave: hold < ROUND ? 72 : 45,
           parts: finOf()
         };
+      yield;
       const off = liftOffOf(parts, weight, (flow, density, sound) =>
         bodyDrag(body, new T.Quaternion(), flow, density, sound, weight.com)
       );
@@ -422,7 +427,9 @@ function work() {
   }
   floating = null;
   if (afloat) {
-    const w = waterlineOf(parts, weight);
+    yield;
+    const w = yield* afloatOf(parts, weight);
+    yield;
     if (w === 'sinks') water = {value: '沈む', note: '重すぎます', bad: true, grave: 78};
     else if (w) {
       floating = w;
@@ -527,7 +534,7 @@ function seekCure(craft: string) {
               : '上を軽く細くするか、推力を下げる',
         parts: cure.kind === 'larger' ? cure.fins : cure.kind === 'four' ? [cure.at] : []
       };
-      work();
+      follow.later('will', work);
     };
   seeking = window.setTimeout(step, 60);
 }
@@ -539,5 +546,5 @@ export function updateCraftWill(): void {
     if (surface) surface.visible = false;
     return;
   }
-  timer = window.setTimeout(work, PAUSE);
+  timer = window.setTimeout(() => follow.later('will', work), PAUSE);
 }

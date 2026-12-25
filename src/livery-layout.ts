@@ -10,6 +10,7 @@ import {bodySkin, wingSkin} from './shape-skin.js';
 import {DOOR_ROOM} from './skin-structure.js';
 import {bodyFeatures, directionAt} from './skin-body.js';
 import {drawnBody} from './skin-tail.js';
+import {steps} from './skin-grid.js';
 import {seatWidth, standing} from './skin-root.js';
 import type {WingShape} from './shape.js';
 import {
@@ -574,6 +575,19 @@ export class CraftSurfaces {
       );
     return {part: s.part, y: p.y, theta: bodySkin(shape).theta(p), forward: s.toPaint.elements[4] < 0};
   }
+  /** The point of the hull's skin at a station in a direction from the crown (paint space); null where it has none. */
+  at(a: number, round: number): T.Vector3 | null {
+    const on = this.onPart(a, round),
+      shape = on && spec(on.part).shape;
+    return on && shape?.kind === 'body'
+      ? bodySkin(shape).point(on.y, on.theta).applyMatrix4(this.place(on.part))
+      : null;
+  }
+  /** Height of the edge of what lies in the water, for a design that has one. */
+  waterline(): number | undefined {
+    const wet = zonesOn(this.livery, this.measured.frame, FAMILY.body).find(z => z.wet);
+    return wet && wet.at + wet.half;
+  }
   /** Doors, windows, hatches cut into the trunk's skins: where they are on the hull. */
   openings(kind: 'window' | 'door' | 'hatch' | 'deck'): {a: number; round: number; half: number}[] {
     return this.trunk.flatMap(s => {
@@ -967,6 +981,77 @@ function onCarried(
   }
   return null;
 }
+/**
+ * Lane B: the name on the outer wall of an air duct beside the hull, on both sides: flat, where the wall stands upright, is of one
+ * colour and has nothing before it, as large as that allows and as near the mouth.
+ */
+function onDuct(surfaces: CraftSurfaces, m: LiveryMark, inks: ReturnType<typeof inksOf>): PlacedMark | null {
+  const {livery, measured} = surfaces,
+    aspect = aspectOf(m, livery);
+  let best: PlacedMark | null = null,
+    score = 0;
+  for (const p of surfaces.parts) {
+    const {shape} = spec(p);
+    if (shape?.kind !== 'body' || !shape.intake || measured.trunk.has(p.id)) continue;
+    const place = surfaces.place(p),
+      back = place.clone().invert(),
+      skin = bodySkin(shape),
+      middle = new T.Vector3().applyMatrix4(place),
+      // Each side has its own; the mark is the same on both.
+      side = Math.sign(middle.y);
+    if (Math.abs(place.elements[4]) < 0.9 || side <= 0) continue;
+    const {h} = skin.at(0),
+      /** The place on the wall straight out from the middle at a station and a height; null where the wall leans. */
+      wall = (a: number, v: number): T.Vector3 | null => {
+        // Straight across from there: to the skin, and again at its own distance until it lies at that height.
+        const q = new T.Vector3(a, middle.y + side * h, v);
+        for (let turn = 0; turn < 12; turn++) {
+          const local = q.clone().applyMatrix4(back);
+          if (Math.abs(local.y) > shape.length / 2 - 0.25) return null;
+          const theta = skin.theta(local),
+            on = skin.point(local.y, theta).applyMatrix4(place);
+          if (Math.abs(on.z - v) < 0.004)
+            return Math.abs(skin.normal(local.y, theta).transformDirection(place).y) < 0.86 ? null : on;
+          q.y = on.y;
+        }
+        return null;
+      };
+    for (let size = Math.min(0.34 * h, m.fit / aspect); size >= LEAST.name; size -= 0.02)
+      for (let share = -0.26; share <= 0.1; share += 0.04)
+        for (const up of [0, -0.08, 0.08, -0.16, 0.16, -0.24, 0.24]) {
+          const a = middle.x + share * shape.length,
+            v = middle.z + up * h,
+            value = size * (1 - 0.35 * (share + 0.26)) - 0.05 * Math.abs(up);
+          if (value <= score) continue;
+          const q = wall(a, v);
+          if (!q) continue;
+          const under = surfaces.colourAt(q),
+            /** Whether the wall is whole, clear and of one colour all over the lettering, looked at so many times along and up it. */
+            clear = (along: number, high: number) =>
+              steps(-1, 1, along).every(x =>
+                steps(-1, 1, high).every(y => {
+                  const w = wall(a + (x * (aspect * size + 0.12)) / 2, v + (y * 1.5 * size) / 2);
+                  return w && surfaces.colourAt(w) === under && !surfaces.crowded(w, 0.02, p);
+                })
+              );
+          // (Roughly first: most places fall at once.)
+          if (!clear(4, 2) || !clear(24, 10)) continue;
+          score = value;
+          best = {
+            what: m.what,
+            face: 'flank',
+            on: FAMILY.body,
+            ink: inkFor(SLOT[m.slot], ground(under), inks),
+            a,
+            v,
+            size,
+            round: 0,
+            level: 0
+          };
+        }
+  }
+  return best;
+}
 /** The marks of a livery on a craft, each in its place. */
 export const layoutMarks = (surfaces: CraftSurfaces): PlacedMark[] => finish(layingMarks(surfaces));
 /** The same a step at a time: it stops after every mark, for whoever has a few milliseconds a frame to give. */
@@ -979,16 +1064,40 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
     panels = new Map<string, Field | null>(),
     placed: PlacedMark[] = [],
     order = {name: 0, emblem: 1, number: 2};
-  for (const m of [...marks].sort((x, y) => order[x.what] - order[y.what])) {
+  for (const wish of [...marks].sort((x, y) => order[x.what] - order[y.what])) {
     yield;
-    const aspect = aspectOf(m, livery),
+    const beside = wish.duct ? onDuct(surfaces, wish, inks) : null;
+    if (beside) {
+      placed.push(beside);
+      continue;
+    }
+    const aspect = aspectOf(wish, livery),
+      // Read round a tube a mark is whole only while no end of it goes over the horizon: 55 degrees at the most. A number
+      // that is longer reads down, like the name.
+      arc = 0.96 * surfaces.radius(wish.a),
+      titled = placed.find(p => p.what === 'name' && p.face === 'rocket'),
+      long_ =
+        wish.face === 'upright' &&
+        wish.what === 'number' &&
+        Math.min(
+          wish.size,
+          wish.fit / aspect,
+          titled ? Math.max(0.42 * titled.size, 0.12 * surfaces.radius(titled.a)) : Infinity
+        ) *
+          aspect >
+          arc,
+      m: LiveryMark = long_
+        ? {...wish, face: 'rocket', fit: 1.6 * wish.fit}
+        : wish.face === 'upright' && arc > 0
+          ? {...wish, fit: Math.min(wish.fit, arc)}
+          : wish,
       name = placed.find(p => p.what === 'name' && p.face === 'rocket'),
       // One scale for all the lettering of a rocket: the emblem as high as the name, the number under half of it.
       size = Math.min(
         m.size,
         m.fit / aspect,
         // (But never too small for a large hull.)
-        m.face === 'upright' && name
+        (m.face === 'upright' || long_) && name
           ? Math.max(
               name.size * (m.what === 'emblem' ? 1.15 : 0.42),
               surfaces.radius(name.a) * (m.what === 'emblem' ? 0.42 : 0.12)
@@ -1018,7 +1127,10 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
           v = facing === 'flank' ? m.v - level(m.a) : m.v,
           want = {
             // The number right under the emblem.
-            u: m.what === 'number' && upright && flag ? flag.a + flag.size / 2 + 1.1 * size : m.a,
+            u:
+              m.what === 'number' && (upright || long_) && flag
+                ? flag.a + flag.size / 2 + (long_ ? 0.5 * size * aspect + 0.5 * size : 1.1 * size)
+                : m.a,
             v: flat ? v : Math.asin(Math.max(-0.95, Math.min(0.95, v / Math.max(0.1, radius(m.a)))))
           },
           // All that stands on a rocket stands on one line down its front.
@@ -1033,7 +1145,9 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
               facing === 'front' ? aside : 0.8
             ),
           // A number or an emblem rather stands elsewhere than small: squeezed in, it is a smudge.
-          found = (m.what === 'name' ? null : settled(Math.max(0.8, smallest), 60)) ?? settled(smallest, 9);
+          found =
+            (m.what === 'name' ? null : settled(Math.max(0.8, smallest), 60)) ??
+            settled(smallest, long_ ? 60 : 9);
         if (!found) continue;
         const r = radius(found.u);
         placed.push({

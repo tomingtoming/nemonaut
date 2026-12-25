@@ -5,10 +5,12 @@ import * as T from 'three';
 import type {FlightPart} from './core.js';
 import type {Handle, Pull} from './handle-layer.js';
 import {edgeOf, outlineOf, pullEdge, type Knot, type Outline} from './outline.js';
-import {partPointToVessel} from './part-frame.js';
+import {partPointToVessel, partRotation, vesselPointToPart} from './part-frame.js';
+import {reshape} from './reshape.js';
+import {limitShape} from './shape-fit.js';
 import {applyShape, previewShape} from './shape-edit.js';
-import {bodySkin} from './shape-skin.js';
-import {withoutStation} from './shape.js';
+import {bodySkin, stationAt} from './shape-skin.js';
+import {SHAPE_LIMITS, withStation, withoutStation, type BodyShape} from './shape.js';
 import type {SnapMark} from './smart-snap.js';
 import {state} from './app-state.js';
 import {notify} from './ui-common.js';
@@ -61,7 +63,7 @@ export function outlineMode(off = false): void {
   faceView(look === 'side' ? 'side' : state.bayMode === 'sph' ? 'top' : 'front');
   if (first)
     notify(
-      'ふちの点を引くと輪郭が変わります · Shift 両側 · Ctrl まわりも（ホイールで広さ） · O 向きを変える · Esc 終わる'
+      'ふちの点を引くと輪郭が変わります · 線をクリックで点を足す · Shift 両側 · Ctrl まわりも（ホイールで広さ） · O 向きを変える · Esc 終わる'
     );
 }
 /** The section of a mark by its name, to take it away with Delete. */
@@ -111,9 +113,15 @@ function lines(o: Outline, knot: Knot, side: 1 | -1): {at: number; label: string
   }
   return found;
 }
-function pullOne(o: Outline, knot: Knot, side: 1 | -1, {pixel, along, say}: Tools) {
+function pullOne(
+  o: Outline,
+  knot: Knot,
+  side: 1 | -1,
+  {pixel, along, say}: Tools,
+  /** The craft the outline is of: with a new section in it that is not kept yet. */
+  base: readonly FlightPart[] = state.parts
+) {
   const start0 = edgeOf(knot, o, side),
-    base = state.parts,
     row = o.knots,
     long = row[row.length - 1].along - row[0].along,
     stands = start0.dot(o.across),
@@ -146,6 +154,64 @@ function pullOne(o: Outline, knot: Knot, side: 1 | -1, {pixel, along, say}: Tool
     };
   };
 }
+/** A new section where the outline is taken hold of: a click leaves it there, a pull takes its edge along at once. */
+function edgeHandle(
+  p: FlightPart,
+  shape: BodyShape,
+  side: 1 | -1,
+  path: readonly T.Vector3[],
+  tools: Tools
+): Pick<Handle, 'label' | 'grab' | 'tap'> {
+  const axis = new T.Vector3(0, 1, 0).applyQuaternion(partRotation(p)),
+    middle = path[path.length >> 1];
+  let pressed: number | null = null;
+  const placeOf = ({ray}: Pull): number | null => {
+    const skin = bodySkin(shape),
+      y = vesselPointToPart(p, middle.clone().addScaledVector(axis, tools.along(ray, middle, axis))).y,
+      at = (y - skin.y0) / (skin.y1 - skin.y0),
+      taken = (shape.sections ?? []).map(s => s.at),
+      free = [0, ...taken, 1].every(v => Math.abs(v - at) > 0.06);
+    return at > 0 && at < 1 && free && taken.length < SHAPE_LIMITS.station.count ? at : null;
+  };
+  return {
+    label: 'クリックで点を足す · 引くと足して動かす',
+    tap: () => {
+      if (pressed !== null) applyShape(p.id, withStation(shape, stationAt(shape, pressed)));
+      else
+        notify(
+          (shape.sections?.length ?? 0) >= SHAPE_LIMITS.station.count
+            ? 'この胴体には、もう点を足せません'
+            : 'ここには点を足せません。ほかの点から少し離れた所を押してください'
+        );
+    },
+    grab: from => {
+      const at = (pressed = placeOf(from));
+      // (Where none can be, the press is still the outline's: the body stays where it is.)
+      if (at === null || !look) return () => {};
+      const eye = eyeOf(look);
+      let pull: ((pull: Pull) => void) | null = null;
+      return to => {
+        if (!pull) {
+          const base = reshape(state.parts, p.id, limitShape(withStation(shape, stationAt(shape, at))), {
+              live: true
+            }),
+            o = outlineOf(base, p.id, eye),
+            near = o?.knots
+              .filter(k => k.id === p.id && typeof k.which === 'number')
+              .sort((a, b) => offAt(base, a, at) - offAt(base, b, at))[0];
+          if (!o || !near) return;
+          pull = pullOne(o, near, side, tools, base)(from);
+        }
+        pull(to);
+      };
+    }
+  };
+}
+const offAt = (parts: readonly FlightPart[], {id, which}: Knot, at: number): number => {
+  const shape = parts.find(p => p.id === id)?.shape,
+    s = shape?.kind === 'body' && typeof which === 'number' ? shape.sections?.[which] : undefined;
+  return s ? Math.abs(s.at - at) : Infinity;
+};
 /** The marks of the mode for the row the selected body stands in. */
 export function outlineHandles(p: FlightPart, tools: Tools): Handle[] {
   const o = look && outlineOf(state.parts, p.id, eyeOf(look));
@@ -165,11 +231,9 @@ export function outlineHandles(p: FlightPart, tools: Tools): Handle[] {
       handles.push({
         key: 'line ' + id + side,
         mark: 'strip',
-        idle: true,
-        label: '',
         at: path[0],
         path,
-        grab: () => null
+        ...edgeHandle(q, q.shape, side, path, tools)
       });
     }
   }

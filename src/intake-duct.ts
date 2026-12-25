@@ -4,8 +4,9 @@
 import type {BodyShape, Section} from './shape.js';
 import {bodySkin} from './shape-skin.js';
 
-/** The thickness (m) of an intake's lip. */
-export const lipOf = ({front}: BodyShape): number => Math.min(0.045 * Math.min(front.w, front.h), 0.08);
+/** The thickness (m) of an intake's lip: a raked mouth is a fast aircraft's, thin and sharp. */
+export const lipOf = ({front, intake}: BodyShape): number =>
+  Math.min((intake?.rake ? 0.02 : 0.045) * Math.min(front.w, front.h), 0.08);
 /** How far (m) behind the mouth the compressor stands: some three widths, so that one sees into the bend. */
 export const ductDepth = ({front, length}: BodyShape): number =>
   Math.min(3 * Math.min(front.w, front.h), 0.62 * length);

@@ -164,6 +164,73 @@ const panel = i =>
     await noCard(h);
     await h.page.evaluate(i => (document.querySelectorAll('.mapReadings>details')[i].open = true), i);
   }, noPanels);
+/**
+ * A part in the hand with the pointer over the craft, so that the second view stands (desktop); `high`: near the hint,
+ * so that it has to go down. `window`: a tool of the tool bar whose window stands open meanwhile.
+ */
+const carrying = (card, {high = false, window: tool = null, bay = 'vab'} = {}) => ({
+  desktop: true,
+  world: 'pad',
+  run: async h => {
+    if (await h.page.evaluate(() => document.body.classList.contains('at-center'))) {
+      await h.press('#enterVAB');
+      await h.arrived();
+      await h.wait(2000);
+    }
+    await h.press('#' + bay);
+    await h.wait(1200);
+    if (tool) await h.press(tool);
+    await h.press(`#parts .partcard[data-type="${card}"]`);
+  },
+  each: async h => {
+    // Near enough that the craft stands behind the hint, and the hint has to go down.
+    await h.page.keyboard.press('f');
+    await h.wait(900);
+    if (high) {
+      await h.page.mouse.move(700, 400);
+      for (let i = 0; i < 12; i++) await h.page.mouse.wheel(0, -240);
+      await h.wait(900);
+    }
+    // (The view may still glide: the pointer goes after it.)
+    for (let tries = 0; tries < 8; tries++) {
+      const [x, y] = await h.page.evaluate(
+        async ([high, tries]) => {
+          const {state} = await import('./app-state.js'),
+            {sceneCore, objects} = await import('./scene.js'),
+            {camera, canvas} = sceneCore(),
+            r = canvas.getBoundingClientRect(),
+            spots = state.parts
+              .map(p => objects.get(p.id))
+              .filter(Boolean)
+              .map(o => {
+                const v = o.getWorldPosition(o.position.clone()).project(camera);
+                return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+              })
+              .filter(([, y]) => y > (high ? 60 : 220) && y < innerHeight - 160)
+              .sort((a, b) => a[1] - b[1]);
+          if (high) {
+            const {top, bottom} = document.querySelector('#placement').getBoundingClientRect();
+            if (top < innerHeight / 2) return [spots[0][0] + tries * 6 - 12, (top + bottom) / 2 + 20];
+          }
+          return spots[Math.min(spots.length - 1, (spots.length >> 1) + (tries >> 1))];
+        },
+        [high, tries]
+      );
+      await h.page.mouse.move(x + 6, y + 6);
+      await h.wait(200);
+      await h.page.mouse.move(x, y, {steps: 4});
+      await h.wait(1200);
+      if (await h.page.evaluate(() => document.getElementById('secondView')?.hidden === false)) return;
+    }
+    throw Error('the second view does not stand');
+  },
+  undo: async h => {
+    await h.page.evaluate(() => document.querySelector('#placementCancel').click());
+    if (tool) await h.press(tool);
+    if (bay !== 'vab') await h.press('#vab');
+    await h.wait(500);
+  }
+});
 const hall = (run = () => {}, undo) => ({
   world: 'pad',
   run: async h => {
@@ -198,6 +265,21 @@ const STATES = {
       },
       sheet('inspector', false)
     ),
+    centerAfterWindow: {
+      desktop: true,
+      ...flying(
+        'pad',
+        async h => {
+          await h.press('#sasAuto');
+          if (!(await h.page.evaluate(() => !!document.querySelector('.attitudeWindow'))))
+            throw Error('no window');
+          await h.press('#toCenter');
+          await h.arrived();
+          await h.wait(800);
+        },
+        h => h.closeWindows()
+      )
+    },
     systems: flying('pad', details('#flightSystems', true), details('#flightSystems', false)),
     ascentWindow: flying(
       'pad',
@@ -354,6 +436,11 @@ const STATES = {
       },
       h => h.press('#placementCancel')
     ),
+    placingOver: carrying('radialDecoupler'),
+    placingOverHigh: carrying('radialDecoupler', {high: true}),
+    placingOverAero: carrying('radialDecoupler', {window: '#aero'}),
+    placingOverAeroHigh: carrying('radialDecoupler', {window: '#aero', high: true}),
+    placingHangar: carrying('radialDecoupler', {bay: 'sph', window: '#aero'}),
     selected: hall(async h => {
       await h.page.evaluate(async () => {
         const {state} = await import('./app-state.js'),
@@ -504,7 +591,8 @@ function look([touch, target]) {
           .elementsFromPoint(x, y)
           .find(a => a === e || e.contains(a) || a.contains(e) || paints(a, x, y));
         if (!at || at === e || e.contains(at) || at.contains(e)) continue;
-        if (at.closest(passing) && !e.closest(passing)) continue;
+        // (The hint of a placement is read while a window stands open beside it: it has to keep clear of that.)
+        if (at.closest(passing) && !e.closest(passing) && !e.closest('#placement')) continue;
         const label = at.closest('label');
         if (label && (label.contains(e) || e.contains(label))) continue;
         return at;
@@ -640,6 +728,10 @@ function look([touch, target]) {
       }
     }
   }
+  // The windows of a flight end with it.
+  if (document.body.classList.contains('at-center'))
+    for (const w of document.querySelectorAll('.floatingWindow'))
+      if (visible(w)) found.covered.push('left open over the space center: ' + w.getAttribute('aria-label'));
   style.remove();
   for (const k of Object.keys(found)) found[k] = [...new Set(found[k])];
   return found;
@@ -762,6 +854,7 @@ for (const lang of langs)
             await page.setViewportSize({width, height});
             // The message is said anew for every size: it stays for a few seconds only.
             await h.wait(700);
+            await state.each?.(h);
             if (/Message$/.test(name)) {
               await say(h);
               await h.wait(500);

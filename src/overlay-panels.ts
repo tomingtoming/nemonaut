@@ -1,5 +1,5 @@
 import {element, byId} from './dom.js';
-const panels = new Map<string, (open: boolean) => void>();
+import {panels} from './panel-switches.js';
 export const showInspector = (): void => {
   const set = panels.get('inspector');
   if (!set) throw Error('機体パネルが見つかりません');

@@ -147,13 +147,28 @@ const STEP = 0.5,
  * lift off. A few milliseconds, tens for fifty parts; the last answer is kept.
  */
 export function climbStability(parts: readonly FlightPart[]): ClimbStability | null {
+  const climb = climbing(parts);
+  for (;;) {
+    const step = climb.next();
+    if (step.done) return step.value;
+  }
+}
+/** The same a step at a time; whoever asks climbStability() of the same craft then has the answer at once. */
+export function* climbing(parts: readonly FlightPart[]): Generator<void, ClimbStability | null> {
   const key = JSON.stringify(parts);
-  if (last?.key !== key) last = {key, answer: flyClimb(parts)};
+  if (last?.key !== key) last = {key, answer: yield* flying(parts)};
   return last.answer;
 }
 let last: {key: string; answer: ClimbStability | null} | null = null;
 /** The climb itself, worked out anew: for trials that must not push out the answer kept (Lane D, fin-cure.ts). */
 export function flyClimb(parts: readonly FlightPart[]): ClimbStability | null {
+  const climb = flying(parts);
+  for (;;) {
+    const step = climb.next();
+    if (step.done) return step.value;
+  }
+}
+function* flying(parts: readonly FlightPart[]): Generator<void, ClimbStability | null> {
   if (!parts.length || !usesAxialControls(parts, PARTS) || !isUpright(parts)) return null;
   const {stages} = stageThrustDiagnostics(parts),
     fuel = createFuel(parts);
@@ -165,6 +180,7 @@ export function flyClimb(parts: readonly FlightPart[]): ClimbStability | null {
     loses: ClimbStability['loses'] = null,
     leanFrom = 0;
   for (const s of stages) {
+    yield;
     const kept = parts.filter(p => s.partIds.includes(p.id)),
       engines = kept.filter(p => s.full.engineIds.includes(p.id)),
       tanks = fuelNetworks(kept)
@@ -173,6 +189,7 @@ export function flyClimb(parts: readonly FlightPart[]): ClimbStability | null {
       flow = engines.reduce((sum, p) => sum + engineMaxThrust(p) / (vacuumIsp(p) * 9.81), 0),
       body = createBodyAerodynamics(kept, true);
     try {
+      yield;
       for (let left = sum(tanks, fuel), at = 0; left > 1 && altitude < TOP && time < LONGEST; at++) {
         const air = atmosphere(altitude),
           thrust = new Map(
@@ -195,6 +212,7 @@ export function flyClimb(parts: readonly FlightPart[]): ClimbStability | null {
           if (!worst || grip.share > worst.share) worst = {...grip, altitude, speed, stage: s.stage};
           if (!loses && grip.share > UNSTABLE) loses = {speed, altitude};
           if (grip.share > SAFE) leanFrom = altitude;
+          yield;
         }
         speed = Math.max(0, speed + gain * STEP);
         altitude += speed * Math.cos(lean) * STEP;

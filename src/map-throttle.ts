@@ -1,4 +1,5 @@
 import {captureBurnEstimate, type BurnEstimateVessel, type CaptureBurnEstimate} from './lunar-capture.js';
+import {burnStages, stagedBurnTime} from './burn-estimate.js';
 import {canControl, type ControllableVessel} from './fleet.js';
 import {setText} from './dom.js';
 import {formatDuration} from './orbit-plan.js';
@@ -48,6 +49,13 @@ export function mountMapThrottle(
     try {
       if (f && deltaV !== null && deltaV > 0) estimate = captureBurnEstimate(f, deltaV);
     } catch {}
+    // The stages after the lit one hold what is missing.
+    const beyond =
+      !!f &&
+      !!estimate &&
+      !estimate.enough &&
+      deltaV !== null &&
+      stagedBurnTime(burnStages(f), deltaV) !== null;
     for (const [button, value, mark, time] of buttons) {
       const duration = (estimate?.duration ?? NaN) / (value / 100),
         period = f?.orbit?.period,
@@ -62,7 +70,9 @@ export function mountMapThrottle(
               ? duration < 60
                 ? duration.toFixed(1) + '秒'
                 : formatDuration(duration)
-              : '燃料不足') + (long ? ' ⚠' : '')
+              : beyond
+                ? '要次段'
+                : '燃料不足') + (long ? ' ⚠' : '')
           : ''
       );
       button.title = estimate

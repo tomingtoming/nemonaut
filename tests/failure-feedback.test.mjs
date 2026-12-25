@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FailureAudioCursor, failureHistory, failureDetail} from '../dist/failure-feedback.js';
+import {FailureAudioCursor, failureHistory, failureDetail, meetFleet} from '../dist/failure-feedback.js';
 const event = (id, time = 5) => ({id, time, type: 'tank', cause: 'impact', speed: 20, effect: 'fuel-burst'});
 test('new damage sounds once, while restored, rewound and paused events stay silent', () => {
   const c = new FailureAudioCursor(),
@@ -45,4 +45,24 @@ test('the record names the craft that was damaged when it is not the one being f
   assert.match(told.dropped, /^UT 5\.0 · 切り離した段：/);
   assert.match(told.ship, /ほかの機体：/);
   assert.doesNotMatch(told.own, /切り離した段|ほかの機体/);
+});
+test('a new craft does not list the damage of the flight before it, its own stages it does', () => {
+  const old = {failureEvents: [event('rocket', 290)], detached: [], parts: [{type: 'capsule'}]},
+    f = {universalTime: 713, time: 0, failureEvents: [], detached: [old], parts: [{type: 'capsule'}]};
+  meetFleet(f);
+  assert.deepEqual(failureHistory(f), []);
+  f.universalTime = 935;
+  f.time = 222;
+  // What is left of the earlier flight falls while this one is on its way.
+  old.failureEvents.push(event('late', 800));
+  f.detached.push({failureEvents: [event('stage', 900)], detached: [], parts: [{type: 'engine'}]});
+  assert.deepEqual(
+    failureHistory(f).map(e => e.id),
+    ['stage']
+  );
+  // After a load all are strangers alike: the time tells.
+  const loaded = structuredClone(f);
+  meetFleet(loaded);
+  assert.ok(!failureHistory(loaded).some(e => e.id === 'rocket'));
+  assert.ok(failureHistory(loaded).some(e => e.id === 'stage'));
 });

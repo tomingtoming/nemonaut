@@ -16,7 +16,6 @@ import {
 } from '../dist/craft-stand.js';
 import {partRotation, vesselPointToPart} from '../dist/part-frame.js';
 import {bodySkin} from '../dist/shape-skin.js';
-import {bodyFeatures, directionAt} from '../dist/skin-body.js';
 import {coveredOn} from '../dist/pad-room.js';
 import {craftDress, fitted} from '../dist/craft-livery.js';
 import {liveryScheme} from '../dist/livery-schemes.js';
@@ -150,21 +149,29 @@ const wornBy = (parts, name) => {
   return {dress, details: fitted(parts, dress, kind === 'jet' || kind === 'transport' ? 'aircraft' : kind)};
 };
 test('no pad presses on the hatch of a tank, whatever its size', () => {
+  let seen = 0;
   for (const wide of [1, 1.25, 1.5, 2, 2.5, 3.2])
     for (const long of [1.8, 2, 2.6, 4, 7]) {
       const c = new CraftBuilder('vab'),
-        tank = c.root(body(long, round(wide), round(wide), {use: 'tank'}), [0, 10, 0]);
+        // (Without a pilot it is no craft yet, and nothing is laid out on it.)
+        tank = c.join(c.root('probe', [0, 14, 0]), body(long, round(wide), round(wide), {use: 'tank'}));
       c.join(tank, 'engine');
       const parts = c.done(),
         p = parts.find(q => q.shape?.kind === 'body'),
-        skin = bodySkin(p.shape),
-        hatches = bodyFeatures(p.shape).filter(f => f.kind === 'hatch');
-      assert.equal(hatches.length, 1);
-      const {y, girth, halfW, halfH} = hatches[0];
-      for (const b of beamsOf(parts, 'launch', lowest(parts) - 0.75)) {
+        worn = wornBy(parts, 'Test'),
+        hatches = (worn.details.get(p.id) ?? []).filter(d => d.kit?.kind === 'access');
+      if (hatches.length) seen++;
+      for (const b of hatches.length
+        ? beamsOf(parts, 'launch', lowest(parts) - 0.75, coveredOn(parts, worn))
+        : []) {
+        const {
+          y,
+          theta,
+          half: [halfW, halfH]
+        } = hatches[0];
         if (b.look !== 'pad') continue;
         const at = vesselPointToPart(p, new T.Vector3(...b.at)),
-          a = Math.atan2(at.x, at.z) - directionAt(skin, y, girth),
+          a = Math.atan2(at.x, at.z) - theta,
           aside = (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * wide) / 2;
         assert.ok(
           Math.abs(at.y - y) > halfH + b.size[1] / 2 || aside > halfW + b.size[2] / 2,
@@ -172,6 +179,8 @@ test('no pad presses on the hatch of a tank, whatever its size', () => {
         );
       }
     }
+  // (Some have no room for one between their rings and their fittings.)
+  assert.ok(seen > 15, `${seen} of 30 tanks have a hatch`);
 });
 test('no pad of any sample lies on lettering, a window, a door or a fitting', () => {
   for (const [id, [title]] of Object.entries(examples)) {

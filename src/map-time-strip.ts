@@ -71,7 +71,8 @@ export function mountMapTimeStrip(overlay: HTMLElement): MapTimeStrip {
     altitude = cell('高度', '現在の天体の基準面からの高度'),
     speed = cell('軌道速度', '現在の天体に対する軌道速度');
   const craft = document.createElement('div');
-  craft.className = 'mapCraft';
+  // (`full`: none of its cells is hidden. Asked in the style sheet, every change of any page element cost a new style of all.)
+  craft.className = 'mapCraft full';
   const inline = (label: string, tip: string) => {
     const box = document.createElement('div'),
       name = document.createElement('small'),
@@ -175,6 +176,7 @@ export function mountMapTimeStrip(overlay: HTMLElement): MapTimeStrip {
       if (cell) {
         // The clocks of the phone and the climb keep their places: the line only loses its middle cell.
         cell.hidden = !battery;
+        craft.classList.toggle('full', !!battery);
         cell.dataset.tone = battery?.empty ? 'danger' : battery?.low ? 'warn' : '';
         setTitle(
           cell,

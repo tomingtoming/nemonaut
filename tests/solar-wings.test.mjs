@@ -44,9 +44,17 @@ async function model(url) {
     )
   ).scene;
 }
+// (Without the drum of its drive, which reaches into the hull.)
 const boundsOf = o => {
   o.updateMatrixWorld(true);
-  return new T.Box3().setFromObject(o, true);
+  const box = new T.Box3(),
+    add = q => {
+      if (/^Reach/.test(q.name)) return;
+      if (q.isMesh) box.union(new T.Box3().setFromObject(q, true));
+      q.children.forEach(add);
+    };
+  add(o);
+  return box;
 };
 const near = (a, b, e, message) => assert.ok(Math.abs(a - b) <= e, `${message ?? ''} ${a} vs ${b}`);
 

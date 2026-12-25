@@ -74,3 +74,27 @@ test('A dark place and a bright one come out alike, the right way up, without br
   for (const p of [dark, bright]) assert.ok(p.top > p.bottom + 20, JSON.stringify(p));
   assert.ok(Math.abs(dark.top - bright.top) < 12);
 });
+test('The pool of a lamp by night keeps its marks', () => {
+  const {wide: width, high: height} = FRAME,
+    from = new Uint16Array(width * height * 4);
+  // A dark ground, and over a fifth of the picture a pool two hundred times as bright, stone and dust by turns.
+  for (let i = 0; i < width * height; i++) {
+    const pool = i % width < width / 5,
+      light = pool ? ((i >> 2) % 2 ? 0.6 : 0.3) : 0.003;
+    for (let c = 0; c < 3; c++) from[i * 4 + c] = T.DataUtils.toHalfFloat(light);
+  }
+  const image = {data: new Uint8ClampedArray(width * height * 4), width, height};
+  develop(from, image, 1);
+  const mean = odd => {
+    let sum = 0,
+      n = 0;
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width / 5; x++) {
+        const i = (height - 1 - y) * width + x;
+        if ((i >> 2) % 2 === odd) ((sum += image.data[(y * width + x) * 4]), n++);
+      }
+    return sum / n;
+  };
+  assert.ok(mean(1) < 235, `stone ${mean(1)}`);
+  assert.ok(mean(1) - mean(0) > 20, `${mean(1)} ${mean(0)}`);
+});

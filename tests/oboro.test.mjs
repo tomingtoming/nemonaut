@@ -9,6 +9,7 @@ import {CapsuleLanding} from '../dist/capsule-landing.js';
 import {bodyOrbitState, bodyState, sunward} from '../dist/celestial.js';
 import {centerOfMass} from '../dist/center-of-mass.js';
 import {keplerDrift} from '../dist/coast-orbit.js';
+import {flightOutcome} from '../dist/flight-result.js';
 import {flightGoal, shipStays} from '../dist/flight-guide.js';
 import {Flight} from '../dist/core.js';
 import {canControl} from '../dist/fleet.js';
@@ -220,15 +221,112 @@ test('Vesper: one press lets the probe go, it comes down by itself and works; it
     f.dispose();
   }
 });
+/** What the hint leads to by hand: the probe let go, the SAS set (or left, or switched off), full thrust. */
+function byHand(f, {sas, after, wait}) {
+  const run = seconds => {
+    for (let i = 0; i < seconds * 60; i++) f.step(1 / 60, {});
+  };
+  f.stageNext();
+  const ship = f.detached.at(-1);
+  assert.ok(f.parts.some(p => p.type === 'probeDeep') && ship.parts.some(p => p.type === 'dishLarge'));
+  run(after);
+  if (sas) f.sasMode = sas;
+  else f.sas = false;
+  run(wait);
+  f.throttle = 1;
+  run(45);
+  const o = bodyOrbitState(centerOfMass(ship), ship.vel, ship.universalTime),
+    broken = [...f.failureEvents, ...ship.failureEvents].map(e => e.type),
+    probe = bodyOrbitState(centerOfMass(f), f.vel, f.universalTime);
+  return {broken, stays: o.periapsis > 105000 && o.apoapsis < 700000, down: probe.periapsis < 0};
+}
+const HANDS = [
+  ...[0, 3, 8].map(after => ({sas: 'retrograde', after})),
+  {sas: 'hold', after: 0},
+  {sas: null, after: 0}
+].flatMap(hand => [0, 5, 20, 60].map(wait => ({...hand, wait})));
+test('The practice by hand: let go and braked at any time, the probe never meets its ship, which stays in orbit', () => {
+  for (const hand of HANDS) {
+    const f = new Flight(preset('oboro-probe'), 'oboro-orbit', 1000);
+    try {
+      for (let i = 0; i < 60; i++) f.step(1 / 60, {});
+      assert.deepEqual(byHand(f, hand), {broken: [], stays: true, down: true}, JSON.stringify(hand));
+    } finally {
+      f.dispose();
+    }
+  }
+});
+/** Vesper’s ship in its orbit, its launcher gone, its nose wherever the last burn left it. */
+function arrived() {
+  const f = new Flight(preset('oboro-expedition'), 'oboro-orbit', 1000);
+  while (!f.parts.every(p => p.type !== 'decoupler')) f.stageNext();
+  f.detached.splice(0).forEach(v => v.dispose());
+  return f;
+}
+test('Vesper at Oboro by hand as the hint says, SAS retrograde first: nothing meets, the ship stays', () => {
+  for (const hand of HANDS.filter(h => h.after === 3)) {
+    const f = arrived();
+    try {
+      assert.ok(shipStays(f.parts, f.stage));
+      f.sasMode = 'retrograde';
+      for (let i = 0; i < 90 * 60; i++) f.step(1 / 60, {});
+      assert.deepEqual(byHand(f, hand), {broken: [], stays: true, down: true}, JSON.stringify(hand));
+    } finally {
+      f.dispose();
+    }
+  }
+});
+test('The landing by itself lets Vesper’s probe go before it burns: the ship stays up as the relay', () => {
+  const f = arrived();
+  try {
+    f.step(1 / 60, {});
+    const landing = new CapsuleLanding();
+    landing.start(f, {target: null, touchdown: 0.7});
+    const r = flyLanding(f, landing, {most: 20000});
+    assert.equal(r.state, 'complete', r.message);
+    assert.ok(r.landed && !r.broken);
+    const ship = f.detached.find(v => v.parts.some(p => p.type === 'dishLarge')),
+      o = bodyOrbitState(centerOfMass(ship), ship.vel, ship.universalTime);
+    assert.ok(o.bodyId === 'oboro' && o.periapsis > 105000 && !ship.failureEvents.length && canControl(ship));
+  } finally {
+    f.dispose();
+  }
+});
+test('Struck by what it let go in space, a craft is not told of the wind', () => {
+  const advice = inSpace =>
+    flightOutcome({
+      ...{crashed: true, settled: null, flew: true, reached: new Set(), maxAltitude: 110000, time: 60},
+      ...{chute: true, chuteUsed: false, failure: {type: 'heatShieldSmall', cause: 'impact', speed: 14}},
+      struck: {name: 'Vesper Probe / 分離 1', speed: 14, parked: false, own: true, inSpace}
+    }).lines.at(-1);
+  assert.match(advice(true), /宇宙では.*離れる向き/);
+  assert.doesNotMatch(advice(true), /風/);
+  assert.match(advice(false), /風/);
+});
 test('Over Oboro the goal names the press that lets the probe go, while there is a ship to let it go from', () => {
   const ship = preset('oboro-probe'),
-    goal = (parts, stage, touch = false) =>
+    goal = (parts, stage, touch = false, more = {}) =>
       flightGoal({
         ...{rocket: true, started: true, reached: new Set(), touch, periapsis: 0, apoapsis: 0},
-        ...{about: OBORO, moon: 'orbit', chute: 'stowed', shipStays: shipStays(parts, stage)}
+        ...{
+          about: OBORO,
+          moon: 'orbit',
+          chute: 'stowed',
+          shipStays: shipStays(parts, stage),
+          facesBack: true,
+          ...more
+        }
       }).text;
   assert.match(goal(ship, -1), /オボロを回っています！ Spaceで探査機を放し/);
   assert.match(goal(ship, -1, true), /次段で探査機を放し/);
+  assert.match(goal(ship, -1, false, {facesBack: false}), /まずSASを「逆行」に/);
+  for (const moon of ['orbit', 'falling']) {
+    assert.match(
+      goal(ship.slice(0, 1), 0, false, {moon, chute: 'none', chuteLost: true}),
+      /^パラシュートを失いました/
+    );
+    assert.match(goal(ship.slice(0, 1), 0, false, {moon, chute: 'none'}), /^パラシュートがないと/);
+  }
   const f = new Flight(ship, 'oboro-orbit', 1000);
   try {
     f.stageNext();

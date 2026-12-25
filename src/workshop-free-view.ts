@@ -12,6 +12,18 @@ export interface FreeView {
 /** Room for the placement hint under the figures; a touch screen has none to give away. */
 const HINT = 44;
 export function freeView(root: Document = document): FreeView {
+  const view = measured(root);
+  if (root === globalThis.document) last = {view, at: performance.now()};
+  return view;
+}
+let last: {view: FreeView; at: number} | null = null;
+/**
+ * As it was measured last, which the hall does several times a second between pictures (workshop-centre.ts). To measure in the
+ * middle of a click makes the browser lay the page out on the spot, once for every line that was written before.
+ */
+export const recentView = (): FreeView =>
+  last && performance.now() - last.at < 700 ? last.view : freeView();
+function measured(root: Document): FreeView {
   const view = root.getElementById('viewport')?.getBoundingClientRect(),
     none = {left: 0, right: 0, top: 0, bottom: 0, metrics: 0};
   if (!view?.width || !view.height) return none;
@@ -23,6 +35,8 @@ export function freeView(root: Document = document): FreeView {
     bar = rect('header'),
     figures = rect('#viewport>.metrics'),
     library = rect('#library'),
+    // The paint panel stands where the library was, or beside it.
+    paint = root.body.classList.contains('touch') ? null : rect('#paintPanel'),
     tools = rect('#toolbar'),
     stages = rect('#stageDock'),
     // The window of a part: docked at the right edge, or a sheet of a phone.
@@ -51,7 +65,7 @@ export function freeView(root: Document = document): FreeView {
     tall = stages ? Math.min(1, (1.25 * stages.height) / Math.max(1, view.height - metrics - bottom)) : 0,
     atRight = (r: DOMRect | null) => (r && r !== sheet ? Math.max(0, view.right - r.left) : 0);
   return {
-    left: beside ? beside.right - view.left : 0,
+    left: Math.max(beside ? beside.right - view.left : 0, paint ? paint.right - view.left : 0),
     right: Math.max(atRight(stages) * tall, atRight(window)),
     top: metrics + (touch ? 0 : HINT),
     bottom,

@@ -61,7 +61,7 @@ import type {PilotRelease} from './pilot-release.js';
 import {takeoverControl, takeoverKey} from './pilot-takeover.js';
 import {comesHomeByChute} from './return-stages.js';
 import {landsByChute} from './planet-air.js';
-import {groundTime, hotGround} from './heat-clock.js';
+import {groundTime, heatClock, hotGround} from './heat-clock.js';
 import {crewed} from './fleet.js';
 import type {CelestialBody} from './celestial.js';
 import {formatDuration} from './orbit-plan.js';
@@ -130,7 +130,9 @@ const PLACES: readonly {id: string; name: string; point: SurfacePoint}[] = [
 /** What waits at a hot ground, said before the descent; '' elsewhere. */
 function heatText(f: Flight, body: CelestialBody): string {
   if (!hotGround(body)) return '';
-  const lasts = groundTime(f.parts, body),
+  // In that air already the clock over the flight says it, to the second.
+  if (heatClock(f)) return '';
+  const lasts = groundTime(f.parts, body, f),
     works =
       lasts === null
         ? ''

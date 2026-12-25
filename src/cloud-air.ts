@@ -201,50 +201,32 @@ vec3 cloudBeamed(vec3 d,float t){
   if(cloudLamp[0].w<=0.)return vec3(0.);
   return vec3(1.,.83,.56)*(cloudLamp[0].w*.0045*(cloudCone(d,t,cloudLamp[0],cloudBeam[0])+cloudCone(d,t,cloudLamp[1],cloudBeam[1])));
 }
-// The lamp on a place q metres from the eye with the normal n.
-vec3 cloudLit(vec3 q,vec3 n){
+// (Its light is spread as a headlamp's is, little of it on what lies close: by the inverse square alone the first two metres
+// burnt to white.)
+// The lamp on a place q metres from the eye with the normal n. ledge: the way (along the ground) to a slab beside it that
+// stands w metres higher, far metres off: what it hides from the lamp.
+vec3 cloudLit(vec3 q,vec3 n,vec3 up,vec4 ledge,float far,float soft){
   if(cloudLamp[0].w<=0.)return vec3(0.);
   float sum=0.;
   for(int i=0;i<2;i++){
     vec3 to=cloudLamp[i].xyz-q;float d2=max(dot(to,to),.05);to/=sqrt(d2);
-    sum+=smoothstep(cloudBeam[i].w-.02,1.-(1.-cloudBeam[i].w)*.25,dot(-to,cloudBeam[i].xyz))*max(dot(n,to)+.35,0.)/(1.35*(d2+14.));
+    sum+=smoothstep(cloudBeam[i].w-.02,1.-(1.-cloudBeam[i].w)*.25,dot(-to,cloudBeam[i].xyz))*max(dot(n,to)+.12,0.)/(1.12*(d2+40.))
+      *(1.-smoothstep(-soft,soft,ledge.w*max(dot(to,ledge.xyz),0.)/max(dot(to,up),.03)-far));
   }
   return vec3(1.,.84,.58)*(cloudLamp[0].w*sum);
 }
-// Plates of rock a few metres across at a place (m, wrapped at ${f(CLOUD_NEAR)}): how near a joint (0 on it, against a plate's
-// width), and a number of the plate's own. Laid out flat on the plane across which the ball is seen from the eye's place.
-uniform float cloudAxis;
-vec2 cloudPlates(vec3 q,vec2 bend,float wide){
-  vec2 p=(cloudAxis<.5?q.yz:cloudAxis<1.5?q.xz:q.xy)/wide+bend,c=floor(p),w=p-c;float a=9.,b=9.,id=0.;
-  for(int i=0;i<9;i++){
-    vec2 g=vec2(float(i%3)-1.,float(i/3)-1.);vec3 h=fract(vec3(mod(c+g,${f(CLOUD_NEAR)}/wide).xyx)*vec3(.1031,.103,.0973));h+=dot(h,h.yzx+33.33);
-    h=fract((h.xxy+h.yzz)*h.zyx);vec2 to=g+.02+.96*h.xy-w;float s=dot(to,to);
-    if(s<a){b=a;a=s;id=h.z;}else b=min(b,s);
-  }
-  return vec2(sqrt(b)-sqrt(a),id);
-}
-// The ground's colour, way from the eye (ball's axes), t metres off: slabs of dark rock with broken edges, paler dust between.
-vec3 cloudGround(vec3 way,float t,float px,float high,float steep,out float crack){
+// The ground's colour, way from the eye (ball's axes), t metres off: dark rock and paler dust.
+// (What is smaller than some hundred metres is dim-ground.ts's.)
+// s1: the broadest noise there, cloudNoise at 25600 m.
+vec3 cloudGround(float s1,vec3 way,float t,float px,float high,float steep,out float crack){
   vec3 q=cloudEye+way,qn=cloudNear+way;
-  float s1=cloudNoise(q,25600.,px),s2=cloudNoise(q,3200.,px*1.4),s3=t<8000.?cloudNoise(qn,400.,px):.5,dark=smoothstep(.4,.62,s1*.6+s2*.4);
+  float close=smoothstep(8.,90.,t),s2=cloudNoise(q,3200.,px*1.4),s3=t<8000.?cloudNoise(qn,400.,px):.5,dark=smoothstep(.4,.62,s1*.6+s2*.4);
   // On the highland the rock is older and paler, and lies in bands along its folds.
   float up_=smoothstep(1800.,3600.,high);dark=mix(dark,.25+.5*smoothstep(.42,.58,s2),up_);
   crack=smoothstep(.03,0.,abs(s2-.5))*smoothstep(2500.,600.,t)+smoothstep(.035,0.,abs(s3-.5))*smoothstep(700.,120.,t);
+  // (From close by these are too soft to be cracks: the slabs take over.)
+  crack*=mix(.25,1.,close);
   float tone=.7+.6*s3;
-  if(t<400.){
-    float s4=cloudNoise(qn,50.,px),near=smoothstep(400.,60.,t);tone*=mix(1.,.62+.76*s4,near);
-    if(t<220.){
-      // Slabs, their joints open where the ground is broken and full of dust elsewhere.
-      vec2 slab=cloudPlates(qn,(textureLod(noiseA,qn/50.,4.).yz-.5)*1.2,6.25);float by=smoothstep(220.,50.,t),open=smoothstep(.34,.56,s3*.4+textureLod(noiseA,qn/50.,3.).x*.6);
-      tone*=mix(1.,.8+.4*slab.y,by*(.2+.8*open));crack+=(.12+.75*open)*by*smoothstep(.05+px*.3,.0,slab.x-.015)*min(1.,.25/max(px,.05));
-    }
-#if CLOUD_STEPS>1
-    if(t<60.){
-      float s5=cloudNoise(qn,6.25,px),by=smoothstep(60.,8.,t);
-      tone*=mix(1.,.6+.8*s5,by);
-    }
-#endif
-  }
   crack=min(crack,1.);
   // (Where it is steep the dust has slid off.)
   dark=max(dark,smoothstep(.12,.3,steep));
@@ -287,7 +269,7 @@ vec3 cloudUnder(vec3 d,vec3 up,vec3 own,float a,float pixel,out float reach){
     if(q0>0.){
       // (In this form a height of a metre is not lost beside a radius of hundreds of kilometres.)
       float t=ag*(2.*rg+ag)/(-r*m+sqrt(q0)),px=t*pixel,crack;
-      col=cloudGround(own*t,t,px,0.,0.,crack)*cloudDaylight(0.)*cloudShade(d*t-cloudCraft.xyz,up);
+      col=cloudGround(cloudNoise(cloudEye+own*t,25600.,px),own*t,t,px,0.,0.,crack)*cloudDaylight(0.)*cloudShade(d*t-cloudCraft.xyz,up);
       path=cloudMurkPath(a,0.,t);reach=t;
     }
   }

@@ -35,6 +35,9 @@ export interface CaptureBurnEstimate {
   acceleration: number;
   enough: boolean;
   achievableDeltaV: number;
+  /** Of a burn that runs through several stages (staged-burn.ts): how many, and its acceleration `t` seconds on. */
+  stages?: number;
+  push?: (t: number) => number;
 }
 export interface LunarCapturePlan {
   time: number;
@@ -117,7 +120,7 @@ function staysAfter(
     vel = start.velocity;
   for (let i = 0; i < n; i++) {
     const now = midTime - burn.duration / 2 + i * dt,
-      push = burn.thrust / (mass - (burn.fuelRequired * (i + 0.5)) / n),
+      push = burn.push?.((i + 0.5) * dt) ?? burn.thrust / (mass - (burn.fuelRequired * (i + 0.5)) / n),
       next = advanceCelestialOrbit(pos, vel, direction.clone().multiplyScalar(push), dt, now);
     pos = next.pos;
     vel = next.vel;
@@ -125,7 +128,11 @@ function staysAfter(
   const o = bodyOrbitState(pos, vel, midTime + burn.duration / 2);
   return circlesMoon(o) && o.periapsis > clearHeight(o.body);
 }
-export function lunarCapturePlan(vessel: LunarCaptureVessel): LunarCapturePlan {
+/** `across`: the same burn through the stages after the lit one, where that does not hold it (staged-burn.ts). */
+export function lunarCapturePlan(
+  vessel: LunarCaptureVessel,
+  across?: (deltaV: number) => {burn: CaptureBurnEstimate; why: string}
+): LunarCapturePlan {
   const time = vessel.universalTime,
     pos = centerOfMass(vessel),
     orbit = bodyOrbitState(pos, vessel.vel, time);
@@ -150,7 +157,7 @@ export function lunarCapturePlan(vessel: LunarCaptureVessel): LunarCapturePlan {
   if (peri.deltaV === null) throw Error('近点での減速量を求められません');
   const deltaV = -peri.deltaV;
   if (!(deltaV > 0.5)) throw Error('近点での減速量を求められません');
-  const burn = captureBurnEstimate(vessel, deltaV),
+  const {burn, why} = across?.(deltaV) ?? {burn: captureBurnEstimate(vessel, deltaV), why: ''},
     midTime = time + peri.time,
     startTime = midTime - burn.duration / 2;
   const at = coastDrift(pos, vessel.vel, time, peri.time),
@@ -160,7 +167,10 @@ export function lunarCapturePlan(vessel: LunarCaptureVessel): LunarCapturePlan {
     afterVelocity = at.velocity.clone().add(impulse),
     afterOrbit = bodyOrbitState(at.position, afterVelocity, midTime);
   const warnings: string[] = [];
-  if (!burn.enough) warnings.push('現在の点火段では推進剤または噴射時間が不足');
+  if (!burn.enough)
+    warnings.push(
+      '現在の点火段では推進剤または噴射時間が不足' + (why && '。自動では次段へ進めません：' + why)
+    );
   if (startTime - time < 60) warnings.push('噴射開始までの姿勢調整時間が不足（60秒必要）');
   const localScale = Math.sqrt((moon.radius + orbit.periapsis) ** 3 / moon.mu);
   // At a planet hundreds of metres a second have to go: a long burn is flown ahead rather than refused.
@@ -204,7 +214,8 @@ export function captureNode(
       midTime: plan.midTime,
       duration: plan.burn.duration,
       deltaV: plan.deltaV,
-      periapsis: plan.periapsis
+      periapsis: plan.periapsis,
+      ...(plan.burn.stages && {staged: true as const})
     }
   };
 }

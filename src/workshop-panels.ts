@@ -32,10 +32,19 @@ export function partById<P extends {id: string}>(list: readonly P[], id: string 
   if (!p) throw Error('部品が見つかりません: ' + id);
   return p;
 }
+let treeOpens = false;
+/** The list of all parts; written only while it is open, and when it is opened. */
 export function renderAssemblyTree() {
   const panel = $('#assemblyTree', 'details'),
     list = $('#assemblyTreeRows', 'ol');
+  if (!treeOpens) panel.addEventListener('toggle', renderAssemblyTree);
+  treeOpens = true;
   panel.hidden = !!state.flight;
+  $('#assemblyTreeCount', 'b').textContent = String(state.parts.length);
+  if (!panel.open && !state.flight) {
+    if (list.childElementCount) list.replaceChildren();
+    return;
+  }
   const scroll = list.scrollTop;
   list.replaceChildren();
   if (state.flight) return;
@@ -64,7 +73,6 @@ export function renderAssemblyTree() {
     list.append(row);
   }
   list.scrollTop = scroll;
-  $('#assemblyTreeCount', 'b').textContent = String(state.parts.length);
 }
 export function clearInterferenceHighlight() {
   const {fuelOverlay, interferenceOverlay} = workshopOverlays();

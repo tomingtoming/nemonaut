@@ -21,15 +21,26 @@ const thrown = (n: number): number => {
 /** What a pixel is worth, of a half float or of a byte. */
 const reader = (from: Uint16Array | Uint8Array): ((i: number) => number) =>
   from instanceof Uint16Array ? i => values[from[i] >> 5] : i => (from[i] / 255) ** 2.2;
-/** The gain that brings the picture's middle light to the middle of the scale. */
+/** Light this many times the middle of the scale still shows its marks. */
+const BURNT = 1.6;
+/**
+ * The gain that brings the picture's middle light to the middle of the scale; less where a good part of the picture (a
+ * lamp's pool by night) would then burn to white.
+ */
 export function autoExposure(from: Uint16Array | Uint8Array): number {
   const read = reader(from);
-  let sum = 0,
-    n = 0;
+  const lights: number[] = [];
+  let sum = 0;
   // (Every eleventh pixel tells as much as all of them.)
-  for (let i = 0; i < from.length; i += 44, n++)
-    sum += Math.log(1e-5 + 0.21 * read(i) + 0.72 * read(i + 1) + 0.07 * read(i + 2));
-  return Math.min(MOST, Math.max(LEAST, KEY / Math.exp(sum / Math.max(1, n))));
+  for (let i = 0; i < from.length; i += 44) {
+    const light = 0.21 * read(i) + 0.72 * read(i + 1) + 0.07 * read(i + 2);
+    lights.push(light);
+    sum += Math.log(1e-5 + light);
+  }
+  lights.sort((a, b) => a - b);
+  const middle = KEY / Math.exp(sum / Math.max(1, lights.length)),
+    high = (lights[Math.floor(lights.length * 0.94)] ?? 0) * middle;
+  return Math.min(MOST, Math.max(LEAST, middle * Math.min(1, (BURNT / Math.max(high, 1e-6)) ** 0.85)));
 }
 /** `from`: linear light, lowest row first, four values a pixel. `seed` makes the grain of each picture its own. */
 export function develop(

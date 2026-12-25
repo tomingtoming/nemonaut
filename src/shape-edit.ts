@@ -1,6 +1,7 @@
 // One change of a placed part's shape by hand, from the first touch of a slider or a handle to its release: the
 // craft follows live (only what changes is drawn again), and the whole of it is one undo step. No import-time
 // side effects; the sliders (shape-panel.ts) and the handles in the hall (shape-handles.ts) drive it.
+import {spoil} from './craft-rebuild.js';
 import * as T from 'three';
 import {descendants, type FlightPart} from './core.js';
 import {partPointToVessel} from './part-frame.js';
@@ -85,6 +86,7 @@ function redraw(before: readonly FlightPart[], after: readonly FlightPart[]) {
       object.rotation.set(...p.r);
       continue;
     }
+    spoil(object);
     const {shape} = p,
       pulled = shape && pulledPart(p, object);
     if (object && pulled) {

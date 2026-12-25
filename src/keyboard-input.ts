@@ -2,6 +2,7 @@
 // save/load, and the arrow keys that orbit the camera. No import-time side effects except creating the held
 // arrow set; app.ts calls wireKeyboard and wireCameraKeys at the original places (the docking autopilot's
 // capture listener is registered between them by initDockingUi).
+import {cancelSlide} from './workshop-slide.js';
 import {
   flapControl,
   spoilerControl,
@@ -38,6 +39,7 @@ import {deleteSection, toggleOutline} from './shape-handles.js';
 import {cancelPlacement, discardCarried, freePlacement, pickUp, turnPlacement} from './workshop-place.js';
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
+import {sayNextNumber} from './symmetry-field.js';
 import {toggleOrbitMap, orbitMapSelectionKey, orbitMapOpen} from './orbit-map-ui.js';
 import {keys} from './flight-shared.js';
 import {flightPanels, partWindowPanels} from './flight-panels.js';
@@ -212,7 +214,7 @@ export function wireKeyboard() {
       e.preventDefault();
       undo();
     } else if (e.code === 'Escape') {
-      if (cancelPull() || cancelGizmoDrag()) return;
+      if (cancelPull() || cancelGizmoDrag() || cancelSlide()) return;
       if (!state.placing && partWindowPanels().designPartWindows.closeLast()) return;
       if (!state.placing && toggleOutline(true)) return;
       cancelPlacement();
@@ -228,8 +230,10 @@ export function wireKeyboard() {
       pickUp(copied, true);
     } else if (e.code === 'KeyG') setMode('translate');
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyR') workshopSymmetry().toggle();
-    else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyX') workshopSymmetry().cycle(e.shiftKey);
-    else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyV') workshopSymmetry().toggleAxis();
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyX') {
+      workshopSymmetry().cycle(e.shiftKey);
+      sayNextNumber();
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyV') workshopSymmetry().toggleAxis();
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyC') {
       $('#snap', 'input').checked = !$('#snap', 'input').checked;
       applySnap();

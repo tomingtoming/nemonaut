@@ -46,6 +46,8 @@ import {
   standing
 } from './smart-snap.js';
 import {hideGuides, showGuides} from './placement-guide.js';
+import {hintSpot, type HintBox} from './hint-place.js';
+import {secondViewPlace} from './second-view.js';
 import {followHand, handOnView, keepInView, lookAtPart} from './workshop-view.js';
 import {assemblyInterferences} from './assembly-interference.js';
 import {assetBounds} from './asset-loader.js';
@@ -75,7 +77,7 @@ import {onShapeHandle} from './shape-handles.js';
 import {descendants} from './core.js';
 import {normalizeSymmetry} from './symmetry.js';
 import {state} from './app-state.js';
-import {freeView} from './workshop-free-view.js';
+import {recentView} from './workshop-free-view.js';
 import {idleWork} from './idle-work.js';
 import {PartOutline} from './part-outline.js';
 import {hooks} from './app-hooks.js';
@@ -95,6 +97,19 @@ import {gearStrip, zoneOf} from './gear-strip.js';
 import {groundOf, tooShort, type GearZone} from './gear-zone.js';
 import {closedEnd, fitBody, fitShell, sectionAt, withEnd, wrapEngine} from './shape-fit.js';
 import {neighbourAt, sameSection} from './shape-neighbours.js';
+import {
+  closeJoint,
+  goesBetween,
+  insertBetween,
+  jointOnParent,
+  openJoint,
+  poseOnJoint,
+  shapeBetween,
+  sidesOf,
+  type StackJoint
+} from './insert-between.js';
+import {beginSlide, cancelSlide, endSlide, sliding, stepSlide} from './workshop-slide.js';
+import {outlining} from './outline-handles.js';
 import {completeShapes, reshape, uprightShape} from './reshape.js';
 import {snapshot, checkpoint} from './workshop-undo.js';
 import {partById, clearInterferenceHighlight} from './workshop-panels.js';
@@ -156,8 +171,8 @@ const symmetryAxis = (): SymmetryAxisMode =>
   $('#symmetryAxis', 'button').dataset.axis === 'parent' ? 'parent' : 'vessel';
 /** The placement hint: click on the desktop, tap on touch. The Esc keycap is part of the hint box (index.html). */
 function placementHint(subject: string) {
-  const {metrics} = freeView();
-  if (metrics) $('#viewport', 'section').style.setProperty('--under-metrics', metrics + 8 + 'px');
+  const {metrics} = recentView();
+  if (metrics) $('#placement', 'div').style.setProperty('--under-metrics', metrics + 8 + 'px');
   placementLabel().textContent = touchUi()
     ? subject + ' · 取付位置をタップ'
     : subject + ' · 取付位置をクリック ';
@@ -165,19 +180,64 @@ function placementHint(subject: string) {
 }
 /** The hint stands under the figures, or over the tool bar when a free end or the pointer is where it would be. */
 function clearHint(top: number) {
+  hintTop = top;
+  if (hintAsked) return;
+  // (Measured once, just before the picture: every measure after a new text lays the whole page out.)
+  hintAsked = true;
+  requestAnimationFrame(() => {
+    hintAsked = false;
+    if (state.placing) settleHint(hintTop);
+  });
+}
+let hintTop = 0,
+  hintAsked = false;
+/** What the hint does not lie on, nor under. The second view keeps its place while it is not shown. */
+const BESIDE_HINT =
+  '#library,#toolbar,#buildSteps,#stageDock,#panelDock button,.viewactions,#viewport>.metrics,#paintPanel,.floatingWindow';
+let besideHint: HintBox[] = [],
+  besideAt = -Infinity;
+/** Finds the hint a row of its own (hint-place.ts); a phone's stands where its layout puts it. */
+function settleHint(top: number) {
+  if (touchUi()) return;
   const hint = $('#placement', 'div'),
     {canvas, markers} = sceneCore(),
     view = canvas.getBoundingClientRect(),
-    middle = view.left + view.width / 2,
-    half = hint.offsetWidth / 2 + 30,
-    covers = ({x, y}: {x: number; y: number}) =>
-      Math.abs(x - middle) < half && y > view.top + top - 40 && y < view.top + top + hint.offsetHeight + 70;
-  hint.classList.toggle(
-    'low',
-    !touchUi() &&
-      ((!!aim && covers({x: aim.clientX, y: aim.clientY})) ||
-        markers.children.some(m => covers(onScreen(m.position)) && vector.z < 1))
-  );
+    now = performance.now();
+  if (now - besideAt > 250) {
+    besideAt = now;
+    besideHint = [...document.querySelectorAll<HTMLElement>(BESIDE_HINT)]
+      .map(e => e.getBoundingClientRect())
+      .filter(r => r.width && r.height);
+    const second = secondViewPlace();
+    if (second) besideHint.push(second);
+  }
+  Object.assign(hint.style, {left: '0', width: 'max-content', maxWidth: 'none', transform: 'none'});
+  const wide = hint.offsetWidth + 1,
+    line = hint.offsetHeight,
+    left = Math.max(view.left, $('#library', 'aside').getBoundingClientRect().right) + 8,
+    edge = $('#stageDock', 'div').getBoundingClientRect(),
+    right = (edge.width ? edge.left : view.right) - 8,
+    tools = $('#toolbar', 'div').getBoundingClientRect().top - 8,
+    steps = (document.getElementById('buildSteps')?.getBoundingClientRect().top || tools) - 8,
+    points = markers.children.map(m => onScreen(m.position)).filter(() => vector.z < 1);
+  if (aim) points.push({x: aim.clientX, y: aim.clientY});
+  const rows = (high: number): HintBox[] =>
+    [view.top + top, tools - high, steps - high].map(y => ({left, right, top: y, bottom: y + high}));
+  let high = line,
+    spot = hintSpot(rows(high), besideHint, points, wide);
+  for (let lines = 2; lines < 4 && spot && spot.width * (lines - 1) < wide; lines++) {
+    high = line * lines;
+    spot = hintSpot(rows(high), besideHint, points, wide) ?? spot;
+  }
+  if (!spot) {
+    // Nowhere is there room: the place the style sheet gives it.
+    Object.assign(hint.style, {left: '', width: '', maxWidth: '', transform: '', top: ''});
+    return;
+  }
+  hint.style.left = spot.left - view.left + 'px';
+  hint.style.width = spot.width + 'px';
+  // (By its real height: it stands on the bar, not a line over it.)
+  hint.style.top = rows(hint.offsetHeight)[spot.row].top - view.top + 'px';
 }
 /** Where the pointer holds a part, for the view that slides along with it (workshop-view.ts). */
 const heldAt = (): {x: number; y: number} | null =>
@@ -364,6 +424,9 @@ function setFreeHand(on: boolean) {
   $('#placementFree', 'button').setAttribute('aria-pressed', String(on));
 }
 export function cancelPlacement() {
+  cancelSlide();
+  makeRoom(null);
+  between = null;
   const {placementCopies} = selectionOverlays();
   for (const copy of [...placementCopies.children]) dropCopy(copy);
   placementCopies.clear();
@@ -605,7 +668,7 @@ function refusePlacement(message: string, at: T.Vector3 | null = null) {
   showClash(null);
   updatePlacementCopies();
   placementLabel().textContent = touchUi() ? message : message + ' ';
-  clearHint(freeView().metrics + 8);
+  clearHint(recentView().metrics + 8);
 }
 /** Free height (m) under the first part of a new craft: a tank and an engine fit in the vertical bay. */
 const FIRST_HEIGHT = {vab: 3.5, sph: 1.5};
@@ -713,6 +776,8 @@ function runsThrough(a: FlightPart | undefined, b: FlightPart | undefined): bool
 }
 /** Whether a part placed by the shown pose stands in others than the one it is attached to: those others. */
 function overlapping(created: readonly FlightPart[]): FlightPart[] {
+  // (Between two others nothing is stood in: they make room.)
+  if (between) return [];
   const ids = new Set(created.map(p => p.id)),
     parents = new Set(created.map(p => p.parent)),
     rest = state.parts.filter(p => !ids.has(p.id) && !state.movingBranch?.ids.has(p.id)),
@@ -792,6 +857,8 @@ interface Placed {
   shape?: PartShape;
   /** The shaped body it joins closes in on it: that part and its new shape. */
   host?: {id: string; shape: PartShape};
+  /** It goes into this joint, and what hangs there moves on. */
+  between?: StackJoint;
 }
 /** A pose turned by the player about the point it touches. */
 function turnAbout(at: T.Vector3, pose: {pos: T.Vector3; q: T.Quaternion}) {
@@ -1311,6 +1378,108 @@ function onDot({id, index}: {id: string; index: number}, at: Aim): boolean {
     seen = onScreen(position);
   return Math.hypot(seen.x - at.clientX, seen.y - at.clientY) <= Math.max(DOT_PRESS, DOT / pixel(position));
 }
+/** Pixels from a joint's middle, and from the line round it, within which the carried part goes in between; more once it is there. */
+const JOINT = {dot: 22, hidden: 10, rim: 9, stay: 2.2};
+/** The joint of two parts of the stack that the pointer means, for a part with two open ends. */
+function jointUnderPointer(held: Shaped, at: Aim, hit: Hit | null): StackJoint | null {
+  const {camera} = sceneCore(),
+    right = new T.Vector3(1, 0, 0).applyQuaternion(camera.quaternion),
+    // (A part that may as well stand on the skin has to be aimed at the joint itself.)
+    rim = seatOf(held) === 'ends' ? JOINT.rim : 0;
+  const draft = state.branchDraft,
+    inside = draft && occupiedNodes(draft.parts);
+  // A sub-assembly whose far end is taken by a part of its own has no end for what comes after it.
+  if (draft && inside && [0, 1].some(i => !nodeAvailable(inside, draft.rootId, i))) return null;
+  let best: StackJoint | null = null,
+    least = Infinity;
+  for (const child of state.parts) {
+    if (state.movingBranch?.ids.has(child.id)) continue;
+    const joint = jointOnParent(state.parts, child),
+      parent = joint && state.parts.find(p => p.id === joint.parent);
+    if (!joint || !parent || state.movingBranch?.ids.has(parent.id)) continue;
+    if (!goesBetween(held, parent, joint.parentNode)) continue;
+    const {position} = nodePose(parent, joint.parentNode),
+      middle = onScreen(position);
+    if (vector.z > 1) continue;
+    const radius = endRadius(parent, joint.parentNode),
+      edge = onScreen(position.clone().addScaledVector(right, radius)),
+      wide = Math.hypot(edge.x - middle.x, edge.y - middle.y),
+      stays = between?.child === joint.child ? JOINT.stay : 1,
+      along = new T.Vector3(0, 1, 0).applyQuaternion(partObject(parent.id).quaternion),
+      up = onScreen(position.clone().addScaledVector(along, 0.1)),
+      long = Math.hypot(up.x - middle.x, up.y - middle.y) || 1,
+      by = {x: at.clientX - middle.x, y: at.clientY - middle.y},
+      // How far from the plane of the joint, and across it, on the screen.
+      off = Math.abs((by.x * (up.x - middle.x) + by.y * (up.y - middle.y)) / long),
+      away = Math.hypot(by.x, by.y);
+    if (away > JOINT.dot * stays && !(off < rim * stays && away < wide + 6)) continue;
+    // Behind another part it is not meant, but for its very middle (as with the dots of free ends).
+    if (
+      away > JOINT.hidden &&
+      hit &&
+      hit.id !== parent.id &&
+      hit.id !== child.id &&
+      hit.distance < camera.position.distanceTo(position) - 1.6 * radius
+    )
+      continue;
+    if (off + 0.2 * away < least) {
+      least = off + 0.2 * away;
+      best = joint;
+    }
+  }
+  return best;
+}
+/** The carried part in a joint: on the parent's end, with the sections of both sides where its shape leads from one to the other. */
+function intoJoint(held: Shaped, joint: StackJoint): Placed {
+  const parent = partById(state.parts, joint.parent),
+    [on, to] = sidesOf(state.parts, joint),
+    {normal, position} = nodePose(parent, joint.parentNode),
+    q = nodePlacementRotation(held, normal, partObject(parent.id).quaternion).premultiply(turned),
+    {own} = facingNode(held, q, normal),
+    shape = state.branchDraft ? held.shape : shapeBetween(held.shape, own, on, to),
+    worn: Shaped = {type: held.type, shape},
+    across = new T.Vector3(1, 0, 0).applyQuaternion(sceneCore().camera.quaternion),
+    radius = endRadius(parent, joint.parentNode) + 0.5;
+  return {
+    pos: poseOnJoint(state.parts, joint, worn, own, q),
+    q,
+    parent: joint.parent,
+    attachment: {mode: 'node', parentNode: joint.parentNode, ownNode: own},
+    ...(shape && {shape}),
+    between: joint,
+    marks: [
+      {
+        label: 'あいだに入れる',
+        from: position.clone().addScaledVector(across, -radius),
+        to: position.clone().addScaledVector(across, radius)
+      }
+    ]
+  };
+}
+/** The joint the shown pose goes into, and the objects that have made room for it. */
+let between: StackJoint | null = null,
+  parted: readonly string[] = [];
+/** Shows what hangs in the joint moved on by the length of the carried part, or everything back in its place. */
+function makeRoom(pose: {pos: T.Vector3; q: T.Quaternion} | null) {
+  for (const id of parted) {
+    const p = state.parts.find(q => q.id === id);
+    if (p) objects.get(id)?.position.fromArray(p.p);
+  }
+  parted = [];
+  const child = between && state.parts.find(p => p.id === between?.child),
+    parent = between && state.parts.find(p => p.id === between?.parent);
+  if (!between || !child || !parent || !pose) return;
+  const held = heldPart(),
+    out = nodePose(parent, between.parentNode).normal,
+    long = Math.abs(
+      new T.Vector3(...nodePoint(nodes(held)[0]))
+        .sub(new T.Vector3(...nodePoint(nodes(held)[1])))
+        .applyQuaternion(pose.q)
+        .dot(out)
+    );
+  parted = [...descendants(state.parts, child.id)];
+  for (const id of parted) objects.get(id)?.position.addScaledVector(out, long);
+}
 /** Where the carried part goes for a pointer over the craft; null: nowhere here. */
 function placeOn(held: Shaped, at: Aim, free: boolean): Placed | null {
   const used = occupiedNodes(state.parts.filter(p => !state.movingBranch?.ids.has(p.id))),
@@ -1354,6 +1523,8 @@ function placeOn(held: Shaped, at: Aim, free: boolean): Placed | null {
   // A dot that is clicked is meant, whatever else could be here.
   const dot = endUnderPointer(at, held, used, hit, false);
   if (dot && onDot(dot, at)) return onNode(held, dot);
+  const joint = jointUnderPointer(held, at, hit);
+  if (joint) return intoJoint(held, joint);
   const engine = state.branchDraft ? null : inCluster(held, used, hit);
   if (engine) return engine;
   const node =
@@ -1436,9 +1607,30 @@ const onBelly = (held: Shaped, pos: T.Vector3): boolean =>
     state.parts.filter(p => !state.movingBranch?.ids.has(p.id)),
     pos.y - Math.min(spec(held).size[1], spec(held).size[2]) / 2
   );
+/** Where the hand and the camera were when the pose that is shown was found. */
+let posed = '';
+const poseKey = (e: Aim): string => {
+    const {camera} = sceneCore();
+    return JSON.stringify([
+      e.clientX,
+      e.clientY,
+      e.altKey,
+      freeHand,
+      state.parts.length,
+      turned.toArray(),
+      camera.position.toArray(),
+      camera.quaternion.toArray(),
+      camera.zoom,
+      camera.view?.offsetX,
+      camera.view?.offsetY
+    ]);
+  },
+  posedAt = (e: Aim): boolean => !!state.pendingPose && posed === poseKey(e);
 function posePlacement(e: Aim) {
   if (!state.placing) return;
   aim = {clientX: e.clientX, clientY: e.clientY, altKey: e.altKey};
+  posed = poseKey(e);
+  makeRoom(null);
   pointer(e);
   const draft = state.branchDraft,
     // Asked with the shape it was taken with; what it wears depends on where it is held.
@@ -1446,7 +1638,10 @@ function posePlacement(e: Aim) {
     free = e.altKey || freeHand,
     craft = state.parts.some(p => !state.movingBranch?.ids.has(p.id)),
     placed = craft ? placeOn(held, e, free) : null,
+    // (The last joint is remembered up to here: it lets go less easily than it takes.)
+    into = placed?.between ?? null,
     shape = draft ? wear(undefined) : wear(placed?.shape ?? chosenShape);
+  between = into;
   let pos: T.Vector3, q: T.Quaternion, parent: string | null, attachment: PartAttachment;
   if (placed) ({pos, q, parent, attachment} = placed);
   else {
@@ -1503,6 +1698,7 @@ function posePlacement(e: Aim) {
   refusal = '';
   state.pendingPose = {pos, q, parent, attachment};
   hostShape = placed?.host ?? null;
+  makeRoom(state.pendingPose);
   showGuides(placed?.marks ?? [], e);
   const target = state.parts.find(p => p.id === parent),
     joint =
@@ -1567,9 +1763,11 @@ export function freePlacement(altKey: boolean): void {
 /** Where the shown pose puts the part, for the hint. */
 function placementWhere(pose: NonNullable<typeof state.pendingPose>): string {
   if (!state.parts.length) return '最初の部品';
+  if (between) return 'あいだに入り、その先が動きます';
   const where = attachedWhere(pose);
   return where ? WHERE[where][0] : '機体から離して置きます';
 }
+const BETWEEN = ' をあいだに入れました';
 /** Puts the carried part where it is shown; `keep` leaves another one of it in the hand. */
 function place(keep = false) {
   if (!state.pendingPose) {
@@ -1588,9 +1786,12 @@ function place(keep = false) {
         met = overlapping(posedParts(pose)),
         before = new Set(state.parts.map(p => p.id)),
         rotation = new T.Euler().setFromQuaternion(pose.q),
-        result = moved
+        joint = between,
+        // Into a joint: it is opened, and closed again round what has been put there.
+        craft = joint ? openJoint(state.parts, joint) : state.parts,
+        put = moved
           ? moveLinkedBranch(
-              state.parts,
+              craft,
               moved.id,
               {
                 position: pose.pos.toArray(),
@@ -1598,16 +1799,17 @@ function place(keep = false) {
                 parent: pose.parent,
                 attachment: pose.attachment
               },
-              moved.linked
+              moved.linked && !joint
             )
           : placeSymmetricBranch(
-              state.parts,
+              craft,
               state.branchDraft,
               pose,
-              symmetryMode(),
+              joint ? '1' : symmetryMode(),
               state.bayMode,
               symmetryAxis()
             ),
+        result = joint ? {...put, parts: closeJoint(put.parts, joint, put.rootId)} : put,
         again = keep && !moved && aside < 0;
       checkpoint();
       state.parts = result.parts;
@@ -1620,7 +1822,13 @@ function place(keep = false) {
       keepInView(moved ? [result.rootId] : result.parts.filter(p => !before.has(p.id)).map(p => p.id));
       notify(
         subject +
-          (!before.size ? ' を置きました' : where ? WHERE[where][1] : ' を離して置きました') +
+          (joint
+            ? BETWEEN
+            : !before.size
+              ? ' を置きました'
+              : where
+                ? WHERE[where][1]
+                : ' を離して置きました') +
           ('alone' in result && result.alone ? ' · 対称の組からは外れました' : '') +
           overlapWords(met)
       );
@@ -1630,6 +1838,37 @@ function place(keep = false) {
     return;
   }
   const held = heldPart();
+  if (between && state.pendingPose.attachment.ownNode !== undefined) {
+    try {
+      const {pos, q, attachment} = state.pendingPose,
+        made = insertBetween(
+          state.parts,
+          between,
+          {...held, pos, q, own: attachment.ownNode ?? 0},
+          {linked: state.linkSymmetry}
+        );
+      checkpoint();
+      // (Its stage is found as for any other part that is put on.)
+      const added = made.parts.filter(p => made.ids.includes(p.id)),
+        stages = placementStages(
+          made.parts.filter(p => !made.ids.includes(p.id)),
+          added
+        ),
+        stage = new Map([...stages.parts, ...stages.created].map(p => [p.id, p.stage]));
+      state.parts = made.parts.map(p => ({...p, stage: stage.get(p.id) ?? p.stage}));
+      state.selected = made.ids[0];
+      hooks.rebuild();
+      if (keep) {
+        between = null;
+        showNodes();
+      } else cancelPlacement();
+      notify(partName(held) + ' ×' + made.ids.length + BETWEEN);
+      keepInView(made.ids);
+    } catch (e) {
+      notify(errorMessage(e));
+    }
+    return;
+  }
   let created;
   try {
     created = symmetricParts(
@@ -1733,8 +1972,31 @@ function startCarrying(e: PointerEvent) {
     if (!branch) return;
     if (gripCopies) carryBranch(branch);
     else carryBranch(branch, grip.aside);
-  } else pickUp(grip.part, gripCopies);
+  } else {
+    const {part} = grip,
+      from = state.pointerDown;
+    if (!gripCopies && from && gripAt && beginSlide(part, from, gripAt)) {
+      grip = null;
+      hooks.select(part);
+      sceneCore().canvas.setPointerCapture(e.pointerId);
+      slideOn(e);
+      return;
+    }
+    pickUp(part, gripCopies);
+  }
   grip = null;
+  if (!state.placing) return;
+  setCarrying(true);
+  sceneCore().canvas.setPointerCapture(e.pointerId);
+}
+/** Where on the part the button went down. */
+let gripAt: T.Vector3 | null = null;
+/** The part slides on; gone too far from where it can stand, it comes off into the hand. */
+function slideOn(e: PointerEvent) {
+  const id = state.selected;
+  if (stepSlide(e) === 'on' || !id) return;
+  cancelSlide();
+  pickUp(id, false);
   if (!state.placing) return;
   setCarrying(true);
   sceneCore().canvas.setPointerCapture(e.pointerId);
@@ -1813,11 +2075,14 @@ export function wirePlacement() {
       state.flight ||
       state.placing ||
       gizmo.axis ||
-      painting()
+      painting() ||
+      // The outline is pulled by its marks: a press beside them takes nothing off the craft.
+      outlining()
     )
       return;
     pointer(e);
     const thing = gripped(hitThing());
+    gripAt = hitPart()?.point.clone() ?? null;
     if (isCraftRoot(thing) && !e.altKey) return;
     grip = thing;
     gripCopies = copyAlt = e.altKey;
@@ -1845,14 +2110,23 @@ export function wirePlacement() {
     )
       startCarrying(e);
     if (!e.altKey) copyAlt = false;
+    if (sliding()) {
+      slideOn(e);
+      if (sliding()) return;
+    }
     posePlacement(handAim(e));
   });
   canvas.addEventListener('pointercancel', () => {
     grip = null;
+    cancelSlide();
     if (carrying) cancelPlacement();
   });
   canvas.addEventListener('pointerup', e => {
     grip = null;
+    if (sliding() && e.button === 0) {
+      endSlide();
+      return;
+    }
     if (carrying && e.button === 0) {
       stopCarrying(e);
       return;
@@ -1871,7 +2145,8 @@ export function wirePlacement() {
         touchPlace(e);
         return;
       }
-      posePlacement(handAim(e));
+      // (Where it was shown a moment ago is where it goes: not all of it is asked again.)
+      if (!posedAt(handAim(e))) posePlacement(handAim(e));
       place(e.shiftKey);
     } else {
       pointer(e);
@@ -1882,7 +2157,10 @@ export function wirePlacement() {
         return;
       }
       const hit = hitPart()?.id ?? null;
-      if (!paintClick(hit)) hooks.select(hit);
+      if (paintClick(hit)) return;
+      // While the outline is drawn a click beside its marks does not end it by the way: another body is taken instead, or nothing.
+      if (outlining() && state.parts.find(p => p.id === hit)?.shape?.kind !== 'body') return;
+      hooks.select(hit);
     }
   });
   canvas.addEventListener('dblclick', e => {

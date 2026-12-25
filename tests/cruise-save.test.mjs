@@ -1,3 +1,4 @@
+import {returnReadiness} from '../dist/runway-return-pilot.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight} from '../dist/core.js';
@@ -267,5 +268,26 @@ test('cruise stops on a non-finite target and refuses invalid settings or an emp
     assert.throws(() => new CruisePilot({parts: [], stats: {mass: 0}}));
   } finally {
     a.dispose();
+  }
+});
+test('a refused autopilot says what is wrong, by how much and what to do', () => {
+  const f = new Flight(preset('plane'), 'runway');
+  try {
+    f.stageNext();
+    const up = bodyUp(f.pos, f.universalTime),
+      level = f.vel.clone();
+    level.z += 120;
+    f.pos.addScaledVector(up, 1000);
+    f.vel.copy(level).addScaledVector(up, 50);
+    assert.match(cruiseReadiness(f), /上昇が速すぎます（毎秒 \d+ m）。機首を水平近くまで下げ/);
+    assert.equal(returnReadiness(f, 120), cruiseReadiness(f));
+    f.vel.copy(level).addScaledVector(up, -30);
+    assert.match(cruiseReadiness(f), /降下が速すぎます.*機首を起こし/);
+    f.vel.copy(level);
+    assert.equal(cruiseReadiness(f), null);
+    f.pos.addScaledVector(up, 1600);
+    assert.match(returnReadiness(f, 120), /高すぎます（26\d\d m）.*1200 にして「開始」/);
+  } finally {
+    f.dispose();
   }
 });

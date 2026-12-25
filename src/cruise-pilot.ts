@@ -155,8 +155,16 @@ export function cruiseReadiness(f: CruiseFlight, floor = 300): string | null {
   const v = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime),
     vertical = v.dot(up),
     pitch = Math.asin(clamp(forward.dot(up), -1, 1)) / rad;
-  if (v.length() < 40 || Math.abs(vertical) > 15 || top.dot(up) < 0.75 || pitch < -10 || pitch > 30)
-    return '姿勢と昇降率を安定させてください';
+  // What is wrong, how much, and what to do about it.
+  if (v.length() < 40)
+    return `遅すぎます（${Math.round(v.length())} m/s）。40 m/s 以上に加速してから、もう一度押してください`;
+  if (vertical > 15)
+    return `上昇が速すぎます（毎秒 ${Math.round(vertical)} m）。機首を水平近くまで下げ、毎秒 15 m 以内になったら、もう一度押してください`;
+  if (vertical < -15)
+    return `降下が速すぎます（毎秒 ${Math.round(-vertical)} m）。機首を起こし、毎秒 15 m 以内になったら、もう一度押してください`;
+  if (top.dot(up) < 0.75) return '機体が傾きすぎています。翼を水平に戻してから、もう一度押してください';
+  if (pitch < -10 || pitch > 30)
+    return `機首の向きが急です（${Math.round(pitch)}°）。水平近くに戻してから、もう一度押してください`;
   return cruisePropulsion(f);
 }
 /**

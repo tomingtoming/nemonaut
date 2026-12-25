@@ -126,7 +126,11 @@ export const iceGLSL = `
   float pixel=footprintOf(rel),lm=log2(pixel)+4.,lp=lm-log2(bodyR);
 #ifdef GROUND_DETAIL
   vec3 relB=noiseToFixed*(relF-p*risen);
+#ifdef CRATER_SHADOWS
   groundDetailAt(noiseToFixed*p,camTile+relB);
+#else
+  gdP=camTile+relB;
+#endif
 #endif
   vec4 m1=NOISE(p,1.1,vec3(.2,.6,.4),lp);
   vec4 m2=NOISE(p,9.,vec3(4.4,1.2,7.7),lp);
@@ -187,7 +191,12 @@ export const iceGLSL = `
   // (Drawn out along one axis, as the drifts of a wind that once blew; each axis fits the wrapped place's period.)
   const vec3 drawn=vec3(.045,.045,.0125);
   vec4 r1=fbm3(det*drawn+vec3(.2,.5,.9),lm<4.474?lm-4.474:floor(lm-2.974)),r2=vec4(.5,0.,0.,0.);
+#ifdef CRATER_SHADOWS
   if(pixel<3.)r2=NOISE(det,.7,vec3(.8,.1,.3),lm+clamp(lm-.515,0.,1.));
+#else
+  // (On \`low\` it gives way near the eye to the tile below, which has what this one lacks there: grain.)
+  if(pixel<1.2&&pixel>.08)r2=mix(vec4(.5,0.,0.,0.),NOISE(det,.7,vec3(.8,.1,.3),lm+clamp(lm-.515,0.,1.)),smoothstep(.08,.16,pixel)*smoothstep(1.2,.8,pixel));
+#endif
   float bare=basin*(1.-smoothstep(.34,.74,r1.x*.45+m3.x*.3+m2.x*.25));
   float w4=ICE_FINE>0&&pixel<4.?(1.25*basin-.25)*smoothstep(.34,.52,r1.x):0.;
   if(w4>.03){
@@ -223,17 +232,30 @@ export const iceGLSL = `
   // Frost drifts over the high ground and lies in streaks on the ice.
   float drift=r1.x*.55+r2.x*.45,grain=1.;
   G+=(r1.yzw*vec3(1.,1.,.28)*.09+r2.yzw*.11)*(1.-.92*bare);
+#ifdef CRATER_SHADOWS
+#define GRIT_TO .35
+#else
+#define GRIT_TO .12
+#endif
 #ifdef GROUND_DETAIL
-  if(pixel<.35){
+  if(pixel<GRIT_TO){
     // (The tile's level from the pixel, without its slant: half the price of its gradients.)
     float gl=log2(pixel*.64*float(textureSize(earthMap,0).x));
     vec3 gritSlope=vec3(0.),q=gdP*.64;vec4 grit=vec4(0.),t;
+#ifndef CRATER_SHADOWS
+    // (On \`low\` one lookup of one level, laid out across the axis that stands up most where the eye is.)
+    vec3 a=abs(noiseToFixed*(surfaceRotation*moonRel));gl=floor(max(gl,0.)+.5);
+    if(a.y>max(a.x,a.z)){grit=textureLod(earthMap,q.xz,gl);gritSlope=vec3(grit.g-.5,0.,grit.b-.5);}
+    else if(a.x>a.z){grit=textureLod(earthMap,q.zy,gl);gritSlope=vec3(0.,grit.b-.5,grit.g-.5);}
+    else{grit=textureLod(earthMap,q.xy,gl);gritSlope=vec3(grit.g-.5,grit.b-.5,0.);}
+#else
     if(gdW.y>0.){t=textureLod(earthMap,q.xz,gl);grit+=gdW.y*t;gritSlope+=gdW.y*vec3(t.g-.5,0.,t.b-.5);}
     if(gdW.x>0.){t=textureLod(earthMap,q.zy,gl);grit+=gdW.x*t;gritSlope+=gdW.x*vec3(0.,t.b-.5,t.g-.5);}
     if(gdW.z>0.){t=textureLod(earthMap,q.xy,gl);grit+=gdW.z*t;gritSlope+=gdW.z*vec3(t.g-.5,t.b-.5,0.);}
+#endif
     gritSlope*=RELIEF_RANGE;
-    G+=(gritSlope*noiseToFixed)*.17*(1.-bare);
-    grain=.9+.2*grit.r;
+    G+=(gritSlope*noiseToFixed)*.38*(1.-bare);
+    grain=mix(1.,mix(1.,2.*grit.r,.4)*mix(.86,1.14,grit.a),1.-.7*bare);
   }
 #endif
   vec3 Gt=G-p*dot(G,p),N=normalize(pm-Gt);

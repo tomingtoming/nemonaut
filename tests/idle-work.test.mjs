@@ -127,7 +127,7 @@ test('textures painted in background turns are the bytes painted in one go', asy
           ground = (await import(dist + 'ground-texture.js')).groundTextures(),
           foliage = (await import(dist + 'foliage-texture.js')).foliageAtlas(),
           puffs = (await import(dist + 'fx-noise.js')).fxPuffTextures();
-        console.log(JSON.stringify([noise.gradient, noise.cell, ground.turf, ground.earth, ground.regolith, foliage.color, foliage.normal, ...puffs].map(t => hash(t.image.data))));`
+        console.log(JSON.stringify([noise.gradient, noise.cell, ground.turf, ground.earth, ground.regolith, ground.chips, foliage.color, foliage.normal, ...puffs].map(t => hash(t.image.data))));`
       ],
       {cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8'}
     )
@@ -160,6 +160,7 @@ test('textures painted in background turns are the bytes painted in one go', asy
       ground.turf,
       ground.earth,
       ground.regolith,
+      ground.chips,
       foliage.color,
       foliage.normal,
       ...puffs

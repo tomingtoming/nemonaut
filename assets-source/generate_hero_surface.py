@@ -316,9 +316,9 @@ def rover_wheel(ident='roverWheel', level=0, R=.375, W=.42):
             p.lathe([(DL * .8 + .001, .009), (DL * .8 + .001, .037, .001), (DL * .8 + .007, .037, .001), (DL * .8 + .007, .009)], 'cast', 20, (False, False))
             p.lathe([(.028, .012), (.028, .037, .001), (.034, .037, .001), (.034, .012)], 'cast', 18, (False, False))
     # ---------------- base on the body: plate, cheeks, bump stop
-    p.box((base + .008, top + .1, .012), (.016, .36, .236), 'aluminium', .004)
+    p.box((base + .008, top + .155, .012), (.016, .286, .236), 'aluminium', .004)
     for s in (-1, 1):
-        p.prism([(-.13, .0), (.17, .0), (.16, .075), (.135, .13), (.1, .13), (.06, .098), (-.07, .098), (-.12, .04)], .01, 'cast', at=Matrix.Translation((base + .012, top + .1, s * .046)) @ Matrix(((0, 1, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))))
+        p.prism([(-.086, .0), (.17, .0), (.16, .075), (.135, .13), (.1, .13), (.06, .098), (-.072, .098), (-.090, .06)], .01, 'cast', at=Matrix.Translation((base + .012, top + .1, s * .046)) @ Matrix(((0, 1, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))))
     for q in (BU, BL):
         p.cyl(tuple(q), .009, .115, 'steel', 12, .001, 'Z')
     # The damper's own fork on the plate, and its spur on the lower arm.
@@ -330,7 +330,7 @@ def rover_wheel(ident='roverWheel', level=0, R=.375, W=.42):
     if p.fine:
         for sy in (-1, 0, 1):
             for sz in (-1, 1):
-                p.bolt(Matrix.Translation((base + .016, top + .1 + sy * .135, sz * .08)) @ turn('Z', -math.pi / 2), .009)
+                p.bolt(Matrix.Translation((base + .016, top + .155 + sy * .118, .012 + sz * .098)) @ turn('Z', -math.pi / 2), .009)
         p.cyl((base + .045, top + .08, 0), .016, .05, 'rubber', 16, .004, 'X')
         g = V((base + .016, top + .22, .07))
     return p

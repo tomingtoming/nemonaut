@@ -24,25 +24,49 @@ def ring_at(q, x, y, a, b, n, power=2.0, wave=0.0):
     return out
 
 
-def limb(p, joints, radii, m, crease=.05, n=14):
-    """A sleeve or a trouser leg: bent at the middle joint, creased round it and bagged over the end."""
+def limb(p, joints, radii, m, n=18, cuff=0.0):
+    """A sleeve or a trouser leg over a bent joint: the cloth is pressed into deep folds on the inner side of the bend and
+    drawn smooth over the outer one, slack folds run slantwise between them, and it bags over the end. `cuff`: how much
+    wider the end is than the wrist in it."""
     a, b, c = (V(q) for q in joints)
-    path = smooth([a, b, c], .10, 5 if p.fine else 1)
+    r0, r1, r2 = radii
+    if not p.fine:
+        path = smooth([a, b, c], .10, 1)
+        total = length_of(path)
+        knee = (b - a).length / ((b - a).length + (c - b).length)
+        pts, rs = [], []
+        for t in sorted({0, round(knee * .6, 3), round(knee, 3), 1}):
+            q, _ = walk(path, min(total - 1e-4, max(1e-5, total * t)))
+            pts.append(q)
+            rs.append(r0 + (r1 - r0) * t / knee if t < knee else r1 + (r2 - r1) * (t - knee) / (1 - knee))
+        p.taper(pts, rs, m, 8)
+        return
+    path = smooth([a, b, c], .11, 6)
     total = length_of(path)
     knee = (b - a).length / ((b - a).length + (c - b).length)
-    marks = sorted({round(i / 22, 4) for i in range(23)} if p.fine else {0, round(knee * .6, 3), round(knee, 3), 1})
-    pts, rs = [], []
-    r0, r1, r2 = radii
+    inner = ((a - b).normalized() + (c - b).normalized())
+    bent = min(1, inner.length / 1.2)  # 0 straight, 1 folded to a right angle or more
+    inner = inner.normalized() if inner.length > 1e-3 else V((0, 0, 1))
+    seed = (a.x * 7.3 + c.z * 5.1 + r0 * 40) % TAU
+    marks = sorted({round(i / 26, 4) for i in range(27)} | {round(knee + d, 4) for d in (-.09, -.065, -.04, -.02, 0, .02, .04, .065, .09)})
+    rings = []
     for t in marks:
-        q, _ = walk(path, min(total - 1e-4, max(1e-5, total * t)))
+        q, d = walk(path, min(total - 1e-4, max(1e-5, total * t)))
+        x = (inner - d * inner.dot(d)).normalized()
+        y = d.cross(x)
         r = r0 + (r1 - r0) * t / knee if t < knee else r1 + (r2 - r1) * (t - knee) / (1 - knee)
-        if p.fine:
-            # Creases close together at the joint, wide ones where the cloth hangs.
-            near = math.exp(-((t - knee) / .16) ** 2)
-            r *= 1 + crease * (1.5 * near * math.sin(t * 74) + .55 * math.sin(t * 27 + 1)) + .13 * math.exp(-((t - .95) / .06) ** 2)
-        pts.append(q)
-        rs.append(r)
-    p.taper(pts, rs, m, n if p.fine else 6)
+        near = math.exp(-((t - knee) / .10) ** 2)
+        # Slack just over the end, gathered in at the very end.
+        r *= 1 + (.16 + cuff) * math.exp(-((t - .93) / .055) ** 2)
+        ring = []
+        for i in range(n):
+            g = TAU * i / n
+            within = max(0, math.cos(g)) ** 1.5
+            k = 1 + near * bent * (within * (.10 + .24 * math.sin((t - knee) * 105 + 1.6)) + .09 * max(0, -math.cos(g)))
+            k += (1 - .8 * near) * (.062 * math.sin(t * 25 + 1.7 * math.sin(g + seed) + seed) * (.45 + .55 * math.cos(g - seed)) + .030 * math.sin(t * 58 - 2 * g + 2 * seed))
+            ring.append(q + (x * math.cos(g) + y * math.sin(g)) * (r * k))
+        rings.append(ring)
+    p.loft(rings, m, (True, True))
 
 
 def glove(p, wrist, way, palm, curl=.9, hand=1, m='graphite', cuff='steel'):
@@ -140,8 +164,9 @@ def helmet(p, head, way, up, shell='helmet', stripe='accent', size=(.128, .142, 
     patch(p, [[q(a, w) for a in arc] for w in (-.019, 0, .019)], stripe, head, closed=False)
 
 
-def bare_head(p, neck, way, up, skin='face', hair='hair', cap=None, headset=True, collar='shirt'):
-    """A head without a helmet on its neck in an open collar: hair, sun glasses, a headset with its microphone. `neck`: where
+def bare_head(p, neck, way, up, skin='face', hair='hair', cap=None, headset=True, collar='shirt', shades=False):
+    """A head without a helmet on its neck in an open collar: hair, eyes under their lids (`shades`: sun glasses, for those
+    who fly toward the sun), a headset with its microphone. `neck`: where
     the collar lies; `cap`: None, 'officer' (white crown, dark band, peak) or 'watch' (a knitted cap)."""
     way, up = V(way).normalized(), V(up)
     up = (up - way * up.dot(way)).normalized()
@@ -161,21 +186,40 @@ def bare_head(p, neck, way, up, skin='face', hair='hair', cap=None, headset=True
     shell = [(-.075, .052, .050, -.030), (-.04, .070, .072, -.026), (.0, .076, .080, -.024), (.04, .079, .088, -.018), (.075, .075, .092, -.006), (.10, .060, .076, -.004), (.118, .038, .048, -.005), (.129, .005, .006, -.006)]
     if not p.fine:
         shell = shell[::2] + shell[-1:]
+    if cap == 'watch':
+        shell = [(h, a - .002, b - .012, f - .012) for h, a, b, f in shell if h < .05]  # what the cap leaves of it
     p.loft([ring_at(at(0, f, h), side, way, a, b, n, 2.1) for h, a, b, f in shell], hair)
     frame = Matrix((tuple(side), tuple(up), tuple(way))).transposed().to_4x4()
     here = Matrix.Translation(c) @ frame
     if p.fine:
         p.taper([at(0, .086, .022), at(0, .100, -.006), at(0, .108, -.022), at(0, .092, -.034)], [.006, .0095, .0125, .007], skin, 10)
-        p.box((0, -.060, .0855), (.040, .005, .010), 'faceDeep' if skin == 'face' else 'hair', .002, here)
+        # The mouth: two lips and the line between them; the chin under it.
+        lips = 'faceDeep' if skin == 'face' else 'hair'
+        p.taper([at(-.021, .080, -.060), at(-.008, .0885, -.0575), at(0, .0885, -.0590), at(.008, .0885, -.0575), at(.021, .080, -.060)], [.0012, .0034, .0030, .0034, .0012], lips, 8)
+        p.taper([at(-.019, .080, -.062), at(0, .0885, -.0665), at(.019, .080, -.062)], [.0012, .0042, .0012], skin, 8)
         for s in (-1, 1):
             p.sphere(tuple(at(s * .074, -.006, -.004)), (.012, .022, .030), skin, 12, 8)
+            if not shades:
+                # An eye in its socket: the ball, the iris toward where the head looks, the lids, the brow over it.
+                e = at(s * .031, .0805, .014)
+                p.sphere(tuple(e), (.0120, .0095, .0095), 'ptfe', 14, 8)
+                p.lathe([(.0070, .0052), (.0098, .0044), (.0104, 0)], 'anodBlack', 12, (False, True), along(way + side * (s * .06) - up * .08, e))
+                for top, h, w in ((True, .0075, .0160), (False, -.0085, .0150)):
+                    p.taper([e + side * (-s * .0165) - way * .001 + up * (h * .1), e + side * (-s * .008) + way * .0085 + up * h, e + side * (s * .007) + way * .0075 + up * h, e + side * (s * .0175) - way * .006 + up * (h * .1)], [.0022, .0046 if top else .0036, .0044 if top else .0034, .0020], skin, 8)
+                p.taper([e + side * (-s * .017) + way * .0095 + up * .017, e + side * (s * .002) + way * .0115 + up * .0215, e + side * (s * .020) + way * .001 + up * .0165], [.0022, .0036, .0016], hair, 8)
+                continue
             # Glasses: a lens each, a bridge, a bow back to the ear.
             f = here @ move(s * .033, .018, .0905) @ turn('Y', s * .20)
             p.prism([(-.024, .015), (-.026, .0), (-.017, -.019), (.010, -.021), (.024, -.006), (.024, .015)] if s > 0 else [(.024, .015), (.026, .0), (.017, -.019), (-.010, -.021), (-.024, -.006), (-.024, .015)][::-1], .004, 'darkGlass', f)
             p.tube(at(s * .058, .080, .028), at(s * .076, .0, .016), .0022, 'steel', 6)
-        p.tube(at(-.010, .096, .028), at(.010, .096, .028), .0024, 'steel', 6)
+        if shades:
+            p.tube(at(-.010, .096, .028), at(.010, .096, .028), .0024, 'steel', 6)
     else:
-        p.box((0, .018, .088), (.108, .030, .012), 'darkGlass', 0, here)
+        if shades:
+            p.box((0, .018, .088), (.108, .030, .012), 'darkGlass', 0, here)
+        else:
+            for s in (-1, 1):
+                p.box((s * .031, .020, .084), (.026, .014, .008), 'hair', 0, here)
     if cap == 'officer':
         g = along(up + way * .12, at(0, -.004, .052))
         p.lathe([(-.014, .088), (.020, .092)], 'navy', p.seg(36) if p.fine else 10, (False, False), g)
@@ -186,7 +230,7 @@ def bare_head(p, neck, way, up, skin='face', hair='hair', cap=None, headset=True
         if p.fine:
             p.lathe([(0, .012), (.004, .010, .001), (.005, 0)], 'yellow', 12, (False, True), along(way, at(0, .090, .064)))
     elif cap == 'watch':
-        knit = [(.012, .080, .094, -.012), (.018, .085, .101, -.010), (.050, .085, .102, -.008), (.055, .080, .097, -.007), (.090, .073, .090, -.006), (.118, .050, .062, -.006), (.136, .020, .026, -.006), (.140, .003, .004, -.006)]
+        knit = [(.040, .080, .101, -.004), (.046, .085, .107, -.003), (.070, .084, .106, -.003), (.075, .079, .100, -.003), (.096, .070, .088, -.004), (.118, .050, .062, -.006), (.136, .020, .026, -.006), (.140, .003, .004, -.006)]
         p.loft([ring_at(at(0, f, h), side, way, a, b, n, 2.1) for h, a, b, f in (knit if p.fine else knit[1::2])], 'navy')
     if headset:
         for s in (-1, 1):
@@ -210,7 +254,16 @@ def harness(p, front, points, width=.044, m='strap'):
         right.append((q + s, n))
     row = lambda run, off: [q + n * off for q, n in run]
     k = len(points)
-    patch(p, [row(left, -.004), row(left, .005), row(right, .005), row(right, -.004)], m, points[0][0] - points[0][1] * .5, closed=False, probe=1)
+    patch(p, [row(left, -.004), row(left, .009), row(right, .009), row(right, -.004)], m, points[0][0] - points[0][1] * .5, closed=False, probe=1)
+
+
+def shoulder_cap(p, points, m):
+    """The yoke of a suit over one shoulder: thick over the joint, thin toward the neck."""
+    path = smooth(points, .06, 4)
+    total = length_of(path)
+    k = 9
+    run = [walk(path, min(total - 1e-4, max(1e-5, total * i / k)))[0] for i in range(k + 1)]
+    p.taper(run, [.030 + .038 * math.sin(math.pi / 2 * min(1, 1.6 * i / k)) - .026 * max(0, i / k - .6) / .4 for i in range(k + 1)], m, 18)
 
 
 def crew(p, pelvis, neck, front, arms, legs, suit='suit', trim='accent', look=None, open_face=False, strapped=True, gloves='graphite', boots='graphite', curl=.9, head=None):
@@ -233,8 +286,28 @@ def crew(p, pelvis, neck, front, arms, legs, suit='suit', trim='accent', look=No
             (.44, .176, .126, 2.5, .012), (.62, .186, .130, 2.6, .010), (.76, .188, .118, 2.6, .002), (.86, .166, .098, 2.4, -.004), (.93, .118, .082, 2.2, -.004), (.985, .082, .078, 2, 0)]
     if not p.fine:
         rows = [rows[i] for i in (0, 1, 3, 6, 8, 9, 11)]
-    crease = {.16: .016, .21: -.012, .27: .014} if p.fine else {}
-    p.loft([ring_at(pelvis + up * (h * tall) + front * d, side, front, a, b, n, w, crease.get(h, 0)) for h, a, b, w, d in rows], suit)
+    if p.fine:
+        # The cloth: folds across the lap and over the belt, slanting ones from the arm pits to the waist, a crease down the back.
+        sections = []
+        for lo, hi in zip(rows, rows[1:]):
+            k = max(1, round((hi[0] - lo[0]) / .035))
+            sections += [tuple(u + (v - u) * i / k for u, v in zip(lo, hi)) for i in range(k)]
+        body = []
+        for h, a, b, w, d in sections + [rows[-1]]:
+            ring = ring_at(pelvis + up * (h * tall) + front * d, side, front, a, b, n, w)
+            c = pelvis + up * (h * tall) + front * d
+            lap, chest = math.exp(-((h - .17) / .11) ** 2), math.exp(-((h - .60) / .20) ** 2)
+            for i, q in enumerate(ring):
+                g = TAU * i / n  # 0 to the side, a quarter turn to the front
+                flank = abs(math.cos(g))
+                k = lap * .050 * math.sin(h * 62 + 1.4 * math.sin(2 * g + .6)) + chest * .045 * flank * math.sin(h * 30 - 5 * abs(math.sin(g)) + (0 if math.cos(g) > 0 else 1.3))
+                body.append(c + (q - c) * (1 + k * (1.25 if math.sin(g) < 0 else 1)))
+        p.loft([body[i:i + n] for i in range(0, len(body), n)], suit)
+        # A belt of the same cloth, drawn in.
+        if head is None or not (head or {}).get('wear'):
+            p.loft([ring_at(pelvis + up * (h * tall) + front * .009, side, front, .164 * k, .117 * k, n, 2.3) for h, k in ((.186, .97), (.190, 1.035), (.226, 1.035), (.230, .97))], 'strap', (False, False))
+    else:
+        p.loft([ring_at(pelvis + up * (h * tall) + front * d, side, front, a, b, n, w) for h, a, b, w, d in rows], suit)
 
     def on(h, x):
         """The chest's surface at a height (share of the spine) and a distance from the middle; its normal."""
@@ -268,13 +341,19 @@ def crew(p, pelvis, neck, front, arms, legs, suit='suit', trim='accent', look=No
     for s, arm in zip((-1, 1), arms):
         if arm is None:
             continue
-        elbow, wrist, hand_way, palm = arm
+        elbow, wrist, hand_way, palm = arm[:4]
+        grip = arm[4] if len(arm) > 4 else curl
         shoulder = pelvis + up * (.80 * tall) + side * (s * .150)
         joint = pelvis + up * (.79 * tall) + side * (s * .196)
-        p.sphere(tuple(joint), (.068, .068, .068), suit, 16 if p.fine else 6, 10 if p.fine else 4)
-        limb(p, (joint, elbow, wrist), (.064, .052, .037), suit)
+        if p.fine:
+            # The shoulder: from the root of the neck out over the joint and down into the sleeve, one rounded slope.
+            reach = (V(elbow) - joint).normalized()
+            shoulder_cap(p, [pelvis + up * (.915 * tall) + side * (s * .070) - front * .006, pelvis + up * (.855 * tall) + side * (s * .150), joint + side * (s * .004), joint + reach * .085], suit)
+        else:
+            p.sphere(tuple(joint), (.068, .068, .068), suit, 8, 6)
+        limb(p, (joint, elbow, wrist), (.063, .051, .037), suit)
         # Chirality: seen from the wrist with the palm down the thumb of the right hand is to the left.
-        glove(p, wrist, hand_way, palm, curl, s, gloves, 'steel' if helm is None else suit)
+        glove(p, wrist, hand_way, palm, grip, s, gloves, 'steel' if helm is None else suit)
         if p.fine and helm is None:
             q = joint.lerp(V(elbow), .33)
             d = (V(elbow) - joint).normalized()
@@ -286,7 +365,7 @@ def crew(p, pelvis, neck, front, arms, legs, suit='suit', trim='accent', look=No
             continue
         knee, ankle, toe = leg
         hip = pelvis + up * (.02 * tall) + side * (s * .088) + front * .02
-        limb(p, (hip, knee, ankle), (.092, .068, .050), suit, .055, 16)
+        limb(p, (hip, knee, ankle), (.092, .068, .050), suit, 18, .10)
         shin = (V(knee) - V(ankle)).normalized()
         boot(p, ankle, toe, shin, boots)
         if p.fine:
@@ -295,8 +374,8 @@ def crew(p, pelvis, neck, front, arms, legs, suit='suit', trim='accent', look=No
             d = (V(knee) - hip).normalized()
             o = side * s
             o = (o - d * o.dot(d)).normalized()
-            p.box((0, 0, 0), (.13, .10, .016), suit, .006, Matrix.Translation(q + o * .078) @ Matrix((tuple(d), tuple(o.cross(d)), tuple(o))).transposed().to_4x4())
-            p.box((0, 0, 0), (.012, .10, .02), 'strap', .002, Matrix.Translation(q - d * .045 + o * .080) @ Matrix((tuple(d), tuple(o.cross(d)), tuple(o))).transposed().to_4x4())
+            p.box((0, 0, 0), (.13, .10, .016), suit, .006, Matrix.Translation(q + o * .070) @ Matrix((tuple(d), tuple(o.cross(d)), tuple(o))).transposed().to_4x4())
+            p.box((0, 0, 0), (.012, .10, .02), 'strap', .002, Matrix.Translation(q - d * .045 + o * .072) @ Matrix((tuple(d), tuple(o.cross(d)), tuple(o))).transposed().to_4x4())
     if not p.fine:
         return
     if strapped:
@@ -320,7 +399,7 @@ def crew(p, pelvis, neck, front, arms, legs, suit='suit', trim='accent', look=No
     for x, h, w, t, m in ((.146, .69, .060, .022, 'white'), (-.146, .68, .042, .042, trim)):
         q, nn = on(h, x)
         y = (up - nn * up.dot(nn)).normalized()
-        p.box((0, 0, 0), (w, t, .005), m, .0015, Matrix.Translation(q + nn * .001) @ Matrix((tuple(y.cross(nn)), tuple(y), tuple(nn))).transposed().to_4x4())
+        p.box((0, 0, 0), (w, t, .005), m, .0015, Matrix.Translation(q + nn * .004) @ Matrix((tuple(y.cross(nn)), tuple(y), tuple(nn))).transposed().to_4x4())
     harness(p, front, [on(h, 0) for h in (.95, .9, .8, .7, .6, .5, .4, .3)], .012, 'graphite')
 
 

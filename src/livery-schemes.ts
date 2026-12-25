@@ -121,10 +121,13 @@ function builtMarks(f: LiveryFrame): LiveryMark[] {
     [emblem, number, name] = rocketMarks(f, 'second', f.tail - 1.5 * d).sort(
       (a, b) => ORDER.indexOf(a.what) - ORDER.indexOf(b.what)
     );
-  if (f.tail - Math.max(f.split, f.nose) < 6.4 * f.width) return [name, emblem, number];
+  if (f.tail - Math.max(f.split, f.nose) < 6.4 * f.width)
+    // (No room for a number that reads down: it is as wide as one sees round a tank.)
+    return [name, emblem, {...number, fit: 0.47 * d}];
   // Under the wall between the stages, or right under what the only stage carries.
   const top = f.split + (f.nose > f.split - 0.5 ? 0.62 : 1.12) * d,
-    from = top + 0.88 * d,
+    // (The number reads down where it is long, and it mostly is.)
+    from = top + 1.2 * d,
     run = Math.max(0.5 * d, f.tail - 1.5 * d - from);
   return [
     {...name, a: from + run / 2, fit: 0.95 * run},
@@ -136,7 +139,15 @@ const ORDER = ['emblem', 'number', 'name'];
 /** Lettering of an aircraft: the name along the flank, number and flag on the fin. */
 function airMarks(
   f: LiveryFrame,
-  o: {name: number; at: number; size: number; slot?: LiveryMark['slot']; tail?: LiveryMark['slot']}
+  o: {
+    name: number;
+    at: number;
+    size: number;
+    slot?: LiveryMark['slot'];
+    tail?: LiveryMark['slot'];
+    /** (Lane B: a jet's back is a narrow ridge; its name stands on the trunk of its air intake.) */
+    duct?: true;
+  }
 ): LiveryMark[] {
   const finHeight = f.top - f.height;
   return [
@@ -148,7 +159,8 @@ function airMarks(
       a: o.at,
       v: o.name,
       size: o.size,
-      fit: f.length * 0.34
+      fit: f.length * 0.34,
+      ...(o.duct && {duct: o.duct})
     },
     {
       what: 'number',
@@ -200,8 +212,12 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
         wide = mix(0.02, 0.1, k[0]) * d;
       return {
         zones: [
-          // The meridian: one line down either side from the cabin to the engines, over tank and carbon alike.
-          line('accent', body, H, 0, wide, {broken: true, between: [f.nose, f.tail - 0.68 * d]})
+          // The meridian: one line down either side from the cabin to the engines, over tank and carbon alike. It ends at a ring: of the
+          // skirt, or on a craft without one the last of its tank.
+          line('accent', body, H, 0, wide, {
+            broken: true,
+            between: [f.nose, f.tail - (f.tail - f.nose > 5 * d ? 0.68 : 0) * d]
+          })
         ],
         marks: builtMarks(f)
       };
@@ -230,7 +246,11 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           over('base', body, A, f.tail - foot * 0.42, {quarters: 1}),
           line('second', body, A, ring + 0.2 * d, high, {quarters: -1}),
           line('second', body, A, ring - high * 0.5 + 0.1 * d, 0.1 * d),
-          over('second', wing | fin, S, 0, {quarters: 1})
+          over('second', wing | fin, S, 0, {quarters: 1}),
+          // High on a tall one two more blocks: from far below one counts its turns by them.
+          ...(f.split > 8 * f.width || f.split > 9
+            ? [line('second', body, A, 0.6 * f.split, 0.11 * f.split, {quarters: 1})]
+            : [])
         ],
         // Its flag flies on the white of the last stage, where nothing else is.
         marks: rocketMarks(f, 'accent', f.tail - 0.45 * foot, 0.4).map(m =>
@@ -315,7 +335,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           line('accent', body, A, at - 1.4 * w, 0.14 * w, {broken: true}),
           // Steel mirrors what stands about it: what must be read stands on a black field.
           ...(f.tail - f.split > 6.4 * f.width && f.split > 0
-            ? [line('second', body, A, f.split + 1.27 * d, 1.36 * d, {broken: true})]
+            ? [line('second', body, A, f.split + 1.55 * d, 1.92 * d, {broken: true})]
             : []),
           over('accent', wing | fin, R, mix(f.width, f.span, 0.8))
         ],
@@ -387,7 +407,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           over('accent', fin, H, mix(f.height, f.top, 0.84)),
           over('accent', wing, S, mix(f.width, f.span, mix(0.98, 0.78, k[2])))
         ],
-        marks: airMarks(f, {name: 0.5 * f.height, at: 0.36 * f.length, size: 0.44 * f.height})
+        marks: airMarks(f, {duct: true, name: 0.5 * f.height, at: 0.36 * f.length, size: 0.44 * f.height})
       };
     }
   },
@@ -417,6 +437,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           line('second', body | fin, lean(0.6), tail - 0.012 * f.length, 0.014 * f.length)
         ],
         marks: airMarks(f, {
+          duct: true,
           name: 0.5 * f.height,
           at: 0.36 * f.length,
           size: 0.4 * f.height,
@@ -449,6 +470,7 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           over('second', fin, H, mix(f.height, f.top, 0.8))
         ],
         marks: airMarks(f, {
+          duct: true,
           name: 0.1 * f.height,
           at: 0.45 * f.length,
           size: 0.14 * f.height,
@@ -698,11 +720,13 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
     number: 'S 34',
     plan(f, k) {
       return {
-        // Oxide red as far as the stern tapers: the planes and the screw's duct are black like the back.
+        // Oxide red as far as the stern tapers, where its edge runs down in a sweep and out under the keel (lane B: it was cut
+        // off upright): the planes and the screw's duct are black like the back.
         zones: [
           under('second', all, H, f.bottom + mix(0.1, 1.5, k[0]) * f.width, {
             wet: true,
-            between: [-FAR, 0.8 * f.length]
+            bend: {by: (1.5 * f.width) / (0.17 * f.length) ** 2, from: 0.7 * f.length},
+            between: [-FAR, 0.9 * f.length]
           })
         ],
         marks: [

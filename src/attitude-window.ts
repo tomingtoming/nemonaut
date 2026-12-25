@@ -107,7 +107,7 @@ function open(): void {
     title: '方位・仰角',
     x: innerWidth - 380,
     y: 150,
-    onClose: close
+    onClose: closeAttitudeWindow
   });
   panel.element.classList.add('attitudeWindow');
   const table = document.createElement('div'),
@@ -231,7 +231,7 @@ function open(): void {
   refresh();
   panel.clamp();
 }
-function close(): void {
+export function closeAttitudeWindow(): void {
   view?.panel.remove();
   view = null;
 }
@@ -239,7 +239,7 @@ function refresh(): void {
   const f = state.flight;
   if (!view) return;
   if (!f || state.atCenter) {
-    close();
+    closeAttitudeWindow();
     return;
   }
   if (shown !== f) {
@@ -301,7 +301,7 @@ export function mountAttitudeWindow(): void {
   }
   button.prepend(mark);
   button.onclick = () => {
-    if (view) close();
+    if (view) closeAttitudeWindow();
     else open();
     button.blur();
   };

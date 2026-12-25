@@ -333,6 +333,70 @@ function finStraps(grid: Grid, skin: WingSkin, from: number, to: number, lod: Lo
       }
     }
 }
+/** A rudder let into the rear corner of a fin's tip, as the first big rockets had: its gap on either face, its axle's cap. */
+function tipRudder(grid: Grid, skin: WingSkin, from: number, to: number, lod: Lod) {
+  const [low, high] = [from + 0.52 * (to - from), to - 0.02],
+    front = 0.74,
+    wide = 0.007;
+  for (const side of [1, -1] as const) {
+    const place = (s: number, x: number): SkinVertex => {
+        const n = normalAt(skin, s, {x, side});
+        return {p: skin.point(s, x, side).addScaledVector(n, 0.0025), n, ao: 0.4};
+      },
+      ribbon = (rows: SkinVertex[][]) => {
+        const face = rows[1][0].p.clone().sub(rows[0][0].p).cross(rows[0][1].p.clone().sub(rows[0][0].p));
+        grid.sheet(rows, ZONE.cove, face.dot(rows[0][0].n ?? face) < 0);
+      },
+      ds = wide / skin.panel.span;
+    ribbon(
+      steps(low, high, 4).map(s => {
+        const dx = wide / skin.chord(s);
+        return [place(s, front - dx), place(s, front + dx)];
+      })
+    );
+    ribbon(steps(front, 0.985, lod ? 3 : 6).map(x => [place(low - ds, x), place(low + ds, x)]));
+    if (lod) continue;
+    const at = place(low + 0.2 * (high - low), front);
+    if (at.n) bolt(grid, at.p, at.n, 0.02, 0.008);
+  }
+}
+/** A plate across a fin's tip that keeps the air from running round it. */
+function tipPlate(grid: Grid, skin: WingSkin, lod: Lod) {
+  const {span} = skin.panel,
+    c = skin.chord(1),
+    tall = Math.min(0.11, 0.2 * c),
+    thick = 0.012 + 0.004 * c,
+    middle = skin.point(1, 0.5),
+    // Its outline: a long leaf, blunt ahead and cut behind.
+    outline = steps(0, 1, lod ? 8 : 16).map((t): [number, number] => {
+      const y = 0.62 - 1.2 * t;
+      return [y * c, tall * Math.min(1, Math.sqrt(Math.max(0, t) * 3.2)) * (1 - 0.35 * Math.max(0, t - 0.4))];
+    }),
+    ring = [...outline, ...outline.toReversed().map(([y, z]): [number, number] => [y, -z])],
+    face = (out: number, inset: number) =>
+      ring.map(([y, z]) => new T.Vector3(middle.x + out, middle.y + y, middle.z + z * inset)),
+    [inner, outer] = [face(-0.4 * thick, 1), face(0.6 * thick, 1)],
+    half = outline.length,
+    flat = (points: T.Vector3[], way: 1 | -1) =>
+      grid.sheet(
+        [points.slice(0, half), points.slice(half).toReversed()].map(row =>
+          row.map((p): SkinVertex => ({
+            p,
+            n: new T.Vector3(way, 0, 0),
+            skin: [span, p.y],
+            seam: [9, 9],
+            girth: c
+          }))
+        ),
+        ZONE.tip,
+        way > 0
+      );
+  flat(outer, 1);
+  flat(inner, -1);
+  const closed = (points: T.Vector3[]) =>
+    [...points, points[0]].map((p): SkinVertex => ({p, skin: [span, p.y], seam: [9, 9], girth: c}));
+  grid.sheet([closed(inner), closed(outer)], ZONE.tip, true);
+}
 export interface WingGrids {
   skin: Grid;
   fillet: Grid;
@@ -355,7 +419,8 @@ export function wingSkins(shape: WingShape, on: Footing, lod: Lod): WingGrids {
   }
   if (root && hull) {
     fairingSheet(fillet, skin, hull, lod);
-    if (on.shoe || shape.fillet > 0.004) filletSheet(fillet, skin, root, line, lod);
+    if (on.shoe || shape.fillet > 0.004)
+      filletSheet(fillet, skin, root, line, lod, on.shoe ? Math.min(0.06, 0.03 + 0.012 * shape.root) : 0);
     first = Math.max(...root.start);
   }
   // (All-moving: only what the fin turns over is fixed to the stage.)
@@ -396,7 +461,10 @@ export function wingSkins(shape: WingShape, on: Footing, lod: Lod): WingGrids {
   // (A winglet is bent out of the end: a rib behind it closes the wing should it break off.)
   if (on.folded) rib(grid, skin, tipStart, 0, 1, 1, ZONE.skin);
   else tip(grid, skin, shape, line, lod);
-  if (shape.section === 'wedge' && lod < 2 && !cuts.length) finStraps(grid, skin, first, tipStart, lod);
+  if (shape.section === 'wedge' && lod < 2 && !cuts.length && (!shape.look || shape.look === 'plate'))
+    finStraps(grid, skin, first, tipStart, lod);
+  if (shape.look === 'plate' && !shape.moves) tipRudder(grid, skin, first, tipStart, lod);
+  if (shape.look === 'blade' && !shape.moves) tipPlate(grid, skin, lod);
   if (lod < 2)
     for (const cut of cuts)
       for (const {s, wide} of canoes(skin, cut)) canoe(grid, skin, cut, s, wide, false, lod);

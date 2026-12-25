@@ -9,6 +9,8 @@ import type {SavedWorld} from './world-save.js';
 import type {PracticeDesign} from './practice-session.js';
 export type AppHooks = {
   updateInfo: () => void;
+  /** After the next picture, a little at a time (workshop). */
+  updateInfoLater: () => void;
   syncFlightControls: () => void;
   switchVessel: (target: Flight) => void;
   startFlight: (restored?: Flight | null) => void;
@@ -49,6 +51,7 @@ const unwired = (name: string) => () => {
 };
 export const hooks: AppHooks = {
   updateInfo: unwired('updateInfo'),
+  updateInfoLater: unwired('updateInfoLater'),
   syncFlightControls: unwired('syncFlightControls'),
   switchVessel: unwired('switchVessel'),
   startFlight: unwired('startFlight'),

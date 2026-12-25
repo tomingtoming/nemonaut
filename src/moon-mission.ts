@@ -41,6 +41,8 @@ import {createManeuverNode, maneuverUntouched} from './maneuver-node.js';
 import {plannedOrbit} from './plan-forecast.js';
 import {apsisPlan} from './orbit-plan.js';
 import {slowness} from './chain-flight.js';
+import {burnStages} from './burn-estimate.js';
+import {burnAcross} from './staged-burn.js';
 import {deltaVLeft, nextStageText, returnMissing, shortText, strandedBy} from './way-home.js';
 import {homewardAngle} from './homeward-window.js';
 import {followEncounter, moonEncounter, type MoonEncounter} from './moon-encounter.js';
@@ -95,14 +97,24 @@ export function transferDeltaV(o: OrbitState, moon: Satellite = MOON): number {
   );
 }
 /** The engine that would burn: '' or what is missing for a burn of `dv` m/s. */
-function engineRefusal(f: Flight, dv: number): string {
+function engineRefusal(f: Flight, dv: number, across = false): string {
   if (f.throttle !== 0) return '噴射中です。推力を0%にしてください';
   try {
-    const burn = captureBurnEstimate(f, dv);
-    return burn.enough ? '' : shortText(dv, deltaVLeft(f)) || nextStageText(dv, burn.achievableDeltaV);
+    const {burn, why} = across ? burnAcross(f, dv) : {burn: captureBurnEstimate(f, dv), why: ''};
+    return burn.enough
+      ? ''
+      : shortText(dv, deltaVLeft(f)) ||
+          nextStageText(dv, burn.achievableDeltaV) + (why && '（自動では進めません：' + why + '）');
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
+}
+/** That a burn goes on with the next stage, for the note beside its button; '' where the lit one holds it. */
+export function acrossText(f: Flight, dv: number, before = 0): string {
+  const lit = burnStages(f)[0]?.dv ?? 0;
+  return dv > 0 && lit > before && before + dv > lit && deltaVLeft(f) >= before + dv
+    ? '。いまの段だけでは足りないので、燃えつきたら次の段に点火して続けます'
+    : '';
 }
 /** The return aims lower with a heat shield: the capsule then comes down at once. */
 const returnAim = (f: Flight): number => (f.parts.some(p => spec(p).heatShield) ? 15000 : 35000);
@@ -597,10 +609,11 @@ export function moonStep(f: Flight, o: OrbitState, wish: Satellite = MOON): Moon
             : '近点 ' +
               altitudeText(o.periapsis) +
               about(' ではモナカにぶつかります。先に近点を1 km以上に上げてください')
-          : engineRefusal(f, Math.max(1, need ?? 1)),
+          : engineRefusal(f, Math.max(1, need ?? 1), true),
       '近点 ' +
         altitudeText(o.periapsis) +
         about(' で減速し、モナカを回る円軌道に入ります') +
+        acrossText(f, need ?? 0) +
         (hasAir(moon) ? '。「マニューバの種類」の「大気ブレーキ」なら、Δvはずっと少なくて済みます' : '')
     );
   }
@@ -752,7 +765,7 @@ export function moonStepNode(
     if (kind === 'return' && satelliteById(o.bodyId)?.parent === SUN.id)
       return planetDepartureNode(f, o, PRIMARY, homeLead(f));
     if (kind === 'correction') return correctionNode(f, o, goal);
-    if (kind === 'capture') return captureNode((plan = lunarCapturePlan(f)), f);
+    if (kind === 'capture') return captureNode((plan = lunarCapturePlan(f, dv => burnAcross(f, dv))), f);
     if (kind === 'return') {
       if (!satelliteById(o.bodyId)) return comeDownNode(f, o);
       const search = {

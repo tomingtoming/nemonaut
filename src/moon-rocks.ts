@@ -274,7 +274,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
                 float on=0.;
                 for(int i=0;i<2;i++){
                   vec3 to=cloudLamp[i].xyz-rkRel;float d2=max(dot(to,to),.05);to/=sqrt(d2);
-                  on+=cloudLamp[i].w*smoothstep(cloudBeam[i].w-.02,1.-(1.-cloudBeam[i].w)*.25,dot(-to,cloudBeam[i].xyz))*max(dot(Nw,to)+.2,0.)/(1.2*(d2+14.));
+                  on+=cloudLamp[i].w*smoothstep(cloudBeam[i].w-.02,1.-(1.-cloudBeam[i].w)*.25,dot(-to,cloudBeam[i].xyz))*max(dot(Nw,to)+.2,0.)/(1.2*(d2+40.));
                 }
                 vRockDust=shade>.5?day*vec3(.12,.1,.08):stone_*(day*(2.4*max(under,.12)*foot)+vec3(1.,.88,.66)*(on*.6));
                 vRockAlbedo=vec3(0.);

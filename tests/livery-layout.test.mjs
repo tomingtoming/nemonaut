@@ -7,7 +7,7 @@ import {preset, spec} from '../dist/catalog.js';
 import {CraftBuilder, body, cap, oval, panel, round} from '../dist/craft-builder.js';
 
 import {bodySkin, shellSkin, wingSkin} from '../dist/shape-skin.js';
-import {bodyFeatures} from '../dist/skin-body.js';
+import {FEED, RACEWAY, bodyFeatures, directionAt} from '../dist/skin-body.js';
 import {FAMILY, PLATE, linearColor, liveryCode, readLivery, slotAt} from '../dist/livery-plan.js';
 import {LIVERY_SCHEMES, liveryPlan, schemeLivery} from '../dist/livery-schemes.js';
 import {craftKind, measureCraft} from '../dist/livery-frame.js';
@@ -18,7 +18,7 @@ import {examples} from '../dist/examples.js';
 import {STRUCTURES} from '../dist/shape.js';
 import {sideAt, strakeUnder} from '../dist/skin-structure.js';
 import {DETAIL} from '../dist/skin-details.js';
-import {EMBLEM_ASPECT, letteringAspect} from '../dist/livery-atlas.js';
+import {EMBLEM_ASPECT, STENCILS, letteringAspect} from '../dist/livery-atlas.js';
 import {craftDress, fitted} from '../dist/craft-livery.js';
 import {freshLaunchParts} from '../dist/launch-fleet.js';
 
@@ -330,6 +330,8 @@ test('fittings come where the work is: enough of them, clear of marks and edges 
               .applyMatrix4(m);
             slots.add(slotAt(zones, FAMILY.body, q.x, q.y, q.z));
           }
+        // (Draught marks count on down through the water's line.)
+        if (STENCILS[d.zone - DETAIL.stencil]?.[0] === '#') continue;
         assert.equal(slots.size, 1, `${where}: a fitting (${d.zone}) lies across an edge of colour`);
       }
     }
@@ -338,6 +340,101 @@ test('fittings come where the work is: enough of them, clear of marks and edges 
       `${where}: ${((100 * covered) / skin_).toFixed(0)} % of the hull is busy`
     );
   }
+});
+/** A tank with ducts and boxes on its skin wherever its hatch would like to be. */
+function* cluttered() {
+  for (let turn = 0; turn < 360; turn += 30) {
+    const c = new CraftBuilder('vab'),
+      nose = c.join(c.root('probe', [0, 14, 0]), body(1.6, round(0.8), round(2))),
+      tank = c.join(nose, body(6, round(2), round(2), {use: 'tank'}));
+    for (const [y, more] of [
+      [-2.45, 0],
+      [0.4, 95],
+      [1.6, 200]
+    ]) {
+      const way = ((turn + more) * Math.PI) / 180,
+        out = [Math.sin(way), 0, Math.cos(way)];
+      c.mount(tank, 'battery', [out[0], tank.p[1] + y, out[2]], out, {copies: 1});
+    }
+    c.join(tank, 'engine');
+    yield [`tank with boxes at ${turn}`, c.done()];
+  }
+}
+/** Whether a point is in what a part takes up, bare of any margin. */
+function insideOf(p, q, place) {
+  const {size} = spec(p),
+    v = q.clone().applyMatrix4(place.clone().invert());
+  return Math.abs(v.x) < size[0] / 2 && Math.abs(v.y) < size[1] / 2 && Math.abs(v.z) < size[2] / 2;
+}
+test('no hatch, door, vent or plate lies under a duct, another part, a mark or its like, on any craft', () => {
+  const crafts = [
+    ...Object.entries(examples).map(([id, [title]]) => [id, preset(id), title.split(' / ')[0]]),
+    ...[...cluttered()].map(([id, parts]) => [id, parts, 'Test'])
+  ];
+  let seen = 0;
+  const faults = [];
+  for (const [id, parts, name] of crafts) {
+    const dress = craftDress(parts, true, name),
+      style = styleOf(parts),
+      details = fitted(parts, dress, style),
+      hull = new CraftSurfaces(parts, dress.livery, measureCraft(parts)),
+      marks = layoutMarks(hull);
+    for (const p of parts) {
+      const {shape} = spec(p);
+      if (shape?.kind !== 'body') continue;
+      const skin = bodySkin(shape),
+        m = hull.place(p),
+        // (The box round a swept wing is mostly air.)
+        on = parts.filter(
+          o => o.parent === p.id && o.attachment?.mode === 'surface' && spec(o).shape?.kind !== 'wing'
+        ),
+        runs = style === 'rocket' && shape.use === 'tank' ? [RACEWAY, FEED] : [],
+        cut = bodyFeatures(shape)
+          .filter(f => f.kind === 'hatch' || f.kind === 'door')
+          .map(f => ({
+            what: 'cut-in ' + f.kind,
+            y: f.y,
+            theta: directionAt(skin, f.y, f.girth),
+            half: [f.halfW, f.halfH],
+            cut: true
+          })),
+        put = (details.get(p.id) ?? [])
+          .filter(d => !d.built && !d.end && (d.kit || d.zone < DETAIL.stencil || d.zone >= DETAIL.bare))
+          .map(d => ({what: d.kit?.kind ?? `fitting ${d.zone}`, y: d.y, theta: d.theta, half: d.half})),
+        all = [...cut, ...put].map(d => {
+          const {w, h} = skin.at(d.y),
+            r = (w + h) / 4,
+            points = [];
+          for (let i = -4; i <= 4; i++)
+            for (let j = -4; j <= 4; j++) {
+              const y = d.y + (d.half[1] * j) / 4,
+                theta = d.theta + (d.half[0] * i) / 4 / r;
+              points.push({y, theta, q: skin.point(y, theta).applyMatrix4(m)});
+            }
+          return {...d, r, points};
+        });
+      seen += all.length;
+      const turned = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+      all.forEach((d, n) => {
+        const say = over => faults.push(`${id}: ${d.what} at ${d.y.toFixed(1)} of ${p.type} ${over}`);
+        if (d.points.some(({theta}) => runs.some(a => turned(theta, a) * d.r < 0.018 * 4 * d.r)))
+          say('under a duct');
+        const over = on.find(o => d.points.some(({q}) => insideOf(o, q, hull.place(o))));
+        if (over) say(`under ${over.type}`);
+        if (d.points.some(({q}) => marks.some(k => onMark(k, dress.livery, q, 0)))) say('under a mark');
+        const like = all
+          .slice(n + 1)
+          .find(
+            o =>
+              Math.abs(o.y - d.y) < o.half[1] + d.half[1] - 0.01 &&
+              turned(o.theta, d.theta) * d.r < o.half[0] + d.half[0] - 0.01
+          );
+        if (like) say(`over ${like.what}`);
+      });
+    }
+  }
+  assert.ok(seen > 150, `${seen} fittings`);
+  assert.deepEqual(faults, []);
 });
 test('every sample craft can be read: names and numbers stand out, in two sizes, on skin that does not draw in', () => {
   const INKS = [
@@ -367,6 +464,9 @@ test('every sample craft can be read: names and numbers stand out, in two sizes,
       if (rocket && m.what === 'number' && !(m.size > 0.3 * name.size && m.size < 0.7 * name.size))
         wrong.push(`${at}: ${(m.size / name.size).toFixed(2)} of the name's height`);
       if (!m.round) continue;
+      // Written round the hull, its first and last letter are both in sight: no more than 56 degrees of the arc.
+      const arc = m.face === 'upright' ? ((aspect * m.size) / m.round) * (180 / Math.PI) : 0;
+      if (arc > 56) wrong.push(`${at}: ${arc.toFixed(0)} degrees of the arc`);
       const [r0, r1] = [m.a - long, m.a + long].map(hull.radius);
       if (Math.abs(r1 - r0) > 0.12 * 2 * long + 0.01) wrong.push(`${at}: on a taper`);
       // What is under it: the paint of a zone, or what the part there is made of.
@@ -570,4 +670,34 @@ test('a mark is whole on one face that is seen, or it is not there: narrow, shor
   assert.ok(seen > 40, seen + ' marks');
   // Some are left out: there are hulls with no room.
   assert.ok(out > 0);
+});
+test('a jet with a narrow back wears its name on the trunk of its intake, where the wall stands upright and is of one colour', () => {
+  const parts = preset('sport-jet'),
+    {livery, frame} = craftDress(parts, true, 'Kestrel'),
+    hull = new CraftSurfaces(parts, livery),
+    name = frame.marks.find(m => m.what === 'name'),
+    trunk = parts.find(p => p.shape?.kind === 'body' && p.shape.intake),
+    m = hull.place(trunk),
+    skin = bodySkin(trunk.shape);
+  assert.ok(name && name.face === 'flank' && name.round === 0 && name.size > 0.2);
+  const half = (letteringAspect(livery.name) * name.size) / 2,
+    middle = new T.Vector3().applyMatrix4(m).y,
+    colours = new Set(),
+    /** The wall at a station and a height: round the section, on the side away from the hull. */
+    wallAt = (a, v) => {
+      const {y} = new T.Vector3(a, middle, v).applyMatrix4(m.clone().invert());
+      return Array.from({length: 1440}, (_, i) => (i / 720) * Math.PI)
+        .map(theta => ({y, theta, q: skin.point(y, theta).applyMatrix4(m)}))
+        .filter(({q}) => (q.y - middle) * middle > 0)
+        .reduce((best, w) => (Math.abs(w.q.z - v) < Math.abs(best.q.z - v) ? w : best));
+    };
+  for (let x = -1; x <= 1; x += 0.1)
+    for (const y of [-1, -0.5, 0, 0.5, 1]) {
+      const {y: along, theta, q} = wallAt(name.a + x * half, name.v + (y * name.size) / 2);
+      assert.ok(Math.abs(q.z - name.v - (y * name.size) / 2) < 0.01, 'there is a wall at that height');
+      assert.ok(Math.abs(along) < trunk.shape.length / 2 - 0.2);
+      assert.ok(Math.abs(skin.normal(along, theta).transformDirection(m).y) > 0.8, 'read from the side');
+      colours.add(hull.colourAt(q));
+    }
+  assert.equal(colours.size, 1);
 });

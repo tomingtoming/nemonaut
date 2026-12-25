@@ -13,7 +13,7 @@ import {coverSheets} from './skin-cover.js';
 import {bulwarkSheets, coamingSheets} from './skin-ship.js';
 import {fuselageSheets} from './skin-structure.js';
 import {weldSheets} from './skin-weld.js';
-import {drawnBody, tailSheets} from './skin-tail.js';
+import {drawnBody, drawnWing, tailSheets} from './skin-tail.js';
 import type {HullBody} from './skin-hull.js';
 import type {Behind} from './skin-root.js';
 import {holdSkins, shellSkins, type Mount} from './skin-shell.js';
@@ -52,6 +52,8 @@ export interface SkinSurroundings {
   clear?: number;
   /** What is stacked on a rocket's body wall to wall: a strap lies over the joint (skin-joint.ts). */
   above?: Stacked;
+  /** Where on its upper joint something else stands: directions round it, each with half the angle it takes. */
+  stops?: readonly (readonly [theta: number, half: number])[];
   /** Lane C: it wears blankets: more rings, for their lumps (skin-material.ts). */
   wrapped?: true;
   /** It is a piece of an aircraft's fuselage (skin-structure.ts). */
@@ -64,10 +66,10 @@ export interface SkinSurroundings {
 const piece = (role: SkinRole, grid: Grid, hinge?: {pivot: T.Vector3; axis: T.Vector3}): SkinPiece[] =>
   grid.empty ? [] : [{role, geometry: grid.geometry(), ...hinge}];
 export function buildSkin(own: PartShape, around: SkinSurroundings = {}, lod: SkinLod = 0): SkinPiece[] {
-  const shape = own.kind === 'body' ? drawnBody(own) : own;
+  const shape = own.kind === 'body' ? drawnBody(own) : own.kind === 'wing' ? drawnWing(own) : own;
   if (shape.kind === 'shell') {
     const joint = new Grid();
-    if (around.above) strapSheet(joint, shape, around.above, lod);
+    if (around.above) strapSheet(joint, shape, around.above, lod, around.stops);
     return [
       ...piece('skin', shellSkins(shape, around.mounts ?? [], around.runs, lod)),
       ...piece('fillet', joint)
@@ -85,7 +87,7 @@ export function buildSkin(own: PartShape, around: SkinSurroundings = {}, lod: Sk
       weldSheets(weld, shape, around.bodies ?? [], lod);
     bulwarkSheets(weld, shape, lod);
     diverterSheets(weld, shape, around.bodies ?? [], lod);
-    if (around.above) strapSheet(weld, shape, around.above, lod);
+    if (around.above) strapSheet(weld, shape, around.above, lod, around.stops);
     if (around.fuselage || shape.use === 'tank') fuselageSheets(weld, shape, lod);
     if (!shape.bay) {
       const glass = new Grid(),

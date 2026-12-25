@@ -277,11 +277,11 @@ export const STUFF_GLSL = /* glsl */ `
     } else if (stuff == ${STUFF.jetSkin}) {
       // Paint as the design has it; the nose is glass fibre before the radar.
       coat2 = vec4(paint.coat.xyz, 0.0);
-      c2 *= 0.92;
+      c2 *= 0.85;
       if (zone == 3 && !raised) coat2 = vec4(max(coat2.x, 0.46), 0.0, 0.1, 0.0);
     } else if (stuff == ${STUFF.jetWing}) {
       // Painted above; below, where nobody looks but from under it, a flat grey. Covers over the leading edge's works.
-      coat2 = vec4(paint.coat.xyz, 0.0); c2 *= 0.92;
+      coat2 = vec4(paint.coat.xyz, 0.0); c2 *= 0.85;
       float below = family == 2 ? smoothstep(0.1, -0.1, vPaint.w) : 0.0;
       c2 = mix(c2, vec3(0.3, 0.318, 0.335), below); coat2 = mix(coat2, vec4(0.6, 0.0, 0.0, 0.0), below);
     } else if (stuff == ${STUFF.tiles}) {
@@ -302,6 +302,16 @@ export const STUFF_GLSL = /* glsl */ `
       // Aluminium out of the acid bath: a dull, faintly golden metal.
       c2 = vec3(0.5, 0.475, 0.42) * (1.0 + 0.03 * (cloud.g - 0.5));
       coat2 = vec4(0.46 + 0.03 * (cloud.r - 0.5), 0.92, 0.0, 0.0);
+      if (zone < 2) {
+        // Folded sheets, each fixed with a row of screws, each from another bath; on top lies what the wheels throw up.
+        vec2 at5 = vec2(s.x / 0.34 + 0.5, s.y / 0.52), of5 = (at5 - floor(at5 + 0.5)) * vec2(0.34, 0.52);
+        float lot5 = hash21(floor(at5) + 2.9) - 0.5, pxR = max(fwidth(s.x), 1e-5);
+        c2 *= 1.0 + 0.16 * lot5; coat2.x += 0.22 * lot5;
+        dark = max(dark, 0.45 * max(boldCover(of5.x, 0.004, pxR, 2.0), boldCover(of5.y, 0.004, pxE, 2.0)));
+        dark = max(dark, 0.6 * max(rivets(abs(of5.x) - 0.018, s.y, 0.05, px).x, rivets(abs(of5.y) - 0.018, s.x, 0.05, px).x));
+        float lies5 = past_ * (0.3 * smoothstep(0.6, 0.95, vPaint.w) + 0.75 * smoothstep(0.35, -0.9, q.z / max(craftEnds.z, 0.1))) * smoothstep(0.25, 0.7, cloud.r * 0.6 + grain.g * 0.4);
+        c2 = mix(c2, vec3(0.3, 0.215, 0.14), lies5); coat2.y *= 1.0 - lies5; coat2.x = mix(coat2.x, 0.9, lies5);
+      }
     } else if (stuff == ${STUFF.lunar} && craftBuild.x > 4.5) {
       // Nothing on it is there for its looks: white blankets, black sheet against the glow of the thrusters, bare metal.
       float side_ = floor((s.x / whole + 0.5) * 8.0), pick = mod(side_ + 1.0, 4.0), at_ = (s.x / whole + 0.5) * 8.0;
@@ -342,13 +352,13 @@ export const STUFF_GLSL = /* glsl */ `
         c2 = vec3(0.36, 0.362, 0.37) * (1.0 + 0.1 * (cloud.g - 0.5)); coat2 = vec4(0.48, 1.0, 0.0, 0.0);
       }
       if (zone < 2 && !panel) {
-        // A tank is wound: strands two fingers wide cross each other at a slant. One sees them by their gleam, not by their
-        // colour, and from afar only where one pass of the machine ended and the next began.
-        vec2 lay = vec2(s.y + 0.42 * s.x, s.y - 0.42 * s.x), of_ = floor(lay / 0.034), wide_ = floor(lay / 0.62);
-        float over_ = step(0.5, fract((of_.x + of_.y) * 0.5)), soft_ = clamp(1.5 - pxE / 0.024, 0.0, 1.0);
-        float gleam = mix(hash11(of_.x + seed * 70.0), hash11(of_.y + seed * 90.0 + 7.0), over_) - 0.5;
-        float pass_ = mix(hash11(wide_.x + 3.0), hash11(wide_.y + 11.0), 0.5) - 0.5;
-        c2 *= 1.0 + 0.22 * gleam * soft_ + 0.3 * pass_; coat2.x += 0.34 * gleam * soft_ + 0.3 * pass_;
+        // A tank is wound: strands of a finger's width cross at a slant, seen only in their gleam and only from near by.
+        // From afar it is the passes of the machine one sees, broad and soft, one way and the other.
+        vec2 lay = vec2(s.y + 0.42 * s.x, s.y - 0.42 * s.x);
+        float soft_ = clamp(1.6 - pxE / 0.005, 0.0, 1.0), over_ = step(0.5, fract((floor(lay.x / 0.012) + floor(lay.y / 0.012)) * 0.5));
+        float strand_ = mix(sin(lay.x * 523.6), sin(lay.y * 523.6), over_);
+        float pass_ = texture2D(partNoise, vec2(lay.x * 0.42, lay.y * 0.03) + seed).g + texture2D(partNoise, vec2(lay.y * 0.42, lay.x * 0.03) + seed + 0.5).g - 1.0;
+        c2 *= 1.0 + 0.3 * pass_; coat2.x += 0.1 * strand_ * soft_ + 0.5 * pass_;
       }
       // Its hatch, its flanges and its vents are metal, anodised dark.
       if (zone == 11 && edges.x > 8.0) { c2 = vec3(0.15, 0.15, 0.155); coat2 = vec4(0.62, 1.0, 0.0, 0.0); }
@@ -403,4 +413,17 @@ export const STUFF_GLSL = /* glsl */ `
     color = max(color + (c2 - liveryColor[0]) * on, vec3(0.0)); rough = mix(rough, coat2.x, on); metal = mix(metal, coat2.y, on); coat = mix(coat, coat2.z, on);
     pattern = mix(pattern, coat2.w, step(0.5, on)); seams = mix(seams, seams2, on);
   }
+  if (stuff == ${STUFF.hull} && craftBuild.y > 2.0 && zone < 2) {
+        // A freighter opens behind: the ramp and the two leaves over it, their seam up either flank where the belly
+        // rises, a strap along it, the hinges.
+        float from6 = 0.615 * craftBuild.z, to6 = 0.8 * craftBuild.z, share6 = (q.x - from6) / (to6 - from6);
+        float seam6 = q.z - craftEnds.z * mix(-0.42, 0.3, smoothstep(0.0, 1.0, share6)), px6 = max(length(fwidth(q)) * 0.7071, 1e-5);
+        float in6 = inside(max(from6 - q.x, q.x - to6), px6), head6 = inside(seam6, px6);
+        float line6 = max(in6 * boldCover(seam6, 0.022, px6, 2.0), head6 * max(boldCover(q.x - from6, 0.022, px6, 2.0), boldCover(q.x - from6 - 0.44 * (to6 - from6), 0.018, px6, 2.0)));
+        dark = max(dark, 0.72 * line6);
+        float strap6 = in6 * inside(abs(seam6 - 0.1) - 0.055, px6);
+        float hinge6 = in6 * inside(roundBox(vec2((fract(q.x / 1.15) - 0.5) * 1.15, seam6), vec2(0.17, 0.1), 0.02), px6);
+        color *= 1.0 - 0.1 * strap6;
+        color = mix(color, vec3(0.34, 0.35, 0.36), hinge6); metal = mix(metal, 0.9, hinge6); rough = mix(rough, 0.45, hinge6);
+      }
 `;

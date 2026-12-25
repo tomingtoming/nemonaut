@@ -12,7 +12,8 @@ import {Grid, ZONE} from '../dist/skin-grid.js';
 import {builtSheets, sideAt, strakeUnder} from '../dist/skin-structure.js';
 import {structureOf} from '../dist/livery-structure.js';
 import {isShape, normalizeShape} from '../dist/shape.js';
-import {bodySkin, wingSkin} from '../dist/shape-skin.js';
+import {bodySkin, shellSkin, wingSkin} from '../dist/shape-skin.js';
+import {partRotation} from '../dist/part-frame.js';
 import {standing} from '../dist/skin-root.js';
 import {craftDress} from '../dist/craft-livery.js';
 import {CraftSurfaces} from '../dist/livery-layout.js';
@@ -255,7 +256,12 @@ test('a strake ends in the very skin and fillet of the wing behind it', () => {
       const near = Math.min(over, under, out, back);
       if (near < 0.03) met++;
       // The crest dives into the wing, where nobody sees it; nothing else leaves its skin.
-      else assert.ok(over < 1 && under < 1, `${p.id}: ${near.toFixed(3)} m apart`);
+      // (Or its foot ends a hand's breadth under the wing's own fillet, which covers it from outside.)
+      else
+        assert.ok(
+          (over < 1 && under < 1) || (at.z > 0 ? over : under) < 0.15,
+          `${p.id}: ${near.toFixed(3)} m apart`
+        );
     }
     assert.ok(met > row, `${p.id}: ${met}`);
   }
@@ -597,4 +603,65 @@ test('a rubbing strake is one line from stern to bow and runs out at both ends',
       assert.ok(next < 0.03, `a step of ${next} m`);
     }
   }
+});
+test('the strap over the joint of a tank and its skirt runs down before the foot of a fin, and does not come out of it', () => {
+  let joints = 0,
+    looked = 0;
+  for (const name of [...EVERY, 'space-tug', 'crew-ship']) {
+    const parts = preset(name);
+    for (const p of parts) {
+      const around = p.shape && p.shape.kind !== 'wing' ? skinSurroundings(p, parts) : {};
+      if (!around.above) continue;
+      const own = p.shape.kind === 'body' ? bodySkin(p.shape) : shellSkin(p.shape),
+        top = p.shape.length / 2,
+        place = q => new T.Matrix4().compose(new T.Vector3(...q.p), partRotation(q), new T.Vector3(1, 1, 1)),
+        toOwn = place(p).invert(),
+        /** Of every fin that crosses the joint: the directions its foot takes there. */
+        feet = parts.flatMap(q => {
+          if (q.shape?.kind !== 'wing') return [];
+          const fillet = buildSkin(q.shape, skinSurroundings(q, parts)).find(
+            s => s.role === 'fillet'
+          )?.geometry;
+          if (!fillet) return [];
+          const m = toOwn.clone().multiply(place(q)),
+            at = fillet.getAttribute('position'),
+            middle = new T.Vector3().applyMatrix4(m),
+            turn = v => Math.atan2(v.x * middle.z - v.z * middle.x, v.x * middle.x + v.z * middle.z),
+            near = [];
+          for (let i = 0; i < at.count; i++) {
+            const v = new T.Vector3().fromBufferAttribute(at, i).applyMatrix4(m),
+              r = Math.hypot(v.x, v.z),
+              skin = own.point(Math.min(v.y, top), Math.atan2(v.x, v.z));
+            // (What lies on the stage itself: the edge of its foot.)
+            if (Math.abs(v.y - top) < 0.12 && Math.abs(r - Math.hypot(skin.x, skin.z)) < 0.03)
+              near.push(turn(v));
+          }
+          return near.length ? [{middle, turn, low: Math.min(...near), high: Math.max(...near)}] : [];
+        });
+      if (!feet.length) continue;
+      joints++;
+      for (const lod of [0, 1]) {
+        const strap = buildSkin(p.shape, around, lod).find(s => s.role === 'fillet').geometry,
+          at = strap.getAttribute('position');
+        for (let i = 0; i < at.count; i++) {
+          const v = new T.Vector3().fromBufferAttribute(at, i);
+          if (Math.abs(v.y - top) > 0.1) continue;
+          const a = Math.atan2(v.x, v.z),
+            skin = own.point(Math.min(v.y, top), a),
+            proud = Math.hypot(v.x, v.z) - Math.hypot(skin.x, skin.z);
+          for (const {turn, low, high} of feet) {
+            // (Under the flange, which is as broad as a thumb is long, it may still be on its way down.)
+            const room = 0.075 / Math.hypot(skin.x, skin.z);
+            if (turn(v) < low + room || turn(v) > high - room) continue;
+            looked++;
+            assert.ok(
+              proud < 0.002,
+              `${name}: a strap ${(1000 * proud).toFixed(1)} mm out of the stage in the foot of a fin`
+            );
+          }
+        }
+      }
+    }
+  }
+  assert.ok(joints >= 4 && looked > 50, `${joints} ${looked}`);
 });

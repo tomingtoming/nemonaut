@@ -106,3 +106,18 @@ test('Without a parachute the probe would break on the plain, and the workshop c
   assert.ok(speed > 60 && speed < 110, speed + ' m/s');
   assert.ok(touchdownSpeed(deep(), OBORO) < 9);
 });
+test('What is said before the descent is what the clock says at touchdown; a craft that comes cold has longer', () => {
+  const said = groundTime(deep(), OBORO),
+    f = stands(deep());
+  // Flown from the edge of the air (2026-12-25): 2344 s at touchdown.
+  assert.ok(Math.abs(said - 2344) < 90, said + ' s');
+  assert.ok(Math.abs(groundTime(f.parts, OBORO, f) - said) < 90);
+  const cold = {
+    loopTemperature: 226,
+    thermal: new Map(
+      f.parts.map(p => [p.id, {temperature: 216, ablator: 0, failed: false, core: 222, melted: 0}])
+    )
+  };
+  // Flown as well: 3130 s.
+  assert.ok(Math.abs(groundTime(f.parts, OBORO, cold) - 3130) < 200);
+});

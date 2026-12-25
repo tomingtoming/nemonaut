@@ -35,7 +35,8 @@ import {loadAssets, renderThumbnails} from './asset-loader.js';
 import {holdIdleWork, idleWork} from './idle-work.js';
 import {warmShaders} from './warm-shaders.js';
 import {transitPending} from './transition-veil.js';
-import {rebuildCraft, skinsToMake} from './part-visuals.js';
+import {rebuildCraft} from './craft-rebuild.js';
+import {skinsToMake} from './part-visuals.js';
 import {followName, prepareDress, prepareDresser} from './workshop-livery.js';
 import {dropSettling} from './shape-edit.js';
 import {updatePaint} from './workshop-paint.js';
@@ -58,7 +59,7 @@ import {initDockingUi, wireDockingPorts, updateDocking} from './docking-ui.js';
 import {mountOrbitMapPanels, wireOrbitMapControls} from './orbit-map-ui.js';
 import {keys, mountFlightAudio, gameAudio} from './flight-shared.js';
 import {mountPartWindowPanels, mountFlightPanels, flightPanels} from './flight-panels.js';
-import {updateInfo} from './info-hub.js';
+import {finishInfo, updateInfo, updateInfoLater} from './info-hub.js';
 import {mountWarpGuard, updateDebrisList, wireFlightHud, updateNavigation} from './flight-hud.js';
 import {
   startFlight,
@@ -90,6 +91,7 @@ import {metrics} from './metrics.js';
 import {perfRequested} from './perf-flag.js';
 wireHooks({
   updateInfo,
+  updateInfoLater,
   syncFlightControls,
   switchVessel,
   startFlight,
@@ -189,12 +191,15 @@ function rebuild() {
 function followCraft() {
   if (state.selected && !objects.has(state.selected)) state.selected = null;
   select(state.selected);
-  updateInfo();
-  renderInterferences();
   updateWorkshop();
   renderAside();
   refreshPlacement();
   updatePaint();
+  // The figures and the lists come after the picture that shows the part in its place.
+  if (state.flight) {
+    updateInfo();
+    renderInterferences();
+  } else updateInfoLater(renderInterferences);
 }
 function* settle() {
   settleShapes();
@@ -328,6 +333,7 @@ async function boot() {
     showImportNotice();
     showSetDownNotice();
     rebuild();
+    finishInfo();
     frame();
     $('#loading', 'div').hidden = true;
     metrics.begin(state.parkedWorld ? 'resume' : 'fresh');

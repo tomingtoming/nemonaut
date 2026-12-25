@@ -10,7 +10,12 @@ export class SkinField {
   private readonly normals: number[] = [];
   private readonly cells = new Map<string, number[]>();
   /** `toField` takes the world into the frame; skins are looked for inside `box`, given in it. */
-  constructor(skins: readonly T.Object3D[], toField: T.Matrix4, box: T.Box3) {
+  constructor(
+    skins: readonly T.Object3D[],
+    toField: T.Matrix4,
+    box: T.Box3,
+    without: (mesh: T.Mesh) => boolean = () => false
+  ) {
     const matrix = new T.Matrix4(),
       turn = new T.Matrix3(),
       around = new T.Box3(),
@@ -20,7 +25,7 @@ export class SkinField {
       face = new T.Vector3();
     for (const skin of skins)
       skin.traverse(mesh => {
-        if (!(mesh instanceof T.Mesh)) return;
+        if (!(mesh instanceof T.Mesh) || without(mesh)) return;
         const geometry: T.BufferGeometry = mesh.geometry,
           position = geometry.getAttribute('position'),
           normal = geometry.getAttribute('normal'),

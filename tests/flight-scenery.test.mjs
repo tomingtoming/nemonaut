@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {ICE_MOON, MOON} from '../dist/bodies.js';
-import {sunward} from '../dist/celestial.js';
+import {AZUKI, ICE_MOON, MOON, OBORO, PRIMARY} from '../dist/bodies.js';
+import {bodyState, sunward} from '../dist/celestial.js';
 import {FlightScenery, moonMaterial, surfaceMaterial} from '../dist/flight-scenery.js';
 import {DETAIL_PERIOD, planetGLSL, skyFragmentGLSL} from '../dist/surface-shaders.js';
 import {ICE_PERIOD, iceGLSL} from '../dist/ice-ground.js';
@@ -41,6 +41,36 @@ test('Sky follows the camera, fades with altitude and keeps stars on the night s
     material.dispose();
   }
 });
+test("Flight after flight there is one sky, Oboro's or the other", () => {
+  const group = new T.Group(),
+    view = new FlightScenery(group),
+    known = new Set(group.children),
+    camera = new T.PerspectiveCamera(),
+    seen = (body, height) => {
+      const {position} = bodyState(body, 0);
+      camera.position.copy(position).addScaledVector(sunward(position, 0), body.radius + height);
+      view.update(camera, 0, new T.DirectionalLight(), new T.HemisphereLight(), []);
+      // As a flight begins (flight-world.ts buildTestWorld): what came into the world later goes.
+      for (const o of [...group.children]) if (!known.has(o)) group.remove(o);
+      const domes = [];
+      group.traverseVisible(o => {
+        if (o.material?.uniforms?.cloudHigh) domes.push('cloud');
+        else if (o === view.sky) domes.push('sky');
+      });
+      return domes.join();
+    };
+  for (const [body, height, sky] of [
+    [OBORO, 110000, 'cloud'],
+    [OBORO, 20000, 'cloud'],
+    [PRIMARY, 10, 'sky'],
+    [OBORO, 300, 'cloud'],
+    [AZUKI, 5000, 'sky'],
+    [MOON, 100, 'sky'],
+    [OBORO, 60000, 'cloud']
+  ])
+    assert.equal(seen(body, height), sky, `${body.id} at ${height} m`);
+  assert.deepEqual(new Set(group.children), known);
+});
 test('The ice moon has a ground of its own, and the Moon keeps hers', () => {
   assert.equal(ICE_PERIOD, DETAIL_PERIOD, 'or the cracks jump where the place wraps');
   const key = new Set();
@@ -57,12 +87,28 @@ test('The ice moon has a ground of its own, and the Moon keeps hers', () => {
       const ice = moon === ICE_MOON;
       assert.equal(shader.fragmentShader.includes('vec3 seams=vec3(0.)'), ice);
       assert.equal(shader.vertexShader.includes('float iceRidge('), ice);
-      // The fine relief comes from the tiles wherever the tier has them.
-      assert.equal(shader.fragmentShader.includes('#define GROUND_DETAIL'), tier !== 'low');
-      assert.equal(!!shader.uniforms.earthMap, tier !== 'low');
+      // The fine relief comes from the tiles, on `low` too: one lookup in place of a dearer one of the noise.
+      assert.match(
+        shader.fragmentShader,
+        tier === 'high' && !ice ? /#define GROUND_DETAIL 2/ : /#define GROUND_DETAIL 1/
+      );
+      assert.ok(shader.uniforms.earthMap);
       material.dispose();
     }
   assert.equal(key.size, 6, 'no two of them share a program');
+});
+test('The home planet takes the ground tiles on medium and high only', () => {
+  for (const tier of ['low', 'medium', 'high']) {
+    const material = surfaceMaterial({tier}),
+      shader = {
+        uniforms: {},
+        vertexShader: T.ShaderLib.standard.vertexShader,
+        fragmentShader: T.ShaderLib.standard.fragmentShader
+      };
+    material.onBeforeCompile(shader, null);
+    assert.equal(!!shader.uniforms.earthMap, tier !== 'low', tier);
+    material.dispose();
+  }
 });
 test('No shader raises less than zero to a power', () => {
   // The product of two unit vectors may round to more than 1: straight up, 1 - |dot| was a hair below zero and the

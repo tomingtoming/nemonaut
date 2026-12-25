@@ -2,6 +2,7 @@
 // restored flight, syncing the flight controls, switching the controlled vessel, ending the flight, staging,
 // and replacing the flight after docking (kept separate from switchVessel: it does not select the vessel
 // through the fleet and does not notify). Calls up into app.ts through app-hooks. No import-time side effects.
+import {closeAttitudeWindow} from './attitude-window.js';
 import {startAtMoon} from './flight-environments.js';
 import {named} from './body-names.js';
 import {frozenLivery} from './craft-livery.js';
@@ -217,6 +218,7 @@ export function endFlight() {
   noteAutopilotStart();
   flightPause.set(false);
   dockingWindow.close();
+  closeAttitudeWindow();
   partWindows.clear();
   designPartWindows.clear();
   sun.intensity = 2.4;

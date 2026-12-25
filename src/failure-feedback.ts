@@ -7,6 +7,8 @@ export interface FailureFleet {
   detached: FailureFleet[];
   failureEvents?: readonly FailureEvent[];
   universalTime: number;
+  /** Seconds since it set out. */
+  time?: number;
   parts?: readonly Shaped[];
 }
 /** An event with whose damage it is: '' for the craft being flown. */
@@ -15,14 +17,25 @@ export interface FailureRecord extends FailureEvent {
 }
 /** The vessels that were in the world when the flown craft set out (or was taken over), by craft. */
 const strangers = new WeakMap<FailureFleet, WeakSet<FailureFleet>>();
+/** The vessels that were there when the craft was at its start: nothing of theirs is this craft's damage. */
+const earlier = new WeakSet<FailureFleet>();
+/** How long after the start (s) the fleet met is still that of before it. */
+const AT_START = 1;
 /** Marks who is there before the flight begins: wreckage of an earlier one does not belong to this craft. */
 export function meetFleet(f: FailureFleet): void {
-  if (!strangers.has(f)) strangers.set(f, new WeakSet(fleet(f).filter(v => v !== f)));
+  if (strangers.has(f)) return;
+  const others = fleet(f).filter(v => v !== f);
+  strangers.set(f, new WeakSet(others));
+  if (f.time !== undefined && f.time < AT_START) for (const v of others) earlier.add(v);
 }
 export const isStranger = (v: FailureFleet, f: FailureFleet): boolean => !!strangers.get(f)?.has(v);
 /** What the vessel `v` of the fleet of `f` is called beside its damage. */
 export const failureOwner = (v: FailureFleet, f: FailureFleet): string =>
   v === f ? '' : isStranger(v, f) || v.parts?.some(p => spec(p)?.control) ? 'ほかの機体' : '切り離した段';
+/** Damage of a flight before this one: of a vessel that was there already, or from before this craft set out. */
+const ofBefore = (v: FailureFleet, e: FailureEvent, f: FailureFleet): boolean =>
+  v !== f &&
+  ((isStranger(v, f) && earlier.has(v)) || (f.time !== undefined && e.time < f.universalTime - f.time));
 export function failureHistory(f: FailureFleet | null | undefined): FailureRecord[] {
   return f
     ? [
@@ -30,7 +43,11 @@ export function failureHistory(f: FailureFleet | null | undefined): FailureRecor
           fleet(f)
             // The flown craft last: damage from before a separation is recorded with both.
             .reverse()
-            .flatMap(v => (v.failureEvents ?? []).map(e => ({...e, owner: failureOwner(v, f)})))
+            .flatMap(v =>
+              (v.failureEvents ?? [])
+                .filter(e => !ofBefore(v, e, f))
+                .map(e => ({...e, owner: failureOwner(v, f)}))
+            )
             .map((e): [string, FailureRecord] => [e.id, e])
         ).values()
       ]

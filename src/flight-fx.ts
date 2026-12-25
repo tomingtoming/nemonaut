@@ -11,7 +11,7 @@ import * as T from 'three';
 import type {Flight} from './core.js';
 import {clearWake, updateWake} from './ship-wake.js';
 import {bodyState, referenceBody} from './celestial.js';
-import {hasAir} from './bodies.js';
+import {hasAir, satelliteById} from './bodies.js';
 import {groundHeight} from './terrain.js';
 import {bodyAir} from './planet.js';
 import {surfaceVelocity} from './surface-frame.js';
@@ -36,7 +36,9 @@ import {
   updateEnginePlume,
   type PlumeMesh
 } from './engine-plume.js';
+import {CLOUD_NIGHT, cloudDay, cloudDaylight} from './cloud-air.js';
 import {craftGlow} from './fx-glow.js';
+import {landingDust} from './landing-dust.js';
 import {FxParticles, particleSpawn} from './fx-particles.js';
 import {warmPuffsInBackground} from './fx-noise.js';
 import {ReentrySheath, clearPartGlow, incandescence, setPartGlow} from './reentry-fx.js';
@@ -125,6 +127,15 @@ const SMOKE: Record<string, {color: readonly [number, number, number]; opacity: 
   // Aluminium oxide: a thick, bright white trail.
   solid: {color: [0.9, 0.89, 0.87], opacity: 0.9}
 };
+/** The loose dust of the planets one can land on under air (linear). */
+const RED_DUST = [0.62, 0.32, 0.18] as const,
+  DIM_DUST = [0.5, 0.4, 0.29] as const;
+/** The light from all sides under Oboro's cloud, on what the smoke's shader draws. */
+function underCloud(high: number, mu: number): readonly [number, number, number] {
+  const day = 1.4 * (cloudDay(mu) + CLOUD_NIGHT),
+    [r, g, b] = cloudDaylight(high);
+  return [r * day, g * day, b * day];
+}
 const smokeOf = (mesh: T.Object3D) => {
   const kind: unknown = mesh.userData.plume;
   return (typeof kind === 'string' ? SMOKE[kind] : undefined) ?? SMOKE.kerosene;
@@ -408,6 +419,18 @@ export function updateFlightEffects(flight: Flight): void {
   if (step > 1 || step < 0) particles.clear();
   particles.advance(dt, air);
   if (particles.origin.distanceToSquared(flight.pos) > 4000 ** 2) particles.rebase(flight.pos);
+
+  const look = satelliteById(body.id)?.surface.look;
+  landingDust(particles, fx.tier, flight, {
+    dt,
+    steady,
+    relative,
+    up,
+    height: height + body.radius - level,
+    thick,
+    colour: look === 'red' ? RED_DUST : look === 'cloud' ? DIM_DUST : null,
+    glow: look === 'cloud' ? underCloud(height, up.dot(SUNLIGHT)) : undefined
+  });
 
   // Exhaust: one light for all engines at their thrust-weighted middle, and their smoke.
   const plumes = burningPlumes();

@@ -96,7 +96,9 @@ export function returnReadiness(f: Flight, requested = 90, end = '09'): string |
   if (problem) return problem;
   const h = bodyAltitude(f.pos, f.universalTime),
     r = runwayApproach(f.pos, f.universalTime);
-  if (h > 1500 || !r || r.distance > 40000) return '高度300〜1500 m・滑走路から40 km以内で帰投してください';
+  if (h > 1500)
+    return `高すぎます（${Math.round(h)} m）。1500 m 以下まで下りてから押してください。高度の欄を 1200 にして「開始」を押すと、自動で下ります`;
+  if (!r || r.distance > 40000) return '滑走路から遠すぎます。40 km 以内まで近づいてから押してください';
   return cruiseTargetReadiness(f, {speed, altitude: 350, heading: end === '27' ? 270 : 90, mode: 'altitude'});
 }
 export class ReturnPilot {

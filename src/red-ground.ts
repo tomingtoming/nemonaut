@@ -106,15 +106,19 @@ export const redGLSL = `
 #ifdef GROUND_DETAIL
   if(pixel<.35){
     groundDetailAt(own,camTile+noiseToFixed*relF);
+    // Grit and flakes of stone: fewer in the sand, hardly any through the frost, and more of them in some stretches.
     vec3 gritSlope;vec4 grit=groundRelief(earthMap,.64,gritSlope);
-    G+=(gritSlope*noiseToFixed)*.2*(1.-.6*sand);
-    ground*=.8+.4*grit.r;
+    float loose=(1.-.65*sand)*(1.-.6*frost),strewn=.45+.55*smoothstep(.4,.62,r1.x*.5+r2.x*.5);
+    G+=(gritSlope*noiseToFixed)*(.42*loose*strewn);
+    ground*=mix(1.,2.*grit.r*mix(.8,1.2,grit.a),loose*strewn);
+#ifdef CRATER_SHADOWS
+    // The same at four times the size, turned.
+    grit=groundReliefTurned(earthMap,.15625,mat2(.6,-.8,.8,.6),gritSlope);
+    G+=(gritSlope*noiseToFixed)*(.5*loose*strewn);
+    ground*=mix(1.,2.*grit.r*mix(.85,1.15,grit.a),loose*strewn);
+#endif
   }
 #endif
-  if(pixel<.12){
-    vec4 r3=NOISE(det,6.,vec3(.3,.9,.4),lm+clamp(lm+2.585,0.,1.));
-    G+=r3.yzw*.09;ground*=.8+.4*r3.x;
-  }
   // Ripples on the sand, across the wind, where a pixel is finer than they are.
   if(sand>.05&&pixel<.35){
     float wave=dot(camTile+noiseToFixed*relF,vec3(${RIPPLE.map(v => v.toFixed(7)).join(',')}))+4.*r2.x+7.*r1.x;

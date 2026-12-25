@@ -2,6 +2,7 @@
 // scene, projected onto an SVG layer each frame, and picked by their distance to the pointer on the screen. It
 // knows nothing of shapes (shape-handles.ts makes the handles and says what a pull does).
 import * as T from 'three';
+import type {FlightPart} from './core.js';
 import {layGrips, type Room} from './grip-layout.js';
 import {sceneCore} from './scene.js';
 
@@ -38,6 +39,8 @@ export interface Handle {
   tap?: () => void;
   /** What a click with Shift, and a double click, do. */
   shiftTap?: () => void;
+  /** Called when a pull on it has been kept, with the craft as it was before. */
+  kept?: (before: readonly FlightPart[]) => void;
   doubleTap?: () => void;
   /** Begins a pull: what each move does; null refuses. */
   grab(pull: Pull): ((pull: Pull) => void) | null;

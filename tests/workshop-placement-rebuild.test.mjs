@@ -65,7 +65,8 @@ function placement(state) {
     $: sel => elements[sel] ?? assert.fail('unexpected element ' + sel),
     $$: () => [],
     disposeMaterial: () => {},
-    freeView: () => ({metrics: 0}),
+    recentView: () => ({metrics: 0}),
+    requestAnimationFrame: () => 0,
     sceneCore: () => ({markers, camera: new T.PerspectiveCamera(), canvas}),
     selectionOverlays: () => ({placementCopies, clash: {visible: false}}),
     partObject: id => objects.get(id) ?? assert.fail('no object for ' + id)

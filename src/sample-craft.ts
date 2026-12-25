@@ -5,7 +5,7 @@ import {addPresets, type Part} from './catalog.js';
 import {liveryScheme, schemeLivery} from './livery-schemes.js';
 import {liveryCode} from './livery-plan.js';
 import {measureFrame} from './livery-frame.js';
-import type {CoverShape} from './shape.js';
+import type {CoverShape, FinLook} from './shape.js';
 import {paintCraft} from './paint.js';
 
 /** A single-seat sport and trainer jet, 12 m long and 9 m across: Hawk and T-7 class. */
@@ -19,6 +19,8 @@ function sportJet(): Part[] {
       body(3.1, round(1.25), oval(1.1, 1.32, 2.2), {
         shift: [0, -0.035],
         // The spine stays under the pilot's eyes; the belly runs level.
+        // (Lane B: drawn lower and narrower, a ridge behind the canopy.)
+        look: 'spine',
         sections: [{at: 0.55, ...oval(1.2, 1.36, 2.2), shift: [0, 0.02]}]
       })
     ),
@@ -27,6 +29,7 @@ function sportJet(): Part[] {
       body(3.9, oval(1.1, 1.32, 2.2), round(1.25), {
         use: 'tank',
         fill: 0.42,
+        look: 'spine',
         shift: [0, 0.035],
         // Pinched where the wing is widest.
         sections: [{at: 0.55, ...oval(1.02, 1.28, 2.2), shift: [0, 0.015]}]
@@ -58,17 +61,18 @@ function sportJet(): Part[] {
   const [trunk] = c.place(
     middle,
     // They close in on the fuselage behind the wing and end in it, where the engine begins.
-    body(7, oval(0.44, 0.74, 5), oval(0.34, 0.56, 2.6), {
+    // (Lane E: the mouth stands clear of the fuselage, so that the slow air along it passes between the two.)
+    body(7, oval(0.42, 0.74, 5), oval(0.28, 0.56, 2.6), {
       edges: [{angle: 0.62, from: 0.3, to: 1, depth: 0.03}],
-      shift: [-0.33, -0.04],
-      intake: {rake: 0.4},
+      shift: [-0.31, -0.04],
+      intake: {rake: 0.55},
       sections: [
-        {at: 0.24, ...oval(0.62, 0.76, 4), shift: [-0.22, -0.08]},
-        {at: 0.65, ...oval(0.58, 0.86, 4), shift: [-0.27, -0.07]}
+        {at: 0.24, ...oval(0.62, 0.76, 4), shift: [-0.28, -0.08]},
+        {at: 0.65, ...oval(0.58, 0.86, 4), shift: [-0.33, -0.07]}
       ],
       caps: {rear: cap(0.7, 0.6)}
     }),
-    [0.73, axis - 0.32, -1.3],
+    [0.8, axis - 0.32, -1.3],
     {copies: 'mirror', lying: true}
   );
   // The leading-edge extension runs forward over the intakes to the shoulder behind the cockpit.
@@ -91,8 +95,9 @@ function sportJet(): Part[] {
     rear,
     body(3.9, oval(0.4, 0.46, 2.4), oval(0.32, 0.36, 2.2), {
       caps: {front: cap(1.5, 0.4), rear: cap(0.35, 0.4)},
+      look: 'dorsal',
       // (It fades into the shroud of the nozzle.)
-      tail: {length: 0.34, lift: -0.2, mouth: 0},
+      tail: {length: 0.22, lift: -0.14, mouth: 0},
       fillet: 0.12
     }),
     [0, axis + 0.56, -3.97],
@@ -151,8 +156,16 @@ function fins(
     between = false,
     steer = false,
     tip = 0.45,
-    thick = [0.09, 0.045]
-  }: {between?: boolean; steer?: boolean; tip?: number; thick?: readonly [number, number]} = {}
+    thick = [0.09, 0.045],
+    look
+  }: {
+    between?: boolean;
+    steer?: boolean;
+    tip?: number;
+    thick?: readonly [number, number];
+    /** (Lane B: the family it is drawn as; drawing only.) */
+    look?: FinLook;
+  } = {}
 ) {
   // Their tips sweep back: the lowest point is the root's end or the tip's.
   const drop = Math.max(root / 2, Math.tan((40 * Math.PI) / 180) * span + tip * root - root / 2),
@@ -169,6 +182,7 @@ function fins(
       section: 'wedge',
       tipStyle: 'cut',
       fillet: 0.08,
+      ...(look && {look}),
       ...(steer && {moves: 'all' as const})
     }),
     [radius * out[0], low + drop + 0.02, radius * out[2]],
@@ -221,7 +235,7 @@ function crewLauncher(): Part[] {
   });
   // The middle engine steers, and fins hold the course as a Saturn's do: it does not run away from a hand that taps
   // the keys, nor turn over from one that presses the wrong one.
-  fins(c, foot, 0.89, foot.p[1] - 0.6, 1, 1.5, {tip: 0.36, thick: [0.095, 0.05]});
+  fins(c, foot, 0.89, foot.p[1] - 0.6, 1, 1.5, {tip: 0.36, thick: [0.095, 0.05], look: 'delta'});
   return c.done();
 }
 const quad = (d: number) => oval(d, d, 3.6);
@@ -436,9 +450,9 @@ function scoutRover(): Part[] {
   c.place(hull, 'solarDeck', [0, top + 0.05, -0.19], {lying: true, across: true});
   c.mount(hull, 'cameraMast', [0.36, top, 0.72], [0, 1, 0]);
   c.mount(hull, 'dishPost', [-0.4, top, 0.72], [0, 1, 0]);
-  c.mount(hull, 'armFolded', [0, y, 1.05], [0, 0, 1]);
-  // (Lane E: its fins clear of the deck's edge.)
-  c.mount(hull, 'powerUnit', [0, y - 0.06, -1.05], [0, 0, -1]);
+  // (Lane E: arm and power unit on the flat of the ends, no plate over a round edge.)
+  c.mount(hull, 'armFolded', [0, y + 0.04, 1.05], [0, 0, 1]);
+  c.mount(hull, 'powerUnit', [0, y - 0.03, -1.05], [0, 0, -1]);
   return c.done();
 }
 /** The first rocket: one stage, up and down again under the parachute. Redstone class. */
@@ -449,7 +463,7 @@ function firstRocket(): Part[] {
     tank = c.join(bay, body(3.1, round(1.25), round(1.25), {use: 'tank', fill: 0.68})),
     foot = c.join(tank, skirt(1, round(1.25), round(1.25), 0.08));
   c.join(foot, 'engineCluster', {thrustLimit: 0.8});
-  fins(c, foot, 0.62, foot.p[1] - 0.5, 0.75, 1.15);
+  fins(c, foot, 0.62, foot.p[1] - 0.5, 0.75, 1.15, {look: 'plate'});
   return c.done();
 }
 /** A twin for regional and business routes, 28 m long and 25 m across, its engines on the tail: CRJ and Global class. */
@@ -816,7 +830,7 @@ function tugLauncher(): Part[] {
     foot = c.join(lower, skirt(1.2, round(wide), round(1.36), 0.1)),
     top = lower.p[1] + 4.2;
   c.join(foot, 'engineSeaMedium', {stage: 0});
-  fins(c, foot, 0.8, foot.p[1] - 0.6, 1, 1.5);
+  fins(c, foot, 0.8, foot.p[1] - 0.6, 1, 1.5, {look: 'blade'});
   // Cable ducts down both sides of the tank.
   c.mount(lower, duct(7.2, 0.3), [wide / 2, lower.p[1] - 0.3, 0], [1, 0, 0], {copies: '2'});
   c.mount(

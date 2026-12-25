@@ -15,6 +15,8 @@ import {
 } from '../dist/marks.js';
 import {changeMark, twinsOf} from '../dist/mark-edit.js';
 import {markGeometry} from '../dist/skin-details.js';
+import {drawnBody} from '../dist/skin-tail.js';
+import {bodySkin} from '../dist/shape-skin.js';
 import {isPaintId, paintCraft, paintParts} from '../dist/paint.js';
 import {frozenLivery} from '../dist/craft-livery.js';
 import {readLivery} from '../dist/livery-plan.js';
@@ -203,4 +205,19 @@ test('Marks lie on the skin, each over the one before', () => {
     apart = Math.max(apart, b - a);
   }
   assert.ok(least > -1e-5 && apart > 0.0003);
+});
+test('A mark lies on the skin that is drawn, where that is leaner than the body reckoned with', () => {
+  const bodies = preset('sport-jet').filter(p => spec(p).shape?.kind === 'body' && spec(p).shape.look);
+  assert.ok(bodies.length >= 2);
+  for (const p of bodies) {
+    const {shape} = spec(p),
+      skin = bodySkin(drawnBody(shape)),
+      made = markGeometry(shape, [{mark: mark({at: [0, 0], size: 0.12}), aspect: 3, code: 0}]),
+      at = made.getAttribute('position');
+    for (let i = 0; i < at.count; i++) {
+      const [x, y, z] = [at.getX(i), at.getY(i), at.getZ(i)],
+        on = skin.point(y, skin.theta({x, y, z}));
+      near(Math.hypot(x - on.x, z - on.z), 0, 0.006);
+    }
+  }
 });

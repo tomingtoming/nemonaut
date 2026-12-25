@@ -407,6 +407,18 @@ function neighbours(parts: readonly LegPart[], mother: LegPart): LegPart[] {
     )
   ];
 }
+/** Lane D: the legs of a craft and all they are fitted to and cut into: these are made anew together. */
+export function gearFamilies(parts: readonly LegPart[]): Set<string> {
+  const ids = new Set<string>();
+  for (const p of parts) {
+    if (spec(p).leg?.reach === undefined || !p.parent) continue;
+    const mother = parts.find(q => q.id === p.parent);
+    if (!mother) continue;
+    ids.add(p.id);
+    for (const q of neighbours(parts, mother)) ids.add(q.id);
+  }
+  return ids;
+}
 /**
  * Lays the openings and doors of a craft's legs on the skins they hang from. Call it when the craft's objects are in
  * place; again for an object whose detailed level has just joined (`only`).

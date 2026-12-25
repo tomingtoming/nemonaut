@@ -88,6 +88,8 @@ export interface LiveryMark {
   /** Height of the letters, and the most length they may take. */
   size: number;
   fit: number;
+  /** Lane B: rather on the wall of an air duct beside the hull, where there is one with room for it. */
+  duct?: true;
 }
 /** Added to a mark's ink: it stands on a plate of its own, white with a dark edge. */
 export const PLATE = 25;

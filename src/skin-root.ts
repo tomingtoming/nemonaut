@@ -194,7 +194,9 @@ function findRoot(
   const fillet = line.map(({x}) => {
       // Wider toward the trailing edge, where the flow needs it, and a tongue ahead of the nose.
       const reach = hull.blister ? 0.3 : 0.08,
-        tongue = x < reach ? 0.7 * (1 - x / reach) ** 2 : 0;
+        // (The strake of a rocket's fin: its nose runs out far ahead along the stage.)
+        ahead = shape.look === 'delta' ? 3.2 : 0.7,
+        tongue = x < reach ? ahead * (1 - x / reach) ** 2 : 0;
       return shape.fillet * (1 + 0.9 * x * x + tongue);
     }),
     start = cross.map((s, i) => s + Math.min(fillet[i] / shape.span, (limit - s) * 0.85));
@@ -245,7 +247,10 @@ export function filletCurves(skin: WingSkin, root: Root, line: readonly Place[],
       };
     });
   // An even line on the hull, round the toe too, where the section turns within a few places.
-  for (let pass = 0; pass < 8; pass++) {
+  // (Round a wedge longer: a flange does not follow each ridge of its faces. With fewer points one pass reaches farther, and
+  // too many would draw the toe in behind the wing's nose.)
+  const passes = skin.panel.section === 'wedge' ? [14, 5, 2][lod] : [8, 3, 2][lod];
+  for (let pass = 0; pass < passes; pass++) {
     const before = feet.map(f => f.b);
     for (let k = 1; k + 1 < feet.length; k++)
       feet[k].b = onHull(
@@ -319,8 +324,17 @@ function between(curves: readonly FilletCurve[], hull: Hull, lod: Lod): FilletCu
 /** Width (m) of the strip a fillet so wide laps over the hull with. */
 export const LAP = (wide: number): number => Math.min(0.06, 0.012 + 0.12 * wide);
 /** The fillet: from the hull's skin round into the wing's, all round the root. */
-export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readonly Place[], lod: Lod) {
+export function filletSheet(
+  grid: Grid,
+  skin: WingSkin,
+  root: Root,
+  line: readonly Place[],
+  lod: Lod,
+  /** A flange with a row of bolts all round, in place of the narrow lap of a fairing. */
+  flange = 0
+) {
   const wide = Math.max(...root.fillet),
+    lap = flange || LAP(wide),
     // A wide one curves in full view, and the craft's lines run across it: more points both ways.
     rows = lod ? [8, 5, 3][lod] : Math.min(16, 8 + Math.floor(wide / 0.05)),
     curves = filletCurves(skin, root, line, lod),
@@ -338,7 +352,7 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
           // From the edge on the hull, and along it.
           skin: [p.distanceTo(b), run[i]],
           // (On the wing's side it ends in a joint too: there the wing's own skin begins, and its bare leading edge.)
-          seam: [LAP(wide) + p.distanceTo(b), p.distanceTo(curve.q)],
+          seam: [lap + p.distanceTo(b), p.distanceTo(curve.q)],
           // Darkest in the hollow; open at the hull, where the body's own skin goes on.
           ao:
             1 -
@@ -348,13 +362,24 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
       })
     );
   // It runs out into a flat strip that laps over the hull and is screwed down; its edge is let down into the skin.
-  const lap = LAP(wide),
-    lift = 1.05 * root.hull.lip(lod),
+  const lift = (flange ? 1.9 : 1.05) * root.hull.lip(lod),
+    /** Square to the line of the foot, in the hull's skin: a flange is as broad all round, whatever the faces of the fin do. */
+    square = (i: number) =>
+      round[Math.min(round.length - 1, i + 1)].b
+        .clone()
+        .sub(round[Math.max(0, i - 1)].b)
+        .cross(round[i].nb)
+        .normalize(),
+    // (Which way that is outward, its side tells: one way all round.)
+    beside = Math.floor(round.length / 4),
+    outward =
+      square(beside).dot(round[beside].b.clone().sub(round[round.length - 1 - beside].b)) < 0 ? -1 : 1,
     /** The strip at a distance from the fillet's own edge, `up` over the hull. */
     beyond = (far: number, up: number, seam: number) =>
       round.map(({b, under, nb}, i): SkinVertex => {
         const away = under.clone().sub(b);
         away.addScaledVector(nb, -away.dot(nb)).normalize();
+        if (flange) away.copy(square(i)).multiplyScalar(outward);
         const p = root.hull.project(b.clone().addScaledVector(away, far)),
           n = root.hull.normal(p);
         p.addScaledVector(n, up);
@@ -368,6 +393,18 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
     ...(lod > 1 ? [] : [beyond(lap / 2, lift, lap / 2)])
   );
   grid.sheet(sheet, ZONE.fillet);
+  if (flange && !lod) {
+    const path = beyond(0.5 * lap, lift, 0),
+      pitch = 0.055;
+    let left = pitch / 2;
+    for (let i = 1; i < path.length; i++) {
+      const [from, to] = [path[i - 1], path[i]],
+        length = from.p.distanceTo(to.p);
+      for (; left < length; left += pitch)
+        bolt(grid, from.p.clone().lerp(to.p, left / length), from.n ?? to.p, 0.0045, 0.003);
+      left -= length;
+    }
+  }
   // The thin edge itself, between the two sides.
   const back = new T.Vector3(0, -1, 0);
   grid.sheet(
@@ -517,9 +554,9 @@ export function standing(shape: WingShape, {bodies = [], paired, shoe, bullet}: 
   const own =
     bullet && bodies.length
       ? {...shape, fillet: Math.min(shape.fillet, 0.45 * bodies[0].shape.front.w)}
-      : // A rocket's fin grows out of its stage in a faired root, as wide as it is thick there.
+      : // A rocket's fin stands in a slim hollow root, half as wide as it is thick there, on a flange.
         shoe
-        ? {...shape, fillet: Math.max(shape.fillet, 1.1 * shape.thick[0] * shape.root)}
+        ? {...shape, fillet: 0.55 * shape.thick[0] * shape.root}
         : shape;
   if (hull) {
     if (paired) fairing(skin, shape, hull, lod);
@@ -550,4 +587,9 @@ function retry(
   if (!hull.blister) return null;
   hull.blister = null;
   return findRoot(skin, shape, hull, line, limit);
+}
+/** Where the foot of a wing lies on its hull (wing axes), all round it; nothing where it stands on none. */
+export function footOf(shape: WingShape, on: Footing, lod: Lod): T.Vector3[] {
+  const {line, root} = standing(shape, on, lod);
+  return root ? filletCurves(wingSkin(shape), root, line, lod).map(c => c.b) : [];
 }

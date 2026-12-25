@@ -1,4 +1,5 @@
 import {updateCraftWill} from './craft-will.js';
+import {follow} from './follow-edit.js';
 // The info hub: updateInfo refreshes the flight and design panels
 // (fan-out) and then the design statistics of the workshop or the flight in progress (mass, TWR, Δv, power,
 // RCS, fuel feeds, checks and the staging panel). The staging callbacks and the other calls up into app.ts go
@@ -14,7 +15,7 @@ import {findings, onFindings, tellFindings, type Finding} from './craft-findings
 import {showGearStrip} from './gear-strip.js';
 import {showParts} from './show-parts.js';
 import {chuteHazard, stagingHazards} from './stage-defaults.js';
-import {climbStability, flightGrip} from './aero-stability.js';
+import {climbing, climbStability, flightGrip} from './aero-stability.js';
 import {airCheck, shareText, verdictText, type AeroVerdict} from './aero-panel.js';
 import {flightStageFigures} from './ksp-layout.js';
 import {usesAxialControls} from './command-frame.js';
@@ -97,6 +98,11 @@ export function refreshPanels() {
 }
 /** Design statistics of the workshop craft or of the flight in progress, the checks and the staging panel. */
 export function designStatistics() {
+  const work = figuresInSteps();
+  while (!work.next().done);
+}
+/** The same with places to stop at, for the workshop, where a part that was put down comes first (after-edit.ts). */
+function* figuresInSteps(): Generator<void, void> {
   const {comMarker, aeroMarker} = editorMarkers(),
     {designDiagnostics, aeroPanel} = flightPanels();
   const viewParts = state.flight ? state.flight.parts : state.parts;
@@ -176,6 +182,7 @@ export function designStatistics() {
   );
   // What orbit takes, beside what the design has (orbit-capability.ts). Building only.
   if (!state.flight) {
+    yield;
     const orbit = orbitCapability(state.parts, $('#environment', 'select').value),
       cell = $('#orbitNeed', 'div'),
       spare = orbit ? Math.round(orbit.have - orbit.need) : 0;
@@ -197,6 +204,7 @@ export function designStatistics() {
       '発射台から高度80 kmの円軌道へ上がるのに使うΔvの目安。母星の重力・自転から求めた値に、重力と空気抵抗の損失（自動投入の実測）を足したもの。発射台以外から始める機体や、ロケット段の無い機体では「—」。';
     if (cell.title !== about) cell.title = about;
   }
+  yield;
   const power = state.flight
       ? powerTotals(state.flight.parts, state.flight.charge)
       : {capacity: viewParts.reduce((n, p) => n + (spec(p).battery || 0), 0), stored: null},
@@ -219,10 +227,11 @@ export function designStatistics() {
   updatePowerParts(state.flight ?? null);
   setText($('#count', 'b'), String((state.flight ? state.flight.parts : state.parts).length));
   comMarker.position.copy(st.com);
+  yield;
   const rocket = usesAxialControls(viewParts, PARTS),
     // Rounding leaves an upright fin a trace of a level surface: that is no wing to fly on.
     winged = !rocket && st.aero.weight > st.aero.area * 0.01,
-    climb = rocket && !state.flight ? climbStability(state.parts) : null;
+    climb = rocket && !state.flight ? yield* climbing(state.parts) : null;
   // The body's lift and moment count with the surfaces' (gear up, as in cruise).
   let stability: ReturnType<typeof neutralPoint> = null;
   if (winged) {
@@ -308,6 +317,7 @@ export function designStatistics() {
     viewParts.filter(p => spec(p).wheel || spec(p).landingLeg).length < 3
   )
     check([false, '車輪が足りません：主脚を左右に、前脚を1つ付けます'], 73);
+  yield;
   const networks = fuelNetworks(viewParts);
   const unfed = networks.groups
     .filter(
@@ -380,6 +390,7 @@ export function designStatistics() {
       viewParts.filter(p => p.shape?.kind === 'wing' && Math.abs(p.p[0]) > 0.05).map(p => p.id)
     );
   // Whether it can hold and turn itself once it coasts in space (attitude-authority.ts).
+  yield;
   const weakest = state.flight
     ? null
     : weakestStage(state.parts, ['land', 'runway'].includes($('#environment', 'select').value));
@@ -420,6 +431,7 @@ export function designStatistics() {
     }
     $('#checks', 'div').append(list);
   }
+  yield;
   const feedLines = [
     ...networks.groups
       .filter(g => g.engines.length)
@@ -458,6 +470,7 @@ export function designStatistics() {
   if (fuelInfo.childElementCount !== feedLines.length)
     fuelInfo.replaceChildren(...feedLines.map(() => document.createElement('div')));
   for (const [i, line] of [...fuelInfo.children].entries()) setText(line, feedLines[i] ?? '');
+  yield;
   renderStagingPanel($('#stages', 'div'), viewParts, {
     flight: state.flight,
     previewStage: designDiagnostics.previewStage,
@@ -549,10 +562,27 @@ function attitudeCheck({stage, mass, turn, turnRcs}: StageAuthority): [boolean, 
   ];
 }
 export function updateInfo() {
+  follow.drop('figures');
   updateCraftWill();
   refreshPanels();
   designStatistics();
 }
+/** The same after the next picture, and whatever else the panels show of the craft. */
+export function updateInfoLater(more?: () => void) {
+  follow.later('figures', function* () {
+    updateCraftWill();
+    yield;
+    refreshPanels();
+    yield;
+    yield* figuresInSteps();
+  });
+  if (more)
+    follow.later('lists', function* () {
+      more();
+    });
+}
+/** All of that at once. */
+export const finishInfo = (): void => follow.finish();
 let powerParts: HTMLDetailsElement | null = null;
 const SUN_TEXT = {
   folded: '太陽翼をたたんでいます',

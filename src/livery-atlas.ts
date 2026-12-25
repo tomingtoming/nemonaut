@@ -2,7 +2,7 @@
 // runway: R the name, the number and the emblem, B the part of the emblem in the third colour,
 // A the service stencils (the same on every craft). The letters are the game's own, squared and even in weight,
 // drawn as strokes, so that they look alike on every device; characters it has not (Japanese names) come from
-// the system's heavy sans serif.
+// the system's sans serif, as heavy as the densest of them can be with the spaces between its strokes open.
 import * as T from 'three';
 
 export const ATLAS = {width: 1024, height: 512} as const;
@@ -93,19 +93,99 @@ function stroke(pen: Pen, path: string, x: number, y: number, unit: number) {
   }
   pen.stroke();
 }
-const SYSTEM = (size: number) =>
-  `900 ${size}px "Noto Sans JP", "Hiragino Sans", "Yu Gothic", Roboto, sans-serif`;
+/** The heaviest upright sans serif of the system, Japanese shapes first (on a device set to Chinese too). */
+const SYSTEM = (size: number, weight: number) =>
+    `${weight} ${size}px "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic", "Meiryo", Roboto, sans-serif`,
+  /** Ideographs, kana and their marks: each stands in a square. */
+  SQUARE =
+    /[\u2e80-\u9fff\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff01-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u,
+  /** Side of that square in units (with the gap to the next), the letters' own size in caps, and the height of its middle over the base line. */
+  SQUARE_WIDE = 10.2 + GAP,
+  SQUARE_EM = 1.16,
+  SQUARE_MIDDLE = 0.38,
+  /** Marks that lie along the line however it is written. */
+  ALONG = /[ー〜～…―（）「」『』［］【】〈〉《》]/,
+  /** Small kana and stops, which stand toward the upper right of their square in a line written downward. */
+  SMALL = /[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ、。，．]/;
+/** Whether a line has letters that are not the game's own: they come from a font of the system. */
+export const fromSystem = (text: string): boolean =>
+  Array.from(text.toUpperCase()).some(c => c !== ' ' && !GLYPHS[c]);
+/**
+ * The weights a line may have, and the share of its square that the densest of its letters may cover with ink at each: over it the
+ * spaces between its strokes close when the line is small.
+ */
+export const WEIGHTS: readonly (readonly [weight: number, ink: number])[] = [
+  [900, 0.6],
+  [700, 0.69],
+  [500, 0.72],
+  [400, 1]
+];
+const /** Letters that are tried: their size, and a character that no font has. */
+  TRY = 48,
+  NOBODY = '\u{10fffe}';
+/** The heaviest weight at which every letter of a line stays open; `ink`: the share a letter covers at a weight. */
+export const weightFor = (
+  letters: readonly string[],
+  ink: (letter: string, weight: number) => number
+): number =>
+  (WEIGHTS.find(([weight, most]) => letters.every(c => ink(c, weight) <= most)) ??
+    WEIGHTS[WEIGHTS.length - 1])[0];
+interface SystemFace {
+  weight: number;
+  /** Characters no font of this device can draw. */
+  missing: ReadonlySet<string>;
+}
+let trial: Pen | null | undefined;
+const tries = new Map<string, {ink: number; print: number}>();
+/** A letter as it comes out at a weight: the share of its square that is ink, and a sum that tells it from others. */
+function tryLetter(c: string, weight: number): {ink: number; print: number} {
+  const key = weight + c,
+    known = tries.get(key);
+  if (known) return known;
+  trial ??= sheet(1.5 * TRY, 1.5 * TRY);
+  let ink = 0,
+    print = 0;
+  if (trial) {
+    trial.clearRect(0, 0, 1.5 * TRY, 1.5 * TRY);
+    trial.font = SYSTEM(TRY, weight);
+    trial.fillText(c, 0.25 * TRY, 1.15 * TRY);
+    const {data} = trial.getImageData(0, 0, 1.5 * TRY, 1.5 * TRY);
+    for (let i = 3; i < data.length; i += 4) {
+      ink += data[i];
+      print = (Math.imul(print, 31) + data[i]) | 0;
+    }
+  }
+  const made = {ink: ink / 255 / (0.92 * TRY) ** 2, print};
+  if (tries.size > 2000) tries.clear();
+  tries.set(key, made);
+  return made;
+}
+/** How the letters of a line that the game has not are drawn on this device, one weight for all of the line. */
+function systemFace(text: string): SystemFace {
+  const letters = Array.from(new Set(text)).filter(c => c !== ' ' && !GLYPHS[c]),
+    heavy = WEIGHTS[0][0],
+    nobody = tryLetter(NOBODY, heavy).print,
+    missing = new Set(trial ? letters.filter(c => tryLetter(c, heavy).print === nobody) : []),
+    there = letters.filter(c => !missing.has(c));
+  // (Lighter ones are tried only where the heavier are too dense.)
+  return {weight: weightFor(there, (c, weight) => tryLetter(c, weight).ink), missing};
+}
+/** What a letter of the system's takes along a line, in units. */
+function systemWidth(pen: Pen, c: string, face: SystemFace): number {
+  if (SQUARE.test(c)) return SQUARE_WIDE;
+  if (face.missing.has(c)) return 4 + GAP;
+  pen.font = SYSTEM(100, face.weight);
+  return pen.measureText(c).width / 7.6 + 0.6;
+}
 /** Width of a line of lettering in units of a tenth of the cap height, edge to edge. */
 function lineWidth(pen: Pen, text: string): number {
+  const face = fromSystem(text) ? systemFace(text) : null;
   let x = 0;
   for (const c of text) {
     const glyph = GLYPHS[c];
     if (c === ' ') x += SPACE;
     else if (glyph) x += glyph[0] + GAP;
-    else {
-      pen.font = SYSTEM(100);
-      x += pen.measureText(c).width / 7.6 + 0.6;
-    }
+    else if (face) x += systemWidth(pen, c, face);
   }
   return Math.max(1, x - GAP + WEIGHT);
 }
@@ -115,14 +195,26 @@ export const lineWidthOf = (pen: Pen, text: string): number =>
 /** Width over cap height of a line of the game's lettering, without a canvas: other characters count as square. */
 export function letteringAspect(text: string): number {
   let x = 0;
-  for (const c of text.trim().toUpperCase()) x += c === ' ' ? SPACE : (GLYPHS[c]?.[0] ?? 10.2) + GAP;
+  for (const c of text.trim().toUpperCase())
+    x += c === ' ' ? SPACE : GLYPHS[c] ? GLYPHS[c][0] + GAP : SQUARE_WIDE;
   return Math.max(1, x - GAP + WEIGHT) / (10 + WEIGHT);
 }
-/** Draws a line with its top left at (x, y); returns its width in pixels. */
-export function drawLettering(pen: Pen, text: string, x: number, y: number, cap: number): number {
+/**
+ * Draws a line with its top left at (x, y); returns its width in pixels. `down`: the line will hang on end and be read from its
+ * top: ideographs and kana are turned, so that they stand one under the other.
+ */
+export function drawLettering(
+  pen: Pen,
+  text: string,
+  x: number,
+  y: number,
+  cap: number,
+  down = false
+): number {
   const unit = cap / (10 + WEIGHT),
     shown = text.toUpperCase(),
-    width = lineWidth(pen, shown) * unit;
+    width = lineWidth(pen, shown) * unit,
+    face = fromSystem(shown) ? systemFace(shown) : null;
   let at = x + (WEIGHT / 2) * unit;
   pen.lineWidth = WEIGHT * unit;
   pen.lineCap = 'butt';
@@ -134,12 +226,30 @@ export function drawLettering(pen: Pen, text: string, x: number, y: number, cap:
     else if (glyph) {
       for (const path of glyph.slice(1)) stroke(pen, String(path), at, y + (WEIGHT / 2) * unit, unit);
       at += (glyph[0] + GAP) * unit;
-    } else {
-      pen.font = SYSTEM(cap * 1.32);
-      pen.textBaseline = 'alphabetic';
-      pen.fillText(c, at - unit, y + cap * 1.04);
-      pen.font = SYSTEM(100);
-      at += (pen.measureText(c).width / 7.6 + 0.6) * unit;
+    } else if (face) {
+      const wide = systemWidth(pen, c, face),
+        middle = at + ((wide - GAP) / 2) * unit;
+      if (face.missing.has(c))
+        // No font here has it: a square stop in its place, not the box with a cross that the browser would draw.
+        pen.fillRect(middle - 1.4 * unit, y + cap / 2 - 1.4 * unit, 2.8 * unit, 2.8 * unit);
+      else if (SQUARE.test(c)) {
+        const em = SQUARE_EM * cap,
+          turned = down && !ALONG.test(c),
+          aside = turned && SMALL.test(c) ? 0.1 * em : 0;
+        pen.save();
+        pen.font = SYSTEM(em, face.weight);
+        pen.textAlign = 'center';
+        pen.textBaseline = 'alphabetic';
+        pen.translate(middle, y + cap / 2);
+        if (turned) pen.rotate(-Math.PI / 2);
+        pen.fillText(c, aside, SQUARE_MIDDLE * em - aside);
+        pen.restore();
+      } else {
+        pen.font = SYSTEM(cap * 1.32, face.weight);
+        pen.textBaseline = 'alphabetic';
+        pen.fillText(c, at - unit, y + cap * 1.04);
+      }
+      at += wide * unit;
     }
   }
   return width;
@@ -429,23 +539,27 @@ function fixedParts(): Uint8Array {
   );
   return (fixed = data);
 }
-/** Lettering of a livery. The texture belongs to the caller. */
-export function letteringAtlas(name: string, number: string): LetteringAtlas {
+/** Lettering of a livery, the lines of `down` for reading downward. The texture belongs to the caller. */
+export function letteringAtlas(
+  name: string,
+  number: string,
+  down: {name: boolean; number: boolean} = {name: false, number: false}
+): LetteringAtlas {
   const data = new Uint8Array(fixedParts()),
-    write = (text: string, y: number, room: number): AtlasBox => {
+    write = (text: string, y: number, room: number, hung: boolean): AtlasBox => {
       let box: AtlasBox = {x: M, y: y + M, w: 1, h: CAP};
       if (text.trim())
         field(data, 0, {x: 0, y, w: room, h: ROW}, pen => {
           const wide = lineWidth(pen, text.toUpperCase()) * (CAP / (10 + WEIGHT)),
             cap = CAP * Math.min(1, (room - 2 * M) / wide),
-            drawn = drawLettering(pen, text, M, M, cap);
+            drawn = drawLettering(pen, text, M, M, cap, hung);
           box = {x: M, y: y + M, w: drawn, h: cap};
         });
       return box;
     },
     // Bottom row first in memory: the texture is read with v = 0 at the first row, so rows are as drawn.
-    nameBox = write(name, 0, ATLAS.width),
-    numberBox = write(number, ROW + 4, 680),
+    nameBox = write(name, 0, ATLAS.width, down.name),
+    numberBox = write(number, ROW + 4, 680, down.number),
     texture = new T.DataTexture(data, ATLAS.width, ATLAS.height, T.RGBAFormat);
   texture.magFilter = T.LinearFilter;
   texture.minFilter = T.LinearMipmapLinearFilter;

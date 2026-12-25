@@ -20,6 +20,7 @@ import {
   type LaterPlan
 } from './maneuver-chain.js';
 import {leastLead} from './maneuver-operations.js';
+import {burnAcross} from './staged-burn.js';
 import type {ManeuverNodeRecord} from './maneuver-node.js';
 import {followEncounter} from './moon-encounter.js';
 import {plannedOrbit, planMidTime} from './plan-forecast.js';
@@ -72,7 +73,14 @@ const step = (kind: ChainStep['kind'], reason = '', arrival: number | null = nul
 });
 /** The plan made afresh on the orbit being flown, the craft having the time to turn to it. */
 function afresh(f: Flight, plan: LaterPlan): {node: ManeuverNodeRecord; moved: boolean} {
-  if (plan.place.at === 'moon') return {node: captureNode(lunarCapturePlan(f), f), moved: false};
+  if (plan.place.at === 'moon')
+    return {
+      node: captureNode(
+        lunarCapturePlan(f, dv => burnAcross(f, dv)),
+        f
+      ),
+      moved: false
+    };
   const o = orbitNow(f),
     elapsed = chainElapsed(chainOf(f), o),
     forward = instrumentForward(f.rocketAxes, f.instrumentRotation).applyQuaternion(f.q),

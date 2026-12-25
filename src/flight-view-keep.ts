@@ -14,7 +14,8 @@ const WINDOWS = [
   ['.ascentWindow', '#openOrbitalAscent'],
   ['.landingWindow', '#openLanding'],
   ['.cruiseWindow', '#openCruise'],
-  ['.dockingWindow', '#openDocking']
+  ['.dockingWindow', '#openDocking'],
+  ['.attitudeWindow', '#sasAuto']
 ] as const;
 const visible = (selector: string) => {
   const e = document.querySelector<HTMLElement>(selector);

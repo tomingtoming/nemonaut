@@ -14,6 +14,7 @@ import {prepareFlex} from './engine-flex.js';
 import {thumbnailEye, thumbnailScale} from './thumbnail-view.js';
 import {fineModelUrl, hasTwoLevels, partModelUrl} from './hero-parts.js';
 import {tunePartModel, type PartVariant} from './part-materials.js';
+import type {DeckModel} from './skin-flightdeck.js';
 /** Part type (or scenery name) → its loaded model; clone it, never add it to a scene directly. */
 export const assets = new Map<string, T.Object3D>();
 /** Part type → bounds of its model. */
@@ -59,7 +60,7 @@ const variantOf = (type: string): PartVariant | null =>
         ? 'unpainted'
         : null;
 /** Puts every node of a model that is a mesh itself into a group of its name: meshes of another level can join it. */
-function groupNodes(model: T.Object3D) {
+export function groupNodes(model: T.Object3D) {
   for (const node of [...model.children]) {
     if (!(node instanceof T.Mesh)) continue;
     const group = new T.Group();
@@ -90,26 +91,27 @@ export function requestFineModel(type: string) {
 /** The detailed model of a part type, or null while it is not here. */
 export const fineModel = (type: string): T.Object3D | null =>
   fineModels.get(PARTS[type].model || type) ?? null;
-let deckAsked = false;
-const deckWaits: ((model: T.Object3D) => void)[] = [];
+const deckWaits = new Map<DeckModel, (() => void)[]>();
 /**
  * What stands behind the panes of a flight deck (skin-flightdeck.ts), for `use` as soon as it is here: at once, or when
  * it has been fetched, which the first craft with such a nose asks for. Without it the deck stays empty.
  */
-export function withFlightDeck(use: (model: T.Object3D) => void, fetches = true) {
-  const known = assets.get('flight-deck');
-  if (known) return use(known);
+export function withFlightDeck(name: DeckModel, use: () => void, fetches = true) {
+  if (assets.has(name)) return use();
   if (!fetches) return;
-  deckWaits.push(use);
-  if (deckAsked) return;
-  deckAsked = true;
+  const waits = deckWaits.get(name);
+  if (waits) {
+    waits.push(use);
+    return;
+  }
+  deckWaits.set(name, [use]);
   const fine = mainRenderQuality().tier === 'high';
   void new GLTFLoader()
-    .loadAsync(`./assets/parts/flight-deck${fine ? '' : '.lod1'}.glb`)
+    .loadAsync(`./assets/parts/${name}${fine ? '' : '.lod1'}.glb`)
     .then(({scene}) => {
       tunePartModel(scene, fine);
-      assets.set('flight-deck', scene);
-      for (const wait of deckWaits.splice(0)) wait(scene);
+      assets.set(name, scene);
+      for (const wait of deckWaits.get(name)?.splice(0) ?? []) wait();
     })
     .catch((error: unknown) => console.warn('flight deck', error));
 }

@@ -13,7 +13,14 @@ import {
   type PlacedMark
 } from './livery-plan.js';
 import {liveryPlan, liveryScheme, type SecondMaterial} from './livery-schemes.js';
-import {ATLAS, EMBLEM_ASPECT, letteringAspect, letteringAtlas, type LetteringAtlas} from './livery-atlas.js';
+import {
+  ATLAS,
+  EMBLEM_ASPECT,
+  fromSystem,
+  letteringAspect,
+  letteringAtlas,
+  type LetteringAtlas
+} from './livery-atlas.js';
 
 export const MAX_ZONES = 8,
   MAX_MARKS = 4;
@@ -112,10 +119,17 @@ export class LiveryLook {
       u.zoneMore.value[i].set(bend?.by ?? 0, bend?.from ?? 0, bend?.ahead ? -1 : 1, z.quarters ?? 0);
       u.zoneUse.value[i].set(z.on, SLOTS[z.slot], z.flat ? 1 : 0, z.wet ? 1 : z.broken ? 2 : 0);
     });
-    const wanted = livery.name + '|' + livery.number;
+    const hung = (what: PlacedMark['what']) => marks.some(m => m.what === what && m.face === 'rocket'),
+      down = {name: hung('name'), number: hung('number')},
+      wanted = [
+        livery.name,
+        livery.number,
+        fromSystem(livery.name) && down.name,
+        fromSystem(livery.number) && down.number
+      ].join('|');
     if (!this.atlas || this.written !== wanted) {
       this.atlas?.texture.dispose();
-      this.atlas = letteringAtlas(livery.name, livery.number);
+      this.atlas = letteringAtlas(livery.name, livery.number, down);
       this.written = wanted;
       this.atlas.texture.name = 'lettering ' + ++atlases;
     }
@@ -155,7 +169,7 @@ export class LiveryLook {
       m.on & FAMILY.all,
       m.ink,
       {flank: 0, rocket: 1, wing: 2, upright: 3}[m.face],
-      m.what === 'emblem' ? 1 : 0
+      m.what === 'emblem' ? 1 : fromSystem(livery[m.what]) ? -1 : 0
     );
     u.markWrap.value[i].set(m.round, m.level);
   }
@@ -212,6 +226,8 @@ float liveryMarked = 0.0;
 float liveryWet = -1.0;
 /** 1 where a stripe that is broken stops: a joint, a flange, a hatch. */
 float liveryBreak = 0.0;
+/** How much of the point is the ink of a letter: nothing under it shows through. */
+float liveryInk = 0.0;
 float paintEdge(float d) { return clamp(0.5 + d / max(fwidth(d), 1e-5), 0.0, 1.0); }
 /** The paint at a point of paint space: q (a, s, h), up its normal's h (on a fin its s), family one of 1, 2, 4, 8; marks 0: none. */
 Paint liveryPaint(vec3 q, float up, int family, float marks) {
@@ -282,7 +298,8 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
     if (lX > most * 0.49 && tX == vec2(0.0) || lY > most * 0.49 && tY == vec2(0.0)) longWay = vec2(0.0);
     float lod = max(log2(perPixel) - 1.0, 0.0);
     // Half as wide as the field reaches at the most: far outside a letter there is never a trace of it.
-    float soft = min(perPixel / 16.0, 0.72), bolder = 0.45 - 0.012 * min(perPixel, 5.0);
+    // (The game's own letters are drawn a little bolder than they are; ideographs have no room between their strokes for that.)
+    float soft = min(perPixel / 16.0, 0.72), bolder = markUse[hit].w < -0.5 ? 0.5 : 0.45 - 0.012 * min(perPixel, 5.0);
     vec4 cover = vec4(0.0);
     for (int k = 0; k < 4; k++) {
       vec2 tap = clamp(at + longWay * (float(k) - 1.5) / 4.0, -1.0, 1.0);
@@ -308,7 +325,7 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
     // The sun of the emblem is in the third colour, where that shows on the ground it stands on.
     if (markUse[hit].w > 0.5 && distance(liveryColor[2], p.color) > 0.16) ink = mix(ink, liveryColor[2], cover.b);
     p.color = mix(p.color, ink, cover.r);
-    p.coat = mix(p.coat, vec4(min(liveryCoat[0].x, 0.5), 0.0, liveryCoat[0].z, 0.0), cover.r); p.ground *= 1.0 - cover.r;
+    p.coat = mix(p.coat, vec4(min(liveryCoat[0].x, 0.5), 0.0, liveryCoat[0].z, 0.0), cover.r); p.ground *= 1.0 - cover.r; liveryInk = max(cover.r, cover.b);
   }
   return p;
 }

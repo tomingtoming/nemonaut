@@ -80,7 +80,7 @@ export function setBay(b: string) {
     updateDepartureButton(document, $('#environment', 'select').value);
   }
   showNodes();
-  hooks.updateInfo();
+  hooks.updateInfoLater();
 }
 export function applySnap() {
   const {gizmo} = editorMarkers();

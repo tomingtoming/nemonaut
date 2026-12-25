@@ -78,6 +78,16 @@ export interface TailCone {
   /** Radius (m) of the opening in its tip: an auxiliary unit's exhaust; 0 none. */
   mouth: number;
 }
+export const BODY_LOOKS = ['pod', 'spine', 'dorsal'] as const;
+export type BodyLook = (typeof BODY_LOOKS)[number];
+/**
+ * Lane B: the family a rocket's fin belongs to, as it is drawn (skin-tail.ts); absent: a trapezoid with straps over its ribs.
+ *  - 'plate': its rear edge square to the stage, a rudder let into its tip.
+ *  - 'delta': run out to a narrow tip, smooth, a strake ahead of its root.
+ *  - 'blade': slim and swept, smooth, a plate across its tip.
+ */
+export const FIN_LOOKS = ['plate', 'delta', 'blade'] as const;
+export type FinLook = (typeof FIN_LOOKS)[number];
 export interface BodyShape {
   kind: 'body';
   /** Overall length along Y, caps included. */
@@ -114,10 +124,13 @@ export interface BodyShape {
   /** Lane B: how a rocket's tank is built, as it shows outside; absent: by its measures (livery-structure.ts). Drawing only. */
   structure?: Structure;
   /**
-   * Lane B: 'pod': it is drawn as one long drop, its ends run out over a third of it each, whatever sections it is
-   * reckoned with. Drawing only.
+   * Lane B: how its skin is drawn, whatever sections it is reckoned with (skin-tail.ts). Drawing only.
+   *  - 'pod': as one long drop, its ends run out over a third of it each.
+   *  - 'spine': the back of a fuselage behind a canopy: lower, its shoulders narrower. An end as wide as it is high keeps its
+   *    section, for something round stands against it.
+   *  - 'dorsal': a deck that carries a fin on such a back: its nose dips to it.
    */
-  look?: 'pod';
+  look?: BodyLook;
   /** Lane B: a cone runs on behind its rear end. Drawing only: nothing touches it, no air takes hold of it. */
   tail?: TailCone;
   /** Ends whose skin does not run on smoothly into a neighbour of the same section. */
@@ -171,6 +184,8 @@ export interface WingShape extends WingPanel {
   tipStyle: 'round' | 'cut' | 'raked';
   /** Radius (m) of the fairing between the root and the body it stands on; 0 none. */
   fillet: number;
+  /** Lane B: only on a fin with a wedge section. Drawing only: air and contact take the panel as it is. */
+  look?: FinLook;
   /** The control surfaces cut from it. Each is a child part (`CutShape`); the wing keeps the gap if it is lost. */
   cuts: readonly Cut[];
   /** The whole panel turns: about its rear spar as the pitch trim, or as an all-moving control surface. */
@@ -299,7 +314,7 @@ const SECTION_KEYS = ['w', 'h', 'n'],
   BAY_KEYS = ['from', 'to', 'half'],
   SHELL_KEYS = ['kind', 'form', 'length', 'front', 'rear', 'inset', 'nose', 'hatch'],
   PANEL_KEYS = ['span', 'root', 'tip', 'sweep', 'thick', 'camber', 'hand', 'section', 'light'],
-  WING_KEYS = ['kind', ...PANEL_KEYS, 'tipStyle', 'fillet', 'cuts', 'moves', 'spoilers', 'fill'],
+  WING_KEYS = ['kind', ...PANEL_KEYS, 'tipStyle', 'fillet', 'cuts', 'moves', 'spoilers', 'fill', 'look'],
   COVER_KEYS = ['kind', 'form', 'length', 'width', 'height', 'front', 'rear'],
   COVER_FORMS: readonly unknown[] = ['spine', 'blister', 'duct', 'strake'],
   CUT_KEYS = ['key', 'role', 'from', 'to', 'chord'],
@@ -433,7 +448,7 @@ class Checker {
     }
     if (v.structure !== undefined && (v.use !== 'tank' || !STRUCTURES.some(way => way === v.structure)))
       this.fail('造り');
-    if (v.look !== undefined && v.look !== 'pod') this.fail('造り');
+    if (v.look !== undefined && !BODY_LOOKS.some(look => look === v.look)) this.fail('造り');
     if (v.tail !== undefined) {
       const tail = this.record(v.tail, ['length', 'lift', 'mouth'], '端の丸み'),
         across = Math.max(ends.rear.w, ends.rear.h);
@@ -523,6 +538,8 @@ class Checker {
       if (v.tipStyle !== 'round' && v.tipStyle !== 'cut' && v.tipStyle !== 'raked') this.fail('翼端');
       this.within(v.fillet, SHAPE_LIMITS.wing.fillet, '付け根の丸み');
       if (v.moves !== undefined && v.moves !== 'trim' && v.moves !== 'all') this.fail('翼の動き');
+      if (v.look !== undefined && (v.section !== 'wedge' || !FIN_LOOKS.some(look => look === v.look)))
+        this.fail('造り');
       if (v.spoilers !== undefined && v.spoilers !== true) this.fail('スポイラー');
       if (v.fill !== undefined) this.within(v.fill, [0, 1], '燃料の割合');
       if (!Array.isArray(v.cuts) || v.cuts.length > SHAPE_LIMITS.cut.count) this.fail('動翼の数');
@@ -690,6 +707,7 @@ export function normalizeShape(s: PartShape): PartShape {
       fillet: mm(s.fillet),
       cuts: s.cuts.map(cutOf).sort((a, b) => a.from - b.from),
       ...(s.moves && {moves: s.moves}),
+      ...(s.look && {look: s.look}),
       ...(s.spoilers && {spoilers: true as const}),
       ...(s.fill && fine(s.fill) && {fill: fine(s.fill)})
     };

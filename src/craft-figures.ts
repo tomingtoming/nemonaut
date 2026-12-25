@@ -300,7 +300,18 @@ export function steersInWater(parts: readonly FigurePart[], {com}: Weight, {up, 
   });
 }
 /** How the craft lies in still water; 'sinks' when it is heavier than the water it can displace. */
-export function waterlineOf(parts: readonly FigurePart[], {mass, com}: Weight): Waterline | 'sinks' | null {
+export function waterlineOf(parts: readonly FigurePart[], weight: Weight): Waterline | 'sinks' | null {
+  const work = afloatOf(parts, weight);
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+  }
+}
+/** The same a step at a time (lane D): a ship's takes a hundred rounds. */
+export function* afloatOf(
+  parts: readonly FigurePart[],
+  {mass, com}: Weight
+): Generator<void, Waterline | 'sinks' | null> {
   if (!mass) return null;
   // The flight's own samples of a part's volume.
   const samples = parts.flatMap(p => {
@@ -337,6 +348,7 @@ export function waterlineOf(parts: readonly FigurePart[], {mass, com}: Weight): 
     level = floatAt(up),
     step = 0.6;
   for (let i = 0; i < 160; i++) {
+    yield;
     const torque = new T.Vector3();
     for (const s of samples)
       torque.add(

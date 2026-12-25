@@ -378,7 +378,7 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
             p.lathe([(strut * 1.0, strut * .5), (strut * 1.42, strut * .5, .002), (strut * 1.42, 0)], 'cast', 14, (False, True), move(*a) @ turn('X', math.pi / 2))
             p.box((s * strut * 1.3, a.y, a.z), (strut * 1.0, strut * .6, strut * 1.2), 'gloss', .003)
         # Lamps: two landing lights and a taxi light on a bar.
-        yb = min(reach - strut * 2.2, low + 5.2 * strut)
+        yb = min(reach - strut * 2.2, low + (4.4 if track else 5.2) * strut)
         lamp = .075 if track else .05
         p.box((0, yb, strut * 1.15), (lamp * 3.0, strut * .5, strut * .5), 'cast', .003)
         for s in (-1, 1):
@@ -399,7 +399,7 @@ def gear(ident, level, R, w, track, axles, reach, sink, strut, travel, fold, kin
                 p.torus(strut * .42, strut * .14, 0, 'steel', 14, 6, at=move(x, 0, strut * 1.1) @ turn('Z', math.pi / 2))
     # ---------------- folding brace: from the bay ahead of (or inboard of) the trunnion to the leg
     inward = fold == 'inward'
-    by = reach - (reach - low) * .34
+    by = reach - (reach - low) * (.34 if len(axles) > 1 else .46)
     span = (top - by) * 1.15
     if fold != 'up':
         Pb = V((lx, by, 0)) + (V((-strut * 1.2, 0, 0)) if inward else V((0, 0, strut * 1.25)))
@@ -732,12 +732,12 @@ def opening(p, rects, reach, corner=.045):
 
 SPECS = {
     # Kestrel: single-seat jet, 1.35 m body.
-    'gearNoseLight': dict(R=.225, w=.16, track=0, axles=(0,), reach=.8, sink=.14, strut=.036, travel=.25, fold='forward', kind='nose'),
-    'gearMainLight': dict(R=.275, w=.19, track=0, axles=(0,), reach=.75, sink=.16, strut=.044, travel=.25, fold='forward', kind='main'),
-    # Heron: twin legs, 0.7 m tyres, 1.3 m from axle to skin.
-    'gearNoseTwin': dict(R=.35, w=.22, track=.45, axles=(0,), reach=1.3, sink=.22, strut=.06, travel=.36, fold='forward', kind='nose'),
-    'gearMainTwinBody': dict(R=.35, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.07, travel=.36, fold='forward', kind='main'),
-    'gearMainTwin': dict(R=.35, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.07, travel=.36, fold='inward', kind='main'),
+    'gearNoseLight': dict(R=.225, w=.16, track=0, axles=(0,), reach=.8, sink=.14, strut=.041, travel=.25, fold='forward', kind='nose'),
+    'gearMainLight': dict(R=.31, w=.19, track=0, axles=(0,), reach=.75, sink=.16, strut=.050, travel=.25, fold='forward', kind='main', lift=.035),
+    # Heron: twin legs, 0.7 m tyres ahead and 0.8 m under the wing, 1.3 m from axle to skin.
+    'gearNoseTwin': dict(R=.35, w=.22, track=.45, axles=(0,), reach=1.3, sink=.22, strut=.068, travel=.36, fold='forward', kind='nose'),
+    'gearMainTwinBody': dict(R=.40, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.081, travel=.36, fold='forward', kind='main', lift=.05),
+    'gearMainTwin': dict(R=.40, w=.24, track=.45, axles=(0,), reach=1.3, sink=.2, strut=.081, travel=.36, fold='inward', kind='main', lift=.05),
     # Heavy lifter.
     'gearNoseHeavy': dict(R=.60, w=.40, track=.70, axles=(0,), reach=1.9, sink=.34, strut=.14, travel=.5, fold='forward', kind='nose', lift=.05),
     'gearBogie': dict(R=.6, w=.42, track=.98, axles=(1.32, 0, -1.32), reach=1.9, sink=.34, strut=.14, travel=.5, fold='inward', kind='bogie'),

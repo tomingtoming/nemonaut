@@ -31,6 +31,8 @@ expect "orbit figure" "$(ev "()=>document.getElementById('orbitVerdict').textCon
 ev "()=>{document.getElementById('examples').click();document.querySelector('[data-example=\"first-rocket\"]').click();return 1}" >/dev/null; sleep 2
 count(){ ev "()=>document.getElementById('assemblyTreeCount').textContent"; }
 before=$(count)
+# (The list is written only while it is open.)
+ev "()=>{document.getElementById('assemblyTree').open=true;return 1}" >/dev/null; sleep 1
 ev "()=>{[...document.querySelectorAll('#assemblyTreeRows button')].at(-1).click();document.activeElement?.blur();return 1}" >/dev/null; sleep 1
 "$P" -s=$S press Delete >/dev/null 2>&1; sleep 1; deleted=$(count)
 "$P" -s=$S press Control+z >/dev/null 2>&1; sleep 1; undone=$(count)

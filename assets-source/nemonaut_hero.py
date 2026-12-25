@@ -95,6 +95,7 @@ class Hero(Part):
         self.marks = {}  # empty nodes the game reads places from: name -> point
         self.bay_length = {}
         self._owner, self._owners, self._next, self.joints, self.tight = 0, {}, 1, [], []
+        self.middle = Vector((0, 0, 0))  # where the model's box has its middle, if not at the part's (`drawn` in the catalogue)
         self.settle = False  # moved to the middle of its box, whose size is then the catalogue's to take
         self.flex = None  # (swinging node, vertex -> share of the swing): what bends between an engine and its base plate
         self.apart = set()  # nodes that swing away (doors): they neither shade the others nor are shaded by them
@@ -708,7 +709,7 @@ class Hero(Part):
                 self.origins = {n: tuple(V_ - o for V_, o in zip(q, c)) for n, q in self.origins.items()}
                 lo, hi = lo - c, hi - c
         size = hi - lo
-        center = (lo + hi) / 2
+        center = (lo + hi) / 2 - self.middle
         off = max(abs(size[i] - self.size[i]) for i in range(3)) > .0015 or center.length > .0015
         if off and not any(n.startswith('Gear') for n in self.nodes):
             half = Vector(self.size) / 2 + Vector((.0012,) * 3)

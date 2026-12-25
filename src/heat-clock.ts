@@ -18,7 +18,8 @@ const STEP = 2,
   AHEAD = 4 * 3600,
   /** Faster than this (m/s) it is still braking: how it will fall is not to be said yet. */
   BRAKING = 400,
-  SCORCHED = 330;
+  /** So much warmer (K) than before its entry is the skin of an insulated body behind its shield. */
+  ENTRY = 20;
 export interface HeatClock {
   /** Seconds until the first of the electronics fails. */
   left: number;
@@ -32,6 +33,8 @@ interface Run {
   parts: readonly FlightPart[];
   loop: number;
   states: ReadonlyMap<string, ThermalState> | null;
+  /** What the entry still ahead adds to the skins (K). */
+  entry?: number;
   /** W that come in beside the air. */
   source: number;
   body: CelestialBody;
@@ -41,7 +44,10 @@ interface Run {
   ground: number;
 }
 /** Runs on until something fails: seconds from now, and from the ground on (NaN: not down by then). */
-function run({parts, loop, states, source, body, height, sinks, ground}: Run): {left: number; stood: number} {
+function run({parts, loop, states, entry = 0, source, body, height, sinks, ground}: Run): {
+  left: number;
+  stood: number;
+} {
   const command = parts.filter(p => spec(p).control),
     open = command.some(p => !spec(p).vault),
     vaults = parts.flatMap(p => {
@@ -53,8 +59,7 @@ function run({parts, loop, states, source, body, height, sinks, ground}: Run): {
             {
               vault: d.vault satisfies Vault,
               at: s ? insideOf(s) : {core: VESSEL_HEAT.initial, melted: 0},
-              // (A design is thought of as it comes out of its entry, behind a shield.)
-              skin: s?.temperature ?? SCORCHED,
+              skin: (s?.temperature ?? VESSEL_HEAT.initial) + entry,
               area: 2 * (x * y + y * z + z * x),
               capacity: Math.max(1, d.mass) * (d.heatCapacity || THERMAL.heatCapacity)
             }
@@ -178,16 +183,22 @@ export function touchdownSpeed(design: readonly FlightPart[], body: CelestialBod
 }
 /**
  * How long the electronics of a design would work on the ground of a hot planet, after a fall in which the parachute
- * opens fully at 600 m; 0: it is cooked before it is down, null: it would last for hours.
+ * opens fully at 600 m; 0: it is cooked before it is down, null: it would last for hours. `now`: how warm the craft is
+ * that flies there (a long way through space cools it); left out for a design, which sets out at room temperature.
  */
-export function groundTime(design: readonly FlightPart[], body: CelestialBody): number | null {
+export function groundTime(
+  design: readonly FlightPart[],
+  body: CelestialBody,
+  now?: Pick<Flight, 'loopTemperature' | 'thermal'>
+): number | null {
   const parts = landsWith(design);
   if (!parts.length) return null;
   const {weight, bare, open} = falls(parts, body),
     {left, stood} = run({
       parts,
-      loop: VESSEL_HEAT.initial,
-      states: null,
+      loop: now?.loopTemperature ?? VESSEL_HEAT.initial,
+      states: now?.thermal ?? null,
+      entry: ENTRY,
       source: 0,
       body,
       height: 45000,

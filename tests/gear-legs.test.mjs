@@ -115,7 +115,10 @@ for (const type of ['gearNoseLight', 'gearMainTwin', 'gearBogie'])
       poseGearLeg(o);
       o.updateMatrixWorld(true);
       const middle = type === 'gearBogie' ? 'GearWheel1' : 'GearWheel0';
-      assert.ok(at(o, middle).distanceTo(new T.Vector3(0, -0.1, 0)) < 1e-6);
+      // (The axle of a tyre drawn larger than its box is higher by as much.)
+      const {leg, size} = PARTS[type],
+        higher = leg.tyre ? leg.tyre - size[1] / 2 : 0;
+      assert.ok(at(o, middle).distanceTo(new T.Vector3(0, higher - 0.1, 0)) < 1e-6);
       // Up: at the place the physics gives the folded mass.
       setGearLeg(o, 0);
       poseGearLeg(o);
@@ -123,7 +126,7 @@ for (const type of ['gearNoseLight', 'gearMainTwin', 'gearBogie'])
       const folded = foldedGearCenter(p, [p]).sub(new T.Vector3(...p.p)),
         drawn = at(o, middle);
       if (PARTS[type].leg.fold === 'inward')
-        assert.ok(drawn.distanceTo(folded) < 0.02, `${drawn.toArray()} / ${folded.toArray()}`);
+        assert.ok(drawn.distanceTo(folded) < 0.02 + higher, `${drawn.toArray()} / ${folded.toArray()}`);
       else assert.ok(Math.hypot(drawn.y - folded.y, drawn.z - folded.z) < 0.02);
     }
   });

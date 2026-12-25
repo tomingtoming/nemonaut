@@ -36,7 +36,14 @@ import {airPrompt} from './periapsis-watch.js';
 import {plannedOrbit, type PlanForecast} from './plan-forecast.js';
 import {vesselForecast} from './vessel-forecast.js';
 import {followEncounter} from './moon-encounter.js';
-import {homeStep, moonStep, moonStepNode, type MoonStep, type MoonStepKind} from './moon-mission.js';
+import {
+  acrossText,
+  homeStep,
+  moonStep,
+  moonStepNode,
+  type MoonStep,
+  type MoonStepKind
+} from './moon-mission.js';
 import {mountMapPlanner, PICK_POINT, type RetimeChoice, type RetimeChoices} from './map-planner.js';
 import {goalPlan, replanGoal} from './maneuver-operations.js';
 import {
@@ -742,7 +749,7 @@ const moonDoor = {
         if (!base) throw Error('前のマニューバが成り立たないため計算できません');
         const placed = captureEstimate(base),
           node = placedNode(placed, null, f.time + base.universalTime - f.universalTime);
-        addLater(f, chainOf(f).later.length + 1, node, {at: 'moon'});
+        addLater(f, chainOf(f).later.length + 1, node, {at: 'moon', body: placed.orbit.bodyId});
         followFlight(f);
         selected = chainOf(f).later.length;
       } else {
@@ -775,8 +782,13 @@ function laterMoonStep(f: Flight, o: OrbitState): MoonStep | null {
   const moon = met?.enter != null ? satelliteById(met.body.id) : null;
   if (!base || !moon) return null;
   let refusal = planCount(f) >= CHAIN_LIMIT ? 'マニューバは' + CHAIN_LIMIT + '件までです' : '';
+  let across = '';
   try {
-    captureEstimate(base);
+    const before = [f.maneuver, ...later.map(p => p.node)].reduce(
+      (sum, n) => sum + (n && !n.complete ? Math.hypot(...n.remaining) : 0),
+      0
+    );
+    across = acrossText(f, captureEstimate(base).deltaV, before);
   } catch (error) {
     refusal ||= errorMessage(error);
   }
@@ -791,7 +803,7 @@ function laterMoonStep(f: Flight, o: OrbitState): MoonStep | null {
       : named(
           'モナカの近点で減速し、モナカを回る円軌道に入ります。今の値は推定で、モナカの重力圏に入ったところで計算し直します',
           moon
-        ),
+        ) + across,
     arrival: null,
     planned: false,
     adds: true
@@ -1444,6 +1456,7 @@ function chainRows(f: Flight, o: OrbitState, ahead: PlanForecast | null): ChainR
     refusal: '',
     estimate: false,
     done: node.complete,
+    capture: !!node.capture,
     begun: !maneuverUntouched(node),
     selected: index === selected,
     ...more
@@ -1454,7 +1467,9 @@ function chainRows(f: Flight, o: OrbitState, ahead: PlanForecast | null): ChainR
       row(p.node, i + 1, p.orbit, {
         refusal: p.refusal,
         estimate: p.estimate,
-        ...(p.place.at === 'moon' ? {kind: named('モナカ周回に入る', p.orbit?.body)} : {})
+        ...(p.place.at === 'moon'
+          ? {capture: true, kind: named('モナカ周回に入る', p.place.body ?? p.orbit?.body)}
+          : {})
       })
     )
   ];

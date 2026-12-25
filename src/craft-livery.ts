@@ -3,7 +3,7 @@
 import {marksOf, overLivery} from './marks.js';
 import type {Part} from './catalog.js';
 import {USUAL_WEAR, lettersOf, liveryCode, readLivery, type Livery, type LiveryFrame} from './livery-plan.js';
-import {lettered} from './livery-schemes.js';
+import {lettered, liveryScheme} from './livery-schemes.js';
 import {builtLivery, likeCraft} from './skin-stuff.js';
 import {craftLivery, measureCraft, unpainted} from './livery-frame.js';
 import {CraftSurfaces, layingMarks, layoutMarks, type Terrain} from './livery-layout.js';
@@ -78,12 +78,20 @@ export function laidOut(parts: readonly Part[], livery: Livery): LiveryFrame {
     return {...hull.measured.frame, marks: layoutMarks(hull)};
   });
 }
-/** Its frame with the marks of what it looked like before, while the new ones have not been laid out; else null. */
+/** What a skin carries goes with the way it is built: the kind of craft its design is made for. */
+export function detailStyle({scheme}: Livery): DetailStyle {
+  const {kind} = liveryScheme(scheme);
+  return kind === 'jet' || kind === 'transport' ? 'aircraft' : kind;
+}
+/**
+ * Its frame with the marks of what it looked like before, while the new ones have not been laid out; else null. (Lane D: with
+ * its own marks where those are known and only its fittings are not: an edit had come between the two.)
+ */
 export function provisional(parts: readonly Part[], livery: Livery, before: LiveryFrame): LiveryFrame | null {
-  const craft = about(parts);
-  return craft.marks.has(layoutKey(livery))
-    ? null
-    : {...(craft.terrain.measured ??= measureCraft(parts)).frame, marks: before.marks};
+  const craft = about(parts),
+    known = craft.marks.get(layoutKey(livery));
+  if (known) return craft.details.has(detailStyle(livery) + layoutKey(livery, known)) ? null : {...known};
+  return {...(craft.terrain.measured ??= measureCraft(parts)).frame, marks: before.marks};
 }
 /** Lays a craft out a step at a time and remembers it, so that laidOut() and fitted() have it at hand. */
 export function* layingOut(
@@ -98,7 +106,7 @@ export function* layingOut(
     frame = {...hull.measured.frame, marks};
   kept(craft.marks, layoutKey(livery), 8, () => frame);
   const details = yield* fitting(hull, marks, style);
-  kept(craft.details, style + layoutKey(livery, frame), 4, () => parts.map(p => details.get(p.id)));
+  kept(craft.details, style + layoutKey(livery, frame), 8, () => parts.map(p => details.get(p.id)));
 }
 /** The few fittings a ship has on low (lane B): nothing has to be laid out for them. */
 export const fewFittings = (parts: readonly Part[], livery: Livery): CraftDetails =>
@@ -110,7 +118,7 @@ export function fitted(
   style: DetailStyle
 ): CraftDetails {
   const craft = about(parts),
-    lists = kept(craft.details, style + layoutKey(livery, frame), 4, () => {
+    lists = kept(craft.details, style + layoutKey(livery, frame), 8, () => {
       const details = layoutDetails(surfaces(parts, livery, craft), frame.marks ?? [], style);
       return parts.map(p => details.get(p.id));
     });

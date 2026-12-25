@@ -12,6 +12,7 @@ import type {SkyUniforms} from './flight-scenery.js';
 import type {RenderTier} from './render-quality.js';
 import {mainDepthEncoding} from './scene-depth.js';
 import {surfaceOrientation} from './surface-frame.js';
+import {standing} from './landing-dust.js';
 import {soundingOf} from './sounding-text.js';
 import {milkyWayGLSL, noiseGLSL, skyVertexGLSL} from './surface-shaders.js';
 
@@ -34,7 +35,8 @@ export const cloudMoment = {
   cloudGlow: {value: new T.Color(0, 0, 0)},
   cloudFlash: {value: new T.Vector4()},
   cloudRush: {value: new T.Vector4()},
-  cloudAxis: {value: 0}
+  cloudAxis: {value: 0},
+  cloudRest: {value: new T.Vector2()}
 };
 /** Seconds between two chances of lightning, and how many of them it takes. */
 const FLASH_EVERY = 9,
@@ -150,6 +152,7 @@ export class CloudDome {
     if (!f) return;
     at.copy(vesselCenter(f)).sub(eye);
     u.cloudCraft.value.set(at.x, at.y, at.z, Math.max(0.6, 0.55 * f.world.collisionRadius()));
+    u.cloudRest.value.set(standing.foot > 0 ? standing.settled : 0, standing.foot);
     const rush = f.vel.clone().sub(surfaceVelocity(f.pos, time, body)),
       fast = rush.length();
     rush.multiplyScalar(1 / Math.max(1, fast)).applyQuaternion(back);

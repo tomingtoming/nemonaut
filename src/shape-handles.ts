@@ -43,6 +43,8 @@ import {
   withSection,
   type StackShape
 } from './shape-fit.js';
+import {girthFollowers, girthMarks, withGirth} from './girth.js';
+import {offerSteps} from './step-offer.js';
 import {weldRadius} from './skin-weld.js';
 import {ROLE_NAMES} from './shape-names.js';
 import {jointOf, neighbourAt, sameSection} from './shape-neighbours.js';
@@ -69,6 +71,7 @@ import {hooks} from './app-hooks.js';
 import {freeView} from './workshop-free-view.js';
 import type {Room} from './grip-layout.js';
 import {painting} from './workshop-paint.js';
+import {sliding} from './workshop-slide.js';
 import {
   dropKnot,
   inRow,
@@ -194,7 +197,7 @@ function sectionHandles({key, own, middle, edge, near, give}: Pulled): Handle[] 
     {
       key: key + ' ring',
       mark: 'ring',
-      label: '太さ',
+      label: 'この輪の太さ',
       at: middle,
       path: Array.from({length: 40}, (_, i) => edge((i / 40) * 2 * Math.PI)),
       grab: from =>
@@ -257,6 +260,70 @@ function sectionHandles({key, own, middle, edge, near, give}: Pulled): Handle[] 
     }
   ];
 }
+/** Where the ring for the whole girth stands: in the middle, or beside a section that stands there. */
+function girthPlace(shape: StackShape): number {
+  const taken = shape.kind === 'body' ? (shape.sections ?? []).map(s => s.at) : [];
+  return [0.5, 0.42, 0.58, 0.34, 0.66].find(at => taken.every(t => Math.abs(t - at) > 0.06)) ?? 0.5;
+}
+/** One ring for the thickness of the whole body: both ends go together, wherever on it one pulls. */
+function girthHandle(p: FlightPart, shape: StackShape): Handle {
+  const shell = shape.kind === 'shell',
+    skin = shell ? shellSkin(shape) : bodySkin(shape),
+    y = skin.y0 + girthPlace(shape) * (skin.y1 - skin.y0),
+    {x, z, w} = skin.at(y),
+    middle = partPointToVessel(p, [x, y, z]);
+  return {
+    key: 'girth ring',
+    mark: 'ring',
+    label: '全体の太さ（両端とも）',
+    at: middle,
+    path: Array.from({length: 40}, (_, i) =>
+      partPointToVessel(p, skin.point(y, (i / 40) * 2 * Math.PI).toArray())
+    ),
+    kept: before => offerSteps(before, p.id),
+    grab: from => {
+      const c = toScreen(middle),
+        start = Math.hypot(from.x - c.x, from.y - c.y),
+        reach = Math.max(14, start),
+        marks = girthMarks(editBase(), p, shape);
+      return pull => {
+        const far = Math.hypot(pull.x - c.x, pull.y - c.y),
+          raw = Math.max(0.05, (far - start + reach) / reach),
+          near = pull.free
+            ? undefined
+            : marks
+                .filter(m => Math.abs(m.k - raw) * w < ATTRACT * pixel(middle) * 2)
+                .sort((a, b) => Math.abs(a.k - raw) - Math.abs(b.k - raw))[0],
+          k = near?.k ?? round(shape.rear.w * raw, WIDTH, pull) / shape.rear.w,
+          made = withGirth(shape, k);
+        previewShape(p.id, made, {
+          also: pull.free ? [] : girthFollowers(editBase(), p.id, made)
+        });
+        const now = reached(p.id),
+          size = (s: Section) =>
+            Math.abs(s.w - s.h) < 1e-3 ? 'Ø' + metres(s.w) : metres(s.w) + ' × ' + metres(s.h);
+        if (now?.kind !== 'body' && now?.kind !== 'shell') return;
+        say(
+          '全体の太さ ' +
+            (Math.abs(now.front.w - now.rear.w) < 1e-3
+              ? size(now.rear)
+              : size(now.front) + ' ～ ' + size(now.rear)) +
+            (near?.label === '隣と同じ' ? ' · 隣と同じ' : ''),
+          near
+            ? [
+                {
+                  // (The figure beside the pointer says it.)
+                  label: '',
+                  from: partPointToVessel(p, skin.point(y, Math.PI / 2).toArray()),
+                  to: partPointToVessel(p, skin.point(y, -Math.PI / 2).toArray())
+                }
+              ]
+            : []
+        );
+      };
+    }
+  };
+}
 function stackHandles(p: FlightPart, shape: StackShape): Handle[] {
   const shell = shape.kind === 'shell',
     skin = shell ? shellSkin(shape) : bodySkin(shape),
@@ -269,6 +336,7 @@ function stackHandles(p: FlightPart, shape: StackShape): Handle[] {
     right = new T.Vector3(1, 0, 0).applyQuaternion(turn),
     up = new T.Vector3(0, 0, 1).applyQuaternion(turn),
     handles: Handle[] = [];
+  if (!halved) handles.push(girthHandle(p, shape));
   for (const end of ['front', 'rear'] as const) {
     const sign = end === 'front' ? 1 : -1,
       cap = shell ? undefined : shape.caps?.[end],
@@ -513,7 +581,20 @@ function plusHandles(p: FlightPart, shape: BodyShape): Handle[] {
     // On the outline of the body, where it does not cover the skin.
     side = ring.reduce((a, b) => (toScreen(b).x > toScreen(a).x ? b : a));
   return [
-    {key: 'plus ring', mark: 'ring', idle: true, label: '', at: ring[0], path: ring, grab: () => null},
+    // Drawn when the "+" is pointed at: under the pointer all over the body it looked like something to take hold of.
+    ...(touchUi() || hoveredHandle() === 'plus'
+      ? [
+          {
+            key: 'plus ring',
+            mark: 'ring',
+            idle: true,
+            label: '',
+            at: ring[0],
+            path: ring,
+            grab: () => null
+          } as const
+        ]
+      : []),
     {
       key: 'plus',
       mark: 'plus',
@@ -938,7 +1019,8 @@ function wingHandles(p: FlightPart, shape: WingShape): Handle[] {
 
 // ── The selected part, the pointer and the read-out ─────────────────────────────────────────────────
 function shapedSelection(): FlightPart | null {
-  if (state.flight || state.atCenter || state.placing || state.mode !== 'select' || painting()) return null;
+  if (state.flight || state.atCenter || state.placing || state.mode !== 'select' || painting() || sliding())
+    return null;
   const p = state.parts.find(q => q.id === state.selected);
   if (!p?.shape) return null;
   // A control surface is shaped in its wing.
@@ -1013,12 +1095,16 @@ let pulling: {
 export function updateShapeHandles(): void {
   const p = shapedSelection();
   if (!p?.shape) {
-    if (shown) {
-      shown = null;
-      current = [];
-      drawHandles(current);
-      hoverHandle('');
-    }
+    // (Whether anything is drawn is asked of the drawing itself: `shown` is also empty when the marks are only to be drawn anew,
+    // and a part put away in that very moment left its marks standing in the hall, and in the flight after it.)
+    shown = null;
+    offered = null;
+    current = [];
+    drawHandles(current);
+    hoverHandle('');
+    hideReadout();
+    // Without a body there is no outline: the mode ends, and does not stay lit with nothing to pull.
+    if (outlining() && !pulling) outlineMode(true);
     showHint(null);
     return;
   }
@@ -1065,18 +1151,18 @@ function gripRoom(): Room {
     v = viewport.getBoundingClientRect(),
     {left, right, top, bottom} = freeView(),
     // What stands over the picture on the right: the stages, and a window that slides in.
-    over = [...document.querySelectorAll('#stageDock, body.touch .floatingWindow')].map(e =>
-      e.getBoundingClientRect()
-    ),
+    over = [
+      ...document.querySelectorAll('#stageDock, body.touch .floatingWindow, body.touch .stepOffer')
+    ].map(e => ({box: e.getBoundingClientRect(), row: e.classList.contains('stepOffer')})),
     room = {
       left: v.left + left - r.left,
       top: v.top + top - r.top,
       right: v.right - right - r.left,
       bottom: v.bottom - bottom - r.top
     };
-  for (const o of over) {
+  for (const {box: o, row} of over) {
     if (!o.width || !o.height) continue;
-    if (o.width < 0.6 * innerWidth) room.right = Math.min(room.right, o.left - r.left);
+    if (!row && o.width < 0.6 * innerWidth) room.right = Math.min(room.right, o.left - r.left);
     else room.bottom = Math.min(room.bottom, o.top - r.top);
   }
   return room;
@@ -1267,6 +1353,7 @@ export function wireShapeHandles(): void {
         if (e.buttons || e.pointerType === 'touch' || !shapedSelection()) return;
         const handle = handleAt(e);
         if (handle?.key !== 'plus') offerSection(e);
+        if ((handle?.key === 'plus') !== (hoveredHandle() === 'plus')) shown = null;
         hoverHandle(handle?.key ?? '');
         canvas.style.cursor = handle ? 'grab' : '';
         if (handle) readout(e, handle.label);
@@ -1320,7 +1407,12 @@ export function wireShapeHandles(): void {
           lastTap = {key: handle.key, at: again ? -Infinity : e.timeStamp};
           if (again && handle.doubleTap) handle.doubleTap();
           else if (e.shiftKey && handle.shiftTap) handle.shiftTap();
-          else if (e.pointerType === 'touch' || handle.mark === 'plus' || handle.mark === 'link')
+          else if (
+            e.pointerType === 'touch' ||
+            handle.mark === 'plus' ||
+            handle.mark === 'link' ||
+            handle.mark === 'strip'
+          )
             handle.tap?.();
           return;
         }
@@ -1328,7 +1420,9 @@ export function wireShapeHandles(): void {
           pulling.last = e;
           step();
           letGo();
+          const before = editBase();
           commitShape();
+          if (state.parts !== before) handle.kept?.(before);
           hintDone();
         } else cancelPull();
       },

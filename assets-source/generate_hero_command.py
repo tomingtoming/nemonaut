@@ -6,7 +6,7 @@ Run with  blender --background --python assets-source/generate_hero_command.py
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nemonaut_hero import *
-from nemonaut_crew import crew, display
+from nemonaut_crew import crew, display, patch
 
 reset_scene()
 V = Vector
@@ -143,7 +143,8 @@ def fighter(ident='cockpitFighter', level=0):
             return WC * max(0, 1 - q ** 2.3) ** .62
         q = (u - UM) / (1 - UM)
         return WC * max(0, 1 - q ** 2.4) ** .85
-    TOP = .612
+    # (Lane B: over the box of the part by 8 cm, and only the glass: contact and drag keep the box. catalog.ts `drawn`.)
+    TOP = .705
 
     def top(u):
         y = y_of(u)
@@ -542,31 +543,79 @@ def glaze(p, wall, hole, round_=0):
         plate(p, wall, u, v, w + .03, h + .03, .05, [(0, 0, 'titanium'), (0, .004, 'titanium'), (.028, .004, 'titanium')], 'darkGlass', .002)
 
 
-def thruster_bay(p, wall, th, v):
-    """A flush graphite frame, two canted nozzles in its scorched recess."""
-    D = math.radians
-    if p.fine:
-        plate(p, wall, th, v, .245, .165, .035, [(0, -.002, 'graphite'), (0, .003, 'graphite'), (.003, .0045, 'graphite'), (.018, .0045, 'graphite')], None, 0)
-        # The recess is bare metal, browned by its jets: one sees the two bells stand in it.
-        with p.tone(soot=.16, heat=.25):
-            plate(p, wall, th, v, .245 - .036, .165 - .036, .02, [(0, .0045, 'hub'), (.012, -.034, 'hub')], 'hub', -.034)
-    else:
-        plate(p, wall, th, v, .245, .165, .035, [(0, 0, 'graphite'), (.004, .004, 'graphite')], 'graphite', .004)
-    _, _, su, sv = surface_frame(wall, th, v)
-    for s in (-1, 1):
-        q, nn, _, _ = surface_frame(wall, th + s * .046 / su, v)
+JETS = ((-1, .078), (1, -.078))  # the two ports of a pair: which way round the pod each blows, how far above the middle
+
+
+def jet_holes(wall, th, v):
+    """What the skin leaves out for a pair of ports: rectangles on the lines of its grid, about each oval."""
+    out = []
+    for s, up in JETS:
+        su = wall.r(v + up)
+        for a, b in ((.052, .022), (.038, .034)):
+            out.append((th - a / su, th + a / su, v + up - b, v + up + b))
+    return out
+
+
+def jet_lines(holes):
+    """The upright grid lines that the narrow holes need and the skin does not have."""
+    return [t for a, b, c, d in holes if d - c < .07 for t in (a, b)]
+
+
+def ring_between(p, wall, y, pods, width):
+    """A panel line round the pod that stops at the tiles of the thrusters."""
+    half = .1075 / wall.r(y)
+    marks = sorted(t % TAU for t in pods)
+    for a, b in zip(marks, marks[1:] + [marks[0] + TAU]):
+        k = max(2, math.ceil((b - a) / .09))
+        seam_line(p, wall, [(a + half + (b - a - 2 * half) * i / k, y) for i in range(k + 1)], width)
+
+
+def jet_pair(p, wall, th, v):
+    """Two thrusters let into the wall, one over the other, blowing to either side: nozzles cut off along the skin, so that one
+    sees slanted ovals with a dark throat at one end, each in a scorched collar."""
+    n = 32 if p.fine else 20
+    for s, up in JETS:
+        q, nn, su, sv = surface_frame(wall, th, v + up)
         side = V((-math.sin(th), 0, math.cos(th))) * s
-        d = (nn + side * .5).normalized()
-        f = along(d, q + nn * (-.012 if p.fine else .01))
-        with p.tone(heat=.4):
-            p.lathe([(-.03, .012), (-.016, .017), (.009, .0325)], 'steel', p.seg(28), (False, False), f)
-        p.lathe([(.008, .0325), (.008, .0355), (.0135, .0355, .001), (.0135, .0315)], 'aluminium', p.seg(28), (False, False), f)
-        with p.tone(soot=.7):
-            p.lathe([(.0135, .0315), (-.012, .015), (-.016, .008), (-.016, 0)], 'steel', p.seg(28), (False, True), f)
+        d = (nn + side * .95).normalized()
+
+        def oval(a, b, h):
+            out = []
+            for i in range(n):
+                t = TAU * i / n
+                at_, m, _, _ = surface_frame(wall, th + a * math.cos(t) / su, v + up + b * math.sin(t) / sv)
+                out.append(at_ + m * h)
+            return out
+
+        def tunnel(k, deep):
+            """The nozzle's round section `deep` under its mouth, seen from the slanted cut."""
+            c = q - d * deep
+            x = side * s
+            x = (x - d * x.dot(d)).normalized()
+            y = V((0, 1, 0))
+            y = (y - d * y.dot(d)).normalized()
+            return [c + (x * math.cos(TAU * i / n) + y * math.sin(TAU * i / n)) * k for i in range(n)]
+        with p.tone(heat=.45, soot=.5):
+            patch(p, [oval(.082, .064, .0005), oval(.080, .062, .003), oval(.060, .043, .0035)], 'pyrolytic', q - nn, probe=0)
+        with p.tone(heat=.7):
+            patch(p, [oval(.060, .043, .0035), oval(.056, .039, .0045), oval(.052, .036, .001)], 'niobium', q - nn)
+        if not p.fine:
+            p.add(oval(.057, .040, .0046), [tuple(range(n))], 'void', flip=True)
+            continue
+        rows = [oval(.052, .036, .001), tunnel(.030, .020), tunnel(.021, .031), tunnel(.012, .038), tunnel(.0006, .0385)]
+        # Seen from outside: each strip looks at the nozzle's axis.
+        inward = sum((rows[1][(i + 1) % n] - rows[1][i]).cross(rows[2][i] - rows[1][i]).dot(q - d * .020 - rows[1][i]) for i in range(n))
+        flip = inward < 0
+        with p.tone(soot=.92):
+            p.loft(rows, 'anodBlack', (False, False), flip=flip)
     if p.fine:
-        for a, b in rounded_rect(.227, .147, .028, 2):
+        # The tile both lie in: its joint, its screws.
+        _, _, su, sv = surface_frame(wall, th, v)
+        edge = [(th + a / su, v + b / sv) for a, b in rounded_rect(.215, .305, .035, 4)]
+        seam_line(p, wall, edge + [edge[0]], .005)
+        for a, b in rounded_rect(.190, .280, .024, 1):
             q, nn, _, _ = surface_frame(wall, th + a / su, v + b / sv)
-            p.bolt(along(nn, q + nn * .004), .0036)
+            p.bolt(along(nn, q), .0036)
 
 
 def capsule(ident='capsule', level=0):
@@ -580,9 +629,9 @@ def capsule(ident='capsule', level=0):
     win = [(front + s * D(27.5) - D(12.5), front + s * D(27.5) + D(12.5), .02, .27) for s in (-1, 1)]
     port = (back - D(10), back + D(10), .08, .23)
     pods = [front + D(a) for a in (60, 120, 240, 300)]
-    holes = [((a) % TAU, (a) % TAU + (b - a), c, d) for a, b, c, d in [*win, port, *[(t - D(10), t + D(10), -.36, -.24) for t in pods]]] if p.fine else []
-    thetas = [D(step) * i for i in range(360 // step)]
-    ys = [-.65, -.647, -.60, -.56, -.50, -.42, -.36, -.24, -.16, -.08, .02, .08, .15, .23, .27, .36, .46, .55, .618] if p.fine else [-.65, -.56, -.2, .15, .4, .618]
+    holes = [((a) % TAU, (a) % TAU + (b - a), c, d) for a, b, c, d in [*win, port, *[h for t in pods for h in jet_holes(wall, t, -.30)]]] if p.fine else []
+    thetas = sorted({D(step) * i for i in range(360 // step)} | {round(t % TAU, 9) for t in jet_lines(holes)})
+    ys = sorted({-.65, -.647, -.60, -.56, -.50, -.42, -.36, -.24, -.16, -.08, .02, .08, .15, .23, .27, .36, .46, .55, .618} | {y for a in holes for y in a[2:]}) if p.fine else [-.65, -.56, -.2, .15, .4, .618]
     r = lambda y: wall.r(y) - (.003 if y <= -.65 else 0)
     band_ = lambda t, y: 'graphite' if y < -.56 else 'cowl'
     skin_grid(p, r, thetas, ys, 'cowl', holes, band_)
@@ -597,15 +646,16 @@ def capsule(ident='capsule', level=0):
         glaze(p, wall, hole, round_)
     if p.fine:
         cabin(p)
-    # Four thruster pods, all alike: a flush graphite frame, two canted nozzles in its scorched recess.
+    # Four pairs of thrusters, all alike, flush with the wall.
     for th in pods:
-        thruster_bay(p, wall, th, -.30)
+        jet_pair(p, wall, th, -.30)
     if not p.fine:
         return p
     # Panel gaps: frames, the lines between the backshell's panels, hatch.
     ring = lambda y, w=.005: seam_line(p, wall, [(TAU * i / 72, y) for i in range(73)], w)
-    for y in (-.552, -.42, -.16, .38):
+    for y in (-.552, -.16, .38):
         ring(y)
+    ring_between(p, wall, -.42, pods, .005)
     for a in range(12):
         t = front + D(30) * a + D(0)
         for y0, y1 in ((-.555, -.425), (-.155, .375), (.385, .615)):
@@ -770,8 +820,8 @@ def capsule_early(ident='capsuleEarly', level=0):
 
 
 def capsule_wide(ident='capsuleWide', level=0):
-    """A pod of today: walls that stand nearly upright, a round shoulder, a dark band of large windows, four housings with a
-    pair of thrusters each let into the wall, a hatch with its own port, a covered docking ring. Joints as `capsule`."""
+    """A pod of today: walls that stand nearly upright, a round shoulder, a dark band of large windows, four pairs of
+    thrusters let into the wall, a hatch with its own port, a covered docking ring. Joints as `capsule`."""
     p = Hero(ident, (1.25, 1.3, 1.25), None, level)
     p.soften[ident] = .8
     D = math.radians
@@ -785,9 +835,10 @@ def capsule_wide(ident='capsuleWide', level=0):
     wins = [(front + D(a) - D(w), front + D(a) + D(w), -.115, .095) for a, w in ((-20, 15), (20, 15), (-65, 15), (65, 15))]
     port = (back - D(10), back + D(10), -.075, .045)
     step = 5
-    holes = [(a % TAU, a % TAU + (b - a), c, d) for a, b, c, d in [*wins, port]] if p.fine else []
-    thetas = [D(step) * i for i in range(360 // step)] if p.fine else [TAU * i / 36 for i in range(36)]
-    ys = sorted({-.65, -.647, -.57, -.45, -.30, -.165, -.115, -.075, .045, .095, .13} | {y for y, _ in prof if y > .13}) if p.fine else sorted({-.65, -.57, -.3, -.165, .13} | {y for y, _ in prof if y > .13})
+    pods = [front + D(45), front - D(45), back + D(45), back - D(45)]
+    holes = [(a % TAU, a % TAU + (b - a), c, d) for a, b, c, d in [*wins, port, *[h for t in pods for h in jet_holes(wall, t, -.365)]]] if p.fine else []
+    thetas = sorted({D(step) * i for i in range(360 // step)} | {round(t % TAU, 9) for t in jet_lines(holes)}) if p.fine else [TAU * i / 36 for i in range(36)]
+    ys = sorted({-.65, -.647, -.57, -.45, -.30, -.165, -.115, -.075, .045, .095, .13} | {y for y, _ in prof if y > .13} | {y for a in holes for y in a[2:]}) if p.fine else sorted({-.65, -.57, -.3, -.165, .13} | {y for y, _ in prof if y > .13})
     r = lambda y: wall.r(y) - (.003 if y <= -.65 else 0)
     visor = lambda t, y: abs((t - front + math.pi) % TAU - math.pi) < D(87) and -.165 < y < .13
     skin_grid(p, r, thetas, ys, 'cowl', holes, lambda t, y: 'graphite' if y < -.57 or visor(t, y) else 'cowl')
@@ -796,36 +847,16 @@ def capsule_wide(ident='capsuleWide', level=0):
     for w in wins:
         glaze(p, wall, w)
     glaze(p, wall, port, 1)
-    # Thruster housings between the windows and the foot: a raised fairing that grows out of the wall, two bells at its foot.
-    for th in (front + D(45), front - D(45), back + D(45), back - D(45)):
-        rows = []
-        for y, h, w in ((-.500, .0, .150), (-.492, .030, .148), (-.455, .046, .140), (-.36, .043, .128), (-.26, .026, .110), (-.19, .0, .085)):
-            row = []
-            for a, up in ((-1, 0), (-.94, .55), (-.78, .92), (-.4, 1), (0, 1.02), (.4, 1), (.78, .92), (.94, .55), (1, 0)):
-                q, nn, _, _ = surface_frame(wall, th + a * w / wall.r(y), y)
-                row.append(q + nn * (h * up - (.003 if up == 0 or h == 0 else 0)))
-            rows.append(row)
-        p.loft(rows, 'cowl', closed=False, flip=True)
-        for s in (-1, 1):
-            q, nn, _, _ = surface_frame(wall, th + s * .065 / wall.r(-.42), -.42)
-            side = V((-math.sin(th), 0, math.cos(th))) * s
-            d = (nn + V((0, -.55, 0)) + side * .25).normalized()
-            f = along(d, q + nn * .020)
-            with p.tone(heat=.35):
-                p.lathe([(-.01, .020), (.026, .036)], 'steel', p.seg(28), (False, False), f)
-            p.lathe([(.025, .036), (.025, .040), (.032, .040, .001), (.032, .035)], 'aluminium', p.seg(28), (False, False), f)
-            with p.tone(soot=.6):
-                p.lathe([(.032, .035), (.004, .018), (-.004, .009), (-.004, 0)], 'steel', p.seg(28), (False, True), f)
-            if p.fine:
-                # The scoop in the fairing round each bell.
-                p.lathe([(.006, .046), (.018, .050, .002), (.018, .044), (.004, .040)], 'graphite', 30, (False, False), f)
+    # Four pairs of thrusters between the windows and the foot, flush with the wall.
+    for th in pods:
+        jet_pair(p, wall, th, -.365)
     if not p.fine:
         return p
     cabin_two(p, wall.r, [front + D(a) for a in (-20, 20, -65, 65)] + [back])
     # Panel lines: long clean ones; the hatch round its port with latches and a flush handle.
     loop = [(TAU * i / 72, 0) for i in range(73)]
-    for y in (-.30, .30):
-        seam_line(p, wall, [(t, y) for t, _ in loop], .0035)
+    seam_line(p, wall, [(t, .30) for t, _ in loop], .0035)
+    ring_between(p, wall, -.30, pods, .0035)
     for a in (front, back + D(38), back - D(38), front + D(100), front - D(100)):
         seam_line(p, wall, [(a, y) for y in (-.56, -.45, -.30)], .0035)
         seam_line(p, wall, [(a, y) for y in (.14, .22, .30, .40, .48, .55)], .0035)
@@ -936,10 +967,14 @@ def cabin_two(p, r, openings):
             p.box((0, .715, -.21), (.27, .20, .06), 'canvas', .022, turn('X', -.10))
             for s in (-1, 1):
                 p.box((s * .155, .715, -.165), (.03, .17, .11), 'graphite', .008, turn('X', -.10))
-            crew(p, (0, .135, .0), (0, .555, -.045), (0, 0, 1),
-                 [((-.235, .27, .02), (-.095, .27, .15), (.35, .1, 1), (.1, -1, .1)), ((.235, .27, .02), (.095, .27, .15), (-.35, .1, 1), (-.1, -1, .1))],
+            # One works at the console, the other has turned to the window beside the seat.
+            out = 1 if x > 0 else -1
+            rest = {t: ((t * .235, .27, .02), (t * .095, .27, .15), (-t * .35, .1, 1), (-t * .1, -1, .1)) for t in (-1, 1)}
+            if x > 0:
+                rest[-1] = ((-.268, .29, .06), (-.130, .335, .195), (.45, .25, 1), (.1, -1, .2), .3)
+            crew(p, (0, .135, .0), (0, .555, -.045), (0, 0, 1) if x > 0 else (out * .22, 0, 1), [rest[-1], rest[1]],
                  [((-.10, .22, .24), (-.10, .10, .10), (0, 0, 1)), ((.10, .22, .24), (.10, .10, .10), (0, 0, 1))],
-                 'white', 'accent', (-x * .25, -.04, 1))
+                 'white', 'accent', (-.10, -.10, 1) if x > 0 else (out * .85, .02, 1))
 
 
 def shield(ident='heatShieldSmall', level=0, D=1.25, H=.2):
@@ -1121,7 +1156,7 @@ def flight_deck(ident='flight-deck', level=0):
     p.cull = False
     p.soften[ident] = .7
     # Glare shield over the instrument panel; the panel with its five displays faces aft.
-    p.prism([(-.94, .34), (-.58, .72), (0, .82), (.58, .72), (.94, .34), (.84, .26), (.55, .46), (0, .52), (-.55, .46), (-.84, .26)], .05, 'rubber', at=move(0, -.27, 0) @ turn('X', math.pi / 2))
+    p.prism([(-.92, .32), (-.56, .65), (0, .73), (.56, .65), (.92, .32), (.84, .26), (.55, .46), (0, .52), (-.55, .46), (-.84, .26)], .05, 'rubber', at=move(0, -.27, 0) @ turn('X', math.pi / 2))
     panel = move(0, -.47, .60) @ turn('Y', math.pi) @ turn('X', -.22)
     p.box((0, 0, -.04), (1.62, .38, .08), 'graphite', .012 if p.fine else 0, panel)
     for x, kind in ((-.62, 'flight'), (-.36, 'map'), (0, 'systems'), (.36, 'map'), (.62, 'flight')):
@@ -1142,12 +1177,12 @@ def flight_deck(ident='flight-deck', level=0):
     # Side consoles, the racks of the bulkhead with a door between, an overhead panel, a dim lamp.
     for s in (-1, 1):
         p.box((s * .93, -.62, .02), (.20, .22, .80), 'graphite', .02 if p.fine else 0)
-        p.box((s * .76, -.36, -1.24), (.54, .92, .22), 'interior', .01 if p.fine else 0)
+        p.box((s * .72, -.44, -1.24), (.48, .80, .22), 'interior', .01 if p.fine else 0)
         for i in range(4 if p.fine else 2):
-            p.box((s * .76, .0 - i * (.21 if p.fine else .42), -1.12), (.46, .16, .02), 'graphite', .006 if p.fine else 0)
+            p.box((s * .72, -.13 - i * (.19 if p.fine else .38), -1.12), (.40, .15, .02), 'graphite', .006 if p.fine else 0)
             for j in range(5 if p.fine else 1):
-                p.box((s * .76 - .18 + j * .09, .02 - i * .21, -1.106), (.03, .018, .006), ('screen', 'lampAmber', 'screen')[(i + j) % 3], 0)
-    p.box((0, -.24, -1.28), (.90, 1.0, .06), 'cabinLit', 0)
+                p.box((s * .72 - .16 + j * .08, -.11 - i * .19, -1.106), (.03, .018, .006), ('screen', 'lampAmber', 'screen')[(i + j) % 3], 0)
+    p.box((0, -.30, -1.28), (.94, 1.06, .06), 'cabinLit', 0)
     with p.at(move(0, .225, -.30) @ turn('X', .12)):
         p.box((0, 0, 0), (.62, .05, .62), 'graphite', .01 if p.fine else 0)
         if p.fine:
@@ -1166,17 +1201,60 @@ def flight_deck(ident='flight-deck', level=0):
             p.box((0, .70, -.03), (.28, .17, .08), 'canvas', .03 if p.fine else 0, back)
             for t in (-1, 1):
                 p.box((t * .28, -.38, .04), (.06, .05, .34), 'graphite', .015 if p.fine else 0)
-            crew(p, (0, -.57, -.02), (0, -.155, -.035), (0, 0, 1),
-                 [((-.265, -.42, .10), (-.14, -.40, .36), (.2, .1, 1), (.1, -1, .1)), ((.265, -.42, .10), (.14, -.40, .36), (-.2, .1, 1), (-.1, -1, .1))],
-                 [((-.12, -.47, .40), (-.12, -.88, .52), (0, 0, 1)), ((.12, -.47, .40), (.12, -.88, .52), (0, 0, 1))], 'shirt', 'navy', (-s * .12, -.05, 1),
-                 head=dict(skin='face' if s < 0 else 'faceDeep', wear='tie'))
+            # One flies, both hands on the yoke; the other has a hand on the levers between them and looks across the panel.
+            inner = -s
+            flies = s < 0
+            hands = {t: ((t * .265, -.42, .10), (t * .14, -.40, .36), (-t * .2, .1, 1), (-t * .1, -1, .1)) for t in (-1, 1)}
+            if not flies:
+                hands[inner] = ((inner * .300, -.435, .055), (inner * .455, -.435, .215), (inner * .45, .05, 1), (inner * .05, -1, .1), .7)
+                hands[s] = ((s * .262, -.455, .06), (s * .125, -.485, .245), (-s * .35, -.05, 1), (0, -1, .1), .35)
+            crew(p, (0, -.57, -.02), (0, -.155, -.035), (0, 0, 1), [hands[-1], hands[1]],
+                 [((-.12, -.47, .40), (-.12, -.88, .52), (0, 0, 1)), ((.12, -.47, .40), (.12, -.88, .52), (0, 0, 1))], 'shirt', 'navy', (-s * .12, -.05, 1) if flies else (inner * .45, -.12, 1),
+                 head=dict(skin='face' if s < 0 else 'faceDeep', wear='tie', shades=flies))
             # Yoke on its column.
             p.pipe([V((0, -.90, .52)), V((0, -.46, .42))], .022, 'anodBlack', 10, 0, ('outlet', 'outlet'))
             p.pipe([V((-.14, -.34, .38)), V((-.13, -.45, .40)), V((.13, -.45, .40)), V((.14, -.34, .38))], .016, 'anodBlack', 10, .04, ('in', 'in'))
+            for t in (-1, 1):
+                p.sphere((t * .14, -.335, .378), (.020, .024, .022), 'anodBlack', 12 if p.fine else 6, 8 if p.fine else 4)
     return p
 
 
-BUILDERS = {'flight-deck': flight_deck, 'cockpitFighter': fighter, 'capsule': capsule, 'capsuleEarly': capsule_early, 'capsuleWide': capsule_wide, 'heatShieldSmall': shield,
+def flight_deck_solo(ident='flight-deck-solo', level=0):
+    """The same for a nose with room for one (src/skin-flightdeck.ts): a single pilot who leans back with the legs ahead, a small
+    panel over the knees. The origin lies between the eyes, +Z forward, +Y up."""
+    p = Hero(ident, (.7, 1.0, 1.5), None, level)
+    p.cull = False
+    p.soften[ident] = .7
+    fine = p.fine
+    p.prism([(-.25, .46), (-.19, .66), (0, .70), (.19, .66), (.25, .46), (.21, .42), (-.21, .42)], .022, 'rubber', at=move(0, -.115, 0) @ turn('X', math.pi / 2))
+    panel = move(0, -.225, .515) @ turn('Y', math.pi) @ turn('X', -.16)
+    p.box((0, 0, -.03), (.46, .19, .06), 'graphite', .01 if fine else 0, panel)
+    for x, kind in ((-.135, 'systems'), (0, 'flight'), (.135, 'map')):
+        display(p, panel @ move(x, .012, .003), .105, .115, kind)
+    if fine:
+        for i in range(11):
+            p.box((-.19 + i * .038, -.078, .003), (.018, .013, .010), 'interior' if i % 4 else 'yellow', .002, panel)
+    for s in (-1, 1):
+        p.box((s * .285, -.50, .20), (.075, .16, .54), 'graphite', .012 if fine else 0)
+        for i in range(5 if fine else 2):
+            p.box((s * .285, -.418, .02 + i * (.085 if fine else .25)), (.035, .006, .030), ('screen', 'interior', 'lampAmber')[(i + (s > 0)) % 3], 0)
+    # Seat: pan, back, head rest; the wall behind it.
+    p.box((0, -.68, .06), (.42, .07, .42), 'graphite', .02 if fine else 0)
+    p.box((0, -.625, .07), (.38, .05, .38), 'canvas', .02 if fine else 0)
+    back = move(0, -.62, -.10) @ turn('X', -.28)
+    p.box((0, .28, -.05), (.42, .62, .06), 'graphite', .02 if fine else 0, back)
+    p.box((0, .27, .0), (.36, .54, .05), 'canvas', .02 if fine else 0, back)
+    p.box((0, .655, -.02), (.22, .14, .07), 'canvas', .025 if fine else 0, back)
+    crew(p, (0, -.535, .075), (0, -.150, -.050), (0, .15, 1),
+         [((-.262, -.42, .13), (-.225, -.385, .365), (.1, .05, 1), (.2, -1, .1), .7), ((.262, -.42, .13), (.185, -.41, .345), (-.15, .05, 1), (-1, -.15, 0))],
+         [((-.120, -.415, .50), (-.105, -.625, .80), (0, .45, 1)), ((.120, -.415, .50), (.105, -.625, .80), (0, .45, 1))], 'suit', 'accent', (0, -.05, 1),
+         head=dict(skin='face', cap=None))
+    # The stick at the right hand.
+    p.taper([V((.205, -.50, .43)), V((.195, -.42, .425)), V((.190, -.335, .43))], [.014, .014, .017], 'anodBlack', 10 if fine else 5)
+    return p
+
+
+BUILDERS = {'flight-deck-solo': flight_deck_solo, 'flight-deck': flight_deck, 'cockpitFighter': fighter, 'capsule': capsule, 'capsuleEarly': capsule_early, 'capsuleWide': capsule_wide, 'heatShieldSmall': shield,
             'heatShield': lambda i, l: shield(i, l, 2, .28), 'heatShieldLarge': lambda i, l: shield(i, l, 2.5, .34), 'capsuleRing': capsule_ring, 'capsuleNose': nose_cover,
             'escapeTower': tower}
 build_all(BUILDERS)

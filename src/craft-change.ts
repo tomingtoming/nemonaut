@@ -16,6 +16,8 @@ export interface Draft {
   name?: string;
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sectionsOf = (p: FlightPart | undefined): number =>
+  p?.shape?.kind === 'body' ? (p.shape.sections?.length ?? 0) : 0;
 /** 「主翼」×2, 「主翼」ほか3 */
 function named(parts: readonly FlightPart[]): string {
   // (A control surface comes and goes with its wing.)
@@ -51,7 +53,13 @@ export function craftChange(before: Draft, after: Draft): CraftChange {
   if (removed.length && !added.length)
     return {kind: 'removed', ids: ids(removed), text: named(removed) + 'を外した'};
   if (added.length) return {kind: 'added', ids: ids(added), text: named(added) + 'を付けた'};
-  if (shaped.length) return {kind: 'shaped', ids: ids(shaped), text: named(shaped) + 'の形を変えた'};
+  if (shaped.length)
+    return {
+      // (A section put in or taken out is an idea of its own: the pulls after it are undone without it. Lane D)
+      kind: shaped.some(q => sectionsOf(q) !== sectionsOf(old.get(q.id))) ? 'other' : 'shaped',
+      ids: ids(shaped),
+      text: named(shaped) + 'の形を変えた'
+    };
   if (leading.length) return {kind: 'moved', ids: ids(leading), text: named(leading) + 'を動かした'};
   const painted = changed((a, b) => a.paint !== b.paint);
   if (painted.length)

@@ -29,6 +29,7 @@ import {holdAttitude} from './attitude-hold.js';
 import type {Flight} from './core.js';
 import {burnStages, stagedBurnTime} from './burn-estimate.js';
 import {litStageDry, safeStaging} from './safe-staging.js';
+import {STAGE_CLEAR} from './staged-burn.js';
 import {centerOfMass} from './center-of-mass.js';
 import {batteryOut, wheelsFallShort} from './autopilot-power.js';
 import {
@@ -44,8 +45,6 @@ export type {ManeuverExecutionPlan, ManeuverSettings} from './maneuver-execution
 
 /** Δv (m/s) left at the end of a burn that a craft without electricity does not turn for again. */
 const LAST_BIT = 1;
-/** Seconds the engine rests after a separation. */
-const STAGE_CLEAR = 1.5;
 const TOO_SMALL = '電力切れ：このマニューバは小さく、向き合わせの噴射のほうが大きくなります';
 const planKey = (n: ManeuverNodeRecord): string =>
   JSON.stringify([
@@ -67,6 +66,9 @@ const craftKey = (f: Flight): string =>
   ]);
 /** A plan worked out for the thrust profile of the lit stage: another stage would fly another burn. */
 const profiled = (n: ManeuverNodeRecord): boolean => !!(n.returnPlan || n.departure || n.rendezvous);
+/** The player's choice, or a plan that was made to run through more than one stage. */
+const staged = (n: ManeuverNodeRecord | null | undefined, wanted?: boolean): boolean =>
+  wanted === true || !!n?.capture?.staged;
 const STAGE_SHORT = '現在の点火段の燃料が不足しています';
 /** Seconds of burn at full thrust: in the lit stage, or with `autostage` through the ones after it too. */
 function burnLength(f: Flight, n: ManeuverNodeRecord, left: number, autostage: boolean): {duration: number} {
@@ -97,7 +99,7 @@ export function remainingBurnPlan(
   settings: ManeuverSettings = {}
 ): ManeuverExecutionPlan {
   const left = new T.Vector3(...n.remaining).length(),
-    estimate = burnLength(f, n, left, settings.autostage === true);
+    estimate = burnLength(f, n, left, staged(n, settings.autostage));
   const plan = maneuverExecutionPlan(n, f.universalTime, estimate.duration, {...settings, overdue: 'now'});
   if (n.rendezvous)
     plan.duration = transferBurnTiming(f, left, {burnThrottle: n.rendezvous.burnThrottle}).duration;
@@ -208,7 +210,7 @@ export class ManeuverSession {
     this.righting = 0;
     this.steering = false;
     this.turnOnly = turnOnly;
-    this.setAutostage(settings.autostage === true);
+    this.setAutostage(staged(this.node, settings.autostage));
     this.clearAt = -Infinity;
     this.judged = -Infinity;
     this.steeredFrom = 0;
@@ -232,7 +234,7 @@ export class ManeuverSession {
           : null;
   }
   setAutostage(on: boolean): void {
-    this.autostage = on && !!this.node && !profiled(this.node) && !this.turnOnly;
+    this.autostage = staged(this.node, on) && !!this.node && !profiled(this.node) && !this.turnOnly;
   }
   stop(state = 'cancelled', message = '中止'): void {
     const f = this.owner;

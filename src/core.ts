@@ -39,6 +39,7 @@ import {transferFuel} from './fuel-transfer.js';
 import {advanceWorldPhysics} from './world-physics.js';
 import {fleet, canControl} from './fleet.js';
 import {stagePressRuns} from './vessel-controls.js';
+import {probeRelease} from './probe-release.js';
 import {
   launchSiteOrientation,
   overWater,
@@ -729,8 +730,11 @@ export class Flight {
       this.sasMode = 'radial';
     }
     if (start?.place === 'orbit') {
-      const trial = moonTrial(start.moon, universalTime, start.moon.guide.start);
-      this.q.setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2);
+      const trial = moonTrial(start.moon, universalTime, start.moon.guide.start),
+        // A ship whose next press lets a probe go faces back along its orbit: the probe leaves the way it brakes.
+        back = probeRelease(parts, this.stage) === this.stage + 1;
+      this.q.setFromAxisAngle(new T.Vector3(1, 0, 0), back ? -Math.PI / 2 : Math.PI / 2);
+      if (back) this.sasMode = 'retrograde';
       this.pos.copy(trial.pos).sub(this.stats.com.clone().applyQuaternion(this.q));
       this.vel.copy(trial.vel);
     }

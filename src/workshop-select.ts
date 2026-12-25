@@ -27,6 +27,7 @@ import {sceneCore, selectionOverlays, editorMarkers, objects, partObject} from '
 import {updateWorkshop} from './workshop-bay.js';
 import {checkpoint} from './workshop-undo.js';
 import {mountPose} from './part-pose.js';
+import {symmetryField} from './symmetry-field.js';
 import {workshopOverlays, clearInterferenceHighlight, renderAssemblyTree} from './workshop-panels.js';
 import {cancelPlacement, beginPlacement, pickUp} from './workshop-place.js';
 import {closeCut} from './shape-edit.js';
@@ -63,6 +64,7 @@ function renderInspector() {
   fuelOverlay.clear();
   const p = state.parts.find(p => p.id === state.selected),
     root = $('#selection', 'div');
+  $('#inspector', 'aside').classList.toggle('partShown', !!p);
   if (!p) {
     root.innerHTML = '<p class="muted">機体の部品をクリックすると<br>ここで細かく直せます。</p>';
     return;
@@ -92,6 +94,9 @@ function renderInspector() {
     .join(
       ''
     )}<label class="field">作動ステージ<select id="partStage">${Array.from({length: 10}, (_, i) => `<option value="${i}" ${p.stage === i ? 'selected' : ''}>${String(i).padStart(2, '0')}</option>`).join('')}</select></label><div class="actions"><button id="duplicate">同じ部品をもう1つ</button><button id="duplicateBranch">付いている部品ごと複製</button><button id="moveBranch">外して付けなおす</button><button id="shelveBranch">棚にしまう</button><button id="deletePart" class="danger">${descendants(state.parts, p.id).size} 部品を削除</button></div>`;
+  // (Lane U: the number of a set that is on the craft already.)
+  const number = symmetryField(p.id);
+  if (number) element(root, '.actions', 'div').before(number);
   element(root, '.actions', 'div').before(mountPose(p.id, () => state.linkSymmetry).element);
   const feed = fuelNetworks(state.parts).network.get(p.id);
   if (feed && (feed.engines.length || feed.tanks.length)) {
