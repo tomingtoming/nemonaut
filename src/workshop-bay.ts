@@ -12,7 +12,8 @@
 //  - lamps, windows, door slit: one InstancedMesh of unlit HDR boxes (they bloom on the HDR tiers).
 //  - daylight shafts: a few additive quads at the door.
 // The hall casts no shadows: the key light's shadow map is fitted to the craft alone.
-import {shadersPending} from './shader-gate.js';
+import {readyBehindVeil, shadersPending} from './shader-gate.js';
+import {transitPending} from './transition-veil.js';
 import {clearView, lookAtCraft, stepsAside} from './clear-view.js';
 import * as T from 'three';
 import {workshopLayout, workshopFrame, type WorkshopLayout} from './workshop-layout.js';
@@ -1143,6 +1144,8 @@ function mirrorHall(key: string, centre: T.Vector3, floor: number) {
         if (shadersPending()) requestAnimationFrame(craftSeen);
         else void own.prepare({scene, camera, sun, shown: [bay]}).then(() => requestAnimationFrame(go));
       };
+      // On the way into the hall they are made behind the veil with the others: a link can hold up the pictures.
+      if (transitPending()) readyBehindVeil(() => own.prepare({scene, camera, sun, shown: [bay]}));
       requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(craftSeen)));
     }
   }

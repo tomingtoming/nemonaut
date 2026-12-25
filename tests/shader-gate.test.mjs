@@ -89,10 +89,15 @@ test('programs made ahead: one material a turn, in the light they will stand in,
     camera,
     () => (there ? {objects: [root], scene: lit} : null)
   );
-  assert.equal(job(), false);
+  assert.equal(job(), 'wait');
   there = true;
   let turns = 0;
-  while (!job()) turns++;
-  assert.equal(made.length, 2);
-  assert.ok(new Set(made).size === 2 && turns < 5);
+  for (let next = job(); next !== 'done'; next = job()) {
+    assert.equal(typeof next, 'function');
+    next();
+    turns++;
+    assert.equal(made.length, turns);
+  }
+  assert.equal(new Set(made).size, 2);
+  assert.equal(turns, 2);
 });

@@ -176,15 +176,15 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
         geometry = rockGeometry(shape, tier === 'high' ? 5 : 3, count, field.tile, 7331 + index * 97),
         material = new T.MeshLambertMaterial(),
         share = {value: 1},
-        S = glsl(field.tile),
-        H = glsl(field.tile / 2);
+        // Both fields are one program: side of the tile, least and greatest stone (m), how many there are.
+        measures = {value: new T.Vector4(field.tile, field.size[0], field.size[1], count)};
       material.onBeforeCompile = shader => {
-        Object.assign(shader.uniforms, uniforms, {rkShare: share});
+        Object.assign(shader.uniforms, uniforms, {rkShare: share, rkField: measures});
         shader.vertexShader =
           `attribute vec4 rock;attribute vec2 mark;attribute float rockHigh;
         uniform mat3 rkAxes,rkBasis,rkNoise;uniform vec2 rkTile,rkLook;uniform vec3 rkUp,rkCraft,rkEye,rkSun;
         uniform vec3 rkBody,rkTint;uniform vec2 rkAlbedo,rkPlains;
-        uniform float rkAlt,rkHigh,rkShare,rkFrost;uniform vec3 rkLift;uniform vec4 cloudLamp[2],cloudBeam[2];uniform highp sampler3D noiseA;
+        uniform vec4 rkField;uniform float rkAlt,rkHigh,rkShare,rkFrost;uniform vec3 rkLift;uniform vec4 cloudLamp[2],cloudBeam[2];uniform highp sampler3D noiseA;
         #define sunDir rkSun
         ${redAirGLSL}
         #undef sunDir
@@ -211,7 +211,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
               '#include <project_vertex>',
               `// The rock's place: its tile offset wrapped into the field centred on the eye, in the two of the
             // Moon's axes that lie flattest here; the third follows from the sphere under the eye.
-            vec2 dq=mod(rock.xy-rkTile+${H},${S})-${H};
+            vec2 dq=mod(rock.xy-rkTile+rkField.x*.5,rkField.x)-rkField.x*.5;
             float two=2.*(rkBody.x+rkAlt),fall=rkAlt*(2.*rkBody.x+rkAlt);
             float da=(-(fall+dot(dq,dq))/two-dot(rkUp.xy,dq))/rkUp.z;
             da=(-(fall+dot(dq,dq)+da*da)/two-dot(rkUp.xy,dq))/rkUp.z;
@@ -220,12 +220,12 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             if(rkBody.z>1.5)root=root*(1.+rockHigh/rkBody.x)+rkLift*(rockHigh-rkHigh);
             // Small stones are many, boulders few; none at the field's rim or where the craft stands.
             vec3 pn=rkNoise*normalize(rkEye+root);
-            float shade=mark.x,many=lies(pn),size=mix(${glsl(field.size[0])},${glsl(field.size[1])},pow(rock.z,4.));
-            size*=(1.-smoothstep(${glsl(field.tile * 0.36)},${H},length(dq)))*smoothstep(2.5+3.*size,6.+6.*size,length(root-rkCraft));
+            float shade=mark.x,many=lies(pn),size=mix(rkField.y,rkField.z,pow(rock.z,4.));
+            size*=(1.-smoothstep(rkField.x*.36,rkField.x*.5,length(dq)))*smoothstep(2.5+3.*size,6.+6.*size,length(root-rkCraft));
             // (which of a cluster's stones there are is by chance, and its large ones lie in its middle)
             size*=smoothstep(0.,.06,many-fract(rock.w*57.31))*mix(.7,1.25,many);
             // (as the eye climbs they go one after the other, each growing small first: none is switched off)
-            size*=smoothstep(0.,.15,rkShare*1.15-float(gl_InstanceID)/float(${count}));
+            size*=smoothstep(0.,.15,rkShare*1.15-float(gl_InstanceID)/rkField.w);
             // Turned any way, and sunk in a little.
             vec3 spin=fract(rock.w*vec3(7.31,13.7,29.3))*vec3(6.2832,1.3,6.2832)-vec3(0.,.65,0.),sn=sin(spin),cs=cos(spin);
             mat3 lie=mat3(cs.x,0.,-sn.x,0.,1.,0.,sn.x,0.,cs.x)*mat3(1.,0.,0.,0.,cs.y,sn.y,0.,-sn.y,cs.y)*mat3(cs.z,0.,-sn.z,0.,1.,0.,sn.z,0.,cs.z);
@@ -306,7 +306,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
           #include <opaque_fragment>`
           );
       };
-      material.customProgramCacheKey = () => `moon-rocks:${index}:${count}`;
+      material.customProgramCacheKey = () => 'moon-rocks';
       const mesh = new T.Mesh(geometry, material);
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;

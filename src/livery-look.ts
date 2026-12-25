@@ -13,6 +13,7 @@ import {
   type PlacedMark
 } from './livery-plan.js';
 import {liveryPlan, liveryScheme, type SecondMaterial} from './livery-schemes.js';
+import {onlyStuff} from './skin-stuff.js';
 import {
   ATLAS,
   EMBLEM_ASPECT,
@@ -103,6 +104,8 @@ export class LiveryLook {
   };
   /** The materials whose programs are made for the way this craft is built (skin-material.ts). */
   readonly worn = new Set<T.Material>();
+  /** The one material the player put on all of it (skin-stuff.ts), or 0. */
+  chosen = 0;
   private atlas: LetteringAtlas | null = null;
   private written = '';
   constructor(livery: Livery, frame: LiveryFrame) {
@@ -148,7 +151,10 @@ export class LiveryLook {
     marks.slice(0, MAX_MARKS).forEach((m, i) => this.mark(m, i, livery, atlas));
     const build = BUILD[scheme.kind];
     // A craft that has become another kind (a rocket on wheels): other programs.
-    if (u.craftBuild.value.x !== build) for (const m of this.worn) m.needsUpdate = true;
+    const chosen = onlyStuff(livery);
+    if (u.craftBuild.value.x !== build || this.chosen !== chosen)
+      for (const m of this.worn) m.needsUpdate = true;
+    this.chosen = chosen;
     u.craftBuild.value.set(build, frame.width, frame.length, frame.span);
     // Where the hull begins to be wrapped in foil, for a design that says so by one line across it.
     const wrapped =
@@ -240,36 +246,56 @@ float liveryBreak = 0.0;
 /** How much of the point is the ink of a letter: nothing under it shows through. */
 float liveryInk = 0.0;
 float paintEdge(float d) { return clamp(0.5 + d / max(fwidth(d), 1e-5), 0.0, 1.0); }
+/** What a zone lays there: its colour, its coat, and 1 where that is the first colour; i < 0: no zone. */
+void zonePaint(int i, out vec3 color, out vec4 coat, out float ground) {
+  vec4 use = i < 0 ? vec4(0.0) : zoneUse[i];
+  int slot = int(use.y);
+  // Anti-glare paint: black and flat whatever the finish.
+  color = i < 0 ? liveryColor[0] : max(liveryColor[slot] * (1.0 - 0.82 * use.z), vec3(0.036));
+  coat = use.z > 0.5 ? vec4(0.85, 0.0, 0.0, 0.0) : liveryCoat[slot];
+  ground = slot == 0 ? 1.0 : 0.0;
+}
 /** The paint at a point of paint space: q (a, s, h), up its normal's h (on a fin its s), family one of 1, 2, 4, 8; marks 0: none. */
 Paint liveryPaint(vec3 q, float up, int family, float marks) {
   Paint p;
-  p.color = liveryColor[0];
-  p.coat = liveryCoat[0];
-  p.ground = 1.0;
   vec4 f = vec4(q.x, abs(q.y), q.z, length(q.yz));
   // (Every pixel of a craft goes through these two loops, and most zones and marks are nowhere near it: each is asked for
-  // no more than it takes to pass it over. On a phone they were the dearest part of the skin.)
+  // no more than it takes to pass it over. And they are unrolled, eight times and four: what stands in them makes the
+  // program long and slow to link. So the first loop only finds the zones that lie
+  // there, the last three; what they look like is asked for after it.)
   float alongPx = max(fwidth(q.x), 1e-5), quarter = f.y - abs(q.z), quarterPx = max(fwidth(quarter), 1e-5);
+  // (Three, not two: where one colour abuts on another both cover half of a pixel, over the one that lies under them.)
+  ivec3 lie = ivec3(-1);
+  vec2 over = vec2(0.0);
+  vec3 wet = vec3(-1.0);
   for (int i = 0; i < ${MAX_ZONES}; i++) {
     if (i >= zoneCount) break;
-    vec4 edge = zoneEdge[i];
-    float off = dot(zoneField[i], f) - edge.x, bend = zoneMore[i].x;
-    if (bend != 0.0) { float beyond = max(0.0, (q.x - zoneMore[i].y) * zoneMore[i].z); off += bend * beyond * beyond; }
-    float d = edge.y - abs(off), cover = paintEdge(d);
+    vec4 edge = zoneEdge[i], more = zoneMore[i];
+    float beyond = max(0.0, (q.x - more.y) * more.z);
+    float d = edge.y - abs(dot(zoneField[i], f) - edge.x + more.x * beyond * beyond), cover = paintEdge(d);
+    vec2 use = zoneUse[i].xw;
+    if (cover <= 0.0 || (int(use.x) & family) == 0) continue;
+    cover *= clamp(0.5 + min(q.x - edge.z, edge.w - q.x) / alongPx, 0.0, 1.0) * (use.y > 1.5 ? 1.0 - liveryBreak : 1.0)
+      * (more.w != 0.0 ? clamp(0.5 + quarter * more.w / quarterPx, 0.0, 1.0) : 1.0);
     if (cover <= 0.0) continue;
-    vec4 use = zoneUse[i];
-    if ((int(use.x) & family) == 0) continue;
-    cover *= clamp(0.5 + min(q.x - edge.z, edge.w - q.x) / alongPx, 0.0, 1.0);
-    if (use.w > 1.5) cover *= 1.0 - liveryBreak;
-    if (zoneMore[i].w != 0.0) cover *= clamp(0.5 + quarter * zoneMore[i].w / quarterPx, 0.0, 1.0);
-    int slot = int(use.y);
-    bool whole = cover > 0.5;
-    if (cover >= 0.5) liveryWet = use.w > 0.5 && use.w < 1.5 ? max(d, 0.0) : -1.0;
-    p.color = mix(p.color, max(liveryColor[slot] * (1.0 - 0.82 * use.z), vec3(0.036)), cover);
-    p.ground = mix(p.ground, slot == 0 ? 1.0 : 0.0, cover);
-    // Anti-glare paint: black and flat whatever the finish.
-    vec4 coat = use.z > 0.5 ? vec4(0.85, 0.0, 0.0, 0.0) : liveryCoat[slot];
-    p.coat = vec4(mix(p.coat.xyz, coat.xyz, cover), whole ? coat.w : p.coat.w);
+    float deep = use.y > 0.5 && use.y < 1.5 ? max(d, 0.0) : -1.0;
+    if (cover >= 1.0) { lie.x = i; wet.x = deep; over = vec2(0.0); }
+    else {
+      if (over.x > 0.5) { lie.x = lie.y; wet.x = wet.y; }
+      lie.y = lie.z; wet.y = wet.z; over.x = over.y;
+      lie.z = i; wet.z = deep; over.y = cover;
+    }
+  }
+  vec3 color2; vec4 coat2; float ground2;
+  zonePaint(lie.x, p.color, p.coat, p.ground);
+  liveryWet = wet.x;
+  for (int k = 0; k < 2; k++) {
+    float cover = k == 0 ? over.x : over.y;
+    if (cover <= 0.0) continue;
+    zonePaint(k == 0 ? lie.y : lie.z, color2, coat2, ground2);
+    p.color = mix(p.color, color2, cover); p.ground = mix(p.ground, ground2, cover);
+    p.coat = vec4(mix(p.coat.xyz, coat2.xyz, cover), cover > 0.5 ? coat2.w : p.coat.w);
+    if (cover >= 0.5) liveryWet = k == 0 ? wet.y : wet.z;
   }
   // One read of the lettering for all marks: the last one that covers the point.
   int hit = -1;
@@ -289,14 +315,14 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
     float along_ = q.x - box.x, across_, round_ = markWrap[i].x;
     vec2 off = vec2(q.y, q.z - markWrap[i].y);
     if (round_ > 0.0 && length(off) > 1.2 * round_ + 0.08) continue;
-    if (use.z < 0.5) across_ = round_ > 0.0 ? atan(off.y, abs(off.x)) * round_ : q.z;
-    else if (use.z > 1.5 && use.z < 2.5) across_ = abs(q.y);
-    else across_ = round_ > 0.0 ? atan(off.x * sign(off.y), abs(off.y)) * round_ : q.y * sign(q.z);
-    across_ -= box.y;
-    vec2 uv = use.z < 0.5 ? vec2(along_ * side, -across_)
+    bool flank_ = use.z < 0.5, wing_ = use.z > 1.5 && use.z < 2.5;
+    // (One arc tangent, whichever way it is read.)
+    vec2 leg = flank_ ? vec2(off.y, abs(off.x)) : vec2(off.x * sign(off.y), abs(off.y));
+    across_ = (wing_ ? abs(q.y) : round_ > 0.0 ? atan(leg.x, leg.y) * round_ : flank_ ? q.z : q.y * sign(q.z)) - box.y;
+    vec2 uv = flank_ ? vec2(along_ * side, -across_)
       : use.z < 1.5 ? vec2(along_, -across_)
       : vec2(across_, along_);
-    if (use.z > 1.5 && use.z < 2.5 && (up < 0.3 || q.y > 0.0)) continue;
+    if (wing_ && (up < 0.3 || q.y > 0.0)) continue;
     uv /= box.zw;
     // (A plate is a margin larger than its letters.)
     vec2 room = use.y >= ${PLATE}.0 ? 1.0 + 0.36 * box.w / box.zw : vec2(1.0);

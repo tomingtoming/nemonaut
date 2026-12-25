@@ -78,7 +78,7 @@ import {descendants} from './core.js';
 import {normalizeSymmetry} from './symmetry.js';
 import {state} from './app-state.js';
 import {recentView} from './workshop-free-view.js';
-import {idleWork} from './idle-work.js';
+import {linkAhead} from './link-ahead.js';
 import {PartOutline} from './part-outline.js';
 import {hooks} from './app-hooks.js';
 import {$, $$, disposeMaterial, notify, errorMessage} from './ui-common.js';
@@ -128,18 +128,23 @@ const touchUi = () => document.body.classList.contains('touch');
 const warmKept: T.Object3D[] = [];
 let warmingPlacement = false;
 /**
- * Compiles in the background (idle-work.ts) the programs each part needs when it is first carried and
- * first placed in the workshop, one part a turn. Without it the first frame that shows a new kind of
+ * Compiles in the background (idle-work.ts) the programs each part needs when it is first carried in the
+ * workshop, one part a turn. Without it the first frame that shows a new kind of
  * material waits for its programs to link: a stop of 0.1 to 0.4 s in the middle of a drag.
  */
 export function warmPlacement(): void {
   if (warmingPlacement) return;
   const types = Object.keys(PARTS);
-  warmingPlacement = idleWork(() => {
+  warmingPlacement = true;
+  // (One mesh at a time: each may need a program of its own.)
+  const meshes: T.Object3D[] = [];
+  linkAhead(() => {
     // Compiled for the workshop's lights: only while that is what the view shows.
-    if (state.flight || state.atCenter) return false;
+    if (state.flight || state.atCenter) return 'wait';
     const {scene, camera, pipeline} = sceneCore(),
-      batch = new T.Group();
+      batch = new T.Group(),
+      mesh = meshes.pop();
+    if (mesh) return () => pipeline.compileAsync(mesh, camera, scene);
     if (!warmKept.length) {
       // The overlays of a placement, hidden until the first part is picked: node markers, the outlines of
       // the selected and the hovered part, the symmetry copies.
@@ -152,13 +157,16 @@ export function warmPlacement(): void {
         if (outline instanceof PartOutline) batch.add(outline.sample(ball));
     } else {
       const type = types.shift();
-      if (!type) return true;
+      if (!type) return 'done';
       const ghost = ghostOf(cloneModel(type));
       warmKept.push(ghost);
-      batch.add(cloneModel(type), ghost);
+      // (The part itself, once placed, is drawn from the pools of the craft: craft-batch.ts.)
+      batch.add(ghost);
     }
-    void pipeline.compileAsync(batch, camera, scene);
-    return types.length === 0;
+    batch.traverse(o => {
+      if (o instanceof T.Mesh || o instanceof T.Line) meshes.push(o.children.length ? o.clone(false) : o);
+    });
+    return () => Promise.resolve();
   });
 }
 /** How many copies: the toolbar's choice; the halves of a fairing always come as two, face to face. */

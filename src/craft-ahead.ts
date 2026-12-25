@@ -13,7 +13,8 @@ import {craftDresser, type Dresser} from './dress.js';
 import type {FlightPart} from './core.js';
 import {idleWork} from './idle-work.js';
 import {disposeVisuals, forgetSkin, skinsToMake} from './part-visuals.js';
-import {mainRenderQuality} from './scene.js';
+import {mainRenderQuality, sceneCore} from './scene.js';
+import {pictureDrawn} from './shader-gate.js';
 import {settledShapes} from './shape-settle.js';
 import {dressAhead} from './workshop-livery.js';
 
@@ -56,6 +57,25 @@ function exchange() {
   if (!now) return;
   if (now.stage.known.size) adoptCraft(now.stage.root, now.stage.known);
   now.show();
+  void pictureDrawn().then(() => {
+    if (!coming) say(false);
+  });
+}
+/**
+ * Says that a craft is on its way, from a moment after it was asked for until its first picture: the craft before it stands
+ * meanwhile, or nothing does, and a phone may take some seconds to link the skin of the first aircraft of a visit.
+ */
+let sign: HTMLElement | null = null;
+function say(on: boolean) {
+  if (on && !sign) {
+    sign = document.createElement('div');
+    sign.id = 'craftComing';
+    sign.setAttribute('role', 'status');
+    sceneCore().viewport.append(sign);
+  }
+  if (!sign) return;
+  sign.textContent = on ? '機体を運び入れています…' : '';
+  sign.hidden = !on;
 }
 /** Makes what is left of a craft that is being opened, and shows it: whoever acts on the craft acts on that one. */
 export function finishOpening(): void {
@@ -76,6 +96,9 @@ export function openCraft(made: FlightPart[], name: string, show: (parts: Flight
     stage = newStage(),
     mine = {steps: making(parts, stage, () => dressAhead(parts, name)), stage, show: () => show(parts)};
   coming = mine;
+  setTimeout(() => {
+    if (coming === mine) say(true);
+  }, 300);
   const turn = () => {
     if (coming !== mine) return;
     // (The screen was left by some other way: at once then.)

@@ -14,10 +14,10 @@ import * as T from 'three';
 import {FOIL_GLSL} from './foil.js';
 import {surfaceNoise} from './surface-noise.js';
 import {POOLED_PAINT} from './craft-pool.js';
-import {LIVERY_UNIFORMS, type LiveryLook} from './livery-look.js';
+import {BUILDS, LIVERY_UNIFORMS, type LiveryLook} from './livery-look.js';
 import {ATLAS, EMBLEM, STENCIL_CELL} from './livery-atlas.js';
 import {FLOWN_FRAGMENT_PARS, FLOWN_VERTEX, FLOWN_VERTEX_PARS} from './flown-look.js';
-import {STUFF, STUFF_GLSL} from './skin-stuff.js';
+import {STUFF, STUFF_GLSL, foreignStuff, withStuffs} from './skin-stuff.js';
 import {MARK_GLSL, markLetters} from './mark-letters.js';
 
 export type SkinDetail = 'full' | 'plain';
@@ -192,7 +192,7 @@ const DETAIL = /* glsl */ `
   float strips = max(1.0, abs(vPaintInfo.y)), aftward = vPaintInfo.y < 0.0 ? -1.0 : 1.0, seed = fract(vPaintInfo.z),
     pitch = max(0.2, vPaintInfo.w);
   int extras = int(vPaintInfo.z); // 1 cold tank, 2 a raceway and a feed line run over it
-  bool frosted = (extras & 1) == 1 && stuff == 0, runs = (extras & 2) == 2;
+  bool frosted = SKIN_KIND < 0.5 && (extras & 1) == 1 && stuff == 0, runs = (extras & 2) == 2;
 
   // Directions on the surface, in view space: along the part's Y, and across it.
   vec3 along = vAlong - normal * dot(vAlong, normal);
@@ -247,7 +247,7 @@ const DETAIL = /* glsl */ `
     color = mix(color, vec3(0.115, 0.15, 0.14) * (0.88 + 0.24 * grain.g), deck);
     rough = mix(rough, 0.9, deck); metal *= 1.0 - deck; coat *= 1.0 - deck; pattern *= 1.0 - deck;
   }
-  if (liveryWet >= 0.0) {
+  if (SKIN_KIND > 1.5 && SKIN_KIND < 3.5 && liveryWet >= 0.0) {
     // Under water: a dull red that wears off by itself, chalky where it dried, with a beard of weed along the line.
     vec4 weed = texture2D(partNoise, vec2(q.x * 0.9, q.z * 0.12)), chalk = texture2D(partNoise, vec2(q.x * 0.21, q.z * 0.35));
     float beard = smoothstep(0.0, 0.03, liveryWet) * exp(-liveryWet / (0.05 + 0.32 * smoothstep(0.35, 0.75, weed.g)));
@@ -316,11 +316,11 @@ ${STUFF_GLSL}  // What is no part of a hull or a wing (fairings, housings, runs)
   }
   float dusk_ = (1.0 - smoothstep(0.08, 0.22, max(color.r, max(color.g, color.b)))) * (1.0 - metal) * (1.0 - liveryInk);
   // ---- how the skin is put together
-  if (seams > 0.0 && buildPanel.y > 0.0) {
-    float strip = floor(U), run = buildPanel.y;
+  if (seams > 0.0 && skinPanel.y > 0.0) {
+    float strip = floor(U), run = skinPanel.y;
     // Riveted panels run two to four frames; plates and tiles all alike, half a length off their neighbours.
-    float long_ = buildPanel.z > 0.75 ? (SKIN_KIND < 1.5 ? 4.0 + floor(hash21(vec2(strip, seed * 61.0)) * 4.99) : 2.0 + floor(hash21(vec2(strip, seed * 61.0)) * 2.99)) : run;
-    float shift = buildPanel.z > 0.75 ? floor(hash21(vec2(strip + 0.5, seed * 37.0)) * long_) : mod(strip, 2.0) * buildPanel.z * run;
+    float long_ = skinPanel.z > 0.75 ? (SKIN_KIND < 1.5 ? 4.0 + floor(hash21(vec2(strip, seed * 61.0)) * 4.99) : 2.0 + floor(hash21(vec2(strip, seed * 61.0)) * 2.99)) : run;
+    float shift = skinPanel.z > 0.75 ? floor(hash21(vec2(strip + 0.5, seed * 37.0)) * long_) : mod(strip, 2.0) * skinPanel.z * run;
     float P = (V + shift) / long_, piece = floor(P);
     float dU = (U - floor(U + 0.5)) * stripWide, dV = (P - floor(P + 0.5)) * long_ * pitch;
     float mine = hash21(vec2(strip * 3.1 + seed * 17.0, piece));
@@ -346,10 +346,10 @@ ${STUFF_GLSL}  // What is no part of a hull or a wing (fairings, housings, runs)
       float seen_ = (1.0 - metal) * seams * step(pattern, 0.5);
       color *= 1.0 - seen_ * ((SKIN_KIND < 0.5 ? 0.085 : 0.05) * smoothstep(0.055, 0.01, frame_) * min(1.0, 0.05 / pxV) + (SKIN_KIND < 0.5 ? 0.045 : 0.018) * lengthwise * smoothstep(0.03, 0.006, rib_) * min(1.0, 0.02 / pxU));
     }
-    float weld = buildSeam.z, bold = SKIN_KIND < 1.5 ? 1.8 : 1.3,
-      gap = max(lengthwise * boldCover(dU, buildSeam.x, pxU, bold), boldCover(dV, buildSeam.x, pxV, bold)) * seams;
+    float weld = skinSeam.z, bold = SKIN_KIND < 1.5 ? 1.8 : 1.3,
+      gap = max(lengthwise * boldCover(dU, skinSeam.x, pxU, bold), boldCover(dV, skinSeam.x, pxV, bold)) * seams;
     // (Never black: a gap in paint is a darker shade of it.)
-    dark = max(dark, gap * min(buildSeam.y, 0.48));
+    dark = max(dark, gap * min(skinSeam.y, 0.48));
     if (SKIN_KIND < 0.5 && !panel) {
       // The barrels of a tank meet in a thicker land, milled a little brighter, with its two edges.
       float land = inside(abs(dV) - 0.05, pxV);
@@ -371,20 +371,20 @@ ${STUFF_GLSL}  // What is no part of a hull or a wing (fairings, housings, runs)
     dark += seams * (1.0 - weld) * 0.1 * exp(-lip / 0.004) * clamp(0.01 / px, 0.0, 1.0);
     rough += weld * 0.12 * gap;
     float bead = weld * clamp(0.016 / px - 0.6, 0.0, 1.0) * 0.16 * seams;
-    vec2 local = vec2(clamp(dU / buildSeam.x, -1.0, 1.0), clamp(dV / buildSeam.x, -1.0, 1.0));
+    vec2 local = vec2(clamp(dU / skinSeam.x, -1.0, 1.0), clamp(dV / skinSeam.x, -1.0, 1.0));
     vec2 rise = sin(local * 3.1416) * bead * vec2(1.0, 1.0);
     // The sheet bends between the frames and stringers it is fastened to, each bay by its own amount.
     float bays = 2.0, bayU = U * bays, bay = hash21(vec2(floor(bayU) + seed * 91.0, floor(V)));
     vec2 arch = sin(3.1416 * fract(vec2(V, bayU)));
     vec2 wave = vec2(sin(6.2832 * fract(bayU)), sin(6.2832 * fract(V))) * arch * arch;
     vec2 sway = (cloud.ra - 0.5) * 0.9;
-    float bend = buildPanel.x * seams * clamp(1.6 - px / (0.16 * pitch), 0.0, 1.0);
+    float bend = skinPanel.x * seams * clamp(1.6 - px / (0.16 * pitch), 0.0, 1.0);
     vec2 g = -wave * bend * (0.35 + 1.1 * bay) - sway * bend + rise;
     // Riveted: flush rows on both sides of a seam; the skin between is calm.
-    if (buildSeam.w > 0.0 && pxU + pxV < 0.09) {
+    if (skinSeam.w > 0.0 && pxU + pxV < 0.09) {
       float rowU = abs(dU) - 0.014, rowV = abs(dV) - 0.014;
       bool alongRun = abs(rowU) < abs(rowV);
-      vec3 r = alongRun ? rivets(rowU, V * pitch, buildSeam.w, pxU) : rivets(rowV, U * stripWide, buildSeam.w, pxV);
+      vec3 r = alongRun ? rivets(rowU, V * pitch, skinSeam.w, pxU) : rivets(rowV, U * stripWide, skinSeam.w, pxV);
       dark = max(dark, r.x * 0.7 * seams);
       g += (alongRun ? r.yz : r.zy) * seams;
     }
@@ -749,7 +749,7 @@ ${STUFF_GLSL}  // What is no part of a hull or a wing (fairings, housings, runs)
   if (zone < 9 || zone == 11 || zone >= 30 && zone < 72) {
     rough += (cloud.r - 0.5) * 0.04 + (grain.g - 0.5) * 0.03;
     // What the wash never quite takes off: along the seams, where the filler holds it, and in a film below and aft.
-    float held = seams > 0.0 && buildPanel.y > 0.0 ? exp(-abs(U - floor(U + 0.5)) * stripWide / 0.045) + exp(-abs(V - floor(V + 0.5)) * pitch / 0.045) : 0.0;
+    float held = seams > 0.0 && skinPanel.y > 0.0 ? exp(-abs(U - floor(U + 0.5)) * stripWide / 0.045) + exp(-abs(V - floor(V + 0.5)) * pitch / 0.045) : 0.0;
     float film = panel ? smoothstep(0.55, 1.0, edges.x / chord) : smoothstep(0.35, -0.85, vPaint.w) * (SKIN_KIND < 0.5 ? 0.0 : 1.0);
     float grime = max(liveryWear, 0.6 * past_) * (1.0 - 0.6 * metal) * step(pattern, 0.5) * (0.34 * min(held, 1.0) * smoothstep(0.35, 0.7, cloud.g * 0.55 + grain.g * 0.45) + 0.24 * film * (0.45 + cloud.g));
     color *= 1.0 - grime * vec3(0.82, 0.93, 1.05); rough += 0.35 * grime; coat *= 1.0 - min(1.0, 1.5 * grime);
@@ -832,7 +832,7 @@ ${STUFF_GLSL}  // What is no part of a hull or a wing (fairings, housings, runs)
     float up_ = craftEnds.y + 0.35 * craftBuild.y - q.x, tall = min(craftBuild.y, 2.2) * (0.7 + 2.6 * sooty);
     float ragged = tall * (0.82 + 0.36 * texture2D(partNoise, round2 * vec2(0.23, 0.012)).g + 0.14 * texture2D(partNoise, round2 * vec2(1.1, 0.02)).r);
     float film_ = smoothstep(1.0, 0.9, up_ / ragged) * (0.3 + 0.7 * pow(clamp(1.0 - up_ / ragged, 0.0, 1.0), 0.6));
-    float lane_ = floor(s.x / 0.032), of2 = hash21(vec2(lane_, floor(V / max(buildPanel.y, 1.0)))), mid_ = abs(fract(s.x / 0.032) - 0.5) * 2.0;
+    float lane_ = floor(s.x / 0.032), of2 = hash21(vec2(lane_, floor(V / max(skinPanel.y, 1.0)))), mid_ = abs(fract(s.x / 0.032) - 0.5) * 2.0;
     float line2 = step(0.88, of2) * (1.0 - mid_ * mid_) * (0.3 + 0.7 * fract(of2 * 57.0)) * smoothstep(1.3, 0.8, up_ / ragged) * clamp(0.03 / pxU, 0.0, 1.0) * (panel ? 0.0 : 1.0);
     float ring_ = !panel && edges.x + edges.y > 0.02 ? smoothstep(0.02, 0.07, min(edges.x, edges.y)) : 1.0;
     float a_ = min(0.94, sooty * 1.25) * min(1.0, film_ + 0.16 * line2) * mix(0.45, 1.0, ring_);
@@ -928,6 +928,10 @@ export class SkinMaterial extends T.MeshPhysicalMaterial {
   private get kind(): number {
     return this.madeFor ?? this.look?.uniforms.craftBuild.value.x ?? 0;
   }
+  /** A material that only this craft's player put on it (skin-stuff.ts). */
+  private get foreign(): number {
+    return foreignStuff(this.kind, this.look?.chosen ?? 0);
+  }
   /** For making a program ahead of the first craft of a kind; otherwise its livery says. */
   madeFor: number | null = null;
   private wears(look: LiveryLook | null) {
@@ -943,8 +947,12 @@ export class SkinMaterial extends T.MeshPhysicalMaterial {
       partNoise: {value: surfaceNoise()},
       markWordsMap: markLetters
     });
+    const {seam, panel} = BUILDS[this.kind];
     const define =
-      `#define SKIN_KIND ${this.kind.toFixed(1)}\n` + (this.detail === 'plain' ? '#define SKIN_PLAIN\n' : '');
+      `#define SKIN_KIND ${this.kind.toFixed(1)}\n` +
+      // (Constants: what a riveted skin has is not in the program of a welded one.)
+      `const vec4 skinSeam = vec4(${seam.map(v => v.toFixed(4)).join()}), skinPanel = vec4(${panel.map(v => v.toFixed(4)).join()});\n` +
+      (this.detail === 'plain' ? '#define SKIN_PLAIN\n' : '');
     const lumps = this.glossy ? '\n#define SKIN_LUMPS\nuniform vec4 craftEnds;\n' + FOIL_GLSL : '';
     shader.vertexShader = shader.vertexShader
       // (Lane B: behind the lines by which a pool finds a mesh's place and its paint.)
@@ -958,7 +966,10 @@ export class SkinMaterial extends T.MeshPhysicalMaterial {
         '#include <common>',
         '#include <common>\n' + define + PAINT_FRAGMENT_PARS + LIVERY_UNIFORMS + FRAGMENT_PARS
       )
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>' + DETAIL)
+      .replace(
+        '#include <normal_fragment_maps>',
+        '#include <normal_fragment_maps>' + withStuffs(DETAIL, this.kind, this.foreign)
+      )
       .replace(
         '#include <lights_physical_fragment>',
         '#include <lights_physical_fragment>\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat *= skinCoat;\n#endif' +
@@ -969,7 +980,13 @@ export class SkinMaterial extends T.MeshPhysicalMaterial {
       .replace('#include <lights_fragment_begin>', SKIN_LIGHTS);
   }
   customProgramCacheKey() {
-    return 'craft-skin-' + this.detail + this.kind + (this.glossy ? '-high' : '');
+    return (
+      'craft-skin-' +
+      this.detail +
+      this.kind +
+      (this.foreign ? 's' + this.foreign : '') +
+      (this.glossy ? '-high' : '')
+    );
   }
   copy(source: T.MeshPhysicalMaterial) {
     super.copy(source);

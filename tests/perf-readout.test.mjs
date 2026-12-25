@@ -5,6 +5,7 @@ import {perfRequested} from '../dist/perf-flag.js';
 import {
   RollingSamples,
   agentClass,
+  Pictures,
   courseText,
   framesPerSecond,
   quantile,
@@ -154,16 +155,19 @@ test('the measured round fits the width of a phone and a message', () => {
       median: 16.7,
       p95: 133.4,
       rung: 3,
+      stood: 6123.4,
       plainSkin: true,
       full: 104.24,
       plain: 9.1,
       empty: null,
       alone: 8.25,
+      unshadowed: 13.1,
+      half: 9.05,
       cpu: 2,
       build: 812.4
     },
     text = courseText(
-      Array(6).fill(row),
+      [row, row, ...Array(4).fill({...row, alone: null})],
       {
         build: 'abc1234',
         tier: 'medium',
@@ -172,20 +176,36 @@ test('the measured round fits the width of a phone and a message', () => {
         buffer: [1373, 618],
         devicePixelRatio: 2.625
       },
-      new Date('2026-12-24T09:00:00Z')
+      new Date('2026-12-24T09:00:00Z'),
+      'links ahead 2, late 2, given up; signal yes',
+      ['skin', 'livery', 'hero', 'paint', 'planet', 'grass'].map(name => ({name, ms: 612.4}))
     ),
     lines = text.split('\n');
-  assert.equal(lines.length, 18);
+  assert.equal(lines.length, 25);
   assert.ok(
     lines.every(l => l.length <= 45),
     text
   );
   assert.match(lines[1], /mobile \/ Mali-G715$/);
-  assert.ok(text.length < 900);
+  assert.ok(text.length < 1100);
   for (const part of [
-    'hall liner 59.9 16.7  133  3 plain',
-    'hall liner  104   9.1    -  2.0   8.3',
+    'hall liner 59.9 16.7  133  3   6123 plain',
+    'hall liner  104   9.1    -  2.0',
+    'hall liner    8.3   13.1  9.1',
+    'skin 612 livery 612',
     '1373x618 dpr 2.63 tier medium'
   ])
     assert.ok(text.includes(part), part + '\n' + text);
+});
+
+test('the round forgets no picture that stood still', () => {
+  const p = new Pictures();
+  for (let i = 0; i < 300; i++) p.add(16.7);
+  assert.ok(p.fps > 59 && p.stood === 0);
+  for (const gap of [2108, 1800, 90]) p.add(gap);
+  assert.equal(p.stood, 3908);
+  assert.ok(p.fps < 35);
+  assert.equal(p.quantile(1), 2108);
+  p.clear();
+  assert.equal(p.fps, null);
 });

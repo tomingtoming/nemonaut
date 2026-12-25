@@ -9,7 +9,7 @@
 // A tap on the readout folds it to its first line; the button copies a text snapshot for a bug report.
 import type * as T from 'three';
 import type {RenderPipeline} from './render-pipeline.js';
-import {runCourse} from './perf-course.js';
+import {driverLine, runCourse} from './perf-course.js';
 import {sceneCore} from './scene.js';
 import {state} from './app-state.js';
 import {BUILD_ID} from './build-id.js';
@@ -193,8 +193,8 @@ export function mountPerfOverlay(): void {
     requestAnimationFrame(tick);
     const dt = now - last;
     last = now;
-    // A hidden tab or a load stall is a gap, not a frame.
-    if (dt > 0 && dt < 1000) frames.add(now, dt);
+    // A hidden tab is a gap, not a frame; so is a load of a second and more, but in the measured round: there it is a stop.
+    if (dt > 0 && (dt < 1000 || doing)) frames.add(now, dt);
     else frames.trim(now);
     gpuTimes.trim(now);
     findPipelines();
@@ -281,7 +281,7 @@ export function mountPerfOverlay(): void {
       doing = at;
       show();
     }, frames).then(
-      rows => report(courseText(rows, reading(), new Date())),
+      ({rows, links}) => report(courseText(rows, reading(), new Date(), driverLine(), links)),
       (e: unknown) => report('計測できませんでした: ' + (e instanceof Error ? e.message : String(e)))
     );
   });

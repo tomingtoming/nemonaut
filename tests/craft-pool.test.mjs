@@ -11,7 +11,11 @@ import {clustered} from '../dist/mesh-cluster.js';
 import {craftDress} from '../dist/craft-livery.js';
 import {BUILD, LiveryLook} from '../dist/livery-look.js';
 import {SkinMaterial} from '../dist/skin-material.js';
-import '../dist/examples.js';
+import {cutSkin} from '../dist/skin-openings.js';
+import {foreignStuff, onlyStuff, stuffIn, withStuffs} from '../dist/skin-stuff.js';
+import {LIVERY_SCHEMES, liveryScheme, schemeLivery} from '../dist/livery-schemes.js';
+import {LIVERY_STUFFS} from '../dist/livery-plan.js';
+import {examples} from '../dist/examples.js';
 import {preset} from '../dist/catalog.js';
 
 test('ranges are handed out once, joined when given back, and nothing needs no room', () => {
@@ -188,6 +192,10 @@ test('a stage that separates brings new objects over buffers that are there alre
   scene.remove(stage);
   end();
 });
+const lookOf = id => {
+  const {livery, frame} = craftDress(preset(id), true, 'Test');
+  return [livery, frame];
+};
 /** The program of a skin, as far as the game has a say in it. */
 const programOf = material => {
   const shader = {uniforms: {}, vertexShader: '', fragmentShader: '#include <common>'};
@@ -218,6 +226,42 @@ test('a skin has the program of its kind of craft, and another one as soon as th
   copy.madeFor = BUILD.ship;
   assert.equal(Number(programOf(copy).kind), BUILD.ship);
 });
+test('the program of a skin knows every material that a part of such a craft can be of', () => {
+  const crafts = Object.keys(examples).map(id => preset(id)),
+    missing = new Set();
+  let foreign = 0;
+  for (const scheme of LIVERY_SCHEMES)
+    for (const stuff of [undefined, ...LIVERY_STUFFS]) {
+      const livery = {...schemeLivery(scheme), stuff},
+        kind = BUILD[liveryScheme(livery.scheme).kind],
+        chosen = foreignStuff(kind, onlyStuff(livery));
+      if (chosen) foreign++;
+      for (const p of crafts.flat())
+        for (const family of ['body', 'wing', 'fin', 'pod'])
+          for (const [upper, aside] of [
+            [false, false],
+            [true, false],
+            [false, true],
+            [true, true]
+          ]) {
+            const n = stuffIn(livery, p, family, {upper, aside});
+            if (withStuffs(`stuff == ${n}`, kind, chosen) === 'false') missing.add(`${scheme.kind} ${n}`);
+          }
+    }
+  assert.deepEqual([...missing], []);
+  assert.ok(foreign > 0);
+  // A ship of bare metal: a program of its own, for as long as it is of that.
+  const [livery, frame] = lookOf('research-ship'),
+    look = new LiveryLook(livery, frame),
+    skin = new SkinMaterial(look),
+    {key} = programOf(skin),
+    {version} = skin;
+  look.set({...livery, stuff: 'bare'}, frame);
+  assert.ok(skin.version > version);
+  assert.notEqual(programOf(skin).key, key);
+  look.set(livery, frame);
+  assert.equal(programOf(skin).key, key);
+});
 test('the craft is drawn before what it hides, its skins first', () => {
   const scene = new T.Scene(),
     craft = new T.Group(),
@@ -238,4 +282,33 @@ test('the craft is drawn before what it hides, its skins first', () => {
   assert.ok(orders.get(SkinMaterial) < orders.get(PartMaterial));
   // (The hall's floor is at -2, all else that is opaque at 0.)
   assert.ok(orders.get(PartMaterial) < -2);
+});
+test('skins with one bay and with four are one program, and all that casts a shadow is another small one', () => {
+  const keys = [1, 2, 4, 5].map(count => {
+    const skin = new T.Mesh(
+        new T.BoxGeometry(4, 1, 4),
+        new SkinMaterial(new LiveryLook(...lookOf('sport-jet')))
+      ),
+      opening = {place: new T.Matrix4(), x: 0, z: 0, halfWidth: 0.4, halfLength: 0.4, corner: 0.1};
+    cutSkin(skin, Array(count).fill(opening));
+    const shader = {uniforms: {}, vertexShader: '', fragmentShader: '#include <common>'};
+    skin.material.onBeforeCompile(shader, null);
+    assert.equal(shader.uniforms.openingCount.value, count);
+    // (A uniform array is written whole: as long as the program has it.)
+    const room = Number(/openingPlace\[(\d+)\]/.exec(shader.fragmentShader)[1]);
+    assert.equal(shader.uniforms.openingPlace.value.length, room);
+    assert.equal(shader.uniforms.openingSize.value.length, room);
+    return skin.material.customProgramCacheKey();
+  });
+  assert.equal(new Set(keys.slice(0, 3)).size, 1);
+  assert.notEqual(keys[3], keys[0]);
+  const {frame, scene, end} = craft();
+  frame();
+  const casters = poolGroup().children.filter(p => p.caster);
+  assert.ok(casters.length && scene);
+  for (const {material} of casters) {
+    assert.equal(material.side, T.FrontSide, 'a side of its own would be a program of its own');
+    assert.ok(material.fragmentShader.length < 100);
+  }
+  end();
 });

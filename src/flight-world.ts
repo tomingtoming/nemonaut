@@ -53,6 +53,25 @@ interface MoonView {
   cap: {up: T.Vector3; reach: number} | null;
 }
 const moonViews: MoonView[] = [];
+/** What of the world is far from a craft that departs: the planet's own globe and the other worlds. */
+export const farWorlds = (): readonly T.Object3D[] =>
+  worldObjects
+    ? [planetGlobe, ...moonViews.flatMap(v => [v.globe, v.patch]), ...(rocks ? [rocks.mesh] : [])]
+    : [];
+/**
+ * Those of them that may soon be drawn: what is there now; another world once it is more than a point in the sky (a third of a
+ * degree wide), and its ground and stones on the way down to it. `eye`: where the camera stands.
+ */
+export function worldsAhead(eye: T.Vector3): T.Object3D[] {
+  if (!worldObjects) return [];
+  const near = moonViews.map(v => ({v, away: eye.distanceTo(v.globe.position) / v.moon.radius}));
+  return [
+    ...farWorlds().filter(o => o.visible),
+    ...near.filter(n => n.away < 350).map(n => n.v.globe),
+    ...near.filter(n => n.away < 12).map(n => n.v.patch),
+    ...(rocks && near.some(n => n.away < 3) ? [rocks.mesh] : [])
+  ];
+}
 /** Brings the moons to where they are now, turned as they are. */
 /** Farther off (m) no globe is more than a point, which the sky draws. */
 const FAR_GLOBE = 5e8;

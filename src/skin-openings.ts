@@ -24,8 +24,9 @@ const BELOW = 0.45,
 const VERTEX = '\nvarying vec3 vOpeningPos;\nvarying vec3 vOpeningNrm;\n',
   VERTEX_MAIN = '\nvOpeningPos = position;\nvOpeningNrm = normal;\n',
   /** Rounded rectangle; the band of heights keeps the upper skin of a wing or a body whole, however thin it is, the slope a duct's side walls. */
-  test = (count: number) => `
-for (int i = 0; i < ${count}; i++) {
+  test = (room: number) => `
+for (int i = 0; i < ${room}; i++) {
+  if (i >= openingCount) break;
   vec3 q = (openingPlace[i] * vec4(vOpeningPos, 1.0)).xyz;
   if (q.y < -${BELOW} || q.y > ${FACING}) continue;
   float up = (openingPlace[i] * vec4(normalize(vOpeningNrm), 0.0)).y;
@@ -37,33 +38,32 @@ for (int i = 0; i < ${count}; i++) {
 /** A copy of `base` that is not drawn inside the openings, given in the mesh's own space. */
 function pierced(base: T.Material, places: T.Matrix4[], sizes: T.Vector4[]): T.Material {
   const material = base.clone(),
+    // How many there are stands in a uniform: up to four are one program, and hardly a mesh has more.
     count = places.length,
+    room = 4 * Math.max(1, Math.ceil(count / 4)),
+    // (An array of uniforms is written whole.)
+    allPlaces = Array.from({length: room}, (_, i) => places[i] ?? new T.Matrix4()),
+    allSizes = Array.from({length: room}, (_, i) => sizes[i] ?? new T.Vector4()),
     compile = material.onBeforeCompile.bind(material),
     key = material.customProgramCacheKey.bind(material);
   material.onBeforeCompile = (shader, renderer) => {
     compile(shader, renderer);
-    shader.uniforms.openingPlace = {value: places};
-    shader.uniforms.openingSize = {value: sizes};
+    shader.uniforms.openingPlace = {value: allPlaces};
+    shader.uniforms.openingCount = {value: count};
+    shader.uniforms.openingSize = {value: allSizes};
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>' + VERTEX)
       .replace('#include <begin_vertex>', '#include <begin_vertex>' + VERTEX_MAIN);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\nvarying vec3 vOpeningPos;\nvarying vec3 vOpeningNrm;\nuniform mat4 openingPlace[${count}];\nuniform vec4 openingSize[${count}];\n`
+        `#include <common>\nvarying vec3 vOpeningPos;\nvarying vec3 vOpeningNrm;\nuniform int openingCount;\nuniform mat4 openingPlace[${room}];\nuniform vec4 openingSize[${room}];\n`
       )
-      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + test(count));
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + test(room));
   };
-  material.customProgramCacheKey = () => key() + '-open' + count;
+  material.customProgramCacheKey = () => key() + '-open' + room;
   return material;
 }
-/** (Lane B: such a copy with so many openings that are nowhere, for making its program ahead.) */
-export const openedMaterial = (base: T.Material, count: number): T.Material =>
-  pierced(
-    base,
-    Array.from({length: count}, () => new T.Matrix4()),
-    Array.from({length: count}, () => new T.Vector4())
-  );
 /** Cuts the openings into every mesh under `skin` that reaches into one; cut once, a mesh stays as it is. */
 export function cutSkin(skin: T.Object3D, openings: readonly SkinOpening[]) {
   skin.updateWorldMatrix(true, true);

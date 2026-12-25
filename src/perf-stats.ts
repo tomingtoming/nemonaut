@@ -44,6 +44,29 @@ export function quantile(values: readonly number[], q: number): number | null {
 export function framesPerSecond(intervals: RollingSamples): number | null {
   return intervals.count > 1 && intervals.span > 0 ? ((intervals.count - 1) * 1000) / intervals.span : null;
 }
+/** All pictures of a view, not those of its last two seconds: nothing that stood still is forgotten. */
+export class Pictures {
+  private readonly gaps: number[] = [];
+  private whole = 0;
+  add(gap: number): void {
+    this.gaps.push(gap);
+    this.whole += gap;
+  }
+  clear(): void {
+    this.gaps.length = this.whole = 0;
+  }
+  /** Pictures a second over all of the time. */
+  get fps(): number | null {
+    return this.whole > 0 ? (this.gaps.length * 1000) / this.whole : null;
+  }
+  quantile(q: number): number | null {
+    return quantile(this.gaps, q);
+  }
+  /** Time (ms) in pictures that took longer than a tenth of a second. */
+  get stood(): number {
+    return this.gaps.reduce((sum, gap) => sum + (gap > 100 ? gap : 0), 0);
+  }
+}
 
 /**
  * Operating system and browser family with the browser's major version, e.g. "Android · Chrome 131 ·
@@ -160,14 +183,23 @@ export type CourseRow = {
   median: number | null;
   p95: number | null;
   rung: number;
+  /** How long the picture stood still in all (pictures over a tenth of a second), from the craft's first picture on, ms. */
+  stood: number;
   /** Whether the governor made the craft's skin plain. */
   plainSkin: boolean;
+  /** The latest pictures from the view's beginning to the end of its measurement (perf-stops.ts); '' without any. */
+  late?: string;
+  /** When the measurement began, s after the view. */
+  from?: number;
   /** Time one picture takes at full quality, ms: as it is, with the plain skin, and without the craft. */
   full: number | null;
   plain: number | null;
   empty: number | null;
   /** The craft without the hall round it (in the hall alone). */
   alone: number | null;
+  /** As it is, but the craft without looking up its shadow; and all of it with half as many pixels (in the hall). */
+  unshadowed: number | null;
+  half: number | null;
   /** The script's part of it. */
   cpu: number | null;
   /** Time to build the craft and get to its first picture, ms. */
@@ -179,8 +211,20 @@ export function gpuShort(name: string): string {
     /Mali-\w+(?: MC\d+)?|Adreno[^,)]*|Apple \w+(?: \w+)?|Radeon[^,()]*|GeForce[^,()]*|Xclipse \w+/.exec(name);
   return (known ? known[0] : name.slice(0, 40)).trim();
 }
+/** How long the device took to make one program (perf-links.ts). */
+export interface LinkTime {
+  name: string;
+  ms: number;
+}
 /** The text of a measured round: short enough to be read on a phone and pasted into a message. */
-export function courseText(rows: readonly CourseRow[], r: PerfReading, at: Date): string {
+export function courseText(
+  rows: readonly CourseRow[],
+  r: PerfReading,
+  at: Date,
+  /** What was found out about the driver. */
+  driver = '',
+  links: readonly LinkTime[] = []
+): string {
   const cell = (v: number | string | null, wide: number) =>
       (typeof v === 'number' ? v.toFixed(v < 99.95 ? 1 : 0) : (v ?? '-')).padStart(wide),
     [w, h] = r.buffer ?? [0, 0];
@@ -188,25 +232,43 @@ export function courseText(rows: readonly CourseRow[], r: PerfReading, at: Date)
     `Nemonaut perf run ${at.toISOString().slice(0, 16)}Z ${r.build}`,
     `${r.agent}${r.gpu ? ` / ${gpuShort(r.gpu)}` : ''}`,
     `${w}x${h} dpr ${r.devicePixelRatio.toFixed(2)} tier ${r.tier ?? '-'}`,
-    'played      fps  ms  p95 rung',
+    'played      fps  ms  p95 rung still',
     ...rows.map(
       row =>
         row.view.padEnd(10) +
         cell(row.fps, 5) +
         cell(row.median, 5) +
         cell(row.p95, 5) +
-        `  ${row.rung}${row.plainSkin ? ' plain' : ''}`
+        `  ${row.rung}` +
+        cell(Math.round(row.stood).toString(), 7) +
+        (row.plainSkin ? ' plain' : '')
     ),
-    'ms/picture full plain none  cpu alone',
+    'ms/picture full plain none  cpu',
     ...rows.map(
       row =>
-        row.view.padEnd(10) +
-        cell(row.full, 5) +
-        cell(row.plain, 6) +
-        cell(row.empty, 5) +
-        cell(row.cpu, 5) +
-        (row.alone === null ? '' : cell(row.alone, 6))
+        row.view.padEnd(10) + cell(row.full, 5) + cell(row.plain, 6) + cell(row.empty, 5) + cell(row.cpu, 5)
     ),
-    'built in ms ' + rows.map(row => Math.round(row.build)).join(' ')
+    'in the hall alone noshad half',
+    ...rows
+      .filter(row => row.alone !== null)
+      .map(row => row.view.padEnd(10) + cell(row.alone, 7) + cell(row.unshadowed, 7) + cell(row.half, 5)),
+    'built in ms ' + rows.map(row => Math.round(row.build)).join(' '),
+    ...(driver ? [driver] : []),
+    ...(links.length
+      ? [
+          'one link, ms:',
+          ...[links.slice(0, 3), links.slice(3)].map(
+            some => '  ' + some.map(({name, ms}) => `${name} ${Math.round(ms)}`).join(' ')
+          )
+        ]
+      : []),
+    ...(rows.some(row => row.late)
+      ? [
+          'late pictures: s ms, what in them',
+          ...rows.flatMap(row =>
+            row.late ? [`${row.view} (measured from ${row.from?.toFixed(1)}s)`, '  ' + row.late] : []
+          )
+        ]
+      : [])
   ].join('\n');
 }

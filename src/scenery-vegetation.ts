@@ -643,10 +643,12 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
     geometry.setAttribute('tuft', new T.InstancedBufferAttribute(seeds, 4));
     geometry.instanceCount = layer.tufts;
     const material = new T.MeshLambertMaterial({side: T.DoubleSide});
-    const R = layer.radius.toFixed(1);
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, options.uniforms, {
         grassEye: eye,
+        // One program for all layers: their measures are uniforms.
+        turfField: {value: new T.Vector4(layer.radius, layer.full, ...layer.height)},
+        turfTuft: {value: new T.Vector2(layer.spread, layer.width)},
         scTime: context.time,
         scNight: context.night,
         noiseA: {value: noiseTextures().gradient},
@@ -665,6 +667,8 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
         uniform vec3 grassEye, tvSun, tvAmbient, tvMoon, tvSunDir, tvCamDetail, tvLand, tvSavanna, tvMacro;
         uniform mat3 tvToNoise;
         uniform float scTime, scNight;
+        uniform vec4 turfField; // radius, distance to which every tuft stands, least and greatest height (m)
+        uniform vec2 turfTuft; // width of a tuft over the model's, of a blade (m)
         uniform highp sampler3D noiseA;
         varying vec3 vGrassSun, vGrassSky;
         ${options.pars ?? ''}
@@ -676,13 +680,13 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
           '#include <begin_vertex>',
           `#include <begin_vertex>
           // The tuft's place: its tile offset wrapped into the field centred on the eye.
-          vec2 root = grassEye.xz + mod(tuft.xy - grassEye.xz + ${R}, ${(layer.radius * 2).toFixed(1)}) - ${R};
+          vec2 root = grassEye.xz + mod(tuft.xy - grassEye.xz + turfField.x, turfField.x * 2.) - turfField.x;
           vec2 off = root - grassEye.xz;
           float away = length(off), ground = grassHeight(root);
           // Every tuft up close, then as many as hold the same number per pixel, none at the rim; the
           // ones left grow wider with distance so the cover stays.
-          float keep = min(1., ${layer.full.toFixed(1)} / max(away, .01)) * (1. - smoothstep(${(layer.radius * 0.72).toFixed(1)}, ${R}, away));
-          float wide = sqrt(max(away / ${layer.full.toFixed(1)}, 1.));
+          float keep = min(1., turfField.y / max(away, .01)) * (1. - smoothstep(turfField.x * .72, turfField.x, away));
+          float wide = sqrt(max(away / turfField.y, 1.));
           // The field-scale noise of the terrain shader at the root (its n5, n6 and n7).
           vec3 det = tvCamDetail + tvToNoise * vec3(off.x, ground - grassEye.y, off.y);
           float n5 = textureLod(noiseA, (det * .01 + vec3(.5, .25, .75)) * .125, 0.).x;
@@ -693,17 +697,17 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
           float grow = step(tuft.z, keep) * grassMask(root) * tvMacro.x * smoothstep(.6, 2.6 + 2. * n7, pave) *
             (1. - smoothstep(.6, .66, meadowWear(n5, n6, n7, mown) - .1 * tuft.w));
           float lush = clamp(n6 * 1.3 - .15 + .5 * (tuft.w - .5), 0., 1.);
-          float tall = mix(${layer.height[0].toFixed(2)}, ${layer.height[1].toFixed(2)}, lush) * blade.z * mix(1., .45, mown) * grow * mix(1., 1.35, wide - 1.);
+          float tall = mix(turfField.z, turfField.w, lush) * blade.z * mix(1., .45, mown) * grow * mix(1., 1.35, wide - 1.);
           float turn = tuft.w * 6.2832, yaw = blade.y + turn, t = position.y;
           vec2 lean = vec2(cos(yaw), sin(yaw)), across = vec2(-lean.y, lean.x);
           // Blades turn half-way to face the eye: none is seen edge-on, so fewer fill the view.
           vec2 facing = normalize(vec2(-off.y, off.x) + 1e-5);
           across = normalize(mix(across, facing * sign(dot(across, facing) + 1e-5), .55));
-          vec2 foot = root + mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * position.xz * ${layer.spread.toFixed(2)} * wide;
+          vec2 foot = root + mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * position.xz * turfTuft.x * wide;
           float gust = sin(scTime * 1.7 + root.x * .21 + root.y * .17) + .5 * sin(scTime * 3.1 + root.x * .5);
           vec2 sway = lean * (.28 + .3 * blade.w) + vec2(.8, .6) * (.1 * gust + .05);
           transformed = vec3(foot.x, ground - .02 * (1. - grow), foot.y) +
-            vec3(across.x, 0., across.y) * (blade.x * ${layer.width.toFixed(4)} * wide * step(.001, grow)) +
+            vec3(across.x, 0., across.y) * (blade.x * turfTuft.y * wide * step(.001, grow)) +
             vec3(sway.x * t * t, t * (1. - .12 * t), sway.y * t * t) * tall;
           // The meadow's colour under the tuft; feet in the tuft's shade, tips in the light, a blade in
           // seven dried to straw (more where the growth is thin).
@@ -736,7 +740,7 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
         );
     };
     material.customProgramCacheKey = () =>
-      `turf:${context.key}:${index}:${options.heightGlsl.length}:${options.maskGlsl.length}:${options.poolRadius ?? 0}`;
+      `turf:${context.key}:${options.heightGlsl.length}:${options.maskGlsl.length}:${options.poolRadius ?? 0}`;
     const mesh = new T.Mesh(geometry, material);
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;

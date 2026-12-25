@@ -57,6 +57,8 @@ function listen(): void {
   for (const type of ['pointermove', 'wheel', 'keydown', 'input', 'touchmove'])
     addEventListener(type, touched, options);
 }
+/** Milliseconds since the player last did something; 0 with a button or a finger down. */
+export const sinceInput = (): number => (pointersDown > 0 ? 0 : performance.now() - lastInput);
 /** True while the player is using the controls or a holder asks for the frames. */
 function held(): boolean {
   return pointersDown > 0 || performance.now() - lastInput < QUIET_MS || holds.some(hold => hold());

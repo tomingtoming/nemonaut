@@ -280,32 +280,49 @@ const foliage = `
 `;
 const plain = `scC *= .86 + .28 * scMid;`;
 // Lamps: the source emissive colour times a day and a night level.
-const lamp = (day: number, night: number) => `scEmit = mix(${day.toFixed(2)}, ${night.toFixed(2)}, scNight);`;
-const RECIPES: Record<string, string> = {
-  'Weathered warm concrete': concrete,
-  'Concrete variation': concrete,
-  'Warm limestone concrete': concrete,
-  'Paving stone': concrete,
-  Asphalt: asphalt,
-  'Service road': asphalt,
-  'Scorched graphite': scorched,
-  'Oxidised blue steel': steel,
-  'Blue grey steel': steel,
-  'Oxidised fasteners': steel,
-  'Ivory cladding': cladding,
-  'Warm white paint': cladding,
-  'Blue glazing': glazing,
-  'Road markings': paint,
-  'Taxiway yellow': paint,
-  'Safety ochre': paint,
-  'Signal vermilion': paint,
-  'Coastal tree canopy': foliage,
-  'Coastal scrub': foliage,
-  'Warm floodlight': lamp(0.3, 11),
-  'Airfield lamps': lamp(0.4, 8),
-  // A short flash every 1.6 s, day and night.
-  'Warning beacon': `scEmit = .5 + 16. * pow(max(0., sin(scTime * 3.927)), 24.);`
-};
+const lamp = `scEmit = mix(scLampLevels.x, scLampLevels.y, scNight);`;
+// A short flash every 1.6 s, day and night.
+const beacon = `scEmit = .5 + 16. * pow(max(0., sin(scTime * 3.927)), 24.);`;
+const RECIPES = {concrete, asphalt, scorched, steel, cladding, glazing, paint, foliage, plain, lamp, beacon};
+type Recipe = keyof typeof RECIPES;
+const RECIPE_OF: Record<string, Recipe> = {
+    'Weathered warm concrete': 'concrete',
+    'Concrete variation': 'concrete',
+    'Warm limestone concrete': 'concrete',
+    'Paving stone': 'concrete',
+    Asphalt: 'asphalt',
+    'Service road': 'asphalt',
+    'Scorched graphite': 'scorched',
+    'Oxidised blue steel': 'steel',
+    'Blue grey steel': 'steel',
+    'Oxidised fasteners': 'steel',
+    'Ivory cladding': 'cladding',
+    'Warm white paint': 'cladding',
+    'Blue glazing': 'glazing',
+    'Road markings': 'paint',
+    'Taxiway yellow': 'paint',
+    'Safety ochre': 'paint',
+    'Signal vermilion': 'paint',
+    'Coastal tree canopy': 'foliage',
+    'Coastal scrub': 'foliage',
+    'Warm floodlight': 'lamp',
+    'Airfield lamps': 'lamp',
+    'Warning beacon': 'beacon'
+  },
+  /** Level of the lamps by day and by night. */
+  LAMP_LEVELS: Record<string, T.Vector2Tuple> = {'Warm floodlight': [0.3, 11], 'Airfield lamps': [0.4, 8]};
+/**
+ * One of several recipes, chosen by a uniform: a program is linked for all of them and not for each. A phone takes an eighth of
+ * a second over every link, with its picture standing still; a branch that a whole draw call takes the same way costs it nothing.
+ */
+export function recipeBy(chosen: string, recipes: readonly string[]): string {
+  return recipes
+    .map(
+      (recipe, i) =>
+        (i ? 'else ' : '') + (i < recipes.length - 1 ? `if (${chosen} == ${i}) ` : '') + `{${recipe}}`
+    )
+    .join('\n');
+}
 /** Materials of the launch complex: their origin is the deck centre and they get the pad's own lights. */
 const PAD_MATERIALS = new Set([
   'Oxidised blue steel',
@@ -316,6 +333,35 @@ const PAD_MATERIALS = new Set([
   'Warm white paint',
   'Weathered warm concrete'
 ]);
+/** The recipes the pad's materials have, and all others: two programs. */
+const ON_PAD: readonly Recipe[] = [
+    'concrete',
+    'asphalt',
+    'scorched',
+    'steel',
+    'cladding',
+    'paint',
+    'lamp',
+    'plain'
+  ],
+  ELSEWHERE: readonly Recipe[] = [
+    'concrete',
+    'asphalt',
+    'scorched',
+    'steel',
+    'cladding',
+    'glazing',
+    'paint',
+    'foliage',
+    'lamp',
+    'beacon',
+    'plain'
+  ],
+  paintBook = (recipes: readonly Recipe[]) =>
+    recipeBy(
+      'scPaint',
+      recipes.map(name => RECIPES[name])
+    );
 /** Pad layers that lie flat on the ground or far from the deck: they never need to cast a shadow. */
 export const FLAT_PAD_MATERIALS = new Set([
   'Safety ochre',
@@ -478,10 +524,17 @@ export function sceneryMaterial(material: T.Material, context: SceneryContext): 
     // both sides: a single-sided sheet must still shade the ground.
     dressed.side = T.FrontSide;
     dressed.shadowSide = T.DoubleSide;
+    const pad = PAD_MATERIALS.has(source.name),
+      book = pad ? ON_PAD : ELSEWHERE;
     patchScenery(dressed, context, {
-      name: source.name,
-      recipe: RECIPES[source.name] ?? plain,
-      pad: PAD_MATERIALS.has(source.name)
+      name: 'paints',
+      recipe: paintBook(book),
+      pad,
+      pars: 'uniform int scPaint;\nuniform vec2 scLampLevels;\n',
+      uniforms: {
+        scPaint: {value: book.indexOf(RECIPE_OF[source.name] ?? 'plain')},
+        scLampLevels: {value: new T.Vector2(...(LAMP_LEVELS[source.name] ?? [1, 1]))}
+      }
     });
     sources.set(dressed, source);
     context.materials.set(source.name, dressed);
@@ -742,6 +795,8 @@ export function groundSkirt(
         roughness: 1,
         metalness: 0,
         side: T.DoubleSide,
+        // (Flat: nothing of it lies behind itself, so one pass and one program do.)
+        forceSinglePass: true,
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2

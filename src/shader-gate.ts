@@ -5,11 +5,14 @@
 // two screens keeps moving, and so does the page. Asked for by transition-veil.ts and by the frame loop when a
 // craft brings a material that was not drawn before.
 import * as T from 'three';
+import type {LinkJob} from './link-ahead.js';
 import type {RenderPipeline} from './render-pipeline.js';
 
 /** No program is waited for longer: then it is drawn as it was without all this. */
 const PATIENCE_MS = 6000;
 let wanted = false,
+  /** What else has to be ready before the next picture that waits. */
+  alongside: (() => Promise<unknown>)[] = [],
   /** Counts the waits: one that has been given up may still end. */
   waiting = 0,
   busy = false,
@@ -75,7 +78,7 @@ export class LitAs extends T.Scene {
   }
 }
 /**
- * A job for idle moments (idle-work.ts): makes the programs of everything under `roots` as they will be drawn in
+ * A job for the queue of link-ahead.ts: makes the programs of everything under `roots` as they will be drawn in
  * `scene`, a material a turn. `roots` is asked again until it has an answer.
  */
 export function warmJob(
@@ -83,13 +86,13 @@ export function warmJob(
   renderer: T.WebGLRenderer,
   camera: T.Camera,
   roots: () => {objects: readonly T.Object3D[]; scene: T.Scene} | null
-): () => boolean {
+): LinkJob {
   let left: T.Object3D[] | null = null,
     scene: T.Scene | null = null;
   return () => {
     if (!left || !scene) {
       const asked = roots();
-      if (!asked) return false;
+      if (!asked) return 'wait';
       const seen = new Set<unknown>(),
         found: T.Object3D[] = [];
       ({scene} = asked);
@@ -102,17 +105,24 @@ export function warmJob(
           found.push(o);
         });
       left = found;
-      return !left.length;
     }
-    const next = left.pop();
-    if (next) void pipeline.compileAsync(new These([next]), camera, scene);
-    keepPrograms(renderer);
-    return !left.length;
+    const next = left.pop(),
+      within = scene;
+    if (!next) return 'done';
+    return () => {
+      const ready = pipeline.compileAsync(new These([next]), camera, within);
+      keepPrograms(renderer);
+      return ready;
+    };
   };
 }
 /** The next picture shows something new. */
 export function awaitShaders() {
   wanted = true;
+}
+/** Programs for something that is drawn soon after a change of screen: made behind its veil with those of its first picture. */
+export function readyBehindVeil(make: () => Promise<unknown>) {
+  alongside.push(make);
 }
 /** Resolves when the next picture has been drawn. */
 export function pictureDrawn(): Promise<void> {
@@ -135,7 +145,12 @@ export function drawWhenReady(
       go = () => {
         if (mine === waiting) busy = false;
       };
-    void pipeline.compileAsync(new These(drawnOf(scene, camera)), camera, scene).then(go);
+    const more = alongside;
+    alongside = [];
+    void Promise.all([
+      pipeline.compileAsync(new These(drawnOf(scene, camera)), camera, scene),
+      ...more.map(make => make())
+    ]).then(go, go);
     setTimeout(go, PATIENCE_MS);
     return;
   }

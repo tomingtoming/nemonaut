@@ -7,6 +7,7 @@ import {
   asphaltCracks,
   lampGlows,
   patchScenery,
+  recipeBy,
   type Lamp,
   type SceneryRecipe,
   groundSkirt
@@ -32,9 +33,7 @@ const mastLight = MASTS.map(
 // Site coordinates: x across, z along the runway. Seal-coated asphalt with tar-filled cracks, tyre rubber
 // in both touchdown zones (two bands where the main wheels land and a faint one under the nose wheel, in
 // short broken skids), a paler worn centre, and at night the pools of the edge lamps (60 m apart).
-const asphalt: SceneryRecipe = {
-  name: 'runway asphalt',
-  recipe: `
+const asphalt = `
     scC *= .7 + .34 * scFine + .3 * scMid;
     scC = mix(scC, scC * 1.6 + .012, .5 * smoothstep(.45, .9, scLo));
     scC *= 1. + .12 * (1. - smoothstep(0., 6., abs(scP.x))) * scMid;
@@ -49,20 +48,31 @@ const asphalt: SceneryRecipe = {
     vec2 scPool = vec2(abs(scP.x) - ${glsl(EDGE + 1.2)}, mod(scP.z - ${glsl(START)} + 30., 60.) - 30.);
     scGlow += (scC + .015) * vec3(1., .9, .72) * scNight * 9. / (1. + dot(scPool, scPool) * .1);
     ${mastLight}
-  `
-};
-const paint: SceneryRecipe = {
-  name: 'runway paint',
-  recipe: `
+  `,
+  paint = `
     scC *= .62 + .38 * smoothstep(.28, .6, scN(scUv * .33).r * .6 + scFine * .4);
     scC *= .9 + .2 * scMid;
     vec2 scPool = vec2(abs(scP.x) - ${glsl(EDGE + 1.2)}, mod(scP.z - ${glsl(START)} + 30., 60.) - 30.);
     scGlow += (scC + .015) * vec3(1., .9, .72) * scNight * 9. / (1. + dot(scPool, scPool) * .1);
     ${mastLight}
-  `
-};
-const surface = (color: T.ColorRepresentation, recipe: SceneryRecipe) =>
-  patchScenery(new T.MeshStandardMaterial({color, roughness: 0.9, metalness: 0}), groundScenery, recipe);
+  `;
+const mast = 'scC *= .8 + .4 * scMid; scRough = .8;';
+/** Asphalt, markings and the lamps' masts are one program (scenery-materials.ts, recipeBy). */
+const pavementRecipe = (chosen: number): SceneryRecipe => ({
+  name: 'runway',
+  recipe: recipeBy('scPavement', [asphalt, paint, mast]),
+  pars: 'uniform int scPavement;\n',
+  uniforms: {scPavement: {value: chosen}}
+});
+const ASPHALT = 0,
+  MARKING = 1,
+  MAST = 2;
+const surface = (color: T.ColorRepresentation, chosen: number) =>
+  patchScenery(
+    new T.MeshStandardMaterial({color, roughness: 0.9, metalness: 0}),
+    groundScenery,
+    pavementRecipe(chosen)
+  );
 function pavement(parent: T.Group, name: string, color: number, height: number, strips: Strip[]) {
   const vertices: number[] = [];
   for (const [x, z, width, length] of strips) {
@@ -82,7 +92,7 @@ function pavement(parent: T.Group, name: string, color: number, height: number, 
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
   geometry.computeVertexNormals();
-  const mesh = new T.Mesh(geometry, surface(color, name === 'SPH taxiway' ? asphalt : paint));
+  const mesh = new T.Mesh(geometry, surface(color, name === 'SPH taxiway' ? ASPHALT : MARKING));
   mesh.name = name;
   mesh.receiveShadow = true;
   parent.add(mesh);
@@ -132,10 +142,10 @@ export function addRunwayMarkings(site: T.Group) {
   const edge = RUNWAY.width / 2;
   // The runway strip itself is laid by the flight world: give it the asphalt of the taxiway.
   for (const o of site.children)
-    if (o instanceof T.Mesh && o.geometry instanceof T.PlaneGeometry) o.material = surface(0x2c3134, asphalt);
+    if (o instanceof T.Mesh && o.geometry instanceof T.PlaneGeometry) o.material = surface(0x2c3134, ASPHALT);
   site.add(lampGlows(runwayLamps(), groundScenery));
   // The masts themselves: pole, crossbar and two lamp housings each.
-  const steel = surface(0x26343a, {name: 'mast', recipe: 'scC *= .8 + .4 * scMid; scRough = .8;'}),
+  const steel = surface(0x26343a, MAST),
     parts: T.BufferGeometry[] = [];
   for (const [x, y, z] of MASTS) {
     parts.push(new T.CylinderGeometry(0.11, 0.22, y, 8).translate(x, y / 2, z));

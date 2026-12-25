@@ -16,8 +16,12 @@ import {bodyUp} from './celestial.js';
 import {hooks} from './app-hooks.js';
 import {state} from './app-state.js';
 import {sceneCore} from './scene.js';
+import {watchStops} from './perf-stops.js';
 import {$} from './ui-common.js';
-import {framesPerSecond, quantile, type CourseRow, type RollingSamples} from './perf-stats.js';
+import {timeLinks} from './perf-links.js';
+import {linksAhead} from './link-ahead.js';
+import {pictureDrawn} from './shader-gate.js';
+import {Pictures, quantile, type CourseRow, type LinkTime, type RollingSamples} from './perf-stats.js';
 
 interface View {
   /** Short, for the table; and as the readout says it. */
@@ -51,11 +55,37 @@ const VIEWS: readonly View[] = [
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done, ms)),
   nextFrame = () => new Promise<number>(done => requestAnimationFrame(done));
 
+/**
+ * Resolves when a picture of the new view has been drawn and the driver is through with it. (A frame is no sign of that: the
+ * frame loop leaves pictures out until their programs are linked, and a phone's driver may be seconds behind the page.)
+ */
+async function onScreen(): Promise<void> {
+  const gl = sceneCore().renderer.getContext(),
+    until = performance.now() + 20000;
+  await Promise.race([pictureDrawn(), wait(20000)]);
+  const fence = gl instanceof WebGL2RenderingContext ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+  gl.flush();
+  while (
+    fence &&
+    gl instanceof WebGL2RenderingContext &&
+    performance.now() < until &&
+    gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED
+  )
+    await nextFrame();
+  if (fence && gl instanceof WebGL2RenderingContext) gl.deleteSync(fence);
+  await nextFrame();
+}
+/** What the round found out about the driver, a line. */
+export function driverLine(): string {
+  const {made, stops, blocks} = linksAhead(),
+    parallel = sceneCore().renderer.extensions.has('KHR_parallel_shader_compile');
+  return `links ahead ${made}, late ${stops}${blocks ? ', given up' : ''}; signal ${parallel ? 'yes' : 'no'}`;
+}
 /** Runs the round; `say` gets a line about what is going on, `frames` is the readout's window of frame times. */
 export async function runCourse(
   say: (line: string) => void,
   frames: RollingSamples
-): Promise<readonly CourseRow[]> {
+): Promise<{rows: readonly CourseRow[]; links: readonly LinkTime[]}> {
   if (!state.centerReady) throw Error('まだ読み込み中です');
   // Ends a flight properly and writes the game; from here on nothing is written.
   hooks.showCenter();
@@ -76,34 +106,57 @@ export async function runCourse(
     rows.push(await measure(view, frames));
     if (left) throw Error('途中で画面が切り替わりました。もう一度お試しください');
   }
-  return rows;
+  say('計測中 · 描画プログラムの準備時間');
+  return {rows, links: await timeLinks(sceneCore().renderer)};
 }
 async function measure(view: View, frames: RollingSamples): Promise<CourseRow> {
-  const {pipeline} = sceneCore();
+  const {pipeline, renderer} = sceneCore();
   await nextFrame();
   await wait(60);
-  const began = performance.now();
+  const watch = watchStops(renderer.getContext()),
+    began = performance.now();
   if (view.at === 'hall') enterHall(view);
   else takeOff(view);
-  await nextFrame();
-  await nextFrame();
-  const build = performance.now() - began;
-  // Textures, scenery and programs of the new place.
+  await onScreen();
+  const build = performance.now() - began,
+    // Every picture from the first one on, and those of the measurement.
+    whole = new Pictures(),
+    pictures = new Pictures();
+  let last = performance.now(),
+    watching = true;
+  const count = () => {
+    if (!watching) return;
+    const now = performance.now();
+    whole.add(now - last);
+    pictures.add(now - last);
+    last = now;
+    requestAnimationFrame(count);
+  };
+  requestAnimationFrame(count);
+  // Textures, scenery and programs of the new place; in the hall until what is made ahead there is through.
   await wait(3500);
+  for (let more = 0; view.at === 'hall' && linksAhead().left && more < 40; more++) await wait(500);
   if (view.close) lookClose(view.close);
   pipeline.adaptive = true;
   pipeline.governor.restart(performance.now());
   frames.clear();
+  pictures.clear();
+  const from = (performance.now() - began) / 1000;
   // Long enough for the governor to act where it has to: it holds for three seconds and judges a second and a half.
   await wait(5500);
   const long = (frames.quantile(0.5) ?? 0) > pipeline.governor.options.budgetMs;
   if (long || pipeline.governor.level) await wait(12000);
-  const row = {
+  watching = false;
+  const late = watch.end(),
+    row = {
       view: view.name,
-      fps: framesPerSecond(frames),
-      median: frames.quantile(0.5),
-      p95: frames.quantile(0.95),
+      late,
+      from,
+      fps: pictures.fps,
+      median: pictures.quantile(0.5),
+      p95: pictures.quantile(0.95),
       rung: pipeline.governor.level,
+      stood: whole.stood,
       plainSkin: skinDetailNow() === 'plain'
     },
     costs = await pictureCosts(view.at === 'hall');
@@ -159,7 +212,7 @@ function lookClose({az, el, d, at}: NonNullable<View['close']>) {
     .add(target);
   controls.update();
 }
-type Kind = 'full' | 'plain' | 'empty' | 'alone';
+type Kind = 'full' | 'plain' | 'empty' | 'alone' | 'unshadowed' | 'half';
 /** What the picture on the screen costs at full quality; the kinds take turns, so that heat and clocks hit all alike. */
 async function pictureCosts(inHall: boolean): Promise<Pick<CourseRow, Kind | 'cpu'>> {
   const {pipeline, renderer, scene, camera, craftRoot, bay} = sceneCore(),
@@ -170,9 +223,18 @@ async function pictureCosts(inHall: boolean): Promise<Pick<CourseRow, Kind | 'cp
       ...(pipeline.quality.tier === 'low'
         ? (['full', 'empty'] as const)
         : (['full', 'plain', 'empty'] as const)),
-      ...(inHall ? (['alone'] as const) : [])
+      ...(inHall ? (['alone', 'unshadowed', 'half'] as const) : [])
     ],
-    times: Record<Kind | 'cpu', number[]> = {full: [], plain: [], empty: [], alone: [], cpu: []};
+    times: Record<Kind | 'cpu', number[]> = {
+      full: [],
+      plain: [],
+      empty: [],
+      alone: [],
+      unshadowed: [],
+      half: [],
+      cpu: []
+    },
+    ratio = renderer.getPixelRatio();
   pipeline.adaptive = false;
   pipeline.governor.restart(performance.now());
   const draw = (kind: Kind, n: number) => {
@@ -180,6 +242,9 @@ async function pictureCosts(inHall: boolean): Promise<Pick<CourseRow, Kind | 'cp
     // (its parts are drawn by the pools, not by the craft's own objects)
     craftRoot.visible = poolGroup().visible = kind !== 'empty';
     if (inHall) bay.visible = kind !== 'alone';
+    // The same without the look into the shadow map, and with half as many pixels: what is left is not the pixels'.
+    for (const pool of poolGroup().children) pool.receiveShadow = kind !== 'unshadowed';
+    if (kind === 'half') renderer.setPixelRatio(ratio * Math.SQRT1_2);
     // Once unseen: programs, and whatever the last frame left to be done.
     pipeline.render(scene, camera);
     finished();
@@ -189,6 +254,8 @@ async function pictureCosts(inHall: boolean): Promise<Pick<CourseRow, Kind | 'cp
     finished();
     craftRoot.visible = poolGroup().visible = true;
     if (inHall) bay.visible = true;
+    for (const pool of poolGroup().children) pool.receiveShadow = true;
+    if (kind === 'half') renderer.setPixelRatio(ratio);
     return {whole: (performance.now() - start) / n, cpu: (sent - start) / n};
   };
   const first = Math.max(draw('full', 2).whole, 1),
@@ -209,6 +276,8 @@ async function pictureCosts(inHall: boolean): Promise<Pick<CourseRow, Kind | 'cp
     plain: middle('plain'),
     empty: middle('empty'),
     alone: middle('alone'),
+    unshadowed: middle('unshadowed'),
+    half: middle('half'),
     cpu: middle('cpu')
   };
 }

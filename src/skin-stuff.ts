@@ -35,6 +35,26 @@ export const STUFF = {
   anodised: 16,
   lunar: 17
 } as const;
+/**
+ * What each kind of craft is made of when nobody has chosen otherwise (stuffOf), by BUILD in livery-look.ts: its skins' program knows
+ * these alone, and one more where the player put it on.
+ */
+const NATURAL: readonly (readonly number[])[] = [
+  [1, 2, 3, 4, 5, 6, 10, 11, 12],
+  [7, 8, 9, 10, 13, 14],
+  [],
+  [15],
+  [16],
+  [17]
+];
+/** The stuff a player put on, if a craft of that kind has it not by itself; 0: nothing the kind's own program lacks. */
+export const foreignStuff = (kind: number, chosen: number): number =>
+  NATURAL[kind]?.includes(chosen) ? 0 : chosen;
+/** GLSL of the skin without the materials that a craft of that kind cannot show. */
+export const withStuffs = (glsl: string, kind: number, foreign: number): string =>
+  glsl.replace(/stuff == (\d+)\b/g, (all, n: string) =>
+    n === '0' || NATURAL[kind]?.includes(Number(n)) || Number(n) === foreign ? all : 'false'
+  );
 /** The skin over the box of an aircraft's wing (linear). */
 export const WING_GREY = [0.2, 0.213, 0.225] as const;
 type RocketRole = 'upper' | 'lower' | 'side' | 'adapter' | 'interstage' | 'skirt' | 'fin';

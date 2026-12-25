@@ -178,12 +178,23 @@ function paintOf({geometry: {attributes}, userData}: T.Mesh): Float32Array | nul
   }
   return rows;
 }
+/**
+ * What a pool of casters wears: the picture never shows it, but three.js links its program all the same. So it is the same least one
+ * for all of them, in the hall and in flight; which sides cast is said by `shadowSide`, as three.js would take it from `side`.
+ */
+const casterMaterial = (side: T.Side) =>
+  new T.ShaderMaterial({
+    name: 'caster',
+    shadowSide: side === T.FrontSide ? T.BackSide : side === T.BackSide ? T.FrontSide : T.DoubleSide,
+    toneMapped: false,
+    vertexShader: 'void main() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }',
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }'
+  });
 /** The pool of what casts shadows: one for all materials that show the same sides. */
 function casters(side: T.Side, mirrored: boolean): Kind {
   const key = `shadow ${side}${mirrored ? '-' : ''}`;
   let kind = kinds.get(key);
-  if (!kind)
-    kinds.set(key, (kind = made(new CraftPool(new T.MeshBasicMaterial({side}), CAST, true), mirrored)));
+  if (!kind) kinds.set(key, (kind = made(new CraftPool(casterMaterial(side), CAST, true), mirrored)));
   return kind;
 }
 function drop(entry: Entry) {

@@ -3,49 +3,44 @@
 import * as T from 'three';
 import {state} from './app-state.js';
 import {poolGroup, syncPools, trialPool} from './craft-batch.js';
-import {CraftPool} from './craft-pool.js';
-import {buildTestWorldStep} from './flight-world.js';
-import {idleWork} from './idle-work.js';
+import {buildTestWorldStep, farWorlds, worldsAhead} from './flight-world.js';
+import {hostLinks, linkAhead, type LinkJob} from './link-ahead.js';
+import {transitPending} from './transition-veil.js';
 import {liveryMaterial} from './livery.js';
-import {PartMaterial} from './part-materials.js';
+import {openingCraft} from './craft-ahead.js';
 import {sceneCore} from './scene.js';
-import {LitAs, warmJob} from './shader-gate.js';
+import {LitAs, shadersPending, warmJob} from './shader-gate.js';
 import {BUILD} from './livery-look.js';
 import {SkinMaterial} from './skin-material.js';
-import {openedMaterial} from './skin-openings.js';
 
 let made: T.Object3D[] | null = null;
-/** One pool of every material that craft in general are made of: the first craft of the game is built of few of them. */
+/**
+ * A pool of the skin that the craft of the bay has, for a hall that is empty yet. What is on the stand brings its own programs, and
+ * what only some craft have (the skin of another kind, bays for the gear) is linked when such a craft is opened, behind the gate:
+ * a phone stands still for an eighth of a second with every link, and most games never see most of them.
+ */
 function typicalPools(): readonly T.Object3D[] {
   if (made) return made;
-  const mesh = new T.Mesh(new T.BoxGeometry(1, 1, 1)),
-    skin = liveryMaterial('skin'),
-    // The skin of a rocket and of an aircraft, this one also over one bay of a landing gear and over two, and what hangs
-    // in a bay.
-    winged = skin.clone(),
-    materials = [skin, winged],
-    seen = new Set<string>();
-  if (winged instanceof SkinMaterial) winged.madeFor = BUILD.jet;
-  materials.push(openedMaterial(winged, 1), openedMaterial(winged, 2));
-  for (const pool of poolGroup().children) {
-    if (!(pool instanceof CraftPool) || !(pool.material instanceof PartMaterial)) continue;
-    const program = pool.material.customProgramCacheKey();
-    if (!seen.has(program)) materials.push(openedMaterial(pool.material, 1));
-    seen.add(program);
-  }
-  return (made = materials.map(material => trialPool(mesh, material)));
+  const skin = liveryMaterial('skin').clone();
+  if (skin instanceof SkinMaterial) skin.madeFor = state.bayMode === 'sph' ? BUILD.jet : BUILD.rocket;
+  return (made = [trialPool(new T.Mesh(new T.BoxGeometry(1, 1, 1)), skin)]);
 }
 /** The programs of the hall and of a flight, made one by one before either is entered. */
 export function warmShaders() {
   const {pipeline, renderer, camera, scene, bay, testWorld, craftRoot, sun, ambient} = sceneCore();
   syncPools(scene, craftRoot, camera);
+  hostLinks({
+    programs: () => renderer.info.programs?.length ?? 0,
+    busy: () => transitPending() || shadersPending() || openingCraft() || (!!state.flight && state.atCenter),
+    aloft: () => !!state.flight
+  });
   if (state.atCenter && !state.flight)
-    idleWork(
+    linkAhead(
       warmJob(pipeline, renderer, camera, () => ({objects: [bay, poolGroup(), ...typicalPools()], scene})),
       // (Lane D: the hall is entered long before a flight.)
-      true
+      {first: true}
     );
-  idleWork(
+  linkAhead(
     warmJob(pipeline, renderer, camera, () => {
       if (!buildTestWorldStep(state.universalTime)) return null;
       const lights: T.Light[] = [sun, ambient, new T.PointLight('#ffffff', 0, 0, 2)];
@@ -55,9 +50,29 @@ export function warmShaders() {
         });
       const {flightScenery} = state;
       return {
-        objects: [...testWorld.children, poolGroup(), ...typicalPools()],
+        // (Other worlds are not drawn at a departure: linkWorlds() below.)
+        objects: [...testWorld.children.filter(o => !isFar(o)), poolGroup(), ...typicalPools()],
         scene: new LitAs(lights, flightScenery?.airFog ?? null, scene.environment)
       };
     })
   );
+  linkAhead(linkWorlds(), {aloft: true});
+}
+const isFar = (o: T.Object3D): boolean => farWorlds().includes(o);
+/**
+ * The globe of the planet as it is seen from high up, and the grounds of the other worlds: never drawn at a departure, needed later
+ * with no veil before them. Made during the flight, one by one, a while before a craft that nears them needs them, when the player's
+ * hands are off and the engines are out.
+ */
+function linkWorlds(): LinkJob {
+  const made = new Set<T.Object3D>();
+  return () => {
+    const {flight} = state;
+    if (!flight || flight.throttle > 0) return 'wait';
+    const {pipeline, camera, scene} = sceneCore(),
+      next = worldsAhead(camera.position).find(o => !made.has(o));
+    if (!next) return 'wait';
+    made.add(next);
+    return () => pipeline.compileAsync(next, camera, scene);
+  };
 }

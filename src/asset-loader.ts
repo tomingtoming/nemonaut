@@ -188,9 +188,11 @@ async function readCanvas(renderer: T.WebGLRenderer, width: number, height: numb
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
   const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   gl.flush();
-  // Asked once per timer tick; after two seconds without an answer the wait is taken instead of a hang.
-  for (let tries = 0; sync && tries < 250; tries++) {
-    await new Promise(resolve => setTimeout(resolve, 8));
+  // Asked again and again, less often with time. A phone that links programs may be five seconds behind, and to take the wait then
+  // stands the page still for all of the rest of it: only after half a minute without an answer.
+  const asked = performance.now();
+  for (let tries = 0; sync && performance.now() - asked < 30000; tries++) {
+    await new Promise(resolve => setTimeout(resolve, tries < 50 ? 8 : 60));
     const status = gl.clientWaitSync(sync, 0, 0);
     if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED || status === gl.WAIT_FAILED)
       break;
