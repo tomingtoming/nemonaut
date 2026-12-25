@@ -195,12 +195,18 @@ export class BodySkin {
       high = this.runs[i + 1].behind,
       t2 = t * t,
       t3 = t2 * t,
-      curve = (key: keyof Slope) =>
-        (2 * t3 - 3 * t2 + 1) * a[key] +
-        (t3 - 2 * t2 + t) * run * low[key] +
-        (3 * t2 - 2 * t3) * b[key] +
-        (t3 - t2) * run * high[key];
-    return {w: curve('w'), h: curve('h'), x: curve('x'), z: curve('z'), n: a.n + (b.n - a.n) * t};
+      // (Written out: a skin asks for a hundred thousand of them.)
+      p = 2 * t3 - 3 * t2 + 1,
+      q = (t3 - 2 * t2 + t) * run,
+      r = 3 * t2 - 2 * t3,
+      s = (t3 - t2) * run;
+    return {
+      w: p * a.w + q * low.w + r * b.w + s * high.w,
+      h: p * a.h + q * low.h + r * b.h + s * high.h,
+      x: p * a.x + q * low.x + r * b.x + s * high.x,
+      z: p * a.z + q * low.z + r * b.z + s * high.z,
+      n: a.n + (b.n - a.n) * t
+    };
   }
   /** A cap closes from its base, whose slope it takes over where that leads inward, to a point. */
   private capAt(end: BodyEnd, dy: number): SectionAt {
@@ -265,7 +271,9 @@ export class BodySkin {
     if (this.bow && square > 0.98) return this.bow.radius(y, sin, cos);
     // (Abaft the bulwark the corner of the section grows rounder to what was drawn.)
     const section = square ? {...s, n: s.n / (1 - square)} : s;
-    return sectionRadius(section, sin, cos) * this.edged(y, Math.atan2(sin, cos));
+    const radius = sectionRadius(section, sin, cos),
+      {edges, use} = this.shape;
+    return edges || use === 'hull' ? radius * this.edged(y, Math.atan2(sin, cos)) : radius;
   }
   /** Whether an end is closed by a cap: it has no face to join. */
   capped(end: BodyEnd): boolean {

@@ -10,6 +10,8 @@ import {liveryMaterial} from './livery.js';
 import {PartMaterial} from './part-materials.js';
 import {sceneCore} from './scene.js';
 import {LitAs, warmJob} from './shader-gate.js';
+import {BUILD} from './livery-look.js';
+import {SkinMaterial} from './skin-material.js';
 import {openedMaterial} from './skin-openings.js';
 
 let made: T.Object3D[] | null = null;
@@ -18,9 +20,13 @@ function typicalPools(): readonly T.Object3D[] {
   if (made) return made;
   const mesh = new T.Mesh(new T.BoxGeometry(1, 1, 1)),
     skin = liveryMaterial('skin'),
-    // The skin over one bay of a landing gear and over two, and what hangs in a bay.
-    materials = [skin, openedMaterial(skin, 1), openedMaterial(skin, 2)],
+    // The skin of a rocket and of an aircraft, this one also over one bay of a landing gear and over two, and what hangs
+    // in a bay.
+    winged = skin.clone(),
+    materials = [skin, winged],
     seen = new Set<string>();
+  if (winged instanceof SkinMaterial) winged.madeFor = BUILD.jet;
+  materials.push(openedMaterial(winged, 1), openedMaterial(winged, 2));
   for (const pool of poolGroup().children) {
     if (!(pool instanceof CraftPool) || !(pool.material instanceof PartMaterial)) continue;
     const program = pool.material.customProgramCacheKey();
@@ -35,7 +41,9 @@ export function warmShaders() {
   syncPools(scene, craftRoot, camera);
   if (state.atCenter && !state.flight)
     idleWork(
-      warmJob(pipeline, renderer, camera, () => ({objects: [bay, poolGroup(), ...typicalPools()], scene}))
+      warmJob(pipeline, renderer, camera, () => ({objects: [bay, poolGroup(), ...typicalPools()], scene})),
+      // (Lane D: the hall is entered long before a flight.)
+      true
     );
   idleWork(
     warmJob(pipeline, renderer, camera, () => {

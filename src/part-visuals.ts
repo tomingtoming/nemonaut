@@ -291,8 +291,12 @@ export function layCover(ghost: T.Object3D, held: FlightPart, parts: readonly Fl
 /** Lane D: a part drawn anew looks again at what stands against it. */
 export const forgetSkin = (id: string): boolean => drawnWith.delete(id);
 /** Lane D: finds out for every part of a craft what its skin runs on into, before its objects are made. */
-export function surroundAll(parts: readonly FlightPart[]): ReadonlyMap<string, SkinSurroundings> {
-  drawnWith.clear();
+export function surroundAll(
+  parts: readonly FlightPart[],
+  /** Another craft stands meanwhile and keeps its own (craft-ahead.ts). */
+  beside = false
+): ReadonlyMap<string, SkinSurroundings> {
+  if (!beside) drawnWith.clear();
   for (const p of parts) if (p.shape) drawnWith.set(p.id, skinSurroundings(p, parts));
   return drawnWith;
 }
@@ -734,6 +738,8 @@ export const skinsToMake = (parts: readonly FlightPart[]): (() => void)[] =>
     const {shape} = p;
     if (!shape) return [];
     return [
+      // (What it stands on is remembered: the second step finds it.)
+      () => void skinSurroundings(p, parts),
       () => {
         const around = skinSurroundings(p, parts);
         shapeModel(shape, flightDeck(shape) ? {...around, glazed: true} : around);

@@ -24,6 +24,7 @@ import {freeMiddle, freeView} from './workshop-free-view.js';
 import {OPENING_VIEW} from './workshop-camera.js';
 import {state} from './app-state.js';
 import {flightCenter} from './current-flight.js';
+import {followed, viewPoint} from './view-point.js';
 import {
   renderQuality,
   tierOverride,
@@ -398,7 +399,8 @@ export function frame() {
   if (bounds.isEmpty()) return;
   const fit = workshopFrame(bounds, camera.fov, camera.aspect);
   if (!fit) return;
-  flightFocus.copy(flightCenter());
+  followed.settle();
+  flightFocus.copy(viewPoint(state.flight));
   const up = bodyUp(flightCenter(), state.flight.universalTime),
     water =
       overWater(flightFocus, state.flight.universalTime) &&
@@ -437,7 +439,7 @@ export function frame() {
   if (craft.isEmpty()) return;
   const size = craft.getSize(new T.Vector3()),
     distance = flightViewDistance(size.y, Math.hypot(size.x, size.z), camera.fov, camera.aspect);
-  controls.target.copy(craft.getCenter(corner).applyQuaternion(upright.invert()));
+  controls.target.copy(flightFocus);
   // On the launch pad (within 40 m of the deck's middle) a small craft gets the pad's own view.
   const onPad =
     fixedToInertial(new T.Vector3(0, PLANET.radius, 0), state.flight.universalTime).distanceTo(flightFocus) <

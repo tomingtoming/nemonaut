@@ -15,7 +15,7 @@ import {autopilotStatus} from './autopilot-status.js';
 import {steeringName} from './attitude-state.js';
 import {steering} from './steered-attitude.js';
 import {maneuverOverdue} from './maneuver-node.js';
-import {chuteNames, type ParachuteState} from './recovery.js';
+import {chuteName, type ParachuteState} from './recovery.js';
 import {element, closest, setText, setTitle, signatureChanged} from './dom.js';
 import {stageActionCaption, stagePartEditor} from './stage-part-editor.js';
 export type StackPart = ResourcePart & StagePart;
@@ -24,6 +24,8 @@ export interface StackFlight {
   stage: number;
   throttle?: number;
   chutes: ReadonlyMap<string, ParachuteState>;
+  /** Floating: a chute that is down lies on the water. */
+  afloat?: boolean;
   active: ReadonlySet<string>;
   thermal?: ReadonlyMap<string, {ablator?: number}> | null;
   orbit?: {altitude: number; body: {atmosphereTop: number}} | null;
@@ -126,6 +128,10 @@ function showFlightFigures(
   const sum = document.getElementById('stageTotal');
   if (sum) setText(sum, total === null ? '—' : Math.round(total).toLocaleString('en-US') + ' m/s');
 }
+function chuteWord(flight: StackFlight, id: string): string {
+  const status = flight.chutes.get(id)?.status;
+  return status ? chuteName(status, !!flight.afloat) : '';
+}
 /** Everything the staging lists show in flight except the fuel amounts, which are updated in place. */
 export function stagingSignature(parts: readonly StackPart[], flight: StackFlight): string {
   return JSON.stringify([
@@ -135,7 +141,7 @@ export function stagingSignature(parts: readonly StackPart[], flight: StackFligh
       p.type,
       p.stage,
       !!p.parent,
-      flight.chutes.get(p.id)?.status ?? '',
+      chuteWord(flight, p.id),
       p.fuelCrossfeed === true && !!spec(p).decoupler,
       p.fuelEnabled !== false
     ])
@@ -285,7 +291,7 @@ export function renderStageStack(
         );
       }
       const name =
-        (chute ? 'パラシュート ' + chuteNames[chute] : action.label) +
+        (chute ? 'パラシュート ' + chuteName(chute, !!flight?.afloat) : action.label) +
         ' · ' +
         (parts.indexOf(p) + 1) +
         '. ' +

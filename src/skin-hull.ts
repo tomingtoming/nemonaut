@@ -91,19 +91,19 @@ export class Hull {
   /** The body beside a point, and the point in that body's axes, held within its length. */
   private beside(p: T.Vector3): {body: Placed; q: T.Vector3} {
     let best = this.bodies[0],
-      at = new T.Vector3(),
       least = Infinity;
     for (const body of this.bodies) {
-      const q = p.clone().applyMatrix4(body.toBody),
-        half = body.skin.size[1] / 2,
-        beyond = Math.max(0, Math.abs(q.y) - half);
+      const {elements: e} = body.toBody,
+        // (Its height alone tells how far it is from a body: an affine matrix.)
+        y = e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13],
+        beyond = Math.max(0, Math.abs(y) - body.skin.size[1] / 2);
       if (beyond < least - 1e-9) {
         least = beyond;
         best = body;
-        at = q;
       }
     }
-    const half = best.skin.size[1] / 2;
+    const half = best.skin.size[1] / 2,
+      at = p.clone().applyMatrix4(best.toBody);
     at.y = Math.min(half, Math.max(-half, at.y));
     return {body: best, q: at};
   }
@@ -128,8 +128,9 @@ export class Hull {
   }
   /** Distance (m) of a point outside the hull, measured across its axis; negative inside. */
   outside(p: T.Vector3): number {
-    const {body, q} = this.beside(p),
-      {radius, rise} = this.skinToward(p, body, q);
+    const {body, q} = this.beside(p);
+    if (!this.blister) return body.skin.locate(q).out;
+    const {radius, rise} = this.skinToward(p, body, q);
     if (!rise) return body.skin.locate(q).out;
     const s = body.skin.at(q.y);
     return Math.hypot(q.x - s.x, q.z - s.z) - radius - rise;
@@ -139,7 +140,7 @@ export class Hull {
       s = body.skin.at(q.y),
       at = body.skin.point(q.y, theta),
       radius = Math.hypot(at.x - s.x, at.z - s.z);
-    return {at, s, radius, rise: this.rise(this.direction(p), this.along(p), radius)};
+    return {at, s, radius, rise: this.blister ? this.rise(this.direction(p), this.along(p), radius) : 0};
   }
   /** The point of the hull straight out from its middle through `p`. */
   project(p: T.Vector3): T.Vector3 {

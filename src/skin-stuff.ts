@@ -312,7 +312,7 @@ export const STUFF_GLSL = /* glsl */ `
         float lies5 = past_ * (0.3 * smoothstep(0.6, 0.95, vPaint.w) + 0.75 * smoothstep(0.35, -0.9, q.z / max(craftEnds.z, 0.1))) * smoothstep(0.25, 0.7, cloud.r * 0.6 + grain.g * 0.4);
         c2 = mix(c2, vec3(0.3, 0.215, 0.14), lies5); coat2.y *= 1.0 - lies5; coat2.x = mix(coat2.x, 0.9, lies5);
       }
-    } else if (stuff == ${STUFF.lunar} && craftBuild.x > 4.5) {
+    } else if (stuff == ${STUFF.lunar} && SKIN_KIND > 4.5) {
       // Nothing on it is there for its looks: white blankets, black sheet against the glow of the thrusters, bare metal.
       float side_ = floor((s.x / whole + 0.5) * 8.0), pick = mod(side_ + 1.0, 4.0), at_ = (s.x / whole + 0.5) * 8.0;
       float gap_ = abs(at_ - floor(at_ + 0.5)) * whole / 8.0;
@@ -418,6 +418,7 @@ export const STUFF_GLSL = /* glsl */ `
         // rises, a strap along it, the hinges.
         float from6 = 0.615 * craftBuild.z, to6 = 0.8 * craftBuild.z, share6 = (q.x - from6) / (to6 - from6);
         float seam6 = q.z - craftEnds.z * mix(-0.42, 0.3, smoothstep(0.0, 1.0, share6)), px6 = max(length(fwidth(q)) * 0.7071, 1e-5);
+        if (q.x > from6 - 1.0 - 2.0 * px6 && q.x < to6 + 1.0 + 2.0 * px6) {
         float in6 = inside(max(from6 - q.x, q.x - to6), px6), head6 = inside(seam6, px6);
         float line6 = max(in6 * boldCover(seam6, 0.022, px6, 2.0), head6 * max(boldCover(q.x - from6, 0.022, px6, 2.0), boldCover(q.x - from6 - 0.44 * (to6 - from6), 0.018, px6, 2.0)));
         dark = max(dark, 0.72 * line6);
@@ -425,5 +426,6 @@ export const STUFF_GLSL = /* glsl */ `
         float hinge6 = in6 * inside(roundBox(vec2((fract(q.x / 1.15) - 0.5) * 1.15, seam6), vec2(0.17, 0.1), 0.02), px6);
         color *= 1.0 - 0.1 * strap6;
         color = mix(color, vec3(0.34, 0.35, 0.36), hinge6); metal = mix(metal, 0.9, hinge6); rough = mix(rough, 0.45, hinge6);
+        }
       }
 `;

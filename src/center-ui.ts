@@ -16,7 +16,8 @@ import {flightFromWorld, type SavedWorld} from './world-save.js';
 import {bodyUp} from './celestial.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
-import {currentFlight, vesselCenter} from './current-flight.js';
+import {currentFlight} from './current-flight.js';
+import {viewPoint} from './view-point.js';
 import {sceneCore, flightFocus, resize, frame} from './scene.js';
 import {openTracking} from './tracking-recovery.js';
 import {loadDesigns, openLaunchLibrary} from './design-library-ui.js';
@@ -201,7 +202,7 @@ export function resumeFromCenter(selection: {world: SavedWorld; observe: string 
         observed = fleet(resumed).find(v => v.vesselId === selection.observe);
       if (!observed) throw Error('観察する機体が見つかりません');
       state.trackedDebris = observed;
-      const focus = vesselCenter(observed);
+      const focus = viewPoint(observed);
       frameTrackedVessel(sceneCore().controls, focus, bodyUp(focus, resumed.universalTime));
       flightFocus.copy(focus);
     }

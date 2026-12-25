@@ -33,7 +33,7 @@ function unmarked(hull: CraftSurfaces, marks: readonly PlacedMark[], p: Part, sh
       const y = height(i);
       if (byHand.some(o => Math.abs(o.y - y) < o.room)) return true;
       if (hatches.some(f => Math.abs(f.y - y) < f.halfH + 0.05)) return true;
-      for (let k = 0; k < AROUND; k++) {
+      for (let k = 0; marks.length && k < AROUND; k++) {
         skin.point(y, (k / AROUND) * 2 * Math.PI, q).applyMatrix4(m);
         if (marks.some(mark => onMark(mark, hull.livery, q, MARK_ROOM + STEP / 2))) return true;
       }

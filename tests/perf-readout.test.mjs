@@ -158,6 +158,7 @@ test('the measured round fits the width of a phone and a message', () => {
       full: 104.24,
       plain: 9.1,
       empty: null,
+      alone: 8.25,
       cpu: 2,
       build: 812.4
     },
@@ -183,7 +184,7 @@ test('the measured round fits the width of a phone and a message', () => {
   assert.ok(text.length < 900);
   for (const part of [
     'hall liner 59.9 16.7  133  3 plain',
-    'hall liner  104   9.1    -  2.0',
+    'hall liner  104   9.1    -  2.0   8.3',
     '1373x618 dpr 2.63 tier medium'
   ])
     assert.ok(text.includes(part), part + '\n' + text);

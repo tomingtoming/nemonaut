@@ -1223,6 +1223,12 @@ export function moveOrbitMapByKeys(held: {has(code: string): boolean}, dt: numbe
 export function orbitMapSelectionKey(key: string): boolean {
   return orbitMapOpen() && mapPanels().flightMap.selectionKey(key);
 }
+/** Tab on the open map: its next body or craft, named; `step` -1 the one before. */
+export function orbitMapRound(step: 1 | -1): void {
+  notify('地図の中心：' + mapPanels().flightMap.goRound(step));
+}
+/** Enter on the open map: the keyboard goes on to its buttons. */
+export const orbitMapEnter = (): void => mapPanels().flightMap.enter();
 /** The map has been on screen in this session: its first opening lays it out and compiles its drawing. */
 let mapOpened = false;
 export function toggleOrbitMap() {

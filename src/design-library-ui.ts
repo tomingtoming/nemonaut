@@ -185,11 +185,12 @@ export function openLaunchLibrary(facility: string) {
         if (facility === 'workshop') {
           if (state.flight) return;
           $('#modal', 'dialog').close();
-          hooks.loadData({...design, version: library.version, partFrame: library.partFrame});
-          hooks.setBay(design.bay);
-          $('#environment', 'select').value = design.environment;
-          updateDepartureButton(document, design.environment);
-          hooks.persistWorkspace();
+          hooks.loadData({...design, version: library.version, partFrame: library.partFrame}, () => {
+            hooks.setBay(design.bay);
+            $('#environment', 'select').value = design.environment;
+            updateDepartureButton(document, design.environment);
+            hooks.persistWorkspace();
+          });
         } else
           void transit(
             facility === 'pad' ? '発射台へ移動中…' : '滑走路へ移動中…',

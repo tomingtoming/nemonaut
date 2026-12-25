@@ -7,7 +7,7 @@ import {notify} from './ui-common.js';
 import {soundingLines} from './sounding-text.js';
 import {observationStatus, observationData, observationSite} from './observation.js';
 import {portWindowState, operatePort, guideFromPort, setPortTranslation} from './port-window.js';
-import {chuteNames, parachuteWaitReason} from './recovery.js';
+import {chuteName, parachuteWaitReason} from './recovery.js';
 import {transferTargets, transferCapacity} from './fuel-transfer.js';
 import {PARTS, spec} from './catalog.js';
 import {canControl} from './fleet.js';
@@ -184,7 +184,7 @@ export function mountPartWindows(
         w.chute.status.textContent =
           f.crashed || f.thermal.get(id)?.failed
             ? '機体損傷'
-            : ((state ? chuteNames[state.status] : undefined) || '不明') +
+            : ((state ? chuteName(state.status, f.afloat) : undefined) || '不明') +
               (state?.status === 'armed' && parachuteWaitReason(state)
                 ? ' · ' + parachuteWaitReason(state)
                 : ' · ' + Math.round((state?.fraction || 0) * 100) + '%');

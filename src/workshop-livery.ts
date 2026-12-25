@@ -1,7 +1,7 @@
 // The livery of the craft on the workshop's stand, and of every vessel in flight, as something to dress parts in.
 // The workshop's craft keeps one look that is repainted in place: a slider or a colour picker writes uniforms and
 // the picture follows at once, without a new material or a rebuilt part. No import-time side effects.
-import {craftDress, laidOut, layingOut, provisional} from './craft-livery.js';
+import {craftDress, dressing, laidOut, layingOut, provisional} from './craft-livery.js';
 import {idleWork} from './idle-work.js';
 import {lettersOf, readLivery, type Livery} from './livery-plan.js';
 import {liveryIn, takesMarks} from './marks.js';
@@ -9,7 +9,7 @@ import {builtLivery} from './skin-stuff.js';
 import {lettered} from './livery-schemes.js';
 import {$} from './ui-common.js';
 import {state} from './app-state.js';
-import {LiveryLook} from './livery-look.js';
+import {LiveryLook, prepareLettering} from './livery-look.js';
 import {craftDresser, fittedIn, fittings, refit, restyle, type Dresser} from './dress.js';
 import {mainRenderQuality, objects} from './scene.js';
 import {spec, type Part} from './catalog.js';
@@ -25,9 +25,13 @@ export function workshopDresser(parts: readonly Part[], design: boolean): Dresse
   if (!parts.length) return (shown = null);
   if (!design) return flightDresser(parts);
   // (A dresser that was prepared for another list of parts is of no use to this one.)
-  const prepared = ready?.parts === parts && ready.name === craftName() ? ready : null,
+  const prepared =
+      ready && ready.name === craftName() && (ready.parts === parts || ready.code === JSON.stringify(parts))
+        ? ready
+        : null,
     {dress, later} = prepared ?? dressNow(parts),
     made = prepared?.dresser;
+  if (prepared) ownPainted = ownPaints(parts);
   ready = null;
   standing = parts;
   waiting = null;
@@ -65,14 +69,31 @@ function dressNow(parts: readonly Part[]) {
   return {dress, later};
 }
 /** Lane D: a dresser worked out ahead of the rebuild that asks for it, in two pieces, for one list of parts. */
-let ready: (ReturnType<typeof dressNow> & {parts: readonly Part[]; name: string; dresser?: Dresser}) | null =
-  null;
+let ready:
+  | (ReturnType<typeof dressNow> & {
+      parts: readonly Part[];
+      name: string;
+      dresser?: Dresser;
+      /** The parts in full, where the list will be another one with the same in it. */
+      code?: string;
+    })
+  | null = null;
 export function prepareDress(parts: readonly Part[]) {
   return (ready = {parts, name: craftName(), ...dressNow(parts)});
 }
 export function prepareDresser(parts: readonly Part[]): void {
   if (ready?.parts === parts && own)
     ready.dresser = craftDresser(parts, ready.dress, mainRenderQuality().tier, own, ready.later);
+}
+/** Lane D: the same for a craft that is opened, a step at a time, while another one stands (craft-ahead.ts). */
+export function* dressAhead(parts: readonly Part[], name: string): Generator<void, Dresser | null> {
+  const dress = yield* dressing(parts, name);
+  prepareLettering(dress.livery, dress.frame);
+  yield;
+  if (!own) return null;
+  const dresser = craftDresser(parts, dress, mainRenderQuality().tier, own);
+  ready = {parts, name, dress, later: false, dresser, code: JSON.stringify(parts)};
+  return dresser;
 }
 /** Marks of parts were changed by hand: only they are drawn anew, and the design makes room between the next frames. */
 export function marksChanged(parts: readonly Part[], ids: readonly string[]) {

@@ -4,7 +4,7 @@
 import * as T from 'three';
 import {state} from './app-state.js';
 import {bodyUp} from './celestial.js';
-import {vesselCenter} from './current-flight.js';
+import {viewPoint} from './view-point.js';
 import {keepWindowPlaces} from './floating-window.js';
 import {showInspector} from './overlay-panels.js';
 import {sceneCore} from './scene.js';
@@ -35,7 +35,7 @@ export function keepFlightView(): () => void {
     systems = document.querySelector<HTMLDetailsElement>('#flightSystems')?.open ?? false,
     inspector = !document.body.classList.contains('inspector-closed'),
     followed = state.trackedDebris ?? flight,
-    center = vesselCenter(followed),
+    center = viewPoint(followed),
     level = upright(bodyUp(center, flight.universalTime)).invert(),
     target = controls.target.clone().sub(center).applyQuaternion(level),
     eye = camera.position.clone().sub(controls.target).applyQuaternion(level),
@@ -43,7 +43,7 @@ export function keepFlightView(): () => void {
   return () => {
     const next = state.flight;
     if (next && next !== flight) {
-      const at = vesselCenter(next),
+      const at = viewPoint(next),
         turn = upright(bodyUp(at, next.universalTime));
       controls.target.copy(target).applyQuaternion(turn).add(at);
       camera.position.copy(eye).applyQuaternion(turn).add(controls.target);

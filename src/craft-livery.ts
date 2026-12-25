@@ -108,6 +108,15 @@ export function* layingOut(
   const details = yield* fitting(hull, marks, style);
   kept(craft.details, style + layoutKey(livery, frame), 8, () => parts.map(p => details.get(p.id)));
 }
+/** Lane D: what a craft wears as it stands, found a step at a time; craftDress() and fitted() then have it at hand. */
+export function* dressing(parts: readonly Part[], craftName: string): Generator<void, CraftDress> {
+  const measured = (all: readonly Part[]): LiveryFrame =>
+      (about(all).terrain.measured ??= measureCraft(all)).frame,
+    {livery} = craftDress(parts, true, craftName, measured);
+  yield;
+  yield* layingOut(parts, livery, detailStyle(livery));
+  return craftDress(parts, true, craftName);
+}
 /** The few fittings a ship has on low (lane B): nothing has to be laid out for them. */
 export const fewFittings = (parts: readonly Part[], livery: Livery): CraftDetails =>
   windowsAhead(surfaces(parts, livery, about(parts)));

@@ -1,3 +1,4 @@
+import {craftStop, nextStop, OWN} from './map-round.js';
 import {setTargetMoon, targetMoon, targetMoonOrbit} from './moon-target.js';
 import {
   BODIES,
@@ -454,8 +455,11 @@ export function mountFlightMap(
     yaw = next.yaw;
     pitch = next.pitch;
   };
-  /** Centres the map: on a body, the craft, its target, the whole of home's moons or the site. */
-  const lookAt = (key: string) => {
+  /**
+   * Centres the map: on a body, the craft, its target, the whole of home's moons or the site. `passing`: only to look
+   * at it, on the way round with Tab.
+   */
+  const lookAt = (key: string, passing = false) => {
     const fromSite = focus === 'site';
     focus = key;
     extent = null;
@@ -468,7 +472,7 @@ export function mountFlightMap(
     }
     // A world is a place to go to: its card says how.
     const moon = satelliteById(key);
-    openPlace(moon && {kind: 'body', id: moon.id});
+    openPlace(moon && {kind: 'body', id: moon.id}, passing);
   };
   const overlay = element(document, '#orbitOverlay', 'section'),
     header = element(overlay, '.mapHeader', 'div');
@@ -853,7 +857,7 @@ export function mountFlightMap(
   status.title = '画面の中心から端までの距離';
   toolbar.append(status);
   canvas.title =
-    'ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックでマニューバ · 噴射の印をドラッグで軌道に沿って移動・色付きの丸でΔv調整（Shiftで微調整） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示・名前の変更 · 「◆ 機体」をクリックで操縦中の機体の名前';
+    'ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックでマニューバ · 噴射の印をドラッグで軌道に沿って移動・色付きの丸でΔv調整（Shiftで微調整） · Tab / Shift+Tabで天体と機体を順に表示（Enterでボタンへ、Escで地図へ戻る） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示・名前の変更 · 「◆ 機体」をクリックで操縦中の機体の名前';
   // The card of the selected vessel, next to its marker: who it is, where, and what can be done with it.
   // Its buttons are made once and only relabelled, so a press is never lost to a rebuild.
   const card = document.createElement('div'),
@@ -924,19 +928,25 @@ export function mountFlightMap(
   overlay.append(placeCard);
   /** The moon whose card is open. */
   const placeMoon = () => (place?.kind === 'body' ? satelliteById(place.id) : null);
-  const openPlace = (to: MapPlace | null) => {
+  /** The plane of a moon that is chosen is the one to match, unless a vessel is the target. */
+  const matchPlane = () => {
+    const moon = placeMoon();
+    if (moon && !vessels.some(v => v.target)) setTargetMoon(moon);
+  };
+  /** `passing`: the card is looked at and nothing of the plan changes. */
+  const openPlace = (to: MapPlace | null, passing = false) => {
     place = to;
     placeNote = homeNote = '';
     if (to) {
       selected = null;
       choices = [];
     }
-    // The plane of a moon that is looked at is the one to match, unless a vessel is the target.
-    const moon = placeMoon();
-    if (moon && !vessels.some(v => v.target)) setTargetMoon(moon);
+    if (!passing) matchPlane();
     draw();
   };
   placePlan.onclick = () => {
+    // (A card that Tab has opened has not chosen its moon yet.)
+    matchPlane();
     placeNote = moonWay.make(true, undefined, placeMoon() ?? undefined);
     draw();
   };
@@ -2773,6 +2783,41 @@ export function mountFlightMap(
       );
       if (next) select(next);
       return true;
+    },
+    /**
+     * Tab: the map goes to the next stop of its round (map-round.ts), or the one before, and shows it as a click on it
+     * and 「ここを中心に表示」 do, but only shows it: no target, plane to match or plan changes. Returns its name.
+     */
+    goRound(step: 1 | -1): string {
+      const target = vessels.find(v => v.target),
+        here = selected
+          ? craftStop(selected)
+          : place?.kind === 'craft'
+            ? OWN
+            : place?.kind === 'body'
+              ? place.id
+              : focus === 'target' && target
+                ? craftStop(target.id)
+                : focus,
+        stop = nextStop(orbitNow().bodyId, vessels, here, step),
+        vessel = vessels.find(v => craftStop(v.id) === stop);
+      selected = null;
+      choices = [];
+      lookAt(stop, true);
+      if (vessel) select(vessel.id);
+      else if (stop === OWN) openPlace({kind: 'craft'}, true);
+      return vessel
+        ? vessel.name
+        : stop === OWN
+          ? playerName(getFlight()?.vesselName) || '操縦中の機体'
+          : bodyById(stop).name;
+    },
+    /** Enter: the keyboard goes to the open card, or to the map's buttons. */
+    enter(): void {
+      const open = [card, placeCard].find(e => !e.hidden) ?? toolbar;
+      [...open.querySelectorAll('button')]
+        .find(b => !b.disabled && b.checkVisibility({visibilityProperty: true}))
+        ?.focus();
     },
     /** Held arrow / zoom keys turn, tilt and zoom the map; a handle being dragged keeps the view still. */
     moveByKeys(held: {has(code: string): boolean}, dt: number) {

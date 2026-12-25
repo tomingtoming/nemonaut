@@ -192,12 +192,19 @@ function lineWidth(pen: Pen, text: string): number {
 /** Width over cap height of a line as a pen draws it, letters of the system's font as wide as they come. */
 export const lineWidthOf = (pen: Pen, text: string): number =>
   lineWidth(pen, text.toUpperCase()) / (10 + WEIGHT);
+const aspects = new Map<string, number>();
 /** Width over cap height of a line of the game's lettering, without a canvas: other characters count as square. */
 export function letteringAspect(text: string): number {
+  // (Lane D: every point of a hull that looks for a free place asks for the same two or three.)
+  const known = aspects.get(text);
+  if (known !== undefined) return known;
   let x = 0;
   for (const c of text.trim().toUpperCase())
     x += c === ' ' ? SPACE : GLYPHS[c] ? GLYPHS[c][0] + GAP : SQUARE_WIDE;
-  return Math.max(1, x - GAP + WEIGHT) / (10 + WEIGHT);
+  const aspect = Math.max(1, x - GAP + WEIGHT) / (10 + WEIGHT);
+  if (aspects.size > 500) aspects.clear();
+  aspects.set(text, aspect);
+  return aspect;
 }
 /**
  * Draws a line with its top left at (x, y); returns its width in pixels. `down`: the line will hang on end and be read from its
@@ -442,6 +449,10 @@ export function distanceField(alpha: Uint8ClampedArray, w: number, h: number): U
     v = new Uint16Array(long),
     z = new Float64Array(long + 1),
     pass = (grid: Float64Array, start: number, step: number, count: number) => {
+      // (Lane D: a line that is the same from end to end stays as it is; most of a sheet is empty.)
+      let same = 1;
+      while (same < count && grid[start + same * step] === grid[start]) same++;
+      if (same === count) return;
       let k = 0;
       v[0] = 0;
       z[0] = -FAR;
@@ -539,12 +550,13 @@ function fixedParts(): Uint8Array {
   );
   return (fixed = data);
 }
-/** Lettering of a livery, the lines of `down` for reading downward. The texture belongs to the caller. */
-export function letteringAtlas(
-  name: string,
-  number: string,
-  down: {name: boolean; number: boolean} = {name: false, number: false}
-): LetteringAtlas {
+type Drawn = Pick<LetteringAtlas, 'name' | 'number'> & {data: Uint8Array<ArrayBuffer>};
+/** Lane D: the last lines that were drawn: a craft that is opened has its lettering made ahead (craft-ahead.ts). */
+const linesDrawn = new Map<string, Drawn>();
+function drawLines(name: string, number: string, down: {name: boolean; number: boolean}): Drawn {
+  const key = JSON.stringify([name, number, down.name, down.number]),
+    known = linesDrawn.get(key);
+  if (known) return known;
   const data = new Uint8Array(fixedParts()),
     write = (text: string, y: number, room: number, hung: boolean): AtlasBox => {
       let box: AtlasBox = {x: M, y: y + M, w: 1, h: CAP};
@@ -560,6 +572,18 @@ export function letteringAtlas(
     // Bottom row first in memory: the texture is read with v = 0 at the first row, so rows are as drawn.
     nameBox = write(name, 0, ATLAS.width, down.name),
     numberBox = write(number, ROW + 4, 680, down.number),
+    drawn = {data, name: nameBox, number: numberBox};
+  linesDrawn.set(key, drawn);
+  if (linesDrawn.size > 2) linesDrawn.delete(linesDrawn.keys().next().value ?? '');
+  return drawn;
+}
+/** Lettering of a livery, the lines of `down` for reading downward. The texture belongs to the caller. */
+export function letteringAtlas(
+  name: string,
+  number: string,
+  down: {name: boolean; number: boolean} = {name: false, number: false}
+): LetteringAtlas {
+  const {data, name: nameBox, number: numberBox} = drawLines(name, number, down),
     texture = new T.DataTexture(data, ATLAS.width, ATLAS.height, T.RGBAFormat);
   texture.magFilter = T.LinearFilter;
   texture.minFilter = T.LinearMipmapLinearFilter;

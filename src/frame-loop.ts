@@ -52,7 +52,7 @@ import {syncPools} from './craft-batch.js';
 import {engineShrouds, syncEngineShrouds, drawnGimbal, type EngineShroudSpec} from './engine-shrouds.js';
 import {updateFlightEffects} from './flight-fx.js';
 import {showHistory} from './flown-show.js';
-import {chuteNames} from './recovery.js';
+import {chuteName} from './recovery.js';
 import {
   constrainSurfaceCamera,
   orbitByArrows,
@@ -83,6 +83,7 @@ import {stepShow} from './show-view.js';
 import {updateSecondView} from './second-view.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {currentFlight, currentWorldRuntime, vesselCenter, flightCenter} from './current-flight.js';
+import {followed} from './view-point.js';
 import {sceneCore, selectionOverlays, objects, flightFocus, setCameraUp} from './scene.js';
 import {assets} from './asset-loader.js';
 import {
@@ -114,6 +115,7 @@ import {updateOrbit, updateOrbitDetail, orbitMapOpen, moveOrbitMapByKeys} from '
 import {keys, physicsClock, gameAudio as flightAudio} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
 import {updateInfo} from './info-hub.js';
+import {showCanopy} from './fallen-canopy.js';
 import {parachuteVisuals, allDebris, updateDebrisVisuals, controlName} from './flight-visuals.js';
 import {
   coastBlockerText,
@@ -583,34 +585,26 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         }
       }
       for (const [id, canopy] of parachuteVisuals) {
-        const chute = state.flight.chutes.get(id),
-          p = partById.get(id);
-        canopy.visible = !!p && !!chute && chute.fraction > 0;
-        if (p && chute && canopy.visible) {
-          canopy.position.fromArray(p.p).applyQuaternion(state.flight.q).add(state.flight.pos);
-          canopy.quaternion.setFromUnitVectors(
-            new T.Vector3(0, 1, 0),
-            bodyUp(canopy.position, state.flight.universalTime)
-          );
-          const scale = Math.sqrt(chute.fraction);
-          canopy.scale.set(scale, 0.45 + 0.55 * scale, scale);
-          if (!state.chuteFramed && chute.fraction > 0.1) {
-            const offset = camera.position.clone().sub(controls.target);
-            camera.position.copy(controls.target).add(offset.setLength(Math.max(50, offset.length())));
-            state.chuteFramed = true;
-          }
+        const chute = state.flight.chutes.get(id);
+        showCanopy(canopy, state.flight, partById.get(id), chute, camera.position);
+        if (canopy.visible && chute && !state.chuteFramed && chute.fraction > 0.1) {
+          const offset = camera.position.clone().sub(controls.target);
+          camera.position.copy(controls.target).add(offset.setLength(Math.max(50, offset.length())));
+          state.chuteFramed = true;
         }
       }
       setText(
         hud.chuteStatus,
-        [...state.flight.chutes.values()].map(c => 'パラシュート：' + chuteNames[c.status]).join(' · ')
+        [...state.flight.chutes.values()]
+          .map(c => 'パラシュート：' + chuteName(c.status, !!state.flight?.afloat))
+          .join(' · ')
       );
       setText(
         hud.aeroFlight,
         `失速域の翼: ${state.flight.telemetry.stallCount || 0} · 接地輪: ${state.flight.telemetry.contacts || 0}`
       );
       updateDebrisVisuals(state.flight, now);
-      const focus = state.trackedDebris ? vesselCenter(state.trackedDebris) : flightCenter(),
+      const focus = followed.step(state.trackedDebris ?? state.flight, dt),
         delta = focus.clone().sub(flightFocus),
         // Standing on the ground the view turns with it: under fast time the craft would spin in the picture.
         turn =

@@ -7,6 +7,7 @@
 //  - It is drawn from the main camera's own place: ground, sky and Moon work relative to the eye and would be
 //    wrong seen from elsewhere. The camera is a few lengths from the craft and what is mirrored much farther.
 //  - What belongs to the craft is left out (`hidden`): it would mirror itself from the inside.
+import {compileReady} from './compile-ready.js';
 import * as T from 'three';
 import {withFaceShadows} from './flight-shadows.js';
 
@@ -115,6 +116,24 @@ export class PlaceEnvironment {
     const map = this.generator.fromCubemap(this.target.texture, this.maps[this.current] ?? undefined);
     this.maps[this.current] = map;
     return map.texture;
+  }
+  /** Lane D: makes the programs of a view as its faces are drawn (in plain light, into the cube), beside the pictures. */
+  prepare({scene, shown}: PlaceView): Promise<unknown> {
+    const {renderer} = this,
+      was = {
+        target: renderer.getRenderTarget(),
+        face: renderer.getActiveCubeFace(),
+        tone: renderer.toneMapping
+      };
+    if (!this.target || !this.eyes) return Promise.resolve();
+    const [eye] = this.eyes.children;
+    if (!(eye instanceof T.PerspectiveCamera)) return Promise.resolve();
+    renderer.toneMapping = T.NoToneMapping;
+    renderer.setRenderTarget(this.target, 0);
+    const made = shown.map(o => compileReady(renderer, o, eye, scene));
+    renderer.setRenderTarget(was.target, was.face);
+    renderer.toneMapping = was.tone;
+    return Promise.all(made);
   }
   now(view: PlaceView, position = view.camera.position): T.Texture | null {
     this.start();

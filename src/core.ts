@@ -1592,7 +1592,8 @@ export class Flight {
             speed: relativeVelocity.length(),
             vertical: relativeVelocity.dot(normal),
             density,
-            landed: this.landed
+            landed: this.landed,
+            afloat: this.afloat
           },
           dt
         );

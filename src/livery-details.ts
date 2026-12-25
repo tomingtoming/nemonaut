@@ -459,8 +459,12 @@ function girthAt(skin: BodySkin, y: number, theta: number): number {
   const round = theta - 2 * Math.PI * Math.round(theta / (2 * Math.PI)),
     n = Math.max(1, Math.ceil(Math.abs(round) / (Math.PI / 60)));
   let sum = 0;
-  for (let k = 1; k <= n; k++)
-    sum += skin.point(y, (round * k) / n).distanceTo(skin.point(y, (round * (k - 1)) / n));
+  const last = skin.point(y, 0),
+    next = new Vector3();
+  for (let k = 1; k <= n; k++) {
+    sum += skin.point(y, (round * k) / n, next).distanceTo(last);
+    last.copy(next);
+  }
   return Math.sign(round) * sum;
 }
 /** Where a fitting that is in the way may go instead (m): first along the body, then round it, over or under a row of windows. */
@@ -530,13 +534,19 @@ function tidy(
         })
       : [],
     {w: wide, h: tall, n: square} = skin.at(0),
+    wholes = new Map<number, number>(),
+    wholeAt = (y: number): number => {
+      let whole = wholes.get(y);
+      if (whole === undefined) wholes.set(y, (whole = 2 * Math.abs(girthAt(skin, y, Math.PI))));
+      return whole;
+    },
     round_ = square < 2.6 && Math.abs(wide - tall) < 0.15 * tall,
     free = (at: SkinDetailPatch, moved = false): boolean => {
       // (Round a door stand its frame, its hinges and its gutter.)
       const room = at.zone === DETAIL.door ? DOOR_ROOM : 0,
         d = room ? {...at, half: [at.half[0] + room, at.half[1] + room] as const} : at,
         girth = girthAt(skin, d.y, d.theta),
-        whole = 2 * Math.abs(girthAt(skin, d.y, Math.PI)),
+        whole = wholeAt(d.y),
         apart = (o: (typeof there)[number], air: number) => {
           const round = Math.abs(girth - o.girth);
           return (
@@ -547,17 +557,19 @@ function tidy(
       if (!openings.every(o => apart(o, AIR)) || !there.every(o => apart(o, 0.005))) return false;
       const n = [0, 1].map(i => Math.max(2, Math.ceil(d.half[i] / 0.05))),
         ground = hull.colourAt(skin.point(d.y, d.theta).applyMatrix4(m));
-      for (let i = -n[0]; i <= n[0]; i++) {
-        const theta = directionAt(skin, d.y, girth + (d.half[0] * i) / n[0]);
-        for (let j = -n[1]; j <= n[1]; j++) {
-          const q = skin.point(d.y + (d.half[1] * j) / n[1], theta).applyMatrix4(m);
-          // (Where it was wished the edges of colour have been asked already.)
-          if (moved && hull.colourAt(q) !== ground) return false;
-          if (marks.some(k => onMark(k, hull.livery, q, AIR))) return false;
-          if (own.some(o => o.q.distanceTo(q) < o.room)) return false;
-          if (stood(q)) return false;
+      // (Lane D: its middle, corners and edges first: what is in the way mostly shows there already.)
+      for (const wide of [true, false])
+        for (let i = -n[0]; i <= n[0]; i += wide ? n[0] : 1) {
+          const theta = directionAt(skin, d.y, girth + (d.half[0] * i) / n[0]);
+          for (let j = -n[1]; j <= n[1]; j += wide ? n[1] : 1) {
+            const q = skin.point(d.y + (d.half[1] * j) / n[1], theta).applyMatrix4(m);
+            // (Where it was wished the edges of colour have been asked already.)
+            if (moved && hull.colourAt(q) !== ground) return false;
+            if (marks.some(k => onMark(k, hull.livery, q, AIR))) return false;
+            if (own.some(o => o.q.distanceTo(q) < o.room)) return false;
+            if (stood(q)) return false;
+          }
         }
-      }
       there.push({y: d.y, girth, half: d.half});
       return true;
     };
@@ -580,8 +592,14 @@ function tidy(
       kept.push(d);
       continue;
     }
-    const moves: SkinDetailPatch[] = [
-      ...MOVES.map(([along, round]): SkinDetailPatch =>
+    // (Lane D: each place is worked out when those before it were taken; most stay where they were wished.)
+    const fits = (at: SkinDetailPatch): SkinDetailPatch | null =>
+      at.y - at.half[1] > skin.y0 + 0.07 && at.y + at.half[1] < skin.y1 - 0.07 && free(at, at !== d)
+        ? at
+        : null;
+    let moved: SkinDetailPatch | null = null;
+    for (const [along, round] of MOVES) {
+      moved = fits(
         along || round
           ? {
               ...d,
@@ -589,14 +607,14 @@ function tidy(
               ...(round && {theta: directionAt(skin, d.y, girthAt(skin, d.y, d.theta) + round)})
             }
           : d
-      ),
-      ...(round_ && !label
-        ? TURNS.map(([along, turn]) => ({...d, y: d.y + along, theta: d.theta + turn}))
-        : [])
-    ];
-    const moved = moves.find(
-      at => at.y - at.half[1] > skin.y0 + 0.07 && at.y + at.half[1] < skin.y1 - 0.07 && free(at, at !== d)
-    );
+      );
+      if (moved) break;
+    }
+    if (!moved && round_ && !label)
+      for (const [along, turn] of TURNS) {
+        moved = fits({...d, y: d.y + along, theta: d.theta + turn});
+        if (moved) break;
+      }
     // (What is cut into a nose or a tail beyond the barrel's ends was put there on purpose.)
     const past = d.y - d.half[1] <= skin.y0 + 0.07 || d.y + d.half[1] >= skin.y1 - 0.07;
     const stays = moved ?? (past && free(d) ? d : null);

@@ -2,7 +2,8 @@
 // screen with them in the workshop, stands them on the runway and the pad, flies them, and measures each view twice.
 //  - As it is played: frame times with the governor at work.
 //  - What a picture costs: the same picture drawn several times in a row and waited for (a pixel is read back),
-//    with the skin's full shader, the plain one, and without the craft. No timer extension is needed, and a
+//    with the skin's full shader, the plain one, without the craft, and in the hall the craft without what stands
+//    behind it. No timer extension is needed, and a
 //    screen that waits for its next refresh does not hide the difference.
 // The player's game is saved first and nothing is written while the round is on; the page is loaded anew after it.
 import * as T from 'three';
@@ -105,7 +106,7 @@ async function measure(view: View, frames: RollingSamples): Promise<CourseRow> {
       rung: pipeline.governor.level,
       plainSkin: skinDetailNow() === 'plain'
     },
-    costs = await pictureCosts();
+    costs = await pictureCosts(view.at === 'hall');
   return {...row, ...costs, build};
 }
 function show(parts: typeof state.parts, name: string) {
@@ -158,21 +159,27 @@ function lookClose({az, el, d, at}: NonNullable<View['close']>) {
     .add(target);
   controls.update();
 }
-type Kind = 'full' | 'plain' | 'empty';
+type Kind = 'full' | 'plain' | 'empty' | 'alone';
 /** What the picture on the screen costs at full quality; the kinds take turns, so that heat and clocks hit all alike. */
-async function pictureCosts(): Promise<Pick<CourseRow, Kind | 'cpu'>> {
-  const {pipeline, renderer, scene, camera, craftRoot} = sceneCore(),
+async function pictureCosts(inHall: boolean): Promise<Pick<CourseRow, Kind | 'cpu'>> {
+  const {pipeline, renderer, scene, camera, craftRoot, bay} = sceneCore(),
     gl = renderer.getContext(),
     pixel = new Uint8Array(4),
     finished = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel),
-    kinds: Kind[] = pipeline.quality.tier === 'low' ? ['full', 'empty'] : ['full', 'plain', 'empty'],
-    times: Record<Kind | 'cpu', number[]> = {full: [], plain: [], empty: [], cpu: []};
+    kinds: Kind[] = [
+      ...(pipeline.quality.tier === 'low'
+        ? (['full', 'empty'] as const)
+        : (['full', 'plain', 'empty'] as const)),
+      ...(inHall ? (['alone'] as const) : [])
+    ],
+    times: Record<Kind | 'cpu', number[]> = {full: [], plain: [], empty: [], alone: [], cpu: []};
   pipeline.adaptive = false;
   pipeline.governor.restart(performance.now());
   const draw = (kind: Kind, n: number) => {
     setSkinDetail(kind === 'plain' ? 'plain' : 'full');
     // (its parts are drawn by the pools, not by the craft's own objects)
     craftRoot.visible = poolGroup().visible = kind !== 'empty';
+    if (inHall) bay.visible = kind !== 'alone';
     // Once unseen: programs, and whatever the last frame left to be done.
     pipeline.render(scene, camera);
     finished();
@@ -181,6 +188,7 @@ async function pictureCosts(): Promise<Pick<CourseRow, Kind | 'cpu'>> {
     const sent = performance.now();
     finished();
     craftRoot.visible = poolGroup().visible = true;
+    if (inHall) bay.visible = true;
     return {whole: (performance.now() - start) / n, cpu: (sent - start) / n};
   };
   const first = Math.max(draw('full', 2).whole, 1),
@@ -196,5 +204,11 @@ async function pictureCosts(): Promise<Pick<CourseRow, Kind | 'cpu'>> {
   pipeline.adaptive = true;
   // The lower quarter: what else the machine does only ever makes a picture take longer.
   const middle = (kind: Kind | 'cpu') => quantile(times[kind], 0.25);
-  return {full: middle('full'), plain: middle('plain'), empty: middle('empty'), cpu: middle('cpu')};
+  return {
+    full: middle('full'),
+    plain: middle('plain'),
+    empty: middle('empty'),
+    alone: middle('alone'),
+    cpu: middle('cpu')
+  };
 }

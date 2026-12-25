@@ -180,7 +180,14 @@ export class CraftPool extends T.Mesh<T.BufferGeometry, T.Material> {
       missing = MISSING[name];
     if (source instanceof T.BufferAttribute && !packed && !source.normalized && source.itemSize === size)
       array.set(source.array.subarray(0, count * size), start * size);
-    else
+    else if (source instanceof T.BufferAttribute && packed && !source.normalized) {
+      // (Lane D: the normals of every skin; straight from array to array.)
+      const from = source.array,
+        step = source.itemSize;
+      for (let i = 0; i < count; i++)
+        for (let k = 0; k < size; k++)
+          array[(start + i) * itemSize + k] = Math.round(from[i * step + k] * 32767);
+    } else
       for (let i = 0; i < count; i++)
         for (let k = 0; k < size; k++) {
           const v = source ? source.getComponent(i, k) : (missing?.[k] ?? 0);

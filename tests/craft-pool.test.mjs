@@ -3,11 +3,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {drawInPools, poolCost, syncPools} from '../dist/craft-batch.js';
+import {drawInPools, poolCost, poolGroup, syncPools} from '../dist/craft-batch.js';
 import {CraftPool, FLOWN_ROW, PAINT_ROWS, Ranges} from '../dist/craft-pool.js';
 import {drawnLevels} from '../dist/drawn-levels.js';
+import {PartMaterial} from '../dist/part-materials.js';
 import {clustered} from '../dist/mesh-cluster.js';
+import {craftDress} from '../dist/craft-livery.js';
+import {BUILD, LiveryLook} from '../dist/livery-look.js';
 import {SkinMaterial} from '../dist/skin-material.js';
+import '../dist/examples.js';
+import {preset} from '../dist/catalog.js';
 
 test('ranges are handed out once, joined when given back, and nothing needs no room', () => {
   const line = new Ranges(100),
@@ -182,4 +187,55 @@ test('a stage that separates brings new objects over buffers that are there alre
   assert.ok(itself(meshes[2]) && !itself(copy));
   scene.remove(stage);
   end();
+});
+/** The program of a skin, as far as the game has a say in it. */
+const programOf = material => {
+  const shader = {uniforms: {}, vertexShader: '', fragmentShader: '#include <common>'};
+  material.onBeforeCompile(shader, null);
+  return {
+    key: material.customProgramCacheKey(),
+    kind: /#define SKIN_KIND ([\d.]+)/.exec(shader.fragmentShader)?.[1]
+  };
+};
+test('a skin has the program of its kind of craft, and another one as soon as the craft is of another kind', () => {
+  const [rocket, plane] = ['crew-launcher', 'heavy-lifter'].map(id => craftDress(preset(id), true, 'Test')),
+    look = new LiveryLook(rocket.livery, rocket.frame),
+    skin = new SkinMaterial(look),
+    copy = skin.clone(),
+    before = programOf(skin);
+  assert.equal(Number(before.kind), BUILD.rocket);
+  assert.deepEqual(programOf(copy), before);
+  const {version} = copy;
+  look.set(rocket.livery, rocket.frame);
+  assert.equal(copy.version, version, 'the same kind needs nothing new');
+  look.set(plane.livery, plane.frame);
+  assert.equal(Number(programOf(copy).kind), BUILD.transport);
+  assert.notEqual(programOf(copy).key, before.key);
+  assert.ok(copy.version > version && skin.version > 0, 'both are compiled anew');
+  copy.dispose();
+  assert.equal(look.worn.has(copy), false);
+  // Made ahead for a craft that is not there yet.
+  copy.madeFor = BUILD.ship;
+  assert.equal(Number(programOf(copy).kind), BUILD.ship);
+});
+test('the craft is drawn before what it hides, its skins first', () => {
+  const scene = new T.Scene(),
+    craft = new T.Group(),
+    camera = new T.PerspectiveCamera(),
+    dress = craftDress(preset('crew-launcher'), true, 'Test'),
+    add = material => {
+      const mesh = new T.Mesh(new T.BoxGeometry(), material);
+      mesh.userData.sharedAsset = mesh.receiveShadow = true;
+      craft.add(mesh);
+    };
+  scene.add(craft);
+  add(new SkinMaterial(new LiveryLook(dress.livery, dress.frame)));
+  add(new PartMaterial());
+  drawInPools(craft);
+  syncPools(scene, craft, camera, 0);
+  const orders = new Map();
+  for (const {material, renderOrder} of poolGroup().children) orders.set(material.constructor, renderOrder);
+  assert.ok(orders.get(SkinMaterial) < orders.get(PartMaterial));
+  // (The hall's floor is at -2, all else that is opaque at 0.)
+  assert.ok(orders.get(PartMaterial) < -2);
 });

@@ -17,7 +17,9 @@ import {
   wheelBrake,
   acceptsFlightKey,
   actionGroupKey,
-  isWarpKey
+  isWarpKey,
+  onNothing,
+  tabGoesRound
 } from './flight-keyboard.js';
 import {wireKeyboardReturn} from './keyboard-return.js';
 import {stepWarp} from './warp-gate.js';
@@ -40,7 +42,13 @@ import {cancelPlacement, discardCarried, freePlacement, pickUp, turnPlacement} f
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
 import {sayNextNumber} from './symmetry-field.js';
-import {toggleOrbitMap, orbitMapSelectionKey, orbitMapOpen} from './orbit-map-ui.js';
+import {
+  toggleOrbitMap,
+  orbitMapSelectionKey,
+  orbitMapOpen,
+  orbitMapRound,
+  orbitMapEnter
+} from './orbit-map-ui.js';
 import {keys} from './flight-shared.js';
 import {flightPanels, partWindowPanels} from './flight-panels.js';
 import {syncFlightControls, stage} from './flight-lifecycle.js';
@@ -100,7 +108,17 @@ function cycleVessel(step: 1 | -1) {
 }
 /** The part Ctrl+C was pressed on. */
 let copied: string | null = null;
+/** The button the mouse has pressed last: the focus it leaves there is not the keyboard's. */
+let pressed: EventTarget | null = null;
 export function wireKeyboard() {
+  document.addEventListener(
+    'pointerdown',
+    e => (pressed = e.target instanceof Element ? e.target.closest('button,summary') : null),
+    true
+  );
+  document.addEventListener('focusin', e => {
+    if (e.target !== pressed) pressed = null;
+  });
   wireKeyboardReturn(() => !!state.flight && !state.atCenter && !$('#modal', 'dialog').open);
   window.addEventListener('keydown', e => {
     // Outside a field "select all" would only paint the whole interface blue.
@@ -137,6 +155,27 @@ export function wireKeyboard() {
     if (state.flight && e.code === 'KeyM') {
       if (!e.repeat) toggleOrbitMap();
       return;
+    }
+    // On the map Tab goes round its bodies and craft while the focus is on none of its controls. For the keyboard alone
+    // Enter goes on to the buttons, where Tab is the browser's again, and Escape comes back to the map.
+    if (orbitMapOpen() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.code === 'Tab') {
+        if (!tabGoesRound(e.target, pressed)) return;
+        e.preventDefault();
+        if (e.target instanceof HTMLElement) e.target.blur();
+        if (!e.repeat) orbitMapRound(e.shiftKey ? -1 : 1);
+        return;
+      }
+      if (['Enter', 'NumpadEnter'].includes(e.code) && onNothing(e.target)) {
+        e.preventDefault();
+        if (!e.repeat) orbitMapEnter();
+        return;
+      }
+      if (e.code === 'Escape' && e.target instanceof HTMLElement && !tabGoesRound(e.target, pressed)) {
+        e.preventDefault();
+        e.target.blur();
+        return;
+      }
     }
     // On the map, [ and ] (by the printed key: they sit elsewhere on a Japanese keyboard) select another
     // vessel and Escape first puts that selection away.

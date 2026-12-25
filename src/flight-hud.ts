@@ -26,7 +26,8 @@ import {hooks} from './app-hooks.js';
 import {$, notify} from './ui-common.js';
 import {setText, setTitle} from './dom.js';
 import type {Flight} from './core.js';
-import {currentFlight, vesselCenter, flightCenter} from './current-flight.js';
+import {currentFlight, flightCenter} from './current-flight.js';
+import {viewPoint} from './view-point.js';
 import {sceneCore, flightFocus, frame} from './scene.js';
 import {openTracking} from './tracking-recovery.js';
 import {updateDocking} from './docking-ui.js';
@@ -181,7 +182,7 @@ export function updateDebrisList() {
         target = document.createElement('button');
       track.onclick = () => {
         state.trackedDebris = f;
-        const center = vesselCenter(f);
+        const center = viewPoint(f);
         frameTrackedVessel(sceneCore().controls, center, bodyUp(center, currentFlight().universalTime));
         flightFocus.copy(center);
         updateDebrisList();

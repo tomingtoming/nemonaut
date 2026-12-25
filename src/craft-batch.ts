@@ -34,6 +34,8 @@ interface Kind {
   /** The pool hangs in a mirrored frame: for meshes turned inside out by a negative scale. */
   mirrored: boolean;
   held: Map<Attribute, Held>;
+  /** Of its material, when its program was last asked for. */
+  version: number;
   /** Since when nothing is in it. */
   empty: number;
 }
@@ -126,23 +128,29 @@ const drawnBefore = new Set<string>();
 let unknown = false;
 const layoutOf = (material: T.Material) =>
   material instanceof SkinMaterial ? SKIN : material instanceof PartMaterial && material.hero ? HERO : PART;
+function asksFor(material: T.Material) {
+  const program = material.customProgramCacheKey();
+  if (!drawnBefore.has(program)) unknown = true;
+  drawnBefore.add(program);
+}
 function kindOf(material: T.Material, mirrored: boolean): Kind {
   const key = material.uuid + (mirrored ? '-' : '');
   let kind = kinds.get(key);
   if (!kind) {
-    const pool = new CraftPool(material, layoutOf(material)),
-      program = material.customProgramCacheKey();
-    if (!drawnBefore.has(program)) unknown = true;
-    drawnBefore.add(program);
+    const pool = new CraftPool(material, layoutOf(material));
+    asksFor(material);
     kinds.set(key, (kind = made(pool, mirrored)));
   }
   return kind;
 }
 function made(pool: CraftPool, mirrored: boolean): Kind {
   pool.matrixAutoUpdate = false;
+  // The craft before all that stands behind it: a pixel it covers is then not shaded for the hall or the ground first. In the
+  // hall, with a large craft close by, that was a tenth of the picture. Its skins first of all: they hide what is in them.
+  pool.renderOrder = pool.material instanceof SkinMaterial ? -12 : -11;
   if (mirrored) pool.matrix.makeScale(-1, 1, 1);
   group.add(pool);
-  return {pool, mirrored, held: new Map(), empty: 0};
+  return {pool, mirrored, held: new Map(), version: pool.material.version, empty: 0};
 }
 function hold({pool, held}: Kind, geometry: T.BufferGeometry): Held {
   const {position} = geometry.attributes;
@@ -242,6 +250,10 @@ export function syncPools(
   if (waiting.length) enter();
   for (const [key, kind] of kinds) {
     const {pool} = kind;
+    if (pool.material.version !== kind.version) {
+      kind.version = pool.material.version;
+      asksFor(pool.material);
+    }
     pool.settle();
     if (pool.items.size) kind.empty = now;
     // A livery that is gone, a flight that is over: what it was drawn with is kept a while, for the way back.
@@ -322,18 +334,24 @@ const MIRROR = new T.Matrix4().makeScale(-1, 1, 1);
 function enter() {
   // Room for all newcomers of a pool in one step.
   const need = new Map<Kind, {vertices: number; indices: number; positions: Set<Attribute>}>(),
+    wants = (kind: Kind, {index, attributes: {position}}: T.BufferGeometry) => {
+      let sum = need.get(kind);
+      if (!sum) need.set(kind, (sum = {vertices: 0, indices: 0, positions: new Set()}));
+      if (kind.held.has(position) || sum.positions.has(position)) return;
+      sum.positions.add(position);
+      sum.vertices += position.count;
+      sum.indices += index?.count ?? position.count;
+    },
     where = waiting.map(mesh => {
       const material = materialOf(mesh);
       if (!material) throw Error('material');
       const kind = kindOf(material, mesh.matrixWorld.determinant() < 0),
-        {position} = mesh.geometry.attributes;
-      let sum = need.get(kind);
-      if (!sum) need.set(kind, (sum = {vertices: 0, indices: 0, positions: new Set()}));
-      if (!kind.held.has(position) && !sum.positions.has(position)) {
-        sum.positions.add(position);
-        sum.vertices += position.count;
-        sum.indices += mesh.geometry.index?.count ?? 0;
-      }
+        level = drawnLevels.get(mesh);
+      wants(kind, mesh.geometry);
+      // (Lane D: and for the plainer ones and the shadows, or the pool grew anew with each of them.)
+      if (level?.shown) wants(kind, level.shown);
+      if (mesh.castShadow && level?.shadow !== null)
+        wants(casters(material.side, kind.mirrored), level?.shadow ?? mesh.geometry);
       return {mesh, material, kind};
     });
   for (const [kind, {vertices, indices}] of need) {

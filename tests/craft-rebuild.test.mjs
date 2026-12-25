@@ -8,12 +8,14 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {state} from '../dist/app-state.js';
 import {assets, groupNodes} from '../dist/asset-loader.js';
 import {PARTS, part, preset, spec} from '../dist/catalog.js';
-import {craftDress, detailStyle, fitted, laidOut, provisional} from '../dist/craft-livery.js';
-import {renewCraft} from '../dist/craft-rebuild.js';
+import {craftDress, detailStyle, dressing, fitted, laidOut, provisional} from '../dist/craft-livery.js';
+import {renewCraft, renewing} from '../dist/craft-rebuild.js';
 import {craftDresser} from '../dist/dress.js';
 import {examples} from '../dist/examples.js';
 import {hasTwoLevels, partModelUrl} from '../dist/hero-parts.js';
 import {LiveryLook} from '../dist/livery-look.js';
+import {finish} from '../dist/livery-layout.js';
+import {settledShapes} from '../dist/shape-settle.js';
 import {girthFollowers, withGirth} from '../dist/girth.js';
 import {adapterFor, insertBetween, jointAt} from '../dist/insert-between.js';
 import {reshape} from '../dist/reshape.js';
@@ -241,6 +243,19 @@ for (const [id, [title]] of Object.entries(examples))
       'all of it higher'
     );
     go(whole, 'as it was');
+    // Opened anew, made a step at a time on a stage of its own: the rebuild after it finds every object ready.
+    const opened = settledShapes(again(whole)),
+      stage = new T.Group(),
+      known = new Map(),
+      dress = finish(dressing(opened, name));
+    hall.look.set(dress.livery, dress.frame);
+    assert.equal(
+      finish(renewing(stage, known, opened, craftDresser(opened, dress, 'medium', hall.look), true, true)),
+      opened.length
+    );
+    hall.root = stage;
+    hall.known = known;
+    assert.equal(go(settledShapes(opened), 'opened'), 0);
   });
 test('a craft whose fittings were not laid out yet when the next edit came is not laid out in one go when it comes back', () => {
   const made = preset('research-ship'),

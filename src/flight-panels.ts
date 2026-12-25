@@ -35,7 +35,7 @@ import type {ThrustOverlay} from './thrust-overlay.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
-import {vesselCenter} from './current-flight.js';
+import {viewPoint} from './view-point.js';
 import {sceneCore, editorMarkers, selectionOverlays, objects, flightFocus} from './scene.js';
 import {applySetting, applyActionGroup, deleteSelected, select, shelvePart} from './workshop-select.js';
 import {openPaint} from './workshop-paint.js';
@@ -317,7 +317,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
             void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(target));
           } else {
             state.trackedDebris = target;
-            const focus = vesselCenter(target);
+            const focus = viewPoint(target);
             frameTrackedVessel(controls, focus, bodyUp(focus, state.flight.universalTime));
             flightFocus.copy(focus);
             hooks.updateDebrisList();

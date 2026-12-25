@@ -166,6 +166,8 @@ export type CourseRow = {
   full: number | null;
   plain: number | null;
   empty: number | null;
+  /** The craft without the hall round it (in the hall alone). */
+  alone: number | null;
   /** The script's part of it. */
   cpu: number | null;
   /** Time to build the craft and get to its first picture, ms. */
@@ -195,10 +197,15 @@ export function courseText(rows: readonly CourseRow[], r: PerfReading, at: Date)
         cell(row.p95, 5) +
         `  ${row.rung}${row.plainSkin ? ' plain' : ''}`
     ),
-    'ms/picture full plain none  cpu',
+    'ms/picture full plain none  cpu alone',
     ...rows.map(
       row =>
-        row.view.padEnd(10) + cell(row.full, 5) + cell(row.plain, 6) + cell(row.empty, 5) + cell(row.cpu, 5)
+        row.view.padEnd(10) +
+        cell(row.full, 5) +
+        cell(row.plain, 6) +
+        cell(row.empty, 5) +
+        cell(row.cpu, 5) +
+        (row.alone === null ? '' : cell(row.alone, 6))
     ),
     'built in ms ' + rows.map(row => Math.round(row.build)).join(' ')
   ].join('\n');

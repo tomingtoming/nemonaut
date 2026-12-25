@@ -7,6 +7,7 @@ import * as T from 'three';
 import {spec} from './catalog.js';
 import {legFold} from './landing-gear.js';
 import {foldedLeg, gearRoom, neighbours, type Around, type LegPart} from './gear-room.js';
+import {finish} from './livery-layout.js';
 import {SkinField} from './skin-field.js';
 import {cutSkin, type SkinOpening} from './skin-openings.js';
 
@@ -639,12 +640,19 @@ export function gearFamilies(parts: readonly LegPart[]): Set<string> {
  * Lays the openings and doors of a craft's legs on the skins they hang from. Call it when the craft's objects are in
  * place; again for an object whose detailed level has just joined (`only`).
  */
-export function fitGearLegs<P extends LegPart>(
+export const fitGearLegs = <P extends LegPart>(
   parts: readonly P[],
   objectOf: (id: string) => T.Object3D | undefined,
   only?: string,
   around?: Around<P>
-) {
+): void => finish(fittingGearLegs(parts, objectOf, only, around));
+/** Lane D: the same a step at a time. */
+export function* fittingGearLegs<P extends LegPart>(
+  parts: readonly P[],
+  objectOf: (id: string) => T.Object3D | undefined,
+  only?: string,
+  around?: Around<P>
+): Generator<void, void> {
   const cuts = new Map<T.Object3D, SkinOpening[]>();
   for (const p of parts) {
     const reach = spec(p).leg?.reach,
@@ -695,6 +703,7 @@ export function fitGearLegs<P extends LegPart>(
     if (within) leg.visual.userData.narrowed = true;
     for (const skin of skins) cuts.set(skin, [...(cuts.get(skin) ?? []), ...openings]);
     const away = stow(leg, p, reach, field, pose, room.over);
+    yield;
     const onWing = mother.shape?.kind === 'wing';
     let above: SkinField | null = null;
     const ceiling = (x: number, z: number) => {
@@ -807,6 +816,7 @@ export function fitGearLegs<P extends LegPart>(
       node.rotation.z = turned;
     }
     poseGearLeg(o);
+    yield;
   }
   // Openings are cut with everything in place; a detailed level that joins later finds them.
   if (only === undefined) for (const [skin, openings] of cuts) cutSkin(skin, openings);

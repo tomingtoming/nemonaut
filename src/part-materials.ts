@@ -570,17 +570,24 @@ function bakeDetail(target: T.BufferGeometry, matrix: T.Matrix4, grid: {min: T.V
     partCell = new Float32Array(position.count * 3),
     tone = target.getAttribute('_tone') ?? neutralTone(position.count),
     v = new T.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    v.fromBufferAttribute(position, i)
-      .applyMatrix4(matrix)
-      .toArray(partPos, i * 3);
-    v.sub(grid.min)
-      .divide(grid.cell)
-      .toArray(partGrid, i * 3);
-    grid.cell.toArray(partCell, i * 3);
+  // (Lane D: written straight into the arrays; every skin of a craft goes through here.)
+  const {min, cell} = grid;
+  for (let i = 0, k = 0; i < position.count; i++, k += 3) {
+    v.fromBufferAttribute(position, i).applyMatrix4(matrix);
+    partPos[k] = v.x;
+    partPos[k + 1] = v.y;
+    partPos[k + 2] = v.z;
+    partGrid[k] = (v.x - min.x) / cell.x;
+    partGrid[k + 1] = (v.y - min.y) / cell.y;
+    partGrid[k + 2] = (v.z - min.z) / cell.z;
+    partCell[k] = cell.x;
+    partCell[k + 1] = cell.y;
+    partCell[k + 2] = cell.z;
     if (normal) v.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
     else v.set(0, 1, 0);
-    v.toArray(partNrm, i * 3);
+    partNrm[k] = v.x;
+    partNrm[k + 1] = v.y;
+    partNrm[k + 2] = v.z;
   }
   target.setAttribute('partPos', new T.BufferAttribute(partPos, 3));
   target.setAttribute('partNrm', new T.BufferAttribute(partNrm, 3));

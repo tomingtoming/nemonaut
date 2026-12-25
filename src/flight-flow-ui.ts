@@ -67,6 +67,7 @@ import {endMoonClimb, moonClimb} from './moon-climb-coach.js';
 import {climbFigures, climbSteering, nodeKey, type NamedKeys} from './steer-key.js';
 import {hasCruiseHardware} from './cruise-pilot.js';
 import {hangsFromChute} from './recovery.js';
+import {canopySinks} from './fallen-canopy.js';
 import {flightOutcome, type Outcome, type Struck} from './flight-result.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
@@ -1031,7 +1032,10 @@ export function mountFlightFlow(): void {
     else m.settledAt ??= now;
     const due = f.crashed
       ? m.crashedAt !== null && now - m.crashedAt > 1500
-      : m.settledAt !== null && now - m.settledAt > 2000;
+      : m.settledAt !== null &&
+        now - m.settledAt > 2000 &&
+        // (Not over a parachute that is just coming down.)
+        (!canopySinks(f) || now - m.settledAt > 8000);
     if (due && (!m.resultShown || (f.crashed && !m.endShown)) && !$('#modal', 'dialog').open) {
       const broke = brokenNow(f, m),
         shed = broke && landedWithout(f, m) ? broke : null,

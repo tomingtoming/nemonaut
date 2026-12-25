@@ -11,6 +11,8 @@ import {PARTS, CATEGORIES, preset, typeOnly, type PartType} from './catalog.js';
 import {loadCraft, saveCraft, type SavedCraftInput} from './craft-save.js';
 import {readSave, saveText} from './paint-save.js';
 import {metrics, exampleId} from './metrics.js';
+import {shadersPending} from './shader-gate.js';
+import {openCraft, openingCraft} from './craft-ahead.js';
 import {isStarterCraft} from './beginner-craft.js';
 import {orbitCapability} from './orbit-capability.js';
 import {askChoice} from './choice-dialog.js';
@@ -57,15 +59,19 @@ function isPartType(type: string): type is PartType {
 function craftData() {
   return saveCraft(state.parts, $('#craftName', 'input').value);
 }
-export function loadData(data: SavedCraftInput) {
-  const loaded = loadCraft(data);
-  checkpoint();
-  state.parts = loaded;
-  state.aside = [];
-  $('#craftName', 'input').value = typeof data.name === 'string' ? data.name.slice(0, 80) : 'Untitled';
-  cancelPlacement();
-  hooks.rebuild();
-  frame();
+export function loadData(data: SavedCraftInput, then: () => void = () => {}) {
+  const loaded = loadCraft(data),
+    name = typeof data.name === 'string' ? data.name.slice(0, 80) : 'Untitled';
+  openCraft(loaded, name, parts => {
+    checkpoint();
+    state.parts = parts;
+    state.aside = [];
+    $('#craftName', 'input').value = name;
+    cancelPlacement();
+    hooks.rebuild();
+    frame();
+    then();
+  });
 }
 export function setBay(b: string) {
   if (state.flight) return;
@@ -97,13 +103,15 @@ const HORIZONTAL_EXAMPLES: readonly string[] = [
   'research-sub',
   'courier'
 ];
-function loadExample(k: string) {
+const loadExample = (k: string): void =>
+  openCraft(preset(k), exampleTable[k][0], parts => showExample(k, parts));
+function showExample(k: string, parts: typeof state.parts) {
   checkpoint();
   // End any placement first: setBay redraws the attach markers from the parts' scene objects,
   // which the new craft does not have until the rebuild below.
   cancelPlacement();
   state.selected = null;
-  state.parts = preset(k);
+  state.parts = parts;
   state.aside = [];
   metrics.example(k);
   $('#craftName', 'input').value = exampleTable[k][0];
@@ -275,9 +283,10 @@ export function wireWorkshopToolbar() {
       const file = files[0];
       if (!file) return;
       if (file.size > 1000000) throw Error('機体ファイルが大きすぎます');
-      loadData(readSave(await file.text()));
-      metrics.craftFile('import', state.parts.length);
-      notify('機体を読み込みました');
+      loadData(readSave(await file.text()), () => {
+        metrics.craftFile('import', state.parts.length);
+        notify('機体を読み込みました');
+      });
     } catch (e) {
       notify(errorMessage(e));
     }
@@ -293,14 +302,22 @@ let drawing = false;
 function drawPictures() {
   if (drawing || !wanted.size) return;
   drawing = true;
+  // Lane D: the craft itself goes first: they begin when it has stood there for a moment, and make room for the next picture.
+  let quiet = false;
   const next = () => {
     const [entry] = wanted;
     if (!entry) {
       drawing = false;
       return;
     }
-    if (state.flight || state.atCenter || state.placing) {
+    if (state.flight || state.atCenter || state.placing || openingCraft() || shadersPending()) {
+      quiet = false;
       setTimeout(next, 300);
+      return;
+    }
+    if (!quiet) {
+      quiet = true;
+      setTimeout(next, 400);
       return;
     }
     const [card, image] = entry,
@@ -313,7 +330,7 @@ function drawPictures() {
     image.src = picture;
     requestAnimationFrame(next);
   };
-  requestAnimationFrame(next);
+  next();
 }
 /** The card of a part that takes any shape (shape-cards.ts), first in its group. */
 function shapeCardButton(card: ShapeCard): HTMLButtonElement {

@@ -3,7 +3,7 @@
 import * as T from 'three';
 import {edgeOf} from './section-edge.js';
 import {ductAt, ductDepth, lipOf} from './intake-duct.js';
-import type {BodyEnd, BodyShape, EdgeLine} from './shape.js';
+import type {BodyEnd, BodyShape, EdgeLine, Section} from './shape.js';
 import {bodySkin, type BodySkin} from './shape-skin.js';
 import type {Bow} from './skin-bow.js';
 import {Grid, ZONE, smooth, steps, type Pair, type SkinVertex} from './skin-grid.js';
@@ -24,8 +24,8 @@ const PATCH = 0.06;
 
 /** A closed ring of directions round a section, dense where it turns; the same for equal sections. */
 class Round {
-  private readonly rear: number[];
-  private readonly front: number[];
+  private readonly rear: readonly number[];
+  private readonly front: readonly number[];
   /** The columns that keep to the edges along the body: which, toward which direction, and for which edge. */
   readonly keep: {column: number; angle: number; edge?: EdgeLine}[] = [];
   /** The column that keeps to the square edge of a ship's deck, to starboard. */
@@ -56,10 +56,21 @@ class Round {
     }
   }
   /** Directions at equal steps of girth and of turning, so that a tight corner has its share; from the bottom round by +X over the top to the bottom again. */
-  private static even(skin: BodySkin, y: number, count: number): number[] {
+  private static even(skin: BodySkin, y: number, count: number): readonly number[] {
+    const {w, h, n} = skin.at(y),
+      key = [w, h, n, count].join(),
+      known = Round.kept.get(key);
+    if (known) return known;
+    const made = Round.evenly({w, h, n}, count);
+    Round.kept.set(key, made);
+    if (Round.kept.size > 128) Round.kept.delete(Round.kept.keys().next().value ?? '');
+    return made;
+  }
+  /** The rings of the last sections: both ends of a barrel, its levels and its neighbours often have the same. */
+  private static readonly kept = new Map<string, readonly number[]>();
+  private static evenly(s: Section, count: number): number[] {
     const fine = 360,
       lengths = [0],
-      s = skin.at(y),
       // (Of the plain section: an edge along the body has its columns by other means.)
       points = steps(0, Math.PI, fine).map(a => {
         const [sin, cos] = [Math.sin(a), Math.cos(a)],
@@ -329,20 +340,23 @@ export function quarterGirth(skin: BodySkin, y: number): number {
     sum += skin.point(y, (k / 48) * Math.PI).distanceTo(skin.point(y, ((k - 1) / 48) * Math.PI));
   return sum;
 }
+/** Lane D: the last section that was paced out, a degree a step: a feature asks for many places on one ring. */
+let paced: {skin: BodySkin; y: number; steps: number[]; last: T.Vector3} | null = null;
 /** The direction (radians from the top) at a place round the girth. */
 export function directionAt(skin: BodySkin, y: number, girth: number): number {
-  let left = Math.abs(girth),
-    k = 0;
-  const step = Math.PI / 180,
-    last = skin.point(y, 0),
-    next = new T.Vector3();
-  while (k < 180) {
-    skin.point(y, (k + 1) * step, next);
-    const d = next.distanceTo(last);
+  let left = Math.abs(girth);
+  const step = Math.PI / 180;
+  if (paced?.skin !== skin || paced.y !== y) paced = {skin, y, steps: [], last: skin.point(y, 0)};
+  const {steps: known, last} = paced;
+  for (let k = 0; k < 180; k++) {
+    if (k === known.length) {
+      const next = skin.point(y, (k + 1) * step);
+      known.push(next.distanceTo(last));
+      last.copy(next);
+    }
+    const d = known[k];
     if (d >= left) return Math.sign(girth) * (k + left / d) * step;
     left -= d;
-    last.copy(next);
-    k++;
   }
   return Math.sign(girth) * Math.PI;
 }

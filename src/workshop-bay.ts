@@ -12,6 +12,7 @@
 //  - lamps, windows, door slit: one InstancedMesh of unlit HDR boxes (they bloom on the HDR tiers).
 //  - daylight shafts: a few additive quads at the door.
 // The hall casts no shadows: the key light's shadow map is fitted to the craft alone.
+import {shadersPending} from './shader-gate.js';
 import {clearView, lookAtCraft, stepsAside} from './clear-view.js';
 import * as T from 'three';
 import {workshopLayout, workshopFrame, type WorkshopLayout} from './workshop-layout.js';
@@ -432,6 +433,9 @@ export function buildWorkshopBay() {
     // The placement grid shows only while it is needed; at rest the floor's joints stand in for it.
     built.grid.visible = !!state.placing || !!state.movingBranch || editorMarkers().gizmo.dragging;
     // The stand stays out of the way of the hand.
+    // (The grid lies on the floor and under the craft, which the pools draw at -12 (craft-batch.ts): without the grid the
+    // floor comes after the craft like the rest of the hall, and is not shaded where the craft hides it.)
+    floor.renderOrder = built.grid.visible ? -21 : -2;
     built.stand.visible = !built.grid.visible;
   };
   bay.add(floor);
@@ -531,7 +535,7 @@ const GRID_CENTRE = '#b9ecea',
  */
 function asUnderlay(grid: T.GridHelper, uniforms: HallUniforms): T.GridHelper {
   grid.position.y = -0.16;
-  grid.renderOrder = -1;
+  grid.renderOrder = -20;
   grid.visible = false;
   for (const material of Array.isArray(grid.material) ? grid.material : [grid.material]) {
     material.depthWrite = false;
@@ -1096,26 +1100,58 @@ function mirrorHall(key: string, centre: T.Vector3, floor: number) {
       mirrored = null;
     });
   }
-  if (mirrored?.key !== key) {
+  if (mirrored?.key !== key && !(mirroring === key && mirror.busy)) {
     const eye = new T.Vector3(centre.x, Math.max(floor + 2.2, Math.min(centre.y, floor + 6)), centre.z),
       panels = studioPanels();
     panels.position.set(centre.x, floor, centre.z);
-    bay.add(panels);
     // (seen from below the hall is put away, but a craft always mirrors it)
-    const {visible} = bay,
-      door = workshopBay().openingMaterial.uniforms.doorLight;
-    bay.visible = true;
-    door.value = DOOR_MIRRORED;
-    const {environment, environmentIntensity} = scene;
-    const map = mirror.now({scene, camera, sun, shown: [bay]}, eye);
-    bay.visible = visible;
-    door.value = hallLight().lamps;
-    bay.remove(panels);
-    Object.assign(scene, {environment, environmentIntensity});
-    if (map) mirrored = {key, map};
+    const own = mirror,
+      /** One face, or the filtering of all six. */
+      step = () => {
+        const {visible} = bay,
+          door = workshopBay().openingMaterial.uniforms.doorLight,
+          {environment, environmentIntensity} = scene;
+        bay.add(panels);
+        bay.visible = true;
+        door.value = DOOR_MIRRORED;
+        const map = own.step({scene, camera, sun, shown: [bay]}, eye);
+        bay.visible = visible;
+        door.value = hallLight().lamps;
+        bay.remove(panels);
+        Object.assign(scene, {environment, environmentIntensity});
+        if (map) mirrored = {key, map};
+      };
+    own.start();
+    mirroring = key;
+    // The first time at once. After that (lane D) a face a frame, while the craft mirrors the hall as it was laid out before:
+    // hardly another picture, and a craft that is opened need not wait for it.
+    if (!mirrored) while (own.busy) step();
+    else {
+      const go = () => {
+        if (mirroring !== key || mirror !== own || !own.busy) return;
+        if (state.flight || state.atCenter) {
+          mirroring = '';
+          return;
+        }
+        step();
+        if (own.busy) requestAnimationFrame(go);
+        else if (mirrored) scene.environment = mirrored.map;
+      };
+      // (Its programs first, and not before the craft has been seen.)
+      const craftSeen = () => {
+        if (mirroring !== key || mirror !== own) return;
+        if (shadersPending()) requestAnimationFrame(craftSeen);
+        else void own.prepare({scene, camera, sun, shown: [bay]}).then(() => requestAnimationFrame(go));
+      };
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(craftSeen)));
+    }
   }
+  // (Back to the layout whose mirror is there: one under way for another is dropped.)
+  if (mirrored?.key === key) mirroring = key;
   if (mirrored) scene.environment = mirrored.map;
 }
+/** The layout whose mirror was begun last. */
+let mirroring = '';
 let panels: T.Group | null = null;
 /** Softboxes over the turntable: the key's, the cool rim's behind, and strip lights along the hall. */
 function studioPanels(): T.Group {

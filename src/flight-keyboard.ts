@@ -159,3 +159,15 @@ export function acceptsFlightKey(target: EventTarget | null, code: string): bool
   if (tag === 'SELECT') return !CONTROL_KEYS.has(code) && !isPopupOpen(target);
   return true;
 }
+/** The key was pressed on no control: on the page itself or a picture of it. */
+export const onNothing = (target: EventTarget | null): boolean =>
+  !target || !('tagName' in target) || ['BODY', 'HTML', 'CANVAS'].includes(String(target.tagName));
+/**
+ * Whether Tab on the open map goes round its bodies and craft instead of moving the focus: while nothing has the focus,
+ * or only the button the mouse has pressed last (`pressed`). A field, a list, and whatever the keyboard has reached keep
+ * it. (`:focus-visible` does not tell the two apart: the key itself makes a pressed button match.)
+ */
+export function tabGoesRound(target: EventTarget | null, pressed: EventTarget | null = null): boolean {
+  if (!target || onNothing(target)) return true;
+  return target === pressed && acceptsFlightKey(target, 'Tab');
+}

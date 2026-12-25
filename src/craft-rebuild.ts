@@ -23,7 +23,7 @@ import {syncEngineShrouds} from './engine-shrouds.js';
 import {fitEngineSkirts} from './engine-skirts.js';
 import {snagsOn} from './flown-show.js';
 import {readFlown} from './flown.js';
-import {fitGearLegs, gearFamilies} from './gear-legs.js';
+import {fittingGearLegs, gearFamilies} from './gear-legs.js';
 import {feedsStraight, fitIntakeFaces} from './intake-faces.js';
 import {takesMarks} from './marks.js';
 import {
@@ -34,6 +34,7 @@ import {
   skinSurroundings,
   surroundAll
 } from './part-visuals.js';
+import {finish} from './livery-layout.js';
 import {fitSaddles} from './saddles.js';
 import {editorMarkers, objects, sceneCore} from './scene.js';
 import {fitPylonFairings} from './turbofan-visuals.js';
@@ -46,8 +47,8 @@ const madeFrom = new WeakMap<T.Object3D, Recipe>(),
 /** An object was changed by hand (a pulled shape): it is not what it was made from any more. */
 export const spoil = (o: T.Object3D | undefined): void => void (o && madeFrom.delete(o));
 /** For every part all that its object depends on, but for its fittings (dress.ts) and its place in the row. */
-function recipes(parts: readonly FlightPart[], craft: Dresser | null): Map<string, Recipe> {
-  const around = surroundAll(parts),
+function recipes(parts: readonly FlightPart[], craft: Dresser | null, beside: boolean): Map<string, Recipe> {
+  const around = surroundAll(parts, beside),
     // (When it fires says nothing of how it looks.)
     own = new Map(parts.map(p => [p.id, JSON.stringify([{...p, stage: 0}, around.get(p.id)])])),
     legs = gearFamilies(parts),
@@ -77,14 +78,23 @@ function recipes(parts: readonly FlightPart[], craft: Dresser | null): Map<strin
   );
 }
 /** Brings the objects under `root` in line with `parts`; `anew`: every one is made again. Returns how many were made. */
-export function renewCraft(
+export const renewCraft = (
   root: T.Object3D,
   known: Map<string, T.Object3D>,
   parts: readonly FlightPart[],
   craft: Dresser | null,
   anew = false
-): number {
-  const recipe = recipes(parts, craft),
+): number => finish(renewing(root, known, parts, craft, anew));
+/** The same a step at a time; `beside`: on a stage of its own (craft-ahead.ts), while another craft stands. */
+export function* renewing(
+  root: T.Object3D,
+  known: Map<string, T.Object3D>,
+  parts: readonly FlightPart[],
+  craft: Dresser | null,
+  anew = false,
+  beside = false
+): Generator<void, number> {
+  const recipe = recipes(parts, craft, beside),
     before = new Map(known),
     fresh = new Set<string>();
   let refitted = false;
@@ -115,6 +125,7 @@ export function renewCraft(
     madeFrom.set(o, made);
     known.set(p.id, o);
     fresh.add(p.id);
+    yield;
   }
   // (What is left under the root is of no part any more: the old objects, and whatever an edit under way put there.)
   const stays = new Set(known.values());
@@ -131,17 +142,35 @@ export function renewCraft(
     legs = gearFamilies(parts);
   fitPylonFairings(parts, every);
   fitEngineSkirts(parts, every);
+  yield;
   fitEngineBays(parts, only, () => cloneModel('engine-bay'));
   fitIntakeFaces(parts, only, () => cloneModel('intake-face'));
-  if (refitted || [...legs].some(id => fresh.has(id))) fitGearLegs(parts, every, undefined, skinSurroundings);
+  if (refitted || [...legs].some(id => fresh.has(id)))
+    yield* fittingGearLegs(parts, every, undefined, skinSurroundings);
+  yield;
   // (A plate that is laid already stays as it is.)
   if (fresh.size) fitSaddles(parts, every);
+  yield;
   for (const p of parts) {
     const wheel = only(p.id);
     if (wheel) fitStrut(p, parts, wheel);
   }
   syncEngineShrouds(parts, known, assets.get('engine-shroud'));
   return fresh.size;
+}
+/** A craft whose objects were made on a stage of their own takes the place of what stands: the rebuild finds them ready. */
+export function adoptCraft(root: T.Object3D, known: ReadonlyMap<string, T.Object3D>) {
+  const {craftRoot} = sceneCore();
+  for (const o of [...craftRoot.children]) {
+    disposeVisuals(o);
+    craftRoot.remove(o);
+  }
+  objects.clear();
+  for (const [id, o] of known) {
+    root.remove(o);
+    craftRoot.add(o);
+    objects.set(id, o);
+  }
 }
 /** Brings the objects of the craft (state.parts) up to date under craftRoot. */
 export function rebuildCraft() {

@@ -18,7 +18,7 @@ import {syncEngineShrouds, drawnGimbal} from './engine-shrouds.js';
 import {createEnginePlume, updateEnginePlume} from './engine-plume.js';
 import {spec} from './catalog.js';
 import type {Flight, FlightPart} from './core.js';
-import {bodyUp} from './celestial.js';
+import {showCanopy} from './fallen-canopy.js';
 import {sceneCore} from './scene.js';
 import {assets} from './asset-loader.js';
 import {
@@ -40,7 +40,7 @@ export function allDebris(f: Flight): Flight[] {
   return f.detached.flatMap(child => [child, ...allDebris(child)]);
 }
 export function updateDebrisVisuals(root: Flight, now: number) {
-  const {testWorld} = sceneCore();
+  const {testWorld, camera} = sceneCore();
   for (const f of allDebris(root)) {
     let group = debrisVisuals.get(f);
     if (!group) {
@@ -89,20 +89,14 @@ export function updateDebrisVisuals(root: Flight, now: number) {
           group.userData.canopies.set(p.id, canopy);
         }
     }
-    for (const [id, canopy] of group.userData.canopies) {
-      const chute = f.chutes.get(id),
-        p = f.parts.find(p => p.id === id);
-      canopy.visible = !!p && !!chute && chute.fraction > 0;
-      if (p && chute && canopy.visible) {
-        canopy.position.fromArray(p.p).applyQuaternion(f.q).add(f.pos);
-        canopy.quaternion.setFromUnitVectors(
-          new T.Vector3(0, 1, 0),
-          bodyUp(canopy.position, f.universalTime)
-        );
-        const scale = Math.sqrt(chute.fraction);
-        canopy.scale.set(scale, 0.45 + 0.55 * scale, scale);
-      }
-    }
+    for (const [id, canopy] of group.userData.canopies)
+      showCanopy(
+        canopy,
+        f,
+        f.parts.find(p => p.id === id),
+        f.chutes.get(id),
+        camera.position
+      );
     syncEngineShrouds(
       f.parts,
       new Map(group.children.map(o => [o.userData.partId, o])),

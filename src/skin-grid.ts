@@ -56,7 +56,8 @@ export interface SkinVertex {
   feature?: Quad;
 }
 const FAR: Pair = [9, 9],
-  NOWHERE: Pair = [0, 0];
+  NOWHERE: Pair = [0, 0],
+  PLAIN: Quad = [0, 0, 0, 1];
 export class Grid {
   private readonly position: number[] = [];
   private readonly normal: number[] = [];
@@ -90,11 +91,12 @@ export class Grid {
   private vertex(v: SkinVertex, n: T.Vector3, zone: number) {
     this.position.push(v.p.x, v.p.y, v.p.z);
     this.normal.push(n.x, n.y, n.z);
-    this.skin.push(...(v.skin ?? NOWHERE));
-    this.seam.push(...(v.seam ?? FAR));
+    const {skin = NOWHERE, seam = FAR, feature = PLAIN} = v;
+    this.skin.push(skin[0], skin[1]);
+    this.seam.push(seam[0], seam[1]);
     this.tone.push(zone, Math.min(1, Math.max(0.02, v.ao ?? 1)));
     this.girth.push(v.girth ?? 0);
-    this.feature.push(...(v.feature ?? [0, 0, 0, 1]));
+    this.feature.push(feature[0], feature[1], feature[2], feature[3]);
     this.featured ||= !!v.feature;
   }
   /** Adds a sheet of any outline: its points, which bring their normals, and three numbers of them to a triangle. */
@@ -112,10 +114,16 @@ export class Grid {
   }
   /** Leaves out what has no area: the rows of a cap meet in one point. */
   private triangle(a: number, b: number, c: number) {
-    const at = (i: number, k: number) => this.position[3 * i + k],
-      same = (i: number, j: number) =>
-        Math.abs(at(i, 0) - at(j, 0)) + Math.abs(at(i, 1) - at(j, 1)) + Math.abs(at(i, 2) - at(j, 2)) < 1e-7;
-    if (!same(a, b) && !same(b, c) && !same(c, a)) this.index.push(a, b, c);
+    if (!this.same(a, b) && !this.same(b, c) && !this.same(c, a)) this.index.push(a, b, c);
+  }
+  private same(i: number, j: number): boolean {
+    const {position: p} = this;
+    return (
+      Math.abs(p[3 * i] - p[3 * j]) +
+        Math.abs(p[3 * i + 1] - p[3 * j + 1]) +
+        Math.abs(p[3 * i + 2] - p[3 * j + 2]) <
+      1e-7
+    );
   }
   /** The normal of a sheet at a point, from its neighbours; those that fall on the point itself are passed over. */
   private slant(rows: readonly (readonly SkinVertex[])[], i: number, j: number, turned: boolean): T.Vector3 {

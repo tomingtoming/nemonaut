@@ -1,3 +1,6 @@
+import {wireMapShift} from './map-shift.js';
+import {throttleUp} from './flight-keyboard.js';
+import {orbitMapOpen} from './orbit-map-ui.js';
 import {watchTouchDevice} from './touch-device.js';
 import {mountTouchFlight} from './touch-flight.js';
 import {mountVesselControls} from './vessel-controls-panel.js';
@@ -34,6 +37,7 @@ import {buildWorkshopBay, updateWorkshop} from './workshop-bay.js';
 import {loadAssets, renderThumbnails} from './asset-loader.js';
 import {holdIdleWork, idleWork} from './idle-work.js';
 import {warmShaders} from './warm-shaders.js';
+import {rehearse} from './craft-ahead.js';
 import {transitPending} from './transition-veil.js';
 import {rebuildCraft} from './craft-rebuild.js';
 import {skinsToMake} from './part-visuals.js';
@@ -125,6 +129,10 @@ wireHooks({
 });
 // Touch devices get body.touch (touch controls and layout); a mouse keeps the desktop layout.
 watchTouchDevice();
+// (Before anything else listens to the keyboard.)
+wireMapShift(orbitMapOpen, () => {
+  for (const code of throttleUp.codes) keys.delete(code);
+});
 mountTouchFlight($('#flightHud', 'div'));
 mountVesselControls($('#flightHud', 'div'));
 mountHandednessNotice($('#flightHud', 'div'));
@@ -300,6 +308,8 @@ async function afterBoot() {
     // Then the flight world itself (terrain caps, launch sites, vegetation), a stage a turn; a launch
     // before that builds the rest itself, as it always did.
     idleWork(() => buildTestWorldStep(state.universalTime));
+    // (Those of the hall first, then two crafts as they are made there, then the rest.)
+    rehearse();
     warmShaders();
     await renderThumbnails(
       (type, url) => {

@@ -168,6 +168,9 @@ const bulkOf = (part: Shaped): number => {
   const {size, leg} = spec(part);
   return Math.hypot(size[0], size[1] / 2 + (leg?.reach ?? size[1] / 2), size[2]) / 2;
 };
+/** Lane D: whether a part that is made has its detailed model fetched (craft-ahead.ts makes some that nobody sees). */
+let fetches = true;
+export const fetchFine = (on: boolean): void => void (fetches = on);
 /**
  * Registers a part's visual `root` (its model clone `visual` somewhere below it), dressed. `attached` runs when the
  * detailed meshes of a hero part have joined: nodes only they have exist from then on.
@@ -218,7 +221,7 @@ export function fitDetail(
     }
     if (twofold) d.coarse.push(mesh);
   });
-  if (twofold) requestFineModel(part.type);
+  if (twofold && fetches) requestFineModel(part.type);
   drawn.add(d);
 }
 /** Hangs the detailed meshes into the groups of the light model's nodes. */

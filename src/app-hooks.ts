@@ -35,7 +35,8 @@ export type AppHooks = {
   cancelPlacement: () => void;
   checkpoint: () => void;
   setBay: (b: string) => void;
-  loadData: (data: SavedCraftInput) => void;
+  /** `then`: once it stands in the hall, which is a moment later (craft-ahead.ts). */
+  loadData: (data: SavedCraftInput, then?: () => void) => void;
   frame: () => void;
   updateWorkshop: () => void;
   renderInterferences: () => void;

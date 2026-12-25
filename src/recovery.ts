@@ -8,6 +8,9 @@ export const chuteNames = {
   cut: '切離し済み'
 };
 export type ChuteStatus = keyof typeof chuteNames;
+/** What a chute is doing, in a word; one that has come down says where. */
+export const chuteName = (status: ChuteStatus, afloat: boolean): string =>
+  status === 'landed' && afloat ? '着水' : chuteNames[status];
 export interface ParachuteState {
   status: ChuteStatus;
   fraction: number;
@@ -19,6 +22,21 @@ export interface ParachuteConditions {
   density: number;
 }
 const waitReasons = new WeakMap<ParachuteState, string>();
+/**
+ * On the water a craft is never `landed`. Its chute is down once the craft has floated for a second no faster than this
+ * (m/s): under a canopy it comes down at five or more, and the plunge and the first bounce are quicker than that too.
+ */
+export const CALM = {speed: 1.5, seconds: 1};
+/** How long the craft of a chute has floated so (s). Not kept in a save: after loading it takes that second again. */
+const calm = new WeakMap<ParachuteState, number>();
+/** Lets the canopies of a craft at rest go: they carry nothing any more. */
+export function settleChutes(chutes: ReadonlyMap<string, ParachuteState>): void {
+  for (const state of chutes.values())
+    if (state.fraction > 0 && state.status !== 'cut') {
+      state.status = 'landed';
+      state.fraction = 0;
+    }
+}
 /**
  * The fastest (m/s) a parachute opens at, reefed and fully. At home, where it opens in dense air, that is 250 and
  * 80; in thin air the push of the wind (Pa) allows more, up to about twice and once the speed of sound there.
@@ -47,14 +65,24 @@ export function hangsFromChute(f: {chutes: ReadonlyMap<string, ParachuteState>})
 }
 export function parachuteStep(
   state: ParachuteState,
-  {altitude, speed, vertical, density, landed}: ParachuteConditions & {landed: boolean},
+  {
+    altitude,
+    speed,
+    vertical,
+    density,
+    landed,
+    afloat = false
+  }: ParachuteConditions & {landed: boolean; afloat?: boolean},
   dt: number
 ): void {
   if (state.status === 'cut') {
     state.fraction = 0;
     return;
   }
-  if (landed && state.fraction > 0) {
+  const still = afloat && speed < CALM.speed ? (calm.get(state) ?? 0) + dt : 0;
+  if (still || calm.has(state)) calm.set(state, still);
+  const down = landed || still >= CALM.seconds;
+  if (down && state.fraction > 0) {
     state.status = 'landed';
     state.fraction = 0;
     return;

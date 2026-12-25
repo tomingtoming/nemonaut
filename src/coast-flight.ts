@@ -24,6 +24,7 @@ import {pendingBurns, type BurnScheduleVessel} from './burn-schedule.js';
 import * as T from 'three';
 import {spec} from './catalog.js';
 import {isParked, type ParkedVessel} from './ground-rest.js';
+import {settleChutes, type ParachuteState} from './recovery.js';
 import {partCenter} from './aero.js';
 export {isParked} from './ground-rest.js';
 import {fleet, type FleetNode} from './fleet.js';
@@ -72,6 +73,7 @@ export interface CoastVessel
   heat: VesselHeatReading | null;
   charge: ChargeMap;
   observations: ObservationMap;
+  chutes?: ReadonlyMap<string, ParachuteState>;
   orbit?: OrbitState | null;
   lastThrust: number;
   engineThrust: Map<string, number>;
@@ -643,6 +645,8 @@ export function advanceWorldCoast(
       v.heat = u.heat;
       v.orbit = u.orbit;
       v.landed = u.parked;
+      // (On the water too, where the flight's own steps would need a second for it.)
+      if (u.parked && v.chutes) settleChutes(v.chutes);
       v.landedTime = u.parked ? Math.max(0.500001, v.landedTime) + dt : 0;
       v.lastThrust = 0;
       v.engineThrust.clear();

@@ -68,6 +68,14 @@ const vec4s = (n: number) => Array.from({length: n}, () => new T.Vector4());
 let atlases = 0;
 /** A texture uniform that is filled in by set(). */
 const textureSlot = (): {value: T.Texture | null} => ({value: null});
+/** Which lines of a rocket's lettering run down its side. */
+function hungDown(marks: readonly PlacedMark[]) {
+  const hung = (what: PlacedMark['what']) => marks.some(m => m.what === what && m.face === 'rocket');
+  return {name: hung('name'), number: hung('number')};
+}
+/** Lane D: draws the lettering of a craft that is about to be shown; its look then has it at hand. */
+export const prepareLettering = ({name, number}: Livery, {marks = []}: LiveryFrame): void =>
+  letteringAtlas(name, number, hungDown(marks)).texture.dispose();
 export class LiveryLook {
   /** Shared by every material in this livery: values are written in place. */
   readonly uniforms = {
@@ -93,6 +101,8 @@ export class LiveryLook {
     buildPanel: {value: new T.Vector4()},
     liveryWear: {value: 0}
   };
+  /** The materials whose programs are made for the way this craft is built (skin-material.ts). */
+  readonly worn = new Set<T.Material>();
   private atlas: LetteringAtlas | null = null;
   private written = '';
   constructor(livery: Livery, frame: LiveryFrame) {
@@ -119,8 +129,7 @@ export class LiveryLook {
       u.zoneMore.value[i].set(bend?.by ?? 0, bend?.from ?? 0, bend?.ahead ? -1 : 1, z.quarters ?? 0);
       u.zoneUse.value[i].set(z.on, SLOTS[z.slot], z.flat ? 1 : 0, z.wet ? 1 : z.broken ? 2 : 0);
     });
-    const hung = (what: PlacedMark['what']) => marks.some(m => m.what === what && m.face === 'rocket'),
-      down = {name: hung('name'), number: hung('number')},
+    const down = hungDown(marks),
       wanted = [
         livery.name,
         livery.number,
@@ -138,6 +147,8 @@ export class LiveryLook {
     u.markCount.value = Math.min(MAX_MARKS, marks.length);
     marks.slice(0, MAX_MARKS).forEach((m, i) => this.mark(m, i, livery, atlas));
     const build = BUILD[scheme.kind];
+    // A craft that has become another kind (a rocket on wheels): other programs.
+    if (u.craftBuild.value.x !== build) for (const m of this.worn) m.needsUpdate = true;
     u.craftBuild.value.set(build, frame.width, frame.length, frame.span);
     // Where the hull begins to be wrapped in foil, for a design that says so by one line across it.
     const wrapped =
@@ -236,23 +247,29 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
   p.coat = liveryCoat[0];
   p.ground = 1.0;
   vec4 f = vec4(q.x, abs(q.y), q.z, length(q.yz));
+  // (Every pixel of a craft goes through these two loops, and most zones and marks are nowhere near it: each is asked for
+  // no more than it takes to pass it over. On a phone they were the dearest part of the skin.)
+  float alongPx = max(fwidth(q.x), 1e-5), quarter = f.y - abs(q.z), quarterPx = max(fwidth(quarter), 1e-5);
   for (int i = 0; i < ${MAX_ZONES}; i++) {
     if (i >= zoneCount) break;
-    if ((int(zoneUse[i].x) & family) == 0) continue;
-    vec4 edge = zoneEdge[i], more = zoneMore[i];
-    float beyond = max(0.0, (q.x - more.y) * more.z);
-    float d = edge.y - abs(dot(zoneField[i], f) - edge.x + more.x * beyond * beyond);
-    float cover = paintEdge(d) * paintEdge(min(q.x - edge.z, edge.w - q.x));
-    if (zoneUse[i].w > 1.5) cover *= 1.0 - liveryBreak;
-    if (more.w != 0.0) cover *= paintEdge((abs(q.y) - abs(q.z)) * more.w);
-    int slot = int(zoneUse[i].y);
-    liveryWet = mix(liveryWet, zoneUse[i].w > 0.5 && zoneUse[i].w < 1.5 ? max(d, 0.0) : -1.0, step(0.5, cover));
-    p.color = mix(p.color, max(liveryColor[slot] * (1.0 - 0.82 * zoneUse[i].z), vec3(0.036)), cover);
+    vec4 edge = zoneEdge[i];
+    float off = dot(zoneField[i], f) - edge.x, bend = zoneMore[i].x;
+    if (bend != 0.0) { float beyond = max(0.0, (q.x - zoneMore[i].y) * zoneMore[i].z); off += bend * beyond * beyond; }
+    float d = edge.y - abs(off), cover = paintEdge(d);
+    if (cover <= 0.0) continue;
+    vec4 use = zoneUse[i];
+    if ((int(use.x) & family) == 0) continue;
+    cover *= clamp(0.5 + min(q.x - edge.z, edge.w - q.x) / alongPx, 0.0, 1.0);
+    if (use.w > 1.5) cover *= 1.0 - liveryBreak;
+    if (zoneMore[i].w != 0.0) cover *= clamp(0.5 + quarter * zoneMore[i].w / quarterPx, 0.0, 1.0);
+    int slot = int(use.y);
+    bool whole = cover > 0.5;
+    if (cover >= 0.5) liveryWet = use.w > 0.5 && use.w < 1.5 ? max(d, 0.0) : -1.0;
+    p.color = mix(p.color, max(liveryColor[slot] * (1.0 - 0.82 * use.z), vec3(0.036)), cover);
     p.ground = mix(p.ground, slot == 0 ? 1.0 : 0.0, cover);
-    vec4 coat = liveryCoat[slot];
     // Anti-glare paint: black and flat whatever the finish.
-    if (zoneUse[i].z > 0.5) coat = vec4(0.85, 0.0, 0.0, 0.0);
-    p.coat = vec4(mix(p.coat.xyz, coat.xyz, cover), cover > 0.5 ? coat.w : p.coat.w);
+    vec4 coat = use.z > 0.5 ? vec4(0.85, 0.0, 0.0, 0.0) : liveryCoat[slot];
+    p.coat = vec4(mix(p.coat.xyz, coat.xyz, cover), whole ? coat.w : p.coat.w);
   }
   // One read of the lettering for all marks: the last one that covers the point.
   int hit = -1;
@@ -261,7 +278,10 @@ Paint liveryPaint(vec3 q, float up, int family, float marks) {
   float side = sign(family == 4 ? up : q.y);
   for (int i = 0; i < ${MAX_MARKS}; i++) {
     if (i >= markCount) break;
-    vec4 use = markUse[i], box = markBox[i];
+    vec4 box = markBox[i];
+    // (Along the craft none reaches farther than its half length and height together, plate and all.)
+    if (abs(q.x - box.x) > box.z + box.w) continue;
+    vec4 use = markUse[i];
     if ((int(use.x) & family) == 0) continue;
     // Along and across as the reader sees them: flank (from port: aft to the right), rocket (from the front:
     // reading down, or upright), wing (from above, on the starboard one, tops of the letters forward). On a hull

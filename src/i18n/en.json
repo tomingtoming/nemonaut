@@ -5195,7 +5195,6 @@
  "付けるマークを選んでください。付いているものはタップで選べます": "Choose a mark to put on, or tap one that is on the craft",
  "付けるマークを選んでください。付いているものはクリックで選べます": "Choose a mark to put on, or click one that is on the craft",
  "12文字まで": "Up to 12 characters",
- "ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックでマニューバ · 噴射の印をドラッグで軌道に沿って移動・色付きの丸でΔv調整（Shiftで微調整） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示・名前の変更 · 「◆ 機体」をクリックで操縦中の機体の名前": "Drag or arrow keys to rotate · Wheel or PageUp/PageDown to zoom · Double-click a body to center · Click an orbit to plan · Drag the burn marker along the orbit, drag the coloured circles to change Δv (Shift for fine adjustment) · Click another craft to select it ([ ] to step through them): switch control, target, center, rename · Click \"◆ Craft\" for the name of the craft you fly",
  "操縦中 · ": "In control · ",
  "名前を変える": "Rename",
  "名前か、横の鉛筆を": "The name, or the pencil beside it: ",
@@ -5718,5 +5717,13 @@
  "SASを切ると続きます": "Switch the SAS off to go on",
  "SASを切る（T）と続きます": "Switch the SAS off (T) to go on",
  "熱で止まる前に電力が切れて、観測が終わりました。着地したらSASを切ると、電力が長もちします。": "The electricity ran out before the heat stopped it. Switch the SAS off after landing and it lasts longer.",
- "（乗員は戻ってこられません）": " (the crew will not come back)"
+ "（乗員は戻ってこられません）": " (the crew will not come back)",
+ "ドラッグ・矢印キーで回転 · ホイール・PageUp/PageDownで拡大縮小 · 天体をダブルクリックで中心へ · 軌道クリックでマニューバ · 噴射の印をドラッグで軌道に沿って移動・色付きの丸でΔv調整（Shiftで微調整） · Tab / Shift+Tabで天体と機体を順に表示（Enterでボタンへ、Escで地図へ戻る） · 他の機体をクリックで選択（[ ] で順に選択）：操縦の切り替え・目標・中心表示・名前の変更 · 「◆ 機体」をクリックで操縦中の機体の名前": "Drag or arrow keys to rotate · Wheel or PageUp/PageDown to zoom · Double-click a body to center · Click an orbit to plan · Drag the burn marker along the orbit, drag the coloured circles to change Δv (Shift for fine adjustment) · Tab or Shift+Tab to go round the bodies and craft (Enter for the buttons, Esc back to the map) · Click another craft to select it ([ ] to step through them): switch control, target, center, rename · Click \"◆ Craft\" for the name of the craft you fly",
+ "操縦中の機体": "The craft you fly",
+ "軌道マップで Tab / Shift+Tab": "On the map: Tab / Shift+Tab",
+ "次の / 前の天体・機体を地図の中心に表示。操縦中の機体、いまいる天体、その外へ、の順（残骸は飛ばす）": "Center the map on the next / previous body or craft: the craft you fly, the body it is at, then outward (wreckage is skipped)",
+ "軌道マップで Enter": "On the map: Enter",
+ "キーボードでボタンへ移る。そこでは Tab で次のボタンへ、Esc で地図へ戻る": "Go to the buttons by keyboard. There Tab goes to the next button and Esc back to the map",
+ "次の / 前の天体・機体を中心に表示。Enter でボタンへ移り、Esc で地図へ戻る": "Center on the next / previous body or craft. Enter goes to the buttons, Esc back to the map",
+ "地図の中心：": "Map center: "
 }
