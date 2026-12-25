@@ -29,6 +29,17 @@ test('On the way down it measures every 5 km; on the ground eight views go home,
   assert.equal(soundingReport(s).viewsHome, 2, 'a plain probe gets two home');
   for (let t = 0; t < 900; t++) s = soundingStep(s, 'oboro', 400, true, 1, 1);
   assert.equal(soundingReport(s).viewsHome, 8);
+  // Where pictures are really drawn, one that was not taken is not sent, however long it waits.
+  let few;
+  for (let t = 0; t < 1200; t++) {
+    few = soundingStep(few, 'oboro', 400, true, 1, 1);
+    few.shots = 4;
+  }
+  assert.deepEqual([soundingReport(few).viewsHome, soundingReport(few).viewsDue], [4, 8]);
+  few.shots = 5;
+  assert.equal(soundingReport(soundingStep(few, 'oboro', 400, true, 1, 130)).viewsHome, 5);
+  assert.deepEqual(readSounding(few), few);
+  assert.equal(readSounding({...few, shots: 9}), null);
   const all = soundingReport(s);
   s = soundingStep(s, 'oboro', 400, true, 0, 600);
   assert.deepEqual(soundingReport(s), all, 'nothing without electricity');
@@ -118,4 +129,17 @@ test('A shield that breaks at touchdown is told on the card of the landing: the 
     o.lines.join()
   );
   assert.equal(flightOutcome({...base, failure: {type: 'wing', cause: 'impact', speed: 12}}).kind, 'crashed');
+});
+test('A probe whose electricity ran out is not told that the heat ended its work', () => {
+  const moon = satelliteById(OBORO.id),
+    report = soundingReport({bodyId: 'oboro', from: 9e4, lowest: 400, stood: 737, readings: 1e4, views: 600}),
+    ends = starved =>
+      flightOutcome({
+        ...{crashed: true, settled: null, flew: true, reached: new Set(), maxAltitude: 1e5, time: 9000},
+        ...{chute: true, chuteUsed: true, hotAir: true},
+        failure: {type: 'probeDeep', cause: 'thermal', speed: 0},
+        worked: {moon, stood: 737, report, longest: 0, starved}
+      }).lines.at(-1);
+  assert.match(ends(true), /電力が切れて/);
+  assert.match(ends(false), /400 K/);
 });

@@ -145,7 +145,7 @@ export function updateSurveyDock(f: Flight | null, parent: HTMLElement, covered:
   const s = soundingOf(f);
   if (s) heard = {flight: f, report: soundingReport(s)};
   const report = reportOf(f),
-    wanted = !!report && report.viewsTaken > 0 && !covered && (f.landed || f.crashed);
+    wanted = !!report && report.viewsDue > 0 && !covered && (f.landed || f.crashed);
   if (!report || !wanted) {
     if (dock && !dock.box.hidden) dock.box.hidden = true;
   } else {

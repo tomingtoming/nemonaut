@@ -13,6 +13,8 @@ export interface SkinOpening {
   halfWidth: number;
   halfLength: number;
   corner: number;
+  /** Height over the plane from which on a skin that looks up is the upper side of the craft: it stays whole. */
+  upper?: number;
 }
 /** How far below and above the mounting plane a skin still belongs to the opening: a belly curves, a wing has an upper side. */
 const BELOW = 0.45,
@@ -21,13 +23,13 @@ const BELOW = 0.45,
   FACING = 0.55;
 const VERTEX = '\nvarying vec3 vOpeningPos;\nvarying vec3 vOpeningNrm;\n',
   VERTEX_MAIN = '\nvOpeningPos = position;\nvOpeningNrm = normal;\n',
-  /** Rounded rectangle; the band of heights keeps a wing's upper skin whole, the slope a duct's side walls. */
+  /** Rounded rectangle; the band of heights keeps the upper skin of a wing or a body whole, however thin it is, the slope a duct's side walls. */
   test = (count: number) => `
 for (int i = 0; i < ${count}; i++) {
   vec3 q = (openingPlace[i] * vec4(vOpeningPos, 1.0)).xyz;
   if (q.y < -${BELOW} || q.y > ${FACING}) continue;
   float up = (openingPlace[i] * vec4(normalize(vOpeningNrm), 0.0)).y;
-  if (abs(up) < 0.2 || (up > 0.0 && q.y > ${ABOVE})) continue;
+  if (abs(up) < 0.2 || (up > 0.0 && q.y > openingSize[i].w)) continue;
   vec2 d = abs(q.xz) - openingSize[i].xy + openingSize[i].z;
   if (length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) < openingSize[i].z) discard;
 }
@@ -84,7 +86,7 @@ export function cutSkin(skin: T.Object3D, openings: readonly SkinOpening[]) {
       hole.max.set(o.halfWidth, FACING, o.halfLength);
       if (!box.intersectsBox(hole)) continue;
       places.push(own);
-      sizes.push(new T.Vector4(o.halfWidth, o.halfLength, o.corner, 0));
+      sizes.push(new T.Vector4(o.halfWidth, o.halfLength, o.corner, Math.min(ABOVE, o.upper ?? ABOVE)));
     }
     if (!places.length) return;
     const material: T.Material | T.Material[] = mesh.material;

@@ -160,7 +160,7 @@ export interface GuideInput {
   /** Seconds until the heat of its air stops the electronics (heat-clock.ts). */
   clock?: number | undefined;
   /** The views a probe has sent home from the ground of another planet (sounding.ts). */
-  views?: {home: number; of: number} | undefined;
+  views?: {home: number; of: number; starved: boolean} | undefined;
   /** The air a probe measures on its way down, in words. */
   measured?: string | undefined;
   /** The path about the Moon while the craft is in its sphere; null elsewhere. */
@@ -332,7 +332,8 @@ function sightPrompt(i: GuideInput): GuidePrompt | null {
     i.viewed?.has(sight) ? null : {key: 'V', text, sight};
   if (i.moon === 'passing' && i.vertical < 0)
     return offer('moon', 'モナカへ落ちていくところ。ひと押しで、モナカを背にした機体が見えます');
-  if (i.moon || i.apoapsis < MOON_WARD || i.altitude < SPACE_ALTITUDE) return null;
+  // (On the way between the planets no moon of home is ahead.)
+  if (i.moon || i.voyage || i.apoapsis < MOON_WARD || i.altitude < SPACE_ALTITUDE) return null;
   // The way's length, in that to the Moon.
   const far = edgeHeight(i.about ?? MOON) / edgeHeight(MOON),
     home = !!i.reached?.has('moon-arrival'),
@@ -617,6 +618,14 @@ function moonGoal(i: GuideInput, reached: ReadonlySet<Milestone>): Goal {
           : i.chuteLost
             ? 'パラシュートを失いました。モナカの地上へは、もう安全に降りられません'
             : 'パラシュートがないと、モナカの熱い地上へは降りられません';
+    if (i.moon === 'landed' && i.views?.starved)
+      return {
+        text:
+          'モナカの観測が、電力切れで止まっています。' +
+          (i.touch ? 'SASを切ると続きます' : 'SASを切る（T）と続きます'),
+        action: null,
+        done: false
+      };
     if (i.moon === 'landed')
       return {
         text:

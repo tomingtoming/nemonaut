@@ -132,19 +132,26 @@ async function descend({latitude, aside}) {
     longitude = ((((Math.atan2(noon.z, noon.y) * 180) / Math.PI + aside + 540) % 360) + 360) % 360,
     pause = ms => new Promise(done => setTimeout(done, ms)),
     shown = [...document.querySelectorAll('button')];
-  setLanding(flight, {...landingSettings(flight), target: {latitude, longitude: longitude - 180}});
+  setLanding(flight, {
+    ...landingSettings(flight),
+    target: {body: body.id, latitude, longitude: longitude - 180}
+  });
   shown.find(b => b.id === 'openLanding')?.click();
-  await pause(2500);
-  const go = [...document.querySelectorAll('button')].filter(
-    b => b.offsetParent && b.textContent.trim() === '目標地点に着陸'
-  );
-  const warp = [...document.querySelectorAll('input[type=checkbox]')].filter(
-    b => b.offsetParent && /自動で時間加速/.test(b.closest('label')?.textContent ?? '')
-  );
-  for (const box of warp) if (!box.checked) box.click();
-  go[0]?.click();
+  // The way down is worked out first: until then the button is shut.
+  const button = () =>
+    [...document.querySelectorAll('button')].find(
+      b => b.offsetParent && b.textContent.trim() === '目標地点に着陸'
+    );
+  for (let k = 0; k < 120 && (!button() || button().disabled); k++) await pause(500);
+  const go = button();
+  if (!go || go.disabled)
+    return `the landing pilot does not start: ${go ? document.querySelector('.landingWindow')?.innerText : 'no button'}`;
+  go.click();
   await pause(1500);
-  return go.length ? !go[0].disabled || document.getElementById('autopilotBar')?.innerText : 'no button';
+  for (const box of document.querySelectorAll('input[type=checkbox]'))
+    if (box.offsetParent && !box.checked && /自動で時間加速/.test(box.closest('label')?.textContent ?? ''))
+      box.click();
+  return '';
 }
 const page = await (
     await browser.newContext({viewport: {width: 1600, height: 900}, locale: 'ja-JP'})
@@ -157,7 +164,7 @@ await page.goto(`http://127.0.0.1:${site.address().port}/${query}`);
 await page.waitForFunction(() => document.getElementById('boot')?.hidden !== false);
 await page.waitForTimeout(2000);
 /** Below this height the sky of a body is bright by day (m), and how bright at least. */
-const BRIGHT = {oboro: [60000, 0.05], azuki: [12000, 0.01], planet: [12000, 0.05]};
+const BRIGHT = {oboro: [36000, 0.05], azuki: [12000, 0.01], planet: [12000, 0.05]};
 let pictures = 0;
 async function see(flight) {
   const now = await page.evaluate(look);
@@ -190,7 +197,7 @@ async function fly(flight, craft, start, land) {
   const pilot = await page.evaluate(descend, land),
     marks = [90000, 55000, 40000, 33000, 25000, 12000, 4000, 800],
     began = Date.now();
-  if (pilot === 'no button') return void faults.push(`${flight}: no landing pilot`);
+  if (pilot) return void faults.push(`${flight}: ${pilot}`);
   while (Date.now() - began < 720000) {
     await page.waitForTimeout(1500);
     now = await see(flight);

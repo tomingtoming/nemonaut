@@ -77,14 +77,7 @@ export class Grid {
     for (const [i, row] of rows.entries())
       for (const [j, v] of row.entries()) {
         const n = v.n ?? this.slant(rows, i, j, turned);
-        this.position.push(v.p.x, v.p.y, v.p.z);
-        this.normal.push(n.x, n.y, n.z);
-        this.skin.push(...(v.skin ?? NOWHERE));
-        this.seam.push(...(v.seam ?? FAR));
-        this.tone.push(zone, Math.min(1, Math.max(0.02, v.ao ?? 1)));
-        this.girth.push(v.girth ?? 0);
-        this.feature.push(...(v.feature ?? [0, 0, 0, 1]));
-        this.featured ||= !!v.feature;
+        this.vertex(v, n, zone);
       }
     for (let i = 0; i + 1 < rows.length; i++)
       for (let j = 0; j + 1 < wide; j++) {
@@ -93,6 +86,23 @@ export class Grid {
         this.triangle(a, b, a + wide + 1);
         this.triangle(a, a + wide + 1, c);
       }
+  }
+  private vertex(v: SkinVertex, n: T.Vector3, zone: number) {
+    this.position.push(v.p.x, v.p.y, v.p.z);
+    this.normal.push(n.x, n.y, n.z);
+    this.skin.push(...(v.skin ?? NOWHERE));
+    this.seam.push(...(v.seam ?? FAR));
+    this.tone.push(zone, Math.min(1, Math.max(0.02, v.ao ?? 1)));
+    this.girth.push(v.girth ?? 0);
+    this.feature.push(...(v.feature ?? [0, 0, 0, 1]));
+    this.featured ||= !!v.feature;
+  }
+  /** Adds a sheet of any outline: its points, which bring their normals, and three numbers of them to a triangle. */
+  patch(points: readonly (SkinVertex & {n: T.Vector3})[], triangles: readonly number[], zone: number) {
+    const base = this.position.length / 3;
+    for (const v of points) this.vertex(v, v.n, zone);
+    for (let i = 0; i + 2 < triangles.length; i += 3)
+      this.triangle(base + triangles[i], base + triangles[i + 1], base + triangles[i + 2]);
   }
   /** Adds a flat convex piece, seen from the side its points run anticlockwise on. */
   fan(piece: readonly SkinVertex[], zone: number) {

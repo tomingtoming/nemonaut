@@ -6,17 +6,10 @@
 import * as T from 'three';
 import {spec} from './catalog.js';
 import {legFold} from './landing-gear.js';
-import type {Shaped} from './shape.js';
+import {foldedLeg, gearRoom, neighbours, type Around, type LegPart} from './gear-room.js';
 import {SkinField} from './skin-field.js';
 import {cutSkin, type SkinOpening} from './skin-openings.js';
 
-interface LegPart extends Shaped {
-  id: string;
-  p: readonly number[];
-  r: readonly number[];
-  parent?: string | null;
-  attachment?: {mode: string};
-}
 /** Two members with a knee between a fixed end and a moving one. */
 interface Linkage {
   a: T.Object3D;
@@ -50,7 +43,11 @@ interface Leg {
   extra: number;
   /** How far it goes straight up instead of swinging. */
   lift: number;
+  /** Brace and jack are left out where their knee comes over this height: a wing too thin for them. */
+  roof: number;
   swingY: number;
+  /** A leg that goes straight up: its strut and the rod of its slide with their heights in the swinging group, and the rod's own scale. */
+  mast: {node: T.Object3D; low: number; top: number; rod: boolean}[];
   /** Lid over the slot of a leg that lies in a wing: there only when it is up; till then the leg's own door shows. */
   panel: T.Object3D | null;
   /** 1 down, 0 up: as drawn now. */
@@ -120,7 +117,9 @@ export function makeGearLeg(
       angle: fold.angle,
       extra: 0,
       lift: fold.lift,
+      roof: Infinity,
       swingY: swing.position.y,
+      mast: fold.lift ? mastOf(body, slide) : [],
       collar,
       slide,
       slideY: slide.position.y,
@@ -160,6 +159,62 @@ export function makeGearLeg(
   o.userData.steeringVisual = steering;
   o.userData.rollingVisual = rolling;
   poseGearLeg(o);
+}
+/** Height range of an object's meshes over its own origin. */
+function rangeOf(node: T.Object3D): [number, number] {
+  node.updateMatrixWorld(true);
+  const box = new T.Box3().setFromObject(node, true),
+    y = node.getWorldPosition(new T.Vector3()).y;
+  return [box.min.y - y, box.max.y - y];
+}
+/**
+ * The strut of a leg that goes straight up, which would come out of the top of all but the largest body: it slides together.
+ * The rod is parted from the rest of its slide, which carries the wheels.
+ */
+function mastOf(strut: T.Object3D, slide: T.Object3D): Leg['mast'] {
+  const rod = new T.Group(),
+    [low, top] = rangeOf(slide),
+    from = low + 0.45 * (top - low);
+  rod.name = 'GearRod';
+  const inverse = slide.matrixWorld.clone().invert(),
+    m = new T.Matrix4();
+  for (const mesh of slide.getObjectsByProperty('isMesh', true)) {
+    if (!(mesh instanceof T.Mesh)) continue;
+    let node: T.Object3D | null = mesh;
+    while (node && node !== slide && !/Wheel/.test(node.name)) node = node.parent;
+    if (node !== slide) continue;
+    const geometry: T.BufferGeometry = mesh.geometry,
+      {index} = geometry,
+      at = geometry.getAttribute('position'),
+      above: number[] = [],
+      rest: number[] = [];
+    if (!index) continue;
+    m.multiplyMatrices(inverse, mesh.matrixWorld);
+    for (let i = 0; i < index.count; i += 3) {
+      const three = [0, 1, 2].map(k => index.getX(i + k)),
+        high = three.every(k => v.fromBufferAttribute(at, k).applyMatrix4(m).y > from);
+      (high ? above : rest).push(...three);
+    }
+    if (!above.length) continue;
+    const upper = mesh.clone(),
+      part = (list: number[]) => {
+        const own = geometry.clone();
+        own.setIndex(list);
+        return own;
+      };
+    upper.applyMatrix4(m.clone().multiply(mesh.matrix.clone().invert()));
+    upper.geometry = part(above);
+    mesh.geometry = part(rest);
+    upper.userData = {...mesh.userData, ownGeometry: true};
+    mesh.userData.ownGeometry = true;
+    rod.add(upper);
+  }
+  slide.add(rod);
+  const [a, b] = rangeOf(strut);
+  return [
+    {node: strut, low: a, top: b, rod: false},
+    {node: rod, low: from, top, rod: true}
+  ];
 }
 /** Other running gear that poses itself from the same steering and rolling groups (rover-wheel.ts). */
 const others = new WeakMap<T.Object3D, () => void>();
@@ -209,6 +264,18 @@ export function poseGearLeg(o: T.Object3D) {
   leg.slide.position.y = leg.slideY - out;
   leg.slide.rotation.y = steer;
   if (leg.collar) leg.collar.rotation.y = steer;
+  // Straight up under a low roof the strut stays behind and the rod slides into it.
+  for (const {node, low, top, rod} of leg.mast) {
+    const base = leg.swing.position.y + (rod ? leg.slide.position.y : 0);
+    if (rod) {
+      const share = T.MathUtils.clamp((leg.roof - base - low) / (top - low), 0.05, 1);
+      node.scale.y = share;
+      node.position.y = low * (1 - share);
+    } else {
+      const rest = Number((node.userData.rest ??= node.position.y));
+      node.position.y = rest - Math.max(0, base + rest + top + 0.08 - leg.roof);
+    }
+  }
   // The angle is that of a wheel as large as the box; a larger tyre turns by less for the same way.
   const turned = rolling.rotation.x - leg.rolled;
   leg.rolled = rolling.rotation.x;
@@ -230,9 +297,11 @@ export function poseGearLeg(o: T.Object3D) {
       bend = new T.Vector3(0, 0, Math.sign(leg.linkEnd.z || 1)).applyAxisAngle(UP, steer);
     lay(link, a, b, bend);
   }
+  let clear = true;
   if (leg.brace) {
     end.copy(leg.braceEnd).applyQuaternion(leg.swing.quaternion).add(leg.swing.position);
     lay(leg.brace, leg.brace.a.position.clone(), end.clone(), UP);
+    clear = knee.y < leg.roof - 0.05;
   }
   if (leg.jack) {
     const {body, rod, end: at, rest} = leg.jack;
@@ -255,7 +324,7 @@ export function poseGearLeg(o: T.Object3D) {
   if (leg.panel) leg.panel.visible = up;
   leg.swing.visible = !up;
   for (const piece of [leg.brace?.a, leg.brace?.b, leg.jack?.body, leg.jack?.rod])
-    if (piece) piece.visible = !up;
+    if (piece) piece.visible = !up && clear;
 }
 
 const v = new T.Vector3(),
@@ -289,9 +358,64 @@ function skinHeights(reach: number, field: Field, points: Float32Array, key: str
   if (heights.size > HEIGHTS) heights.delete(heights.keys().next().value ?? '');
   return result;
 }
-const STOWED = 0.055;
-/** Folds the leg so far that its wheels lie `STOWED` m inside the skin all over, whatever way it curves there. */
-function stow(leg: Leg, p: LegPart, reach: number, field: Field, key: string) {
+/**
+ * Folds a leg only so far that nothing of it comes out of the upper skin: as measured on the model itself, where the skin
+ * over it is low (`ceiling`: the height of the roof over a place).
+ */
+function settle(
+  o: T.Object3D,
+  leg: Leg,
+  away: number,
+  ceiling: (x: number, z: number) => number,
+  key: string
+) {
+  const {down} = leg,
+    known = settled.get(key);
+  if (known !== undefined) {
+    leg.extra = known;
+    return;
+  }
+  const inverse = new T.Matrix4(),
+    own = new T.Matrix4(),
+    q = new T.Vector3();
+  for (let turn = 0; turn < 4; turn++) {
+    let out = 0;
+    // (On its way it stands a little higher than at the end.)
+    for (const at of [0.0015, 0.3]) {
+      leg.down = at;
+      poseGearLeg(o);
+      leg.visual.updateWorldMatrix(true, true);
+      inverse.copy(leg.visual.matrixWorld).invert();
+      leg.swing.traverse(m => {
+        if (!(m instanceof T.Mesh)) return;
+        const geometry: T.BufferGeometry = m.geometry,
+          at = geometry.getAttribute('position');
+        own.multiplyMatrices(inverse, m.matrixWorld);
+        for (let i = 0; i < at.count; i += Math.max(1, Math.floor(at.count / 800))) {
+          q.fromBufferAttribute(at, i).applyMatrix4(own);
+          const above = q.y - ceiling(q.x, q.z),
+            // (By the trunnion it hardly gets lower.)
+            arm = leg.lift ? 1 : Math.hypot(q.x - leg.swing.position.x, q.z - leg.swing.position.z);
+          if (above > 0.03 && arm > 0.25 * away) out = Math.max(out, (above + 0.01) / arm);
+        }
+      });
+    }
+    if (!out) break;
+    leg.extra -= Math.min(0.3, out);
+  }
+  leg.down = down;
+  settled.set(key, leg.extra);
+  if (settled.size > HEIGHTS) settled.delete(settled.keys().next().value ?? '');
+}
+const settled = new Map<string, number>();
+const STOWED = 0.055,
+  /** No craft is higher (m) over a leg's mounting. */
+  HIGH = 12;
+/**
+ * Folds the leg so far that its wheels lie `STOWED` m inside the skin all over, whatever way it curves there; and less far by
+ * what would come out `over` the upper side.
+ */
+function stow(leg: Leg, p: LegPart, reach: number, field: Field, key: string, over: number) {
   const [width, height] = spec(p).size,
     radius = spec(p).leg?.tyre ?? height / 2,
     // The axle of a tyre larger than its box stands higher by so much.
@@ -300,7 +424,7 @@ function stow(leg: Leg, p: LegPart, reach: number, field: Field, key: string) {
     fold = legFold({type: p.type, shape: p.shape, p: [p.p[0], p.p[1], p.p[2]]}, true),
     points: number[] = [],
     bottoms: number[] = [];
-  if (!fold) return;
+  if (!fold) return 1;
   const flat = Math.abs(fold.axis.z) > 0.5,
     lying = Math.PI / 2 + (-fold.angle - Math.PI / 2),
     // The axle's middle when up, in the model's own frame (starboard: inboard is -X).
@@ -325,10 +449,72 @@ function stow(leg: Leg, p: LegPart, reach: number, field: Field, key: string) {
   let missing = 0;
   for (const [i, bottom] of bottoms.entries())
     missing = Math.max(missing, reach + skin[3 * i] + STOWED - bottom);
-  leg.extra = fold.lift ? missing : Math.min(0.3, missing / away);
+  leg.extra = fold.lift ? missing - over : Math.min(0.3, missing / away) - Math.min(0.35, over / away);
+  return away;
+}
+/** What holds the trunnion stands still in the bay: its upper corners end under the skin, however low that is there. */
+function trimTrunnion(o: T.Object3D, leg: Leg, reach: number, ceiling: (x: number, z: number) => number) {
+  const strut = leg.swing.getObjectByName('GearLeg'),
+    {down} = leg;
+  if (!strut || leg.lift) return;
+  leg.down = 1;
+  poseGearLeg(o);
+  leg.visual.updateWorldMatrix(true, true);
+  const inverse = leg.visual.matrixWorld.clone().invert();
+  strut.traverse(mesh => {
+    if (!(mesh instanceof T.Mesh) || mesh.userData.fitted) return;
+    const toLeg = inverse.clone().multiply(mesh.matrixWorld),
+      back = toLeg.clone().invert(),
+      source: T.BufferGeometry = mesh.geometry,
+      q = new T.Vector3();
+    let own: T.BufferGeometry | null = null;
+    for (let i = 0; i < source.getAttribute('position').count; i++) {
+      q.fromBufferAttribute(source.getAttribute('position'), i).applyMatrix4(toLeg);
+      const top = Math.max(reach, ceiling(q.x, q.z));
+      if (q.y <= top) continue;
+      own ??= source.clone();
+      q.setY(top).applyMatrix4(back);
+      own.getAttribute('position').setXYZ(i, q.x, q.y, q.z);
+    }
+    if (!own) return;
+    mesh.geometry = own;
+    mesh.userData.fitted = mesh.userData.ownGeometry = true;
+  });
+  leg.down = down;
+}
+/** The plates of a bay's roof are flat between their corners: they go down until none comes out between them. */
+function lowerRoof(geometry: T.BufferGeometry, from: number, ceiling: (x: number, z: number) => number) {
+  const at = geometry.getAttribute('position'),
+    {index} = geometry,
+    count = index ? index.count : at.count;
+  for (let turn = 0; turn < 6; turn++) {
+    let moved = false;
+    for (let i = 0; i + 2 < count; i += 3) {
+      const ids = [0, 1, 2].map(k => (index ? index.getX(i + k) : i + k)),
+        p = ids.map(k => new T.Vector3().fromBufferAttribute(at, k));
+      if (p.every(q => q.y < from)) continue;
+      let out = 0,
+        share: readonly number[] = [];
+      for (let a = 0; a <= 4; a++)
+        for (let b = 0; a + b <= 4; b++) {
+          const mix = (k: 'x' | 'y' | 'z') => (a * p[0][k] + b * p[1][k] + (4 - a - b) * p[2][k]) / 4;
+          const over = mix('y') - ceiling(mix('x'), mix('z'));
+          if (over <= out) continue;
+          out = over;
+          share = [a / 4, b / 4, 1 - (a + b) / 4];
+        }
+      // (Its corners are 25 mm under the skin.)
+      if (out < 0.015) continue;
+      moved = true;
+      // The corners beside that place, never below the frame round the opening.
+      for (const [k, q] of p.entries())
+        if (q.y > from && share[k] > 0.3) at.setY(ids[k], Math.max(from, q.y - out));
+    }
+    if (!moved) break;
+  }
 }
 /** The openings of a leg by the marks its model carries: GearCut0A and B are two corners, GearCut1 a second one. */
-function openingsOf(leg: Leg, within: {lo: number; hi: number} | null): SkinOpening[] {
+function openingsOf(leg: Leg, within: Limits | null): SkinOpening[] {
   const found: SkinOpening[] = [];
   for (let i = 0; ; i++) {
     const a = leg.visual.getObjectByName(`GearCut${i}A`)?.position,
@@ -336,18 +522,26 @@ function openingsOf(leg: Leg, within: {lo: number; hi: number} | null): SkinOpen
     if (!a || !b) return found;
     const x0 = Math.max(Math.min(a.x, b.x), within?.lo ?? -Infinity),
       x1 = Math.min(Math.max(a.x, b.x), within?.hi ?? Infinity);
-    if (x1 <= x0) continue;
+    const z0 = Math.max(Math.min(a.z, b.z), within?.aft ?? -Infinity),
+      z1 = Math.min(Math.max(a.z, b.z), within?.fore ?? Infinity);
+    if (x1 <= x0 || z1 <= z0) continue;
     found.push({
       place: leg.visual.matrixWorld.clone().multiply(new T.Matrix4().makeTranslation(0, a.y, 0)),
       x: (x0 + x1) / 2,
-      z: (a.z + b.z) / 2,
+      z: (z0 + z1) / 2,
       halfWidth: (x1 - x0) / 2,
-      halfLength: Math.abs(b.z - a.z) / 2,
+      halfLength: (z1 - z0) / 2,
       corner: 0.045
     });
   }
 }
 /** How far (m) over the mounting plane a skin may rise and still be what the leg's bay is let into. */
+interface Limits {
+  lo: number;
+  hi: number;
+  aft: number;
+  fore: number;
+}
 const WITHIN = 0.55,
   /** What the bay's frame needs beside its opening. */
   FRAME = 0.02;
@@ -355,7 +549,7 @@ const WITHIN = 0.55,
  * The bay stays inside what it is let into: under a narrow body its opening ends where the skin turns up into
  * the side wall. Null where it fits as modelled (as it does on every mounting it is meant for).
  */
-function narrowed(leg: Leg, reach: number, field: Field, key: string): {lo: number; hi: number} | null {
+function narrowed(leg: Leg, reach: number, field: Field, key: string): Limits | null {
   const known = limits.get(key);
   if (known !== undefined) return known;
   const skins = field(),
@@ -364,13 +558,31 @@ function narrowed(leg: Leg, reach: number, field: Field, key: string): {lo: numb
       return y !== null && y < reach + WITHIN && v.y < -0.2;
     };
   let lo = -Infinity,
-    hi = Infinity;
+    hi = Infinity,
+    aft = -Infinity,
+    fore = Infinity;
   for (let i = 0; ; i++) {
     const a = leg.visual.getObjectByName(`GearCut${i}A`)?.position,
       b = leg.visual.getObjectByName(`GearCut${i}B`)?.position;
     if (!a || !b) break;
     const x0 = Math.min(a.x, b.x),
       x1 = Math.max(a.x, b.x);
+    // Nor does it reach out over the end of a nose or the edge of a wing.
+    const [z0, z1] = [Math.min(a.z, b.z), Math.max(a.z, b.z)],
+      borne = (z: number) =>
+        [0.1, 0.5, 0.9].every(share => skins.over(x0 + share * (x1 - x0), z, reach - 2.5, v) !== null),
+      start = T.MathUtils.clamp(0, z0 + 0.02, z1 - 0.02);
+    if (borne(start))
+      for (const [edge, way] of [
+        [z0, -1],
+        [z1, 1]
+      ] as const) {
+        if (borne(edge)) continue;
+        let z = edge;
+        while (way * (z - start) > 0.02 && !borne(z)) z -= 0.02 * way;
+        if (way < 0) aft = Math.max(aft, z + FRAME);
+        else fore = Math.min(fore, z - FRAME);
+      }
     for (let k = 0; k <= 8; k++) {
       const z = a.z + ((b.z - a.z) * (0.3 + k)) / 8.6;
       // From the strut outwards; a stretch without any skin (between two bodies) is not looked into.
@@ -388,25 +600,29 @@ function narrowed(leg: Leg, reach: number, field: Field, key: string): {lo: numb
       }
     }
   }
-  const result = lo > -Infinity || hi < Infinity ? {lo, hi} : null;
+  const result =
+    lo > -Infinity || hi < Infinity || aft > -Infinity || fore < Infinity ? {lo, hi, aft, fore} : null;
   limits.set(key, result);
   if (limits.size > HEIGHTS) limits.delete(limits.keys().next().value ?? '');
   return result;
 }
-const limits = new Map<string, {lo: number; hi: number} | null>();
-/** A part and those whose skins go on from its own: its parent, their wings, the sections joined end to end. */
-function neighbours(parts: readonly LegPart[], mother: LegPart): LegPart[] {
-  const near = [mother, ...parts.filter(q => q.id === mother.parent)];
-  return [
-    ...near,
-    ...parts.filter(
-      q =>
-        !near.includes(q) &&
-        near.some(m => q.parent === m.id) &&
-        (q.shape?.kind === 'wing' || (q.shape?.kind === 'body' && q.attachment?.mode === 'node'))
-    )
-  ];
-}
+/** Height (m) of a bay as it was modelled, over its mounting. */
+const heightOf = (bay: T.Object3D): number => {
+    const known: unknown = bay.userData.height;
+    if (typeof known === 'number') return known;
+    let top = -Infinity,
+      low = Infinity;
+    bay.traverse(m => {
+      if (!(m instanceof T.Mesh)) return;
+      const geometry: T.BufferGeometry = m.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      top = Math.max(top, geometry.boundingBox?.max.y ?? -Infinity);
+      low = Math.min(low, geometry.boundingBox?.min.y ?? Infinity);
+    });
+    return (bay.userData.height = top - low);
+  },
+  lowest = new Map<string, number[]>(),
+  limits = new Map<string, Limits | null>();
 /** Lane D: the legs of a craft and all they are fitted to and cut into: these are made anew together. */
 export function gearFamilies(parts: readonly LegPart[]): Set<string> {
   const ids = new Set<string>();
@@ -423,10 +639,11 @@ export function gearFamilies(parts: readonly LegPart[]): Set<string> {
  * Lays the openings and doors of a craft's legs on the skins they hang from. Call it when the craft's objects are in
  * place; again for an object whose detailed level has just joined (`only`).
  */
-export function fitGearLegs(
-  parts: readonly LegPart[],
+export function fitGearLegs<P extends LegPart>(
+  parts: readonly P[],
   objectOf: (id: string) => T.Object3D | undefined,
-  only?: string
+  only?: string,
+  around?: Around<P>
 ) {
   const cuts = new Map<T.Object3D, SkinOpening[]>();
   for (const p of parts) {
@@ -443,8 +660,17 @@ export function fitGearLegs(
     // toward the body; one on the body may stand under the belly fairing, which its wings draw.
     const skins = family.map(q => objectOf(q.id)).filter(skin => skin !== undefined);
     for (const skin of skins) skin.updateWorldMatrix(true, true);
+    // (A skin of another level lies a little otherwise.)
+    let points = 0;
+    for (const skin of skins)
+      skin.traverse(m => {
+        if (!(m instanceof T.Mesh)) return;
+        const geometry: T.BufferGeometry = m.geometry;
+        points += geometry.getAttribute('position').count;
+      });
     const pose = JSON.stringify([
       p.type,
+      points,
       p.p.map((v, i) => +(v - mother.p[i]).toFixed(4)),
       p.r.map(v => +v.toFixed(4)),
       ...family.map(q => [
@@ -463,25 +689,51 @@ export function fitGearLegs(
       ));
     const within = narrowed(leg, reach, field, pose),
       fit = (x: number) => (within ? T.MathUtils.clamp(x, within.lo - 0.013, within.hi + 0.013) : x),
-      openings = openingsOf(leg, within);
+      fitZ = (z: number) => (within ? T.MathUtils.clamp(z, within.aft - 0.013, within.fore + 0.013) : z),
+      openings = openingsOf(leg, within),
+      room = gearRoom(p, parts, around);
     if (within) leg.visual.userData.narrowed = true;
     for (const skin of skins) cuts.set(skin, [...(cuts.get(skin) ?? []), ...openings]);
-    stow(leg, p, reach, field, pose);
-    // A wing is thin, and so are some bodies: the roof of a bay stays under their upper skin. Seen upside down, that skin is the first one.
+    const away = stow(leg, p, reach, field, pose, room.over);
     const onWing = mother.shape?.kind === 'wing';
-    const thin =
-      onWing || (mother.shape?.kind === 'body' && Math.min(mother.shape.front.h, mother.shape.rear.h) < 1.4);
     let above: SkinField | null = null;
     const ceiling = (x: number, z: number) => {
       above ??= new SkinField(
         skins,
         new T.Matrix4().makeScale(1, -1, 1).multiply(leg.visual.matrixWorld.clone().invert()),
-        new T.Box3(new T.Vector3(-4.5, -reach - 2.5, -4.5), new T.Vector3(4.5, -reach + 0.5, 4.5))
+        new T.Box3(new T.Vector3(-4.5, -reach - HIGH, -4.5), new T.Vector3(4.5, -reach + 0.5, 4.5))
       );
-      const top = above.over(x, z, -reach - 2.5, v);
+      let top = above.over(x, z, -reach - HIGH, v);
+      // Past the side of a body: as its skin would run on from the last of it that is there.
+      for (let i = 1; top === null && !onWing && i <= 25; i++) {
+        top = above.over(x - Math.sign(x) * 0.01 * i, z, -reach - HIGH, v);
+        if (top !== null) top = Math.min(-reach - 0.05, top + 0.01 * i * Math.abs(v.x / Math.min(-0.1, v.y)));
+      }
       // (Lane D: behind a wing, over its flap, the bay of a leg made for a body ends level with it.)
       return top === null ? (onWing && !/Twin|Bogie/.test(p.type) ? reach + 0.06 : Infinity) : -top - 0.025;
     };
+    // The upper skin stays whole, whatever lies under it, and the roof of the bay stays under that. (Lowest over each opening.)
+    let tops = lowest.get(pose);
+    if (!tops) {
+      tops = openings.map(o => {
+        let low = Infinity;
+        for (let i = -8; i <= 8; i++)
+          for (let k = -14; k <= 14; k++)
+            low = Math.min(low, ceiling(o.x + (i / 8) * o.halfWidth, o.z + (k / 14) * o.halfLength));
+        return low;
+      });
+      lowest.set(pose, tops);
+      if (lowest.size > HEIGHTS) lowest.delete(lowest.keys().next().value ?? '');
+    }
+    for (const [i, o] of openings.entries()) o.upper = tops[i] - reach - 0.03;
+    const modelled = leg.visual.getObjectByName('GearBay'),
+      thin = !!modelled && Math.min(...tops) < reach + heightOf(modelled) + WITHIN;
+    leg.roof =
+      room.over > 0 || room.humps.length || (leg.lift && thin)
+        ? Math.min(...foldedLeg(p).flatMap(q => (q.of === 'strut' ? [ceiling(q.x, q.z)] : [])))
+        : Infinity;
+    if (thin || room.humps.length) settle(o, leg, away, ceiling, pose + modelled?.userData.height);
+    if (room.humps.length) trimTrunnion(o, leg, reach, ceiling);
     for (const name of [
       'GearBay',
       'GearDoorL',
@@ -506,7 +758,10 @@ export function fitGearLegs(
           position = geometry.getAttribute('position'),
           at = new Float32Array(position.count * 2);
         for (let i = 0; i < position.count; i++) {
-          if (within) position.setX(i, fit(position.getX(i) + hinge) - node.position.x);
+          if (within) {
+            position.setX(i, fit(position.getX(i) + hinge) - node.position.x);
+            position.setZ(i, fitZ(position.getZ(i) + node.position.z) - node.position.z);
+          }
           at[2 * i] = position.getX(i) + node.position.x;
           at[2 * i + 1] = position.getZ(i) + node.position.z;
         }
@@ -541,6 +796,7 @@ export function fitGearLegs(
           ).normalize();
           normals.setXYZ(i, v.x, v.y, v.z);
         }
+        if (bay && thin && room.humps.length) lowerRoof(geometry, reach + 0.085, ceiling);
         geometry.computeBoundingBox();
         geometry.computeBoundingSphere();
         mesh.geometry = geometry;

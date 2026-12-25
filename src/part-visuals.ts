@@ -17,6 +17,7 @@ import {disposePierced} from './skin-openings.js';
 import {fitSaddles} from './saddles.js';
 import {makeSolarWing} from './solar-wing-visual.js';
 import {foldsUp, type SolarPart} from './solar-wings.js';
+import {bulgesOn} from './gear-room.js';
 import {fitGearLegs, hasGearLeg, makeGearLeg, poseGearLeg, setGearLeg} from './gear-legs.js';
 import {spec} from './catalog.js';
 import type {FlightPart, Flight} from './core.js';
@@ -121,6 +122,13 @@ function aroundKey(around: SkinSurroundings): string {
     around.glazed ? 'glazed' : '',
     around.runs ? 'run' + JSON.stringify(around.runs) : '',
     around.above ? 'above' + shapeKey(around.above) + JSON.stringify(around.stops ?? []) : '',
+    ...(around.bulges ?? []).map(
+      b =>
+        'bulge' +
+        [...b.toLeg.elements, ...b.humps.flatMap(h => [h.x, h.z, h.halfX, h.halfZ, h.high])]
+          .map(e => Math.round(e * 1e3) + 0)
+          .join()
+    ),
     ...(around.mounts ?? []).map(m => [m.x, m.z, m.radius].map(v => Math.round(v * 1e3)).join()),
     ...(around.bodies ?? []).flatMap(b => [
       shapeKey(b.shape),
@@ -290,6 +298,11 @@ export function surroundAll(parts: readonly FlightPart[]): ReadonlyMap<string, S
 }
 /** What stands against a part and shows in its skin (shape-mesh.ts). */
 export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): SkinSurroundings {
+  const around = standingAgainst(p, parts),
+    bulges = p.shape?.kind === 'wing' || p.shape?.kind === 'body' ? bulgesOn(p, parts, standingAgainst) : [];
+  return bulges.length ? {...around, bulges} : around;
+}
+function standingAgainst(p: FlightPart, parts: readonly FlightPart[]): SkinSurroundings {
   if (!p.shape) return {};
   if (p.shape.kind === 'wing') return wingSurroundings(p, p.shape.root, parts);
   if (p.shape.kind === 'cut') {
@@ -753,7 +766,8 @@ export function makePartVisual(
   // Hero parts: the detailed level joins this visual when it has been fetched.
   fitDetail(o, visual, p, () => {
     if (o.userData.gimbal instanceof T.Object3D) fitActuators(o.userData.gimbal, visual);
-    if (hasGearLeg(o)) fitGearLegs(state.flight?.parts ?? state.parts, id => objects.get(id), p.id);
+    if (hasGearLeg(o))
+      fitGearLegs(state.flight?.parts ?? state.parts, id => objects.get(id), p.id, skinSurroundings);
     fitSaddles(state.flight?.parts ?? state.parts, id => objects.get(id), p.id);
     wearHistoryOf(o, p, parts);
   });

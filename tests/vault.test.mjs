@@ -7,6 +7,7 @@ import {AZUKI, OBORO, PRIMARY} from '../dist/bodies.js';
 import {part, preset, spec} from '../dist/catalog.js';
 import {advanceCoastFleet} from '../dist/coast-flight.js';
 import {Flight} from '../dist/core.js';
+import {crewed} from '../dist/fleet.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
 import {flightAlerts} from '../dist/flight-prompt.js';
 import {groundTime, heatClock, hotGround, landsWith, touchdownSpeed} from '../dist/heat-clock.js';
@@ -120,4 +121,8 @@ test('What is said before the descent is what the clock says at touchdown; a cra
   };
   // Flown as well: 3130 s.
   assert.ok(Math.abs(groundTime(f.parts, OBORO, cold) - 3130) < 200);
+});
+test('Nobody sits in the deep probe', () => {
+  assert.equal(crewed({parts: deep(), crashed: false}), false);
+  assert.equal(crewed({parts: preset('lunar-return'), crashed: false}), true);
 });

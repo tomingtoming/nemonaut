@@ -52,7 +52,7 @@ import {altitudeText, mapRows, untilText} from './map-rows.js';
 import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
 import {autopilotStatus} from './autopilot-status.js';
 import {groundMarks, groundPicked, pickingGround} from './landing-map.js';
-import {AZUKI_PLACES} from './azuki-places.js';
+import {NAMED_PLACES, hasPlaces} from './named-places.js';
 import {pointBelow, pointPosition, standsIn, type SurfacePoint} from './surface-point.js';
 import {warpingToPoint, warpToPoint} from './auto-warp-ui.js';
 import {POINT_LEAD, type WarpPoint} from './auto-warp.js';
@@ -2080,9 +2080,9 @@ export function mountFlightMap(
       if ((satelliteById(b.id)?.orbitRadius ?? Infinity) * scale > 12)
         want('body:' + b.id, x, y + Math.max(2, r) + 4, b.name, '#bdc8d5', 0, 1);
       // The named places on the side one sees, once the ball is large enough to have room for them.
-      if (b.id === 'azuki' && r > PLACES_FROM) {
+      if (hasPlaces(b.id) && r > PLACES_FROM) {
         const middle = project(pos)[2];
-        for (const place of AZUKI_PLACES)
+        for (const place of NAMED_PLACES.filter(p => p.landing.body === b.id))
           for (const [i, label] of place.labels.entries()) {
             const [px, py, depth] = project(pointPosition(label, time));
             if (depth <= middle || px < 4 || py < 4 || px > w - 4 || py > h - 4) continue;

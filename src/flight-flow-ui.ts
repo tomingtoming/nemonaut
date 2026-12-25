@@ -108,7 +108,7 @@ interface Memory {
   given: ReadonlySet<Milestone> | null;
   news: {text: string; since: number | null} | null;
   /** What its probe has done on another planet, as last seen; undefined before the first look. */
-  sounding?: {moon: Satellite; stood: number; report: SoundingReport} | null;
+  sounding?: {moon: Satellite; stood: number; report: SoundingReport; starved: boolean} | null;
   /** The longest that one had worked there before this one (s). */
   longest?: number;
   /** The burn at the top of the climb runs (climb-coach.ts). */
@@ -219,8 +219,10 @@ function reachedBefore(f: Flight): Set<Milestone> {
 /** The views that are home, once it looks round from the ground of another planet. */
 function viewsHome(f: Flight): GuideInput['views'] {
   const s = f.landed ? soundingOf(f) : null;
-  return s ? {home: soundingReport(s).viewsHome, of: SOUNDING.views} : undefined;
+  return s ? {home: soundingReport(s).viewsHome, of: SOUNDING.views, starved: starved(f)} : undefined;
 }
+/** The electricity is gone: nothing is measured or sent. */
+const starved = (f: Flight): boolean => f.landed && !((f.telemetry.power?.ratio ?? 1) > 0);
 /** Says what the probe sends home, and keeps how long it worked. */
 function followSounding(f: Flight, m: Memory): void {
   const s = f.crashed ? null : soundingOf(f),
@@ -240,7 +242,7 @@ function followSounding(f: Flight, m: Memory): void {
   }
   const report = soundingReport(s),
     news = m.sounding === undefined ? null : soundingNews(m.sounding?.report ?? null, report, moon);
-  m.sounding = {moon, stood: s.stood, report};
+  m.sounding = {moon, stood: s.stood, report, starved: starved(f)};
   if (news) notify(news, 'milestone');
 }
 /** Adds what this moment proves; the greatest new one is told at once, or when the engine has stopped. */

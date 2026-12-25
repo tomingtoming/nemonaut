@@ -38,17 +38,19 @@ export const surveyOf = (f: Flight | null | undefined): Survey | null =>
 /** Which picture is to be taken in this frame; null for none. */
 export function shotDue(f: Flight, warp: number, now: number): Shot | null {
   if (survey && survey.flight !== f) survey = null;
+  const s = f.observations.size ? soundingOf(f) : null;
+  // Whatever the warp: a picture that is not taken cannot be sent.
+  if (s) s.shots = survey?.bodyId === s.bodyId ? survey.pictures.length : 0;
   if (reading || programs === 'soon' || warp !== 1 || !f.landed || f.crashed || now - last < PACE)
     return null;
-  const s = soundingOf(f),
-    body = satelliteById(s?.bodyId);
+  const body = satelliteById(s?.bodyId);
   if (!s || !body || (f.telemetry.surfaceSpeed ?? 0) > 0.3) return null;
   if (survey?.bodyId !== body.id) {
     survey = {flight: f, bodyId: body.id, pictures: []};
     programs = 'no';
   }
   const taken = survey.pictures.length;
-  if (taken >= soundingReport(s).viewsTaken) return null;
+  if (taken >= soundingReport(s).viewsDue) return null;
   const probe = f.parts.find(p => spec(p).surfaceObservation && f.observations.get(p.id)?.sounding === s);
   return (probe && surveyShots(f, probe.id, body, f.universalTime, SUNLIGHT)[taken]) ?? null;
 }

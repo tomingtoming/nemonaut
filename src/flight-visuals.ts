@@ -28,7 +28,8 @@ import {
   updateStrutVisual,
   updateRCSVisual,
   updateScrewVisual,
-  updateWingSurfaces
+  updateWingSurfaces,
+  skinSurroundings
 } from './part-visuals.js';
 import {fitPylonFairings, updateFan} from './turbofan-visuals.js';
 import {flightDresser} from './workshop-livery.js';
@@ -70,7 +71,12 @@ export function updateDebrisVisuals(root: Flight, now: number) {
         id => built.children.find(o => o.userData.partId === id),
         () => cloneModel('intake-face')
       );
-      fitGearLegs(f.parts, id => built.children.find(o => o.userData.partId === id));
+      fitGearLegs(
+        f.parts,
+        id => built.children.find(o => o.userData.partId === id),
+        undefined,
+        skinSurroundings
+      );
       fitSaddles(f.parts, id => built.children.find(o => o.userData.partId === id));
       testWorld.add(group);
       drawInPools(group);

@@ -11,7 +11,7 @@ export const SOUNDING = {
   level: 5000,
   /** Views of the look round, and the seconds between two. */
   views: 8,
-  viewEvery: 2,
+  viewEvery: 1,
   /** Seconds between two readings of the air on the ground. */
   readEvery: 300,
   /** Seconds it takes to send one reading and one view. */
@@ -29,12 +29,16 @@ export interface Sounding {
   /** Seconds spent on sending readings, and views. */
   readings: number;
   views: number;
+  /** Pictures that are really taken (survey-camera.ts): no other can be sent. Left out where nobody draws them. */
+  shots?: number;
 }
 export interface SoundingReport {
   /** Levels measured on the way down; readings with those of the ground. */
   levels: number;
   readings: number;
   readingsHome: number;
+  /** Views whose time has come, and those of them that are taken. */
+  viewsDue: number;
   viewsTaken: number;
   viewsHome: number;
   /** The view on its way (0..1); 0 while none is. */
@@ -43,12 +47,14 @@ export interface SoundingReport {
 export function soundingReport(s: Sounding): SoundingReport {
   const levels = Math.max(0, Math.ceil(s.from / SOUNDING.level) - Math.ceil(s.lowest / SOUNDING.level)),
     readings = levels + (s.stood > 0 ? 1 + Math.floor(s.stood / SOUNDING.readEvery) : 0),
-    viewsTaken = Math.min(SOUNDING.views, Math.floor(s.stood / SOUNDING.viewEvery)),
+    viewsDue = Math.min(SOUNDING.views, Math.floor(s.stood / SOUNDING.viewEvery)),
+    viewsTaken = Math.min(viewsDue, s.shots ?? SOUNDING.views),
     viewsHome = Math.floor(s.views / SOUNDING.view);
   return {
     levels,
     readings,
     readingsHome: Math.min(readings, Math.floor(s.readings / SOUNDING.reading)),
+    viewsDue,
     viewsTaken,
     viewsHome,
     sending: s.views / SOUNDING.view - viewsHome
@@ -101,7 +107,10 @@ export function readSounding(value: unknown): Sounding | null {
     readings: number('readings', 0, 1e12),
     views: number('views', 0, SOUNDING.views * SOUNDING.view)
   };
-  return Object.values(s).some(n => Number.isNaN(n)) || s.lowest > s.from ? null : s;
+  if (Object.values(s).some(n => Number.isNaN(n)) || s.lowest > s.from) return null;
+  if (at('shots') === undefined) return s;
+  const shots = number('shots', 0, SOUNDING.views);
+  return Number.isInteger(shots) ? {...s, shots} : null;
 }
 
 const KEY = storageKey('longest-work');

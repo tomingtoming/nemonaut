@@ -189,3 +189,9 @@ test('before the air the hint asks for the tail first while there is time to tur
   // In the air the way home goes on as before.
   assert.match(guidePrompt({...fall, altitude: 60000, periapsis: 30000, chuteStays: true}).text, /切り離す/);
 });
+test('Between the planets no moon of home is told to be near', () => {
+  const far = {...coast, altitude: 13.36e9, apoapsis: 13.37e9, periapsis: 9.6e9, vertical: 164},
+    voyage = {to: null, arriveIn: null, underWay: true, mend: false, burns: false};
+  assert.match(guidePrompt(far).text, /もうすぐモナカの重力圏/);
+  assert.doesNotMatch(guidePrompt({...far, voyage})?.text ?? '', /モナカ/);
+});

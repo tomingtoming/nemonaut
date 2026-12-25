@@ -29,6 +29,8 @@ import {climbing} from './aero-stability.js';
 import {tellFindings} from './craft-findings.js';
 import {cureOf} from './fin-cure.js';
 import {showGearStrip} from './gear-strip.js';
+import {gearRoom} from './gear-room.js';
+import {skinSurroundings} from './part-visuals.js';
 import {tailRoom} from './gear-zone.js';
 import {showParts} from './show-parts.js';
 import {OBORO} from './bodies.js';
@@ -60,7 +62,7 @@ const PAUSE = 220,
   STRONG = 400,
   /** No ship goes faster than this (m/s). */
   SHIP = 30;
-type Line = 'strength' | 'air' | 'runway' | 'yaw' | 'water' | 'rudder' | 'heat';
+type Line = 'strength' | 'air' | 'runway' | 'yaw' | 'gear' | 'water' | 'rudder' | 'heat';
 interface Told {
   value: string;
   note: string;
@@ -74,6 +76,7 @@ const NAMES: Readonly<Record<Line, string>> = {
   air: '上昇',
   runway: '離陸',
   yaw: '向き',
+  gear: '脚をしまう所',
   water: '喫水',
   rudder: '舵',
   heat: '熱い地上'
@@ -87,6 +90,8 @@ let cell: HTMLElement | null = null,
   floating: Waterline | null = null,
   surface: T.Mesh | null = null,
   wantsWater = false,
+  /** The legs the line 「脚をしまう所」 speaks of. */
+  cramped: readonly string[] = [],
   /** The parts the line 「上昇」 speaks of. */
   lit: readonly string[] = [];
 const lines = new Map<Line, {button: HTMLButtonElement; now: string; before: string}>();
@@ -127,6 +132,11 @@ function mount(): HTMLElement {
       'yaw',
       '機首が風のほうへ戻る力と、横へ振れる力をくらべます。負けると、滑走でも空でも機体が回ります。押すと、垂直尾翼を示します。',
       showFin
+    ],
+    [
+      'gear',
+      '折りたたんだ車輪と脚が、付いている翼や胴体の中におさまるか。少し足りないだけなら、上の面がなめらかにふくらみます。押すと、おさまらない脚を示します。',
+      () => showParts(cramped)
     ],
     [
       'water',
@@ -199,6 +209,34 @@ function straighten(): boolean {
   return true;
 }
 const gear = () => state.parts.filter(p => spec(p).wheel).map(p => p.id);
+/** Whether every folding leg has room where it hangs; null where all have, or none folds. */
+function stowageOf(): Told | null {
+  const {parts} = state,
+    tight = parts.flatMap(p => {
+      if (!spec(p).leg) return [];
+      const room = gearRoom(p, parts, skinSurroundings);
+      return room.over || room.beside
+        ? [{id: p.id, room, on: parts.find(q => q.id === p.parent)?.shape?.kind}]
+        : [];
+    });
+  cramped = tight.map(t => t.id);
+  if (!tight.length) return null;
+  const wing = tight.some(t => t.on === 'wing'),
+    high = tight.some(t => t.room.over);
+  return {
+    value: high ? (wing ? '翼が薄い' : '胴体が薄い') : 'はみ出す',
+    note: high
+      ? wing
+        ? '翼を厚くするか、小さい脚にするか、胴体へ付ける'
+        : '胴体を太くするか、小さい脚にする'
+      : wing
+        ? '翼のふちから離す'
+        : '胴体の端から離す',
+    bad: true,
+    grave: 30,
+    parts: cramped
+  };
+}
 /** The upright surfaces, the largest first. */
 function finOf(): string[] {
   const up = (p: (typeof state.parts)[number]) =>
@@ -314,6 +352,7 @@ function* work(): Generator<void, void> {
     air: Told | null = null,
     runway: Told | null = null,
     yaw: Told | null = null,
+    stowage: Told | null = null,
     water: Told | null = null,
     steering: Told | null = null,
     heat: Told | null = null;
@@ -425,6 +464,7 @@ function* work(): Generator<void, void> {
       body.dispose();
     }
   }
+  stowage = stowageOf();
   floating = null;
   if (afloat) {
     yield;
@@ -476,6 +516,7 @@ function* work(): Generator<void, void> {
         ['air', air],
         ['runway', runway],
         ['yaw', yaw],
+        ['gear', stowage],
         ['water', water],
         ['rudder', steering],
         ['heat', heat]
@@ -495,6 +536,7 @@ function* work(): Generator<void, void> {
   );
   tell('runway', runway, edited);
   tell('yaw', yaw, edited);
+  tell('gear', stowage, edited);
   tell('water', water, edited);
   tell('rudder', steering, edited);
   tell('heat', heat, edited);

@@ -43,7 +43,7 @@ export interface OutcomeInput {
   /** The moon it is at rest on, not at home. */
   onMoon?: Satellite | null;
   /** What its probe did on the ground of another planet (sounding.ts), and the longest one had worked there before. */
-  worked?: {moon: Satellite; stood: number; report: SoundingReport; longest: number};
+  worked?: {moon: Satellite; stood: number; report: SoundingReport; longest: number; starved?: boolean};
   /** It is in air that is too hot for electronics. */
   hotAir?: boolean;
   /** Highest point (m above sea level) and flight time (s). */
@@ -118,6 +118,8 @@ const LOST_BY: Readonly<Record<FailureCause, string>> = {
   thermal: ' は、途中で熱にたえられず、なくなりました。',
   structural: ' は、途中で力がかかりすぎて、折れました。'
 };
+const NO_POWER =
+  '熱で止まる前に電力が切れて、観測が終わりました。着地したらSASを切ると、電力が長もちします。';
 const HOT_AIR =
   '熱い空気の中では、電子機器は400 Kになると止まります。耐圧探査機は中を冷たくたもち、いちばん長くはたらきます。';
 /** For the next time. */
@@ -177,7 +179,7 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
     return {
       kind: 'crashed',
       title: named('モナカの観測が終わりました', i.worked.moon),
-      lines: [...workDone(i.worked), HOT_AIR]
+      lines: [...workDone(i.worked), i.worked.starved ? NO_POWER : HOT_AIR]
     };
   // Down and at rest, but after losing parts to a failure: that is a break-up, not a landing.
   if (i.crashed || (i.settled && i.failure)) {

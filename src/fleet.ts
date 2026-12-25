@@ -19,7 +19,7 @@ export function canControl(vessel: ControllableVessel): boolean {
 }
 /** Someone sits in it: it has a cabin, cockpit or bridge, not only a probe core, and is not a wreck. */
 export function crewed(vessel: ControllableVessel): boolean {
-  return !vessel.crashed && vessel.parts.some(p => spec(p).control && p.type !== 'probe');
+  return !vessel.crashed && vessel.parts.some(p => spec(p).control && p.type !== 'probe' && !spec(p).vault);
 }
 export function selectVessel<V extends FleetNode<V> & ControllableVessel>(root: V, target: V): V {
   const vessels = fleet(root);

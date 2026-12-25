@@ -4,14 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import '../dist/examples.js';
-import {AZUKI_PLACES} from '../dist/azuki-places.js';
+import {NAMED_PLACES} from '../dist/named-places.js';
 import {AZUKI} from '../dist/bodies.js';
 import {preset} from '../dist/catalog.js';
 import {Flight} from '../dist/core.js';
 import {RocketLanding} from '../dist/rocket-landing.js';
 import {pointBelow, pointDistance} from '../dist/surface-point.js';
 import {flyLanding, place} from './fixtures/landing.mjs';
-const site = id => AZUKI_PLACES.find(p => p.id === id).landing,
+const site = id => NAMED_PLACES.find(p => p.id === id).landing,
   plan = (f, id) => RocketLanding.plan(f, {target: site(id), touchdown: 0.7}).plan;
 test('From the practice orbit the lander that drops its lower half comes down on the dunes, for what was told', () => {
   const f = new Flight(preset('moonlander'), 'azuki-orbit', 5),

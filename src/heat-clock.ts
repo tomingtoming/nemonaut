@@ -185,11 +185,13 @@ export function touchdownSpeed(design: readonly FlightPart[], body: CelestialBod
  * How long the electronics of a design would work on the ground of a hot planet, after a fall in which the parachute
  * opens fully at 600 m; 0: it is cooked before it is down, null: it would last for hours. `now`: how warm the craft is
  * that flies there (a long way through space cools it); left out for a design, which sets out at room temperature.
+ * `ground`: how high (m) it comes to stand; on high ground it is cooler.
  */
 export function groundTime(
   design: readonly FlightPart[],
   body: CelestialBody,
-  now?: Pick<Flight, 'loopTemperature' | 'thermal'>
+  now?: Pick<Flight, 'loopTemperature' | 'thermal'>,
+  ground = plainGround(body)
 ): number | null {
   const parts = landsWith(design);
   if (!parts.length) return null;
@@ -203,8 +205,8 @@ export function groundTime(
       body,
       height: 45000,
       sinks: (h, density) =>
-        Math.min(300, Math.sqrt((2 * weight) / (density * (h < plainGround(body) + 600 ? open : bare)))),
-      ground: plainGround(body)
+        Math.min(300, Math.sqrt((2 * weight) / (density * (h < ground + 600 ? open : bare)))),
+      ground
     });
   return Number.isFinite(left) ? (Number.isNaN(stood) ? 0 : stood) : null;
 }

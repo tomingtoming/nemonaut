@@ -4,7 +4,7 @@
 // new body needs no new strings. What is true of any moon says 衛星 (a moon); home is 母星 in guidance, its name
 // ラムネ (Ramune) stands where a place is named. Pure.
 import {MOON, PRIMARY, WORLDS, satelliteById, type Satellite} from './bodies.js';
-import {AZUKI_PLACES, type AzukiPlace} from './azuki-places.js';
+import {NAMED_PLACES, type NamedPlace} from './named-places.js';
 
 /** A text written for the Moon, about the body it is really about; the home planet and that moon change nothing. */
 export function named(text: string, body: {readonly id: string} | string | null | undefined): string {
@@ -16,8 +16,8 @@ const HOME = {name: '母星', english: 'home'};
 /** The same for a place a path comes to, which may be the home planet. */
 export const namedPlace = (text: string, body: {readonly id: string} | null | undefined): string =>
   body?.id === PRIMARY.id ? renamed(text, HOME.name) : named(text, body);
-/** A text about a landing on the Moon, about one in a named place of the red planet: one of LANDINGS. */
-export const placed = (text: (typeof LANDINGS)[number], place: AzukiPlace): string =>
+/** A text about a landing on the Moon, about one in a named place of a planet: one of LANDINGS. */
+export const placed = (text: (typeof LANDINGS)[number], place: NamedPlace): string =>
   renamed(text, place.name);
 const LANDINGS = [
   'モナカに着陸しました！',
@@ -36,7 +36,7 @@ export function withBodyNames(dictionary: Record<string, string>): Record<string
     for (const [key, text] of Object.entries(dictionary))
       if (key.includes(MOON.name)) all[renamed(key, moon.name)] = namedEnglish(text, moon);
   }
-  for (const place of AZUKI_PLACES)
+  for (const place of NAMED_PLACES)
     for (const key of LANDINGS) {
       const text = dictionary[key];
       if (text) all[renamed(key, place.name)] = text.replace('on ' + MOON.english, place.inEnglish);

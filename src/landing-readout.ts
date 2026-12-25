@@ -15,7 +15,7 @@ import {groundVelocity} from './lander-guidance.js';
 import {altitudeText, untilText} from './map-rows.js';
 import {burnStages} from './burn-estimate.js';
 import {motionOf, type RocketLanding} from './rocket-landing.js';
-import {placeAt} from './azuki-places.js';
+import {placeAt} from './named-places.js';
 import {overWater} from './surface-frame.js';
 import {
   bodyOf,

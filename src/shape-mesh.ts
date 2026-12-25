@@ -10,6 +10,7 @@ import {Grid, ZONE} from './skin-grid.js';
 import {diverterSheets} from './skin-diverter.js';
 import {strapSheet, type Stacked} from './skin-joint.js';
 import {coverSheets} from './skin-cover.js';
+import {bulgeSheets, type Bulge} from './skin-bulge.js';
 import {bulwarkSheets, coamingSheets} from './skin-ship.js';
 import {fuselageSheets} from './skin-structure.js';
 import {weldSheets} from './skin-weld.js';
@@ -54,6 +55,8 @@ export interface SkinSurroundings {
   above?: Stacked;
   /** Where on its upper joint something else stands: directions round it, each with half the angle it takes. */
   stops?: readonly (readonly [theta: number, half: number])[];
+  /** Where the upper side is raised over folded landing gear (gear-room.ts). */
+  bulges?: readonly Bulge[];
   /** Lane C: it wears blankets: more rings, for their lumps (skin-material.ts). */
   wrapped?: true;
   /** It is a piece of an aircraft's fuselage (skin-structure.ts). */
@@ -93,6 +96,14 @@ export function buildSkin(own: PartShape, around: SkinSurroundings = {}, lod: Sk
       const glass = new Grid(),
         skin = bodySkins(shape, lod, around.runs, undefined, around.wrapped, around.glazed && glass);
       tailSheets(skin, shape, lod);
+      if (around.bulges) {
+        const {rear, front, length} = shape;
+        bulgeSheets(skin, around.bulges, lod, [skin], p => ({
+          skin: [p.x, p.y],
+          seam: [length / 2 - p.y, length / 2 + p.y],
+          girth: (Math.PI * (front.w + front.h + rear.w + rear.h)) / 4
+        }));
+      }
       return [...piece('skin', skin), ...piece('fillet', weld), ...piece('glass', glass)];
     }
     const {grid, doors} = holdSkins(shape, shape.bay, lod);
@@ -107,6 +118,14 @@ export function buildSkin(own: PartShape, around: SkinSurroundings = {}, lod: Sk
     return piece('moving', grid, {pivot, axis});
   }
   const {skin, fillet, spoilers} = wingSkins(shape, around, lod);
+  if (around.bulges) {
+    const own = wingSkin(shape);
+    bulgeSheets(skin, around.bulges, lod, [skin, fillet], p => {
+      const {s, x} = own.locate(p),
+        chord = own.chord(s);
+      return {skin: [s * shape.span, p.y], seam: [x * chord, (1 - x) * chord], girth: chord};
+    });
+  }
   if (around.bullet && around.bodies?.length) {
     const [{shape: bullet, toBody}] = around.bodies;
     fillet.add(bodySkins(bullet, lod), toBody.clone().invert(), ZONE.fillet);

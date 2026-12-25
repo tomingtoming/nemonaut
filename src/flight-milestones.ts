@@ -3,19 +3,22 @@
 // card; the records of the space centre are kept by exploration-history.ts and lunar-achievements.ts.
 // Pure apart from the small store at the end, which carries a flight's list over a reload.
 import {storageKey} from './app-id.js';
-import {AZUKI, WORLDS, SUN, satelliteById, type Satellite, type SatelliteId} from './bodies.js';
+import {WORLDS, SUN, satelliteById, type Satellite, type SatelliteId} from './bodies.js';
 import {named, placed} from './body-names.js';
-import {AZUKI_PLACES, azukiPlace, type AzukiPlace, type AzukiPlaceId} from './azuki-places.js';
+import {NAMED_PLACES, type NamedPlace, type PlaceId} from './named-places.js';
 /** Space begins here on the home planet (its atmosphere ends). */
 export const SPACE_ALTITUDE = 70000;
 
 /** What there is to reach at a moon. */
 const AT_MOON = ['arrival', 'orbit', 'landing'] as const;
 export type MoonDeed = (typeof AT_MOON)[number];
-/** A landing in a named place of the red planet, beside the landing on it. */
-type PlaceMilestone = `azuki-landing-${AzukiPlaceId}`;
+/** A landing in a named place of a planet, beside the landing on it. */
+type PlaceMilestone = `${SatelliteId}-landing-${PlaceId}`;
 export type Milestone = 'space' | 'orbit' | `${SatelliteId}-${MoonDeed}` | PlaceMilestone;
-const placeMilestone = (id: AzukiPlaceId): PlaceMilestone => `azuki-landing-${id}`;
+const placeMilestone = (moon: Pick<Satellite, 'id'>, place: NamedPlace): PlaceMilestone =>
+    `${moon.id}-landing-${place.id}`,
+  placesOn = (moon: Pick<Satellite, 'id'>): readonly NamedPlace[] =>
+    NAMED_PLACES.filter(p => p.landing.body === moon.id);
 export const moonMilestone = (moon: Pick<Satellite, 'id'>, deed: MoonDeed): Milestone => `${moon.id}-${deed}`;
 /** In the order of their weight: the last one reached names the flight. */
 export const MILESTONES: readonly Milestone[] = [
@@ -24,18 +27,19 @@ export const MILESTONES: readonly Milestone[] = [
   ...AT_MOON.flatMap(deed =>
     WORLDS.flatMap((moon): Milestone[] => [
       moonMilestone(moon, deed),
-      ...(moon.id === 'azuki' && deed === 'landing' ? AZUKI_PLACES.map(p => placeMilestone(p.id)) : [])
+      ...(deed === 'landing' ? placesOn(moon).map(p => placeMilestone(moon, p)) : [])
     ])
   )
 ];
 /** The moon and the deed a milestone names, and the place of it where that has a name; null for those of home. */
 export function atMoon(
   m: Milestone | null | undefined
-): {moon: Satellite; deed: MoonDeed; place?: AzukiPlace} | null {
-  for (const place of AZUKI_PLACES)
-    if (m === placeMilestone(place.id)) return {moon: AZUKI, deed: 'landing', place};
-  for (const moon of WORLDS)
+): {moon: Satellite; deed: MoonDeed; place?: NamedPlace} | null {
+  for (const moon of WORLDS) {
+    const place = placesOn(moon).find(p => m === placeMilestone(moon, p));
+    if (place) return {moon, deed: 'landing', place};
     for (const deed of AT_MOON) if (m === moonMilestone(moon, deed)) return {moon, deed};
+  }
   return null;
 }
 /** The milestone a record of the space centre says the same as; undefined for any other record. */
@@ -65,7 +69,7 @@ export interface MilestoneSample {
   landed: boolean;
   crashed: boolean;
   /** The named place it stands in. */
-  place?: AzukiPlaceId | undefined;
+  place?: PlaceId | undefined;
 }
 /** An orbit of a moon clears its hills by this much (m). */
 const MOON_CLEAR = 1000;
@@ -84,7 +88,8 @@ export function milestonesNow(s: MilestoneSample): Milestone[] {
   if (s.landed) {
     if (s.surfaceSpeed < 1) {
       reached.push(moonMilestone(moon, 'landing'));
-      if (s.place && azukiPlace(s.place)) reached.push(placeMilestone(s.place));
+      const place = placesOn(moon).find(p => p.id === s.place);
+      if (place) reached.push(placeMilestone(moon, place));
     }
   } else if (
     s.periapsis >= MOON_CLEAR &&

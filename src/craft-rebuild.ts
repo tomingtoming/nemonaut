@@ -26,7 +26,14 @@ import {readFlown} from './flown.js';
 import {fitGearLegs, gearFamilies} from './gear-legs.js';
 import {feedsStraight, fitIntakeFaces} from './intake-faces.js';
 import {takesMarks} from './marks.js';
-import {cloneModel, disposeVisuals, fitStrut, makePartVisual, surroundAll} from './part-visuals.js';
+import {
+  cloneModel,
+  disposeVisuals,
+  fitStrut,
+  makePartVisual,
+  skinSurroundings,
+  surroundAll
+} from './part-visuals.js';
 import {fitSaddles} from './saddles.js';
 import {editorMarkers, objects, sceneCore} from './scene.js';
 import {fitPylonFairings} from './turbofan-visuals.js';
@@ -126,7 +133,7 @@ export function renewCraft(
   fitEngineSkirts(parts, every);
   fitEngineBays(parts, only, () => cloneModel('engine-bay'));
   fitIntakeFaces(parts, only, () => cloneModel('intake-face'));
-  if (refitted || [...legs].some(id => fresh.has(id))) fitGearLegs(parts, every);
+  if (refitted || [...legs].some(id => fresh.has(id))) fitGearLegs(parts, every, undefined, skinSurroundings);
   // (A plate that is laid already stays as it is.)
   if (fresh.size) fitSaddles(parts, every);
   for (const p of parts) {

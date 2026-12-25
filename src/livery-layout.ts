@@ -10,6 +10,7 @@ import {bodySkin, wingSkin} from './shape-skin.js';
 import {DOOR_ROOM} from './skin-structure.js';
 import {bodyFeatures, directionAt} from './skin-body.js';
 import {drawnBody} from './skin-tail.js';
+import {bulgesOn} from './gear-room.js';
 import {steps} from './skin-grid.js';
 import {seatWidth, standing} from './skin-root.js';
 import type {WingShape} from './shape.js';
@@ -809,6 +810,15 @@ export class CraftSurfaces {
     );
     for (const {q: at, room} of this.byHand(p))
       field.block(at.x, up === 'h' ? at.z : Math.abs(at.y), room, room);
+    // (Lane B: letters do not run over the bulge above a folded leg.)
+    for (const {toLeg, humps} of up === 's' ? bulgesOn(p, this.parts) : []) {
+      const back = m.clone().multiply(toLeg.clone().invert());
+      for (const h of humps) {
+        const at = new T.Vector3(h.x, 0, h.z).applyMatrix4(back);
+        // (The leg's plane lies as the craft does: along it runs the leg's Z.)
+        field.block(at.x, Math.abs(at.y), h.halfZ + 4 * h.high, h.halfX + 2.2 * h.high);
+      }
+    }
     // Another panel that stands on it: a tail plane at its tip, a strut.
     for (const other of this.parts) {
       if (other.parent !== p.id || spec(other).shape?.kind === 'cut') continue;

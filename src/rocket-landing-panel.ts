@@ -5,7 +5,7 @@
 import type {Vector3} from 'three';
 import {LOW_ENOUGH, captureWords} from './air-capture.js';
 import {registerAirDoor} from './air-capture-door.js';
-import {AZUKI_PLACES} from './azuki-places.js';
+import {NAMED_PLACES} from './named-places.js';
 import {AirCapture} from './air-capture-pilot.js';
 import {HELD} from './attitude-hold.js';
 import {attitudeReading} from './attitude-state.js';
@@ -61,6 +61,7 @@ import type {PilotRelease} from './pilot-release.js';
 import {takeoverControl, takeoverKey} from './pilot-takeover.js';
 import {comesHomeByChute} from './return-stages.js';
 import {landsByChute} from './planet-air.js';
+import {reliefAt} from './terrain.js';
 import {groundTime, heatClock, hotGround} from './heat-clock.js';
 import {crewed} from './fleet.js';
 import type {CelestialBody} from './celestial.js';
@@ -125,25 +126,27 @@ const PLACES: readonly {id: string; name: string; point: SurfacePoint}[] = [
       longitude: (s.east / PRIMARY.radius) * DEG
     }
   })),
-  ...AZUKI_PLACES.map(p => ({id: 'azuki-' + p.id, name: p.name, point: p.landing}))
+  ...NAMED_PLACES.map(p => ({id: p.landing.body + '-' + p.id, name: p.name, point: p.landing}))
 ];
 /** What waits at a hot ground, said before the descent; '' elsewhere. */
-function heatText(f: Flight, body: CelestialBody): string {
+function heatText(f: Flight, body: CelestialBody, unit: Vector3): string {
   if (!hotGround(body)) return '';
   // In that air already the clock over the flight says it, to the second.
   if (heatClock(f)) return '';
-  const lasts = groundTime(f.parts, body, f),
+  const lasts = groundTime(f.parts, body, f, reliefAt(unit, body)),
     works =
       lasts === null
         ? ''
         : lasts > 0
           ? named('モナカの地上で電子機器が動くのは 約 ', body) + formatDuration(Math.round(lasts / 10) * 10)
           : '降りきる前に、熱で電子機器が止まります';
-  return works && crewed(f) ? works + '。乗員は戻ってこられません' : works;
+  return works && crewed(f) ? works + '（乗員は戻ってこられません）' : works;
 }
 const placeName = (p: SurfacePoint): string =>
   PLACES.find(q => q.point.body === p.body && pointDistance(q.point, p) < 5)?.name ?? '';
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** Milliseconds the map may take to open. */
+const MAP_COMES = 20000;
 export function mountRocketLanding(
   root: Document,
   getState: () => RocketLandingState,
@@ -207,7 +210,9 @@ export function mountRocketLanding(
               : NaN,
             touchdown: plan.forecast.touchdown,
             deltaV: (plan.plane?.deltaV.length() ?? 0) + (plan.burn?.deltaV.length() ?? 0),
-            first: heatText(f, body) || (settings.target ? firstText(plan, f.universalTime) : '')
+            first:
+              heatText(f, body, plan.forecast.place) ||
+              (settings.target ? firstText(plan, f.universalTime) : '')
           }
         };
       } else {
@@ -401,6 +406,7 @@ export function mountRocketLanding(
       : 'この軌道の下にも、いま降りられる所がありません';
     refresh();
   };
+  const mapOpen = () => root.getElementById('orbitOverlay')?.hidden === false;
   /** Opens the map, if it is not, and lets the next press on the ground be the target. */
   const pick = () => {
     if (pickingGround()) {
@@ -410,8 +416,21 @@ export function mountRocketLanding(
     }
     const f = current();
     if (!f) return;
-    if (root.getElementById('orbitOverlay')?.hidden !== false)
-      root.querySelector<HTMLButtonElement>('#openOrbitMap')?.click();
+    if (mapOpen()) {
+      pickOn(f);
+      return;
+    }
+    root.querySelector<HTMLButtonElement>('#openOrbitMap')?.click();
+    // The first time the map takes a moment to come: before it is there no press could be meant for it.
+    const until = performance.now() + MAP_COMES,
+      wait = () => {
+        if (current() !== f || pickingGround()) return;
+        if (mapOpen()) pickOn(f);
+        else if (performance.now() < until) setTimeout(wait, 50);
+      };
+    wait();
+  };
+  const pickOn = (f: Flight) => {
     root.querySelector<HTMLButtonElement>('.mapToolbar [data-focus=body]')?.click();
     const sheet = mapPanel,
       touch = root.body.classList.contains('touch');
@@ -745,8 +764,7 @@ export function mountRocketLanding(
     hintEnd.hidden = !picking;
     setText(hintText, picking ? PICKING : (told?.text ?? ''));
   };
-  const mapOpen = () => root.getElementById('orbitOverlay')?.hidden === false,
-    seen = (v: View) => (v === onMap ? mapOpen() && mapPanel.open : !!window_);
+  const seen = (v: View) => (v === onMap ? mapOpen() && mapPanel.open : !!window_);
   const close = () => {
     window_?.remove();
     window_ = null;

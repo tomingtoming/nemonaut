@@ -10,6 +10,7 @@ import '../dist/examples.js';
 import {completeShapes} from '../dist/reshape.js';
 import {buildSkin} from '../dist/shape-mesh.js';
 import {fitGearLegs, makeGearLeg, poseGearLeg, setGearLeg} from '../dist/gear-legs.js';
+import {bulgesOn} from '../dist/gear-room.js';
 import {SkinField} from '../dist/skin-field.js';
 import {partModelUrl} from '../dist/hero-parts.js';
 
@@ -61,10 +62,11 @@ async function model(type) {
     );
   return scene;
 }
-const object = p => {
+const object = (p, parts) => {
   const o = new T.Group();
+  // (With the bulges it gets over legs it is a little thin for.)
   if (p.shape)
-    for (const {geometry} of buildSkin(p.shape, {}, 0))
+    for (const {geometry} of buildSkin(p.shape, {bulges: bulgesOn(p, parts)}, 0))
       o.add(new T.Mesh(geometry, new T.MeshBasicMaterial()));
   o.position.fromArray(p.p);
   o.rotation.set(...p.r);
@@ -96,12 +98,12 @@ for (const [type, side, {d, n = 2, x, wing: panel}] of Object.entries(MOUNTINGS)
     const body = tube(d, n, 20),
       wings = panel ? [wing(body, 1, d, -1, ...panel), wing(body, -1, d, -1, ...panel)] : [],
       parts = completeShapes([body, ...wings]),
-      skins = parts.map(object),
-      skinOver = lookUp(skins),
+      skinOver = lookUp(parts.map(p => object(p, parts))),
       z = panel ? -1.6 : 0.5,
       seat = skinOver(side * x, z),
       leg = part(type, [side * x, seat - spec(part(type)).leg.reach, z]);
     leg.parent = (wings[side > 0 ? 0 : 1] ?? body).id;
+    const skins = parts.map(p => object(p, [...parts, leg]));
     const o = new T.Group(),
       visual = await model(type);
     o.add(visual);
@@ -226,7 +228,7 @@ async function gearOf(parts) {
     solid = [],
     legs = [];
   for (const p of parts) {
-    const o = object(p),
+    const o = object(p, parts),
       stands = !p.shape && (spec(p).leg || /^cockpit/.test(p.type)) ? await model(p.type) : null;
     if (stands) o.add(stands);
     if (spec(p).leg && stands) {

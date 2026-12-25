@@ -3,7 +3,7 @@
 // (+Y at any time, the Moon does not turn here) on the Moon, positive towards the east. Pure.
 import * as T from 'three';
 import {bodyById, hasGround, type CelestialBody, type CelestialBodyId} from './bodies.js';
-import {placeAt, type AzukiPlace} from './azuki-places.js';
+import {hasPlaces, placeAt, type NamedPlace} from './named-places.js';
 import {referenceBody} from './celestial.js';
 import {fixedToInertial, inertialToFixed} from './surface-frame.js';
 export interface SurfacePoint {
@@ -58,9 +58,9 @@ export function standsIn(f: Standing): string {
 }
 type Standing = {pos: T.Vector3; universalTime: number};
 /** The named place a craft is in or over. */
-export function placeUnder(f: Standing): AzukiPlace | null {
+export function placeUnder(f: Standing): NamedPlace | null {
   const {id} = referenceBody(f.pos, f.universalTime);
-  return id === 'azuki' ? placeAt(id, pointUnit(pointBelow(f.pos, f.universalTime, id))) : null;
+  return hasPlaces(id) ? placeAt(id, pointUnit(pointBelow(f.pos, f.universalTime, id))) : null;
 }
 /** The same, checked: numbers typed by the player or read from a file. Null when it is no place on a body. */
 export function validPoint(value: unknown): SurfacePoint | null {
