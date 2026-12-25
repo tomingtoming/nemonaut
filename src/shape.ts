@@ -69,6 +69,15 @@ export interface Station extends Section {
 }
 export type BodyEnd = 'front' | 'rear';
 export type JointMode = 'flow' | 'free';
+/** What closes a fuselage behind the last frame that carries anything. */
+export interface TailCone {
+  /** How far (m) it reaches behind the body. */
+  length: number;
+  /** How far (m) its tip stands over the middle of the body's rear section. */
+  lift: number;
+  /** Radius (m) of the opening in its tip: an auxiliary unit's exhaust; 0 none. */
+  mouth: number;
+}
 export interface BodyShape {
   kind: 'body';
   /** Overall length along Y, caps included. */
@@ -104,6 +113,13 @@ export interface BodyShape {
   fill?: number;
   /** Lane B: how a rocket's tank is built, as it shows outside; absent: by its measures (livery-structure.ts). Drawing only. */
   structure?: Structure;
+  /**
+   * Lane B: 'pod': it is drawn as one long drop, its ends run out over a third of it each, whatever sections it is
+   * reckoned with. Drawing only.
+   */
+  look?: 'pod';
+  /** Lane B: a cone runs on behind its rear end. Drawing only: nothing touches it, no air takes hold of it. */
+  tail?: TailCone;
   /** Ends whose skin does not run on smoothly into a neighbour of the same section. */
   crease?: {front?: true; rear?: true};
   /**
@@ -188,6 +204,8 @@ export interface ShellShape {
   inset: number;
   /** Only on a fairing. */
   nose?: Cap;
+  /** (Lane F.) Only drawn, on an interstage: which way its access door looks (rad, from +Z toward +X; 0.32 left out). */
+  hatch?: number;
 }
 export type CoverForm = 'spine' | 'blister' | 'duct' | 'strake';
 /**
@@ -266,6 +284,8 @@ const SECTION_KEYS = ['w', 'h', 'n'],
     'use',
     'fill',
     'structure',
+    'look',
+    'tail',
     'crease',
     'joint',
     'slope',
@@ -277,7 +297,7 @@ const SECTION_KEYS = ['w', 'h', 'n'],
     'light'
   ],
   BAY_KEYS = ['from', 'to', 'half'],
-  SHELL_KEYS = ['kind', 'form', 'length', 'front', 'rear', 'inset', 'nose'],
+  SHELL_KEYS = ['kind', 'form', 'length', 'front', 'rear', 'inset', 'nose', 'hatch'],
   PANEL_KEYS = ['span', 'root', 'tip', 'sweep', 'thick', 'camber', 'hand', 'section', 'light'],
   WING_KEYS = ['kind', ...PANEL_KEYS, 'tipStyle', 'fillet', 'cuts', 'moves', 'spoilers', 'fill'],
   COVER_KEYS = ['kind', 'form', 'length', 'width', 'height', 'front', 'rear'],
@@ -413,6 +433,14 @@ class Checker {
     }
     if (v.structure !== undefined && (v.use !== 'tank' || !STRUCTURES.some(way => way === v.structure)))
       this.fail('造り');
+    if (v.look !== undefined && v.look !== 'pod') this.fail('造り');
+    if (v.tail !== undefined) {
+      const tail = this.record(v.tail, ['length', 'lift', 'mouth'], '端の丸み'),
+        across = Math.max(ends.rear.w, ends.rear.h);
+      this.within(tail.length, [0.05, 8], '端の長さ');
+      this.within(tail.lift, [-2 * across, 2 * across], '端の丸み');
+      this.within(tail.mouth, [0, 0.45 * across], '端の丸み');
+    }
     if (v.crease !== undefined) {
       const crease = this.record(v.crease, ['front', 'rear'], '継ぎ目');
       for (const c of Object.values(crease)) if (c !== true) this.fail('継ぎ目');
@@ -434,6 +462,10 @@ class Checker {
       rear = this.section(v.rear, '後ろの断面'),
       inset = this.within(v.inset, [0, SHAPE_LIMITS.shell.inset * length], '外殻の奥行き');
     if ((v.form === 'fairing') !== (v.nose !== undefined)) this.fail('端の丸み');
+    if (v.hatch !== undefined) {
+      if (v.form !== 'interstage') this.fail('外殻の種類');
+      this.within(v.hatch, [-Math.PI, Math.PI], '扉の向き');
+    }
     if (v.nose === undefined) return;
     const nose = this.record(v.nose, CAP_KEYS, '端の丸み'),
       across = Math.max(front.w, front.h),
@@ -620,6 +652,8 @@ export function normalizeShape(s: PartShape): PartShape {
       ...(s.light && {light: s.light}),
       ...(s.use === 'tank' && s.fill !== undefined && fine(s.fill) !== 1 && {fill: fine(s.fill)}),
       ...(s.use === 'tank' && s.structure && {structure: s.structure}),
+      ...(s.look && {look: s.look}),
+      ...(s.tail && {tail: {length: mm(s.tail.length), lift: mm(s.tail.lift), mouth: mm(s.tail.mouth)}}),
       ...(crease && {crease}),
       ...(joint && {joint}),
       ...(slopes && {slope: slopes}),
@@ -645,7 +679,8 @@ export function normalizeShape(s: PartShape): PartShape {
       front: section(s.front),
       rear: section(s.rear),
       inset: mm(s.inset),
-      ...(s.nose && {nose: cap(s.nose)})
+      ...(s.nose && {nose: cap(s.nose)}),
+      ...(s.hatch !== undefined && {hatch: fine(s.hatch)})
     };
   if (s.kind === 'wing')
     return {

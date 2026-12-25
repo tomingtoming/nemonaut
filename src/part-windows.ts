@@ -4,6 +4,7 @@ import {referenceSelect} from './reference-select.js';
 import {cargoReleaseAllowed} from './cargo-access.js';
 import {SHUT_IN, wingsShutIn} from './enclosed.js';
 import {notify} from './ui-common.js';
+import {soundingLines} from './sounding-text.js';
 import {observationStatus, observationData, observationSite} from './observation.js';
 import {portWindowState, operatePort, guideFromPort, setPortTranslation} from './port-window.js';
 import {chuteNames, parachuteWaitReason} from './recovery.js';
@@ -276,6 +277,7 @@ export function mountPartWindows(
             s.night.toFixed(1) +
             ' s'
         );
+        values.push(...soundingLines(f, id));
       }
       if (d.controlAxis)
         values.push('舵角 ' + (((f.deflections.get(id) || 0) * 180) / Math.PI).toFixed(1) + '°');

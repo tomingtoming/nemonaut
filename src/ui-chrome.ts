@@ -20,6 +20,8 @@ import {driftText, planDrift} from './vessel-forecast.js';
 import {mainRenderQuality} from './scene.js';
 import {setText, setTitle, signatureChanged} from './dom.js';
 import {flightPrompt, flightAlerts} from './flight-prompt.js';
+import {heatClock, hotGround} from './heat-clock.js';
+import {soundingAlert} from './sounding-text.js';
 import {flightGuidePrompt} from './flight-flow-ui.js';
 import {mountPhoneUi} from './phone-ui.js';
 import {mountFlightReadouts, autopilotFlying} from './flight-readouts.js';
@@ -284,13 +286,19 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       }
     }
     const charge = attitudeReading(f)?.battery ?? null;
+    // (A window on a phone covers it.)
+    const goalShown = !!document.getElementById('flightGoal')?.checkVisibility({visibilityProperty: true});
+    const clock = heatClock(f),
+      // On the ground the goal line says it, in the same place.
+      said = !!clock && f.landed && goalShown;
     const shown = flightAlerts({
       started: f.started,
       landed: f.landed,
       crashed: f.crashed,
       thrust,
       fuelRatio: f.fuelRatio,
-      heat: f.heat?.state ?? 'ok',
+      heat: said ? 'ok' : (f.heat?.state ?? 'ok'),
+      clock: said ? null : clock,
       entry: entryHeat(f),
       // Where the strip has room the electricity has its own cell beside the fuel.
       battery: document.getElementById('powerCell')?.offsetWidth ? null : charge,
@@ -304,6 +312,8 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       ),
       stalled: !f.rocketAxes && !f.landed && !f.telemetry.groundContact && (f.telemetry.stallCount ?? 0) > 0
     });
+    const measured = soundingAlert(f, !!f.orbit && hotGround(f.orbit.body) && goalShown);
+    if (measured) shown.push(measured);
     // A paused flight says so beside the status (the pause button alone was easy to miss).
     if (pause?.getAttribute('aria-pressed') === 'true') shown.unshift({level: 'warn', text: '一時停止中'});
     if (signatureChanged(alerts, JSON.stringify(shown)))

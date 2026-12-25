@@ -163,9 +163,12 @@ export function overheatVictim(
   failed: (id: string) => boolean
 ): string | null {
   if (!(temperature > VESSEL_HEAT.limit)) return null;
+  const command = parts.filter(p => spec(p).control),
+    sheltered = command.length > 0 && command.every(p => spec(p).vault);
   const order = [
-    ...parts.filter(p => spec(p).control),
-    ...parts.filter(p => spec(p).battery && !spec(p).control)
+    ...parts.filter(p => spec(p).control && !spec(p).vault),
+    // (Led from inside an insulated body, a craft does without the batteries it carries outside.)
+    ...parts.filter(p => spec(p).battery && !spec(p).control && !sheltered)
   ];
   const due = Math.min(
     order.length,

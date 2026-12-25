@@ -138,7 +138,9 @@ export async function loadAssets(onProgress: (done: number, total: number) => vo
     })
   );
   for (const name of ['engine-bay', 'intake-face']) {
-    const {scene} = await loader.loadAsync(`./assets/parts/${name}.glb`);
+    // (Lane E: nine engines have nine boots: below `high` each is a sixth of the triangles.)
+    const light = name === 'engine-bay' && mainRenderQuality().tier !== 'high' ? '.lod1' : '';
+    const {scene} = await loader.loadAsync(`./assets/parts/${name}${light}.glb`);
     tunePartModel(scene, clearcoat);
     assets.set(name, scene);
     count();

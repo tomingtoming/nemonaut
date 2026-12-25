@@ -10,7 +10,9 @@ import {wheelsFallShort} from './autopilot-power.js';
 import {SEPARATE, forecastEntry, airIn, type Capsule, type EntryForecast} from './capsule-forecast.js';
 import {aimEntry, planEntry, type EntryPlan} from './capsule-plan.js';
 import {spec} from './catalog.js';
-import {PRIMARY, bodyState, referenceBody} from './celestial.js';
+import {PRIMARY, bodyState, referenceBody, type CelestialBody} from './celestial.js';
+import {landsByChute} from './planet-air.js';
+import {groundHeight} from './terrain.js';
 import type {Flight} from './core.js';
 import {availableEngineForce} from './descent.js';
 import {canControl} from './fleet.js';
@@ -40,6 +42,8 @@ export class CapsuleLanding {
   phase: CapsulePhase = 'wait';
   target: SurfacePoint | null = null;
   unit = new T.Vector3(0, 1, 0);
+  /** Where it comes down. */
+  body: CelestialBody = PRIMARY;
   forecast: EntryForecast | null = null;
   manual = false;
   diverted = false;
@@ -77,10 +81,15 @@ export class CapsuleLanding {
     if (f.landed || f.telemetry.groundContact) throw Error('すでに地上にいます');
     if (solidBurning(f)) throw Error(SOLID_BURNING);
     const body = referenceBody(f.pos, f.universalTime);
-    if (body.id !== 'planet') throw Error('パラシュートで降りられるのは大気のある母星だけです');
-    if (settings.target && settings.target.body !== 'planet')
-      throw Error('目標地点は' + bodyOf(settings.target.body).name + 'です。いまは母星の近くにいます');
-    const stages = returnStages(f);
+    if (!landsByChute(body))
+      throw Error('パラシュートで降りられるのは、大気の濃い惑星（母星とオボロ）だけです');
+    if (settings.target && settings.target.body !== body.id)
+      throw Error(
+        body.id === PRIMARY.id
+          ? '目標地点は' + bodyOf(settings.target.body).name + 'です。いまは母星の近くにいます'
+          : '目標地点は' + bodyOf(settings.target.body).name + 'です。いまは' + body.name + 'の近くにいます'
+      );
+    const stages = returnStages(f, body);
     if (typeof stages === 'string') throw Error(stages);
     const m = motionOf(f, body),
       a = angularAcceleration(attitudeAuthority(f.parts, {fuel: f.fuel, rcs: f.rcsEnabled})),
@@ -105,7 +114,9 @@ export class CapsuleLanding {
   start(f: Flight, settings: LandingSettings, fallback = false): void {
     if (this.owner) throw Error('実行中の自動着陸を停止してください');
     const {plan, stages, diverted, lead} = CapsuleLanding.plan(f, settings, fallback),
-      m = motionOf(f, PRIMARY);
+      body = referenceBody(f.pos, f.universalTime),
+      m = motionOf(f, body);
+    this.body = body;
     f.throttle = 0;
     f.maneuver = null;
     f.transferGuide = null;
@@ -136,7 +147,9 @@ export class CapsuleLanding {
     this.rest = next?.deltaV ?? null;
     this.lasting = this.rest ? (stagedBurnTime(burnStages(f), this.rest.length()) ?? 0) : 0;
     this.phase = next ? 'wait' : 'coast';
-    this.event = next ? next.time - this.lasting / 2 : m.t + Math.max(0, (airIn(m) ?? 0) - SEPARATE);
+    this.event = next
+      ? next.time - this.lasting / 2
+      : m.t + Math.max(0, (airIn(m, this.body) ?? 0) - SEPARATE);
   }
   stop(state = 'cancelled', message = '中止'): void {
     const f = this.owner;
@@ -149,10 +162,10 @@ export class CapsuleLanding {
     this.turning = false;
   }
   get place(): SurfacePoint {
-    return pointFromUnit('planet', this.unit);
+    return pointFromUnit(this.body.id, this.unit);
   }
   get miss(): number {
-    return this.forecast ? this.forecast.place.angleTo(this.unit) * PRIMARY.radius : NaN;
+    return this.forecast ? this.forecast.place.angleTo(this.unit) * this.body.radius : NaN;
   }
   /** Flies the rest ahead again, for the readouts. */
   look(): EntryForecast | null {
@@ -161,9 +174,9 @@ export class CapsuleLanding {
     if (!f || !this.capsule || this.plane || this.phase === 'down' || f.universalTime === this.looked)
       return this.forecast;
     this.looked = f.universalTime;
-    let m = motionOf(f, PRIMARY);
+    let m = motionOf(f, this.body);
     if (this.rest && (this.phase === 'wait' || this.phase === 'burn')) {
-      m = this.phase === 'wait' ? fall(m, Math.max(0, this.event + this.lasting / 2 - m.t), PRIMARY) : m;
+      m = this.phase === 'wait' ? fall(m, Math.max(0, this.event + this.lasting / 2 - m.t), this.body) : m;
       m.v.add(this.rest);
     }
     const chute = [...f.chutes.values()].sort((a, b) => b.fraction - a.fraction)[0];
@@ -177,15 +190,18 @@ export class CapsuleLanding {
     if (dt === 0) return;
     if (f.crashed || f.failureEvents.length > this.harm) return this.stop('failed', '機体が損傷しました');
     if (!canControl(f)) return this.stop('failed', '機体の制御を失いました');
-    if (referenceBody(f.pos, f.universalTime).id !== 'planet')
-      return this.stop('failed', '母星の重力圏を離れました');
+    if (referenceBody(f.pos, f.universalTime).id !== this.body.id)
+      return this.stop(
+        'failed',
+        this.body.id === PRIMARY.id ? '母星の重力圏を離れました' : this.body.name + 'の重力圏を離れました'
+      );
     this.manual = manual;
     this.spent += (f.lastThrust / f.stats.mass) * dt;
     f.sas = true;
     f.sasMode = 'hold';
-    const m = motionOf(f, PRIMARY),
-      height = m.r.length() - PRIMARY.radius,
-      wind = m.v.clone().sub(groundVelocity(PRIMARY, m.r));
+    const m = motionOf(f, this.body),
+      height = m.r.length() - this.body.radius - groundHeight(f.pos, f.universalTime, this.body),
+      wind = m.v.clone().sub(groundVelocity(this.body, m.r));
     if (this.phase === 'wait') this.wait(f, m);
     else if (this.phase === 'burn') this.burn(f, m, dt);
     else if (this.phase === 'coast') this.coast(f, m, height, wind);
@@ -240,7 +256,7 @@ export class CapsuleLanding {
     // Aimed once more from the orbit as it is shortly before the burn, when nothing pushes any more.
     if (!this.refined && !this.plane && left < 30 && this.capsule && this.target) {
       this.refined = true;
-      const at = fall(m, Math.max(0, left + this.lasting / 2), PRIMARY),
+      const at = fall(m, Math.max(0, left + this.lasting / 2), this.body),
         aimed = aimEntry(at, this.unit, this.capsule, this.rest);
       if (aimed && aimed.off < 3000) this.rest = aimed.deltaV;
     }
@@ -275,12 +291,12 @@ export class CapsuleLanding {
       this.aim = null;
       this.looked = -Infinity;
       // Lighter by the propellant: the separation pushes otherwise.
-      const now = this.separated ? '' : returnStages(f);
+      const now = this.separated ? '' : returnStages(f, this.body);
       if (typeof now !== 'string') [this.stages, this.capsule] = [now, now.capsule];
       this.look();
       // Without a target the capsule was aimed at the place where this burn leads.
       if (!this.target && first && this.forecast) this.unit = this.forecast.place;
-      this.event = m.t + Math.max(0, (airIn(m) ?? 0) - SEPARATE);
+      this.event = m.t + Math.max(0, (airIn(m, this.body) ?? 0) - SEPARATE);
       return;
     }
     const pace = Math.min(burnPace(along, most), Math.max(0.04, along)) / most,
@@ -289,7 +305,7 @@ export class CapsuleLanding {
   }
   /** The orbit is turned: the way down is worked out from the orbit the burn has left. */
   private onward(f: Flight, m: Motion): void {
-    const now = returnStages(f);
+    const now = returnStages(f, this.body);
     if (typeof now === 'string') return this.stop('failed', now);
     const burning = burnStages(f),
       plan = planEntry(
@@ -298,7 +314,7 @@ export class CapsuleLanding {
         now.capsule,
         this.lead,
         burning.reduce((sum, s) => sum + s.dv, 0) * 0.95,
-        {lasting: v => stagedBurnTime(burning, v) ?? 0, until: this.lead + 2 * bodyPeriod(m)}
+        {lasting: v => stagedBurnTime(burning, v) ?? 0, until: this.lead + 2 * bodyPeriod(m, this.body)}
       );
     if ('refusal' in plan) return this.stop('failed', plan.refusal);
     [this.stages, this.capsule] = [now, now.capsule];
@@ -308,9 +324,9 @@ export class CapsuleLanding {
     this.take(f, plan, m);
   }
   private coast(f: Flight, m: Motion, height: number, wind: T.Vector3): void {
-    const air = airIn(m);
+    const air = airIn(m, this.body);
     f.throttle = 0;
-    if (air === null && height > PRIMARY.atmosphereTop)
+    if (air === null && height > this.body.atmosphereTop)
       return this.stop('failed', '大気へ降りる軌道になっていません');
     this.event = m.t + Math.max(0, (air ?? 0) - SEPARATE);
     this.point(f, wind.clone().negate());
@@ -324,7 +340,7 @@ export class CapsuleLanding {
       this.capsule &&
       left > this.lead + 40
     ) {
-      const at = fall(m, this.lead + 10, PRIMARY),
+      const at = fall(m, this.lead + 10, this.body),
         aimed = aimEntry(at, this.unit, this.capsule),
         size = aimed?.deltaV.length() ?? 0;
       this.trimmed = true;
@@ -357,13 +373,15 @@ export class CapsuleLanding {
       this.separated = true;
     }
     f.throttle = 0;
-    f.armParachutes();
+    // (Where the air is hot they wait until the ground is near.)
+    if (this.capsule?.release === undefined) f.armParachutes();
     if (this.capsule) this.capsule = {...this.capsule, kick: 0};
   }
   private fly(f: Flight, m: Motion, height: number, wind: T.Vector3): void {
     const chute = [...f.chutes.values()].some(c => c.status === 'reefed' || c.status === 'open'),
       up = m.r.clone().normalize();
     f.throttle = 0;
+    if (this.capsule?.release !== undefined && height < this.capsule.release) f.armParachutes();
     this.phase = chute ? 'chute' : 'entry';
     this.event = this.forecast ? (chute ? this.forecast.touchdown : this.forecast.open) : NaN;
     this.point(f, wind.length() > 150 && !chute ? wind.clone().negate() : up);
@@ -378,11 +396,11 @@ export class CapsuleLanding {
     const water = overWater(f.pos, f.universalTime);
     if (f.landed || (water && wind.length() < 2 && f.universalTime - this.contact > 1)) {
       if (this.forecast) {
-        const at = motionOf(f, PRIMARY);
+        const at = motionOf(f, this.body);
         this.forecast = {
           ...this.forecast,
           touchdown: this.contact,
-          place: pointUnit(pointBelow(at.r.add(bodyState(PRIMARY, at.t).position), at.t, 'planet'))
+          place: pointUnit(pointBelow(at.r.add(bodyState(this.body, at.t).position), at.t, this.body.id))
         };
       }
       this.stop('complete', water ? '着水しました' : '着陸しました');
@@ -390,9 +408,7 @@ export class CapsuleLanding {
   }
 }
 /** Seconds of one orbit round the home planet. */
-const bodyPeriod = (m: Motion): number =>
+const bodyPeriod = (m: Motion, body: CelestialBody): number =>
   2 *
   Math.PI *
-  Math.sqrt(
-    (PRIMARY.mu / Math.max(1, 2 * (PRIMARY.mu / m.r.length() - m.v.lengthSq() / 2))) ** 3 / PRIMARY.mu
-  );
+  Math.sqrt((body.mu / Math.max(1, 2 * (body.mu / m.r.length() - m.v.lengthSq() / 2))) ** 3 / body.mu);

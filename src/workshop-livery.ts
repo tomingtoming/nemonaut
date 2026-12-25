@@ -89,6 +89,7 @@ export function marksChanged(parts: readonly Part[], ids: readonly string[]) {
   }
   laying = later;
   if (later) settle(parts, shown);
+  else laidOutNow();
 }
 /** Lays the craft out in the background and puts everything in its place, unless it has been changed again. */
 function settle(parts: readonly Part[], as: Dresser) {
@@ -110,8 +111,12 @@ function place(parts: readonly Part[]): true {
     const o = objects.get(p.id);
     if (o && shown.details.has(p.id)) refit(o, p, shown);
   }
+  laidOutNow();
   return true;
 }
+/** Lane D: called when everything on the craft has a new place without its parts having been made anew. */
+let laidOutNow = (): void => {};
+export const whenLaidOut = (then: () => void): void => void (laidOutNow = then);
 /** Lane D: whether the lettering and the fittings are still where they were before the last change. */
 let laying = false;
 export const layingOutCraft = (): boolean => laying;

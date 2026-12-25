@@ -3,6 +3,7 @@
 // models, chosen by the role each material's recipe gives it (part-materials.ts): `body` takes the whole design,
 // `accent`, `trim` and `foil` its colours. The place in paint space travels as five attributes that are constant
 // over a mesh (divisor 1): the geometry behind them stays shared by all equal parts.
+import {drawnBody} from './skin-tail.js';
 import * as T from 'three';
 import {spec, type Part} from './catalog.js';
 import {readLivery, FAMILY, type Family, type Livery, type LiveryFrame} from './livery-plan.js';
@@ -293,7 +294,7 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
                 clearOfMarks(d.shape, wingDetails(d.shape, seed % 5), toPaint, livery, frame)
               )
             : null;
-      else geometry = detailGeometry(d.shape, list, craft.tier === 'high' ? 0 : 1);
+      else geometry = detailGeometry(drawnBody(d.shape), list, craft.tier === 'high' ? 0 : 1);
       detailModels.set(key, geometry);
     }
     if (geometry) {

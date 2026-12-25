@@ -111,7 +111,7 @@ const EVERYDAY: readonly (readonly [words: string, parts: readonly PartType[]])[
       'marineCabin'
     ]
   ],
-  ['無人 コンピューター computer unmanned', ['probe']],
+  ['無人 コンピューター computer unmanned', ['probe', 'probeDeep']],
   [
     'プロペラ スクリュー 船 推進器 screw boat ship',
     ['propeller', 'propellerLarge', 'screwLarge', 'screwShrouded']
@@ -120,7 +120,7 @@ const EVERYDAY: readonly (readonly [words: string, parts: readonly PartType[]])[
   ['耐熱 遮熱 再突入 reentry', ['heatShield', 'heatShieldSmall', 'heatShieldLarge']],
   ['固体燃料 補助 ブースター booster', ['srbSmall', 'srbMedium', 'srbLarge']],
   ['ジェットエンジン 飛行機 aircraft', ['jet', 'jetAfterburner', 'transportJet', 'jetLarge']],
-  ['梯子 階段 足場 登る ladder steps rungs climb', ['ladder', 'rungs', 'rungsShort']],
+  ['梯子 階段 足場 登る ladder steps rungs climb', ['ladder', 'porch', 'rungs', 'rungsShort']],
   ['柱 棒 ぼう 梁 strut beam', ['boom1', 'boom2', 'boom4', 'girder', 'truss', 'boosterBrace']],
   ['床 板 いた 甲板 floor plate', ['deckPanel']],
   [

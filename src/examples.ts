@@ -20,6 +20,18 @@ export const examples = {
     'モナカ周回から · 四脚で着陸 · 下段を残して離陸 · カプセルで帰還',
     'moon-orbit'
   ],
+  'oboro-expedition': [
+    'Vesper / 55',
+    'オボロ探査機',
+    '2段式 · 太陽翼の輸送船が半年あまりかけてオボロへ · 耐圧探査機を落とし、中継機として軌道に残る',
+    'land'
+  ],
+  'oboro-probe': [
+    'Vesper Probe / 56',
+    'オボロへの降下',
+    'オボロ周回から · Spaceで探査機を放す · 雲をぬけて降り、あつい地上で観測',
+    'oboro-orbit'
+  ],
   'scout-rover': [
     'Wayfarer / 47',
     '6輪探査車',
@@ -136,6 +148,7 @@ export const exampleGroups = [
       'fairing-launcher',
       'booster-launcher',
       'moon-expedition',
+      'oboro-expedition',
       'hopper'
     ]
   },
@@ -164,7 +177,8 @@ export const exampleGroups = [
       'crew-ship',
       'moon-lander',
       'moonlander',
-      'crew-return'
+      'crew-return',
+      'oboro-probe'
     ]
   }
 ];

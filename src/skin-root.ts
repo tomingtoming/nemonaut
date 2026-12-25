@@ -9,6 +9,8 @@ import {Grid, ZONE, bolt, smooth, steps, type SkinVertex} from './skin-grid.js';
 import type {Beside} from './skin-blend.js';
 import {Hull, edgeOf, type HullBody} from './skin-hull.js';
 
+/** How far a fillet runs out behind the wing on a fairing, in its own radius. */
+const BEHIND = 1.9;
 // --- Roots ----------------------------------------------------------------------------------------------------
 export interface Root {
   /** Span fraction at which each place of the contour leaves the hull, and where its skin begins. */
@@ -59,16 +61,22 @@ function fairing(skin: WingSkin, shape: WingShape, hull: Hull, lod: Lod) {
     height = bottom + hull.radius(hull.around(hull.along(at), Math.PI, pole, out)),
     // Clear of the root and of the fillet on the side away from the pole: it closes round the wing, a hollow's breadth
     // of it showing on that side too, before and behind the wing as well.
-    edge = Math.min(1.62, angle + (0.8 * skin.thickness(0) * root + 2.2 * shape.fillet + 0.1) / radius),
+    edge = Math.min(1.62, angle + (0.62 * skin.thickness(0) * root + 1.75 * shape.fillet + 0.1) / radius),
     side = hull.radius(hull.around(hull.along(at), edge, pole, toward(hull, pole, out)));
+  const middle = hull.around(hull.along(at), 0, pole, out).addScaledVector(pole, -bottom),
+    over = Math.max(
+      ...[0.2, 0.35, 0.5].flatMap(x => ([1, -1] as const).map(s => skin.point(0, x, s).sub(middle).dot(pole)))
+    );
   hull.blister = {
     lip: hull.lip(lod),
     wide: side * Math.sin(edge),
-    deep: bottom + Math.min(0.1 * height, 0.16 * root),
-    front: hull.along(skin.point(0, 0)) + 0.04 * root,
-    rear: hull.along(skin.point(0, 1)) - 0.02 * root,
-    fadeRear: 0.46 * root,
-    fadeFront: 0.42 * root,
+    // No higher than it must be to go over the wing.
+    deep: Math.max(bottom + Math.min(0.045 * height, 0.08 * root), over + 0.05),
+    // As long as the wing's root and what the fillet reaches before and behind it: about a quarter more than the root.
+    front: hull.along(skin.point(0, 0)),
+    rear: hull.along(skin.point(0, 1)),
+    fadeRear: 0.02 * root + BEHIND * shape.fillet + 0.17,
+    fadeFront: 0.02 * root + 1.75 * shape.fillet + 0.12,
     pole,
     edge
   };
@@ -232,7 +240,7 @@ export function filletCurves(skin: WingSkin, root: Root, line: readonly Place[],
           h
             .clone()
             .addScaledVector(d, root.fillet[i] * (1 - tail))
-            .addScaledVector(back, 1.5 * root.fillet[i] * tail)
+            .addScaledVector(back, (hull.blister ? BEHIND / 1.9 : 1.5) * root.fillet[i] * tail)
         )
       };
     });
@@ -368,80 +376,6 @@ export function filletSheet(grid: Grid, skin: WingSkin, root: Root, line: readon
   );
 }
 
-/**
- * The root shoe of a rocket's fin: a flange bolted to the stage, a collar up the fin's sides, a thin gap round it.
- */
-export function shoeSheets(grid: Grid, skin: WingSkin, root: Root, line: readonly Place[], lod: Lod) {
-  const {hull} = root,
-    size = Math.min(1.4, Math.max(0.6, skin.panel.root / 1.4)),
-    flange = 0.085 * size,
-    high = Math.max(0.009 * size, hull.lip(lod)),
-    aft = new T.Vector3(0, -1, 0),
-    // Round the section, with a quarter turn at each side of the blunt trailing edge.
-    feet: {h: T.Vector3; d: T.Vector3}[] = [],
-    add = (i: number, out: T.Vector3) => {
-      const h = skin.point(root.cross[i], line[i].x, line[i].side),
-        nh = hull.normal(h);
-      feet.push({h, d: out.addScaledVector(nh, -out.dot(nh)).normalize()});
-    },
-    normal = (i: number) => normalAt(skin, root.cross[i], line[i]),
-    last = line.length - 1,
-    fan = [5, 3, 2][lod];
-  for (let k = fan; k > 0; k--)
-    add(
-      0,
-      normal(0)
-        .lerp(aft, k / fan)
-        .normalize()
-    );
-  for (let i = 0; i <= last; i++) add(i, normal(i));
-  for (let k = 1; k <= fan; k++)
-    add(
-      last,
-      normal(last)
-        .lerp(aft, k / fan)
-        .normalize()
-    );
-  const round = ordered(skin, feet),
-    at = (d: number, up: number, ao = 1): SkinVertex[] =>
-      round.map(f => {
-        const p = hull.project(f.h.clone().addScaledVector(f.d, d));
-        return {p: p.addScaledVector(hull.normal(p), up), ao, seam: [9, 9]};
-      }),
-    collar = 0.034 * size,
-    bevel = 0.004;
-  grid.sheet([at(flange, -0.012), at(flange, high - bevel), at(flange - bevel, high)], ZONE.fillet);
-  grid.sheet([at(flange - bevel, high), at(0.02, high, 0.85), at(0.013, high + 0.005, 0.8)], ZONE.fillet);
-  grid.sheet(
-    [
-      at(0.013, high + 0.005, 0.8),
-      at(0.011, high + collar - bevel),
-      at(0.008, high + collar),
-      at(0.0035, high + collar - 0.001)
-    ],
-    ZONE.fillet
-  );
-  // The seal: dark, sunk between the collar and the fin.
-  grid.sheet([at(0.0035, high + collar - 0.001, 0.4), at(-0.004, high + collar - 0.008, 0.3)], ZONE.cove);
-  if (lod > 1) return;
-  // Two rows of bolts, one between the other's.
-  for (const [row, d] of [flange * 0.76, flange * 0.42].entries()) {
-    if (lod && row) break;
-    const path = at(d, high).map(v => v.p),
-      pitch = 0.075 * size;
-    let left = pitch * (0.35 + 0.5 * row);
-    for (let i = 1; i < path.length; i++) {
-      const a = path[i - 1],
-        b = path[i],
-        length = a.distanceTo(b);
-      for (; left < length; left += pitch) {
-        const p = a.clone().lerp(b, left / length);
-        bolt(grid, p, hull.normal(p), 0.0095 * size, 0.007 * size);
-      }
-      left -= length;
-    }
-  }
-}
 /** How far (m) the seat of a turning fin reaches beside it; its flange twice as far, and three times ahead. */
 export const seatWidth = (skin: WingSkin): number =>
   Math.min(0.4, Math.max(0.03, 1.1 * skin.thickness(0) * skin.panel.root));
@@ -531,13 +465,13 @@ export function seatSheets(
   );
   if (lod < 2) {
     const path = onHull(1.55 * wide, lip + 0.012),
-      pitch = Math.max(0.07, 0.55 * wide);
+      pitch = Math.max(0.05, 0.3 * wide);
     let left = pitch / 2;
     for (let i = 1; i < path.length; i++) {
       const length = path[i].distanceTo(path[i - 1]);
       for (; left < length; left += pitch) {
         const p = path[i - 1].clone().lerp(path[i], left / length);
-        bolt(grid, p, hull.normal(p), 0.075 * wide, 0.05 * wide);
+        bolt(grid, p, hull.normal(p), 0.028 * wide, 0.018 * wide);
       }
       left -= length;
     }
@@ -583,11 +517,14 @@ export function standing(shape: WingShape, {bodies = [], paired, shoe, bullet}: 
   const own =
     bullet && bodies.length
       ? {...shape, fillet: Math.min(shape.fillet, 0.45 * bodies[0].shape.front.w)}
-      : shape;
+      : // A rocket's fin grows out of its stage in a faired root, as wide as it is thick there.
+        shoe
+        ? {...shape, fillet: Math.max(shape.fillet, 1.1 * shape.thick[0] * shape.root)}
+        : shape;
   if (hull) {
     if (paired) fairing(skin, shape, hull, lod);
     root = findRoot(skin, own, hull, line, limit) ?? retry(skin, own, hull, line, limit);
-    if (root && (shoe || shape.fillet <= 0.004)) root.start = root.cross;
+    if (root && own.fillet <= 0.004) root.start = root.cross;
   }
   return {line, hull, root};
 }

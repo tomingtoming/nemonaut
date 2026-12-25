@@ -3,6 +3,7 @@
 // Written for a first flight on the home planet; other starts (orbit, the Moon, boats) get nothing.
 // Pure: no DOM, no state.
 import {PLANET} from './planet.js';
+import {landsByChute} from './planet-air.js';
 import {MOON, hasAir, type Satellite} from './bodies.js';
 import {named} from './body-names.js';
 import {spec, type Part} from './catalog.js';
@@ -155,6 +156,12 @@ export interface GuideInput {
   legs?: boolean;
   /** The moon that is meant by everything here that speaks of one: it is at it, on the way to it, or was there. */
   about?: Satellite;
+  /** Seconds until the heat of its air stops the electronics (heat-clock.ts). */
+  clock?: number | undefined;
+  /** The views a probe has sent home from the ground of another planet (sounding.ts). */
+  views?: {home: number; of: number} | undefined;
+  /** The air a probe measures on its way down, in words. */
+  measured?: string | undefined;
   /** The path about the Moon while the craft is in its sphere; null elsewhere. */
   moon?: 'passing' | 'orbit' | 'falling' | 'landed' | null;
   /** The orbit map has been opened in this flight. */
@@ -163,6 +170,8 @@ export interface GuideInput {
   orbited?: boolean;
   /** The automatic ascent could take over from here. */
   ascentReady?: boolean;
+  /** The next stage lets a probe go for its landing, and the ship flies on. */
+  shipStays?: boolean;
   /** The highest point of this flight so far (m). */
   maxAltitude: number;
   touch: boolean;
@@ -189,6 +198,19 @@ export function chuteStays(
   }
   const kept = parts.filter(p => !gone.has(p.id));
   return kept.some(p => spec(p).parachute) && kept.some(p => spec(p).control);
+}
+/** Whether the next stage lets a probe go that lands by its parachute, from a ship that can fly on without it. */
+export function shipStays(
+  parts: readonly Pick<Part, 'id' | 'type' | 'shape' | 'stage' | 'parent'>[],
+  stage: number
+): boolean {
+  if (!chuteStays(parts, stage)) return false;
+  const after = new Map(parts.map(p => [p.id, p])),
+    leaves = (p: (typeof parts)[number]): boolean => {
+      const on = p.parent ? after.get(p.parent) : undefined;
+      return !!on && ((!!spec(p).decoupler && p.stage === stage + 1) || leaves(on));
+    };
+  return parts.some(p => spec(p).control && leaves(p));
 }
 /** Below this periapsis one pass through the air brings a craft down. */
 const ENTRY_PERIAPSIS = 35000;
@@ -433,8 +455,12 @@ function thinAirPrompt(i: GuideInput): GuidePrompt | null {
   return i.chute === 'open'
     ? {
         key: '',
-        text: '空気が薄く、パラシュートだけでは止まれません。地面の手前でエンジンを噴いて減速',
-        level: 'warn'
+        ...(landsByChute(i.about)
+          ? {text: 'パラシュートで降下中。まわりの空気は熱く、電子機器がもつのは数分です'}
+          : {
+              text: '空気が薄く、パラシュートだけでは止まれません。地面の手前でエンジンを噴いて減速',
+              level: 'warn' as const
+            })
       }
     : i.chute === 'armed'
       ? {key: '', text: 'パラシュート待機中：高度5 kmより下で、十分に遅くなるとひらきます'}
@@ -585,6 +611,42 @@ function moonGoal(i: GuideInput, reached: ReadonlySet<Milestone>): Goal {
     // The window behind it plans the landing; a craft without legs is not invited.
     land = i.legs && !i.piloted && !pending ? 'moon' : null;
   if (i.ascending) return {text: '目標：モナカを回る軌道に乗る', action: null, done: false};
+  if (i.about && landsByChute(i.about) && !pending) {
+    // (None takes off there.)
+    const down = i.chute !== 'none' && !i.piloted ? 'moon' : null;
+    if (i.moon === 'landed')
+      return {
+        text:
+          (!i.views
+            ? 'モナカにいます！ '
+            : i.views.home < i.views.of
+              ? 'モナカから写真を送信中 ' + i.views.home + '/' + i.views.of + ' · '
+              : 'モナカの写真がすべて届きました！ ') +
+          (i.clock === undefined
+            ? '電子機器は熱で止まります'
+            : '熱で停止まで あと ' + untilText(Math.floor(i.clock))),
+        action: null,
+        done: true
+      };
+    if (i.moon === 'orbit' && !reached.has('moon-landing'))
+      return {
+        text: !i.shipStays
+          ? 'モナカを回っています！ つぎは、パラシュートで熱い地上へ'
+          : i.touch
+            ? 'モナカを回っています！ 次段で探査機を放し、熱い地上へ'
+            : 'モナカを回っています！ Spaceで探査機を放し、パラシュートで熱い地上へ',
+        action: down,
+        done: true
+      };
+    if (i.moon === 'falling')
+      return {
+        text: i.measured
+          ? 'モナカの空気を観測中 ' + i.measured
+          : '目標：パラシュートで、熱で止まる前にモナカの地上へ',
+        action: down,
+        done: false
+      };
+  }
   if (i.moon === 'landed')
     return {
       text: 'モナカにいます！ つぎの目標：離陸して母星へ帰る',

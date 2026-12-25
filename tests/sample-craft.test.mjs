@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
+import {stagingHazards} from '../dist/stage-defaults.js';
 import {examples} from '../dist/examples.js';
 import {part, preset, spec} from '../dist/catalog.js';
 import {climbStability} from '../dist/aero-stability.js';
@@ -450,4 +451,7 @@ test('the hall tells the speed at which a rudder breaks hard over, and a rudder 
     screw = parts.find(p => p.type === 'screwLarge' && p.p[0] * rudder.p[0] > 0);
   rudder.p = [...screw.p];
   assert.deepEqual(fouledScrews(parts), [{part: rudder.id, screw: screw.id}]);
+});
+test('no sample is stopped at its departure for a staging that would wreck it', () => {
+  for (const key of Object.keys(examples)) assert.deepEqual(stagingHazards(preset(key)), [], key);
 });

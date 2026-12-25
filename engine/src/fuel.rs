@@ -28,7 +28,8 @@ fn burn_group(
     let (rows, tanks) = data.split_at_mut(count * STRIDE);
     let mut need = 0.0;
     for row in rows.chunks_exact_mut(STRIDE) {
-        let isp = row[1] + (row[2] - row[1]) * (pressure / 101325.0).clamp(0.0, 1.0);
+        // In air thicker than home's the loss goes on, until next to nothing comes out (see engineIsp, resources.ts).
+        let isp = (row[1] + (row[2] - row[1]) * (pressure / 101325.0).max(0.0)).max(1.0);
         let factor = if row[3] != 0.0 {
             (density / 1.225) * row[4]
         } else {

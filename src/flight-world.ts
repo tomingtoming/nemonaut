@@ -4,6 +4,8 @@
 import * as T from 'three';
 import {PLANET, center} from './planet.js';
 import {WORLDS, type Satellite} from './bodies.js';
+import {CLOUD, CLOUD_ALONE, CLOUD_GROUND_FROM} from './cloud-air.js';
+import {OBORO_HIGHEST, oboroHeight} from './oboro-ground.js';
 import {bodyState, bodyUp, bodyOrbitState} from './celestial.js';
 import {
   FlightScenery,
@@ -39,6 +41,8 @@ let surfacePatch: T.Mesh, planetGlobe: T.Mesh, groundFacilities: T.Group, runway
 interface MoonView {
   moon: Satellite;
   ground: BodyGround;
+  /** The ground under a closed cloud; it is `patch` then. */
+  under: BodyGround | null;
   globe: T.Mesh;
   globeMaterial: T.Material;
   patch: T.Mesh;
@@ -53,9 +57,10 @@ const moonViews: MoonView[] = [];
 /** Farther off (m) no globe is more than a point, which the sky draws. */
 const FAR_GLOBE = 5e8;
 function placeMoons(time: number): void {
-  for (const {moon, globe} of moonViews) {
+  for (const {moon, globe, under, patch} of moonViews) {
     globe.position.copy(bodyState(moon, time).position);
     globe.quaternion.copy(surfaceOrientation(time, moon));
+    if (under) patch.quaternion.copy(globe.quaternion);
   }
 }
 let rocks: MoonRocks | null = null;
@@ -208,9 +213,18 @@ function* worldStages(time: number): Generator<void, void, void> {
       solid = moon.surface.look === 'red',
       ground = solid
         ? solidGround(moon.radius, globeMaterial, azukiHeight, HIGHEST, SOLID_EDGES[tier])
-        : bodyGround(moon.radius, globeMaterial, moon.surface.highest),
+        : bodyGround(
+            // (of the clouded planet one sees the cloud)
+            moon.radius + (moon.surface.look === 'cloud' ? CLOUD.top : 0),
+            globeMaterial,
+            moon.surface.highest
+          ),
       globe = ground.mesh,
-      patch = new T.Mesh(surfaceCap(moon.radius, capOf(moon.radius)), patchMaterial);
+      under =
+        moon.surface.look === 'cloud'
+          ? solidGround(moon.radius, patchMaterial, oboroHeight, OBORO_HIGHEST, SOLID_EDGES[tier], 1)
+          : null,
+      patch = under?.mesh ?? new T.Mesh(surfaceCap(moon.radius, capOf(moon.radius)), patchMaterial);
     globe.layers.set(1);
     globe.renderOrder = 6;
     globe.receiveShadow = solid;
@@ -222,6 +236,7 @@ function* worldStages(time: number): Generator<void, void, void> {
     moonViews.push({
       moon,
       ground,
+      under,
       globe,
       globeMaterial,
       patch,
@@ -309,7 +324,10 @@ function placeCap(cap: T.Mesh, up: T.Vector3, radius: number, center: T.Vector3)
 }
 /** Picks the moons' ground anew for another eye at the camera's place (place-environment.ts). */
 export function viewMoonGround(eye: T.PerspectiveCamera): void {
-  for (const {ground, globe, cap} of moonViews) if (globe.visible) ground.view(eye, globe.position, cap);
+  for (const {ground, under, globe, patch, cap} of moonViews) {
+    if (globe.visible) ground.view(eye, globe.position, cap);
+    if (under && patch.visible) under.view(eye, globe.position);
+  }
 }
 const moonEye = new T.Vector3(),
   moonBack = new T.Quaternion();
@@ -338,6 +356,24 @@ function updateMoonGround(
     patch.visible = false;
     ground.view(camera, center);
     if (rocks && up) {
+      rocks.mesh.visible = true;
+      rocks.view(
+        rockEye.copy(camera.position).sub(center),
+        rockCraft.copy(flightCenter()).sub(center),
+        moon,
+        globe.quaternion
+      );
+    }
+    return;
+  }
+  // The top of its cloud; from just above that the dome paints all there is to see, the ground too.
+  if (moon.surface.look === 'cloud') {
+    view.cap = null;
+    patch.visible = false;
+    if (eyeHeight > CLOUD_ALONE) ground.view(camera, center);
+    else globe.visible = false;
+    if (view.under && eyeHeight < CLOUD_GROUND_FROM) view.under.view(camera, center);
+    if (rocks && up && eyeHeight < CLOUD_GROUND_FROM) {
       rocks.mesh.visible = true;
       rocks.view(
         rockEye.copy(camera.position).sub(center),

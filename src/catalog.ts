@@ -41,6 +41,8 @@ export type PartDefinition = {
   ablator?: number;
   noseRadius?: number;
   maxTemperature?: number;
+  /** A pressure-proof, insulated body with a cold store: what is in it has a temperature of its own (vault.ts). */
+  vault?: import('./vault.js').Vault;
   docking?: boolean;
   dockFace?: number;
   monoprop?: number;
@@ -415,7 +417,7 @@ const BASE_PARTS = {
     mass: 25,
     size: [0.3, 0.8, 0.5],
     decoupler: true,
-    desc: '胴体側面にブースターを並べて取り付ける分離装置。−X面を胴体へ、+X面にブースター。ステージで分離。'
+    desc: '胴体側面にブースターを並べて取り付ける分離装置。−X面を胴体へ、+X面にブースター。ステージで分離。押す力は弱く、空のブースターを大気中で放すと風で戻って当たることがあります。その場合はモーター付きを。'
   },
   // The same with small solid motors in it: a booster dropped under way has to be clear of the fins before the core has
   // drawn past them.
@@ -927,6 +929,27 @@ const BASE_PARTS = {
     battery: 200,
     desc: '小型無人機のための軽量制御ユニット。'
   },
+  probeDeep: {
+    // A ball between two short collars, after the landers that stood on Venus: a titanium shell, a hand's breadth of
+    // insulation, and 6 kg of a salt that melts at 303 K beside the equipment. Heavy for its size.
+    surfaceRound: true,
+    stackDiameters: [0.8, 0.8],
+    axialDrag: [0.3, 0.3],
+    name: '耐圧探査機',
+    code: 'DV-1',
+    cat: '指令',
+    mass: 340,
+    size: [1, 1.1, 1],
+    noseRadius: 0.5,
+    maxTemperature: 1000,
+    control: true,
+    commandFrame: 'axial',
+    surfaceObservation: true,
+    reactionTorque: 500,
+    battery: 400,
+    vault: {conductance: 25, capacity: 40000, melts: 303, store: 1.8e6, load: 40},
+    desc: '厚い殻と断熱材の中に機器を入れた、重い無人探査機。まわりが熱くても、中の蓄冷材がとけきるまで機器を冷やす。オボロの地上で30分ほど動く。降りるにはパラシュートが要る。'
+  },
   cockpit: {
     // A faired fuselage nose with its canopy. Subsonic, a nose blended into its fuselage has almost
     // no pressure drag (Hoerner ch. 3: about 0.01–0.02 on the frontal area for ogive or elliptic
@@ -1381,7 +1404,7 @@ const BASE_PARTS = {
     code: 'BB-1',
     cat: '構造',
     mass: 14,
-    size: [0.29, 0.42, 0.35],
+    size: [0.29, 0.426, 0.364],
     desc: '細い支柱を2組斜めに渡し、側面のブースターが振れるのを止める金具。側面分離装置の上と下に、ブースター側へ付けます。'
   },
   boom1: {
@@ -2102,7 +2125,7 @@ const BASE_PARTS = {
     size: [2, 1, 0.08],
     solarPanels: 2,
     solarPower: 0.8,
-    desc: '折りたたみ式。ひらくと最大0.8 EC/s、表面の向きと天体の影で変化。たたむと発電しません。'
+    desc: '折りたたみ式。ひらくと軸のまわりに回って太陽を追い、最大0.8 EC/s。軸が太陽を向くか影に入ると減り、たたむと発電しません。'
   },
   solarDeck: {
     surfaceMount: [0, 0, -0.06, 0, 0, -1],
@@ -2126,7 +2149,7 @@ const BASE_PARTS = {
     cat: '装備',
     mass: 180,
     size: [8, 2, 0.08],
-    desc: '折りたたみ式の太陽翼。短辺が付け根で、ひらくと最大6.4 EC/s。',
+    desc: '折りたたみ式の太陽翼。短辺が付け根で、ひらくと軸のまわりに回って太陽を追い、最大6.4 EC/s。',
     solarPanels: 5,
     solarPower: 6.4
   },
@@ -2140,7 +2163,7 @@ const BASE_PARTS = {
     cat: '装備',
     mass: 700,
     size: [16, 4, 0.1],
-    desc: '折りたたみ式の太陽翼。宇宙ステーション級で、ひらくと最大25.6 EC/s。',
+    desc: '折りたたみ式の太陽翼。宇宙ステーション級で、ひらくと軸のまわりに回って太陽を追い、最大25.6 EC/s。',
     solarPanels: 8,
     solarPower: 25.6
   },
@@ -2195,6 +2218,17 @@ const BASE_PARTS = {
     mass: 9,
     size: [0.4, 2, 0.12],
     desc: '機体側面に沿わせるはしご。外観用。'
+  },
+  porch: {
+    // Off a wall by its back; one stands on its grating, 0.2 m under its middle.
+    surfaceMount: [0, 0, -0.21, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    name: '乗降用の足場',
+    code: 'PL-1',
+    cat: '装備',
+    mass: 8,
+    size: [0.66, 0.5, 0.42],
+    desc: '壁から張り出す、手すりの付いた格子の足場。はしごの上に。外観用。'
   },
   // Step irons, mounted like the ladder: they follow a drum or a cone, and two runs meet at a bend.
   rungs: {

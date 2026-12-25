@@ -51,7 +51,7 @@ const SLOTS = {base: 0, second: 1, accent: 2} as const,
   SECOND: Record<SecondMaterial, readonly [number, number, number, number] | null> = {
     paint: null,
     carbon: [0.42, 0, 0.4, 2],
-    metal: [0.3, 1, 0, 0],
+    metal: [0.4, 1, 0, 0],
     foil: [0.3, 1, 0, 1]
   };
 /** As in livery-layout.ts. */

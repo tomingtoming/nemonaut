@@ -6,6 +6,7 @@ import type {Flight, FlightPart} from './core.js';
 import {state} from './app-state.js';
 import {$} from './ui-common.js';
 import {element, setText} from './dom.js';
+import {insideOf} from './vault.js';
 function thermalState(f: Flight, id: string) {
   const heat = f.thermal.get(id);
   if (!heat) throw Error('部品の熱状態が見つかりません: ' + id);
@@ -102,6 +103,7 @@ function render() {
   while (rows.length > ordered.length) rows[rows.length - 1].remove();
   ordered.forEach((p, i) => {
     const heat = thermalState(heated, p.id),
+      inner = spec(p).vault ? insideOf(heat) : null,
       limit = spec(p).maxTemperature || 1100,
       row = rows[i] ?? list.appendChild(document.createElement('div')),
       className = 'thermalRow' + (heat.failed ? ' failed' : heat.temperature / limit > 0.8 ? ' hot' : '');
@@ -114,6 +116,13 @@ function render() {
         ' / ' +
         limit +
         ' K' +
+        (inner
+          ? ' · 中 ' +
+            inner.core.toFixed(0) +
+            ' / 400 K · 蓄冷材 ' +
+            Math.round((1 - inner.melted) * 100) +
+            '%'
+          : '') +
         (heat.failed ? ' · 熱損傷' : heated.telemetry.thermal?.parts.get(p.id)?.shielded ? ' · 遮熱中' : '')
     );
   });

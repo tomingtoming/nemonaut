@@ -211,7 +211,8 @@ function duct(grid: Grid, skin: BodySkin, mouth: Mouth, lod: Lod) {
   // The wall follows the bend of the body to the compressor (intake-duct.ts); the light falls off with depth, and where
   // its frames are riveted together a line runs round it.
   const start = (half - from) / ductDepth(skin.shape),
-    light = (t: number) => 0.24 + 0.62 * (1 - t) ** 1.5,
+    // (Lane E: into the dark before one sees its end.)
+    light = (t: number) => 0.03 + 0.83 * (1 - t) ** 2,
     wall = (t: number): T.Vector3[] => {
       const {y, x, z, section} = ductAt(skin.shape, t);
       return round.map(a => {

@@ -29,6 +29,7 @@ import {
   foldsUp,
   isFolded,
   setSolarWings,
+  trackAngle,
   windTooStrong,
   wingsState
 } from '../dist/solar-wings.js';
@@ -95,6 +96,66 @@ test('power, drag and mass centre follow the state; without the setting a wing i
     Math.max(...bodyDragBoxes([probe, {...wing, solarOpen: open}]).map(b => b.center.x + b.half.x));
   assert.ok(reach(false) < 1.6 && reach(true) > 8);
   assert.equal(isFolded({type: 'probe', solarOpen: false}), false);
+});
+test('an open wing turns about its boom to the sun, from whichever side it shines; along the boom it gets nothing', () => {
+  const day = sunward(new T.Vector3(), 0).multiplyScalar(680000),
+    sun = sunward(day, 0),
+    full = 0.8 * sunStrength(day, 0),
+    wing = r => part('solar', [0, 0, 0], r),
+    looking = from => new T.Quaternion().setFromUnitVectors(from.clone().normalize(), sun),
+    gives = (from, p = wing([0, 0, 0])) => solarGeneration([p], day, looking(from));
+  for (const from of [
+    [0, 0, 1],
+    [0, 0, -1],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 2, -1]
+  ])
+    near(gives(new T.Vector3(...from)), full, 1e-9, String(from));
+  near(gives(new T.Vector3(1, 0, 1)), full * Math.SQRT1_2, 1e-9, 'one axis only');
+  near(gives(new T.Vector3(1, 0, 0)), 0, 1e-6, 'the boom at the sun');
+  // The pair of a craft is lit as a whole, however its second wing was put on.
+  const pair = turn => solarGeneration([wing([0, 0, 0]), wing(turn)], day, looking(new T.Vector3(0, 0, -1)));
+  near(pair([0, 0, Math.PI]), 2 * full, 1e-9);
+  near(pair([0, Math.PI, 0]), 2 * full, 1e-9);
+  // What lies on a deck stays as it lies, and a folded wing gives nothing.
+  assert.equal(gives(new T.Vector3(0, 0, -1), part('solarDeck')), 0);
+  assert.equal(gives(new T.Vector3(0, 0, 1), {...wing([0, 0, 0]), solarOpen: false}), 0);
+});
+test('it is seen to turn, slowly, by the way its cells are reckoned to look, and only when it is spread', async () => {
+  const wing = await model(partModelUrl('solarLarge')),
+    o = new T.Object3D(),
+    p = {...part('solarLarge'), solarOpen: false},
+    day = sunward(new T.Vector3(), 0).multiplyScalar(680000),
+    sun = sunward(day, 0),
+    q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0.3, -1, -0.2).normalize(), sun),
+    f = {universalTime: 0, pos: day, q},
+    yoke = wing.getObjectByName('SolarYoke');
+  makeSolarWing(wing, p);
+  o.add(wing);
+  o.userData.solarWing = wing;
+  updateSolarVisual(o, f, p);
+  assert.equal(yoke.rotation.x, 0);
+  p.solarOpen = true;
+  f.universalTime = 0.5 * SOLAR_TRAVEL_TIME;
+  updateSolarVisual(o, f, p);
+  assert.equal(yoke.rotation.x, 0, 'not while it unfolds');
+  for (let i = 0; i < 8; i++) {
+    f.universalTime += 1;
+    updateSolarVisual(o, f, p);
+  }
+  const angle = trackAngle(p, q, sunward(day, f.universalTime));
+  assert.ok(Math.abs(yoke.rotation.x) > 0.1 && Math.abs(yoke.rotation.x) < Math.abs(angle), 'on its way');
+  f.universalTime += 100;
+  updateSolarVisual(o, f, p);
+  const cells = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(yoke.rotation.x, 0, 0)).applyQuaternion(q),
+    now = sunward(day, f.universalTime),
+    boom = new T.Vector3(1, 0, 0).applyQuaternion(q);
+  near(cells.dot(now), Math.sqrt(1 - boom.dot(now) ** 2), 1e-6, 'as near as one axis takes it');
+  // It turns about its boom: a quarter turn swaps its height and its depth.
+  poseSolarWing(wing, 1, Math.PI / 2);
+  const box = boundsOf(wing);
+  assert.ok(box.max.z - box.min.z > 1.9 && Math.abs(box.max.z + box.min.z) < 0.1);
 });
 test('opening a wing in flight keeps the centre of mass and the angular momentum', () => {
   const f = new Flight(craft(false), 'orbit');
@@ -216,17 +277,21 @@ test('open wings in a strong wind are warned of, folded ones are not', () => {
 test('on screen a wing takes its time by the clock of the flight', async () => {
   const o = new T.Group(),
     wing = await model(partModelUrl('solar')),
-    p = {type: 'solar', solarOpen: false};
+    // (Its cells to the sun, so that it only unfolds.)
+    pos = sunward(new T.Vector3(), 0).multiplyScalar(680000),
+    q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), sunward(pos, 0)),
+    at = universalTime => ({universalTime, pos, q}),
+    p = {...part('solar'), solarOpen: false};
   makeSolarWing(wing, p);
   o.add(wing);
   o.userData.solarWing = wing;
   const width = () => boundsOf(wing).getSize(new T.Vector3()).x;
-  updateSolarVisual(o, {universalTime: 0}, p);
+  updateSolarVisual(o, at(0), p);
   const folded = width();
   p.solarOpen = true;
-  updateSolarVisual(o, {universalTime: SOLAR_TRAVEL_TIME / 2}, p);
+  updateSolarVisual(o, at(SOLAR_TRAVEL_TIME / 2), p);
   assert.ok(width() > folded + 0.1 && width() < 1.95);
-  updateSolarVisual(o, {universalTime: SOLAR_TRAVEL_TIME * 1.01}, p);
+  updateSolarVisual(o, at(SOLAR_TRAVEL_TIME * 1.01), p);
   near(width(), 2, 0.03);
 });
 

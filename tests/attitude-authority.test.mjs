@@ -21,6 +21,7 @@ import {PARTS, preset} from '../dist/catalog.js';
 import {examples} from '../dist/examples.js';
 import {Flight} from '../dist/core.js';
 import {spendsPlan} from '../dist/node-timing.js';
+import {setSolarWings} from '../dist/solar-wings.js';
 import {formatDistance} from '../dist/orbit-readout.js';
 const DEG = 180 / Math.PI,
   idle = {manual: false, rails: false},
@@ -98,6 +99,8 @@ test('the workshop warns of a stage too heavy for its wheels in orbit; no exampl
 });
 test('the SAS says why it cannot hold the full Atlas: torque, then electricity, and what helps', () => {
   const f = burntOut('atlas');
+  // (Its solar wings folded: open they follow the sun and carry the wheels.)
+  setSolarWings(f, false);
   try {
     f.stageNext();
     f.step(1 / 60, {});

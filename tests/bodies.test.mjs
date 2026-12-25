@@ -133,7 +133,7 @@ test('a body turns as the table says', () => {
     const rate = body.rotationPeriod ? (2 * Math.PI) / body.rotationPeriod : 0;
     assert.equal(surfaceAngularVelocity(body).x, rate);
     const turned = surfaceOrientation(1000, body).angleTo(new T.Quaternion());
-    assert.ok(Math.abs(turned - rate * 1000) < 1e-6);
+    assert.ok(Math.abs(turned - Math.abs(rate) * 1000) < 1e-6);
   }
 });
 

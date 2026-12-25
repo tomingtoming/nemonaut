@@ -19,15 +19,7 @@ import {
   type Lod,
   type Place
 } from './skin-foil.js';
-import {
-  fairingSheet,
-  filletSheet,
-  rootClear,
-  seatSheets,
-  shoeSheets,
-  standing,
-  type Footing
-} from './skin-root.js';
+import {fairingSheet, filletSheet, rootClear, seatSheets, standing, type Footing} from './skin-root.js';
 
 /** A stretch of a wing between two stations, the first one possibly slanting (it follows a fillet). */
 interface Panel {
@@ -334,10 +326,10 @@ function finStraps(grid: Grid, skin: WingSkin, from: number, to: number, lod: Lo
         face = rows[1][1].p.clone().sub(rows[0][1].p).cross(rows[0][2].p.clone().sub(rows[0][1].p));
       grid.sheet(rows, ZONE.skin, face.dot(place(0).n) < 0);
       if (lod) continue;
-      const count = Math.max(2, Math.round(length / 0.17));
+      const count = Math.max(2, Math.round(length / 0.09));
       for (let i = 0; i < count; i++) {
         const {p, n} = place((i + 0.5) / count);
-        bolt(grid, p.addScaledVector(n, high), n, 0.0085, 0.005);
+        bolt(grid, p.addScaledVector(n, high), n, 0.003, 0.0014);
       }
     }
 }
@@ -363,8 +355,7 @@ export function wingSkins(shape: WingShape, on: Footing, lod: Lod): WingGrids {
   }
   if (root && hull) {
     fairingSheet(fillet, skin, hull, lod);
-    if (on.shoe) shoeSheets(fillet, skin, root, line, lod);
-    else if (shape.fillet > 0.004) filletSheet(fillet, skin, root, line, lod);
+    if (on.shoe || shape.fillet > 0.004) filletSheet(fillet, skin, root, line, lod);
     first = Math.max(...root.start);
   }
   // (All-moving: only what the fin turns over is fixed to the stage.)

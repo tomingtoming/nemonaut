@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {sunward} from '../dist/celestial.js';
 import {Flight} from '../dist/core.js';
+import {foldsUp} from '../dist/solar-wings.js';
 import {preset} from '../dist/catalog.js';
 import {drainText, powerReport} from '../dist/power-report.js';
 import {readAttitude} from '../dist/attitude-state.js';
@@ -32,12 +33,10 @@ test('why nothing comes in: no panels, shadow, edge-on', () => {
     f.telemetry.power.eclipse = false;
     f.q.setFromUnitVectors(normal, SUN_DIRECTION);
     assert.equal(powerReport(f).sun, 'lit');
-    f.q.setFromUnitVectors(
-      normal,
-      SUN_DIRECTION.clone()
-        .cross(new T.Vector3(1, 0, 0))
-        .normalize()
-    );
+    // The wing follows the sun about its boom: from behind it is lit as well, and only end on it is not.
+    f.q.setFromUnitVectors(normal, SUN_DIRECTION.clone().negate());
+    assert.equal(powerReport(f).sun, 'lit');
+    f.q.setFromUnitVectors(new T.Vector3(1, 0, 0).applyEuler(new T.Euler(...panel.r)), SUN_DIRECTION);
     assert.equal(powerReport(f).sun, 'edge');
     assert.match(
       drainText(powerReport(f), 0, false),
@@ -52,7 +51,11 @@ test('why nothing comes in: no panels, shadow, edge-on', () => {
   }
 });
 test('the reason comes while minutes are left, and holds still at the edge', () => {
-  const f = new Flight(preset('atlas'), 'orbit');
+  // (Its wings folded: open they follow the sun and carry the wheels.)
+  const f = new Flight(
+    preset('atlas').map(p => (foldsUp(p.type) ? {...p, solarOpen: false} : p)),
+    'orbit'
+  );
   try {
     f.sasMode = 'retrograde';
     let first = null;

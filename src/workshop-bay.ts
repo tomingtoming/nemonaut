@@ -21,7 +21,10 @@ import {surfaceNoise} from './surface-noise.js';
 import {MIRRORED_LAYER, PlaceEnvironment} from './place-environment.js';
 import {contentTier} from './render-quality.js';
 import {shadowBias, sunPenumbra} from './flight-shadows.js';
-import {LEG, beamsOf, standKind, STAND_HEIGHT, type Beam} from './craft-stand.js';
+import {StandSearch, type StandFor} from './stand-search.js';
+import {layingOutCraft, standingDresser, whenLaidOut} from './workshop-livery.js';
+import type {Part} from './catalog.js';
+import {LEG, standKind, STAND_HEIGHT, type Beam} from './craft-stand.js';
 import {groundPlane} from './deck-contact.js';
 import {spec} from './catalog.js';
 import {hallLight} from './hall-light.js';
@@ -391,6 +394,7 @@ let built: Bay | null = null;
 const clear = clearView(),
   craftBounds = new T.Box3();
 export function buildWorkshopBay() {
+  whenLaidOut(askStand);
   const {bay} = sceneCore();
   const room = new T.Group(),
     workshopDeck = new T.Group();
@@ -1311,7 +1315,25 @@ function setDeck(parts: Bay, own: boolean, origin: readonly number[]): void {
   mesh.renderOrder = 1;
   prints.add(mesh);
 }
-const STAND_LOOK = {steel: STEEL, paint: SAFETY, pad: '#1b1e20'} as const;
+/** Its posts are as quiet as the hall's own steel: the craft is what one looks at. */
+const STAND_LOOK = {steel: STEEL, paint: '#5d686e', band: SAFETY, pad: '#1b1e20'} as const;
+const standSearch = new StandSearch({
+  frame: then => void requestAnimationFrame(then),
+  now: () => performance.now(),
+  away: () => !!state.flight,
+  show: () => drawStand(workshopBay(), standSearch.beams, standOrigin)
+});
+/** Where the hall stands for the stand that was asked for last. */
+let standOrigin: readonly number[] = [0, 0, 0],
+  standWanted: Omit<StandFor, 'worn'> | null = null;
+function askStand() {
+  if (!standWanted || state.flight) return;
+  drawStand(
+    workshopBay(),
+    standSearch.ask({...standWanted, worn: standingDresser()}, !layingOutCraft()),
+    standOrigin
+  );
+}
 function drawStand(parts: Bay, beams: readonly Beam[], origin: readonly number[]): void {
   const {stand, standMaterial, boxGeometry, roundGeometry} = parts,
     key = JSON.stringify([beams, origin]);
@@ -1329,9 +1351,9 @@ function drawStand(parts: Bay, beams: readonly Beam[], origin: readonly number[]
     const list = beams.filter(b => !!b.round === round);
     if (!list.length) continue;
     const mesh = new T.InstancedMesh(round ? roundGeometry : boxGeometry, standMaterial, list.length);
-    for (const [i, {size, at, turn = 0, lean = 0, look}] of list.entries()) {
+    for (const [i, {size, at, turn = 0, pitch = 0, lean = 0, look}] of list.entries()) {
       place.position.set(at[0] - x, at[1] - y, at[2] - z);
-      place.rotation.set(0, turn, lean);
+      place.rotation.set(pitch, turn, lean);
       place.scale.set(...size);
       place.updateMatrix();
       mesh.setMatrixAt(i, place.matrix);
@@ -1371,7 +1393,9 @@ export function updateWorkshop() {
   bay.position.fromArray(layout.origin);
   state.workshopFloor = layout.origin[1];
   floorGlide = {from: before, start: performance.now()};
-  drawStand(parts, beamsOf(state.parts, kind, layout.origin[1] + DECK_TOP), layout.origin);
+  standOrigin = layout.origin;
+  standWanted = {parts: state.parts, kind, deck: layout.origin[1] + DECK_TOP};
+  askStand();
   setDeck(parts, kind === 'own', layout.origin);
   uniforms.hallOrigin.value.copy(bay.position);
   workshopDeck.scale.set(layout.platformScale, 1, layout.platformScale);

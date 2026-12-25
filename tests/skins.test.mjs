@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync, readdirSync} from 'node:fs';
 import * as T from 'three';
 import {buildSkin} from '../dist/shape-mesh.js';
 import {ZONE} from '../dist/skin-grid.js';
 import {Hull} from '../dist/skin-hull.js';
 import {bodySkin, wingSkin} from '../dist/shape-skin.js';
-import {assertShape, cutShape} from '../dist/shape.js';
+import {assertShape, cutShape, isShape, normalizeShape} from '../dist/shape.js';
+import {contactShapes} from '../dist/contact-shapes.js';
+import {bodyDragBoxes} from '../dist/body-drag.js';
 import {bodyFeatures} from '../dist/skin-body.js';
-import {preset} from '../dist/catalog.js';
+import {preset, spec} from '../dist/catalog.js';
 import '../dist/examples.js';
 import {deckPlace, deckPlan, without} from '../dist/skin-flightdeck.js';
 import {SHELL_FORMS} from '../dist/shape-spec.js';
@@ -102,6 +105,42 @@ test('skins of every kind are sound at every level of detail, on either hand', (
       assert.ok(pieces.length);
       for (const piece of pieces) assertSound(piece, `${shape.kind} ${shape.tipStyle ?? ''} lod ${lod}`);
     }
+});
+test('what is drawn beyond a body weighs nothing, meets no air and touches nothing; its skin is sound and clear', () => {
+  const plain = body({
+      length: 12,
+      front: round(2.4),
+      rear: round(1.2),
+      caps: {rear: {length: 0.9, blunt: 0.8, droop: 0}}
+    }),
+    figures = s => {
+      const part = {id: 'x', type: 'shapedBody', p: [0, 5, 0], r: [0, 0, 0], shape: s},
+        {shape: _, ...own} = spec(part);
+      return JSON.stringify([
+        own,
+        contactShapes(part),
+        bodyDragBoxes([{...part, parent: null}]).map(({shape: __, ...box}) => box)
+      ]);
+    };
+  for (const more of [
+    {look: 'pod'},
+    {tail: {length: 1.8, lift: 0.3, mouth: 0.15}},
+    {tail: {length: 0.4, lift: -0.2, mouth: 0}}
+  ]) {
+    const own = normalizeShape({...plain, ...more});
+    assert.ok(isShape(own));
+    assert.deepEqual(normalizeShape(own), own);
+    assert.equal(figures(own), figures(normalizeShape(plain)));
+    for (const lod of [0, 1, 2]) {
+      const pieces = buildSkin(own, {}, lod);
+      for (const piece of pieces) assertSound(piece, `${Object.keys(more)[0]} lod ${lod}`);
+      const low = Math.min(...vectors(pieces[0].geometry, 'position').map(v => v.y));
+      assert.ok(Math.abs(low + 6 + (more.tail?.length ?? 0)) < 0.05, `${low}`);
+    }
+  }
+  assert.ok(
+    !isShape({...plain, look: 'other'}) && !isShape({...plain, tail: {length: 20, lift: 0, mouth: 0}})
+  );
 });
 test('a control surface fills its cut: its skin runs on in the wing’s, behind a gap', () => {
   const w = wing({cuts: [FLAP]}),
@@ -362,4 +401,10 @@ test('the panes of a flight deck are flat, lie under the skin, and what is behin
       'room for a head'
     );
   }
+});
+
+test('no source carries the marks of a merge that was not finished: inside a shader nothing else would notice them', () => {
+  const src = new URL('../src/', import.meta.url);
+  for (const name of readdirSync(src).filter(n => n.endsWith('.ts')))
+    assert.ok(!/^(<{7}|>{7}) /m.test(readFileSync(new URL(name, src), 'utf8')), name);
 });

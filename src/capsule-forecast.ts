@@ -7,7 +7,9 @@ import type {BodyAerodynamics} from './body-drag.js';
 import {PRIMARY} from './celestial.js';
 import {keplerDrift} from './coast-orbit.js';
 import {groundVelocity, type Motion} from './lander-guidance.js';
-import {atmosphere} from './planet.js';
+import {bodyAir} from './planet.js';
+import {highestGround, reliefAt} from './terrain.js';
+import type {CelestialBody} from './bodies.js';
 import {parachuteStep, type ParachuteState} from './recovery.js';
 import {surfaceOrientation} from './surface-frame.js';
 /** What falls: its mass (kg), its drag area (m²) by Mach number and its parachutes' area (m²). */
@@ -17,6 +19,10 @@ export interface Capsule {
   chute: number;
   /** The push (m/s, along the nose, against the flight) of the separation still to come. */
   kick?: number;
+  /** Where it comes down (the home planet when absent). */
+  body?: CelestialBody;
+  /** The parachutes are let go only below this height over the ground (m): in hot air they keep a craft in the heat. */
+  release?: number;
 }
 /** Seconds before the air at which the stages under the capsule are left. */
 export const SEPARATE = 75;
@@ -44,11 +50,11 @@ export interface EntryForecast {
   load: number;
   speed: number;
 }
-const TOP = PRIMARY.radius + PRIMARY.atmosphereTop,
-  LONGEST = 8000;
+const LONGEST = 8000;
 /** Seconds until the orbit reaches the air going down; null when it does not. */
-export function airIn(m: Motion): number | null {
-  const mu = PRIMARY.mu,
+export function airIn(m: Motion, body: CelestialBody = PRIMARY): number | null {
+  const {mu} = body,
+    TOP = body.radius + body.atmosphereTop,
     radius = m.r.length();
   if (radius <= TOP) return 0;
   const energy = m.v.lengthSq() / 2 - mu / radius,
@@ -79,17 +85,19 @@ export function airIn(m: Motion): number | null {
 export function forecastEntry(
   start: Motion,
   capsule: Capsule,
-  chutes: Readonly<ParachuteState> = {status: 'armed', fraction: 0}
+  chutes: Readonly<ParachuteState> = {
+    status: capsule.release === undefined ? 'armed' : 'stowed',
+    fraction: 0
+  }
 ): EntryForecast | null {
-  const wait = airIn(start);
+  const body = capsule.body ?? PRIMARY,
+    wait = airIn(start, body);
   if (wait === null) return null;
   if (capsule.kick) {
     const before = Math.max(0, wait - SEPARATE),
       m =
-        before > 0
-          ? keplerDrift(start.r, start.v, PRIMARY.mu, before)
-          : {position: start.r, velocity: start.v},
-      nose = groundVelocity(PRIMARY, m.position).sub(m.velocity).normalize();
+        before > 0 ? keplerDrift(start.r, start.v, body.mu, before) : {position: start.r, velocity: start.v},
+      nose = groundVelocity(body, m.position).sub(m.velocity).normalize();
     return forecastEntry(
       {
         r: m.position,
@@ -100,11 +108,11 @@ export function forecastEntry(
       chutes
     );
   }
-  const at = wait > 0 ? keplerDrift(start.r, start.v, PRIMARY.mu, wait) : null,
+  const at = wait > 0 ? keplerDrift(start.r, start.v, body.mu, wait) : null,
     r = (at?.position ?? start.r).clone(),
     v = (at?.velocity ?? start.v).clone(),
     chute = {...chutes};
-  if (chute.status === 'stowed') chute.status = 'armed';
+  if (chute.status === 'stowed' && capsule.release === undefined) chute.status = 'armed';
   let t = start.t + wait,
     opened = NaN,
     load = 0,
@@ -112,18 +120,25 @@ export function forecastEntry(
   const end = t + LONGEST,
     a = new T.Vector3(),
     wind = new T.Vector3();
+  // (Over hills the ground counts, as soon as it can be near.)
+  const tops = highestGround(body);
   while (t < end) {
     const radius = r.length(),
-      height = radius - PRIMARY.radius;
-    wind.copy(v).sub(groundVelocity(PRIMARY, r));
+      over = radius - body.radius,
+      height =
+        tops && over < tops + 6000
+          ? over - reliefAt(r.clone().applyQuaternion(surfaceOrientation(t, body).invert()).normalize(), body)
+          : over;
+    wind.copy(v).sub(groundVelocity(body, r));
     speed = wind.length();
     if (height <= 0) break;
     // Out of the air again (a shallow pass): on along the orbit to the next one.
-    if (height > PRIMARY.atmosphereTop + 10 && r.dot(v) > 0) {
+    if (over > body.atmosphereTop + 10 && r.dot(v) > 0) {
       const rest = forecastEntry({r, v, t}, capsule, chute);
       return rest && {...rest, air: wait > 0 ? start.t + wait : null, load: Math.max(load, rest.load)};
     }
-    const air = atmosphere(height),
+    if (chute.status === 'stowed' && height < (capsule.release ?? Infinity)) chute.status = 'armed';
+    const air = bodyAir(body, over),
       vertical = wind.dot(r) / radius,
       dt = Math.min(
         height > 25000 ? 1 : chute.fraction >= 0.999 ? 0.5 : 0.25,
@@ -134,8 +149,8 @@ export function forecastEntry(
     // Half a step of the way, the forces of its middle, half a step. The drag slows what is left of the speed
     // (exponentially), so that an opened parachute cannot throw the capsule back.
     r.addScaledVector(v, dt / 2);
-    a.copy(r).multiplyScalar(-PRIMARY.mu / r.length() ** 3);
-    const middle = atmosphere(Math.max(0, r.length() - PRIMARY.radius)),
+    a.copy(r).multiplyScalar(-body.mu / r.length() ** 3);
+    const middle = bodyAir(body, Math.max(0, r.length() - body.radius)),
       braking = (at: number) =>
         (0.5 *
           middle.density *
@@ -148,7 +163,7 @@ export function forecastEntry(
     // Under a parachute the fall is steady: taken so that a steady fall stays one.
     wind
       .copy(v)
-      .sub(groundVelocity(PRIMARY, r))
+      .sub(groundVelocity(body, r))
       .addScaledVector(a, open ? dt : dt / 2);
     v.addScaledVector(a, dt).addScaledVector(
       wind,
@@ -162,7 +177,7 @@ export function forecastEntry(
     air: wait > 0 ? start.t + wait : null,
     open: opened,
     touchdown: t,
-    place: r.applyQuaternion(surfaceOrientation(t).invert()).normalize(),
+    place: r.applyQuaternion(surfaceOrientation(t, body).invert()).normalize(),
     load,
     speed
   };

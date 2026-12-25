@@ -47,7 +47,7 @@ const ROOM: Readonly<Record<KitKind, readonly [number, number]>> = {
   hatchway: [0.62, 0.62],
   ventilators: [0.5, 0.24],
   sockets: [0.95, 1.25],
-  winch: [0.85, 0.6],
+  winch: [0.85, 0.66],
   anodes: [0.09, 1.1]
 };
 export const kitHalf = ({kind, scale}: Kit): readonly [number, number] => [
@@ -239,6 +239,13 @@ const cap = (r: number, h: number): [number, number][] => [
   [0.9 * r, h],
   [0, h]
 ];
+/** A plain disc or roller for `turned`, `long` metres from `from`. */
+const disc = (r: number, long: number, from = 0): [number, number][] => [
+  [0, from],
+  [r, from],
+  [r, from + long],
+  [0, from + long]
+];
 const BUILD: Readonly<Record<KitKind, (b: Bench) => void>> = {
   service(b) {
     b.plate(0, 0, [0.34, 0.7], PLATE);
@@ -367,42 +374,60 @@ const BUILD: Readonly<Record<KitKind, (b: Bench) => void>> = {
       }
   },
   winch(b) {
-    // On its bed two cheeks, the drum with its wire between them, a motor at the side.
-    b.box(0, 0, 0, 0, [0.78, 0.42], [-0.05, 0.07]);
-    for (const s of [-1, 1]) b.box(0, 0, 0.42 * s, 0, [0.03, 0.27], [0.07, 0.62]);
-    b.turned(
-      0,
-      0,
-      0,
-      0,
-      [
-        [0.27, -0.38],
-        [0.27, -0.35],
-        [0.17, -0.35],
-        [0.185, 0],
-        [0.17, 0.35],
-        [0.27, 0.35],
-        [0.27, 0.38]
+    // On its bed two cheeks with a foot each; the drum between them, whose flanges stay clear inside, wound full of
+    // wire that runs off low to a roller at the bed's edge; motor and gearbox outside, the brake's lever (lane E).
+    b.box(0, 0, 0, 0, [0.7, 0.42], [-0.05, 0.05]);
+    for (const s of [-1, 1]) {
+      b.box(0, 0, 0.43 * s, 0, [0.022, 0.3], [0.05, 0.5]);
+      b.box(0, 0, 0.43 * s, 0, [0.022, 0.16], [0.5, 0.62]);
+      b.box(0, 0, 0.47 * s, 0, [0.03, 0.34], [0.05, 0.08]);
+      b.turned(0, 0, s > 0 ? 0.452 : -0.482, 0, disc(0.075, 0.03), 72, 0.38);
+    }
+    const flange = (x: number): [number, number][] => [
+        [0, x],
+        [0.25, x],
+        [0.25, x + 0.018],
+        [0, x + 0.018]
       ],
-      72,
-      0.4
-    );
+      turns = b.lod === 0 ? 15 : 7,
+      wide = 0.7 / turns,
+      wire: [number, number][] = [];
+    for (let i = 0; i < turns; i++) {
+      const x = -0.35 + i * wide;
+      wire.push(
+        [0.172, x + 0.001],
+        [0.19, x + 0.3 * wide],
+        [0.19, x + 0.7 * wide],
+        [0.172, x + 0.999 * wide]
+      );
+    }
+    b.turned(0, 0, 0, 0, flange(-0.378), ZONE.wall, 0.38);
+    b.turned(0, 0, 0, 0, flange(0.36), ZONE.wall, 0.38);
+    b.turned(0, 0, 0, 0, wire, 72, 0.38);
+    // The wire's end, and its roller.
+    b.box(0, 0.33, 0.1, 0, [0.009, 0.25], [0.185, 0.203], 72);
+    b.turned(0, 0.58, 0, 0, disc(0.05, 0.6, -0.3), 72, 0.14);
+    for (const s of [-1, 1]) b.box(0, 0.58, 0.31 * s, 0, [0.014, 0.06], [-0.05, 0.2]);
     b.turned(
       0,
       0,
       0,
       0,
       [
-        [0.13, 0.46],
-        [0.13, 0.7],
-        [0.12, 0.72],
-        [0, 0.72]
+        [0.13, 0.485],
+        [0.15, 0.5],
+        [0.15, 0.56],
+        [0.105, 0.58],
+        [0.105, 0.78],
+        [0.09, 0.8],
+        [0, 0.8]
       ],
       ZONE.wall,
-      0.4
+      0.38
     );
-    b.box(0, 0, -0.62, 0, [0.12, 0.17], [0.07, 0.36]);
-    b.turned(0, 0, -0.62, 0.0, cap(0.035, 0.52), 39);
+    b.box(0, 0, 0.64, 0, [0.1, 0.09], [0.05, 0.28]);
+    b.box(0, -0.12, -0.56, 0, [0.06, 0.1], [0.05, 0.3]);
+    b.box(0, -0.12, -0.56, 0, [0.012, 0.012], [0.3, 0.58], 39);
   },
   anodes(b) {
     // Blocks of zinc that the sea eats in place of the hull.

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
+import {OBORO} from '../dist/bodies.js';
+import {keplerDrift} from '../dist/coast-orbit.js';
 import {beginnerRocket} from '../dist/beginner-craft.js';
 import {CapsuleLanding} from '../dist/capsule-landing.js';
 import {preset} from '../dist/catalog.js';
@@ -145,4 +147,15 @@ test('the stages it leaves are counted on a copy: the craft itself is untouched'
   } finally {
     f.dispose();
   }
+});
+test('A path that would pass Oboro by is led into its air with a small push, straight from the way there', () => {
+  const f = new Flight(preset('lunar-return'), 'orbit', 1000),
+    rp = OBORO.radius + 400e3,
+    v = Math.sqrt(850 ** 2 + (2 * OBORO.mu) / rp),
+    // Four hours before its lowest point.
+    at = keplerDrift(new T.Vector3(0, rp, 0), new T.Vector3(0, 0, v), OBORO.mu, -4 * 3600);
+  place(f, OBORO, at.position, at.velocity);
+  const {plan} = CapsuleLanding.plan(f, {target: null});
+  assert.ok(plan.burn && plan.burn.deltaV.length() < 60, plan.burn?.deltaV.length() + ' m/s');
+  assert.ok(plan.forecast);
 });

@@ -12,10 +12,12 @@ reset_scene()
 V = Vector
 
 
-def engine_bay():
-    p = Hero('engine-bay', (2, .3, 2), None, 0)
+def engine_bay(level=0):
+    p = Hero('engine-bay', (2, .3, 2), None, level)
     n = 96
     p.apart |= {'Boot', 'Feed', 'FeedLine'}
+    if level:
+        return light(p)
     drop = lambda r: -.012 - .012 * math.sin(math.pi * min(1, r))
     p.default = 'Blanket'
     # Rings close enough together to follow any section of the stage.
@@ -65,4 +67,23 @@ def engine_bay():
     return p
 
 
-engine_bay().export(reach=None, fit=True)
+def light(p):
+    """The same for the lighter tiers: a base has up to nine boots, each a hand wide in the picture."""
+    p.default = 'Blanket'
+    with p.tone(soot=lambda v: .30 * max(0, 1 - math.hypot(v.x, v.z) / .9)):
+        p.lathe([(-.012 - .012 * math.sin(math.pi * r), r) for r in (0, .3, .6, .85, .975)][::-1], 'ceramic', 40, (False, False), flip=True)
+    p.lathe([(-.03, .998), (-.03, .965), (-.012, .962)][::-1], 'aluminium', 40, (False, False), flip=True)
+    with p.node('Boot'):
+        p.lathe([(-.60, 1.0), (-.50, 1.16), (-.42, 1.08), (-.30, 1.26), (-.22, 1.12), (-.10, 1.32), (.0, 1.34)], 'fabric', 16, (False, False))
+        p.lathe([(-.075, 1.30), (-.075, 1.44), (-.02, 1.44)], 'aluminium', 16, (False, False))
+        p.lathe([(-.62, .99), (-.62, 1.06), (-.55, 1.06)], 'steel', 16, (False, False))
+    with p.node('Feed'):
+        p.torus(1, .085, 0, 'foilSilver', 32, 6)
+    with p.node('FeedLine'):
+        X = turn('Z', -math.pi / 2)
+        p.lathe([(0, .07), (.33, .07), (.36, .092), (.47, .092), (.50, .07), (1.0, .07)], 'foilSilver', 8, (False, False), X)
+    return p
+
+
+for level in LEVELS if 'LEVELS' in globals() else (0, 1):
+    engine_bay(level).export(reach=None, fit=True)

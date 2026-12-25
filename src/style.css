@@ -2269,7 +2269,7 @@ body.touch .apSetting{min-height:44px}
 /* The pad for moving with RCS stands on the stick: on its side a phone has the orbit's figures there. */
 @media (orientation:landscape) and (max-height:500px){body.touch.flying:has(.touchRcs:not([hidden])) #flightReadouts{visibility:hidden}}
 /* The result of a flight takes the place of what it would lie on; × gives it back. */
-body.touch.flying:has(#flightResult:not([hidden])) :is(#flightStatusBar,#flightReadouts,#stageDock,#flightGoal,#flightPrompt){visibility:hidden}
+body.touch.flying:not(.sheet-open):has(#flightResult:not([hidden])) :is(#flightStatusBar,#flightReadouts,#stageDock,#flightGoal,#flightPrompt){visibility:hidden}
 @media (orientation:landscape) and (max-height:500px){body.touch.flying:has(#flightResult:not([hidden])) :is(.navpanel,#touchFlight,#flightSystems:not([open])){visibility:hidden}}
 body.touch #flightResult .resultClose{min-width:44px;min-height:44px}
 /* The narrowest phones: the stick and four buttons in a row. */

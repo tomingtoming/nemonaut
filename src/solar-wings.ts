@@ -58,6 +58,28 @@ export function wingAngles(type: string, open: number): {yoke: number; panels: n
   };
 }
 
+/**
+ * The way the cells of a panel look (craft axes turned by `q`). An open wing turns about its own boom, its local X, as
+ * near to the sun as that takes it, from whichever side the sun shines; a panel fixed on a deck looks along its Z. A
+ * function of attitude and sun alone: nothing is kept, so it holds under warp and for craft nobody looks at.
+ */
+export function panelNormal(p: SolarPart & {r: PartVector}, q: T.Quaternion, sun: T.Vector3): T.Vector3 {
+  const turn = q.clone().multiply(new T.Quaternion().setFromEuler(new T.Euler(...p.r))),
+    own = new T.Vector3(0, 0, 1).applyQuaternion(turn);
+  if (!foldsUp(p.type) || isFolded(p)) return own;
+  const boom = new T.Vector3(1, 0, 0).applyQuaternion(turn),
+    toward = sun.clone().addScaledVector(boom, -boom.dot(sun));
+  return toward.lengthSq() > 1e-8 ? toward.normalize() : own;
+}
+/** The angle (rad, about the boom) at which an open wing then stands. */
+export function trackAngle(p: SolarPart & {r: PartVector}, q: T.Quaternion, sun: T.Vector3): number {
+  const turn = q
+      .clone()
+      .multiply(new T.Quaternion().setFromEuler(new T.Euler(...p.r)))
+      .invert(),
+    n = panelNormal(p, q, sun).applyQuaternion(turn);
+  return Math.atan2(-n.y, n.z);
+}
 /** The vessel fields that opening a wing reads and changes. */
 export interface SolarVessel {
   parts: readonly (SolarPart & {id: string})[];

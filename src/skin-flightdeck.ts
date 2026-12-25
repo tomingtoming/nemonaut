@@ -53,7 +53,7 @@ function layOut(shape: BodyShape): DeckPlan | null {
     headAt = middle - Math.min(0.32, 0.12 * size - 0.3) * long,
     head = top(headAt),
     // As high as a window is where people sit behind it, or as the nose allows.
-    sill = head - Math.min(0.64, Math.max(0.34, 0.2 * size)),
+    sill = head - Math.min(0.64, Math.max(0.32, 0.09 + 0.125 * size)),
     s = skin.at(middle),
     // The skin at a height on a line through the deck: from (x, y) in a direction, 0 ahead, a quarter turn abeam.
     toward = (x: number, y: number, angle: number, z: number): T.Vector3 => {
@@ -403,10 +403,10 @@ export function deckSheets(
 export function deckPlace(shape: BodyShape, {sill, head, front}: DeckPlan): {at: T.Vector3; scale: number} {
   const skin = bodySkin(shape),
     wide = (y: number) => skin.point(y, Math.PI / 2).x - skin.at(y).x,
-    scale = Math.min(1, Math.max(0.55, wide(front - 0.5) / 1.5)),
+    scale = Math.min(1, Math.max(0.55, wide(front - 0.5) / 1.35)),
     y = front - 1.05 * scale,
     // Room over the heads.
-    z = Math.min(sill + 0.62 * (head - sill), skin.point(y, 0).z - 0.36 * scale);
+    z = Math.min(sill + 0.66 * (head - sill), skin.point(y, 0).z - 0.33 * scale);
   return {at: new T.Vector3(skin.at(y).x, y, z), scale};
 }
 /** The lining of the deck: a dark shell a hand inside the skin, closed fore and aft, seen from within. */

@@ -22,6 +22,19 @@ import {
 } from './atmosphere.js';
 import {MIRRORED_LAYER, PlaceEnvironment, type PlaceView} from './place-environment.js';
 import {iceGLSL, iceParsGLSL} from './ice-ground.js';
+import {cloudBallGLSL} from './cloud-ground.js';
+import {
+  CLOUD,
+  CLOUD_NIGHT,
+  cloudDay,
+  cloudDaylight,
+  cloudSeaGLSL,
+  cloudSun,
+  cloudThick,
+  cloudUnderGLSL
+} from './cloud-air.js';
+import {CloudDome, cloudMoment} from './cloud-dome.js';
+import {dimGroundGLSL, dimParsGLSL, dimVertexGLSL, dimVertexParsGLSL} from './dim-ground.js';
 import {HAZE, dustBefore, dustSun} from './red-air.js';
 import {redGLSL, redParsGLSL, redVertexGLSL, redVertexParsGLSL} from './red-ground.js';
 import {currentEnvironment} from './hangar-environment.js';
@@ -189,7 +202,8 @@ const GROUND_LOD = -4,
   GROUND_THIN_FROM = 12000;
 /** The numbers of a body without air for its shader: one program draws them all. */
 const airlessUniforms = ({radius, surface: s}: Satellite) => ({
-  bodyR: {value: radius},
+  // (Of a closed cloud one sees the top.)
+  bodyR: {value: radius + (s.look === 'cloud' ? CLOUD.top : 0)},
   bodyHills: {value: new T.Vector3(...s.hills)},
   bodySwells: {value: new T.Vector3(...s.swells)},
   bodyPlains: {value: new T.Vector3(...s.plains, s.level)},
@@ -254,10 +268,13 @@ function bodyMaterial(
     ice = !planet && moon.surface.look === 'ice',
     // Hills that are there for the physics too: a mesh of its own (solid-ground.ts) and nothing of the Moon's relief.
     red = !planet && moon.surface.look === 'red',
+    cloud = !planet && moon.surface.look === 'cloud',
+    // (Of the clouded planet the second material is its ground, the first the top of its cloud.)
+    dim = cloud && relief,
     cloudy = planet && clouds,
     // The globes are only seen from far above: the tiles' mipmaps would have faded to nothing there.
     // (Ice has no loose ground to lay the tiles on.)
-    detail = globe ? 0 : Math.min(GROUND_DETAIL[tier], ice || red ? 1 : 2),
+    detail = globe ? 0 : Math.min(GROUND_DETAIL[tier], cloud ? 0 : ice || red ? 1 : 2),
     // The shade of the woods around the launch site (scenery-vegetation.ts): not on `low`, which draws few trees.
     canopied = planet && !globe && tier !== 'low';
   material.onBeforeCompile = shader => {
@@ -317,7 +334,7 @@ function bodyMaterial(
       (detail ? `#define GROUND_DETAIL ${detail}\n` : '') +
       (ice ? '#define ICE_GROUND\n' : '') +
       (canopied ? '#define CANOPY_SHADE\n' : '') +
-      ((relief || ground) && !red && tier !== 'low' ? '#define BODY_RELIEF\n' : '') +
+      ((relief || ground) && !red && !cloud && tier !== 'low' ? '#define BODY_RELIEF\n' : '') +
       // The rims' shadows in the Moon's craters; `low` keeps its old cost there.
       (!planet && tier !== 'low' ? '#define CRATER_SHADOWS\n' : '') +
       bodyParsGLSL +
@@ -327,17 +344,41 @@ function bodyMaterial(
       skyAmbientGLSL +
       (planet
         ? cloudGLSL + waterGLSL + coastGLSL + siteGroundGLSL + meadowGLSL
-        : craterGLSL + (ice ? iceParsGLSL : red ? redParsGLSL : '')) +
+        : craterGLSL +
+          (ice
+            ? iceParsGLSL
+            : red
+              ? redParsGLSL
+              : cloud
+                ? cloudSeaGLSL(moon.radius, tier) + (dim ? cloudUnderGLSL + dimParsGLSL : '')
+                : '')) +
       (canopied ? canopyGLSL : '') +
-      ((relief || ground) && !red && tier !== 'low'
+      ((relief || ground) && !red && !cloud && tier !== 'low'
         ? planet
           ? planetReliefSlopeGLSL
           : moonReliefSlopeGLSL
         : '') +
       shader.fragmentShader.replace(
         '#include <opaque_fragment>',
-        (planet ? planetGLSL : ice ? iceGLSL : red ? redGLSL : airlessGLSL) + '#include <opaque_fragment>'
+        (planet
+          ? planetGLSL
+          : ice
+            ? iceGLSL
+            : red
+              ? redGLSL
+              : dim
+                ? dimGroundGLSL
+                : cloud
+                  ? cloudBallGLSL
+                  : airlessGLSL) + '#include <opaque_fragment>'
       );
+    if (dim) {
+      Object.assign(shader.uniforms, cloudMoment);
+      shader.vertexShader =
+        dimVertexParsGLSL(SOLID_EDGES[tier]) +
+        shader.vertexShader.replace('#include <project_vertex>', dimVertexGLSL(SOLID_EDGES[tier]));
+      return;
+    }
     if (red) {
       shader.vertexShader =
         redVertexParsGLSL(SOLID_EDGES[tier]) +
@@ -366,9 +407,17 @@ function bodyMaterial(
           );
   };
   material.customProgramCacheKey = () =>
-    ['body', kind, ice ? 'ice' : red ? 'red' : '', tier, globe, cloudy, relief, ground, CITY_LIGHTS].join(
-      '-'
-    );
+    [
+      'body',
+      kind,
+      ice ? 'ice' : red ? 'red' : cloud ? 'cloud' : '',
+      tier,
+      globe,
+      cloudy,
+      relief,
+      ground,
+      CITY_LIGHTS
+    ].join('-');
   return material;
 }
 /** The planet's surface: land, sea and (unless switched off) the cloud layer seen from above. */
@@ -668,6 +717,7 @@ export interface SkyUniforms {
   noiseB: T.IUniform<T.Data3DTexture>;
   skyAmbientMap: T.IUniform<T.DataTexture>;
 }
+const greyed = new T.Color();
 const skyDrawnLast = (environment: boolean): boolean => !environment;
 function skyMaterial(uniforms: SkyUniforms, tier: RenderTier, environment: boolean): T.ShaderMaterial {
   // The dome sits on the far plane and is drawn after the opaque scene with the depth test on, so the sky
@@ -782,6 +832,9 @@ export class FlightScenery {
   /** Body-fixed place the biome of terrainView was last read at. */
   declare biomeAt: T.Vector3 | null;
   /** Draws the environment map from the place itself; null on `low`, which mirrors the sky model alone. */
+  /** The dome of the clouded planet, from the first time one comes near it; it takes the other's place. */
+  private cloudDome: CloudDome | null = null;
+  private readonly group: T.Object3D;
   declare place: PlaceEnvironment | null;
   /** A map that is wanted, with the state it is for. */
   declare due: PlaceState | null;
@@ -801,6 +854,7 @@ export class FlightScenery {
     restored: {canvas: HTMLCanvasElement; listener: () => void} | null;
   };
   constructor(group: T.Object3D, tier: RenderTier = 'high') {
+    this.group = group;
     this.tier = tier;
     this.tracked = [];
     this.biomeAt = null;
@@ -901,6 +955,40 @@ export class FlightScenery {
   track(...materials: T.Material[]): void {
     this.tracked.push(...materials);
   }
+  /** Near the clouded planet: its dome in place of the other, and where the eye is; null from far off. */
+  private nearCloud(
+    camera: T.Camera,
+    body: Satellite,
+    middle: T.Vector3,
+    time: number,
+    view: SkyView | null
+  ): {high: number; mu: number; day: number} | null {
+    const from = camera.position.clone().sub(middle),
+      high = from.length() - body.radius,
+      mu = from.normalize().dot(SUNLIGHT);
+    if (high > 30 * body.radius) {
+      if (this.cloudDome) this.cloudDome.mesh.visible = false;
+      this.sky.visible = true;
+      return null;
+    }
+    if (!this.cloudDome) {
+      const dome = (this.cloudDome = new CloudDome(
+        this.uniforms,
+        this.tier,
+        body.radius,
+        this.sky.geometry,
+        NOISE_FRAME
+      ));
+      dome.mesh.renderOrder = this.sky.renderOrder;
+      this.group.add(dome.mesh);
+      dome.prepare(view?.renderer ?? null, camera, view?.scene);
+    }
+    this.cloudDome.mesh.position.copy(camera.position);
+    this.cloudDome.look(camera.position, middle, body, time, high);
+    this.cloudDome.mesh.visible = this.cloudDome.ready;
+    this.sky.visible = !this.cloudDome.ready;
+    return {high, mu, day: cloudDay(mu)};
+  }
   update(
     camera: T.Camera,
     time: number,
@@ -933,6 +1021,8 @@ export class FlightScenery {
     u.cloudFrame.value.copy(clouds.frame);
     u.cloudPhase.value = clouds.phase;
     this.sky.position.copy(camera.position);
+    const cloudy =
+      nearGround.look === 'cloud' ? this.nearCloud(camera, near.moon, near.center, time, view) : null;
     this.stars.position.copy(camera.position);
     // The day sky outshines the stars until the air is a tenth of the ground's (about 35 km up).
     this.stars.material.opacity = u.starVis.value =
@@ -953,6 +1043,14 @@ export class FlightScenery {
     u.redAir.value.set(dustHigh, dusty ? nearRadius : 0);
     if (dusty) {
       const seen = 1 - dustDay * T.MathUtils.smoothstep(dustAir, 0.004, 0.05);
+      this.stars.material.opacity *= seen;
+      u.starVis.value *= seen;
+    }
+    if (cloudy) {
+      // The bright air over the cloud hides them by day; from its top down there is no sky at all.
+      const seen =
+        (1 - cloudy.day * (1 - T.MathUtils.smoothstep(cloudy.high, 42000, 75000))) *
+        T.MathUtils.smoothstep(cloudy.high, 39000, 42000);
       this.stars.material.opacity *= seen;
       u.starVis.value *= seen;
     }
@@ -977,6 +1075,11 @@ export class FlightScenery {
       gain * (0.82 * horizon[2] + grey)
     );
     this.airFog.density = depth > 0 ? 0 : 2e-4 * Math.exp(-height / 3000);
+    if (cloudy && cloudy.high < CLOUD.top) {
+      const [r, g, b] = cloudDaylight(cloudy.high);
+      this.airFog.color.setRGB(r, g, b).multiplyScalar(cloudy.day + CLOUD_NIGHT);
+      this.airFog.density = cloudThick(cloudy.high);
+    }
     u.hazeColor.value.copy(this.airFog.color);
     u.hazeDensity.value = this.airFog.density;
     // Moonlight: from where the Moon is, by its phase; no shadows. A trace stays when it is down.
@@ -1040,13 +1143,37 @@ export class FlightScenery {
         );
         if (ambient instanceof T.HemisphereLight) ambient.groundColor.setRGB(1, 0.62, 0.4);
       }
+      if (cloudy) {
+        // The sun goes out within a few hundred metres of cloud; from then on light comes from all sides.
+        const {high, day: lit} = cloudy,
+          direct = cloudSun(high),
+          within = 1 - T.MathUtils.smoothstep(high, CLOUD.top - 1500, CLOUD.top + 1500),
+          [r, g, b] = cloudDaylight(high);
+        light.color.multiplyScalar(direct);
+        if (direct < 0.01) light.intensity = 0;
+        ambient.intensity = T.MathUtils.lerp(ambient.intensity, 1.1, within) * (0.05 + 0.95 * lit);
+        ambient.color.lerp(greyed.setRGB(r, g, b), within);
+        if (ambient instanceof T.HemisphereLight)
+          ambient.groundColor
+            .setRGB(1, 0.9, 0.7)
+            .lerp(greyed.setRGB(r, g, b).multiplyScalar(high > CLOUD.foot ? 0.8 : 0.4), within);
+      }
     }
     if (view)
       this.syncEnvironment(
         view,
-        dusty
-          ? {mu: dustMu, air: dustAir, up, depth, eye: camera.position, alt: dustHigh}
-          : {mu, air, up, depth, eye: camera.position, alt}
+        cloudy
+          ? {
+              mu: cloudy.mu,
+              air: Math.min(1, Math.max(0, cloudy.high) / CLOUD.top),
+              up,
+              depth,
+              eye: camera.position,
+              alt: Math.max(200, cloudy.high)
+            }
+          : dusty
+            ? {mu: dustMu, air: dustAir, up, depth, eye: camera.position, alt: dustHigh}
+            : {mu, air, up, depth, eye: camera.position, alt}
       );
     if (view && this.clouds) {
       // Marched inside the frame's own render call (as its scene's onBeforeRender), so that whatever
@@ -1158,6 +1285,7 @@ export class FlightScenery {
       // The copy shares the dome's uniform objects, so it always shows the current sky.
       e.scene.add(new T.Mesh(new T.SphereGeometry(10, 32, 16), skyMaterial(this.uniforms, this.tier, true)));
     }
+    this.cloudDome?.mirrored(e.scene, !this.sky.visible);
     e.generator ??= new T.PMREMGenerator(renderer);
     const target = e.generator.fromScene(e.scene, 0.03, 0.1, 100, {size: DETAIL[this.tier].environment});
     scene.environment = target.texture;

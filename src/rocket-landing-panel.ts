@@ -60,6 +60,11 @@ import {metrics} from './metrics.js';
 import type {PilotRelease} from './pilot-release.js';
 import {takeoverControl, takeoverKey} from './pilot-takeover.js';
 import {comesHomeByChute} from './return-stages.js';
+import {landsByChute} from './planet-air.js';
+import {groundTime, hotGround} from './heat-clock.js';
+import {crewed} from './fleet.js';
+import type {CelestialBody} from './celestial.js';
+import {formatDuration} from './orbit-plan.js';
 import {RocketLanding} from './rocket-landing.js';
 import {
   pointBelow,
@@ -122,6 +127,18 @@ const PLACES: readonly {id: string; name: string; point: SurfacePoint}[] = [
   })),
   ...AZUKI_PLACES.map(p => ({id: 'azuki-' + p.id, name: p.name, point: p.landing}))
 ];
+/** What waits at a hot ground, said before the descent; '' elsewhere. */
+function heatText(f: Flight, body: CelestialBody): string {
+  if (!hotGround(body)) return '';
+  const lasts = groundTime(f.parts, body),
+    works =
+      lasts === null
+        ? ''
+        : lasts > 0
+          ? named('モナカの地上で電子機器が動くのは 約 ', body) + formatDuration(Math.round(lasts / 10) * 10)
+          : '降りきる前に、熱で電子機器が止まります';
+  return works && crewed(f) ? works + '。乗員は戻ってこられません' : works;
+}
 const placeName = (p: SurfacePoint): string =>
   PLACES.find(q => q.point.body === p.body && pointDistance(q.point, p) < 5)?.name ?? '';
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -132,7 +149,7 @@ export function mountRocketLanding(
 ): RocketLandingPanel {
   let pilot: LandingPilot | null = null,
     /** Whether the piloted craft would come down under its parachute, for the parts it was asked for. */
-    kind: {parts: unknown; chutes: string; capsule: boolean} | null = null,
+    kind: {parts: unknown; chutes: string; body: string; capsule: boolean} | null = null,
     message = '',
     messageOf: Flight | null = null,
     /** That message is about a craft on the ground: over once it has left it. */
@@ -160,10 +177,11 @@ export function mountRocketLanding(
   const suits = (f: Flight): boolean =>
     !f.crashed && ((f.rocketAxes && hasVacuumEngine(f.parts)) || f.parts.some(p => spec(p).parachute));
   const byCapsule = (f: Flight): boolean => {
-    if (referenceBody(f.pos, f.universalTime).id !== 'planet') return false;
+    const body = referenceBody(f.pos, f.universalTime);
+    if (!landsByChute(body)) return false;
     const chutes = [...f.chutes.values()].map(c => c.status).join();
-    if (kind?.parts !== f.parts || kind.chutes !== chutes)
-      kind = {parts: f.parts, chutes, capsule: comesHomeByChute(f)};
+    if (kind?.parts !== f.parts || kind.chutes !== chutes || kind.body !== body.id)
+      kind = {parts: f.parts, chutes, body: body.id, capsule: comesHomeByChute(f, body)};
     // Parachutes that do not carry it, and no engine either: the capsule's refusal says so.
     return kind.capsule || !hasVacuumEngine(f.parts);
   };
@@ -175,18 +193,19 @@ export function mountRocketLanding(
     const settings = landingSettings(f);
     try {
       if (byCapsule(f)) {
-        const {plan} = CapsuleLanding.plan(f, settings);
+        const {plan} = CapsuleLanding.plan(f, settings),
+          body = referenceBody(f.pos, f.universalTime);
         expected = {
           flight: f,
           refusal: '',
           view: {
-            place: pointFromUnit('planet', plan.forecast.place),
+            place: pointFromUnit(body.id, plan.forecast.place),
             miss: settings.target
-              ? pointDistance(pointFromUnit('planet', plan.forecast.place), settings.target)
+              ? pointDistance(pointFromUnit(body.id, plan.forecast.place), settings.target)
               : NaN,
             touchdown: plan.forecast.touchdown,
             deltaV: (plan.plane?.deltaV.length() ?? 0) + (plan.burn?.deltaV.length() ?? 0),
-            first: settings.target ? firstText(plan, f.universalTime) : ''
+            first: heatText(f, body) || (settings.target ? firstText(plan, f.universalTime) : '')
           }
         };
       } else {
@@ -627,9 +646,12 @@ export function mountRocketLanding(
         reachRow.hidden = !ahead?.near || !point;
         // Or how long it waits first.
         const why = (point && ahead?.refusal) || '',
-          beside = why || (point && ahead?.view?.first) || '';
+          beside = why || ahead?.view?.first || '';
         refused.hidden = !beside;
-        refused.classList.toggle('landingRefused', !!why);
+        refused.classList.toggle(
+          'landingRefused',
+          !!why || (!!ahead && crewed(f) && hotGround(referenceBody(f.pos, f.universalTime)))
+        );
         speedRow.hidden = !!why;
         setText(refused, beside);
         halt.disabled = !own;

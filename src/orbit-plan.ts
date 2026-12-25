@@ -1,5 +1,6 @@
 import {PLANET} from './planet.js';
 import {named} from './body-names.js';
+import {satelliteById} from './bodies.js';
 type BodyPhysics = import('./bodies.js').BodyPhysics & {readonly id?: string};
 // The orbit fields apsisPlan reads; a bodyOrbitState result fits. Without a body, the planet is assumed.
 export type ApsisInput = Pick<
@@ -40,7 +41,7 @@ export function apsisPlan(o: ApsisInput): ApsisPlan {
     base.caution =
       body.id === 'planet'
         ? '母星の重力圏を出る軌道：この先は太陽のまわりの道すじです（「天体」で「太陽」を選ぶと見えます）'
-        : body.id === 'azuki'
+        : satelliteById(body.id)?.parent === 'sun'
           ? named(
               'モナカの重力圏を出る軌道：この先は太陽のまわりの道すじです（「天体」で「太陽」を選ぶと見えます）',
               body.id

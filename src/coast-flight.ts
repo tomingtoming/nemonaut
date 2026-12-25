@@ -1,4 +1,5 @@
 import type {Shaped} from './shape.js';
+import {stepVaults, vaultState} from './vault.js';
 import {vesselHeatStep, type VesselHeatReading} from './vessel-heat.js';
 import {sharedPhysics} from './physics.js';
 import {updateNavigationFrame, type NavigationFrameFlight} from './navigation-frame.js';
@@ -598,6 +599,8 @@ export function advanceWorldCoast(
         });
       }
       if (!power || !heat) throw Error('時間加速の要求が不正です');
+      stepVaults(v.parts, thermal, dt);
+      heat.state = vaultState(v.parts, thermal) ?? heat.state;
       return {
         heat,
         kind: 'live',

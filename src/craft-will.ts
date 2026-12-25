@@ -30,6 +30,11 @@ import {cureOf} from './fin-cure.js';
 import {showGearStrip} from './gear-strip.js';
 import {tailRoom} from './gear-zone.js';
 import {showParts} from './show-parts.js';
+import {OBORO} from './bodies.js';
+import {VESSEL_COLLISION} from './vessel-collision.js';
+import {named} from './body-names.js';
+import {groundTime, landsWith, touchdownSpeed} from './heat-clock.js';
+import {formatDuration} from './orbit-plan.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 
@@ -54,7 +59,7 @@ const PAUSE = 220,
   STRONG = 400,
   /** No ship goes faster than this (m/s). */
   SHIP = 30;
-type Line = 'strength' | 'air' | 'runway' | 'yaw' | 'water' | 'rudder';
+type Line = 'strength' | 'air' | 'runway' | 'yaw' | 'water' | 'rudder' | 'heat';
 interface Told {
   value: string;
   note: string;
@@ -69,7 +74,8 @@ const NAMES: Readonly<Record<Line, string>> = {
   runway: '離陸',
   yaw: '向き',
   water: '喫水',
-  rudder: '舵'
+  rudder: '舵',
+  heat: '熱い地上'
 };
 let cell: HTMLElement | null = null,
   timer = 0,
@@ -133,6 +139,11 @@ function mount(): HTMLElement {
       'rudder',
       '水中でこれより速いときに舵をいっぱいに切ると、舵かひれが折れる速さ。スクリューに当たる舵も知らせます。押すと、その部品を示します。',
       showRudder
+    ],
+    [
+      'heat',
+      '熱い空気の惑星オボロに降りたあと、電子機器が熱で止まるまでの時間。切り離す段をのぞいた、降りる部分で計算します。押すと、その部分を示します。',
+      () => showParts(landsWith(state.parts).map(p => p.id))
     ]
   ] as const) {
     const button = document.createElement('button');
@@ -284,7 +295,9 @@ function work() {
     afloat = parts.some(p => spec(p).cat === '船舶') || $('#environment', 'select').value === 'water';
   const climb = rocket && $('#environment', 'select').value === 'land' ? climbStability(parts) : null,
     tumbles = !!climb && !airCheck(parts, climb)[0];
-  host.hidden = !parts.length || (!winged && !afloat && !tumbles);
+  // How long it works on the hot planet: for a craft that is made for it, or one that starts there.
+  const hot = parts.some(p => spec(p).vault) || $('#environment', 'select').value.startsWith(OBORO.id);
+  host.hidden = !parts.length || (!winged && !afloat && !tumbles && !hot);
   if (host.hidden) {
     tellFindings('will', []);
     floating = null;
@@ -300,7 +313,35 @@ function work() {
     runway: Told | null = null,
     yaw: Told | null = null,
     water: Told | null = null,
-    steering: Told | null = null;
+    steering: Told | null = null,
+    heat: Told | null = null;
+  if (hot) {
+    const lasts = groundTime(parts, OBORO),
+      down = landsWith(parts),
+      fast = down.some(p => spec(p).thrust) ? 0 : touchdownSpeed(parts, OBORO);
+    heat =
+      fast > VESSEL_COLLISION.impactSpeed
+        ? {
+            value: '着地でこわれる',
+            note:
+              '秒速 ' +
+              Math.round(fast) +
+              (down.some(p => spec(p).parachute)
+                ? ' m。パラシュートが足りません'
+                : ' m。パラシュートが必要です'),
+            bad: true,
+            grave: 50
+          }
+        : lasts === null
+          ? {value: '何時間も', note: named('モナカの地上', OBORO), bad: false}
+          : lasts > 0
+            ? {
+                value: '約 ' + formatDuration(Math.round(lasts / 10) * 10),
+                note: named('モナカの地上', OBORO),
+                bad: lasts < 120
+              }
+            : {value: '降りる前に止まる', note: '電子機器が熱くなりすぎる', bad: true, grave: 50};
+  }
   if (tumbles) {
     air = {
       value: '転倒する',
@@ -429,7 +470,8 @@ function work() {
         ['runway', runway],
         ['yaw', yaw],
         ['water', water],
-        ['rudder', steering]
+        ['rudder', steering],
+        ['heat', heat]
       ] as const
     ).flatMap(([line, told]) =>
       told?.bad && told.grave
@@ -448,6 +490,7 @@ function work() {
   tell('yaw', yaw, edited);
   tell('water', water, edited);
   tell('rudder', steering, edited);
+  tell('heat', heat, edited);
   if (edited) {
     clearTimeout(forget);
     forget = window.setTimeout(() => {

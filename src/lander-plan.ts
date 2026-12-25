@@ -32,8 +32,7 @@ import {
 import {hasAir} from './bodies.js';
 import type {CelestialBody} from './celestial.js';
 import {bodyAir} from './planet.js';
-import {PLAIN} from './azuki-ground.js';
-import {hasRelief, levelNear, reliefAt, tooSteep} from './terrain.js';
+import {hasRelief, levelNear, plainGround, reliefAt, tooSteep} from './terrain.js';
 export interface LanderRequest {
   body: CelestialBody;
   /** The target in the body's fixed frame; null: wherever it is convenient. */
@@ -77,7 +76,10 @@ const conic = (m: Motion, mu: number) => {
 /** The free path of the craft meets the ground without any burn: in thin air also from a little over it. */
 export function falling(m: Motion, body: CelestialBody): boolean {
   const c = conic(m, body.mu);
-  return c.low < body.radius + (sinks(body) ? DIPS[0] + PLAIN + 1000 : 400) && (c.energy < 0 || !c.climbing);
+  return (
+    c.low < body.radius + (sinks(body) ? DIPS[0] + plainGround(body) + 1000 : 400) &&
+    (c.energy < 0 || !c.climbing)
+  );
 }
 /** Up to here (s) a way down is a matter of patience; what is waited beyond it, on rails, costs next to nothing. */
 const SOON = 4000,
@@ -272,7 +274,7 @@ function downThroughAir(m: Motion, goal: Goal, request: LanderRequest, craft: La
   const {body, lead, unit} = request,
     ways: Way[] = [];
   for (const dip of DIPS) {
-    const low = body.radius + (hasRelief(body) ? PLAIN : 0) + dip;
+    const low = body.radius + plainGround(body) + dip;
     if (m.r.length() < low + 100) continue;
     if (unit) {
       const [first] = overTarget(m, request, low, unit, lead)?.burns ?? [];

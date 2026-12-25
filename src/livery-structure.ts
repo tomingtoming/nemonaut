@@ -78,6 +78,11 @@ function tank(
     list: SkinDetailPatch[] = [],
     lugsAt = (y: number) =>
       [1, 3, 5, 7].map(q => (q * Math.PI) / 4).filter(a => free(y, a, 0.08 * k, (0.12 * k) / d));
+  const cell = (2 * Math.PI) / AROUND,
+    gapsAt = (y: number, long: number) =>
+      Array.from({length: AROUND}, (_, i) => -Math.PI + (i + 0.5) * cell)
+        .filter(a => !free(y, a, long / 2, cell / 2))
+        .map((a): [number, number] => [a, cell / 2]);
   let ends: readonly number[] = [];
   if (way !== 'welded') {
     // Between the tanks, a little below the middle; a grid is what the wall itself is made of, and longer.
@@ -88,11 +93,6 @@ function tank(
         {length: 2 * Math.ceil((0.36 * length) / 0.1) + 1},
         (_, i) => (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.1
       );
-    const cell = (2 * Math.PI) / AROUND,
-      gapsAt = (y: number, long: number) =>
-        Array.from({length: AROUND}, (_, i) => -Math.PI + (i + 0.5) * cell)
-          .filter(a => !free(y, a, long / 2, cell / 2))
-          .map((a): [number, number] => [a, cell / 2]);
     // First where hardly anything stands in it, then where fins or struts still leave most of it to be seen.
     for (const [share, most] of [0.17, 0.3].flatMap(most =>
       [1, 0.8, 0.62, 0.48, 0.36, 0.27].map(share => [share, most] as const)
@@ -135,10 +135,23 @@ function tank(
         there.every(([a, b]) => y + s + 0.35 < a || y + s - 0.35 > b)
     );
     if (shift === undefined) continue;
+    // (Of a ring that would stand between two fins in pieces nothing is left worth seeing.)
+    // (Under a raceway or a pipe it goes on: only what is broader stops it.)
+    const all = gapsAt(y + shift, wide),
+      cells = new Set(all.map(([at]) => Math.round((at + Math.PI) / cell - 0.5))),
+      run = (i: number, way: number): number =>
+        cells.has((i + AROUND) % AROUND) && cells.size < AROUND
+          ? 1 + run((i + way + AROUND) % AROUND, way)
+          : 0,
+      gaps = all.filter(([at]) => {
+        const i = Math.round((at + Math.PI) / cell - 0.5);
+        return ((run(i, 1) + run(i, -1) - 1) * cell * d) / 2 > 0.45;
+      });
+    if (gaps.length > 0.3 * AROUND) continue;
     there.push([y + shift - wide / 2, y + shift + wide / 2]);
     // (The uppermost of a wall without a section has the lugs.)
     const lugs = !ends.length && y === rings[rings.length - 1] ? lugsAt(y + shift) : [];
-    list.push(patch(shape, y + shift, wide, {kind: 'land', gaps: [], ...(lugs.length && {lugs})}));
+    list.push(patch(shape, y + shift, wide, {kind: 'land', gaps, ...(lugs.length && {lugs})}));
   }
   return list;
 }

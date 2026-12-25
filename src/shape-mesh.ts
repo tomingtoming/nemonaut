@@ -13,6 +13,7 @@ import {coverSheets} from './skin-cover.js';
 import {bulwarkSheets, coamingSheets} from './skin-ship.js';
 import {fuselageSheets} from './skin-structure.js';
 import {weldSheets} from './skin-weld.js';
+import {drawnBody, tailSheets} from './skin-tail.js';
 import type {HullBody} from './skin-hull.js';
 import type {Behind} from './skin-root.js';
 import {holdSkins, shellSkins, type Mount} from './skin-shell.js';
@@ -62,7 +63,8 @@ export interface SkinSurroundings {
 }
 const piece = (role: SkinRole, grid: Grid, hinge?: {pivot: T.Vector3; axis: T.Vector3}): SkinPiece[] =>
   grid.empty ? [] : [{role, geometry: grid.geometry(), ...hinge}];
-export function buildSkin(shape: PartShape, around: SkinSurroundings = {}, lod: SkinLod = 0): SkinPiece[] {
+export function buildSkin(own: PartShape, around: SkinSurroundings = {}, lod: SkinLod = 0): SkinPiece[] {
+  const shape = own.kind === 'body' ? drawnBody(own) : own;
   if (shape.kind === 'shell') {
     const joint = new Grid();
     if (around.above) strapSheet(joint, shape, around.above, lod);
@@ -86,15 +88,10 @@ export function buildSkin(shape: PartShape, around: SkinSurroundings = {}, lod: 
     if (around.above) strapSheet(weld, shape, around.above, lod);
     if (around.fuselage || shape.use === 'tank') fuselageSheets(weld, shape, lod);
     if (!shape.bay) {
-      const glass = new Grid();
-      return [
-        ...piece(
-          'skin',
-          bodySkins(shape, lod, around.runs, undefined, around.wrapped, around.glazed && glass)
-        ),
-        ...piece('fillet', weld),
-        ...piece('glass', glass)
-      ];
+      const glass = new Grid(),
+        skin = bodySkins(shape, lod, around.runs, undefined, around.wrapped, around.glazed && glass);
+      tailSheets(skin, shape, lod);
+      return [...piece('skin', skin), ...piece('fillet', weld), ...piece('glass', glass)];
     }
     const {grid, doors} = holdSkins(shape, shape.bay, lod);
     return [

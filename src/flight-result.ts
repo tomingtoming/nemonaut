@@ -8,6 +8,7 @@ import {formatDuration} from './orbit-plan.js';
 import type {FailureCause, FailureOrigin} from './failure-events.js';
 import {atMoon, deedText, greatest, type Milestone, type MoonDeed} from './flight-milestones.js';
 import {playerName} from './player-name.js';
+import {SOUNDING, type SoundingReport} from './sounding.js';
 /** The other vessel the craft hit. */
 export interface Struck {
   name: string;
@@ -37,6 +38,10 @@ export interface OutcomeInput {
   atSun?: boolean;
   /** The moon it is at rest on, not at home. */
   onMoon?: Satellite | null;
+  /** What its probe did on the ground of another planet (sounding.ts), and the longest one had worked there before. */
+  worked?: {moon: Satellite; stood: number; report: SoundingReport; longest: number};
+  /** It is in air that is too hot for electronics. */
+  hotAir?: boolean;
   /** Highest point (m above sea level) and flight time (s). */
   maxAltitude: number;
   /** Greatest depth under water (m), 0 or left out when it has not dived. */
@@ -58,10 +63,11 @@ export function height(m: number): string {
 }
 /** A depth, to the metre. */
 export const depthText = (m: number): string => Math.round(m).toLocaleString('en-US') + ' m';
-export function duration(s: number): string {
+export function duration(seconds: number): string {
+  const s = Math.round(seconds);
   const minutes = Math.floor(s / 60);
   if (minutes >= 60) return formatDuration(s);
-  return minutes ? minutes + '分' + Math.round(s - minutes * 60) + '秒' : Math.round(s) + '秒';
+  return minutes ? minutes + '分' + (s - minutes * 60) + '秒' : s + '秒';
 }
 /** What to try after it, in one line; nothing after a moon's surface. */
 const NEXT_STEP: Readonly<Record<'air' | 'space' | 'orbit' | `moon-${MoonDeed}`, readonly string[]>> = {
@@ -108,6 +114,8 @@ const LOST_BY: Readonly<Record<FailureCause, string>> = {
   thermal: ' は、途中で熱にたえられず、なくなりました。',
   structural: ' は、途中で力がかかりすぎて、折れました。'
 };
+const HOT_AIR =
+  '熱い空気の中では、電子機器は400 Kになると止まります。耐圧探査機は中を冷たくたもち、いちばん長くはたらきます。';
 /** For the next time. */
 const LET_GO = '切り離す前に、推力を0%にしましょう。まだ押している段は、離れずに追いついてきます。';
 /** What a stage that was let go did to the craft, in words (stage-ram.ts). */
@@ -117,6 +125,23 @@ const rammed = (origin: FailureOrigin): string =>
     : origin.blast
       ? '切り離した段が追突しました。燃料タンクが爆発して、巻き込まれました。'
       : '切り離した段が追突しました。';
+/** What a probe has done on the ground of another planet until it stopped. */
+function workDone({moon, stood, report, longest}: NonNullable<OutcomeInput['worked']>): string[] {
+  return [
+    named('モナカの地上ではたらいた時間：', moon) + duration(stood),
+    '母星に届いた写真 ' +
+      report.viewsHome +
+      '/' +
+      SOUNDING.views +
+      ' · 届いた空気の記録 ' +
+      report.readingsHome,
+    ...(longest <= 0
+      ? []
+      : stood > longest
+        ? ['新記録！ これまでの最長は ' + duration(longest)]
+        : ['これまでの最長記録は ' + duration(longest)])
+  ];
+}
 /** The result of the flight; null while it is still going (or never left the ground and nothing broke). */
 export function flightOutcome(i: OutcomeInput): Outcome | null {
   const dived = (i.maxDepth ?? 0) > 0,
@@ -137,6 +162,18 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
         '飛行時間 ' + duration(i.time),
         '太陽を回る道すじでは、近点を1.2 Gm（120万 km）より高く保ちましょう。'
       ]
+    };
+  // A probe that worked until the heat stopped it has not failed: that is how this flight ends.
+  if (
+    i.crashed &&
+    i.worked &&
+    i.failure?.cause === 'thermal' &&
+    spec(typeOnly(i.failure.type)).surfaceObservation
+  )
+    return {
+      kind: 'crashed',
+      title: named('モナカの観測が終わりました', i.worked.moon),
+      lines: [...workDone(i.worked), HOT_AIR]
     };
   // Down and at rest, but after losing parts to a failure: that is a break-up, not a landing.
   if (i.crashed || (i.settled && i.failure)) {
@@ -173,7 +210,9 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
         : (i.craft ?? 'rocket') !== 'rocket' && i.failure?.cause !== 'thermal'
           ? groundAdvice(i)
           : i.failure?.cause === 'thermal'
-            ? '空気に速くつっこむと熱くなります。熱シールドを下に向けてもどりましょう。'
+            ? i.hotAir
+              ? HOT_AIR
+              : '空気に速くつっこむと熱くなります。熱シールドを下に向けてもどりましょう。'
             : !i.flew
               ? '発射台でこわれたときは、段（点火と切り離しの順番）を組立棟で見直しましょう。'
               : i.maxAltitude < 500
@@ -186,7 +225,7 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
     return {
       kind: 'crashed',
       title: 'こわれてしまいました',
-      lines: [what, ...(i.flew ? [record] : []), advice]
+      lines: [what, ...(i.worked ? workDone(i.worked) : []), ...(i.flew ? [record] : []), advice]
     };
   }
   if (!i.settled || !i.flew) return null;
@@ -200,7 +239,14 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
     return {
       kind: 'landed',
       title: named('モナカに着陸しました！', i.onMoon),
-      lines: [standing(i.onMoon), ...loss, ...where, record]
+      lines: [
+        i.worked && i.hotAir
+          ? 'これから写真を8枚、母星へ送ります。熱で止まるまでに、何枚届くでしょうか。'
+          : standing(i.onMoon),
+        ...loss,
+        ...where,
+        record
+      ]
     };
   const best = greatest(i.reached),
     down = i.settled === 'water' ? (dived && i.maxAltitude < 10 ? '浮上成功！' : '着水成功！') : '着陸成功！';

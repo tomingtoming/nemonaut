@@ -17,6 +17,7 @@ import {updateNavigationFrame, type NavigationFrame} from './navigation-frame.js
 import {copyObservationQuality} from './observation-quality.js';
 import {DELIVERY_SITE, deliverySite} from './delivery-sites.js';
 import {createObservations, type ObservationState, type ObservationMap} from './observation.js';
+import {readSounding} from './sounding.js';
 import {greatestDepth, restoreDepth, savedDepth} from './dive-record.js';
 import {restoreSeparationCounters} from './separation-name.js';
 /** Saved state is in the frame of the rotating home planet; saves from before it are not read. */
@@ -431,12 +432,15 @@ export function loadFlight(
               }
             }
             const quality = completeQuality(copyObservationQuality(s.quality, s));
+            const sounding = s.sounding === undefined ? undefined : readSounding(s.sounding);
+            check(sounding !== null);
             return {
               enabled: s.enabled,
               day: s.day,
               night: s.night,
               ...(quality ? {quality} : {}),
-              ...(s.sites ? {sites: structuredClone(s.sites)} : {})
+              ...(s.sites ? {sites: structuredClone(s.sites)} : {}),
+              ...(sounding ? {sounding} : {})
             };
           });
   check(observations.size === observationIds.size);
@@ -484,7 +488,15 @@ export function loadFlight(
               v.ablator <= (d.ablator || 0) &&
               typeof v.failed === 'boolean'
           );
-          return {temperature: v.temperature, ablator: v.ablator, failed: v.failed};
+          check(v.core === undefined || (Number.isFinite(v.core) && v.core >= 3 && v.core < 5000));
+          check(v.melted === undefined || (Number.isFinite(v.melted) && v.melted >= 0 && v.melted <= 1));
+          return {
+            temperature: v.temperature,
+            ablator: v.ablator,
+            failed: v.failed,
+            ...(d.vault && v.core !== undefined ? {core: v.core} : {}),
+            ...(d.vault && v.melted !== undefined ? {melted: v.melted} : {})
+          };
         });
   check(thermal.size === ids.size);
   check(![...thermal.values()].some(s => s.failed) || value.state.crashed);

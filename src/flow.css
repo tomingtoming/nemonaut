@@ -54,3 +54,19 @@ body:not(.touch) #flightGoal{width:max-content;transform:translateX(calc(-50% + 
 /* On a phone the orbit rows stand under the goal however many lines and buttons it has. */
 body.touch.flying:not(:has(#actionGroups:not([hidden]))) #flightReadouts{top:max(calc(var(--bar-h) + var(--readouts-from,112px)),calc(var(--goal-foot,0px) + 6px))}
 @media (orientation:landscape){body.touch{--readouts-from:92px}}
+/* The pictures of a survey on another planet (survey-album.ts). */
+#surveyDock{position:absolute;right:var(--edge-r);bottom:calc(var(--edge-b) + 52px);z-index:4;width:220px;padding:var(--s1);display:grid;gap:var(--s1);background:var(--surface-hud);border:1px solid var(--line-strong);border-radius:var(--r-md);pointer-events:auto;text-align:left}
+#surveyDock[hidden]{display:none}
+#surveyDock canvas,.surveyThumb canvas,.surveyLarge{display:block;width:100%;height:auto;aspect-ratio:4/3;border-radius:var(--r-sm)}
+#surveyDock span{font-size:var(--t-xs);line-height:1.35;color:var(--text-2)}
+.surveyLarge{width:min(100%,calc((92dvh - 260px)*4/3),720px);min-width:200px;margin:var(--s2) auto 0}
+.surveyCaption{margin:var(--s2) 0;text-align:center}
+.surveyRow{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;margin:var(--s2) 0}
+.surveyThumb{padding:2px;margin:0;background:none;border:1px solid var(--line);border-radius:var(--r-sm);min-height:0;display:grid;align-items:center}
+.surveyThumb[aria-pressed=true]{border-color:var(--accent)}
+.surveyThumb:disabled{opacity:.35}
+body.touch .surveyThumb{min-height:44px;padding:1px}
+@media (max-width:1259px){body:not(.touch) #surveyDock{bottom:auto;top:calc(var(--edge-t) + 156px);width:180px}}
+body.touch #surveyDock{bottom:auto;top:var(--under-stages,calc(var(--bar-h) + 148px));width:130px}
+@media (orientation:landscape){body.touch #surveyDock span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+body.touch.sheet-open #surveyDock{visibility:hidden}

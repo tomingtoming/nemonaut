@@ -36,7 +36,9 @@ export const ZONE = {
   window: 30,
   door: 31,
   hatch: 32,
-  deck: 33
+  deck: 33,
+  /** Bare metal, as DETAIL.bare (skin-details.ts). */
+  bare: 72
 } as const;
 export type Pair = readonly [number, number];
 export type Quad = readonly [number, number, number, number];

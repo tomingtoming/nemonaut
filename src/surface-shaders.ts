@@ -1078,6 +1078,19 @@ vec3 rocks(vec3 u,float cellM,float footprint,inout float albedo){
 export const skyVertexGLSL =
   'varying vec3 direction;void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);\n#ifdef SKY_LAST\ngl_Position.z=SKY_LAST;\n#endif\n}';
 
+export const milkyWayGLSL = `
+// The Milky Way: a narrow bright lane with dust in it inside a much fainter wide one, brighter toward the
+// galaxy's centre. It fades to nothing before it is left out, so it has no edge.
+vec3 milkyWay(vec3 d){
+  float lat=dot(d,vec3(.4122,.3533,-.8398)),wide=exp(-lat*lat*13.),fade=smoothstep(.03,.2,wide);
+  if(fade<=0.)return vec3(0.);
+  vec4 n=fbm3(d*4.6+vec3(1.7,9.2,4.1),0.),m=fbm3(d*33.+vec3(6.1,2.5,8.8),1.);
+  float lane=exp(-lat*lat*75.),toCentre=.5+.5*dot(d,vec3(.8977,0.,.4406));
+  float dust=smoothstep(.42,.66,n.x*.5+m.x*.5)*exp(-lat*lat*110.);
+  float glow=(lane*(.3+.7*m.x)*(.55+.45*n.x)+.16*wide*(.3+.7*n.x))*(.3+.7*toCentre*toCentre)*(1.-.7*dust);
+  return vec3(.8,.87,1.)*(glow*fade*.05);
+}
+`;
 /**
  * The sky dome. Rays that meet the ground are left black (the surface draws there; the dome is drawn
  * after the scene and only where it shows, see skyMaterial, so this is a second guard and no longer the
@@ -1090,18 +1103,7 @@ uniform vec3 sunDir,up,planetRel,moonRel,waterColor,hazeColor;uniform vec4 moonG
 uniform float air,day,waterDepth,starVis,skyTime,skyGain,hazeDensity;
 // Near a body with dusty air: the eye's height over its ball, the ball's radius (0: no such air near).
 uniform vec2 redAir;
-${redAirGLSL}${redSkyGLSL}// The Milky Way: a narrow bright lane with dust in it inside a much fainter wide one, brighter toward the
-// galaxy's centre. It fades to nothing before it is left out, so it has no edge.
-vec3 milkyWay(vec3 d){
-  float lat=dot(d,vec3(.4122,.3533,-.8398)),wide=exp(-lat*lat*13.),fade=smoothstep(.03,.2,wide);
-  if(fade<=0.)return vec3(0.);
-  vec4 n=fbm3(d*4.6+vec3(1.7,9.2,4.1),0.),m=fbm3(d*33.+vec3(6.1,2.5,8.8),1.);
-  float lane=exp(-lat*lat*75.),toCentre=.5+.5*dot(d,vec3(.8977,0.,.4406));
-  float dust=smoothstep(.42,.66,n.x*.5+m.x*.5)*exp(-lat*lat*110.);
-  float glow=(lane*(.3+.7*m.x)*(.55+.45*n.x)+.16*wide*(.3+.7*n.x))*(.3+.7*toCentre*toCentre)*(1.-.7*dust);
-  return vec3(.8,.87,1.)*(glow*fade*.05);
-}
-void main(){
+${redAirGLSL}${redSkyGLSL}${milkyWayGLSL}void main(){
   vec3 d=normalize(direction),o=-planetRel,colour,sunDisc=vec3(0.);
   float pixelAngle=footprintOf(d);
   if(waterDepth>0.){

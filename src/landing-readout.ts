@@ -89,7 +89,8 @@ export function pilotForecast(p: LandingPilot, asked: SurfacePoint | null = p.ta
   // (Into an orbit: nothing touches down.)
   if (p instanceof AirCapture) return {place: null, miss: NaN, touchdown: NaN, deltaV: p.toCome};
   const forecast = p.look(),
-    place = forecast && pointFromUnit(isCapsule(p) ? 'planet' : (p.goal?.body.id ?? MOON.id), forecast.place);
+    place =
+      forecast && pointFromUnit(isCapsule(p) ? p.body.id : (p.goal?.body.id ?? MOON.id), forecast.place);
   return {
     place,
     miss: missOf(place, asked),

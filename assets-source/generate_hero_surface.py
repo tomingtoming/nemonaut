@@ -89,7 +89,7 @@ def lander_leg(ident, level, W, H, Z, r, foot, spread, k, sink, braces=.36):
                     q = outline(rim[i] % nx, rim[i] // nx, .012 * k, .005 * k)
                     p.lathe([(0, .006 * k), (.0012, .0055 * k), (.0012, 0)], 'fastener', 8, (False, True), move(*q) @ turn('X', math.pi / 2))
 
-    def lug(point, across, half, base_m='forged', tall=5.2):
+    def lug(point, across, half, base_m='forged', small=False):
         """Fork at `point`: two cheeks with bosses rising from the saddle, a gusset behind each, washers, the pin with its nuts."""
         c = V(point)
         depth = c.z - z0
@@ -100,7 +100,8 @@ def lander_leg(ident, level, W, H, Z, r, foot, spread, k, sink, braces=.36):
             # Gussets: outwards, down to the saddle.
             g = Matrix.Translation(q + V(across) * s * r * .2) @ Matrix(((s, 0, 0), (0, 0, 1), (0, 1, 0))).to_4x4()
             p.prism([(0, -depth), (r * .9, -depth), (r * .1, -depth * .1), (0, -depth * .1)], r * .28, base_m, g)
-        saddle(c, half * 2 + r * 4.6, r * 7.6)
+        # (No larger than the fork needs: broad grey plates hid the foil.)
+        saddle(c, half * 2 + r * (3.4 if small else 3.8), r * (5.0 if small else 6.0))
         p.pipe([c - V(across) * (half + r * .5), c + V(across) * (half + r * .5)], r * .4, 'steel', 16, 0, ('outlet', 'outlet'))
         for s in (-1, 1):
             e = c + V(across) * s * (half + r * .33)
@@ -111,7 +112,7 @@ def lander_leg(ident, level, W, H, Z, r, foot, spread, k, sink, braces=.36):
     low = y0 + H * braces
     for s in (-1, 1):
         q = V((s * spread, low, z0 + sink + r * 2.0))
-        lug(q, (1, 0, 0), r * .95)
+        lug(q, (1, 0, 0), r * .95, small=True)
         e = collar + V((s * r * 1.45, 0, 0)) - axis * r * .0
         d = e - q
         g = along(d, q)
@@ -337,7 +338,7 @@ def rover_wheel(ident='roverWheel', level=0, R=.375, W=.42):
 
 BUILDERS = {
     # The 4.2 m descent stage of the design sheet: foot circle 9.5 m, and a 1.25 m to 2.5 m probe's.
-    'landerLeg': lambda i, l: lander_leg(i, l, 1.85, 2.7, 3.2, .1, .46, .72, 1.0, .1, .4815),
+    'landerLeg': lambda i, l: lander_leg(i, l, 1.85, 2.7, 3.2, .1, .46, .72, 1.0, .1, .498),
     'landerLegSmall': lambda i, l: lander_leg(i, l, .78, 1.35, 1.4, .044, .22, .3, .5, .062),
     'roverWheel': lambda i, l: rover_wheel(i, l),
 }

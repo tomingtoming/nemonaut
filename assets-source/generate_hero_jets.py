@@ -535,7 +535,7 @@ def aft_fairing(p, L, R, f, ce, skin, core):
 
 
 # ---------------------------------------------------------------- pylons
-def pylon(ident, level, size, top, foot, t=.105):
+def pylon(ident, level, size, top, foot, t=.40):
     """Swept engine pylon: Y fore and aft, +Z the wing's side, -Z the engine's. `top` and `foot` = (leading,
     trailing edge) at either end. Thin in between, flared into the wing; steel heat shield low at the back."""
     W, L, H = size
@@ -543,13 +543,14 @@ def pylon(ident, level, size, top, foot, t=.105):
 
     def at(c, z, sx):
         s = (z + H / 2) / H
-        # The leading edge runs in a shallow S: steep over the cowl, flatter as it reaches the wing.
-        lead = foot[0] + (top[0] - foot[0]) * (s + .09 * math.sin(TAU * s))
-        trail = foot[1] + (top[1] - foot[1]) * (s + .06 * math.sin(TAU * s))
-        up = max(0, (s - .6) / .4) ** 2.2
-        half = t * .5 * (foot[0] - foot[1]) * 1.7 * (1 - .1 * math.sin(math.pi * s))
+        # Straight edges and flat sides, as deep below as above; only the last hand under the wing flares into it.
+        lead = foot[0] + (top[0] - foot[0]) * s
+        trail = foot[1] + (top[1] - foot[1]) * s
+        up = max(0, (s - .82) / .18) ** 2
+        half = t * W * (1 - .06 * s)
         half += (W / 2 - half) * up
-        return (sx * half * foil(c), lead - c * (lead - trail), z)
+        # A box with a round nose and a drawn-out tail, not an aerofoil.
+        return (sx * half * min(1, 1.55 * foil(c)), lead - c * (lead - trail), z)
     count, ribs = (15, 13) if p.fine else (7, 6)
     chords = [(1 - math.cos(math.pi * i / count)) / 2 for i in range(count + 1)]
     chords[min(range(count + 1), key=lambda i: abs(chords[i] - .3))] = .3
@@ -604,7 +605,7 @@ BUILDERS = {
     'jetLarge': lambda i, l: turbofan(i, l, (1.875, 3.6, 1.875), 22, .6, False),
     # Plain round nozzles, as this class of engine has them: the teeth broke into scraps a few pixels wide.
     'transportJet': lambda i, l: turbofan(i, l, (2.5, 4.8, 2.5), 20, .62, False),
-    'pylonSwept': lambda i, l: pylon(i, l, (.5, 4.2, .9), (.7, -2.1), (2.1, -.204)),
-    'pylonSweptSmall': lambda i, l: pylon(i, l, (.375, 3.15, .675), (.525, -1.575), (1.575, -.153)),
+    'pylonSwept': lambda i, l: pylon(i, l, (.5, 4.2, .9), (1.75, -2.1), (2.1, -.95)),
+    'pylonSweptSmall': lambda i, l: pylon(i, l, (.375, 3.15, .675), (1.31, -1.575), (1.575, -.71)),
 }
 build_all(BUILDERS)

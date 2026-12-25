@@ -1121,7 +1121,7 @@ def flight_deck(ident='flight-deck', level=0):
     p.cull = False
     p.soften[ident] = .7
     # Glare shield over the instrument panel; the panel with its five displays faces aft.
-    p.prism([(-1.12, .28), (-.62, .74), (0, .84), (.62, .74), (1.12, .28), (.98, .22), (.55, .46), (0, .52), (-.55, .46), (-.98, .22)], .05, 'rubber', at=move(0, -.27, 0) @ turn('X', math.pi / 2))
+    p.prism([(-.94, .34), (-.58, .72), (0, .82), (.58, .72), (.94, .34), (.84, .26), (.55, .46), (0, .52), (-.55, .46), (-.84, .26)], .05, 'rubber', at=move(0, -.27, 0) @ turn('X', math.pi / 2))
     panel = move(0, -.47, .60) @ turn('Y', math.pi) @ turn('X', -.22)
     p.box((0, 0, -.04), (1.62, .38, .08), 'graphite', .012 if p.fine else 0, panel)
     for x, kind in ((-.62, 'flight'), (-.36, 'map'), (0, 'systems'), (.36, 'map'), (.62, 'flight')):
@@ -1141,20 +1141,20 @@ def flight_deck(ident='flight-deck', level=0):
         p.box((x, -.43, .20), (.036, .036, .05), 'anodBlack', .008 if p.fine else 0)
     # Side consoles, the racks of the bulkhead with a door between, an overhead panel, a dim lamp.
     for s in (-1, 1):
-        p.box((s * 1.06, -.70, .10), (.30, .34, 1.1), 'graphite', .02 if p.fine else 0)
+        p.box((s * .93, -.62, .02), (.20, .22, .80), 'graphite', .02 if p.fine else 0)
         p.box((s * .76, -.36, -1.24), (.54, .92, .22), 'interior', .01 if p.fine else 0)
         for i in range(4 if p.fine else 2):
             p.box((s * .76, .0 - i * (.21 if p.fine else .42), -1.12), (.46, .16, .02), 'graphite', .006 if p.fine else 0)
             for j in range(5 if p.fine else 1):
                 p.box((s * .76 - .18 + j * .09, .02 - i * .21, -1.106), (.03, .018, .006), ('screen', 'lampAmber', 'screen')[(i + j) % 3], 0)
     p.box((0, -.24, -1.28), (.90, 1.0, .06), 'cabinLit', 0)
-    with p.at(move(0, .30, -.22) @ turn('X', .12)):
+    with p.at(move(0, .225, -.30) @ turn('X', .12)):
         p.box((0, 0, 0), (.62, .05, .62), 'graphite', .01 if p.fine else 0)
         if p.fine:
             for i in range(9):
                 for j in range(6):
                     p.box((-.26 + i * .065, -.03, -.24 + j * .095), (.018, .022, .018), 'lampAmber' if (i * 5 + j * 3) % 17 == 0 else 'interior', 0)
-    p.box((0, .27, -.75), (.50, .02, .10), 'lampWhite', 0)
+    p.box((0, .19, -.80), (.50, .02, .10), 'lampWhite', 0)
     for s in (-1, 1):
         with p.at(move(s * .56, 0, 0)):
             # Seat on its rail: pan, back, arm rests, head rest, sheepskin.

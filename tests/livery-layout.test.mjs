@@ -13,7 +13,7 @@ import {LIVERY_SCHEMES, liveryPlan, schemeLivery} from '../dist/livery-schemes.j
 import {craftKind, measureCraft} from '../dist/livery-frame.js';
 import {CraftSurfaces, contrast, layoutMarks, onMark} from '../dist/livery-layout.js';
 import {layoutDetails} from '../dist/livery-details.js';
-import {WING_GREY, byParts} from '../dist/skin-stuff.js';
+import {STUFF_COLOUR, WING_GREY, byParts, stuffIn} from '../dist/skin-stuff.js';
 import {examples} from '../dist/examples.js';
 import {STRUCTURES} from '../dist/shape.js';
 import {sideAt, strakeUnder} from '../dist/skin-structure.js';
@@ -258,6 +258,8 @@ test('no mark is cut or crossed, and every one can be read', () => {
     for (const [i, m] of marks.entries())
       for (const n of marks.slice(i + 1)) {
         if (m.face === 'wing' || n.face === 'wing' || !m.round !== !n.round) continue;
+        // On the flank and on the front: a quarter of a turn apart.
+        if (!m.round && (m.face === 'flank') !== (n.face === 'flank')) continue;
         const half = k => {
           const w = (k.what === 'emblem' ? EMBLEM_ASPECT : letteringAspect(livery[k.what])) * k.size;
           return k.face === 'upright' ? [k.size / 2, w / 2] : [w / 2, k.size / 2];
@@ -336,6 +338,55 @@ test('fittings come where the work is: enough of them, clear of marks and edges 
       `${where}: ${((100 * covered) / skin_).toFixed(0)} % of the hull is busy`
     );
   }
+});
+test('every sample craft can be read: names and numbers stand out, in two sizes, on skin that does not draw in', () => {
+  const INKS = [
+      [0.72, 0.71, 0.68],
+      [0.018, 0.019, 0.022]
+    ],
+    samples = Object.entries(examples).filter(([key]) => preset(key).length),
+    wrong = [];
+  let seen = 0;
+  for (const [key, [title]] of samples) {
+    const parts = preset(key),
+      dress = craftDress(parts, true, title),
+      hull = new CraftSurfaces(parts, dress.livery),
+      {livery} = dress,
+      colors = [livery.base, livery.second, livery.accent].map(linearColor),
+      inks = [...colors, ...INKS],
+      marks = dress.frame.marks ?? [],
+      name = marks.find(m => m.what === 'name' && m.round),
+      rocket = name?.face === 'rocket';
+    for (const m of marks) {
+      if (m.what === 'emblem' || m.ink >= PLATE) continue;
+      seen++;
+      const at = `${key} ${m.what} on its ${m.face}`,
+        aspect = letteringAspect(livery[m.what]),
+        long = ((m.face === 'upright' ? 1 : aspect) * m.size) / 2;
+      // The number of a rocket is two fifths of its name: under a third it is lost beside it.
+      if (rocket && m.what === 'number' && !(m.size > 0.3 * name.size && m.size < 0.7 * name.size))
+        wrong.push(`${at}: ${(m.size / name.size).toFixed(2)} of the name's height`);
+      if (!m.round) continue;
+      const [r0, r1] = [m.a - long, m.a + long].map(hull.radius);
+      if (Math.abs(r1 - r0) > 0.12 * 2 * long + 0.01) wrong.push(`${at}: on a taper`);
+      // What is under it: the paint of a zone, or what the part there is made of.
+      const across = m.face === 'flank' ? [0.99 * m.round, m.level + m.v] : [0, m.level + 0.99 * m.round],
+        {zones} = liveryPlan(livery, dress.frame),
+        slot = SLOTS[slotAt(zones, FAMILY.body, m.a, ...across)],
+        part = parts.find(
+          p =>
+            hull.measured.trunk.has(p.id) &&
+            Math.abs(new T.Vector3(m.a, 0, 0).applyMatrix4(hull.place(p).clone().invert()).y) <=
+              spec(p).size[1] / 2
+        ),
+        stuff = part ? stuffIn(livery, part, 'body', {upper: m.a < dress.frame.split}) : 0,
+        ground = (!slot && STUFF_COLOUR.get(stuff)) || colors[slot],
+        reads = contrast(inks[m.ink % 5], ground);
+      if (reads < 3.2) wrong.push(`${at}: contrast ${reads.toFixed(1)}`);
+    }
+  }
+  assert.ok(seen >= 15, `${seen} marks`);
+  assert.deepEqual(wrong, []);
 });
 test('no lettering or emblem lies across a ribbed section, a ring, a strake or a door', () => {
   const kinds = new Set();

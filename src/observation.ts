@@ -4,6 +4,7 @@ import {DELIVERY_SITE, DELIVERY_SITES, deliveryDistance, type DeliverySite} from
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import {surfaceClearance, type DescentVessel} from './descent.js';
 import {centerOfMass} from './center-of-mass.js';
+import {soundedAir, soundingStep, type Sounding} from './sounding.js';
 export const OBSERVATION_POWER = 0.1;
 /** Accumulated observation seconds (and their quality) at one delivery site. */
 export interface ObservationRecord {
@@ -18,6 +19,8 @@ export interface ObservationRecord {
 export interface ObservationState extends ObservationRecord {
   enabled: boolean;
   sites?: Record<string, ObservationRecord>;
+  /** What it has measured in the air of another planet, by itself. */
+  sounding?: Sounding;
 }
 export type ObservationMap = Map<string, ObservationState>;
 /** The vessel fields observationDemand reads. */
@@ -115,7 +118,10 @@ export function advanceObservations(
   dt: number,
   time: number = v.universalTime
 ): void {
+  const air = states.size && !v.crashed ? soundedAir(v.pos, time) : null;
   for (const [id, s] of states) {
+    if (air && !v.thermal.get(id)?.failed)
+      s.sounding = soundingStep(s.sounding, air.body.id, air.height, !!v.landed, power.ratio, dt);
     if (!s.enabled) continue;
     const site = observationCheck(v, states, id, time);
     if (typeof site === 'string') continue;

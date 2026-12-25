@@ -6,7 +6,8 @@ import {dragTable, type Capsule} from './capsule-forecast.js';
 import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {loadFlight, saveFlight} from './flight-save.js';
-import {atmosphere} from './planet.js';
+import {bodyAir} from './planet.js';
+import {PRIMARY, type CelestialBody} from './celestial.js';
 export interface ReturnStages {
   /** Presses of the stage button until the capsule stands alone; 0: it does. */
   presses: number;
@@ -18,7 +19,7 @@ export interface ReturnStages {
 /** Faster than this (m/s) a hull breaks on the ground (core.ts: 9 m/s). */
 const BREAKS = 8.7;
 /** The plan of the separations, or why this craft cannot come down under a parachute. */
-export function returnStages(f: Flight): ReturnStages | string {
+export function returnStages(f: Flight, body: CelestialBody = PRIMARY): ReturnStages | string {
   if (!f.parts.some(p => spec(p).parachute)) return 'パラシュートがありません';
   if ([...f.chutes.values()].every(c => c.status === 'cut' || c.status === 'landed'))
     return 'パラシュートは使い終わっています';
@@ -37,10 +38,23 @@ export function returnStages(f: Flight): ReturnStages | string {
     const weigh = (): ReturnStages => {
       const chute = copy.parts.reduce((s, p) => s + (spec(p).parachute ?? 0), 0),
         {mass} = copy.stats,
-        speed = Math.sqrt((2 * mass * 9.81) / (atmosphere(0).density * chute * 1.5));
+        home = body.id === PRIMARY.id,
+        density = bodyAir(body, 0).density,
+        pull = home ? 9.81 : body.mu / body.radius ** 2,
+        speed = Math.sqrt((2 * mass * pull) / (density * chute * 1.5)),
+        drag = dragTable(copy.bodyAerodynamics);
       return {
         presses,
-        capsule: {mass, drag: dragTable(copy.bodyAerodynamics), chute, kick},
+        capsule: {
+          ...{mass, drag, chute, kick},
+          // In hot air it falls as long as it can; the parachutes want some ten seconds of that fall to open in.
+          ...(home
+            ? {}
+            : {
+                body,
+                release: 150 + 10 * Math.sqrt((2 * mass * pull) / (density * Math.max(0.05, drag[1][1])))
+              })
+        },
         speed,
         shield: copy.parts.some(p => !!spec(p).ablator)
       };
@@ -68,4 +82,5 @@ export function returnStages(f: Flight): ReturnStages | string {
   }
 }
 /** Whether the craft can come down under a parachute at all. */
-export const comesHomeByChute = (f: Flight): boolean => typeof returnStages(f) !== 'string';
+export const comesHomeByChute = (f: Flight, body: CelestialBody = PRIMARY): boolean =>
+  typeof returnStages(f, body) !== 'string';

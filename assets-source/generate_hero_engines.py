@@ -102,10 +102,11 @@ def thrust_section(p, D, top, skirt, boot, plate_drop=.012, spokes=12, finish='c
         p.bolts(rc + .003, yc - .016, 24, 'steel', .0065, up=-1)
     if not p.fine:
         zig = []
-        for i in range(7):
-            s = i / 6
+        last = 4 if p.lean else 6
+        for i in range(last + 1):
+            s = i / last
             zig.append((yc - .012 + (yn - yc + .012) * s, rc - .008 + (rn - rc + .008) * s + (rc - rn) * .22 * (i % 2)))
-        p.lathe(zig[::-1], 'fabric', 20, (False, False), node=N)
+        p.lathe(zig[::-1], 'fabric', 12 if p.lean else 20, (False, False), node=N)
     folds = 3 if p.fine else 0
     profile = []
     y0, y9 = yc - .012, yn
@@ -131,7 +132,7 @@ def thrust_frame(p):
     """What carries an engine that stands without its skirt inside a base: from every place where something meets the
     base plate a short column goes up to the mating plane. Hidden between plate and skirt otherwise."""
     p.soften['EngineMount'] = .7
-    for q, r in p.stubs:
+    for q, r in p.stubs if not p.lean else ():
         big = r > .05 * p.size[0]
         n = p.seg(28) if big else 8
         p.lathe([(q.y - .002, r), (p.top - .012, r), (p.top - .012, r + .012), (p.top, r + .012)], 'aluminium' if big else 'steel', n, (False, False), move(q.x, 0, q.z))
@@ -153,7 +154,9 @@ def nozzle(p, pivot, contour, wall, chamber, bands, band_h=.011, band_w=.012, sp
         lip *= 2
     band_m = 'steel' if p.fine else 'nickel'
     heat = heat or 0
-    fine_contour = contour if p.fine else contour[::2] + ([contour[-1]] if len(contour) % 2 == 0 else [])
+    if p.lean:
+        contour_ = [contour[round(i * (len(contour) - 1) / 5)] for i in range(6)]
+    fine_contour = contour_ if p.lean else contour if p.fine else contour[::2] + ([contour[-1]] if len(contour) % 2 == 0 else [])
 
     def banded(section, wanted):
         out = []
@@ -176,7 +179,8 @@ def nozzle(p, pivot, contour, wall, chamber, bands, band_h=.011, band_w=.012, sp
                 continue
             r = at_height(contour, y)
             k = (at_height(contour, y - band_w) - at_height(contour, y + band_w)) / (2 * band_w)
-            p.lathe([(y - band_w, r + k * band_w - .001), (y - band_w * .66, r + k * band_w * .66 + band_h), (y + band_w * .66, r - k * band_w * .66 + band_h),
+            p.lathe([(y - band_w, r + k * band_w - .001), (y, r + band_h * 1.2), (y + band_w, r - k * band_w - .001)] if p.lean else
+                    [(y - band_w, r + k * band_w - .001), (y - band_w * .66, r + k * band_w * .66 + band_h), (y + band_w * .66, r - k * band_w * .66 + band_h),
                      (y + band_w, r - k * band_w - .001)], band_m, n, (False, False))
         if split:
             low = [q for q in cut(fine_contour, split, y_exit)]
@@ -242,6 +246,9 @@ def dome(p, y_inj, r_ch, y_neck, r_neck, k=1.0, m='cast', bolts=24):
     n = p.seg(56)
     f = r_ch + .03 * k
     y = lambda v: y_inj + v * k
+    if p.lean:
+        p.lathe([(y(-.002), r_ch), (y(-.002), f), (y(.03), f), (y(.042), r_ch)], 'steel', n, (False, False))
+        return p.lathe([(y(.042), r_ch), (y(.074), r_ch * .82), (y(.098), r_ch * .48), (y_neck, r_ch * .42)], m, n, (False, False))
     p.lathe([(y(-.002), r_ch - .005 * k), (y(-.002), f, .002), (y(.012), f, .002), (y(.012), f - .014 * k), (y(.015), f - .014 * k), (y(.015), f, .002),
              (y(.03), f, .002), (y(.03), r_ch + .002)], 'steel', n, (False, False))
     p.lathe([(y(.028), r_ch + .004), (y(.042), r_ch), (y(.058), r_ch * .94), (y(.074), r_ch * .82), (y(.088), r_ch * .64), (y(.098), r_ch * .48), (y_neck + .01, r_ch * .42)], m, n, (False, False))
@@ -302,6 +309,8 @@ def valve(p, point, direction, radius, out=(0, 0, 1), m='cast', actuator='anodBl
     """Ball valve in a line: body, two bolted flanges, actuator with its stem, position indicator, data plate.
     `leads`: points of its cable from the actuator to something that takes it. Returns the actuator's outer end."""
     d, q = Vector(direction).normalized(), Vector(point)
+    if p.lean:
+        return p.lathe([(-radius * 1.5, radius), (-radius, radius * 1.5), (radius, radius * 1.5), (radius * 1.5, radius)], m, 6, (False, False), along(d, q))
     o = Vector(out)
     o = (o - d * o.dot(d)).normalized()
     frame = Matrix.Translation(q) @ Matrix((tuple(d.cross(o)), tuple(d), tuple(o))).transposed().to_4x4()
@@ -601,6 +610,11 @@ def gimbal_actuators(p, plate, contour, sides, r_fix, lug_y, radius=.03, drop=.0
         fix = foot + Vector((0, -drop * k, 0))
         tangent, out = Vector((-math.sin(a), 0, math.cos(a))), Vector((math.cos(a), 0, math.sin(a)))
         pin = out * (r + arm * k) + Vector((0, lug_y, 0))
+        if p.lean:
+            e = fix.lerp(pin, .6)
+            p.lathe([(0, radius * .9), ((e - foot).length, radius * .9)], m, 6, (False, True), along(e - foot, foot))
+            p.lathe([(0, radius * .42), ((pin - e).length, radius * .42)], 'chrome', 4, (False, False), along(pin - e, e))
+            continue
         p.clevis(fix, tangent, (0, -1, 0), .034 * k, .042 * k, 'aluminium', base=drop * k)
         p.stubs.append((foot, .03 * k))
         with p.node(N):
@@ -611,6 +625,8 @@ def gimbal_actuators(p, plate, contour, sides, r_fix, lug_y, radius=.03, drop=.0
 def pump_arms(p, a, heights, r_in, r_shaft, r=.011, da=.3):
     """Struts that carry a pump on the chamber: pairs at two heights from the chamber to the pump's casing (they are
     aimed at its shaft, at radius r_shaft, and end where they meet it)."""
+    if p.lean:
+        return
     for y, inner in zip(heights, r_in):
         for s in (-1, 1):
             p.tube(ring(a + s * da, inner * .85, y), ring(a + s * da * .1, r_shaft, y + .012), r, 'titanium', 8)
@@ -1430,6 +1446,7 @@ def engine_sea_xl(ident='engineSeaXL', level=0, D=3.75, H=3.6):
 
 # The cluster engine is the 1.25 m gas generator engine built small: five of them in one base.
 Hero.SHRINK['engineCluster'] = .48
+Hero.LEAN.add('engineCluster')
 BUILDERS = {'engineCluster': engine_sea_medium, 'engineSeaMedium': engine_sea_medium, 'engineVacMedium': engine_vac_medium, 'engineSeaSmall': engine_sea_small,
             'engineVacSmall': engine_vac_small, 'engine': engine_service, 'engineSeaLarge': engine_sea_large, 'engineVacLarge': engine_vac_large,
             'engineSeaXL': engine_sea_xl, 'engineVacXL': engine_vac_xl}

@@ -168,7 +168,11 @@ const SHELVES: readonly Shelf[] = [
     cat: '装備',
     types: ['navLightRed', 'navLightGreen', 'navLightWhite', 'strobe', 'floodlight', 'searchlight']
   },
-  {name: '探査と作業', cat: '装備', types: ['cameraMast', 'armFolded', 'ladder', 'rungs', 'rungsShort']},
+  {
+    name: '探査と作業',
+    cat: '装備',
+    types: ['cameraMast', 'armFolded', 'ladder', 'porch', 'rungs', 'rungsShort']
+  },
   {
     name: '船体と浮き',
     cat: '船舶',

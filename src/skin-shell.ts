@@ -264,7 +264,14 @@ function interstage(grid: Grid, shape: ShellShape, runs: Runs | undefined, lod: 
         bolt(grid, skin.point(y, a).addScaledVector(n, proud + 0.014 * k), n, 0.011 * k, 0.008 * k);
       }
     // Its pusher and its motor in one slim housing below, drawn over the flange.
-    if (tall)
+    // (Lane F: none before a door that was put there.)
+    if (
+      tall &&
+      !(
+        shape.hatch !== undefined &&
+        Math.abs(Math.atan2(Math.sin(a - shape.hatch), Math.cos(a - shape.hatch))) * radius < 0.35
+      )
+    )
       housing(
         grid,
         skin,
@@ -285,7 +292,11 @@ function interstage(grid: Grid, shape: ShellShape, runs: Runs | undefined, lod: 
     if (tall) {
       // Stringers every eight degrees or so, but for the bays of the hatch and the vents.
       const stringers = 4 * Math.max(6, Math.round((round * radius) / (lod ? 0.36 : 0.2) / 4)),
-        hatch = {a: 0.32, wide: Math.min(0.42, 0.55 * radius), long: Math.min(0.55, 0.62 * room)},
+        hatch = {
+          a: shape.hatch ?? 0.32,
+          wide: Math.min(0.42, 0.55 * radius),
+          long: Math.min(0.55, 0.62 * room)
+        },
         vents = [hatch.a + 1.25, hatch.a - 1.75, hatch.a + Math.PI],
         ventWide = Math.min(0.26, 0.4 * radius),
         middle = low + 0.5 * room,
@@ -325,15 +336,15 @@ function interstage(grid: Grid, shape: ShellShape, runs: Runs | undefined, lod: 
           stretch(middle + cut, top);
         } else stretch(low + 0.004, top);
       }
-      // The hatch: a door on a frame, bolted all round.
-      block(grid, skin, middle, hatch.a, [hatch.wide + 0.06, hatch.long + 0.06, 0.006], ZONE.interstage);
-      block(grid, skin, middle, hatch.a, [hatch.wide, hatch.long, 0.012], ZONE.interstage);
-      if (lod === 0)
-        for (const [u, v] of rectangle(hatch.wide - 0.05, hatch.long - 0.05, 0.085)) {
-          const a = hatch.a + u / radius,
-            n = skin.normal(middle + v, a);
-          bolt(grid, skin.point(middle + v, a).addScaledVector(n, 0.012), n, 0.008, 0.005);
-        }
+      // The hatch: a door on hinges in a frame bolted all round.
+      kitSheets(
+        grid,
+        skin,
+        middle,
+        hatch.a * radius,
+        {kind: 'lid', scale: Math.min(hatch.wide / 0.56, hatch.long / 0.72)},
+        lod
+      );
       // Vents: a framed plate with three slots.
       for (const a of vents) {
         if (runs && taken(a, 0.25)) continue;
@@ -381,8 +392,10 @@ function skirt(grid: Grid, shape: ShellShape, mounts: readonly Mount[], runs: Ru
   grid.sheet(rings, ZONE.base, true);
   // A flexible boot round each engine: a bellows of cloth between two steel rings, the upper one bolted to the plate.
   // (Lane E: narrow pleats with sharp valleys; two broad folds looked like wax.)
+  // (Of a cluster each is small and one of many: a level plainer.)
+  const plain = mounts.length > 4 ? ([1, 2, 2] as const)[lod] : lod;
   for (const {x, z, radius} of mounts) {
-    const pleats = [5, 4, 2][lod],
+    const pleats = [5, 3, 2][plain],
       cloth: Boot[] = [[1.02, 0.02, 0.4]],
       top = 0.045,
       foot = 0.3;
@@ -392,7 +405,7 @@ function skirt(grid: Grid, shape: ShellShape, mounts: readonly Mount[], runs: Ru
       cloth.push([wide(0) - 0.075, at(0), 0.35], [wide(0.38), at(0.38), 0.95], [wide(0.62), at(0.62), 0.95]);
     }
     cloth.push([0.7, foot, 0.4]);
-    const round = steps(0, 2 * Math.PI, [32, 20, 12][lod]),
+    const round = steps(0, 2 * Math.PI, [32, 18, 12][plain]),
       sleeve = (profile: readonly Boot[], zone: number) =>
         grid.sheet(
           profile.map(([r, y, ao]) =>
@@ -416,7 +429,7 @@ function skirt(grid: Grid, shape: ShellShape, mounts: readonly Mount[], runs: Ru
           true
         );
     sleeve(cloth, ZONE.boot);
-    if (lod === 2) continue;
+    if (plain === 2) continue;
     sleeve(
       [
         [1.14, 0, 0.6],
@@ -530,15 +543,15 @@ function fairingFittings(
     room = high - low,
     d = skin.size[0];
   if (room < 0.8) return;
-  const w = 0.035 * k,
+  const w = 0.018 * k,
     edge = (2 * w + 0.012) / d,
     flange = [
       [-w, 0],
-      [-0.8 * w, 0.012 * k],
-      [0.8 * w, 0.012 * k],
+      [-0.8 * w, 0.0035 * k],
+      [0.8 * w, 0.0035 * k],
       [w, 0]
     ] as const,
-    latches = Math.max(2, Math.round(room / (0.75 * k)));
+    latches = Math.max(2, Math.round(room / (1.1 * k)));
   for (const a of [edge, Math.PI - edge]) {
     along(
       own,
@@ -549,13 +562,12 @@ function fairingFittings(
       ZONE.fillet,
       2
     );
+    // Latches let into the skin beside the split: a slot with its hook, flush.
     for (const y of steps(low + 0.12 * k, high - 0.12 * k, latches)) {
-      block(own, skin, y, a, [0.075 * k, 0.16 * k, 0.03 * k], ZONE.fillet);
-      if (lod === 0)
-        for (const v of [-0.05, 0.05]) {
-          const n = skin.normal(y + v * k, a);
-          bolt(own, skin.point(y + v * k, a).addScaledVector(n, 0.03 * k), n, 0.012 * k, 0.008 * k);
-        }
+      const beside = a + ((a < 1 ? 1 : -1) * 0.075 * k) / (d / 2);
+      block(own, skin, y, beside, [0.034 * k, 0.12 * k, 0.003 * k], ZONE.fillet);
+      block(own, skin, y, beside, [0.018 * k, 0.1 * k, 0.0035 * k], ZONE.cove);
+      block(own, skin, y, beside, [0.01 * k, 0.05 * k, 0.0045 * k], ZONE.frame);
     }
   }
   const middle = low + 0.16 * room,
@@ -631,13 +643,25 @@ function fairing(grid: Grid, shape: ShellShape, lod: Lod) {
   // Latches along the split, and the hinges at the foot.
   const k = Math.sqrt(shape.front.w);
   if (lod < 2) fairingFittings(grid, skin, x, [shoulder, half - nose], k, lod);
+  // Where it lets go of the stage: two rings with a gap between them, held together by a band with its clamps.
+  const foot = new Grid(),
+    clamped = 0.045 * k;
+  hoop(foot, skin, thetas, [-half + 0.002, -half + clamped], 0.022 * k, ZONE.frame);
+  hoop(foot, skin, thetas, [-half + clamped, -half + clamped + 0.012 * k], 0.004 * k, ZONE.cove);
+  hoop(foot, skin, thetas, [-half + clamped + 0.012 * k, -half + 2.3 * clamped], 0.014 * k, ZONE.fillet);
+  if (lod < 2)
+    for (let i = 0; i < 7; i++) {
+      const a = (Math.PI * (i + 0.5)) / 7;
+      block(foot, skin, -half + 0.55 * clamped, a, [0.06 * k, 1.5 * clamped, 0.032 * k], ZONE.frame);
+    }
+  grid.add(foot, new T.Matrix4().makeTranslation(x, 0, 0));
   if (lod < 2)
     for (const theta of [Math.PI / 2 - 0.9, Math.PI / 2, Math.PI / 2 + 0.9]) {
       const moved = new Grid();
       housing(
         moved,
         skin,
-        -half + 0.1 * k,
+        -half + 0.22 * k,
         theta,
         {wide: 0.09 * k, long: 0.13 * k, high: 0.03 * k},
         ZONE.pusher,

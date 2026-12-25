@@ -222,7 +222,8 @@ export const STUFF_COLOUR: ReadonlyMap<number, readonly [number, number, number]
 export const STUFF_GLSL = /* glsl */ `
   float foamed = 0.0;
   // The strap a fin is bolted on by is metal, whatever is painted past it.
-  if (stuff == ${STUFF.fin} && zone == 3) { paint.ground = 1.0; color = liveryColor[0]; }
+  // (Lane B: a fin has a faired root now, painted with it; what is raised, a turning fin's seat, stays metal.)
+  if (stuff == ${STUFF.fin} && zone == 3 && edges.x > 8.0) { paint.ground = 1.0; color = liveryColor[0]; }
   // A fairing beside the hull is one piece: what the hull is painted with does not run on over it.
   if (stuff == ${STUFF.fairing} && zone < 34) { paint.ground = 1.0; color = liveryColor[0]; }
   if (stuff == ${STUFF.fin} && zone == 5) color = liveryColor[0];
@@ -285,14 +286,16 @@ export const STUFF_GLSL = /* glsl */ `
       c2 = mix(c2, vec3(0.3, 0.318, 0.335), below); coat2 = mix(coat2, vec4(0.6, 0.0, 0.0, 0.0), below);
     } else if (stuff == ${STUFF.tiles}) {
       // Rubber against the ears of others: tiles a forearm long, glued on in bond; here and there one is new.
-      float row_ = floor(s.y / 0.46);
-      vec2 cell = vec2(s.x / 0.62 + 0.5 * mod(row_, 2.0), s.y / 0.46), in_ = abs(fract(cell) - 0.5) * vec2(0.62, 0.46);
-      float lot = hash21(floor(cell) + seed * 13.0), edge_ = min(0.31 - in_.x, 0.23 - in_.y), fresh_ = step(0.94, lot);
-      c2 = vec3(0.04, 0.042, 0.046) * (1.0 + 0.35 * (lot - 0.5) + 0.3 * (cloud.g - 0.5)) * (1.0 - 0.35 * fresh_);
-      coat2 = vec4(0.84 + 0.12 * (lot - 0.5), 0.0, 0.0, 0.0); seams2 = 0.0;
-      dark = max(dark, 0.75 * boldCover(edge_, 0.014, px, 1.6));
+      // Rows of two widths, tiles of three lengths, cut to where they had to fit.
+      float pair_ = floor(s.y / 1.15), half_ = fract(s.y / 1.15) * 1.15, row_ = 2.0 * pair_ + step(0.62, half_);
+      float tall_ = half_ < 0.62 ? 0.62 : 0.53, high_ = half_ < 0.62 ? half_ : half_ - 0.62, long2 = 0.62 + 0.34 * hash11(row_ + seed * 9.0);
+      vec2 cell = vec2(s.x / long2 + hash11(row_ + 1.7), row_), in_ = vec2(abs(fract(cell.x) - 0.5) * long2, abs(high_ - 0.5 * tall_));
+      float lot = hash21(floor(cell) + seed * 13.0), edge_ = min(0.5 * long2 - in_.x, 0.5 * tall_ - in_.y), fresh_ = step(0.94, lot);
+      c2 = vec3(0.04, 0.042, 0.046) * (1.0 + 0.3 * (lot - 0.5) + 0.3 * (cloud.g - 0.5)) * (1.0 - 0.25 * fresh_);
+      coat2 = vec4(0.8 + 0.2 * (lot - 0.5), 0.0, 0.0, 0.0); seams2 = 0.0;
+      dark = max(dark, 0.5 * boldCover(edge_, 0.009, px, 1.2));
       #ifndef SKIN_PLAIN
-      vec2 out_ = in_.x - 0.31 > in_.y - 0.23 ? vec2(sign(fract(cell.x) - 0.5), 0.0) : vec2(0.0, sign(fract(cell.y) - 0.5));
+      vec2 out_ = in_.x - 0.5 * long2 > in_.y - 0.5 * tall_ ? vec2(sign(fract(cell.x) - 0.5), 0.0) : vec2(0.0, sign(high_ - 0.5 * tall_));
       slope -= on * out_ * 0.3 * smoothstep(0.022, 0.006, edge_) * clamp(0.02 / px, 0.0, 1.0);
       #endif
     } else if (stuff == ${STUFF.anodised}) {
@@ -339,12 +342,13 @@ export const STUFF_GLSL = /* glsl */ `
         c2 = vec3(0.36, 0.362, 0.37) * (1.0 + 0.1 * (cloud.g - 0.5)); coat2 = vec4(0.48, 1.0, 0.0, 0.0);
       }
       if (zone < 2 && !panel) {
-        // A tank is wound: ribbons of fibre cross each other at a slant, layer over layer, each gives its own gleam.
-        vec2 lay = vec2(s.y + 0.42 * s.x, s.y - 0.42 * s.x) / 0.19, of_ = floor(lay), in_ = abs(fract(lay) - 0.5);
-        float one = hash11(of_.x + seed * 70.0) - 0.5, two = hash11(of_.y + seed * 90.0 + 7.0) - 0.5, over_ = step(0.5, fract((of_.x + of_.y) * 0.5));
-        float gleam = mix(one, two, over_), soft_ = clamp(1.4 - pxE / 0.12, 0.0, 1.0);
-        c2 *= 1.0 + 0.7 * gleam * soft_; coat2.x += 0.22 * gleam * soft_;
-        c2 += 0.018 * smoothstep(0.47, 0.5, mix(in_.x, in_.y, over_)) * clamp(0.02 / pxE, 0.0, 1.0);
+        // A tank is wound: strands two fingers wide cross each other at a slant. One sees them by their gleam, not by their
+        // colour, and from afar only where one pass of the machine ended and the next began.
+        vec2 lay = vec2(s.y + 0.42 * s.x, s.y - 0.42 * s.x), of_ = floor(lay / 0.034), wide_ = floor(lay / 0.62);
+        float over_ = step(0.5, fract((of_.x + of_.y) * 0.5)), soft_ = clamp(1.5 - pxE / 0.024, 0.0, 1.0);
+        float gleam = mix(hash11(of_.x + seed * 70.0), hash11(of_.y + seed * 90.0 + 7.0), over_) - 0.5;
+        float pass_ = mix(hash11(wide_.x + 3.0), hash11(wide_.y + 11.0), 0.5) - 0.5;
+        c2 *= 1.0 + 0.22 * gleam * soft_ + 0.3 * pass_; coat2.x += 0.34 * gleam * soft_ + 0.3 * pass_;
       }
       // Its hatch, its flanges and its vents are metal, anodised dark.
       if (zone == 11 && edges.x > 8.0) { c2 = vec3(0.15, 0.15, 0.155); coat2 = vec4(0.62, 1.0, 0.0, 0.0); }
@@ -353,6 +357,15 @@ export const STUFF_GLSL = /* glsl */ `
       // Against the heat of the engines: a matt grey coat, brushed on; the last hand above the edge is wrapped in film.
       c2 = vec3(0.075, 0.078, 0.082) * (1.0 + 0.35 * (cloud.g - 0.5) + 0.3 * (grain.g - 0.5));
       coat2 = vec4(0.82, 0.0, 0.0, 0.0);
+      if (!panel) {
+        // Laid on in gores, no two of one batch; what the engines threw back when they were tried has burnt it pale at
+        // the foot and run up it in tongues.
+        float gore = s.x / 0.74, one_ = hash11(floor(gore) + seed * 21.0) - 0.5, tongue = texture2D(partNoise, vec2(s.x * 0.9, s.y * 0.07) + seed).g;
+        float burnt = smoothstep(0.0, 0.03, liveryWear) * exp(-foot / (0.12 + 0.75 * smoothstep(0.35, 0.75, tongue)));
+        c2 *= 1.0 + 0.34 * one_; coat2.x += 0.1 * one_;
+        c2 = mix(c2, vec3(0.21, 0.185, 0.155), 0.6 * burnt); c2 = mix(c2, vec3(0.035, 0.03, 0.028), 0.75 * burnt * burnt);
+        dark = max(dark, 0.42 * boldCover((gore - floor(gore + 0.5)) * 0.74, 0.006, max(fwidth(s.x), 1e-5), 1.3));
+      }
       if (foot < 0.2 && !panel) { c2 = vec3(0.62, 0.61, 0.58); coat2 = vec4(0.3, 0.86, 0.0, 1.0); seams2 = 0.0; }
     } else if (stuff == ${STUFF.hull}) {
       // The crown stands in the sun and has gone chalky; the sides are washed and shine. Glass fibre and carbon fairings
@@ -379,12 +392,12 @@ export const STUFF_GLSL = /* glsl */ `
       c2 = vec3(0.21, 0.225, 0.24) * (1.0 + 0.06 * (cloud.g - 0.5)); coat2 = vec4(0.52, 0.0, 0.1, 0.0);
     } else if (stuff == ${STUFF.fin}) {
       // The edge that meets the air is a cap of cork and resin, its joint a hand behind it.
-      float cap_ = zone == 5 ? 1.0 : inside(edges.x - 0.1, pxU);
+      float cap_ = zone == 5 ? 1.0 : zone == 3 ? 0.0 : inside(edges.x - 0.1, pxU);
       coat2 = vec4(0.42, 0.0, 0.25, 0.0);
-      if (zone == 3) { c2 = vec3(0.5, 0.505, 0.51); coat2 = vec4(0.42, 1.0, 0.0, 0.0); cap_ = 0.0; }
+      if (raised) { c2 = vec3(0.5, 0.505, 0.51); coat2 = vec4(0.42, 1.0, 0.0, 0.0); cap_ = 0.0; }
       c2 = mix(c2, vec3(0.058, 0.05, 0.044) * (1.0 + 0.5 * (cloud.g - 0.5)), cap_);
       coat2 = mix(coat2, vec4(0.9, 0.0, 0.0, 0.0), cap_);
-      dark = max(dark, 0.6 * (1.0 - step(4.5, float(zone))) * seamCover(edges.x - 0.1, 0.004, pxU));
+      dark = max(dark, 0.6 * (zone == 3 ? 0.0 : 1.0 - step(4.5, float(zone))) * seamCover(edges.x - 0.1, 0.004, pxU));
     }
     // (Under the soft edge of a letter lies the stuff, not the paint it took the place of.)
     color = max(color + (c2 - liveryColor[0]) * on, vec3(0.0)); rough = mix(rough, coat2.x, on); metal = mix(metal, coat2.y, on); coat = mix(coat, coat2.z, on);

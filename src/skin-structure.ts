@@ -9,7 +9,7 @@ import type {BodyShape} from './shape.js';
 import {bodySkin, type BodySkin} from './shape-skin.js';
 import {along, bodyFeatures, columnsAt, directionAt, type SkinFeature} from './skin-body.js';
 import type {Lod} from './skin-foil.js';
-import {Grid, ZONE, bolt, rectangle, steps, type SkinVertex} from './skin-grid.js';
+import {Grid, ZONE, bolt, rectangle, smooth, steps, type SkinVertex} from './skin-grid.js';
 import {block, boltRow, hoop} from './skin-shell.js';
 
 /** What stands out all round a body over a stretch of it. Where it goes: livery-structure.ts. */
@@ -88,14 +88,17 @@ function band(
   thetas: readonly number[],
   [low, high]: readonly [number, number],
   out: number,
-  zone: number = ZONE.fillet
+  zone: number = ZONE.fillet,
+  /** How much of it stands out in a direction: it runs down into the wall before what it cannot pass. */
+  there: (a: number) => number = () => 1
 ) {
   const bevel = Math.min(0.7 * out, 0.3 * (high - low)),
     row = (y: number, up: number, lean: number): SkinVertex[] =>
       thetas.map(a => {
-        const n = skin.normal(y, a);
+        const n = skin.normal(y, a),
+          share = there(a);
         return {
-          p: skin.point(y, a).addScaledVector(n, up),
+          p: skin.point(y, a).addScaledVector(n, up > 0 ? up * share - 0.004 * (1 - share) : up),
           n: n
             .clone()
             .add(new T.Vector3(0, lean, 0))
@@ -249,7 +252,9 @@ export function builtSheets(
   };
   if (built.kind === 'land' || built.kind === 'strap') {
     const out = (built.kind === 'land' ? 0.0045 * k : 0.005) + clear;
-    band(grid, skin, thetas, [low, high], out);
+    const reach = 0.7 / d,
+      beside = (a: number) => Math.min(9, ...built.gaps.map(([at, wide]) => away(a, at) - wide));
+    band(grid, skin, thetas, [low, high], out, ZONE.fillet, a => smooth(0, reach, beside(a) - 0.1 / d));
     lugs(middle, out);
     return;
   }

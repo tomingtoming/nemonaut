@@ -50,7 +50,7 @@ test('the ascent autopilot agrees with the ✓ and ✗ of every example that lea
       f.dispose();
     }
   }
-  assert.equal(spent.length, 4);
+  assert.equal(spent.length, 5);
   const losses = spent.map(v => v - idealOrbitDeltaV());
   assert.ok(Math.min(...losses) > 1050 && Math.max(...losses) < ASCENT_LOSSES + 50, losses.join(' '));
 });

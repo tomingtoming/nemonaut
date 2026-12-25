@@ -54,35 +54,87 @@ def saddle(p, y0, w, h, corner, m='graphite', t=.006, bolts=True, inner=None):
 
 # ---------------------------------------------------------------- thrusters
 def rcs(ident='rcs', level=0):
-    """Thruster block on a saddle: a machined valve body with a bell on each face, feed lines, heater wraps, blast plate."""
+    """Thruster block on a saddle: a padded housing with a bolted cover, split along its middle, out of whose four sides and
+    top short canted bells look through scorched heat shields; a heater patch, two valves with their lines, a plug."""
     S = .24
     p = Hero(ident, (.48, .48, .48), None, level)
     saddle(p, -S, .40, .40, .07, 'cowl', .007)
     n = p.seg(36)
-    p.lathe([(-S, .125), (-S + .02, .115, .006), (-.13, .085), (-.10, .085)], 'cowl', n, (False, False))
-    p.box((0, -.01, 0), (.17, .20, .17), 'aluminium', .018)
+    p.lathe([(-S, .125), (-S + .02, .115, .006), (-.155, .088), (-.12, .088)], 'cowl', n, (False, False))
+    # The housing: broad below, its corners cut, narrower toward the top.
+    def ring(y, w, c):
+        return [V((x, y, z)) for x, z in ((w, -w + c), (w, w - c), (w - c, w), (-w + c, w), (-w, w - c), (-w, -w + c), (-w + c, -w), (w - c, -w))]
+    rows = [ring(-.150, .078, .030), ring(-.128, .118, .036), ring(-.066, .138, .036), ring(-.0635, .1335, .036), ring(-.0585, .1335, .036), ring(-.056, .138, .036), ring(.052, .134, .036), ring(.112, .100, .034), ring(.126, .080, .030)]
+    if not p.fine:
+        rows = [rows[i] for i in (0, 1, 2, 6, 7, 8)]
+    p.loft(rows, 'cowl', (False, True), flip=True)
+    def bell(f, r0):
+        """Along the frame's Y, out of the housing at `r0`: shield, then the bell to S."""
+        shield = [(r0 - .010, .074), (r0 + .003, .072, .002), (r0 + .006, .056), (r0 - .004, .044)]
+        p.lathe(shield, 'pyrolytic', n, (False, False), f)
+        with p.tone(heat=lambda v: min(.62, .2 + .5 * max(abs(v.x), abs(v.y), abs(v.z)) / S)):
+            p.lathe([(r0 - .03, .020), (r0 + .012, .024), (r0 + .035, .034), (r0 + .062, .043), (S, .049)], 'niobium', n, (False, False), f)
+        with p.tone(heat=.45, soot=.45):
+            p.lathe([(S, .049), (S - .002, .0455), (r0 + .062, .0395), (r0 + .035, .030), (r0 + .008, .015), (r0 + .008, 0)], 'niobium', n, (False, True), f)
+        if p.fine:
+            p.bolts(.064, r0 + .0045, 8, 'steel', .0042, at=f)
     for a in range(4):
         f = turn('Y', a * math.pi / 2) @ turn('Z', -math.pi / 2)  # Y of the frame outwards along X
-        bell = [(.075, .042), (.095, .042, .003), (.10, .024), (.112, .019), (.13, .027), (.165, .043), (.205, .054), (S, .060)]
-        with p.tone(heat=lambda v: min(.62, .2 + .5 * max(abs(v.x), abs(v.z)) / S)):
-            p.lathe(bell, 'niobium', n, (False, False), f)
-            p.lathe([(S, .060), (S - .003, .056), (.205, .050), (.165, .039), (.13, .022), (.115, .012), (.115, 0)], 'niobium', n, (False, True), f)
-        if p.fine:
-            p.bolts(.035, .095, 6, 'steel', .0055, at=f)
-            # Valve beside each bell, its line back to the body.
-            g = f @ move(0, .105, .062)
-            p.lathe([(-.03, .012), (-.03, .017, .002), (.028, .017, .002), (.03, .010), (.04, .008), (.04, 0)], 'anodBlack', 12, (True, True), g)
-            tube(p, [f @ V((0, .108, .046)), f @ V((0, .116, .015))], .005, 'steel', 6)
-    f = Matrix.Identity(4)
-    with p.tone(heat=lambda v: min(.62, .2 + .5 * max(0, v.y) / S)):
-        p.lathe([(.085, .042), (.10, .042, .003), (.105, .024), (.115, .019), (.13, .027), (.165, .043), (.205, .054), (S, .060)], 'niobium', n, (False, False))
-        p.lathe([(S, .060), (S - .003, .056), (.205, .050), (.165, .039), (.13, .022), (.115, .012), (.115, 0)], 'niobium', n, (False, True))
-    if p.fine:
-        for a in angles(4, math.pi / 4):
-            q = round_at(a, .108, -.10)
-            tube(p, [V((q.x, -S + .005, q.z)), q, round_at(a, .085, -.06)], .006, 'braid', 7, .03)
-        p.box((.0, -.155, .096), (.09, .05, .012), 'anodBlack', .003)
-        p.harness([(.03, -.15, .1), (.05, -.12, .115), (.06, -.05, .1), (.06, -.02, .082)], .0045, bend=.02, ends=('in', 'in'), clamps=0)
+        bell(f, .136)
+    bell(Matrix.Identity(4), .126)
+    if not p.fine:
+        return p
+    # On the cut corners: a heater patch under tape, a data plate, the lines with their valves.
+    for i, a in enumerate(angles(4, math.pi / 4)):
+        out = V((math.cos(a), 0, math.sin(a)))
+        f = frame_between(out * .1685 + V((0, -.005, 0)), (0, 1, 0), out)
+        if i in (0, 2):
+            p.box((0, 0, 0), (.040, .062, .003), 'kapton', .001, f)
+            for y in (-.029, .029):
+                p.box((0, y, .002), (.046, .008, .001), 'foilSilver', 0, f)
+        else:
+            p.box((0, .014, 0), (.036, .024, .002), 'ptfe', .0006, f)
+        for y in (-.050, .042):
+            p.bolt(Matrix.Translation(out * .1685 + V((0, y, 0))) @ along(out).to_3x3().to_4x4(), .0045)
+        q = out * .150 + V((0, -.128, 0))
+        p.pipe([out * .165 + V((0, -S + .006, 0)), out * .165 + V((0, -.155, 0)), q], .0055, 'steel', 8, .02, ('outlet', 'outlet'))
+    p.box((.0, -.172, .092), (.070, .030, .018), 'anodBlack', .003)
+    p.harness([(.025, -.172, .10), (.05, -.150, .125), (.055, -.122, .128)], .0045, bend=.02, ends=('in', 'in'), clamps=0)
+    return p
+
+
+def porch(ident='porch', level=0):
+    """A step to stand on at the edge of a deck: a frame with a grating in it, a toe board, hand rails, two brackets back to
+    the wall. Stands off a wall on -Z; the grating's upper side at Y = -.20."""
+    p = Hero(ident, (.66, .50, .42), None, level)
+    z0, z1, W, y = -.21, .21, .66, -.20
+    for s in (-1, 1):
+        p.box((s * (W / 2 - .0125), y - .02, 0), (.025, .04, .42), 'gloss', .003 if p.fine else 0)
+        p.box((0, y - .02, s * (.21 - .0125)), (W - .04, .04, .025), 'gloss', .003 if p.fine else 0)
+    # Bearing bars and the rods across them; light between.
+    for i in range(15 if p.fine else 7):
+        x = -.29 + .58 * i / (14 if p.fine else 6)
+        p.box((x, y - .012, 0), (.006 if p.fine else .016, .022, .38), 'aluminium', 0)
+    for i in range(5 if p.fine else 2):
+        z = -.14 + .28 * i / (4 if p.fine else 1)
+        p.box((0, y - .003, z), (.60, .006, .006), 'aluminium', 0)
+    for s in (-1, 1):
+        # Rail: up at the front corner, along, back to the wall.
+        x = s * (W / 2 - .013)
+        p.pipe([V((x, y - .01, z1 - .02)), V((x, .238, z1 - .02)), V((x, .238, z0 + .01)), V((x, .10, z0 + .01))], .012, 'yellow', p.seg(16), .05, ('outlet', 'outlet'))
+        p.pipe([V((x, .02, z1 - .02)), V((x, .02, z0 + .02))], .008, 'yellow', p.seg(12), 0, ('outlet', 'outlet'))
+        # Bracket under it.
+        p.box((s * .24, y - .035, z0 + .18), (.030, .030, .36), 'gloss', .003 if p.fine else 0)
+        with p.node('Saddle'):
+            p.box((s * .24, y - .02, z0 + .006), (.10, .11, .012), 'forged', .003 if p.fine else 0)
+            p.box((x, .10, z0 + .006), (.05, .07, .012), 'forged', .003 if p.fine else 0)
+            if p.fine:
+                for u in (-.036, .036):
+                    for v in (-.040, .040):
+                        p.bolt(move(s * .24 + u, y - .02 + v, z0 + .012) @ turn('X', math.pi / 2), .006)
+        p.default, keep = 'ReachBar', p.default
+        p.box((s * .24, y - .035, z0 - .04), (.028, .028, .14), 'gloss', 0)
+        p.default = keep
     return p
 
 
@@ -243,12 +295,22 @@ def solar_deck(ident='solarDeck', level=0):
                 for y in (-.4, -.13, .13, .4):
                     p.bolt(move(x, y * W, top) @ turn('X', math.pi / 2) @ move(0, -.004, 0), .005)
     p.box((0, 0, top - .02), (L, .02, .03), 'aluminium', 0)
-    for x in (-.70, 0, .70):
+    # Six feet well inside the edge, each a post with two gussets on a square bed plate that lies on the skin.
+    for x in (-.58, 0, .58):
         for s in (-1, 1):
-            q = move(x, s * .36, 0) @ turn('X', math.pi / 2)  # Y up the foot
-            p.lathe([(zb, .045), (zb + .008, .045, .002), (zb + .010, .02), (top - .03, .016)], 'gloss', p.seg(24), (True, False), q)
+            q = move(x, s * .30, 0) @ turn('X', math.pi / 2)  # Y up the foot
+            p.lathe([(zb, .017), (top - .03, .017)], 'cast', p.seg(20), (False, False), q)
+            p.default, keep = 'ReachPost', p.default
+            p.lathe([(zb - .04, .017), (zb, .017)], 'cast', p.seg(20), (False, False), q)
+            p.default = keep
+            with p.node('Saddle'):
+                p.box((x, s * .30, zb + .004), (.110, .110, .012), 'forged', .003 if p.fine else 0)
             if p.fine:
-                p.bolts(.034, zb + .008, 4, 'steel', .0048, at=q)
+                for t in (-1, 1):
+                    p.prism([(t * .014, .008), (t * .045, .008), (t * .014, .052)], .006, 'cast', q @ move(0, zb, 0))
+                    for w in (-1, 1):
+                        with p.node('Saddle'):
+                            p.bolt(q @ move(t * .041, zb + .010, w * .041), .0062)
     for y in (-.36, .36):
         p.box((0, y, top - .034), (L * .96, .03, .014), 'aluminium', 0)
     if p.fine:
@@ -645,10 +707,195 @@ def tank_sphere(ident='tankSphere', level=0):
     return p
 
 
+# Strokes on a 4 x 6 grid, as an engraving tool draws them.
+ENGRAVED = {'D': '00-06 06-26 26-44 44-42 42-20 20-00', 'V': '06-20 20-46', '1': '20-26 26-15', '0': '10-30 30-41 41-45 45-36 36-16 16-05 05-01 01-10', '-': '13-33', 'B': '00-06 06-36 36-45 45-44 44-33 33-03 33-42 42-41 41-30 30-00',
+            'A': '00-26 26-40 12-32', 'R': '00-06 06-36 36-45 45-44 44-33 33-03 23-40', '3': '06-46 46-23 23-33 33-42 42-41 41-30 30-10 10-01', '4': '30-36 36-02 02-42', 'K': '00-06 46-03 13-40', 'G': '45-36 36-16 16-05 05-01 01-10 10-30 30-41 41-43 43-23', ' ': ''}
+
+
+def deep_probe(ident='probeDeep', level=0):
+    """Lander for a hot planet under a heavy air, after Venera and the Pioneer probes: two forged titanium halves joined at a
+    belt of large bolts, slabs of porous silica on the upper one, three deep-set quartz ports round it and one that looks down
+    beside its lamps, a hatch, a coil aerial round the upper collar, below a ring of folded aluminium that gives way on
+    landing. Browned by the heat it was made to bear. Nothing beyond 0.5 m to the side."""
+    p = Hero(ident, (1.0, 1.1, 1.0), None, level)
+    p.cull = p.fine  # (the few large triangles of the light one, deep in its ports, would be taken for hidden)
+    R = .455
+    n = p.seg(128) if p.fine else 32
+    D = math.radians
+    ball = lambda lat, r=R: (r * math.sin(D(lat)), r * math.cos(D(lat)))
+    way = lambda a, lat: V((math.cos(a) * math.cos(D(lat)), math.sin(D(lat)), math.sin(a) * math.cos(D(lat))))
+    scorch = lambda v: .20 + .34 * max(0, min(1, (.10 - v.y) / .45)) + .10 * math.sin(v.y * 31 + 2 * math.atan2(v.z, v.x))
+    soot = lambda v: .06 + .16 * max(0, min(1, (-.12 - v.y) / .3))
+    wall = Rev([ball(t) for t in range(-84, 85, 4)])
+    # ---- the halves, each turned from one forging: lands and steps where the wall is thicker
+    steps_ = lambda lats: [ball(t, R + h) for t, h in lats]
+    with p.tone(heat=scorch, soot=soot):
+        lower = [(-78, 0), (-70, 0), (-60, 0), (-52, 0), (-51, .008), (-46, .008), (-45, 0), (-38, 0), (-30, 0), (-22, 0), (-14, 0), (-10, .004), (-7, .012), (-5.4, .012)]
+        upper = [(5.4, .012), (7, .012), (10, .004), (14, 0), (20, 0), (26, 0), (27, .008), (31, .008), (32, 0), (40, 0), (48, 0), (56, 0), (57, .008), (61, .008), (62, 0), (70, 0), (78, 0)]
+        if not p.fine:
+            lower, upper = lower[::3] + lower[-1:], upper[::3] + upper[-1:]
+        for prof in (lower, upper):
+            p.lathe(steps_(prof), 'titanium', n, (False, False))
+        # ---- belt: two heavy flanges with a gap one can put a coin in
+        for s in (-1, 1):
+            rows = [(.052, .462), (.050, .478, .006), (.040, .4965, .003), (.0045, .5, .003), (.0035, .470)]
+            rows = [(s * q[0], *q[1:]) for q in rows]
+            p.lathe(rows[::-1] if s > 0 else rows, 'titanium', n, (False, False))
+    p.lathe([(-.005, .478), (.005, .478)], 'graphite', n, (False, False))
+    count = 36 if p.fine else 18
+    for a in angles(count, .06):
+        q = round_at(a, .4785)
+        for s in (-1, 1):
+            f = move(q.x, s * .043, q.z) @ (turn('X', math.pi) if s < 0 else Matrix.Identity(4)) @ turn('Y', a * 5)
+            if p.fine:
+                p.lathe([(-.004, .0165), (.003, .0165, .0008), (.003, .013)], 'steel', 16, (False, False), f)
+                p.lathe([(.003, .0125), (.016, .0125, .0012), (.0165, .007), (.026, .007, .001), (.026, 0)], 'forged' if s > 0 else 'steel', 6 if s < 0 else 12, (False, True), f, flat=s < 0)
+            else:
+                p.lathe([(-.004, .013), (.018, .012), (.018, 0)], 'forged', 6, (False, True), f, flat=True)
+    # ---- slabs of silica between the lands of the upper half, a gap round each, pins at the corners
+    slabs = 12
+    lats = ((33.0, 55.5),)
+    for lo, hi in lats:
+        for a in angles(slabs, math.pi / slabs):
+            half = math.pi / slabs * .955
+            k, m = (6, 4) if p.fine else (2, 1)
+            grid = lambda h, g=1.0: [[way(a + half * g * (-1 + 2 * i / k), (lo + hi) / 2 + (hi - lo) / 2 * g * (-1 + 2 * j / m)) * (R + h) for i in range(k + 1)] for j in range(m + 1)]
+            shade = .10 + .22 * ((a * 7.3) % 1)
+            with p.tone(heat=0, soot=lambda v, q=shade: q + .25 * max(0, (.34 - v.y) / .1)):
+                top, foot = grid(.0165, .975), grid(-.002)
+                p.loft(top, 'paleCeramic', closed=False, flip=True)
+                edge = lambda g: [g[0][i] for i in range(k + 1)] + [g[j][k] for j in range(1, m + 1)] + [g[m][i] for i in range(k - 1, -1, -1)] + [g[j][0] for j in range(m - 1, 0, -1)]
+                p.loft([edge(foot), edge(top)], 'paleCeramic', flip=False)
+                if p.fine:
+                    for i, j in ((0, 0), (k, 0), (k, m), (0, m)):
+                        q = top[j][i].lerp(top[m // 2][k // 2], .16)
+                        p.lathe([(-.002, .0075), (.0018, .007, .0006), (.0018, 0)], 'titanium', 10, (False, True), along(q, q.normalized() * (R + .0165)))
+    # ---- ports: a boss forged on, a funnel through the wall, quartz at its foot
+    def port(a, lat, r=.056, out=.487):
+        d = way(a, lat)
+        f = along(d, V((0, 0, 0)))
+        with p.tone(heat=.30, soot=.05):
+            p.lathe([(R - .03, r * 1.62), (R + .006, r * 1.50, .004), (out - .003, r * 1.38, .003), (out, r * 1.32), (out, r * 1.02, .002)], 'titanium', p.seg(48), (False, False), f)
+        p.lathe([(out, r * 1.02), (out - .012, r * .98), (out - .014, r * .86), (out - .023, r * .74), (out - .025, r * .70)], 'steel', p.seg(44), (False, False), f)
+        # The lamp of the camera behind it: a thin warm ring round the dark quartz.
+        p.lathe([(out - .025, r * .71), (out - .0222, r * .62)], 'lampAmber', p.seg(36), (False, False), f)
+        p.lathe([(out - .0222, r * .62), (out - .0215, 0)], 'darkGlass', p.seg(36), (False, True), f)
+        if p.fine:
+            p.bolts(r * 1.18, out, 10, 'steel', .0062, at=f)
+        return f
+    for a in (math.pi / 2, math.pi / 2 + TAU / 3, math.pi / 2 - TAU / 3):
+        port(a, 18.5)
+    front = math.pi / 2
+    port(front, -37, .052, .490)
+    # Lamps on either side of the port that looks down, in thick housings with a guard bar.
+    for s in (-1, 1):
+        d = way(front + s * .40, -24)
+        f = along(d, V((0, 0, 0)))
+        with p.tone(heat=.35, soot=.10):
+            p.lathe([(R - .03, .050), (R + .004, .046, .003), (.484, .043, .003), (.486, .036)], 'titanium', p.seg(36), (False, False), f)
+        p.lathe([(.486, .036), (.472, .031), (.466, .028)], 'chrome', p.seg(32), (False, False), f)
+        p.lathe([(.466, .0285), (.468, .016), (.469, 0)], 'lampWhite', p.seg(28), (False, True), f)
+        if p.fine:
+            for t in (-.013, .013):
+                p.pipe([f @ V((t, .4865, -.038)), f @ V((t, .4865, .038))], .0032, 'steel', 8, 0, ('outlet', 'outlet'))
+    # ---- hatch: a thick lid with a bolt every finger's breadth, two eyes to lift it by
+    f = along(way(-math.pi / 2, -27), V((0, 0, 0)))
+    with p.tone(heat=.34, soot=.08):
+        p.lathe([(R - .06, .150), (R - .004, .146, .004), (.474, .138, .004), (.476, .126)], 'titanium', p.seg(60), (False, False), f)
+        p.lathe([(.476, .126), (.474, .124), (.474, .121), (.482, .119, .003), (.483, .070), (.480, .066), (.480, 0)], 'titanium', p.seg(60), (False, True), f)
+    if p.fine:
+        p.bolts(.103, .4825, 20, 'forged', .0075, at=f)
+        for s in (-1, 1):
+            p.pipe([f @ V((s * .030, .478, -.022)), f @ V((s * .030, .497, -.018)), f @ V((s * .030, .497, .018)), f @ V((s * .030, .478, .022))], .0045, 'steel', 10, .008, ('in', 'in'))
+    # ---- upper collar: a ring on webs, a lid; the coil of the aerial round it on ceramic posts
+    top = .55
+    with p.tone(heat=.22, soot=.04):
+        p.lathe([(.455, .372), (.452, .396, .004), (.462, .4, .002), (top - .003, .4), (top, .397), (top, .330), (.541, .326), (.541, 0)], 'titanium', p.seg(96) if p.fine else 32, (False, True))
+        p.lathe([(.455, .372), (.47, .33), (.40, .20)], 'titanium', p.seg(72), (False, False), flip=True)
+        for a in angles(12 if p.fine else 6, .13):
+            g = turn('Y', -a)
+            p.prism([(.215, .385), (.275, .352), (.385, .452), (.385, .470), (.215, .470)], .012, 'titanium', g)
+    if p.fine:
+        p.bolts(.362, top - .0075, 24, 'steel', .0062)
+        p.bolts(.285, .541, 16, 'steel', .005)
+    coil, turns = [], 3
+    k = 36 if p.fine else 16
+    for i in range(turns * k + 1):
+        t = i / (turns * k)
+        coil.append(round_at(front + .5 + TAU * turns * t, .432 - .030 * abs(2 * t - 1) ** 6, .352 + .084 * t))
+    p.taper(coil, [.0072 if p.fine else .010] * len(coil), 'copper', 10 if p.fine else 5)
+    for a in angles(6, .39):
+        for q0, q1 in ((round_at(a, .352, .398), round_at(a, .424, .394)),):
+            p.pipe([q0, q1], .0085, 'ptfe', p.seg(12), 0, ('outlet', 'outlet'))
+        p.box((0, 0, 0), (.014, .106, .012), 'ptfe', .003 if p.fine else 0, Matrix.Translation(round_at(a, .4205, .394)) @ turn('Y', -a))
+    # ---- lower collar: a drum of folded sheet that is crushed on landing, on eight stout struts
+    folds = [(-.405, .378)]
+    for i in range(4 if p.fine else 2):
+        span = .110 / (4 if p.fine else 2)
+        y = -.412 - span * i
+        folds += [(y - span * .16, .399, .003), (y - span * .40, .399, .003), (y - span * .62, .372, .003), (y - span * .86, .372, .003)]
+    folds += [(-.526, .392, .002), (-.530, .4), (-.547, .4), (-.55, .397), (-.55, 0)]
+    with p.tone(heat=.10, soot=lambda v: .10 + .22 * max(0, (-.47 - v.y) / .08)):
+        p.lathe(folds[::-1], 'aluminium', p.seg(96) if p.fine else 32, (True, False), flip=False)
+        # Its deck, on which the struts stand; nobody looks through the drum.
+        p.lathe([(-.405, .20), (-.4049, .378)], 'forged', p.seg(64), (False, False), flip=True)
+    if p.fine:
+        for a in angles(36):
+            q = round_at(a, .400, -.5385)
+            p.lathe([(-.001, .0048), (.0016, .0044, .0005), (.0016, 0)], 'steel', 8, (False, True), along(V((math.cos(a), 0, math.sin(a))), q))
+    for a in angles(8, .20):
+        g = turn('Y', -a)
+        with p.tone(heat=.36, soot=.14):
+            p.prism([(.250, -.372), (.345, -.292), (.380, -.330), (.372, -.408), (.250, -.408)], .020 if p.fine else .024, 'titanium', g)
+        if p.fine:
+            p.lathe([(-.016, .010), (.016, .010)], 'steel', 14, (True, True), g @ move(.350, -.362, 0) @ turn('X', math.pi / 2))
+    if not p.fine:
+        return p
+    # ---- what it feels with: a folded feeler on a spring, inlets for the air, a rake of thermocouples, the umbilical
+    a0 = math.pi + .42
+    pts = [way(a0, -9) * .478, way(a0, -20) * .488, way(a0, -36) * .487, way(a0, -47) * .496]
+    p.pipe(pts, .0065, 'steel', 12, .05, ('in', 'in'))
+    p.sphere(tuple(pts[-1]), (.0145,) * 3, 'forged', 18, 10)
+    for i in range(7):
+        q, d = walk(pts, .012 + .011 * i)
+        p.torus(.0112, .0022, 0, 'steel', 14, 6, along(d, q))
+    p.box((0, 0, 0), (.046, .020, .030), 'titanium', .004, along(way(a0, -11), way(a0, -11) * .466))
+    p.lathe([(-.006, .012), (.010, .012, .002), (.010, .007)], 'steel', 16, (False, False), along(way(a0, -33), way(a0, -33) * .472))
+    for i in range(4):
+        d = way(.42 + i * .055, -14)
+        p.pipe([d * (R - .004), d * .480], .0032, 'steel', 8, 0, ('in', 'outlet'))
+        p.sphere(tuple(d * .482), (.0052,) * 3, 'brass', 10, 6)
+    f = along(way(.42, -25), way(.42, -25) * R)
+    p.lathe([(-.01, .040), (.010, .037, .003), (.012, .030), (.006, .026), (.006, 0)], 'titanium', 30, (False, True), f)
+    p.lathe([(.006, .011), (.022, .010, .002), (.022, .006), (.012, .005), (.012, 0)], 'steel', 18, (False, True), f)
+    f = along(way(math.pi - .35, 21), way(math.pi - .35, 21) * R) @ turn('Y', .3)
+    p.prism([(-.045, -.030), (.045, -.030), (.045, .030), (-.045, .030)], .022, 'forged', f @ turn('X', math.pi / 2))
+    for x in (-.022, .022):
+        p.lathe([(.010, .017), (.020, .016, .002), (.020, .012), (.014, .011), (.014, 0)], 'anodBlack', 20, (False, True), f @ move(x, 0, 0))
+        for i in range(5):
+            p.cyl((x + .006 * math.cos(TAU * i / 5), .016, .006 * math.sin(TAU * i / 5)), .0014, .006, 'brass', 6, 0, 'Y', f)
+    # ---- engraved: what it is, what it stands, what it weighs
+    def engrave(text, a, lat, size, sink=.0007):
+        r = R + sink
+        turn_ = lambda x, y: way(a - x / (R * math.cos(D(lat))), lat + math.degrees(y / R)) * r
+        x0 = -len(text) * size * .84 / 2
+        for i, ch in enumerate(text):
+            for stroke in ENGRAVED[ch].split():
+                u, w = ((int(q[0]) / 4 * size * .58, int(q[1]) / 6 * size) for q in stroke.split('-'))
+                run = [turn_(x0 + i * size * .84 + u[0] + (w[0] - u[0]) * t, u[1] + (w[1] - u[1]) * t) for t in (0, .5, 1)]
+                p.strip(run, size * .115, .0004, 'void', [q.normalized() for q in run], taper=False)
+    engrave('DV-1', front + .62, 15, .050)
+    engrave('100 BAR', front - .62, 20.5, .026)
+    engrave('340 KG', front - .62, 16.2, .026)
+    engrave('DV-1', -front + .75, 15, .050)
+    return p
+
+
 BUILDERS = {
+    'probeDeep': deep_probe,
     'tankSphere': tank_sphere,
     'solarDeck': solar_deck,
-    'rcs': rcs,
+    'rcs': rcs, 'porch': porch,
     'dockingPort': lambda i, l: docking(i, l, 1.25, .242, .05),
     'dockingPortSmall': lambda i, l: docking(i, l, .625, .121, .03),
     'solar': lambda i, l: solar(i, l, 2, 1, .08, 2, .08),

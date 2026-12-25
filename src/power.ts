@@ -2,9 +2,10 @@ import * as T from 'three';
 import RAPIER, {sharedPhysics} from './physics.js';
 
 import {spec, type Part} from './catalog.js';
-import {PRIMARY, SATELLITES, WORLDS} from './bodies.js';
+import {OBORO, PRIMARY, SATELLITES, WORLDS} from './bodies.js';
+import {CLOUD} from './cloud-air.js';
 import {center} from './planet.js';
-import {isFolded} from './solar-wings.js';
+import {isFolded, panelNormal} from './solar-wings.js';
 import {bodyState, sunStrength, sunward} from './celestial.js';
 await RAPIER.init();
 let chargeBuffer: Float64Array | undefined;
@@ -58,6 +59,16 @@ export function inEclipse(pos: T.Vector3, time = 0): boolean {
     return along < 0 && along > -body.sphereOfInfluence && r.lengthSq() - along * along < body.radius ** 2;
   });
 }
+/** What comes through the cloud of the veiled planet: a tenth, from the whole sky. */
+const THROUGH_CLOUD = 0.1;
+/** Which way is up under or in that cloud, and the share of the sunlight that the cloud has taken; null elsewhere. */
+function clouded(pos: T.Vector3, time: number): {up: T.Vector3; taken: number} | null {
+  const up = pos.clone().sub(bodyState(OBORO, time).position),
+    height = up.length() - OBORO.radius;
+  return height < CLOUD.top
+    ? {up: up.normalize(), taken: Math.min(1, (CLOUD.top - height) / (CLOUD.top - CLOUD.foot))}
+    : null;
+}
 export function solarGeneration(
   parts: readonly PowerPart[],
   pos: T.Vector3,
@@ -67,10 +78,16 @@ export function solarGeneration(
   if (inEclipse(pos, time)) return 0;
   const sun = sunward(pos, time),
     strength = sunStrength(pos, time);
+  let cloud: ReturnType<typeof clouded> | undefined;
   return parts.reduce((sum, p) => {
     const rate = isFolded(p) ? 0 : spec(p).solarPower || 0;
     if (!rate) return sum;
-    const normal = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).applyQuaternion(q);
+    const normal = panelNormal(p, q, sun);
+    if (cloud === undefined) cloud = clouded(pos, time);
+    if (cloud) {
+      const sky = THROUGH_CLOUD * Math.max(0, cloud.up.dot(sun)) * (0.5 + 0.5 * normal.dot(cloud.up));
+      return sum + rate * strength * (Math.max(0, normal.dot(sun)) * (1 - cloud.taken) + sky * cloud.taken);
+    }
     return sum + rate * strength * Math.max(0, normal.dot(sun));
   }, 0);
 }

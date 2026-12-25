@@ -14,6 +14,7 @@ import {groundTurn} from './chase-view.js';
 import {BurnCourtesy} from './burn-courtesy.js';
 import {airEntry, airLead, AirStop} from './air-entry.js';
 import {setWarpGate, announceRefusal, announceWarp, warpNews, warpRefusedAt} from './warp-gate.js';
+import {shotDue, takePicture} from './survey-camera.js';
 import {guarded, instrumentsDue, instrumentTick, refreshInstruments} from './instrument-tick.js';
 import {nodeTiming} from './node-timing.js';
 import {autopilotFlying} from './flight-readouts.js';
@@ -784,21 +785,24 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     fadeRest();
     updateReferences();
     if (!state.flight) warmFlightWorld();
-    if (state.flight) updateWorldGeometry();
-    if (state.flight)
+    /** The world and its light for where the camera is; `whole` with what the craft mirrors. */
+    const settleWorld = (universalTime: number, whole: boolean) => {
+      updateWorldGeometry();
       scene.fog =
         state.flightScenery?.update(
           camera,
-          state.flight.universalTime,
+          universalTime,
           sun,
           ambient,
           [planetMaterial, patchMaterial],
-          {renderer, scene}
+          whole ? {renderer, scene} : null
         ) || null;
-    // Exposure and the balance of sun, sky fill and reflections for where the camera is (flight-lighting.ts).
-    if (state.flight && state.flightScenery)
-      lightFlight(pipeline, scene, sun, ambient, camera, state.flight.universalTime, controls.target);
-    else lightWorkshop(pipeline, scene);
+      // Exposure and the balance of sun, sky fill and reflections for where the camera is (flight-lighting.ts).
+      if (state.flightScenery)
+        lightFlight(pipeline, scene, sun, ambient, camera, universalTime, controls.target);
+    };
+    if (state.flight) settleWorld(state.flight.universalTime, true);
+    if (!state.flight || !state.flightScenery) lightWorkshop(pipeline, scene);
     if (highlight.visible) highlight.update();
     if (partHover.visible) {
       craftRoot.updateWorldMatrix(true, true);
@@ -821,7 +825,19 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     );
     if (!state.flight) restingShadow(sun, camera, scene);
     if (!shadersPending()) updateSecondView(now);
-    drawWhenReady(pipeline, renderer, scene, camera, now);
+    const surveyed = state.flight,
+      shot =
+        surveyed && !shadersPending() && !flightPause.paused
+          ? shotDue(surveyed, Number($('#warp', 'select').value), now)
+          : null;
+    // A picture of a probe is drawn in place of this frame's: the canvas keeps the one before.
+    if (surveyed && shot)
+      takePicture(
+        shot,
+        {renderer, scene, camera, settle: () => settleWorld(surveyed.universalTime, false)},
+        now
+      );
+    else drawWhenReady(pipeline, renderer, scene, camera, now);
   }
   requestAnimationFrame(animate);
 }

@@ -15,7 +15,9 @@ const v = new T.Vector3(),
   turn = new T.Quaternion(),
   UP = new T.Vector3(0, 1, 0),
   /** Skin farther off than this from the mounting plane is another part of the body (m). */
-  REACH = 0.8;
+  REACH = 0.8,
+  /** …and a plate does not climb over more than this from its middle. */
+  STEP = 0.16;
 
 /** Bends one mesh of a plate. In the field's frame the skin is looked at along +Y, the plate lies on Y = 0. */
 function bend(mesh: T.Mesh, toField: T.Matrix4, skins: SkinField) {
@@ -26,13 +28,26 @@ function bend(mesh: T.Mesh, toField: T.Matrix4, skins: SkinField) {
     into = toField.clone().multiply(mesh.matrixWorld),
     outOf = into.clone().invert(),
     down = UP.clone().negate();
-  let height = 0;
+  // Where the skin lies under most of the plate: what is far from that is not the skin it stands on but the inside of an
+  // open end seen past the edge (lane E: a lander's plates hung in tatters under its skirt).
+  const under: number[] = [];
+  for (let i = 0; i < position.count; i += 7) {
+    v.fromBufferAttribute(position, i).applyMatrix4(into);
+    const y = skins.over(v.x, v.z, -REACH, n);
+    if (y !== null) under.push(y);
+  }
+  under.sort((a, b) => a - b);
+  const usual = under[under.length >> 1] ?? 0;
+  let height = usual;
   lies.copy(down);
   for (let i = 0; i < position.count; i++) {
     v.fromBufferAttribute(position, i).applyMatrix4(into);
     // Past the body's edge the plate goes on as it was at the last point.
-    height = skins.over(v.x, v.z, -REACH, n) ?? height;
-    if (n.lengthSq() > 0.5) lies.copy(n);
+    const y = skins.over(v.x, v.z, -REACH, n);
+    if (y !== null && Math.abs(y - usual) < STEP) {
+      height = y;
+      if (n.lengthSq() > 0.5) lies.copy(n);
+    }
     // Thickness stands on the skin, not on the plane.
     const above = -v.y;
     v.setY(height).addScaledVector(lies, above).applyMatrix4(outOf);

@@ -114,6 +114,8 @@ export function layEngineBay(bay: T.Object3D, section: Section, engines: readonl
       }
     }
   }
+  // (Lane E: it lies in the shade of the stage; its own shadow falls on nothing.)
+  group.traverse(o => (o.castShadow = false));
   return group;
 }
 /** Every skirt of a craft gets the bay its engines need; `objectOf` gives a part's object. */

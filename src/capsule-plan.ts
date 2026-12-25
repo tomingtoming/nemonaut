@@ -3,6 +3,8 @@
 import * as T from 'three';
 import {forecastEntry, type Capsule, type EntryForecast} from './capsule-forecast.js';
 import {PRIMARY} from './celestial.js';
+import type {CelestialBody} from './bodies.js';
+import {named} from './body-names.js';
 import {fall, type Motion} from './lander-guidance.js';
 import {overWater, surfaceOrientation} from './surface-frame.js';
 /** The lowest point (m) of the orbit into the air: steep enough to come down at once, shallow enough to stay cool. */
@@ -28,35 +30,70 @@ export interface EntryRefusal {
   /** The ground nearest to the target that needs no turn of the orbit (fixed frame). */
   near?: T.Vector3;
 }
-const lowest = (r: T.Vector3, v: T.Vector3): number => {
+const heightsOf = (body: CelestialBody): {entry: number; sure: number} =>
+  body.id === PRIMARY.id
+    ? {entry: ENTRY_HEIGHT, sure: ENTRY_SURE}
+    : {entry: 0.4 * body.atmosphereTop, sure: 0.7 * body.atmosphereTop};
+const lowest = (r: T.Vector3, v: T.Vector3, body: CelestialBody): number => {
   const h = r.clone().cross(v).lengthSq(),
-    energy = v.lengthSq() / 2 - PRIMARY.mu / r.length(),
-    e = Math.sqrt(Math.max(0, 1 + (2 * energy * h) / PRIMARY.mu ** 2));
-  return h / PRIMARY.mu / (1 + e) - PRIMARY.radius;
+    energy = v.lengthSq() / 2 - body.mu / r.length(),
+    e = Math.sqrt(Math.max(0, 1 + (2 * energy * h) / body.mu ** 2));
+  return h / body.mu / (1 + e) - body.radius;
 };
-export const lowPoint = (m: Motion): number => lowest(m.r, m.v);
+export const lowPoint = (m: Motion, body: CelestialBody = PRIMARY): number => lowest(m.r, m.v, body);
 /** The braking (m/s, along the flight) that lowers the orbit's lowest point to `height`. */
-export function deorbitSpeed(m: Motion, height = ENTRY_HEIGHT): number {
+export function deorbitSpeed(m: Motion, body: CelestialBody = PRIMARY): number {
+  const height = heightsOf(body).entry;
   let low = 0,
     high = 0.9;
   for (let i = 0; i < 40; i++) {
     const mid = (low + high) / 2;
-    if (lowest(m.r, m.v.clone().multiplyScalar(1 - mid)) > height) low = mid;
+    if (lowest(m.r, m.v.clone().multiplyScalar(1 - mid), body) > height) low = mid;
     else high = mid;
   }
   return high * m.v.length();
 }
 
+/** The push across the flight, in the plane of the path, that lowers its lowest point into the air; null: none does. */
+function inwardPush(m: Motion, body: CelestialBody): T.Vector3 | null {
+  const {entry} = heightsOf(body),
+    along = m.v.clone().normalize(),
+    inward = m.r.clone().negate();
+  inward.addScaledVector(along, -inward.dot(along)).normalize();
+  const low = (push: number) => lowest(m.r, m.v.clone().addScaledVector(inward, push), body);
+  let least = 0,
+    most = m.v.length() / 2;
+  // (The first push that is enough: more would lead round the other side.)
+  for (let k = 1; k <= 64; k++)
+    if (low((most * k) / 64) <= entry) {
+      [least, most] = [(most * (k - 1)) / 64, (most * k) / 64];
+      break;
+    }
+  if (low(most) > entry) return null;
+  for (let i = 0; i < 40; i++) {
+    const mid = (least + most) / 2;
+    if (low(mid) > entry) least = mid;
+    else most = mid;
+  }
+  return inward.multiplyScalar(most);
+}
+
 /** Metres the forecast ends past the target along the flight, and to its left. */
-function offTarget(place: T.Vector3, unit: T.Vector3, time: number, normal: T.Vector3): [number, number] {
-  const turn = surfaceOrientation(time),
+function offTarget(
+  place: T.Vector3,
+  unit: T.Vector3,
+  time: number,
+  normal: T.Vector3,
+  body: CelestialBody
+): [number, number] {
+  const turn = surfaceOrientation(time, body),
     at = place.clone().applyQuaternion(turn),
     to = unit.clone().applyQuaternion(turn),
     n = normal.clone().normalize(),
     ahead = n.clone().cross(to).normalize();
   return [
-    Math.atan2(at.dot(ahead), at.dot(to)) * PRIMARY.radius,
-    Math.asin(T.MathUtils.clamp(at.dot(n) - to.dot(n), -1, 1)) * PRIMARY.radius
+    Math.atan2(at.dot(ahead), at.dot(to)) * body.radius,
+    Math.asin(T.MathUtils.clamp(at.dot(n) - to.dot(n), -1, 1)) * body.radius
   ];
 }
 /** The Δv that ends the fall at the target, looked for from `guess` in the flight's direction and across it. */
@@ -72,7 +109,12 @@ export function aimEntry(
     at = (a: number, b: number) => {
       const v = m.v.clone().add(burn(a, b)),
         forecast = forecastEntry({...m, v}, capsule);
-      return forecast && {forecast, off: offTarget(forecast.place, unit, forecast.touchdown, across)};
+      return (
+        forecast && {
+          forecast,
+          off: offTarget(forecast.place, unit, forecast.touchdown, across, capsule.body ?? PRIMARY)
+        }
+      );
     };
   let a = guess.dot(along),
     b = guess.dot(across),
@@ -133,42 +175,59 @@ export function planEntry(
   most: number,
   {lasting = v => v / 10, until}: EntryOptions = {}
 ): EntryPlan | EntryRefusal {
-  const low = lowPoint(m),
-    energy = m.v.lengthSq() / 2 - PRIMARY.mu / m.r.length();
+  const body = capsule.body ?? PRIMARY,
+    home = body.id === PRIMARY.id,
+    low = lowPoint(m, body),
+    energy = m.v.lengthSq() / 2 - body.mu / m.r.length();
   if (energy >= 0 && m.r.dot(m.v) > 0)
-    return {refusal: '母星から離れる軌道です。先に周回軌道か、大気へ戻る軌道に入ってください'};
-  if (low < ENTRY_SURE || (energy >= 0 && low < PRIMARY.atmosphereTop)) {
+    return {
+      refusal: home
+        ? '母星から離れる軌道です。先に周回軌道か、大気へ戻る軌道に入ってください'
+        : named('モナカから離れています。先に周回軌道か、大気に入る道すじに乗ってください', body)
+    };
+  if (low < heightsOf(body).sure || (energy >= 0 && low < body.atmosphereTop)) {
     const forecast = forecastEntry(m, capsule);
     if (!forecast) return {refusal: '大気で減速しきれず、着地点を計算できません'};
     if (!unit) return {burn: null, unit: forecast.place, forecast};
-    if (forecast.place.angleTo(unit) * PRIMARY.radius < 1500) return {burn: null, unit, forecast};
+    if (forecast.place.angleTo(unit) * body.radius < 1500) return {burn: null, unit, forecast};
     // On its way down: a burn can still move the place by some tens of kilometres.
-    const at = fall(m, lead, PRIMARY),
-      height = at.r.length() - PRIMARY.radius,
-      aimed = height > PRIMARY.atmosphereTop + 5000 ? aimEntry(at, unit, capsule) : null;
+    const at = fall(m, lead, body),
+      height = at.r.length() - body.radius,
+      aimed = height > body.atmosphereTop + 5000 ? aimEntry(at, unit, capsule) : null;
     if (aimed && aimed.off < 3000 && aimed.deltaV.length() < most)
       return {burn: {time: at.t, deltaV: aimed.deltaV}, unit, forecast: aimed.forecast};
     return {
       refusal:
         '目標には届きません。このまま降りると目標から約 ' +
-        Math.round((forecast.place.angleTo(unit) * PRIMARY.radius) / 1000).toLocaleString('en-US') +
+        Math.round((forecast.place.angleTo(unit) * body.radius) / 1000).toLocaleString('en-US') +
         ' km の所に着きます',
       elsewhere: true,
       near: forecast.place
     };
   }
-  if (energy >= 0) return {refusal: '大気へ届かない軌道です。先に周回軌道に入ってください'};
-  const period = 2 * Math.PI * Math.sqrt((-PRIMARY.mu / (2 * energy)) ** 3 / PRIMARY.mu),
+  if (energy >= 0) {
+    // Passing by, still on its way in: a small push toward the planet leads the path into the air.
+    const at = fall(m, lead, body),
+      push = unit || at.r.dot(at.v) > 0 ? null : inwardPush(at, body),
+      forecast =
+        push && push.length() < most ? forecastEntry({...at, v: at.v.clone().add(push)}, capsule) : null;
+    if (push && forecast) return {burn: {time: at.t, deltaV: push}, unit: forecast.place, forecast};
+    return {
+      refusal: '大気へ届かない軌道です。先に周回軌道に入ってください',
+      ...(unit && {elsewhere: true})
+    };
+  }
+  const period = 2 * Math.PI * Math.sqrt((-body.mu / (2 * energy)) ** 3 / body.mu),
     normal = m.r.clone().cross(m.v).normalize(),
     N = 24,
     // How far round and how long a fall is, by the place of its burn on the orbit.
     phase = [...Array(N).keys()].map(i => {
-      const at = fall(m, lead + (period * i) / N, PRIMARY),
-        speed = deorbitSpeed(at),
+      const at = fall(m, lead + (period * i) / N, body),
+        speed = deorbitSpeed(at, body),
         v = at.v.clone().multiplyScalar(1 - speed / at.v.length()),
         end = forecastEntry({...at, v}, capsule);
       if (!end) return null;
-      const place = end.place.clone().applyQuaternion(surfaceOrientation(end.touchdown)),
+      const place = end.place.clone().applyQuaternion(surfaceOrientation(end.touchdown, body)),
         up = at.r.clone().normalize(),
         turn = Math.atan2(place.dot(normal.clone().cross(up)), place.dot(up));
       return {
@@ -196,14 +255,14 @@ export function planEntry(
     landing = (t: number) => {
       const a = about(t);
       if (!a) return null;
-      const at = fall(m, t, PRIMARY),
+      const at = fall(m, t, body),
         place = at.r
           .normalize()
           .applyAxisAngle(normal, a.turn)
           .multiplyScalar(Math.cos(a.drift))
           .addScaledVector(normal, Math.sin(a.drift)),
         touchdown = at.t + a.time;
-      return {...a, touchdown, fixed: place.applyQuaternion(surfaceOrientation(touchdown).invert())};
+      return {...a, touchdown, fixed: place.applyQuaternion(surfaceOrientation(touchdown, body).invert())};
     };
   let chosen: {t: number; speed: number} | null = null;
   const step = period / 90;
@@ -212,19 +271,21 @@ export function planEntry(
     for (let t = lead; t < lead + 1.5 * period; t += step) {
       const l = landing(t);
       if (!l || l.speed > most) continue;
-      const dry = [-0.012, 0, 0.012].every(
-        d =>
-          !overWater(
-            l.fixed
-              .clone()
-              .applyAxisAngle(normal, d)
-              .multiplyScalar(PRIMARY.radius)
-              .applyQuaternion(surfaceOrientation(0))
-              .add(CENTER),
-            0,
-            PRIMARY
-          )
-      );
+      const dry =
+        !home ||
+        [-0.012, 0, 0.012].every(
+          d =>
+            !overWater(
+              l.fixed
+                .clone()
+                .applyAxisAngle(normal, d)
+                .multiplyScalar(body.radius)
+                .applyQuaternion(surfaceOrientation(0, body))
+                .add(CENTER),
+              0,
+              body
+            )
+        );
       chosen ??= {t, speed: l.speed};
       if (dry) {
         chosen = {t, speed: l.speed};
@@ -238,8 +299,8 @@ export function planEntry(
           Math.round(most).toLocaleString('en-US') +
           ' m/s）'
       };
-    const at = fall(m, chosen.t, PRIMARY),
-      straight = at.v.clone().setLength(-deorbitSpeed(at)),
+    const at = fall(m, chosen.t, body),
+      straight = at.v.clone().setLength(-deorbitSpeed(at, body)),
       forecast = forecastEntry({...at, v: at.v.clone().add(straight)}, capsule);
     return forecast
       ? {burn: {time: at.t, deltaV: straight}, unit: forecast.place, forecast}
@@ -253,12 +314,12 @@ export function planEntry(
       before = null;
       continue;
     }
-    const [off] = offTarget(l.fixed, unit, l.touchdown, normal);
-    if (before && before.off < 0 && off >= 0 && off - before.off < PRIMARY.radius) {
+    const [off] = offTarget(l.fixed, unit, l.touchdown, normal, body);
+    if (before && before.off < 0 && off >= 0 && off - before.off < body.radius) {
       const at = before.t + (step * -before.off) / (off - before.off),
         exact = landing(at) ?? l,
-        across = offTarget(exact.fixed, unit, exact.touchdown, normal)[1] / PRIMARY.radius,
-        speed = fall(m, at, PRIMARY).v.length() - exact.speed,
+        across = offTarget(exact.fixed, unit, exact.touchdown, normal, body)[1] / body.radius,
+        speed = fall(m, at, body).v.length() - exact.speed,
         lever = Math.sin(exact.turn),
         side = (-speed * across) / (Math.sign(lever) * Math.max(0.2, Math.abs(lever)));
       passes.push({
@@ -268,7 +329,7 @@ export function planEntry(
         drift: exact.drift,
         touchdown: exact.touchdown,
         need: Math.hypot(exact.speed, side),
-        turned: exact.speed + 2 * fall(m, at, PRIMARY).v.length() * Math.sin(Math.abs(across) / 2)
+        turned: exact.speed + 2 * fall(m, at, body).v.length() * Math.sin(Math.abs(across) / 2)
       });
     }
     before = {t, off};
@@ -323,8 +384,8 @@ export function planEntry(
   /** One burn that slows down and turns together. */
   function straightEntry(p: Pass): EntryPlan | null {
     if (!unit) return null;
-    const at = fall(m, p.t, PRIMARY),
-      straight = at.v.clone().setLength(-deorbitSpeed(at)),
+    const at = fall(m, p.t, body),
+      straight = at.v.clone().setLength(-deorbitSpeed(at, body)),
       // Turned to the side as a whole, not pushed there: pushed it would be faster, and miss the air.
       slowed = at.v.clone().add(straight),
       guess = slowed
@@ -340,10 +401,10 @@ export function planEntry(
     if (!unit) return null;
     const to = unit
         .clone()
-        .applyQuaternion(surfaceOrientation(p.touchdown))
+        .applyQuaternion(surfaceOrientation(p.touchdown, body))
         .addScaledVector(normal, -Math.sin(p.drift))
         .normalize(),
-      side = (t: number) => fall(m, t, PRIMARY).r.dot(to),
+      side = (t: number) => fall(m, t, body).r.dot(to),
       latest = p.t - lead - 60 - lasting(p.turned) / 2,
       earliest = lead + lasting(p.turned) / 2;
     for (let t = latest, here = side(t); t > earliest; t -= period / 24) {
@@ -360,7 +421,7 @@ export function planEntry(
         if (side(mid) * next > 0) a = mid;
         else b = mid;
       }
-      const at = fall(m, a, PRIMARY),
+      const at = fall(m, a, body),
         angle = planeTurn(at, to),
         v = at.v.clone().applyAxisAngle(at.r.clone().normalize(), angle),
         deltaV = v.clone().sub(at.v),
@@ -379,7 +440,7 @@ export function planEntry(
   /** The ground under the orbit where it passes the target nearest. */
   function nearGround(p: Pass): T.Vector3 {
     const l = landing(p.t);
-    return l ? l.fixed : fall(m, p.t, PRIMARY).r.normalize();
+    return l ? l.fixed : fall(m, p.t, body).r.normalize();
   }
 }
 /** A pass by the target. */

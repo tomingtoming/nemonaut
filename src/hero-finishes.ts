@@ -72,7 +72,7 @@ export const HERO_FINISHES: readonly Finish[] = [
   ['pyrolytic', [0.075, 0.075, 0.078], 0.1, 0.66, 0, HERO_PATTERN.plies, 0.2],
   ['nickel', [0.56, 0.52, 0.46], 1, 0.36, 0.1, 0, 0.2],
   // (Lane C: a gap is darker than any paint: at a tenth it was a pale wire on black.)
-  ['seam', [0.02, 0.02, 0.022], 0, 0.95, 0, HERO_PATTERN.seam, 0],
+  ['seam', [0.14, 0.14, 0.145], 0, 0.95, 0, HERO_PATTERN.seam, 0],
   ['anodBlack', [0.032, 0.033, 0.037], 0.4, 0.42, 0, 0, 0],
   // Cooled walls by their number of tubes, given as 100 + tubes.
   ['tubes160', [0.55, 0.52, 0.48], 1, 0.34, 0, 260, 0.4],

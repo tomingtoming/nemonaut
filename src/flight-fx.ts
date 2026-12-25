@@ -36,6 +36,7 @@ import {
   updateEnginePlume,
   type PlumeMesh
 } from './engine-plume.js';
+import {craftGlow} from './fx-glow.js';
 import {FxParticles, particleSpawn} from './fx-particles.js';
 import {warmPuffsInBackground} from './fx-noise.js';
 import {ReentrySheath, clearPartGlow, incandescence, setPartGlow} from './reentry-fx.js';
@@ -639,6 +640,10 @@ export function updateFlightEffects(flight: Flight): void {
       lamp.intensity = flash.intensity;
     }
   }
+  craftGlow
+    .copy(lamp.color)
+    .multiplyScalar(Math.min(1.1, lamp.intensity / 1600))
+    .add(greyColor.setRGB(1.5 * heat, 0.62 * heat, 0.24 * heat));
   // The camera follows the vessel, so sparks streak by its velocity through the air.
   particles.commit(
     camera,
@@ -670,6 +675,7 @@ export function releaseFlightEffects(): void {
   sparkDebt = 0;
   seenBursts.clear();
   crowd = [];
+  craftGlow.setRGB(0, 0, 0);
   if (!effects) return;
   effects.particles.clear();
   effects.sheath.hide();

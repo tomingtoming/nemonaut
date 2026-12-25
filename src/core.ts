@@ -5,6 +5,7 @@ import {withinLegacyPositionLimit} from './part-save-frame.js';
 import {instrumentForward, instrumentRotation, usesAxialControls} from './command-frame.js';
 import {isParked} from './ground-rest.js';
 import {fractureVessel, copyPartState} from './fracture.js';
+import {stepVaults, vaultState} from './vault.js';
 import {VESSEL_HEAT, vesselHeatStep, overheatVictim, type VesselHeatReading} from './vessel-heat.js';
 import {recordFailure, type FailureEvent} from './failure-events.js';
 import {cargoReleaseAllowed, cargoReleaseDirection} from './cargo-access.js';
@@ -2057,6 +2058,12 @@ export class Flight {
       cookedState.failed = true;
       thermal.failed.push(cooked);
     }
+    for (const id of stepVaults(this.parts, this.thermal, dt)) {
+      const s = this.thermal.get(id);
+      if (s) s.failed = true;
+      thermal.failed.push(id);
+    }
+    this.heat.state = vaultState(this.parts, this.thermal) ?? this.heat.state;
     if (this.orbit.bodyId === 'sun' && this.orbit.altitude < SUN_FIRE && !this.crashed)
       thermal.failed.push(...this.parts.slice(0, 1).map(p => p.id));
     if (thermal.failed.length) {

@@ -62,12 +62,29 @@ export function vacuumIsp(p: Pick<ResourcePart, 'type' | 'shape'>): number {
   if (isp === undefined) throw Error('エンジンの比推力が定義されていません: ' + p.type);
   return isp;
 }
+/** Home's pressure at the sea (Pa), and what a rocket engine whose maker names no loss does lose for each such pressure more. */
+const BAR = 101325,
+  UNNAMED_LOSS = 0.1;
+/**
+ * The impulse at home's sea level that the straight line of the loss runs through. An engine without that figure loses
+ * nothing up to there, as it always has; beyond, in the air of a clouded planet, a tenth for each bar.
+ */
+function seaLevelIsp(p: Pick<ResourcePart, 'type' | 'shape'>, pressure: number): number {
+  const d = spec(p),
+    isp = vacuumIsp(p);
+  if (d.ispSeaLevel !== undefined) return d.ispSeaLevel;
+  if (!(pressure > BAR) || d.thrustMedium !== 'independent') return isp;
+  const bars = pressure / BAR;
+  return isp - (isp * UNNAMED_LOSS * (bars - 1)) / bars;
+}
+/**
+ * The specific impulse against the air's pressure: what the nozzle loses grows with it, in air thicker than home's too,
+ * until next to nothing is left.
+ */
 export function engineIsp(p: Pick<ResourcePart, 'type' | 'shape'>, pressure = 0): number {
   const d = spec(p),
     isp = vacuumIsp(p);
-  return d.ispSeaLevel === undefined
-    ? isp
-    : isp + (d.ispSeaLevel - isp) * Math.max(0, Math.min(1, pressure / 101325));
+  return Math.max(1, isp + (seaLevelIsp(p, pressure) - isp) * Math.max(0, pressure / 101325));
 }
 /** Thrust of a solid motor as a fraction of nominal, at `burnt` (0..1) of its loaded propellant. */
 export function solidThrustFraction(type: string, burnt: number): number {
@@ -320,7 +337,7 @@ function burnGroups<P extends ResourcePart>(
         : engineMaxThrust(p);
       const isp = vacuumIsp(p);
       buf[i++] = isp;
-      buf[i++] = d.ispSeaLevel ?? isp;
+      buf[i++] = seaLevelIsp(p, pressure);
       buf[i++] = Number(air);
       buf[i++] = exposure[index];
     }

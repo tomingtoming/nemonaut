@@ -17,6 +17,7 @@ import {attitudeTarget} from '../dist/navigation.js';
 import {nodeTiming} from '../dist/node-timing.js';
 import {airBelow, airPrompt} from '../dist/periapsis-watch.js';
 import {plannedOrbit} from '../dist/plan-forecast.js';
+import {setSolarWings} from '../dist/solar-wings.js';
 import {noseRate, thrustTurn, turnLead} from '../dist/thrust-turn.js';
 const DEG = 180 / Math.PI,
   idle = {manual: false, rails: false};
@@ -78,6 +79,8 @@ test('a weak burn turns a craft without electricity in the time and for the Δv 
   ])
     for (const angle of [15, 90, 170]) {
       const f = craft(kind, stages, share, 0);
+      // (No light either: open wings follow the sun and would feed the wheels.)
+      setSolarWings(f, false);
       try {
         const turn = thrustTurn(f, angle),
           way = new T.Vector3(Math.sin(angle / DEG), Math.cos(angle / DEG), 0).applyQuaternion(f.q);

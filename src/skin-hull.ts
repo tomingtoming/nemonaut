@@ -17,17 +17,23 @@ const arch = (a: number, b: number, v: number): number => {
   const t = 1 - Math.min(1, Math.max(0, (v - a) / (b - a)));
   return 1 - t * t;
 };
+/** How square the outline of a blister is at its corners: 2 an ellipse. */
+const CORNER = 4.5;
 /** How far out (1: on its edge) a place on the hull lies in a blister's outline, which is rounded all round. */
 const outward = (b: Blister, along: number, angle: number): number => {
   const low = b.rear - b.fadeRear,
     high = b.front + b.fadeFront;
-  return Math.cbrt(Math.abs((2 * along - low - high) / (high - low)) ** 3 + (angle / b.edge) ** 3);
+  return (
+    (Math.abs((2 * along - low - high) / (high - low)) ** CORNER + (angle / b.edge) ** CORNER) ** (1 / CORNER)
+  );
 };
 /** The angle from its pole to a blister's edge at a place along the hull. */
 export const edgeOf = (b: Blister, along: number): number => {
   const low = b.rear - b.fadeRear,
     high = b.front + b.fadeFront;
-  return b.edge * Math.cbrt(Math.max(0, 1 - Math.abs((2 * along - low - high) / (high - low)) ** 3));
+  return (
+    b.edge * Math.max(0, 1 - Math.abs((2 * along - low - high) / (high - low)) ** CORNER) ** (1 / CORNER)
+  );
 };
 interface Placed {
   skin: BodySkin;
@@ -106,7 +112,7 @@ export class Hull {
     const b = this.blister;
     if (!b) return 0;
     const cos = Math.min(1, Math.max(-1, direction.dot(b.pole))),
-      share = arch(1, 0.5, outward(b, along, Math.acos(cos)));
+      share = arch(1, 0.66, outward(b, along, Math.acos(cos)));
     if (share <= 0) return 0;
     // Straight sides, a flat bottom, a round corner between them.
     const sin = Math.sqrt(1 - cos * cos),

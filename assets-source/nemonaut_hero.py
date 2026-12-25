@@ -78,11 +78,14 @@ def length_of(path):
 
 
 class Hero(Part):
+    LEAN = set()  # idents whose light level is leaner than others'
     SHRINK = {}  # ident -> factor: built at another part's size by its builder, written that much smaller
 
     def __init__(self, ident, size, node=None, level=0, origins=None):
         super().__init__(ident, size, node, origins)
         self.shrink = self.SHRINK.get(ident, 1)
+        # A light level of what stands in dozens and is seen small: the same silhouette with a third of the triangles.
+        self.lean = level > 0 and ident in self.LEAN
         self.level, self.fine = level, level == 0
         self.thrift = .72 if self.shrink > .7 else .5  # share of the segments asked for that level 0 gets
         self._frame, self._heat, self._soot = Matrix.Identity(4), 0.0, 0.0
@@ -100,6 +103,8 @@ class Hero(Part):
 
     def seg(self, n):
         """Segments of a round thing asked for as `n`: 72 % of a large count at level 0, a third (at least 8) below."""
+        if self.lean:
+            return 24 if n >= 64 else max(6, round(n * .2 / 2) * 2)
         if not self.fine:
             # A multiple of four: the four points that make the size are among them.
             return max(8, round(n * .33 / 4) * 4)
@@ -170,6 +175,8 @@ class Hero(Part):
         joint stays at the joint."""
         if not self.fine:
             profile = [q[:2] for q in profile]  # chamfers are for the near view
+        if self.lean and n > 8:
+            n = min(n, 24)
         if self.fine and self.fewer < 1 and n >= 12 and max(q[1] for q in profile) < self.small:
             n = max(8, round(n * self.fewer / 2) * 2)
         if self.fine and not flat:
@@ -223,7 +230,7 @@ class Hero(Part):
         if ends is None:
             line = next(f.lineno for f in __import__('inspect').stack() if 'generate' in f.filename)
             raise SystemExit('%s: pipe at line %d does not say how it ends' % (self.ident, line))
-        if not self.fine and radius < .0085 * min(self.size[0], 2.5):
+        if not self.fine and radius < (.02 if self.lean else .0085) * min(self.size[0], 2.5):
             return [Vector(q) for q in points]
         ends = (ends, ends) if isinstance(ends, str) else ends
         tight = []
@@ -520,8 +527,13 @@ class Hero(Part):
         if r > .009:
             self.bolts(r * 1.75, .005, 6, 'steel', max(.0035, r * .16), at=frame)
 
+    def torus(self, radius, tube, y, m, n=48, k=8, at=None, node=None):
+        return super().torus(radius, tube, y, m, n, 4 if self.lean else k, at, node)
+
     def flange_pair(self, point, direction, radius, m='steel', bolts=8, width=None, gasket=True):
         """Bolted joint of a duct of this radius: two discs, the gasket line between them, bolts through."""
+        if self.lean:
+            return
         t = max(.007, radius * .16)
         w = width or radius + max(.016, radius * .3)
         frame = along(direction, point)
@@ -558,6 +570,8 @@ class Hero(Part):
     def taper(self, points, radii, m, n=12, cap=(True, True)):
         """Duct through the points whose radius changes from point to point."""
         points = [Vector(q) for q in points]
+        if self.lean:
+            n = min(n, 6)
         rings, normal = [], None
         for i, (q, r) in enumerate(zip(points, radii)):
             t = (points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]).normalized()
@@ -572,7 +586,7 @@ class Hero(Part):
         """Scroll casing in the plane Y = y round the frame's axis: a round section that swells with the turn (area
         proportional to the angle) from a tongue hidden under the discharge, and leaves on the tangent. A
         cover disc closes its inner side. `outlet`: length of the discharge cone. Returns (end, direction)."""
-        n, steps = (n, steps) if self.fine else (10, 14)
+        n, steps = (n, steps) if self.fine else (6, 8) if self.lean else (10, 14)
         inner = pitch * .82
         points, radii = [], []
         at = lambda a, r: Vector((math.cos(a) * (pitch + r * .62), y, math.sin(a) * (pitch + r * .62)))

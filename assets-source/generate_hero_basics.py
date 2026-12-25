@@ -121,32 +121,32 @@ def radial(ident='radialDecoupler', level=0, motors=False):
     # The housing on the hull: a fairing that rises to the ball and falls away above it.
     ball = .10
     rows = []
-    for y, h, w in ((.385, .004, .050), (.33, .040, .080), (.25, .085, .100), (.17, .112, .104), (.10, .116, .100), (.03, .108, .094), (-.02, .070, .086), (-.05, .010, .080)):
+    for y, h, w in ((.385, .004, .060), (.33, .042, .096), (.25, .090, .120), (.17, .118, .128), (.10, .122, .126), (.03, .112, .116), (-.02, .072, .104), (-.05, .010, .096)):
         rows.append([V((-.137 + h * k, y, w * t)) for t, k in ((-1, 0), (-.94, .55), (-.74, .90), (-.4, 1), (0, 1.0), (.4, 1), (.74, .90), (.94, .55), (1, 0))])
     p.loft(rows, 'gloss', closed=False, flip=False)
     p.loft(rows, 'gloss', closed=False, flip=True)
     # Socket, ball, and the cone on the booster it sits in.
     f = move(0, ball, 0) @ X
-    p.lathe([(-.03, .062), (-.012, .066, .003), (.004, .062, .003), (.004, .050)], 'steel', p.seg(36), (False, False), f)
-    p.sphere((.012, ball, 0), (.047, .047, .047), 'chrome', p.seg(32), p.seg(18))
-    p.lathe([(.034, .040), (.050, .046, .004), (.085, .052), (.128, .088, .006), (.138, .092)], 'titanium', p.seg(36), (False, False), f)
+    p.lathe([(-.03, .084), (-.012, .088, .003), (.004, .082, .003), (.004, .066)], 'steel', p.seg(36), (False, False), f)
+    p.sphere((.012, ball, 0), (.064, .064, .064), 'chrome', p.seg(32), p.seg(18))
+    p.lathe([(.030, .058), (.050, .066, .004), (.085, .074), (.128, .108, .006), (.138, .112)], 'titanium', p.seg(36), (False, False), f)
     if p.fine:
-        p.bolts(.076, .128, 10, 'steel', .0065, at=f)
+        p.bolts(.094, .1285, 12, 'steel', .0065, at=f)
         for s in (-1, 1):
             p.prism([(.05, -.012), (.136, -.075), (.136, .0), (.06, .008)], .010, 'titanium', move(0, ball, s * .0) @ turn('X', s * math.pi / 2) @ move(0, 0, 0))
     # Sway struts: up from the core to the booster, and down, on either side.
     for sz in (-1, 1):
-        for a, b in ((V((-.118, -.35, sz * .115)), V((.118, -.04, sz * .072))), (V((.118, -.35, sz * .072)), V((-.118, -.10, sz * .150)))):
+        for a, b in ((V((-.118, -.35, sz * .130)), V((.118, -.04, sz * .064))), (V((.118, -.35, sz * .064)), V((-.118, -.10, sz * .190)))):
             d = (b - a).normalized()
-            p.pipe([a, b], .0135, 'gloss', p.seg(18), 0, ('lug', 'lug'))
+            p.pipe([a, b], .025, 'gloss', p.seg(18), 0, ('outlet', 'outlet'))
             if p.fine:
                 for t in (.24, .76):
-                    p.lathe([(-.018, .0135), (-.014, .018), (.014, .018), (.018, .0135)], 'steel', 14, (False, False), along(d, a.lerp(b, t)))
+                    p.lathe([(-.024, .025), (-.018, .031), (.018, .031), (.024, .025)], 'steel', 14, (False, False), along(d, a.lerp(b, t)))
             for q in (a, b):
                 x = math.copysign(.129, q.x)
                 for t in (-1, 1):
-                    p.box((x, q.y, q.z + t * .016), (.030, .046, .007), 'forged', .002)
-                p.cyl((q.x, q.y, q.z), .008, .046, 'cadmium', p.seg(14), .001, 'Z')
+                    p.box((x, q.y, q.z + t * .031), (.030, .064, .010), 'forged', .002)
+                p.cyl((q.x, q.y, q.z), .012, .078, 'cadmium', p.seg(14), .001, 'Z')
     # Keepers of the hull's shoe at its edges, with the plugs of the firing lines.
     for s in (-1, 1):
         p.box((-.128, -.20, s * .232), (.044, .09, .036), 'anodBlack', .005 if p.fine else 0)
@@ -185,16 +185,16 @@ def booster_brace(ident='boosterBrace', level=0):
     for sz in (-1, 1):
         for a, b in ((V((-.104, .185, sz * .149)), V((.104, -.03, sz * .13))), (V((-.104, -.185, sz * .149)), V((.104, -.15, sz * .13)))):
             d = (b - a).normalized()
-            p.pipe([a, b], .0165, 'gloss', p.seg(20), 0, ('outlet', 'outlet'))
+            p.pipe([a, b], .030, 'gloss', p.seg(20), 0, ('outlet', 'outlet'))
             if p.fine:
                 for t in (.22, .78):
-                    p.lathe([(-.020, .0165), (-.016, .0215), (.016, .0215), (.020, .0165)], 'steel', 16, (False, False), along(d, a.lerp(b, t)))
+                    p.lathe([(-.024, .030), (-.018, .034), (.018, .034), (.024, .030)], 'steel', 16, (False, False), along(d, a.lerp(b, t)))
             for t in (-1, 1):
-                p.box((a.x - .012, a.y, a.z + t * .018), (.040, .050, .008), 'forged', .002)
-            p.cyl(tuple(a), .009, .052, 'cadmium', p.seg(14), .001, 'Z')
-            p.sphere(tuple(a), (.022, .022, .013), 'steel', p.seg(18), p.seg(10))
-            p.sphere(tuple(b), (.023, .023, .023), 'chrome', p.seg(20), p.seg(12))
-            p.lathe([(.004, .024), (.010, .030, .002), (.036, .040, .002), (.041, .040)], 'titanium', p.seg(24), (False, True), move(*b) @ turn('Z', -math.pi / 2))
+                p.box((a.x - .012, a.y, a.z + t * .021), (.040, .056, .009), 'forged', .002)
+            p.cyl(tuple(a), .009, .066, 'cadmium', p.seg(14), .001, 'Z')
+            p.sphere(tuple(a), (.025, .025, .020), 'steel', p.seg(18), p.seg(10))
+            p.sphere(tuple(b), (.036, .036, .036), 'chrome', p.seg(20), p.seg(12))
+            p.lathe([(.004, .036), (.012, .042, .002), (.036, .045, .002), (.041, .045)], 'titanium', p.seg(24), (False, True), move(*b) @ turn('Z', -math.pi / 2))
     # A tie between the pairs, on the booster.
     p.pipe([V((-.112, .0, -.12)), V((-.112, .0, .12))], .012, 'gloss', p.seg(16), 0, ('outlet', 'outlet'))
     p.box((-.128, 0, 0), (.034, .06, .06), 'forged', .004)

@@ -5,7 +5,7 @@ import * as T from 'three';
 import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {observationDemand, OBSERVATION_POWER} from './observation.js';
-import {isFolded} from './solar-wings.js';
+import {isFolded, panelNormal} from './solar-wings.js';
 import {sunStrength, sunward} from './celestial.js';
 export interface PowerLine {
   /** The part's name and how many of them. */
@@ -63,7 +63,7 @@ export function powerReport(
     }
     if (d.solarPower && isFolded(p)) folded = true;
     else if (d.solarPower) {
-      const normal = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).applyQuaternion(f.q);
+      const normal = panelNormal(p, f.q, sun);
       add(sources, d.name, power?.eclipse ? 0 : d.solarPower * Math.max(0, normal.dot(sun)), d.solarPower);
     }
     if (observationDemand(f, new Map([...f.observations].filter(([id]) => id === p.id))) > 0)

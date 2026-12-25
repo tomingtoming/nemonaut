@@ -3,7 +3,8 @@
 // the ball itself, and the answers here are 0 and null. Whoever means "over the ground" asks here (contact, legs,
 // parachutes, landing pilots, the limits of time warp); air, orbits and maps go by the ball. Pure.
 import * as T from 'three';
-import {HIGHEST, groundHeight as azukiHeight, groundSlope as azukiSlope} from './azuki-ground.js';
+import {HIGHEST, PLAIN, groundHeight as azukiHeight, groundSlope as azukiSlope} from './azuki-ground.js';
+import {OBORO_HIGHEST, OBORO_PLAIN, oboroHeight, oboroSlope} from './oboro-ground.js';
 import {bodyState, referenceBody, type CelestialBody} from './celestial.js';
 import {surfaceOrientation} from './surface-frame.js';
 /**
@@ -12,7 +13,8 @@ import {surfaceOrientation} from './surface-frame.js';
  */
 export type HeightField = (x: number, y: number, z: number, slope?: number[]) => number;
 const fields = new Map<string, HeightField>([
-  ['azuki', (x, y, z, slope) => (slope ? azukiSlope(x, y, z, slope) : azukiHeight(x, y, z))]
+  ['azuki', (x, y, z, slope) => (slope ? azukiSlope(x, y, z, slope) : azukiHeight(x, y, z))],
+  ['oboro', (x, y, z, slope) => (slope ? oboroSlope(x, y, z, slope) : oboroHeight(x, y, z))]
 ]);
 /** How well a hull holds on the ground: on a ball a level floor's 0.3; on real slopes rock and sand grip (26 degrees). */
 export const GRIP = {ball: 0.3, relief: 0.5} as const;
@@ -49,7 +51,11 @@ export function groundPrint(id: string): string {
 type Body = Pick<CelestialBody, 'id' | 'radius'>;
 const slope = [0, 0, 0];
 /** No ground of the body stands higher over the ball than this (m). */
-export const highestGround = (body: Pick<CelestialBody, 'id'>): number => (hasRelief(body) ? HIGHEST : 0);
+export const highestGround = (body: Pick<CelestialBody, 'id'>): number =>
+  !hasRelief(body) ? 0 : body.id === 'oboro' ? OBORO_HIGHEST : HIGHEST;
+/** Where most of its ground lies over the ball (m). */
+export const plainGround = (body: Pick<CelestialBody, 'id'>): number =>
+  !hasRelief(body) ? 0 : body.id === 'oboro' ? OBORO_PLAIN : PLAIN;
 /** Whether a body has a ground of its own. */
 export const hasRelief = (body: Pick<CelestialBody, 'id'>): boolean => fields.has(body.id);
 /** Slopes (the tangent of) a craft lands on: up to here any place does, and beyond the other a chosen one is refused. */

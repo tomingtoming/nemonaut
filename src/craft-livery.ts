@@ -64,6 +64,9 @@ function about(parts: readonly Part[]): Known {
 }
 const surfaces = (parts: readonly Part[], livery: Livery, {terrain}: Known) =>
   new CraftSurfaces(parts, livery, (terrain.measured ??= measureCraft(parts)), terrain);
+/** Lane D: the skins of a craft with what is known of them already. */
+export const surfacesOf = (parts: readonly Part[], livery: Livery): CraftSurfaces =>
+  surfaces(parts, livery, about(parts));
 /** What the places of marks and fittings depend on: all of a livery but its wear. */
 const layoutKey = (livery: Livery, frame: LiveryFrame | null = null): string =>
   liveryCode({...livery, wear: USUAL_WEAR}, false, frame);

@@ -9,6 +9,7 @@ import {partRotation} from './part-frame.js';
 import {bodySkin, wingSkin} from './shape-skin.js';
 import {DOOR_ROOM} from './skin-structure.js';
 import {bodyFeatures, directionAt} from './skin-body.js';
+import {drawnBody} from './skin-tail.js';
 import {seatWidth, standing} from './skin-root.js';
 import type {WingShape} from './shape.js';
 import {
@@ -259,6 +260,15 @@ export class CraftSurfaces {
         level = new T.Vector3(at.x, y, at.z).applyMatrix4(s.toPaint).z;
       return {r: (at.w + at.h) / 4, level};
     }
+    // (A loaded model that draws in from one end to the other: a stern, an adapter.)
+    const [upper, lower] = spec(s.part).stackDiameters ?? [],
+      wide = (size[0] + size[2]) / 2,
+      share = Math.max(0, Math.min(1, 0.5 - y / size[1]));
+    if (upper && lower && Math.abs(upper - lower) > 0.02 * wide)
+      return {
+        r: Math.min(wide, upper + (lower - upper) * share) / 2,
+        level: new T.Vector3(0, y, 0).applyMatrix4(s.toPaint).z
+      };
     return {r: (size[0] + size[2]) / 4, level: new T.Vector3(0, y, 0).applyMatrix4(s.toPaint).z};
   }
   private onLine(a: number) {
@@ -413,14 +423,16 @@ export class CraftSurfaces {
     field: Field,
     whole: number,
     angle: (q: T.Vector3) => number,
-    side?: HullField['facing']
+    side?: HullField['facing'],
+    /** How fast (m a metre) a hull may draw in: for letters hardly at all, for a hatch or a probe more. */
+    steep = 0.12
   ): Generator<void, void> {
     const {frame} = this.measured;
     const across = (a: number, metres: number) => (side ? metres : metres / Math.max(0.1, this.radius(a)));
     // Joints, and where a section changes too fast to letter.
     for (const s of this.trunk) for (const a of [s.front, s.aft]) field.block(a, 0, 0.05, whole);
     for (let i = 1; i < this.line.length; i++)
-      if (!side && Math.abs(this.line[i].r - this.line[i - 1].r) > 0.32 * this.step)
+      if (!side && Math.abs(this.line[i].r - this.line[i - 1].r) > steep * this.step)
         field.block(i * this.step, 0, this.step, whole);
     // (Lane B: the wall between two stages and the skirt round the engines stand on ribs, rings and clamps.)
     for (const s of this.trunk) {
@@ -498,7 +510,7 @@ export class CraftSurfaces {
       };
     });
     yield* this.known('round', field, () =>
-      this.obstacles(field, Math.PI, q => Math.atan2(q.y, q.z - this.level(q.x)))
+      this.obstacles(field, Math.PI, q => Math.atan2(q.y, q.z - this.level(q.x)), undefined, 0.32)
     );
     for (const m of marks) {
       if (!m.round) {
@@ -677,7 +689,7 @@ export class CraftSurfaces {
     }
     if (shape?.kind === 'body') {
       // A duct, a sponson, a tank slung beside: where its skin really is, not the box round it.
-      const skin = bodySkin(shape),
+      const skin = bodySkin(drawnBody(shape)),
         rings = Math.max(2, Math.ceil(shape.length / 0.2)),
         steps = Math.max(12, Math.ceil((Math.PI * (size[0] + size[2])) / 2 / 0.2));
       for (let i = 0; i <= rings; i++)
@@ -755,8 +767,11 @@ export class CraftSurfaces {
       ),
       q = new T.Vector3(),
       skin = shape?.kind === 'wing' ? wingSkin(shape) : null,
+      // (Ahead of its flaps lie the spoilers, if it has any: another panel, another grey.)
       hinge =
-        shape?.kind === 'wing' && shape.cuts.length ? 1 - Math.max(...shape.cuts.map(c => c.chord)) : 0.96;
+        shape?.kind === 'wing' && shape.cuts.length
+          ? Math.min(shape.spoilers ? 0.66 : 1, 1 - Math.max(...shape.cuts.map(c => c.chord)))
+          : 0.96;
     const axis = new T.Vector3(...(up === 'h' ? [0, 1, 0] : [0, 0, 1])).transformDirection(inverse);
     finish(
       field.filling(a => v => {
@@ -972,7 +987,13 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
       size = Math.min(
         m.size,
         m.fit / aspect,
-        m.face === 'upright' && name ? name.size * (m.what === 'emblem' ? 1.15 : 0.42) : Infinity
+        // (But never too small for a large hull.)
+        m.face === 'upright' && name
+          ? Math.max(
+              name.size * (m.what === 'emblem' ? 1.15 : 0.42),
+              surfaces.radius(name.a) * (m.what === 'emblem' ? 0.42 : 0.12)
+            )
+          : Infinity
       ),
       wanted = SLOT[m.slot],
       // Room round it: a third of the letters' height, at least three fingers.
@@ -1001,15 +1022,18 @@ export function* layingMarks(surfaces: CraftSurfaces): Generator<void, PlacedMar
             v: flat ? v : Math.asin(Math.max(-0.95, Math.min(0.95, v / Math.max(0.1, radius(m.a)))))
           },
           // All that stands on a rocket stands on one line down its front.
-          found = settle(
-            field,
-            want,
-            long,
-            tall,
-            u => Math.max(0.1, radius(u)),
-            smallest,
-            facing === 'front' ? 9 : 0.8
-          );
+          settled = (least: number, aside: number) =>
+            settle(
+              field,
+              want,
+              long,
+              tall,
+              u => Math.max(0.1, radius(u)),
+              least,
+              facing === 'front' ? aside : 0.8
+            ),
+          // A number or an emblem rather stands elsewhere than small: squeezed in, it is a smudge.
+          found = (m.what === 'name' ? null : settled(Math.max(0.8, smallest), 60)) ?? settled(smallest, 9);
         if (!found) continue;
         const r = radius(found.u);
         placed.push({

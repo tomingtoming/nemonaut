@@ -1,10 +1,10 @@
 // The bodies of the game's world as one table: a tree, each body on an orbit about its parent. What a body is
 // (size, pull, air, turn, orbit, ground) is said here and nowhere else; celestial.ts works out where the bodies
 // are and which of them holds a craft. Pure: no DOM, no import-time side effects.
-import {PLANET, THIN_AIR, type Air} from './planet.js';
+import {PLANET, THICK_AIR, THIN_AIR, type Air} from './planet.js';
 
 /** What saves and files name a body by. */
-export type SatelliteId = 'moon' | 'icemoon' | 'azuki' | 'kinako' | 'goma';
+export type SatelliteId = 'moon' | 'icemoon' | 'azuki' | 'kinako' | 'goma' | 'oboro';
 export type PlanetId = 'planet';
 export type CelestialBodyId = 'sun' | PlanetId | SatelliteId;
 /** The orbit of a body about its parent; angles in radians, from the parent's equator (YZ) and from +Y. */
@@ -69,8 +69,8 @@ export interface Satellite extends OrbitingBody {
  * body of its own look takes other numbers first, and a GLSL of its own only where they do not do.
  */
 export interface SatelliteSurface {
-  /** A ground of its own look: `ice` (ice-ground.ts), `red` (red-ground.ts, on the solid hills of azuki-ground.ts). Left out: dust and stone like the Moon's. */
-  readonly look?: 'ice' | 'red';
+  /** A ground of its own look: `ice` (ice-ground.ts), `red` (red-ground.ts, on the solid hills of azuki-ground.ts), `cloud` (cloud-ground.ts). Left out: dust and stone like the Moon's. */
+  readonly look?: 'ice' | 'red' | 'cloud';
   /** Its disc on the orbit map where that is too small for a picture: the lit side and the limb. */
   readonly disc: readonly [string, string];
   /** Its mark on the map of the tracking station. */
@@ -467,12 +467,77 @@ export const GOMA: Satellite = satellite({
 });
 
 /**
+ * The planet under the cloud, the next one inward from home. The numbers are this game's own:
+ *  - nearly home's size and pull, and an air three times as thick at the ground and 480 K hot: a parachute alone brings a
+ *    craft down, and its electronics last some minutes there. What lands does not come back with the craft of today.
+ *  - 0.73 of home's distance from the Sun: 170 days on the way, 1,000 m/s to leave a low orbit for it, a window every
+ *    700 days.
+ *  - It turns backwards and hardly at all.
+ */
+export const OBORO: Satellite = satellite({
+  id: 'oboro',
+  name: 'オボロ',
+  english: 'Oboro',
+  parent: 'sun',
+  reason:
+    '雲におおわれた、あつい惑星。パラシュートだけで降りられるが、地上で動けるのは数分。戻ってくるのは、いちばんむずかしい',
+  radius: 640000,
+  mu: 3.52256e12,
+  atmosphereTop: 95000,
+  air: THICK_AIR,
+  rotationPeriod: -1080000,
+  orbit: {
+    radius: 9.9e9,
+    eccentricity: 0.01,
+    inclination: PRIMARY.orbit.inclination + (2 * Math.PI) / 180,
+    node: PRIMARY.orbit.node,
+    periapsisArgument: 2.2,
+    // (First window from a low orbit about home: day 110, within a hundredth of the best there is.)
+    phase: 0.476
+  },
+  // 9.9e9 m times (mu / the Sun's)^(2/5).
+  sphereOfInfluence: 61200000,
+  guide: {
+    durations: [],
+    aims: [],
+    pass: [100000, 20000000],
+    mend: {low: 100000, high: 1200000, aim: 130000},
+    homeSpeed: 900,
+    homeward: {good: 10, open: 18, shut: 90},
+    start: 110000,
+    ascent: {least: 100000, usual: 110000, most: 1000000}
+  },
+  // (A plain ball of cloud for now.)
+  surface: {
+    look: 'cloud',
+    disc: ['#f0e2bf', '#8f7a52'],
+    mark: '#e6d3a4',
+    haze: '#f2dfae',
+    hills: [0, 0, 0],
+    hillMean: 0,
+    highest: 1,
+    swells: [0, 0, 0],
+    plains: [0.3, 0.9],
+    level: 1,
+    albedo: [0.62, 0.55],
+    tint: [
+      [1.06, 0.98, 0.78],
+      [1.02, 0.95, 0.8]
+    ],
+    plainTint: [1, 0.93, 0.74, 0.4],
+    craters: 0,
+    rocks: 0.6,
+    glow: [0.5, 0.42, 0.28]
+  }
+});
+
+/**
  * The moons of the home planet, nearest first; all worlds one can land on away from home; the planets, from the
  * Sun outwards; and all bodies, the root first.
  */
 export const SATELLITES: readonly Satellite[] = [MOON, ICE_MOON];
-export const WORLDS: readonly Satellite[] = [...SATELLITES, AZUKI, KINAKO, GOMA];
-export const PLANETS: readonly OrbitingBody[] = [PRIMARY, AZUKI];
+export const WORLDS: readonly Satellite[] = [...SATELLITES, AZUKI, KINAKO, GOMA, OBORO];
+export const PLANETS: readonly OrbitingBody[] = [OBORO, PRIMARY, AZUKI];
 export const BODIES: readonly CelestialBody[] = [SUN, ...PLANETS, ...SATELLITES, KINAKO, GOMA];
 
 const ORBITING: readonly OrbitingBody[] = [...PLANETS, ...SATELLITES, KINAKO, GOMA],

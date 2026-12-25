@@ -13,6 +13,10 @@ import {orbitCapability} from './orbit-capability.js';
 import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {bodyUp} from './celestial.js';
+import {heatClock, hotGround} from './heat-clock.js';
+import {keepWork, longestWork, SOUNDING, soundingReport, type SoundingReport} from './sounding.js';
+import {surveyRow, updateSurveyDock} from './survey-album.js';
+import {airText, soundingNews, soundingOf} from './sounding-text.js';
 import {placeUnder} from './surface-point.js';
 import {atmosphere} from './planet.js';
 import {straightUp} from './aero-stability.js';
@@ -30,6 +34,7 @@ import {stagePlan} from './staging.js';
 import {recoveryStatus} from './vessel-recovery.js';
 import {
   chuteStays,
+  shipStays,
   guidePrompt,
   isDry,
   flightGoal,
@@ -102,6 +107,10 @@ interface Memory {
   /** Where a practice flight was put to begin with. */
   given: ReadonlySet<Milestone> | null;
   news: {text: string; since: number | null} | null;
+  /** What its probe has done on another planet, as last seen; undefined before the first look. */
+  sounding?: {moon: Satellite; stood: number; report: SoundingReport} | null;
+  /** The longest that one had worked there before this one (s). */
+  longest?: number;
   /** The burn at the top of the climb runs (climb-coach.ts). */
   inserting: boolean;
   /** The nose is on its way back to where the climb wants it. */
@@ -150,6 +159,8 @@ interface Memory {
   crashedAt: number | null;
   /** The result card was shown (and possibly closed): it does not come back by itself. */
   resultShown: boolean;
+  /** That of the end was: a craft that has landed may still be stopped by the heat there. */
+  endShown?: boolean;
 }
 const memories = new WeakMap<Flight, Memory>();
 function memory(f: Flight): Memory {
@@ -204,6 +215,33 @@ function reachedBefore(f: Flight): Set<Milestone> {
     kept = recallMilestones(f.vesselId, f.universalTime, localStorage);
   } catch {}
   return new Set([...records, ...kept]);
+}
+/** The views that are home, once it looks round from the ground of another planet. */
+function viewsHome(f: Flight): GuideInput['views'] {
+  const s = f.landed ? soundingOf(f) : null;
+  return s ? {home: soundingReport(s).viewsHome, of: SOUNDING.views} : undefined;
+}
+/** Says what the probe sends home, and keeps how long it worked. */
+function followSounding(f: Flight, m: Memory): void {
+  const s = f.crashed ? null : soundingOf(f),
+    moon = satelliteById(s?.bodyId);
+  if (!s || !moon) {
+    const last = m.sounding;
+    if (f.crashed && last && last.stood > 0 && m.longest === undefined) {
+      try {
+        m.longest = longestWork(last.moon.id, localStorage);
+        if (!state.practiceSession) keepWork(last.moon.id, last.stood, localStorage);
+      } catch {
+        m.longest = 0;
+      }
+    }
+    if (!f.crashed) m.sounding = null;
+    return;
+  }
+  const report = soundingReport(s),
+    news = m.sounding === undefined ? null : soundingNews(m.sounding?.report ?? null, report, moon);
+  m.sounding = {moon, stood: s.stood, report};
+  if (news) notify(news, 'milestone');
 }
 /** Adds what this moment proves; the greatest new one is told at once, or when the engine has stopped. */
 function followMilestones(f: Flight, m: Memory): void {
@@ -598,6 +636,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     nextStage,
     chute: chuteState(f),
     chuteStays: chuteStays(f.parts, f.stage),
+    shipStays: shipStays(f.parts, f.stage),
     planned: !!f.maneuver,
     pending: !!f.maneuver && !f.maneuver.complete,
     between: !timing && chainOf(f).later.length > 0,
@@ -609,6 +648,9 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     ascending: orbitalPanel.active,
     landing: landingPanel.active,
     legs: f.parts.some(p => spec(p).landingLeg),
+    clock: heatClock(f)?.left,
+    views: viewsHome(f),
+    measured: !f.landed && soundingOf(f) ? airText(f) : undefined,
     ...wayHome(f, m),
     moonward: moonward(f, m),
     voyage: voyage(f, m),
@@ -878,6 +920,8 @@ export function mountFlightFlow(): void {
       p.textContent = line;
       card.append(p);
     }
+    const pictures = outcome.kind === 'crashed' && surveyRow(f);
+    if (pictures) card.append(pictures);
     actions.className = 'choiceActions';
     const add = (label: string, run: () => void, primary = false) => {
       const b = document.createElement('button');
@@ -916,6 +960,7 @@ export function mountFlightFlow(): void {
       if (!goal.hidden) goal.hidden = true;
       showRunwaySign(null);
       if (!card.hidden) card.hidden = true;
+      updateSurveyDock(null, hud, true);
       return;
     }
     const m = memory(f),
@@ -928,6 +973,8 @@ export function mountFlightFlow(): void {
       m.mapSeen = true;
     if (restart.hidden !== !canRestart(f)) restart.hidden = !canRestart(f);
     followMilestones(f, m);
+    followSounding(f, m);
+    updateSurveyDock(f, hud, !card.hidden);
     // A flight that was saved and loaded brings its greatest height along.
     m.maxAltitude = Math.max(m.maxAltitude ?? f.maxAltitude, f.orbit?.bodyId === 'sun' ? 0 : altitude);
     if (!f.landed && (f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE) m.orbited = true;
@@ -967,7 +1014,7 @@ export function mountFlightFlow(): void {
     const due = f.crashed
       ? m.crashedAt !== null && now - m.crashedAt > 1500
       : m.settledAt !== null && now - m.settledAt > 2000;
-    if (due && !m.resultShown && !$('#modal', 'dialog').open) {
+    if (due && (!m.resultShown || (f.crashed && !m.endShown)) && !$('#modal', 'dialog').open) {
       const failure = brokenNow(f, m),
         lost = failure ? null : firstFailure(f),
         outcome = flightOutcome({
@@ -996,6 +1043,8 @@ export function mountFlightFlow(): void {
           reached: m.reached ?? new Set(),
           atSun: f.orbit?.bodyId === 'sun',
           onMoon: satelliteById(f.orbit?.bodyId),
+          ...(m.sounding && m.sounding.stood > 0 && {worked: {...m.sounding, longest: m.longest ?? 0}}),
+          hotAir: !!f.orbit && hotGround(f.orbit.body) && altitude < f.orbit.body.atmosphereTop,
           maxAltitude: m.maxAltitude ?? 0,
           maxDepth: greatestDepth(f),
           time: f.time,
@@ -1007,6 +1056,7 @@ export function mountFlightFlow(): void {
         });
       if (outcome) {
         m.resultShown = true;
+        m.endShown = outcome.kind === 'crashed';
         showResult(f, outcome);
       }
     }

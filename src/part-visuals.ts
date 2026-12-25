@@ -30,6 +30,7 @@ import {disposeWreckVisual} from './failure-visuals.js';
 import {createPlume, isPlume, releasePlume, setPlumePower, type PlumeMesh} from './engine-plume.js';
 import {state} from './app-state.js';
 import {sceneCore, editorMarkers, objects, partObject, mainRenderQuality} from './scene.js';
+import {drawnBody} from './skin-tail.js';
 import {buildSkin, type SkinLod, type SkinSurroundings} from './shape-mesh.js';
 import type {Runs} from './skin-body.js';
 import {deckPlace, deckPlan, type DeckPlan} from './skin-flightdeck.js';
@@ -243,7 +244,7 @@ function hullShape(part: Shaped): BodyShape | null {
     const {length, front, rear} = d.shape;
     return {kind: 'body', length, front, rear, use: 'empty'};
   }
-  if (d.shape) return d.shape.kind === 'body' ? d.shape : null;
+  if (d.shape) return d.shape.kind === 'body' ? drawnBody(d.shape) : null;
   const [top, bottom] = d.stackDiameters ?? [null, null];
   if (top === null || bottom === null || d.decoupler || d.thrust) return null;
   const end = (w: number) => ({w: w * SKIN_RATIO, h: w * SKIN_RATIO, n: 2});
@@ -313,7 +314,7 @@ export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): S
   if (p.shape.kind === 'body' && p.attachment?.mode === 'surface') {
     // Mounted on another body's side: the two are joined by a fillet (skin-weld.ts).
     const mother = parts.find(q => q.id === p.parent),
-      hull = mother?.shape?.kind === 'body' ? mother.shape : null;
+      hull = mother?.shape?.kind === 'body' ? drawnBody(mother.shape) : null;
     return mother && hull ? {...stage, bodies: chainOf(p, mother, hull, p.shape.length / 2, parts)} : stage;
   }
   if (p.shape.kind !== 'shell' || p.shape.form !== 'skirt') return stage;

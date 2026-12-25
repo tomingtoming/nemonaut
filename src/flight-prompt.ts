@@ -1,5 +1,7 @@
 // What the flight HUD says beyond its instruments (shown by ui-chrome.ts): the next key of a launch or
 // take-off while it matters, and the warnings a pilot must not miss. Pure: no DOM, no state.
+import type {HeatClock} from './heat-clock.js';
+import {untilText} from './map-rows.js';
 export interface PromptInput {
   /** The first stage has fired. */
   started: boolean;
@@ -43,6 +45,8 @@ export interface AlertInput {
   thrust: boolean;
   fuelRatio: number;
   heat: 'ok' | 'warning' | 'over';
+  /** How long the electronics last in hot air (heat-clock.ts); null elsewhere. */
+  clock?: HeatClock | null;
   /** The hottest part's share of its limit while the air heats the craft (thermal-info.ts); null otherwise. */
   entry?: {share: number; name: string} | null;
   /** The store of electricity (attitude-state.ts); null without one. */
@@ -63,6 +67,20 @@ export interface Alert {
 export function flightAlerts(i: AlertInput): Alert[] {
   const alerts: Alert[] = [];
   if (i.crashed) return alerts;
+  if (i.clock) {
+    const {left, air, inside, cold} = i.clock;
+    alerts.push({
+      level: left < 60 ? 'danger' : left < 300 ? 'warn' : 'info',
+      text: '熱の限界 あと ' + untilText(Math.max(0, Math.floor(left))),
+      title:
+        'まわりの空気は ' +
+        Math.round(air) +
+        ' K。電子機器はいま ' +
+        Math.round(inside) +
+        ' Kで、400 Kになると止まります' +
+        (cold === null ? '' : '。蓄冷材の残り ' + Math.round(cold * 100) + '%')
+    });
+  }
   if (i.heat === 'over') alerts.push({level: 'danger', text: '機内温度 限界'});
   if (i.entry) {
     const share = Math.round(i.entry.share * 100);
@@ -95,6 +113,7 @@ export function flightAlerts(i: AlertInput): Alert[] {
         (why ? '電力 ' : '電力 残り ') + Math.round((i.battery.stored / i.battery.capacity) * 100) + '%' + why
     });
   if (i.drain && !(i.battery?.empty || i.battery?.low)) alerts.push({level: 'warn', text: i.drain});
-  if (i.heat === 'warning') alerts.push({level: 'warn', text: '機内温度 上昇'});
+  // (The clock says it better.)
+  if (i.heat === 'warning' && !i.clock) alerts.push({level: 'warn', text: '機内温度 上昇'});
   return alerts;
 }

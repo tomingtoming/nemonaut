@@ -24,6 +24,9 @@ export interface ThermalState {
   temperature: number;
   ablator: number;
   failed: boolean;
+  /** Of an insulated body (vault.ts): the temperature inside (K), and the share of its cold store that has melted. */
+  core?: number;
+  melted?: number;
 }
 /** Thermal state by part id. */
 export type ThermalMap = Map<string, ThermalState>;

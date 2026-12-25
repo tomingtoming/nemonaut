@@ -11,6 +11,7 @@ import type {PlacedMark} from './livery-plan.js';
 import {finish, onMark, type CraftSurfaces, type Field} from './livery-layout.js';
 import {FEED, RACEWAY, bodyFeatures, directionAt} from './skin-body.js';
 import {structures} from './livery-structure.js';
+import {drawnBody} from './skin-tail.js';
 import {DOOR_ROOM} from './skin-structure.js';
 import {kitHalf, type Kit, type KitKind} from './skin-kits.js';
 import {bodyDetails, DETAIL, type DetailStyle, type SkinDetailPatch} from './skin-details.js';
@@ -362,8 +363,9 @@ function* afloat(fit: Fitter, hull: CraftSurfaces, style: 'ship' | 'submarine'):
 function slung(fit: Fitter, hull: CraftSurfaces, k: number) {
   const text = STENCILS.indexOf('ACCESS 2L-14/TORQUE 9 NM');
   for (const p of hull.parts) {
-    const {shape} = spec(p);
-    if (shape?.kind !== 'body' || shape.length < 2 || hull.measured.trunk.has(p.id)) continue;
+    const {shape: own} = spec(p);
+    if (own?.kind !== 'body' || own.length < 2 || hull.measured.trunk.has(p.id)) continue;
+    const shape = drawnBody(own);
     const m = hull.place(p),
       skin = bodySkin(shape),
       back = m.clone().invert(),

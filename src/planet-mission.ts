@@ -156,10 +156,11 @@ export function planetDepartureNode(
       duration,
       deltaV: new T.Vector3(...impulse).length(),
       // As exactly as that can be said from here: the pass is made on the way (「道すじを直す」).
-      periapsis: Math.min(Math.max(found.altitude, PASS[0]), PASS[1]),
+      periapsis: Math.min(Math.max(found.altitude, passOf(goal)[0]), passOf(goal)[1]),
       body: goal.id
     }
   };
 }
 /** Metres over the ground between which the pass of a departure is written down (maneuver-node.ts). */
-const PASS = AZUKI.guide.pass;
+const passOf = (goal: OrbitingBody): readonly [number, number] =>
+  (satelliteById(goal.id) ?? AZUKI).guide.pass;

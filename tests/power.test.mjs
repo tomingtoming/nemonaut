@@ -22,8 +22,9 @@ const day = center.clone().addScaledVector(SUN_DIRECTION, PLANET.radius + 80000)
   night = center.clone().addScaledVector(SUN_DIRECTION, -PLANET.radius - 80000),
   q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), SUN_DIRECTION),
   idle = {pitch: 0, yaw: 0, roll: 0};
-test('Panels generate with cosine incidence, stop facing away, and stop in planetary shadow', () => {
-  const parts = [part('solar')];
+test('A panel on a deck generates with cosine incidence and stops facing away; both kinds stop in planetary shadow', () => {
+  const parts = [part('solarDeck')];
+  assert.equal(solarGeneration([part('solar')], night, q), 0);
   assert.equal(inEclipse(day), false);
   assert.equal(inEclipse(night), true);
   assert.ok(Math.abs(solarGeneration(parts, day, q) - 0.8) < 1e-9);

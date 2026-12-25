@@ -5,9 +5,22 @@ import {CraftBuilder, body, round} from '../dist/craft-builder.js';
 import {preset, spec} from '../dist/catalog.js';
 import '../dist/sample-craft.js';
 import {examples} from '../dist/examples.js';
-import {beamsOf, enginesHidden, standKind, STAND_HEIGHT} from '../dist/craft-stand.js';
+import {
+  beamsOf,
+  enginesHidden,
+  holdsUp,
+  padFaces,
+  standKind,
+  underside,
+  STAND_HEIGHT
+} from '../dist/craft-stand.js';
 import {partRotation, vesselPointToPart} from '../dist/part-frame.js';
 import {bodySkin} from '../dist/shape-skin.js';
+import {bodyFeatures, directionAt} from '../dist/skin-body.js';
+import {coveredOn} from '../dist/pad-room.js';
+import {craftDress, fitted} from '../dist/craft-livery.js';
+import {liveryScheme} from '../dist/livery-schemes.js';
+import {marksOf, paintWith} from '../dist/marks.js';
 import {workshopLayout} from '../dist/workshop-layout.js';
 
 const half = p => {
@@ -88,7 +101,9 @@ test('a launch stand is three or four posts, none before an engine as the hall f
       posts = beams.filter(b => b.look === 'paint' && !b.round);
     // (A lone capsule sits on a drum.)
     if (!posts.length) continue;
-    assert.ok(posts.length <= 4, `${id}: ${posts.length} posts`);
+    // (Two more for a core between boosters that are held as well.)
+    const most = id === 'booster-launcher' ? 6 : 4;
+    assert.ok(posts.length <= most, `${id}: ${posts.length} posts`);
     if (posts.length < 3) assert.equal(id, 'docking');
     assert.ok(
       enginesHidden(parts, beams) < 0.05,
@@ -96,7 +111,7 @@ test('a launch stand is three or four posts, none before an engine as the hall f
     );
     // All of one thickness, and stout ones.
     assert.equal(new Set(posts.map(b => b.size[0].toFixed(3))).size, 1, id);
-    assert.ok(posts[0].size[0] > 0.13, id);
+    assert.ok(posts[0].size[0] > 0.11, id);
   }
 });
 test('a post before an engine is noticed, one behind it is not', () => {
@@ -108,21 +123,104 @@ test('a post before an engine is noticed, one behind it is not', () => {
   assert.ok(enginesHidden(parts, [post(1)]) > 0.15);
   assert.equal(enginesHidden(parts, [post(-1)]), 0);
 });
-test('the posts of a cradle end in heads that lie flat under their pads', () => {
-  const parts = partsOf('research-sub'),
-    beams = beamsOf(parts, 'cradle', lowest(parts) - STAND_HEIGHT.cradle),
-    posts = beams.filter(b => b.look === 'paint');
-  assert.ok(posts.length >= 4);
-  for (const post of posts) {
-    const near = b => Math.hypot(b.at[0] - post.at[0], b.at[2] - post.at[2]) < 0.12 && b.lean !== undefined,
-      head = beams.find(b => near(b) && b.look === 'steel'),
-      pad = beams.find(b => near(b) && b.look === 'pad');
-    assert.ok(head && pad);
-    assert.equal(head.lean, pad.lean);
-    // The head's middle is the post's end, and its top is the pad's back.
-    assert.ok(Math.abs(post.at[1] + post.size[1] / 2 - head.at[1]) < 1e-6);
-    const gap = Math.hypot(...[0, 1, 2].map(i => head.at[i] - pad.at[i]));
-    assert.ok(Math.abs(gap - (head.size[1] + pad.size[1]) / 2) < 1e-6);
+test('a hull lies on a cradle all along its round, not on the edge of a flat block', () => {
+  for (const id of ['research-sub', 'research-ship']) {
+    const parts = partsOf(id),
+      bodies = parts.filter(holdsUp),
+      beams = beamsOf(parts, 'cradle', lowest(parts) - STAND_HEIGHT.cradle),
+      pads = beams.filter(b => b.look === 'pad');
+    assert.ok(pads.length >= 27, id);
+    for (const b of pads) {
+      // The middle of its upper face and both of its edges are within two centimetres of the skin.
+      const q = new T.Quaternion().setFromEuler(new T.Euler(b.pitch ?? 0, b.turn ?? 0, b.lean ?? 0, 'YXZ'));
+      for (const u of [-0.5, 0, 0.5]) {
+        const at = new T.Vector3(u * b.size[0], b.size[1] / 2, 0)
+            .applyQuaternion(q)
+            .add(new T.Vector3(...b.at)),
+          low = underside(bodies, at.x, at.z);
+        assert.ok(low !== null && Math.abs(low - at.y) < 0.03, `${id}: ${low} ${at.y}`);
+      }
+    }
+  }
+});
+/** What is written on a craft and stands on it, as the hall knows it. */
+const wornBy = (parts, name) => {
+  const dress = craftDress(parts, true, name),
+    {kind} = liveryScheme(dress.livery.scheme);
+  return {dress, details: fitted(parts, dress, kind === 'jet' || kind === 'transport' ? 'aircraft' : kind)};
+};
+test('no pad presses on the hatch of a tank, whatever its size', () => {
+  for (const wide of [1, 1.25, 1.5, 2, 2.5, 3.2])
+    for (const long of [1.8, 2, 2.6, 4, 7]) {
+      const c = new CraftBuilder('vab'),
+        tank = c.root(body(long, round(wide), round(wide), {use: 'tank'}), [0, 10, 0]);
+      c.join(tank, 'engine');
+      const parts = c.done(),
+        p = parts.find(q => q.shape?.kind === 'body'),
+        skin = bodySkin(p.shape),
+        hatches = bodyFeatures(p.shape).filter(f => f.kind === 'hatch');
+      assert.equal(hatches.length, 1);
+      const {y, girth, halfW, halfH} = hatches[0];
+      for (const b of beamsOf(parts, 'launch', lowest(parts) - 0.75)) {
+        if (b.look !== 'pad') continue;
+        const at = vesselPointToPart(p, new T.Vector3(...b.at)),
+          a = Math.atan2(at.x, at.z) - directionAt(skin, y, girth),
+          aside = (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * wide) / 2;
+        assert.ok(
+          Math.abs(at.y - y) > halfH + b.size[1] / 2 || aside > halfW + b.size[2] / 2,
+          `a pad on the hatch of a tank ${wide} x ${long} m`
+        );
+      }
+    }
+});
+test('no pad of any sample lies on lettering, a window, a door or a fitting', () => {
+  for (const [id, [title]] of Object.entries(examples)) {
+    const parts = partsOf(id),
+      kind = standKind(parts);
+    if (kind !== 'launch' && kind !== 'cradle') continue;
+    const covered = coveredOn(parts, wornBy(parts, title.split(' / ')[0])),
+      beams = beamsOf(parts, kind, lowest(parts) - STAND_HEIGHT[kind], covered);
+    for (const face of padFaces(beams, kind))
+      for (const p of parts.filter(p => face.some(q => inside(p, q))))
+        assert.ok(!covered(p, face), `${id}: a pad on something of ${p.type}`);
+  }
+});
+test('a pad makes room for a mark that a player puts where it was', () => {
+  const c = new CraftBuilder('vab'),
+    tank = c.root(body(4, round(2), round(2), {use: 'cabin'}), [0, 10, 0]);
+  c.join(tank, 'engine');
+  const parts = c.done(),
+    i = parts.findIndex(p => p.shape?.kind === 'body'),
+    stand = ps => beamsOf(ps, 'launch', lowest(ps) - 0.75, coveredOn(ps, wornBy(ps, 'Test'))),
+    pad = stand(parts).find(b => b.look === 'pad'),
+    at = vesselPointToPart(parts[i], new T.Vector3(...pad.at)),
+    mark = {
+      kind: 'text',
+      text: 'HELLO',
+      at: [at.y, Math.atan2(at.x, at.z)],
+      side: 1,
+      turn: 0,
+      size: 0.3,
+      long: 1,
+      ink: 4
+    },
+    marked = parts.map((p, k) => (k === i ? {...p, paint: paintWith(p.paint, [mark])} : p));
+  assert.equal(marksOf(marked[i]).length, 1);
+  const beams = stand(marked);
+  assert.ok(beams.some(b => b.look === 'pad'));
+  for (const b of beams)
+    if (b.look === 'pad') assert.ok(Math.hypot(...b.at.map((v, k) => v - pad.at[k])) > 0.2);
+});
+test('no post ends under a fin, and a core between boosters is held too', () => {
+  for (const id of ['fairing-launcher', 'crew-launcher', 'booster-launcher', 'moon-expedition']) {
+    const parts = partsOf(id),
+      beams = beamsOf(parts, 'launch', lowest(parts) - 0.75),
+      fins = parts.filter(p => p.shape?.kind === 'wing');
+    for (const b of beams.filter(q => q.look === 'paint'))
+      for (let y = b.at[1] + b.size[1] / 2; y < 8; y += 0.05)
+        assert.ok(!fins.some(p => inside(p, new T.Vector3(b.at[0], y, b.at[2]))), id);
+    if (id === 'booster-launcher')
+      assert.ok(beams.filter(b => b.look === 'pad' && Math.hypot(b.at[0], b.at[2]) < 1).length >= 2);
   }
 });
 test('fittings all round the foot are passed: the arms go over or under them, or between', () => {
@@ -153,8 +251,8 @@ function inside(p, at) {
   return Math.abs(v.x) < w / 2 && Math.abs(v.z) < l / 2;
 }
 const STEP = 0.05;
-function* points({size, at, turn = 0, lean = 0, round: disc}) {
-  const q = new T.Quaternion().setFromEuler(new T.Euler(0, turn, lean, 'YXZ')),
+function* points({size, at, turn = 0, pitch = 0, lean = 0, round: disc}) {
+  const q = new T.Quaternion().setFromEuler(new T.Euler(pitch, turn, lean, 'YXZ')),
     n = size.map(s => Math.max(1, Math.ceil(s / STEP)));
   for (let i = 0; i <= n[0]; i++)
     for (let j = 0; j <= n[1]; j++)

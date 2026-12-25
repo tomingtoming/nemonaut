@@ -107,10 +107,11 @@ function rocketMarks(f: LiveryFrame, slot: LiveryMark['slot'], foot: number, siz
       slot,
       on: body,
       face: 'upright',
-      a: emblem + 0.82 * high,
+      // Two fifths of the name's letters: large and small, and nothing between.
+      a: emblem + 0.5 * high + 0.44 * size * d,
       v: 0,
-      size: 0.24 * high,
-      fit: 0.6 * d
+      size: 0.4 * size * d,
+      fit: 0.72 * d
     }
   ];
 }
@@ -120,13 +121,15 @@ function builtMarks(f: LiveryFrame): LiveryMark[] {
     [emblem, number, name] = rocketMarks(f, 'second', f.tail - 1.5 * d).sort(
       (a, b) => ORDER.indexOf(a.what) - ORDER.indexOf(b.what)
     );
-  if (f.split <= f.nose + 4.4 * f.width) return [name, emblem, number];
-  const from = f.split + 1.75 * d,
+  if (f.tail - Math.max(f.split, f.nose) < 6.4 * f.width) return [name, emblem, number];
+  // Under the wall between the stages, or right under what the only stage carries.
+  const top = f.split + (f.nose > f.split - 0.5 ? 0.62 : 1.12) * d,
+    from = top + 0.88 * d,
     run = Math.max(0.5 * d, f.tail - 1.5 * d - from);
   return [
     {...name, a: from + run / 2, fit: 0.95 * run},
-    {...emblem, a: f.split + 1.12 * d},
-    {...number, a: f.split + 1.12 * d + 0.82 * emblem.size}
+    {...emblem, a: top},
+    {...number, a: top + 0.5 * emblem.size + 1.1 * number.size}
   ];
 }
 const ORDER = ['emblem', 'number', 'name'];
@@ -229,7 +232,10 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           line('second', body, A, ring - high * 0.5 + 0.1 * d, 0.1 * d),
           over('second', wing | fin, S, 0, {quarters: 1})
         ],
-        marks: rocketMarks(f, 'accent', f.tail - 0.45 * foot, 0.4)
+        // Its flag flies on the white of the last stage, where nothing else is.
+        marks: rocketMarks(f, 'accent', f.tail - 0.45 * foot, 0.4).map(m =>
+          m.what === 'emblem' && f.split > 4 * f.width ? {...m, a: f.split - 0.53 * d, size: 0.15 * d} : m
+        )
       };
     }
   },
@@ -307,6 +313,10 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
           line('accent', body, A, at, w, {broken: true}),
           line('accent', body, A, at - 0.95 * w, 0.3 * w, {broken: true}),
           line('accent', body, A, at - 1.4 * w, 0.14 * w, {broken: true}),
+          // Steel mirrors what stands about it: what must be read stands on a black field.
+          ...(f.tail - f.split > 6.4 * f.width && f.split > 0
+            ? [line('second', body, A, f.split + 1.27 * d, 1.36 * d, {broken: true})]
+            : []),
           over('accent', wing | fin, R, mix(f.width, f.span, 0.8))
         ],
         marks: builtMarks(f)
@@ -568,7 +578,8 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
             what: 'name',
             slot: 'accent',
             on: body,
-            face: 'rocket',
+            // Down either side: up the front goes the crew's way in.
+            face: 'flank',
             a: 0.62 * edge,
             v: 0,
             size: 0.2 * f.width,
@@ -603,10 +614,11 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
       const end = mix(0.05, 0.25, k[0]) * f.length;
       return {
         zones: [
-          under('second', all, H, mix(-0.9, 0.3, k[1]) * f.height),
-          under('accent', all, lean(-0.5), end),
-          line('second', all, lean(-0.5), end + 0.03 * f.length, 0.018 * f.length),
-          over('accent', all, lean(0.5), f.length - end)
+          // (On its body alone: what is bolted to it has a colour of its own.)
+          under('second', body, H, mix(-0.9, 0.3, k[1]) * f.height),
+          under('accent', body, lean(-0.5), end),
+          line('second', body, lean(-0.5), end + 0.03 * f.length, 0.018 * f.length),
+          over('accent', body, lean(0.5), f.length - end)
         ],
         marks: [
           {
@@ -709,10 +721,11 @@ export const LIVERY_SCHEMES: readonly LiveryScheme[] = [
             slot: 'accent',
             on: body,
             face: 'flank',
-            a: 0.82 * f.length,
-            v: 0.3 * f.height,
-            size: 0.1 * f.height,
-            fit: 0.16 * f.length
+            // On the parallel side, over the red: the stern draws in, and pulls letters out of line.
+            a: 0.55 * f.length,
+            v: f.bottom + 1.3 * f.width,
+            size: 0.26 * f.width,
+            fit: 0.24 * f.length
           }
         ]
       };
