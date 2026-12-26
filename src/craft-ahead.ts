@@ -8,7 +8,8 @@ import {state} from './app-state.js';
 import {preset} from './catalog.js';
 import {dressing} from './craft-livery.js';
 import {adoptCraft, renewing} from './craft-rebuild.js';
-import {fetchFine} from './detail-levels.js';
+import {rehearsePools} from './craft-batch.js';
+import {fetchFine, levelsAhead} from './detail-levels.js';
 import {craftDresser, type Dresser} from './dress.js';
 import type {FlightPart} from './core.js';
 import {idleWork} from './idle-work.js';
@@ -35,7 +36,11 @@ function* making(
   }
   const dresser = yield* dress();
   yield;
-  if (dresser) yield* renewing(stage.root, stage.known, parts, dresser, true, true);
+  if (!dresser) return;
+  yield* renewing(stage.root, stage.known, parts, dresser, true, true);
+  stage.root.updateMatrixWorld(true);
+  const {camera, viewport} = sceneCore();
+  yield* levelsAhead(stage.root, camera, viewport.clientHeight);
 }
 const newStage = (): Stage => ({root: new T.Group(), known: new Map()});
 function clear({root, known}: Stage) {
@@ -125,6 +130,7 @@ function* rehearsing(): Steps {
         const dress = yield* dressing(parts, 'Nemonaut / 01');
         return craftDresser(parts, dress, mainRenderQuality().tier);
       });
+      yield* rehearsePools(stage.root);
     } finally {
       clear(stage);
       for (const p of parts) forgetSkin(p.id);

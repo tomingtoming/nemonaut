@@ -54,7 +54,7 @@ let landData: Uint8Array | undefined,
   landWarming = false;
 const land = new Uint8Array(LAND_SIZE * LAND_SIZE);
 /** Tests `count` more rows of texels against the sea (0.3 ms a row); true once the mask is complete. */
-function landMaskRows(count: number): boolean {
+export function landMaskRows(count: number): boolean {
   if (landData) return true;
   const size = LAND_SIZE;
   for (const end = Math.min(size, landRows + count); landRows < end; landRows++)

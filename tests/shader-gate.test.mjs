@@ -29,13 +29,15 @@ test('a new picture waits for its shaders: those of what is drawn, begun togethe
   hidden.visible = false;
   pooled.layers.set(5);
   scene.add(seen, beside, hidden, pooled);
-  let ready,
-    drawn = 0;
+  let drawn = 0;
   const asked = [],
+    waits = [],
+    ready = () => waits.forEach(go => go()),
     pipeline = {
+      passesAhead: () => Promise.resolve(),
       compileAsync: root => {
         root.traverse(o => o instanceof T.Mesh && asked.push(o));
-        return new Promise(resolve => (ready = resolve));
+        return new Promise(resolve => waits.push(resolve));
       },
       render: () => drawn++
     };
@@ -45,7 +47,8 @@ test('a new picture waits for its shaders: those of what is drawn, begun togethe
   let arrived = false;
   void pictureDrawn().then(() => (arrived = true));
   drawWhenReady(pipeline, renderer, scene, camera, 16);
-  assert.deepEqual(asked, [seen]);
+  // (What lies beside the picture too: the craft mirrors it.)
+  assert.deepEqual(asked, [seen, beside]);
   assert.ok(shadersPending() && drawn === 1);
   ready();
   await new Promise(resolve => setTimeout(resolve));
@@ -93,8 +96,8 @@ test('programs made ahead: one material a turn, in the light they will stand in,
   there = true;
   let turns = 0;
   for (let next = job(); next !== 'done'; next = job()) {
-    assert.equal(typeof next, 'function');
-    next();
+    assert.equal(typeof next.begin, 'function');
+    next.begin();
     turns++;
     assert.equal(made.length, turns);
   }

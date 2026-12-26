@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {loadModel} from './model-fetch.js';
 import {PLANET} from './planet.js';
 import {groundScenery, padGround, padOnLand} from './launchpad-scenery.js';
 import {dressScenery, groundSkirt, lampGlows, type Lamp, type SceneryContext} from './scenery-materials.js';
@@ -7,7 +7,7 @@ import {
   campusGrove,
   campusWoodland,
   plant,
-  plantInstances,
+  plantingInstances,
   seededRandom,
   understory,
   valueNoise,
@@ -17,8 +17,7 @@ import {idleWork} from './idle-work.js';
 
 let campus: Promise<T.Group> | undefined;
 export function loadCampus(): Promise<T.Group> {
-  return (campus ??= new GLTFLoader()
-    .loadAsync('./assets/scenery/space-center.glb')
+  return (campus ??= loadModel('./assets/scenery/space-center.glb')
     .then(gltf => gltf.scene)
     .catch(error => {
       campus = undefined;
@@ -175,11 +174,16 @@ export function warmFlightWoods(): void {
     return false;
   });
 }
-export function addPadBuildings(parent: T.Group, source: T.Group) {
+export function addPadBuildings(parent: T.Group, source: T.Group): void {
+  for (const work = addingPadBuildings(parent, source); !work.next().done;);
+}
+/** The same a piece at a time, the woods too where they have not grown yet; it is all put in at the end. */
+export function* addingPadBuildings(parent: T.Group, source: T.Group): Generator<void, void, void> {
+  while (!growOn()) yield;
   const buildings = new T.Group();
   buildings.position.set(0, PLANET.radius, 0).sub(campusPadOrigin);
   copyBuildings(buildings, source, ['vab', 'tracking']);
-  parent.add(buildings);
+  yield;
   // Worn ground around the foundations, in campus coordinates: VAB with its crawler apron, the two
   // operations buildings and the dish field. Its own group: the buildings group holds facilities only.
   const skirts = new T.Group();
@@ -188,8 +192,10 @@ export function addPadBuildings(parent: T.Group, source: T.Group) {
     [[-88, -46, -36, 16], 10],
     [[-193, -4, -132, 26], 8],
     [[-172, -58, -110, -8], 8]
-  ] as const)
+  ] as const) {
     skirts.add(groundSkirt(groundScenery, rect, margin, () => campusPadOrigin.y + 0.03));
+    yield;
+  }
   const woods = new T.Group(),
     eye = new T.Vector3();
   skirts.add(
@@ -201,10 +207,13 @@ export function addPadBuildings(parent: T.Group, source: T.Group) {
   const pad = campusPadOrigin,
     {plants, heights} = flightWoods();
   woods.add(
-    plantInstances(groundScenery, plants, plant => heights.get(plant) ?? null, 2600, {x: pad.x, z: pad.z})
+    yield* plantingInstances(groundScenery, plants, plant => heights.get(plant) ?? null, 2600, {
+      x: pad.x,
+      z: pad.z
+    })
   );
   skirts.add(woods);
-  parent.add(skirts);
+  parent.add(buildings, skirts);
 }
 export function addRunwayHangar(runwaySite: T.Group, source: T.Group) {
   // Align the model taxiway junction (60, 1, 145) with the departure point.

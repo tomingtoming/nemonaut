@@ -20,7 +20,7 @@ import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, $$, dataValue, notify, errorMessage, showModal} from './ui-common.js';
 import {editorMarkers, frame} from './scene.js';
-import {THUMBNAIL_PLACEHOLDER, assetThumbnail} from './asset-loader.js';
+import {partPicture, shapePicture} from './card-pictures.js';
 import {checkpoint, mountUndoList, undo, redo} from './workshop-undo.js';
 import {showNodes, cancelPlacement, beginPlacement, dragOut} from './workshop-place.js';
 import {leaveOut, mountWorkshopView} from './workshop-view.js';
@@ -31,7 +31,6 @@ import {mountShowView} from './show-view.js';
 import {mountBuildSteps} from './build-steps.js';
 import {SHAPE_CARDS, type ShapeCard} from './shape-cards.js';
 import {completeShapes} from './reshape.js';
-import {partsPicture} from './part-picture.js';
 import {cardWords, finds, inGroup, plain} from './part-search.js';
 import {asShown} from './i18n.js';
 import {RETIRED, SHAPES_SHELF, formerNames, onShelves, searchText, shapesOnly} from './library-plan.js';
@@ -293,45 +292,6 @@ export function wireWorkshopToolbar() {
     $('#file', 'input').value = '';
   };
 }
-/** Pictures of the shape cards, made when they are first shown. */
-const cardPictures = new Map<string, string>();
-/** Cards whose picture is still to be made, and where it goes. */
-const wanted = new Map<ShapeCard, HTMLImageElement>();
-let drawing = false;
-/** Makes them one a frame once the workshop is on the screen (its light is in them): the list is not held up. */
-function drawPictures() {
-  if (drawing || !wanted.size) return;
-  drawing = true;
-  // Lane D: the craft itself goes first: they begin when it has stood there for a moment, and make room for the next picture.
-  let quiet = false;
-  const next = () => {
-    const [entry] = wanted;
-    if (!entry) {
-      drawing = false;
-      return;
-    }
-    if (state.flight || state.atCenter || state.placing || openingCraft() || shadersPending()) {
-      quiet = false;
-      setTimeout(next, 300);
-      return;
-    }
-    if (!quiet) {
-      quiet = true;
-      setTimeout(next, 400);
-      return;
-    }
-    const [card, image] = entry,
-      whole = completeShapes([
-        {id: 'card', type: card.type, p: [0, 0, 0], r: [0, 0, 0], parent: null, stage: 0, shape: card.shape}
-      ]),
-      picture = partsPicture(whole, null, card.look);
-    wanted.delete(card);
-    cardPictures.set(card.id, picture);
-    image.src = picture;
-    requestAnimationFrame(next);
-  };
-  next();
-}
 /** The card of a part that takes any shape (shape-cards.ts), first in its group. */
 function shapeCardButton(card: ShapeCard): HTMLButtonElement {
   const b = document.createElement('button'),
@@ -346,11 +306,9 @@ function shapeCardButton(card: ShapeCard): HTMLButtonElement {
   mark.className = 'partspec';
   mark.textContent = '形を変えられる';
   image.alt = '';
+  image.loading = 'lazy';
+  image.src = shapePicture(card.id);
   b.append(image, name, mark);
-  const known = cardPictures.get(card.id);
-  image.src = known ?? THUMBNAIL_PLACEHOLDER;
-  if (!known) wanted.set(card, image);
-  drawPictures();
   const take = () => beginPlacement({type: card.type, shape: card.shape}, null, false, card.id);
   b.onclick = take;
   dragOut(b, take);
@@ -380,7 +338,7 @@ export function catalog() {
     elsewhere = q && !all ? found.filter(e => !shown.includes(e)) : [],
     cardsElsewhere = q && !all ? foundCards.filter(c => !cards.includes(c)) : [];
   const card = ([k, d]: (typeof shown)[number]) =>
-      `<button class="partcard" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img src="${assetThumbnail(k)}" alt=""><strong>${d.name}</strong></button>`,
+      `<button class="partcard" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img loading="lazy" src="${partPicture(k)}" alt=""><strong>${d.name}</strong></button>`,
     heading = (text: string) => `<h3 class="partShelf">${text}</h3>`,
     list = $('#parts', 'div');
   list.innerHTML = lean

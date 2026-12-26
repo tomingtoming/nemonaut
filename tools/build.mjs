@@ -23,7 +23,9 @@ export const ON_REQUEST = [
   'perf-stats.js',
   'perf-course.js',
   'perf-stops.js',
-  'perf-links.js'
+  'perf-links.js',
+  // Of tools/part-pictures.mjs alone.
+  'part-studio.js'
 ];
 export const BUILD_ID_FILE = 'build-id.js';
 /** Short commit of HEAD, or `dev` when git or the repository is not available. */

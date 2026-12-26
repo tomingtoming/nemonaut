@@ -109,23 +109,25 @@ const pictures = new Map<string, string>();
 function drawDesigns(
   wanted: {id: string; name: string; parts: () => FlightPart[]; image: HTMLImageElement}[]
 ) {
-  const next = () => {
-    const one = wanted.shift();
-    if (!one) return;
-    if (!one.image.isConnected) return;
-    try {
-      const parts = one.parts(),
-        picture = pictures.get(one.id) ?? partsPicture(parts, designDresser(parts, one.name));
-      pictures.set(one.id, picture);
-      one.image.src = picture;
-      one.image.hidden = false;
-    } catch (e) {
-      // A design from before the shapes that no longer loads keeps its words without a picture.
-      console.warn(e);
-    }
-    requestAnimationFrame(next);
-  };
-  requestAnimationFrame(next);
+  const next = async () => {
+      const one = wanted.shift();
+      if (!one) return;
+      if (!one.image.isConnected) return;
+      try {
+        const parts = one.parts(),
+          picture = pictures.get(one.id) ?? (await partsPicture(parts, designDresser(parts, one.name)));
+        pictures.set(one.id, picture);
+        one.image.src = picture;
+        one.image.hidden = false;
+      } catch (e) {
+        // A design from before the shapes that no longer loads keeps its words without a picture.
+        console.warn(e);
+      }
+      after();
+    },
+    // (One at a time, with a few pictures of the hall between them.)
+    after = () => setTimeout(() => void next(), 80);
+  after();
 }
 export function openLaunchLibrary(facility: string) {
   try {

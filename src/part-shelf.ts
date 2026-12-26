@@ -25,13 +25,16 @@ function store(next: ShelfItem[]) {
   render();
 }
 /** Keeps a sub-assembly: its root's name and part count name it until the player renames it. */
-export function shelve(branch: PartBranch): void {
+export async function shelve(branch: PartBranch): Promise<void> {
   try {
     if (items.length >= SHELF_LIMIT) throw Error('棚がいっぱいです。使わないものを棚から消してください');
     const root = branch.parts.find(p => p.id === branch.rootId);
     if (!root) throw Error('部品のまとまりが不正です');
     const name = partName(root) + (branch.parts.length > 1 ? ' ほか' + (branch.parts.length - 1) : '');
-    store([{id: randomId(), name, branch, picture: partsPicture(branch.parts)}, ...items]);
+    // (Taken while it is on its way: kept first of all.)
+    const kept = structuredClone(branch),
+      picture = await partsPicture(kept.parts);
+    store([{id: randomId(), name, branch: kept, picture}, ...items]);
     show(true);
     notify('棚にしまいました：' + name);
   } catch (e) {

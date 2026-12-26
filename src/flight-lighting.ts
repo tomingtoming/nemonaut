@@ -190,15 +190,8 @@ const poolUniforms = {
 };
 const upward = new T.Vector3(),
   WORLD_UP = new T.Vector3(0, 1, 0);
-function plumePool(scene: T.Scene, time: number): void {
-  if (!lamp || lamp.parent !== scene)
-    lamp = scene.children.find((o): o is T.PointLight => o instanceof T.PointLight) ?? null;
-  const height = lamp ? upward.copy(lamp.position).sub(center).length() - PLANET.radius : 0,
-    lit = !!lamp && lamp.visible && lamp.intensity > 0 && height < 400 && !overWater(lamp.position, time);
-  if (!lamp || !lit) {
-    if (pool) pool.visible = false;
-    return;
-  }
+/** The mesh that carries the light of the exhaust on the ground, made when it is first asked for: its program is made ahead. */
+export function flamePool(): T.Mesh {
   if (!pool) {
     pool = new T.Mesh(
       new T.PlaneGeometry(2, 2, 24, 24).rotateX(-Math.PI / 2),
@@ -231,14 +224,26 @@ function plumePool(scene: T.Scene, time: number): void {
     pool.name = 'Plume light on the ground';
     pool.frustumCulled = false;
     pool.renderOrder = 6;
-    scene.add(pool);
   }
+  return pool;
+}
+function plumePool(scene: T.Scene, time: number): void {
+  if (!lamp || lamp.parent !== scene)
+    lamp = scene.children.find((o): o is T.PointLight => o instanceof T.PointLight) ?? null;
+  const height = lamp ? upward.copy(lamp.position).sub(center).length() - PLANET.radius : 0,
+    lit = !!lamp && lamp.visible && lamp.intensity > 0 && height < 400 && !overWater(lamp.position, time);
+  if (!lamp || !lit) {
+    if (pool) pool.visible = false;
+    return;
+  }
+  const light = flamePool();
+  if (!light.parent) scene.add(light);
   const lift = Math.max(1.5, height),
     reach = Math.min(600, 40 + 6 * lift);
   upward.normalize();
-  pool.visible = true;
-  pool.position.copy(center).addScaledVector(upward, PLANET.radius);
-  pool.quaternion.setFromUnitVectors(WORLD_UP, upward);
+  light.visible = true;
+  light.position.copy(center).addScaledVector(upward, PLANET.radius);
+  light.quaternion.setFromUnitVectors(WORLD_UP, upward);
   poolUniforms.lampReach.value.set(reach, lift);
   poolUniforms.lampColor.value
     .setRGB(...POOL_ALBEDO)

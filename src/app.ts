@@ -34,7 +34,8 @@ import {
   frame
 } from './scene.js';
 import {buildWorkshopBay, updateWorkshop} from './workshop-bay.js';
-import {loadAssets, renderThumbnails} from './asset-loader.js';
+import {loadAssets} from './asset-loader.js';
+import {dropThumbnailStore} from './thumbnail-cache.js';
 import {holdIdleWork, idleWork} from './idle-work.js';
 import {warmShaders} from './warm-shaders.js';
 import {rehearse} from './craft-ahead.js';
@@ -295,11 +296,9 @@ startFrameLoop(failureLog);
 wireCatalog();
 mountShelf();
 /**
- * Background work once the first screen is up: the catalogue's thumbnails, a few per idle slice, into
- * the cards that show placeholders until then; after them the flight world (terrain caps, launch sites,
- * vegetation), so that the first launch does not build it.
+ * Background work once the first screen is up: the flight world (terrain caps, launch sites, vegetation), so that the first launch does not build it.
  */
-async function afterBoot() {
+function afterBoot() {
   try {
     // Background work (idle-work.ts) leaves the frames to a flight and to a change of screen.
     holdIdleWork(() => !!state.flight || transitPending());
@@ -307,27 +306,15 @@ async function afterBoot() {
     warmFlightWorld();
     // Then the flight world itself (terrain caps, launch sites, vegetation), a stage a turn; a launch
     // before that builds the rest itself, as it always did.
-    idleWork(() => buildTestWorldStep(state.universalTime));
+    idleWork(left => {
+      do if (buildTestWorldStep(state.universalTime)) return true;
+      while (left() > 0);
+      return false;
+    });
     // (Those of the hall first, then two crafts as they are made there, then the rest.)
     rehearse();
     warmShaders();
-    await renderThumbnails(
-      (type, url) => {
-        const image = document.querySelector(`#parts .partcard[data-type="${CSS.escape(type)}"] img`);
-        if (image instanceof HTMLImageElement) image.src = url;
-      },
-      // The cards on screen first, then in the catalogue's order.
-      missing => {
-        const cards = [...document.querySelectorAll<HTMLElement>('#parts .partcard')].filter(card =>
-            missing.includes(card.dataset.type ?? '')
-          ),
-          seen = cards.find(card => {
-            const box = card.getBoundingClientRect();
-            return box.width > 0 && box.bottom > 0 && box.top < innerHeight;
-          });
-        return (seen ?? cards[0])?.dataset.type ?? missing[0];
-      }
-    );
+    dropThumbnailStore();
     warmPlacement();
   } catch (e) {
     console.warn(e);
@@ -354,7 +341,7 @@ async function boot() {
     bootStage('shaders');
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     bootDone();
-    void afterBoot();
+    afterBoot();
   } catch (e) {
     console.error(e);
     $('#loading', 'div').innerHTML =

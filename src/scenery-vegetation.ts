@@ -329,13 +329,21 @@ const materials = new WeakMap<SceneryContext, Map<string, T.MeshStandardMaterial
  * distance from the eye, and lights the stand by the terrain's own light. `pad` (with `far`) is the pad's
  * place in the plants' coordinates: given it, the stand's shade is baked into the canopy map.
  */
-export function plantInstances(
+export function plantInstances(...of: Parameters<typeof plantingInstances>): T.Group {
+  const work = plantingInstances(...of);
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+  }
+}
+/** The same a piece at a time (Lane D: thirteen thousand plants stood the hall still for most of a second on a phone). */
+export function* plantingInstances(
   context: SceneryContext,
   plants: readonly Plant[],
   ground: (plant: Plant) => number | null,
   far = 0,
   pad?: {x: number; z: number}
-): T.Group {
+): Generator<void, T.Group, void> {
   geometries ??= plantGeometries();
   const shaded = far > 0 && !!pad,
     key = `${far}:${shaded ? `${pad.x}:${pad.z}` : ''}`;
@@ -493,6 +501,7 @@ export function plantInstances(
     const y = ground(p);
     return y === null ? [] : [{p, y}];
   });
+  yield;
   if (shaded)
     bakeCanopy(
       placed.map(({p}) => ({
@@ -511,6 +520,7 @@ export function plantInstances(
     else cells.set(key, [item]);
   }
   for (const own of cells.values()) {
+    yield;
     let geometry = geometries[own[0].p.kind],
       trees = own.length;
     if (far > 0) {

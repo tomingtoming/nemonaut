@@ -25,13 +25,14 @@ import {CAP_COARSE_GROWTH, CAP_FINE_FROM, CAP_GROWTH, CAP_RING_MAX, CAP_SPOKES} 
 import {warmNoise} from './sky-noise.js';
 import {warmGroundTextures} from './ground-texture.js';
 import {warmFoliageAtlas} from './foliage-texture.js';
-import {loadCampus, addPadBuildings, addRunwayHangar, warmFlightWoods} from './campus-scenery.js';
-import {addLaunchpad, warmLandMask} from './launchpad-scenery.js';
+import {loadCampus, addingPadBuildings, addRunwayHangar, warmFlightWoods} from './campus-scenery.js';
+import {addLaunchpad, landMaskRows, warmLandMask} from './launchpad-scenery.js';
 import {addSurveyMarkers} from './survey-markers.js';
 import {addRunwayMarkings} from './runway-scenery.js';
 import {RUNWAY} from './runway-navigation.js';
 import {launchSiteOrientation, surfaceOrientation} from './surface-frame.js';
 import {state} from './app-state.js';
+import {idleWork} from './idle-work.js';
 import {currentFlight, flightCenter} from './current-flight.js';
 import {sceneCore, mat, mainRenderQuality} from './scene.js';
 import {assets} from './asset-loader.js';
@@ -152,6 +153,19 @@ export let planetMaterial: ReturnType<typeof surfaceMaterial>,
   patchMaterial: ReturnType<typeof surfaceMaterial>;
 /** The world's own children of testWorld, once built; a flight adds its canopies and debris after them. */
 let worldObjects: Set<T.Object3D> | null = null;
+/** The campus on its way into the world, a piece at a time while no flight needs it. */
+let placingCampus: Generator<void, void, void> | null = null;
+function* placing(site: T.Group, runway: T.Group, model: T.Group): Generator<void, void, void> {
+  yield* addingPadBuildings(site, model);
+  yield;
+  addRunwayHangar(runway, model);
+  campus = 'added';
+  placingCampus = null;
+}
+/** A flight begins: what is left of it at once, behind the veil. */
+function finishCampus(): void {
+  while (placingCampus && !placingCampus.next().done);
+}
 /** Adds the campus buildings once their model has loaded; a failed load is tried again at the next flight. */
 function addCampus() {
   if (campus !== 'missing') return;
@@ -162,9 +176,15 @@ function addCampus() {
   void loadCampus()
     .then(model => {
       if (site !== groundFacilities || site.parent !== testWorld) return;
-      addPadBuildings(site, model);
-      addRunwayHangar(runway, model);
-      campus = 'added';
+      const work = placing(site, runway, model);
+      placingCampus = work;
+      if (state.flight) finishCampus();
+      else
+        idleWork(left => {
+          do if (placingCampus !== work || work.next().done) return true;
+          while (left() > 0);
+          return false;
+        });
     })
     .catch(error => {
       if (site === groundFacilities) campus = 'missing';
@@ -186,12 +206,14 @@ export function buildTestWorld(time: number) {
       }
     placeMoons(time);
     addCampus();
+    finishCampus();
     return;
   }
   // Whatever buildTestWorldStep has not built yet, in one go.
   building ??= worldStages(time);
   while (!building.next().done);
   building = undefined;
+  finishCampus();
   placeMoons(time);
 }
 /** The stages of the build, between two of which the background build lets frames through. */
@@ -278,6 +300,9 @@ function* worldStages(time: number): Generator<void, void, void> {
   rocks = moonRocks(tier, MOON_NOISE_FRAME);
   if (rocks) testWorld.add(rocks.mesh);
   yield;
+  // (Where the land is, for the grass: some rows at a time.)
+  while (!landMaskRows(4)) yield;
+  yield;
   addLaunchpad(groundFacilities, assets.get('launchpad'));
   yield;
   addSurveyMarkers(groundFacilities, assets);
@@ -302,6 +327,8 @@ function* worldStages(time: number): Generator<void, void, void> {
   addCampus();
   worldObjects = new Set(testWorld.children);
 }
+/** Whether the world of the flights has been built. */
+export const worldStands = (): boolean => !!worldObjects;
 /** Idle-time preparation for the first flight, safe to call every frame from the workshop. */
 export const warmFlightWorld = (): void => {
   warmNoise();

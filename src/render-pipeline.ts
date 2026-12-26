@@ -633,6 +633,34 @@ export class RenderPipeline {
       return Promise.resolve();
     }
   }
+  /**
+   * Makes the programs of the passes after the scene as the next picture will need them: that picture linked them itself and stood
+   * still for each.
+   */
+  passesAhead(): Promise<unknown> {
+    const {renderer, materials, triangle} = this;
+    if (!this.active) return Promise.resolve();
+    const {bloomLevels, ao} = this.ladder[this.governor.level],
+      blooms = bloomLevels > 0 && this.bloomStrength > 0,
+      occludes = ao && this.aoIntensity > 0 && this.depthUsable && this.quality.ao;
+    try {
+      const target = this.prepare(performance.now()),
+        make = (material: T.ShaderMaterial, to: T.WebGLRenderTarget | null) => {
+          renderer.setRenderTarget(to);
+          return compileReady(renderer, new T.Mesh(triangle.geometry, material), this.camera);
+        };
+      this.defineComposite(blooms, occludes);
+      return Promise.all([
+        ...(blooms ? [materials.prefilter, materials.down, materials.up] : []).map(m => make(m, target)),
+        ...(occludes ? [materials.ao, materials.aoBlur] : []).map(m => make(m, target)),
+        make(materials.composite, null)
+      ]);
+    } catch {
+      return Promise.resolve();
+    } finally {
+      renderer.setRenderTarget(null);
+    }
+  }
   /** Draws one frame of `scene` to the canvas. Target sizes follow the drawing buffer by themselves. */
   render(scene: T.Scene, camera: T.Camera, now = performance.now()): void {
     const {renderer} = this;
@@ -806,17 +834,8 @@ export class RenderPipeline {
     }
     const ao = this.occlusion(scene, camera, draw);
     const u = this.composite,
-      material = materials.composite,
-      defines: Record<string, string> = {};
-    if (levels > 0) defines.BLOOM = '';
-    if (ao) defines.AO = '';
-    if (ao && this.aoDebug) defines.AO_DEBUG = '';
-    if (this.sharpen > 0) defines.SHARPEN = '';
-    if (this.chromaticAberration > 0) defines.ABERRATION = '';
-    if (Object.keys(defines).join() !== Object.keys(material.defines).join()) {
-      material.defines = defines;
-      material.needsUpdate = true;
-    }
+      material = materials.composite;
+    this.defineComposite(levels > 0, !!ao);
     u.tScene.value = scene.texture;
     u.tBloom.value = levels > 0 ? mips[0].texture : null;
     u.texel.value.set(1 / scene.width, 1 / scene.height);
@@ -831,6 +850,18 @@ export class RenderPipeline {
     if (ao) u.aoSize.value.set(ao.width, ao.height);
     u.aoBright.value.set(...this.aoBright);
     draw(material, null);
+  }
+  private defineComposite(blooms: boolean, occludes: boolean): void {
+    const material = this.materials.composite,
+      defines: Record<string, string> = {};
+    if (blooms) defines.BLOOM = '';
+    if (occludes) defines.AO = '';
+    if (occludes && this.aoDebug) defines.AO_DEBUG = '';
+    if (this.sharpen > 0) defines.SHARPEN = '';
+    if (this.chromaticAberration > 0) defines.ABERRATION = '';
+    if (Object.keys(defines).join() === Object.keys(material.defines).join()) return;
+    material.defines = defines;
+    material.needsUpdate = true;
   }
   /** The blurred half-resolution occlusion buffer for this frame, or null when AO is off. */
   private occlusion(

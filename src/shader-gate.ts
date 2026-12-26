@@ -5,6 +5,7 @@
 // two screens keeps moving, and so does the page. Asked for by transition-veil.ts and by the frame loop when a
 // craft brings a material that was not drawn before.
 import * as T from 'three';
+import {castersOf} from './shadow-ahead.js';
 import type {LinkJob} from './link-ahead.js';
 import type {RenderPipeline} from './render-pipeline.js';
 
@@ -27,26 +28,25 @@ class These extends T.Object3D {
   }
   traverseVisible() {}
 }
-const frustum = new T.Frustum(),
-  toView = new T.Matrix4();
-/** What the renderer will draw of a scene. */
-function drawnOf(scene: T.Scene, camera: T.Camera): T.Object3D[] {
-  const found: T.Object3D[] = [];
-  camera.updateMatrixWorld();
-  scene.updateMatrixWorld();
-  frustum.setFromProjectionMatrix(
-    toView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
-    camera.coordinateSystem,
-    camera.reversedDepth
-  );
+const lightsOf = (scene: T.Scene): T.Light[] => {
+  const found: T.Light[] = [];
   scene.traverseVisible(o => {
-    if (!o.layers.test(camera.layers)) return;
-    if ((o instanceof T.Mesh || o instanceof T.Line || o instanceof T.Points) && o.frustumCulled)
-      if (!frustum.intersectsObject(o)) return;
-    found.push(o);
+    if (o instanceof T.Light) found.push(o);
   });
   return found;
+};
+/** What the renderer may draw of a scene, whichever way one looks: what lies behind the camera is mirrored in the craft at once. */
+function drawnOf(scene: T.Scene, camera: T.Camera): T.Object3D[] {
+  const found: T.Object3D[] = [];
+  scene.traverseVisible(o => {
+    if (o.layers.test(camera.layers)) found.push(o);
+  });
+  for (const soon of coming) found.push(...soon());
+  return found;
 }
+/** What is not to be seen yet and comes with the first press of a key: the fire of the engines, its light on the ground. */
+const coming: (() => readonly T.Object3D[])[] = [];
+export const drawnSoon = (objects: () => readonly T.Object3D[]): void => void coming.push(objects);
 const kept = new Set<number>();
 /**
  * three.js throws a program away with the last material that uses it, and a craft's materials come and go with every
@@ -77,6 +77,15 @@ export class LitAs extends T.Scene {
     this.lights.forEach(callback);
   }
 }
+/** Whether an object is drawn with one of the great programs: a craft's skin or livery, the ground of a world. */
+function isLarge(o: T.Object3D): boolean {
+  if (!(o instanceof T.Mesh)) return false;
+  const material: unknown = o.material;
+  return (
+    material instanceof T.Material &&
+    /^(craft-skin|part-|body-)|-livery/.test(material.customProgramCacheKey())
+  );
+}
 /**
  * A job for the queue of link-ahead.ts: makes the programs of everything under `roots` as they will be drawn in
  * `scene`, a material a turn. `roots` is asked again until it has an answer.
@@ -104,18 +113,25 @@ export function warmJob(
           seen.add(key);
           found.push(o);
         });
-      left = found;
+      // (Taken from the end: small ones first.)
+      left = found.sort((a, b) => Number(isLarge(b)) - Number(isLarge(a)));
     }
     const next = left.pop(),
       within = scene;
     if (!next) return 'done';
-    return () => {
-      const ready = pipeline.compileAsync(new These([next]), camera, within);
-      keepPrograms(renderer);
-      return ready;
+    return {
+      large: isLarge(next),
+      begin: () => {
+        const ready = pipeline.compileAsync(new These([next]), camera, within);
+        keepPrograms(renderer);
+        return ready;
+      }
     };
   };
 }
+/** Something every picture that waits needs besides, as things stand then: passes of its own a scene is drawn with. */
+const passes: (() => Promise<unknown> | undefined)[] = [];
+export const withPasses = (make: () => Promise<unknown> | undefined): void => void passes.push(make);
 /** The next picture shows something new. */
 export function awaitShaders() {
   wanted = true;
@@ -149,7 +165,15 @@ export function drawWhenReady(
     alongside = [];
     void Promise.all([
       pipeline.compileAsync(new These(drawnOf(scene, camera)), camera, scene),
-      ...more.map(make => make())
+      // (In the scene's light, without its fog: so three.js draws a shadow map.)
+      pipeline.compileAsync(
+        new These(castersOf(scene, camera)),
+        camera,
+        new LitAs(lightsOf(scene), null, null)
+      ),
+      pipeline.passesAhead(),
+      ...more.map(make => make()),
+      ...passes.map(make => make())
     ]).then(go, go);
     setTimeout(go, PATIENCE_MS);
     return;

@@ -113,7 +113,11 @@ async function measure(view: View, frames: RollingSamples): Promise<CourseRow> {
   const {pipeline, renderer} = sceneCore();
   await nextFrame();
   await wait(60);
-  const watch = watchStops(renderer.getContext()),
+  const watch = watchStops(renderer.getContext(), [
+      {of: renderer, key: 'compile', name: 'compile'},
+      {of: renderer, key: 'render', name: 'render'},
+      {of: renderer.shadowMap, key: 'render', name: 'shadows'}
+    ]),
     began = performance.now();
   if (view.at === 'hall') enterHall(view);
   else takeOff(view);

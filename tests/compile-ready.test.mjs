@@ -89,3 +89,52 @@ test('nobody waits for compileAsync of three.js itself', () => {
       assert.equal(on, 'pipeline', file);
   assert.match(String(RenderPipeline.prototype.compileAsync), /compileReady/);
 });
+test('a browser that does not say when a program is linked is asked by a fence, once a program', async () => {
+  class WebGLProgram {}
+  class WebGL2RenderingContext {
+    SYNC_GPU_COMMANDS_COMPLETE = 1;
+    SYNC_STATUS = 2;
+    SIGNALED = 3;
+    fences = 0;
+    passed = false;
+    fenceSync() {
+      this.fences++;
+      return {};
+    }
+    flush() {}
+    isContextLost() {
+      return false;
+    }
+    getSyncParameter() {
+      return this.passed ? this.SIGNALED : 0;
+    }
+    deleteSync() {}
+  }
+  Object.assign(globalThis, {WebGLProgram, WebGL2RenderingContext});
+  try {
+    const all = materials(),
+      gl = new WebGL2RenderingContext(),
+      used = [],
+      shared = {program: new WebGLProgram()},
+      renderer = {
+        compile: () => new Set(all),
+        properties: {get: () => ({currentProgram: shared})},
+        extensions: {has: () => false},
+        getContext: () => gl,
+        state: {useProgram: p => used.push(p)}
+      },
+      first = watched(compileReady(renderer, root, camera)),
+      second = watched(compileReady(renderer, root, camera));
+    await pause(60);
+    assert.ok(!first.done && !second.done, 'the driver is not through');
+    assert.deepEqual(used, [shared.program], 'taken up once, so that the driver finishes it');
+    gl.passed = true;
+    await pause(40);
+    assert.ok(first.done && second.done);
+    await compileReady(renderer, root, camera);
+    assert.equal(gl.fences, 1, 'known from then on');
+  } finally {
+    delete globalThis.WebGLProgram;
+    delete globalThis.WebGL2RenderingContext;
+  }
+});

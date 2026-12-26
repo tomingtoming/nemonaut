@@ -400,6 +400,30 @@ export function trialPool(mesh: T.Mesh, material: T.Material): CraftPool {
   pool.settle();
   return pool;
 }
+/** Lane D: copies the meshes under `root` into pools that are thrown away: for a browser that has never run this (craft-ahead.ts). */
+export function* rehearsePools(root: T.Object3D): Generator<void, void> {
+  const pools = new Map<T.Material, CraftPool>(),
+    meshes: T.Mesh[] = [];
+  root.traverse(o => {
+    if (o instanceof T.Mesh && fits(o)) meshes.push(o);
+  });
+  try {
+    for (const mesh of meshes) {
+      const material = materialOf(mesh);
+      if (!material) continue;
+      let pool = pools.get(material);
+      if (!pool) pools.set(material, (pool = new CraftPool(material, layoutOf(material))));
+      const item = pool.join(paintOf(mesh));
+      pool.show(item, pool.admit(mesh.geometry));
+      pool.place(item, mesh.matrixWorld);
+      yield;
+    }
+    for (const pool of pools.values()) pool.settle();
+  } finally {
+    // (Its geometry only: the materials are the craft's.)
+    for (const pool of pools.values()) pool.dispose();
+  }
+}
 /** What the pools draw now: calls (one per pool and pass), ranges and triangles, and the bytes they hold. */
 export function poolCost() {
   const cost = {calls: 0, ranges: 0, triangles: 0, shadowCalls: 0, shadowTriangles: 0, bytes: 0};

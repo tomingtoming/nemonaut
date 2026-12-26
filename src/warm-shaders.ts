@@ -3,13 +3,15 @@
 import * as T from 'three';
 import {state} from './app-state.js';
 import {poolGroup, syncPools, trialPool} from './craft-batch.js';
-import {buildTestWorldStep, farWorlds, worldsAhead} from './flight-world.js';
+import {farWorlds, worldStands, worldsAhead} from './flight-world.js';
 import {hostLinks, linkAhead, type LinkJob} from './link-ahead.js';
 import {transitPending} from './transition-veil.js';
 import {liveryMaterial} from './livery.js';
 import {openingCraft} from './craft-ahead.js';
 import {sceneCore} from './scene.js';
-import {LitAs, shadersPending, warmJob} from './shader-gate.js';
+import {isPlume} from './engine-plume.js';
+import {flamePool} from './flight-lighting.js';
+import {LitAs, drawnSoon, shadersPending, warmJob, withPasses} from './shader-gate.js';
 import {BUILD} from './livery-look.js';
 import {SkinMaterial} from './skin-material.js';
 
@@ -42,7 +44,8 @@ export function warmShaders() {
     );
   linkAhead(
     warmJob(pipeline, renderer, camera, () => {
-      if (!buildTestWorldStep(state.universalTime)) return null;
+      // (Built in idle moments: app.ts.)
+      if (!worldStands()) return null;
       const lights: T.Light[] = [sun, ambient, new T.PointLight('#ffffff', 0, 0, 2)];
       for (const child of testWorld.children)
         child.traverseVisible(o => {
@@ -57,6 +60,16 @@ export function warmShaders() {
     })
   );
   linkAhead(linkWorlds(), {aloft: true});
+  drawnSoon(() => {
+    if (!state.flight) return [];
+    const fire: T.Object3D[] = [flamePool()];
+    craftRoot.traverse(o => {
+      if (isPlume(o)) fire.push(o);
+    });
+    return fire;
+  });
+  // (The clouds are marched in a pass of their own.)
+  withPasses(() => (state.flight ? state.flightScenery?.clouds?.ahead(renderer) : undefined));
 }
 const isFar = (o: T.Object3D): boolean => farWorlds().includes(o);
 /**
@@ -73,6 +86,6 @@ function linkWorlds(): LinkJob {
       next = worldsAhead(camera.position).find(o => !made.has(o));
     if (!next) return 'wait';
     made.add(next);
-    return () => pipeline.compileAsync(next, camera, scene);
+    return {large: true, begin: () => pipeline.compileAsync(next, camera, scene)};
   };
 }

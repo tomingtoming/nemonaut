@@ -9,6 +9,7 @@
 //  2. The march, each pixel's samples started at a different depth every frame.
 //  3. A blend with the frames before, taken from where the cloud was then.
 import * as T from 'three';
+import {compileReady} from './compile-ready.js';
 import {PLANET} from './planet.js';
 import {atmosphereGLSL, skyAmbientGLSL} from './atmosphere.js';
 import {
@@ -142,6 +143,27 @@ export class CloudPass {
     this.tier = tier;
     this.sky = sky;
   }
+  private built(renderer: T.WebGLRenderer): NonNullable<CloudPass['gpu']> {
+    return (this.gpu ??= this.build(renderer));
+  }
+  /** Makes the programs of the pass before the first picture with clouds needs them. */
+  ahead(renderer: T.WebGLRenderer): Promise<unknown> {
+    const {map, march, resolve, triangle, mapTarget, current, camera} = {
+        ...this.built(renderer),
+        camera: new T.Camera()
+      },
+      before = renderer.getRenderTarget();
+    try {
+      return Promise.all(
+        [map, march, resolve].map(material => {
+          renderer.setRenderTarget(material === map ? mapTarget : current);
+          return compileReady(renderer, new T.Mesh(triangle.geometry, material), camera);
+        })
+      );
+    } finally {
+      renderer.setRenderTarget(before);
+    }
+  }
   private build(renderer: T.WebGLRenderer): NonNullable<CloudPass['gpu']> {
     const steps = cloudPassSteps(this.tier),
       head = `#define ATMO_STEPS 4\n#define CLOUD_OCTAVES 3\n#define CLOUDS\n#define CLOUD_MAP\n#define CLOUD_PASS\n#define CLOUD_STEPS ${Math.max(steps, 1)}\n`,
@@ -198,7 +220,7 @@ export class CloudPass {
     const steps = cloudPassSteps(this.tier),
       weight = submerged || !steps ? 0 : 1 - T.MathUtils.smoothstep(altitude, FADE_FROM, FADE_TO);
     cloudView.cloudPass.value = cloudView.cloudMapK.value = cloudView.cloudNearK.value = 0;
-    const gpu = (this.gpu ??= this.build(renderer));
+    const gpu = this.built(renderer);
     if (submerged || altitude > MAP_TO || !(camera instanceof T.PerspectiveCamera)) {
       this.past = null;
       return;

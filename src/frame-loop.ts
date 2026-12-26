@@ -47,6 +47,7 @@ import {setGimbal} from './actuators.js';
 import {updateDetail} from './detail-levels.js';
 import {hiddenIn, shellAbout, stowedLeg} from './enclosed.js';
 import {updateStowedLeg} from './leg-stow.js';
+import {frameParts} from './frame-parts.js';
 import {awaitShaders, drawWhenReady, pictureShown, shadersPending} from './shader-gate.js';
 import {syncPools} from './craft-batch.js';
 import {engineShrouds, syncEngineShrouds, drawnGimbal, type EngineShroudSpec} from './engine-shrouds.js';
@@ -208,6 +209,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
   /** The warp line without its numbers, as last written. */
   let warpLineKind = '';
   let shownHeat: 'ok' | 'warning' | 'over' = 'ok';
+  let shownFlight: object | null = null;
   let shownMode: 'centre' | 'flight' | 'workshop' | null = null;
   function animate(now: number) {
     requestAnimationFrame(animate);
@@ -216,6 +218,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       state.last = now;
       return;
     }
+    frameParts.mark?.('start');
     const mode = state.atCenter ? 'centre' : state.flight ? 'flight' : 'workshop';
     metrics.frame(mode);
     const {pipeline, renderer, scene, viewport, camera, controls, ambient, sun, craftRoot} = sceneCore(),
@@ -223,8 +226,11 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, flightPause, deliveryPanel} = flightPanels(),
       gameAudio = flightAudio();
     // A scene change loads and compiles for a while: the frame-time governors skip those frames.
-    if (mode !== shownMode) {
+    if (mode !== shownMode || shownFlight !== state.flight) {
+      // (What a new place or another flight is drawn with is linked beside the page, not in its first picture.)
+      if (mode !== 'centre') awaitShaders();
       shownMode = mode;
+      shownFlight = state.flight;
       pipeline.settle(now);
       state.centerView?.pipeline.settle(now);
     }
@@ -781,6 +787,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
           body.radius + groundHeight(camera.position, state.flight.universalTime, body)
         );
     }
+    frameParts.mark?.('hands');
     if (!state.flight) updatePlacementCopies();
     showAside(!state.flight && !showing(), asideInHand());
     updateShapeHandles();
@@ -789,6 +796,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     updateGearStrip(now);
     fadeRest();
     updateReferences();
+    frameParts.mark?.('warm');
     if (!state.flight) warmFlightWorld();
     /** The world and its light for where the camera is; `whole` with what the craft mirrors. */
     const settleWorld = (universalTime: number, whole: boolean) => {
@@ -806,8 +814,10 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       if (state.flightScenery)
         lightFlight(pipeline, scene, sun, ambient, camera, universalTime, controls.target);
     };
+    frameParts.mark?.('world');
     if (state.flight) settleWorld(state.flight.universalTime, true);
     if (!state.flight || !state.flightScenery) lightWorkshop(pipeline, scene);
+    frameParts.mark?.('marks');
     if (highlight.visible) highlight.update();
     if (partHover.visible) {
       craftRoot.updateWorldMatrix(true, true);
@@ -816,11 +826,14 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     deliveryPanel.updateMarker(camera, viewport.clientWidth, viewport.clientHeight);
     placeRunwayMark(camera, viewport.clientWidth, viewport.clientHeight);
     economise(now);
+    frameParts.mark?.('levels');
     updateDetail(camera, viewport.clientHeight, unseen());
+    frameParts.mark?.('pools');
     // A craft of another make: its materials are made ready before it is shown.
     if (syncPools(scene, craftRoot, camera, now)) awaitShaders();
     if (state.flight)
       state.flightScenery?.mirrorPlace({scene, camera, sun, around: viewMoonGround}, sceneCore().testWorld);
+    frameParts.mark?.('light');
     nearShadow(
       sun,
       camera,
@@ -829,12 +842,14 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       !state.flight
     );
     if (!state.flight) restingShadow(sun, camera, scene);
+    frameParts.mark?.('second');
     if (!shadersPending()) updateSecondView(now);
     const surveyed = state.flight,
       shot =
         surveyed && !shadersPending() && !flightPause.paused
           ? shotDue(surveyed, Number($('#warp', 'select').value), now)
           : null;
+    frameParts.mark?.('picture');
     // A picture of a probe is drawn in place of this frame's: the canvas keeps the one before.
     if (surveyed && shot)
       takePicture(
@@ -843,6 +858,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         now
       );
     else drawWhenReady(pipeline, renderer, scene, camera, now);
+    frameParts.mark?.('');
   }
   requestAnimationFrame(animate);
 }

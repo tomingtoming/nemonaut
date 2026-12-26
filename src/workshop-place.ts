@@ -144,7 +144,7 @@ export function warmPlacement(): void {
     const {scene, camera, pipeline} = sceneCore(),
       batch = new T.Group(),
       mesh = meshes.pop();
-    if (mesh) return () => pipeline.compileAsync(mesh, camera, scene);
+    if (mesh) return {begin: () => pipeline.compileAsync(mesh, camera, scene)};
     if (!warmKept.length) {
       // The overlays of a placement, hidden until the first part is picked: node markers, the outlines of
       // the selected and the hovered part, the symmetry copies.
@@ -166,7 +166,7 @@ export function warmPlacement(): void {
     batch.traverse(o => {
       if (o instanceof T.Mesh || o instanceof T.Line) meshes.push(o.children.length ? o.clone(false) : o);
     });
-    return () => Promise.resolve();
+    return {begin: () => Promise.resolve()};
   });
 }
 /** How many copies: the toolbar's choice; the halves of a fairing always come as two, face to face. */

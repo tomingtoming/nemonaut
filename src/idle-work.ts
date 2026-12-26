@@ -57,6 +57,9 @@ function listen(): void {
   for (const type of ['pointermove', 'wheel', 'keydown', 'input', 'touchmove'])
     addEventListener(type, touched, options);
 }
+let spent = 0;
+/** What the turns have taken of the page's thread in all, ms. */
+export const idleSpent = (): number => spent;
 /** Milliseconds since the player last did something; 0 with a button or a finger down. */
 export const sinceInput = (): number => (pointersDown > 0 ? 0 : performance.now() - lastInput);
 /** True while the player is using the controls or a holder asks for the frames. */
@@ -85,6 +88,7 @@ function turn(deadline?: IdleDeadline): void {
       queueMicrotask(serve);
     } else {
       work(left);
+      spent += performance.now() - start;
       arm();
     }
   };

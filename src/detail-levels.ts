@@ -291,6 +291,46 @@ function smallAs(model: Model, pixels: number): T.BufferGeometry | undefined {
   const cells = (pixels / smallest) * FAR_CELLS.far;
   return standIn(model, cells < FAR_CELLS.dot ? 'dot' : cells < FAR_CELLS.tiny ? 'tiny' : 'far');
 }
+/** What casts the shadow of a loaded mesh that is drawn at so many pixels to a metre: itself, or a plainer one. */
+function castAs(model: Model, away: number, pressed: number): T.BufferGeometry | undefined {
+  const {tier} = mainRenderQuality(),
+    // Half a cell off: from near by one would see it.
+    rough = (((0.5 * model.size) / SHADOW_CELLS[tier]) * away) / pressed;
+  return rough < SLACK.rough[tier]
+    ? standIn(model, 'shadow')
+    : rough < SLACK.rough[tier] * NEARER
+      ? standIn(model, 'near')
+      : undefined;
+}
+/**
+ * Lane D: makes what the parts under `root` will be drawn as, seen from where the camera is now, a mesh a step: a craft that is made
+ * ahead (craft-ahead.ts) has it all at hand in its first picture.
+ */
+export function* levelsAhead(
+  root: T.Object3D,
+  camera: T.PerspectiveCamera,
+  height: number
+): Generator<void, void> {
+  const perRadian = height / (2 * Math.tan(T.MathUtils.degToRad(camera.fov) / 2)),
+    pressed = Math.min(2, smallest / FAR_PIXELS);
+  for (const d of [...drawn]) {
+    if (d.root.parent !== root) continue;
+    const distance = Math.max(d.radius * 0.5, d.root.getWorldPosition(place).distanceTo(camera.position)),
+      away = perRadian / Math.max(0.3, distance - d.radius);
+    if (d.levels)
+      for (const slack of [SLACK.shown, SLACK.shadow]) {
+        const level = coarsest(d.levels.error, slack / away);
+        if (d.levels.made[level]) continue;
+        d.levels.make(level);
+        yield;
+      }
+    for (const {mesh, model} of d.plain) {
+      if (mesh.castShadow) castAs(model, away, pressed);
+      smallAs(model, model.size * away);
+      yield;
+    }
+  }
+}
 /** Chooses the level of every part for this frame; `height` is the picture's, in pixels. */
 export function updateDetail(
   camera: T.PerspectiveCamera,
@@ -363,15 +403,8 @@ export function updateDetail(
         p.model = modelOf(geometry, d.longest);
       }
       if (p.mesh.castShadow) {
-        const {model} = p,
-          // Half a cell off: from near by one would see it.
-          rough = (((0.5 * model.size) / SHADOW_CELLS[tier]) * away) / pressed;
-        p.drawn.shadow =
-          rough < SLACK.rough[tier]
-            ? standIn(model, 'shadow')
-            : rough < SLACK.rough[tier] * NEARER
-              ? standIn(model, 'near')
-              : undefined;
+        const {model} = p;
+        p.drawn.shadow = castAs(model, away, pressed);
         // On `low` a piece of a few pixels casts none.
         if (tier === 'low' && model.size * away < 9) p.drawn.shadow = null;
         else shadows += trianglesOf(p.drawn.shadow ?? model.own);
