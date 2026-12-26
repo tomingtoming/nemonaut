@@ -16,6 +16,7 @@ import {isStackEnd} from './node-pick.js';
 import {closedEnd} from './shape-fit.js';
 import {$, errorMessage, notify} from './ui-common.js';
 import {playerName} from './player-name.js';
+import {savePicture} from './save-picture.js';
 
 /** Seconds a move of the camera takes. */
 const GLIDE = 0.28;
@@ -217,7 +218,7 @@ export function takePhoto(): void {
     notify('まず機体を組み立ててください');
     return;
   }
-  const {scene, camera, pipeline, canvas, markers, viewport} = sceneCore(),
+  const {scene, camera, pipeline, canvas, markers} = sceneCore(),
     {highlight, partHover, clash, placementCopies} = selectionOverlays(),
     {gizmo, comMarker, aeroMarker} = editorMarkers(),
     {interferenceOverlay} = workshopOverlays(),
@@ -261,21 +262,7 @@ export function takePhoto(): void {
   } finally {
     for (const o of shown) o.visible = true;
   }
-  viewport.classList.add('photoFlash');
-  setTimeout(() => viewport.classList.remove('photoFlash'), 220);
-  sheet.toBlob(image => {
-    if (!image) {
-      notify('写真を作れませんでした');
-      return;
-    }
-    const a = document.createElement('a'),
-      url = URL.createObjectURL(image);
-    a.href = url;
-    a.download = (name.replace(/[^\p{L}\p{N}_-]/gu, '_') || 'craft') + '.png';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    notify('写真を保存しました · ' + a.download);
-  });
+  savePicture(sheet, name);
 }
 /** The 視点 button and its list of views; on touch the list stands in the ☰ menu (phone-ui.ts). */
 export function mountWorkshopView(lookAt: () => void, reference: () => void): void {
@@ -286,7 +273,7 @@ export function mountWorkshopView(lookAt: () => void, reference: () => void): vo
   const photo = document.createElement('button');
   photo.type = 'button';
   photo.id = 'photoButton';
-  photo.title = '写真をとる：パネルや印のない絵をPNGで保存します';
+  photo.title = '写真をとる：パネルや印のない絵をPNGで保存します F1';
   photo.setAttribute('aria-label', '写真をとる');
   photo.innerHTML =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.6"/></svg>';
@@ -322,7 +309,7 @@ export function mountWorkshopView(lookAt: () => void, reference: () => void): vo
     ['機体全体', 'F', 'いまの角度のまま、機体全体が入るところへ', frameCraft],
     ['機体をながめる', 'L', 'パネルをしまい、ゆっくり回して見ます。光もえらべます', lookAt],
     ['下絵', '', '三面図や写真を機体のうしろに置いて、なぞります', reference],
-    ['写真をとる', '', 'パネルや印のない絵をPNGで保存します', takePhoto],
+    ['写真をとる', 'F1', 'パネルや印のない絵をPNGで保存します', takePhoto],
     ['パネルをかくす', 'H', 'もう一度 H か Esc でもどります', hideInterface]
   ] as const) {
     const b = document.createElement('button');

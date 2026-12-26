@@ -10,38 +10,65 @@ export interface ScopePoint {
   y: number;
 }
 /**
- * The offset and its rate toward the right hand of the craft that faces the port. The guidance counts along the
- * port's own +X, which is to the left for whoever looks at its face with its top up.
+ * The angle from the target port's top to the pilot's own, in the plane of the port, toward the pilot's left: the craft
+ * may face the port rolled any way. With the port on the nose up is where the navball has it; a port that looks
+ * elsewhere is looked through as if the head were turned there the short way.
  */
-export const portSide = (g: Pick<PortGuide, 'horizontal' | 'horizontalSpeed'>) => ({
-  offset: -g.horizontal,
-  rate: -g.horizontalSpeed
-});
-export function portScope(g: PortGuide): {scale: number; current: ScopePoint; future: ScopePoint} {
-  const scale =
-    0.5 *
-    2 **
-      Math.max(
-        0,
-        Math.ceil(Math.log2(Math.max(0.5, Math.abs(g.horizontal) * 1.25, Math.abs(g.vertical) * 1.25) / 0.5))
-      );
-  const side = portSide(g);
+export function pilotRoll(
+  f: {q: T.Quaternion; rocketAxes: boolean; instrumentRotation: T.Quaternion},
+  g: {own: {normal: T.Vector3}; right: T.Vector3; top: T.Vector3}
+): number {
+  const own = f.q.clone().multiply(f.instrumentRotation),
+    nose = new T.Vector3(0, f.rocketAxes ? 1 : 0, f.rocketAxes ? 0 : 1).applyQuaternion(own),
+    up = new T.Vector3(0, f.rocketAxes ? 0 : 1, f.rocketAxes ? -1 : 0).applyQuaternion(own);
+  // (To a port at the very tail the head turns to the side: up stays up.)
+  if (nose.dot(g.own.normal) > -0.99)
+    up.applyQuaternion(new T.Quaternion().setFromUnitVectors(nose, g.own.normal.clone().normalize()));
+  const left = up.dot(g.right),
+    high = up.dot(g.top);
+  return Math.hypot(left, high) > 0.1 ? Math.atan2(left, high) : 0;
+}
+/**
+ * The offset from the port's axis and its rate as the pilot sees them: to the right hand and up. The guidance counts
+ * along the port's own +X, which is to the left for whoever looks at its face with its top up.
+ */
+export const portSide = (g: PortGuide, roll = 0) => {
+  const cos = Math.cos(roll),
+    sin = Math.sin(roll),
+    right = (left: number, up: number) => up * sin - left * cos,
+    high = (left: number, up: number) => up * cos + left * sin;
+  return {
+    offset: right(g.horizontal, g.vertical),
+    rate: right(g.horizontalSpeed, g.verticalSpeed),
+    up: high(g.horizontal, g.vertical),
+    climb: high(g.horizontalSpeed, g.verticalSpeed)
+  };
+};
+export function portScope(g: PortGuide, roll = 0): {scale: number; current: ScopePoint; future: ScopePoint} {
+  const side = portSide(g, roll),
+    scale =
+      0.5 *
+      2 **
+        Math.max(
+          0,
+          Math.ceil(Math.log2(Math.max(0.5, Math.abs(side.offset) * 1.25, Math.abs(side.up) * 1.25) / 0.5))
+        );
   const project = (x: number, y: number): ScopePoint => ({
     x: 110 + T.MathUtils.clamp((x / scale) * 60, -90, 90),
     y: 80 - T.MathUtils.clamp((y / scale) * 60, -60, 60)
   });
   return {
     scale,
-    current: project(side.offset, g.vertical),
-    future: project(side.offset + side.rate * 5, g.vertical + g.verticalSpeed * 5)
+    current: project(side.offset, side.up),
+    future: project(side.offset + side.rate * 5, side.up + side.climb * 5)
   };
 }
-export function drawPortScope(canvas: HTMLCanvasElement, g: PortGuide): void {
+export function drawPortScope(canvas: HTMLCanvasElement, g: PortGuide, roll = 0): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw Error('2D描画を初期化できません');
-  const {scale, current, future} = portScope(g);
+  const {scale, current, future} = portScope(g, roll);
   canvas.title =
-    '橙：自機ポートのずれ。水色矢印：現在の横速度で5秒進んだ位置（重力・噴射は含まない）。J/L・U/Oで矢印を短くしてから中央へ';
+    '橙：自機ポートのずれ。水色矢印：現在の横速度で5秒進んだ位置（重力・噴射は含まない）。J/L・K/Iで矢印を短くしてから中央へ';
   ctx.fillStyle = '#14232a';
   ctx.fillRect(0, 0, 220, 160);
   ctx.strokeStyle = '#64818b';

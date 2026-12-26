@@ -446,7 +446,7 @@ const SCENES = [
     example: ['practice', 'rcs'],
     environment: 'orbit',
     keys: ['r'],
-    down: ['i', 'j'],
+    down: ['h', 'j'],
     wait: 1,
     camera: {distance: 9, elevation: 20, azimuth: 50}
   },

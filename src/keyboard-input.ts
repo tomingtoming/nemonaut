@@ -21,6 +21,7 @@ import {
   onNothing,
   tabGoesRound
 } from './flight-keyboard.js';
+import {keyFree, rcsState} from './rcs-keys.js';
 import {wireKeyboardReturn} from './keyboard-return.js';
 import {stepWarp} from './warp-gate.js';
 import {fireGroup} from './action-groups-ui.js';
@@ -228,11 +229,13 @@ export function wireKeyboard() {
     if (e.repeat) return;
     if (state.flight) {
       if (e.code === toggleRcs.code) $('#' + toggleRcs.input, 'input').click();
-      if (e.code === armChutes.code) $('#' + armChutes.button, 'button').click();
+      // Out of the air with the RCS on H and N push the craft (rcs-keys.ts).
+      const own = keyFree(e.code, rcsState(state.flight));
+      if (own && e.code === armChutes.code) $('#' + armChutes.button, 'button').click();
       if (e.code === stageKey) stage();
       if (e.code === wheelBrake.code) $('#' + wheelBrake.button, 'button').click();
       if (e.code === flapControl.code) $('#' + flapControl.button, 'button').click();
-      if (e.code === spoilerControl.code) $('#' + spoilerControl.button, 'button').click();
+      if (own && e.code === spoilerControl.code) $('#' + spoilerControl.button, 'button').click();
       if (e.code === landingGear.code) $('#' + landingGear.button, 'button').click();
       if (e.code === solarWings.code) $('#' + solarWings.button, 'button').click();
       if (e.code === sasKey) $('#sas', 'button').click();

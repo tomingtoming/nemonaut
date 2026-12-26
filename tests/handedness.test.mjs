@@ -9,10 +9,16 @@ import {bodyUp} from '../dist/celestial.js';
 import {keyAxis, pitchKeys, rollCommand, yawCommand} from '../dist/flight-keyboard.js';
 import {manualTranslation} from '../dist/flight-input.js';
 import {hasFlightTraces, tellOnce, TOLD_KEY} from '../dist/handedness-notice.js';
+import {launchWorld} from '../dist/world-operations.js';
+import {flightFromWorld, worldFromFlight} from '../dist/world-save.js';
+import {loadFlight} from '../dist/flight-save.js';
+import {withRendezvousTarget} from '../dist/rendezvous-practice.js';
+import '../dist/sample-craft.js';
+import {pushesAhead, rcsState} from '../dist/rcs-keys.js';
 import {compassFrame, drawNavball} from '../dist/navigation.js';
 import {portGuidance} from '../dist/port-navigation.js';
 import {guideFromPort, operatePort, portWindowState, setPortTranslation} from '../dist/port-window.js';
-import {portScope, portSide} from '../dist/port-scope.js';
+import {pilotRoll, portScope, portSide} from '../dist/port-scope.js';
 import {presentAttitude, steeredDirection} from '../dist/steered-attitude.js';
 import {onSteeredWheels} from '../dist/vessel-controls.js';
 import {stickCodes} from '../dist/touch-flight.js';
@@ -103,73 +109,168 @@ test('A steers left on wheels too: also those of a craft flown along its stack',
     f.dispose();
   }
 });
-test('J pushes the craft to the left and L to the right', () => {
-  for (const name of ['rendezvous', 'rcs'])
-    for (const [code, sign] of [
-      ['KeyJ', -1],
-      ['KeyL', 1]
-    ]) {
-      const f = new Flight(preset(name), 'orbit'),
-        still = new Flight(preset(name), 'orbit');
-      try {
-        f.rcsEnabled = still.rcsEnabled = true;
-        const nose = new T.Vector3(0, +f.rocketAxes, +!f.rocketAxes).applyQuaternion(f.q),
-          top = new T.Vector3(0, +!f.rocketAxes, -f.rocketAxes).applyQuaternion(f.q),
-          right = nose.cross(top);
-        for (let i = 0; i < 60; i++) {
-          f.step(1 / 120, manualTranslation(new Set([code]), f.rocketAxes, 0, f.instrumentRotation));
-          still.step(1 / 120);
-        }
-        assert.ok(f.vel.clone().sub(still.vel).dot(right) * sign > 0.01, name + ' ' + code);
-      } finally {
-        f.dispose();
-        still.dispose();
-      }
+/** Which way a held key pushes a craft, against one left alone. */
+function push(make, code, seconds = 0.5) {
+  const f = make(),
+    still = make();
+  try {
+    const ahead = pushesAhead(rcsState(f)),
+      guide = f.portTranslationEnabled
+        ? portGuidance(f, f.dockingPorts.own, f.navigationTarget, f.dockingPorts.target)
+        : null,
+      roll = guide ? pilotRoll(f, guide) : 0;
+    assert.ok(ahead);
+    for (let i = 0; i < seconds * 120; i++) {
+      f.step(
+        1 / 120,
+        manualTranslation(new Set([code]), f.rocketAxes, 1, f.instrumentRotation, {ahead, roll})
+      );
+      still.step(1 / 120);
     }
-});
-test('at a port the scope and J/L count to the right hand of the craft that faces it', () => {
-  // The target's port looks at the approaching craft along +Y, its top along +Z.
-  const vessel = pos => ({
-      parts: [{id: 'p', type: 'dockingPort', p: [0, 0, 0], r: [0, 0, 0]}],
-      q: new T.Quaternion(),
-      omega: new T.Vector3(),
-      stats: {com: new T.Vector3()},
-      pos,
-      vel: new T.Vector3()
-    }),
-    looking = new T.Vector3(0, -1, 0),
-    right = looking.clone().cross(new T.Vector3(0, 0, 1)),
-    own = vessel(new T.Vector3(0, 5, 0).addScaledVector(right, 2));
-  own.q.setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI);
-  own.vel.addScaledVector(right, 0.1);
-  const g = portGuidance(own, 'p', vessel(new T.Vector3()), 'p');
-  assert.ok(portSide(g).offset > 1.9 && portSide(g).rate > 0.09);
-  assert.ok(portScope(g).current.x > 110 && portScope(g).future.x > portScope(g).current.x);
-});
-test('undocked and steered in the frame of the port, L moves the mark of the scope to the right', () => {
-  for (const [code, sign] of [
-    ['KeyJ', -1],
-    ['KeyL', 1]
-  ]) {
-    let f = new Flight(preset('docking'), 'orbit');
-    try {
-      f = operatePort(f, f.parts.find(p => p.dockPartner).id, 'undock');
-      const own = f.parts.find(p => p.type === 'dockingPort').id,
-        target = portWindowState(f, own).targets[0];
-      guideFromPort(f, own, target.id, {align: true});
-      setPortTranslation(f, own, target.id, true);
-      f.rcsEnabled = true;
-      const before = portSide(portGuidance(f, own, target.vessel, target.id)).rate;
-      for (let i = 0; i < 30; i++)
-        f.step(1 / 120, manualTranslation(new Set([code]), f.rocketAxes, 1, f.instrumentRotation));
-      const {rate} = portSide(portGuidance(f, own, f.navigationTarget, target.id));
-      assert.ok((rate - before) * sign > 0.02, `${code}: ${before} → ${rate}`);
-    } finally {
-      f.dispose();
-    }
+    return f.vel.clone().sub(still.vel);
+  } finally {
+    f.dispose();
+    still.dispose();
   }
+}
+/** Where on the ball the way a push goes is shown: over or under, left or right of the middle, or in it. */
+function onBall(f, way) {
+  const nose = new T.Vector3(0, +f.rocketAxes, +!f.rocketAxes)
+      .applyQuaternion(f.instrumentRotation)
+      .applyQuaternion(f.q),
+    along = way.dot(nose);
+  if (Math.abs(along) > 0.95) return along > 0 ? 'ahead' : 'back';
+  // Half way to the nose, where the ball shows it in front.
+  const mark = ball(f, {maneuver: way.clone().multiplyScalar(0.6).add(nose).normalize()})
+      .at('#4aa8ff')
+      .at(-1),
+    [x, y] = [mark[0] - 100, mark[1] - 100];
+  return Math.abs(x) > Math.abs(y) ? (x < 0 ? 'left' : 'right') : y < 0 ? 'top' : 'bottom';
+}
+const WAYS = {
+  KeyH: 'ahead',
+  KeyN: 'back',
+  KeyJ: 'left',
+  KeyL: 'right',
+  KeyK: 'top',
+  KeyI: 'bottom',
+  RcsAhead: 'ahead',
+  RcsBack: 'back'
+};
+/** An aircraft with thrusters about its middle, out of the air. */
+function spaceplane() {
+  const parts = preset('plane'),
+    body = parts.find(p => !p.parent);
+  for (const [i, x] of [-2, 2].entries())
+    parts.push({
+      id: 'rcs' + i,
+      type: 'rcs',
+      p: [body.p[0] + x, body.p[1], body.p[2]],
+      r: [0, 0, 0],
+      parent: body.id,
+      stage: 0
+    });
+  return parts;
+}
+const flown = (parts, heading, pitch, roll) => () => {
+  const f = new Flight(typeof parts === 'function' ? parts() : preset(parts), 'orbit');
+  f.sas = false;
+  f.rcsEnabled = true;
+  pose(f, heading, pitch, roll);
+  return f;
+};
+test('H and N, J and L, K and I push where the ball shows ahead and back, left and right, up and down', () => {
+  for (const [name, parts, axial] of [
+    ['a rocket', 'rendezvous', true],
+    ['a craft of thrusters', 'rcs', null],
+    ['an aircraft', spaceplane, false]
+  ])
+    for (const at of [
+      [90, 0, 0],
+      [200, 30, 70]
+    ])
+      for (const [code, side] of Object.entries(WAYS)) {
+        const make = flown(parts, ...at),
+          f = make();
+        try {
+          if (axial !== null) assert.equal(f.rocketAxes, axial, name);
+          const way = push(make, code);
+          assert.ok(way.length() > 0.01, name + ' ' + code);
+          assert.equal(onBall(f, way.normalize()), side, `${name} ${at} ${code}`);
+        } finally {
+          f.dispose();
+        }
+      }
 });
-
+/** Rolled about its port by `roll` degrees. */
+function rolled(f, roll) {
+  const {own, target} = f.dockingPorts;
+  f.q.premultiply(
+    new T.Quaternion().setFromAxisAngle(
+      portGuidance(f, own, f.navigationTarget, target).own.normal,
+      (roll * Math.PI) / 180
+    )
+  );
+  f.holdQ = f.q.clone();
+  f.rcsEnabled = f.portTranslationEnabled = true;
+  return f;
+}
+/** A tug with its port ahead, facing the port of its target. */
+const noseToPort = roll => () => {
+  const world = launchWorld(worldFromFlight(null, {universalTime: 0}), {
+    parts: preset('space-tug'),
+    name: 'tug',
+    environment: 'orbit'
+  });
+  return rolled(loadFlight(flightFromWorld(withRendezvousTarget(world, {close: true}))), roll);
+};
+/** Undocked from its twin: a probe whose port looks up, not ahead. */
+const topToPort = roll => () => {
+  let f = new Flight(preset('docking'), 'orbit');
+  f = operatePort(f, f.parts.find(p => p.dockPartner).id, 'undock');
+  const own = f.parts.find(p => p.type === 'dockingPort').id,
+    target = portWindowState(f, own).targets[0];
+  guideFromPort(f, own, target.id, {align: true});
+  setPortTranslation(f, own, target.id, true);
+  return rolled(f, roll);
+};
+test('at the port too, however the craft is rolled, and the mark of the scope goes the same way', () => {
+  for (const [name, start, sides] of [
+    ['port ahead', noseToPort, WAYS],
+    // Looked through the port on its top: ahead is up on the ball, and up is what lies behind.
+    ['port on top', topToPort, {...WAYS, KeyH: 'top', KeyN: 'bottom', KeyK: 'back', KeyI: 'ahead'}]
+  ])
+    for (const roll of [0, 90, 200, -50])
+      for (const code of ['KeyH', 'KeyN', 'KeyJ', 'KeyL', 'KeyK', 'KeyI']) {
+        const make = start(roll),
+          f = make(),
+          told = `${name} ${roll} ${code}`;
+        try {
+          const guide = () => portGuidance(f, f.dockingPorts.own, f.navigationTarget, f.dockingPorts.target),
+            angle = pilotRoll(f, guide()),
+            before = guide(),
+            seen = portScope(before, angle),
+            way = push(make, code, 0.25);
+          assert.ok(way.length() > 0.01, told);
+          assert.equal(onBall(f, way.clone().normalize()), sides[code], told);
+          f.vel.add(way.setLength(0.05));
+          const after = portScope(guide(), angle),
+            x = after.future.x - seen.future.x,
+            y = seen.future.y - after.future.y,
+            closing = guide().closing - before.closing;
+          if (code === 'KeyH' || code === 'KeyN')
+            assert.ok(closing * (code === 'KeyH' ? 1 : -1) > 0.04, told + ' closing ' + closing);
+          else
+            assert.equal(
+              Math.abs(x) > Math.abs(y) ? (x < 0 ? 'left' : 'right') : y > 0 ? 'top' : 'bottom',
+              WAYS[code],
+              `scope ${told} ${x} ${y}`
+            );
+        } finally {
+          f.dispose();
+        }
+      }
+});
 /** Draws the ball and reports where the letters, the marks (by colour), and the pixels stand. */
 function ball(f, extras = {}) {
   const w = 200,

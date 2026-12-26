@@ -3,6 +3,7 @@
 // control and targeting, the navigation readout with the navball, and the lunar transfer guide. app.ts calls
 // mountWarpGuard and wireFlightHud at their original places (each handler of wireFlightHud is the only one of
 // its element and event). Calls up into app.ts through app-hooks. No import-time side effects.
+import {chuteLetter, pushHelp, rcsState, spoilerLetter} from './rcs-keys.js';
 import {steeredDirection, steering} from './steered-attitude.js';
 import {announceWarp} from './warp-gate.js';
 import {coastAnchor} from './coast-flight.js';
@@ -284,7 +285,9 @@ function approachAdvice({distance, speed}: {distance: number; speed: number}, la
   if (landed) return '目標は地上にあります';
   if (distance > 20000) return '遠いので、軌道マップで接近を計画します';
   return distance < 1000 && speed < 20
-    ? 'SAS「相対逆行」で整列後 I でRCS噴射'
+    ? document.body.classList.contains('touch')
+      ? 'SAS「相対逆行」で整列後、RCSを入れて「前へ」で噴射'
+      : 'SAS「相対逆行」で整列後、RCSを入れて（R）H で噴射'
     : 'SAS「相対逆行」で整列後、主エンジンで減速';
 }
 export function updateNavigation() {
@@ -292,6 +295,7 @@ export function updateNavigation() {
   updateDocking();
   const fl = currentFlight(),
     resolved = fl.navigationTarget,
+    rcs = rcsState(fl),
     relative = relativeState(fl, resolved);
   // Refreshed four times a second: each text is written only when it changed (setText), so an unchanged
   // HUD costs no layout and, in English, no translation pass.
@@ -328,11 +332,16 @@ export function updateNavigation() {
     $('#targetDetail', 'small'),
     relative && fl.portTranslationEnabled ? 'ポート基準の並進中 · 右のポート誘導で接近' : detail
   );
-  setText(
-    $('#translationHelp', 'span'),
-    fl.portTranslationEnabled
-      ? 'RCS並進: I/K 接近・離脱 · J/L 左右 · U/O 上下（目標ポート基準）'
-      : 'RCS並進: I/K 前後 · J/L 左右 · U/O 上下（機体軸）'
+  setText($('#translationHelp', 'span'), pushHelp(rcs, fl.portTranslationEnabled));
+  // Their letters go while H and N push the craft; a phone has no keys.
+  const touch = document.body.classList.contains('touch'),
+    chute = touch ? '' : chuteLetter(rcs),
+    spoiler = spoilerLetter(rcs);
+  setText($('#armChutes', 'button'), 'パラシュート待機' + (chute && ' ' + chute));
+  setTitle(
+    $('#spoilers', 'button'),
+    (spoiler && spoiler + ' · ') +
+      'スポイラー：格納 → 待機（接地・推力0で自動展開）→ 展開（スピードブレーキ）'
   );
   if ($('#clearTarget', 'button').hidden !== !relative) $('#clearTarget', 'button').hidden = !relative;
   const maneuver = updateFlightReadouts(fl),

@@ -12,7 +12,7 @@ test('precision changes manual attitude without changing drive or translation in
 });
 
 test('manual translation maps vessel axes while port commands stay in the selected port frame', () => {
-  const keys = new Set(['KeyI', 'KeyJ', 'KeyO']);
+  const keys = new Set(['KeyH', 'KeyJ', 'KeyI']);
   const port = {portForward: 0.25, portRight: 0.25, portUp: -0.25};
   assert.deepEqual(manualTranslation(keys, false, 0.25), {
     ...port,
@@ -26,7 +26,7 @@ test('manual translation maps vessel axes while port commands stay in the select
     translateY: 1,
     translateZ: 1
   });
-  const up = manualTranslation(new Set(['KeyU']), true, 0);
+  const up = manualTranslation(new Set(['KeyK']), true, 0);
   assert.equal(up.translateZ, -1);
   assert.equal(up.portUp, 0);
 });

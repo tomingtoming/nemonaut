@@ -3,9 +3,10 @@
 // initDockingUi and wireDockingPorts at their original places. Calls up into app.ts through app-hooks. The
 // pilot object is plain state; no import-time side effects on the DOM.
 import {DockingAutopilot} from './docking-autopilot.js';
-import {acceptsFlightKey} from './flight-keyboard.js';
+import {acceptsFlightKey, forwardButtons, leftKeys, upKeys} from './flight-keyboard.js';
+import {isForwardKey, pushesAhead, rcsState} from './rcs-keys.js';
 import {selectDockingPorts} from './relative-navigation.js';
-import {drawPortScope} from './port-scope.js';
+import {drawPortScope, pilotRoll} from './port-scope.js';
 import {formatDistance} from './orbit-readout.js';
 import {portGuidance} from './port-navigation.js';
 import {lostPlans} from './maneuver-chain.js';
@@ -37,19 +38,16 @@ function uses(): DockingUiDeps {
 // Automatic docking (docking panel). A piloting key cancels it the moment it is pressed, even a
 // tap shorter than a physics step; camera, map, pause and view keys do not.
 export const dockingPilot = new DockingAutopilot();
-const PILOT_KEYS = new Set([
+const PILOT_KEYS: ReadonlySet<string> = new Set([
   'KeyW',
   'KeyA',
   'KeyS',
   'KeyD',
   'KeyQ',
   'KeyE',
-  'KeyI',
-  'KeyK',
-  'KeyJ',
-  'KeyL',
-  'KeyU',
-  'KeyO',
+  ...leftKeys,
+  ...upKeys,
+  ...forwardButtons,
   'KeyZ',
   'KeyX',
   'KeyC',
@@ -59,6 +57,9 @@ const PILOT_KEYS = new Set([
   'ShiftLeft',
   'ShiftRight'
 ]);
+/** Whether this key flies the craft: H and N only while they push it, not as parachutes and spoilers. */
+export const isPilotKey = (code: string, ahead: boolean): boolean =>
+  PILOT_KEYS.has(code) || (ahead && isForwardKey(code));
 const DOCKING_NEXT: Readonly<Record<string, string | undefined>> = {
   aligning: '待機点へ移動',
   routing: '待機点で静止',
@@ -86,13 +87,16 @@ export function initDockingUi(uses: DockingUiDeps) {
     e => {
       if (
         !dockingPilot.active ||
-        !PILOT_KEYS.has(e.code) ||
         !state.flight ||
+        !isPilotKey(e.code, pushesAhead(rcsState(state.flight))) ||
         !acceptsFlightKey(e.target, e.code) ||
         $('#modal', 'dialog').open
       )
         return;
-      dockingPilot.stop('cancelled', takeoverKey(e, false) || '操縦キー ' + e.code.replace(/^Key/, ''));
+      dockingPilot.stop(
+        'cancelled',
+        takeoverKey(e, false) || ('操縦キー ' + e.code.replace(/^Key|^Rcs.*/, '')).trim()
+      );
       state.dockingArmed = null;
       notify('自動ドッキング：手動操作で中止しました');
     },
@@ -158,7 +162,8 @@ export function updateDocking() {
   selectDockingPorts(docked, ownId && targetId ? ownId : null, ownId && targetId ? targetId : null);
   const guide = docked.dockingPorts ? portGuidance(docked, ownId, target, targetId) : null,
     status = guide && target ? dockingStatus(docked, ownId, target, targetId) : null;
-  uses().dockingWindow().readings(guide, status);
+  const roll = guide ? pilotRoll(docked, guide) : 0;
+  uses().dockingWindow().readings(guide, status, roll);
   $('#portGuide', 'div').hidden = !guide;
   $('#portFrame', 'input').checked = docked.portTranslationEnabled;
   // The docking autopilot switches RCS on and back; the switch follows the vessel.
@@ -171,7 +176,7 @@ export function updateDocking() {
       ' · 接近 ' +
       guide.closing.toFixed(Math.abs(guide.closing) < 100 ? 2 : 0) +
       ' m/s';
-    drawPortScope($('#portCrosshair', 'canvas'), guide);
+    drawPortScope($('#portCrosshair', 'canvas'), guide, roll);
   }
   $('#dockStatus', 'small').textContent = status
     ? status.ready

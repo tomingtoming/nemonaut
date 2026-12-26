@@ -1,3 +1,4 @@
+import {chuteLetter, pushKeys, spoilerLetter, type RcsState} from './rcs-keys.js';
 import {
   flapControl,
   spoilerControl,
@@ -7,7 +8,6 @@ import {
   sasKey,
   throttleKeys,
   attitudeKeyLabel,
-  translationKeyLabel,
   throttleAdjustLabel,
   armChutes,
   toggleRcs,
@@ -99,11 +99,19 @@ export interface ControlOptions {
   stage?: number;
   driveEnabled?: boolean;
   steeringEnabled?: boolean;
+  /** The RCS now (rcs-keys.ts): H and N push the craft at times instead of their own work. */
+  rcs?: RcsState;
 }
 /** The rows of 「この機体で使える操作」 for the parts present. */
 export function vesselControls(
   parts: VesselParts,
-  {touch = false, stage = -1, driveEnabled = true, steeringEnabled = true}: ControlOptions = {}
+  {
+    touch = false,
+    stage = -1,
+    driveEnabled = true,
+    steeringEnabled = true,
+    rcs: push = {on: false, clear: true}
+  }: ControlOptions = {}
 ): ControlRow[] {
   const has = (test: (d: (typeof PARTS)[string]) => unknown) => parts.some(p => test(spec(p))),
     rows: ControlRow[] = [],
@@ -123,7 +131,7 @@ export function vesselControls(
   if (has(d => d[spoilerControl.capability]))
     rows.push({
       action: spoilerControl.action,
-      how: touch ? '「SPOILER」ボタン' : spoilerControl.code.slice(3)
+      how: touch ? '「SPOILER」ボタン' : spoilerLetter(push) || '「SPOILER」ボタン'
     });
   if (has(d => d[stabilizerTrimControl.capability]))
     rows.push({
@@ -166,13 +174,13 @@ export function vesselControls(
   }
   if (rcs) {
     rows.push({action: toggleRcs.action, how: touch ? '「RCS」の切替' : toggleRcs.code.slice(3)});
-    rows.push({action: 'RCSで平行移動', how: touch ? '「RCS並進」ボタン' : translationKeyLabel});
+    rows.push({action: 'RCSで平行移動', how: touch ? '「RCS並進」ボタン' : pushKeys(push)});
   }
   if (has(d => d.ballast)) rows.push({action: '浮く / 沈む', how: '「機器」のバラスト', remark: true});
   if (has(d => d[armChutes.capability]))
     rows.push({
       action: armChutes.action,
-      how: touch ? `「${armChutes.action}」ボタン` : armChutes.code.slice(3)
+      how: (touch ? '' : chuteLetter(push)) || `「${armChutes.action}」ボタン`
     });
   if (has(d => d.docking)) rows.push({action: 'ドッキング', how: '「ドッキング」ボタン', remark: true});
   rows.push(

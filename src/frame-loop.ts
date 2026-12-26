@@ -33,6 +33,9 @@ import {applyShadowFit, fitShadow, nearShadow, partsRadius, restingShadow} from 
 import {lightFlight, lightWorkshop} from './flight-lighting.js';
 import {SUNLIGHT, faceSun} from './sunlight.js';
 import {manualTranslation} from './flight-input.js';
+import {pushesAhead, rcsState} from './rcs-keys.js';
+import {pilotRoll} from './port-scope.js';
+import {portGuidance} from './port-navigation.js';
 // The per-frame loop: audio, failure captions, the space center
 // render, throttle keys, time warp and coasting, physics stepping with the autopilots and docking, part and
 // parachute visuals, debris, camera follow, the HUD and its 250 ms refresh, pause and rendering.
@@ -153,6 +156,16 @@ function unseen(): (id: string) => boolean {
     ? [state.flight, ...allDebris(state.flight)].map(f => hiddenIn(f.parts))
     : [hiddenIn(state.parts)];
   return id => inside.some(ids => ids.has(id));
+}
+/** What the translation keys do now: whether H and N push, and which way is up for the pilot at the port. */
+function translationNow(f: ReturnType<typeof currentFlight>): {ahead: boolean; roll: number} {
+  if (!keys.size) return {ahead: false, roll: 0};
+  const {navigationTarget, dockingPorts} = f,
+    guide =
+      f.portTranslationEnabled && dockingPorts
+        ? portGuidance(f, dockingPorts.own, navigationTarget, dockingPorts.target)
+        : null;
+  return {ahead: pushesAhead(rcsState(f)), roll: guide ? pilotRoll(f, guide) : 0};
 }
 export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
   const announcedFailures = new Set();
@@ -494,7 +507,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
                   keys,
                   stepped.rocketAxes,
                   Number(hud.portPower.value) / 100,
-                  stepped.instrumentRotation
+                  stepped.instrumentRotation,
+                  translationNow(stepped)
                 ),
                 precision: hud.precisionControl.getAttribute('aria-pressed') === 'true',
                 drive: pitch,

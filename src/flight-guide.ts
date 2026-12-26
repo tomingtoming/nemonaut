@@ -180,6 +180,8 @@ export interface GuideInput {
   /** The highest point of this flight so far (m). */
   maxAltitude: number;
   touch: boolean;
+  /** H pushes the craft now (rcs-keys.ts): the parachutes have their button. */
+  pushing?: boolean;
   /** The craft surely cannot get home any more: the least Δv (m/s) that would take it there, and what it has (way-home.ts). */
   stranded?: {need: number; have: number} | null;
   /** False: the design cannot reach orbit (orbit-capability.ts), so orbit is neither offered nor advised. */
@@ -464,7 +466,7 @@ function thinAirPrompt(i: GuideInput): GuidePrompt | null {
       ? {key: '', text: 'パラシュート待機中：高度5 kmより下で、十分に遅くなるとひらきます'}
       : null;
 }
-/** What a phone's hint for the parachute is called; it is a button there (ui-chrome.ts). */
+/** What the hint for the parachute is called without a key: a button on a phone (ui-chrome.ts), and while H pushes the craft. */
 export const CHUTE_KEY = 'パラシュート';
 /** The way home, once it is one (`returning`). */
 function returnPrompt(i: GuideInput, stageKey: string): GuidePrompt | null {
@@ -479,7 +481,7 @@ function returnPrompt(i: GuideInput, stageKey: string): GuidePrompt | null {
     };
   if (i.chute === 'stowed')
     return {
-      key: i.nextStage.includes('chute') ? stageKey : i.touch ? CHUTE_KEY : 'H',
+      key: i.nextStage.includes('chute') ? stageKey : i.touch || i.pushing ? CHUTE_KEY : 'H',
       text: 'パラシュートを用意（安全な高さで自動でひらきます）'
     };
   if (i.chute === 'armed')

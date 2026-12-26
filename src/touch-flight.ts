@@ -2,7 +2,7 @@ import {
   stageKey,
   throttleKeys,
   rollKeys,
-  forwardKeys,
+  forwardButtons,
   leftKeys,
   upKeys,
   landingGear,
@@ -12,7 +12,8 @@ import {
   yawKeys
 } from './flight-keyboard.js';
 // Flight controls for touch devices: a virtual stick (W/S, A/D), roll (Q/E), full throttle /
-// cut (Z/X), stage (Space), camera on the craft (V) and RCS translation (I/K, J/L, U/O). They feed the keyboard's own path: every
+// cut (Z/X), stage (Space), camera on the craft (V) and RCS translation
+// (its own codes ahead and back, J/L, K/I). They feed the keyboard's own path: every
 // press and release is dispatched to window as the equivalent KeyboardEvent, so the held-key set, its gates
 // (pause, modal, observed vessel), the warp drop to 1×, the rocket-axes swap and the capture listeners that
 // cancel the launch pilot, autopilots and auto-docking all behave exactly as with the keyboard. The controls
@@ -94,10 +95,10 @@ const BUTTONS: readonly (readonly [
   [solarWings.code, '翼ひらく', '太陽翼をひらく / たたむ', 'main'],
   [landingGear.code, 'ギア上げ', 'ランディングギアの出し入れ', 'main'],
   [upKeys[0], '上へ', 'RCS 上へ並進', 'rcs'],
-  [forwardKeys[0], '前へ', 'RCS 前へ並進', 'rcs'],
+  [forwardButtons[0], '前へ', 'RCS 前へ並進', 'rcs'],
   [upKeys[1], '下へ', 'RCS 下へ並進', 'rcs'],
   [leftKeys[0], '左へ', 'RCS 左へ並進', 'rcs'],
-  [forwardKeys[1], '後へ', 'RCS 後ろへ並進', 'rcs'],
+  [forwardButtons[1], '後へ', 'RCS 後ろへ並進', 'rcs'],
   [leftKeys[1], '右へ', 'RCS 右へ並進', 'rcs']
 ];
 

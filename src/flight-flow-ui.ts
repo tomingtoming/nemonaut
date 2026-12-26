@@ -4,6 +4,7 @@
 // menu. The texts and decisions come from flight-guide.ts and flight-result.ts; this module samples the
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
+import {pushesAhead, rcsState} from './rcs-keys.js';
 import type {FailureOrigin} from './failure-events.js';
 import {AZUKI, MOON, PRIMARY, SUN_FIRE, moonsOf, satelliteById, type Satellite} from './bodies.js';
 import {boundFor, goodArrival, planetById} from './planet-mission.js';
@@ -645,6 +646,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     nextStage,
     chute: chuteState(f),
     chuteStays: chuteStays(f.parts, f.stage),
+    pushing: pushesAhead(rcsState(f)),
     shipStays: shipStays(f.parts, f.stage),
     facesBack: facesBack(f),
     chuteLost: !withChute(f) && f.failureEvents.some(e => spec(typeOnly(e.type)).parachute),

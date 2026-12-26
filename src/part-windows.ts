@@ -363,7 +363,7 @@ export function mountPartWindows(
         frame = document.createElement('input');
       frame.type = 'checkbox';
       frameLabel.append('ポート基準の並進', frame);
-      frameLabel.title = 'I/K 接近・離脱 · J/L 左右 · U/O 上下。RCSはRでON。';
+      frameLabel.title = 'H/N 接近・離脱 · J/L 左右 · K/I 上下。RCSはRでON。';
       box.className = 'fuelTransfer';
       select.setAttribute('aria-label', '相手ポート');
       dock.textContent = '相手と結合';

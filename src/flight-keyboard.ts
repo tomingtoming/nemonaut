@@ -40,9 +40,11 @@ export const toggleRcs = {
 export const pitchKeys = ['KeyW', 'KeyS'] as const;
 export const yawKeys = ['KeyA', 'KeyD'] as const;
 export const rollKeys = ['KeyQ', 'KeyE'] as const;
-export const forwardKeys = ['KeyI', 'KeyK'] as const;
+// RCS translation on KSP's keys. H and N push only at times (rcs-keys.ts); the touch pad's buttons always do.
+export const forwardKeys = ['KeyH', 'KeyN'] as const;
+export const forwardButtons = ['RcsAhead', 'RcsBack'] as const;
 export const leftKeys = ['KeyJ', 'KeyL'] as const;
-export const upKeys = ['KeyU', 'KeyO'] as const;
+export const upKeys = ['KeyK', 'KeyI'] as const;
 export const throttleKeys = ['KeyZ', 'KeyX'] as const;
 export const throttleUp = {codes: ['ShiftLeft', 'ShiftRight'], label: 'Shift'} as const;
 export const throttleDown = {codes: ['KeyC'], label: 'C'} as const;

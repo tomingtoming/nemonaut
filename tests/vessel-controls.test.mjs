@@ -49,7 +49,7 @@ test('steerable gear without a drive wheel steers on the ground only; RCS adds i
   assert.ok(row(plane, 'ブレーキ'));
   const rcs = vesselControls(preset('rcs'));
   assert.equal(row(rcs, 'RCS 入 / 切').how, 'R');
-  assert.equal(row(rcs, 'RCSで平行移動').how, 'I/K · J/L · U/O');
+  assert.equal(row(rcs, 'RCSで平行移動').how, 'R → H/N · J/L · K/I');
 });
 test('Space shows only while a later stage has something to run', () => {
   const parts = preset('rocket');

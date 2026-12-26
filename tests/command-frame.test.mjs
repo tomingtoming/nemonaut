@@ -103,7 +103,7 @@ test('mounted instrument turns the nose, manual RCS and flight save together', (
     selectReference(f.parts, pod.id, 1, PARTS);
     assert.ok(nose(f).distanceTo(new Vector3(-1, 0, 0)) < 1e-8);
     selectReference(f.parts, pod.id, 2, PARTS);
-    const input = manualTranslation(new Set(['KeyI']), true, 0.25, f.instrumentRotation);
+    const input = manualTranslation(new Set(['KeyH']), true, 0.25, f.instrumentRotation);
     assert.ok(
       new Vector3(input.translateX, input.translateY, input.translateZ).distanceTo(new Vector3(0, -1, 0)) <
         1e-8

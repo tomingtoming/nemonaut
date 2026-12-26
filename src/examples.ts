@@ -131,7 +131,7 @@ export const examples = {
     'Spaceで2機に分かれる · 相手を目標にしてRCSで近づく',
     'orbit'
   ],
-  rcs: ['Attitude Lab / 11', 'RCSの使い方', 'ホイールなし · RでRCS · IJKLUOで動く', 'orbit'],
+  rcs: ['Attitude Lab / 11', 'RCSの使い方', 'ホイールなし · RでRCS · H/N・J/L・K/Iで動く', 'orbit'],
   twin: ['Gemini / 10', '2機を操る', 'Spaceで2機に分かれる · 操縦を切り替える', 'orbit'],
   recovery: ['Recovery / 09', 'パラシュート降下', '高度1 kmから · Hでパラシュート', 'drop'],
   'cargo-lab': ['Cargo Lab / 36', '貨物を出す', '軌道の輸送船 · 貨物の扉を開く → Spaceで衛星を放つ', 'orbit']

@@ -10,6 +10,7 @@
 import {state} from './app-state.js';
 import {storageKey} from './app-id.js';
 import {vesselControls} from './vessel-controls.js';
+import {rcsState} from './rcs-keys.js';
 import {groupRows} from './action-groups.js';
 import {fireGroup} from './action-groups-ui.js';
 import {setText, signatureChanged} from './dom.js';
@@ -145,6 +146,7 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
     }
     const touch = body.classList.contains('touch'),
       flown = !!autopilotStatus(),
+      rcs = rcsState(f),
       key = [
         touch,
         flown,
@@ -152,6 +154,7 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
         f.stage,
         f.driveEnabled,
         f.steeringEnabled,
+        JSON.stringify(rcs),
         f.parts.map(p => p.type + p.stage + (p.driveEnabled ?? '') + ':' + (p.steeringEnabled ?? '')).join()
       ].join('|');
     if (!flying) {
@@ -175,7 +178,8 @@ export function mountVesselControls(hud: HTMLElement, body: HTMLElement = docume
           touch,
           stage: f.stage,
           driveEnabled: f.driveEnabled,
-          steeringEnabled: f.steeringEnabled
+          steeringEnabled: f.steeringEnabled,
+          rcs
         }).flatMap(row => {
           const dt = document.createElement('dt'),
             dd = document.createElement('dd');

@@ -20,7 +20,9 @@ export interface DockingWindow {
   close(): void;
   readings(
     guide: import('./port-navigation.js').PortGuidance | null | undefined,
-    status: DockingStatus | null | undefined
+    status: DockingStatus | null | undefined,
+    /** How the pilot stands to the port (port-scope.ts). */
+    roll?: number
   ): void;
 }
 
@@ -133,7 +135,7 @@ export function mountDockingWindow(
   return {
     update,
     close,
-    readings(guide, status) {
+    readings(guide, status, roll = 0) {
       const near = (status?.distance ?? 0) <= PORT_NEAR;
       far.hidden = !guide || near;
       element(document, '#portCrosshair', 'canvas').hidden = !near;
@@ -153,8 +155,8 @@ export function mountDockingWindow(
         }
       axes.hidden = !guide || !near;
       if (!guide || !near) return;
-      const side = portSide(guide);
-      [side.offset, side.rate, guide.vertical, guide.verticalSpeed].forEach((v, i) => {
+      const side = portSide(guide, roll);
+      [side.offset, side.rate, side.up, side.climb].forEach((v, i) => {
         cells[i].textContent = (v >= 0 ? '+' : '') + v.toFixed(3);
       });
     }

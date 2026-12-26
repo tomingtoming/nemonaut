@@ -36,6 +36,7 @@ import {windTooStrong} from './solar-wings.js';
 import {drainText, powerReport} from './power-report.js';
 import {entryHeat} from './thermal-info.js';
 import {mountViewOnly} from './view-only.js';
+import {mountPhoto} from './photo.js';
 import {armChutes, pitchKeys, yawKeys, rollCommand, keyAxis} from './flight-keyboard.js';
 import {airPrompt} from './periapsis-watch.js';
 import {plannedOrbit} from './plan-forecast.js';
@@ -389,7 +390,8 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       return {entry, id};
     });
   mountViewOnly(body);
-  document.getElementById('hideInterface')?.after(...entries.map(e => e.entry));
+  mountPhoto(body);
+  document.getElementById('takePicture')?.after(...entries.map(e => e.entry));
   const showEntries = () => {
     for (const {entry, id} of entries) entry.hidden = document.getElementById(id)?.hidden !== false;
   };
