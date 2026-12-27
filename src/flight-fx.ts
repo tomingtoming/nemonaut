@@ -53,6 +53,7 @@ import {
 } from './reentry-fx.js';
 import {partPointToVessel} from './part-frame.js';
 import {THERMAL} from './thermal.js';
+import {entryGlow, hypersonic} from './entry-glow.js';
 
 /** Particles alive at once and emitted per second (trail, ground cloud, re-entry sparks) by tier. */
 const BUDGET: Record<RenderTier, {capacity: number; trail: number; ground: number; sparks: number}> = {
@@ -63,13 +64,7 @@ const BUDGET: Record<RenderTier, {capacity: number; trail: number; ground: numbe
   medium: {capacity: 1536, trail: 44, ground: 36, sparks: 70},
   high: {capacity: 3072, trail: 64, ground: 56, sparks: 160}
 };
-/** Heat flux (W/m²) at which the sheath starts to show and at which it is at full strength. */
-const SHEATH_FLUX = [25e3, 320e3] as const;
 const SEA_LEVEL_DENSITY = 1.225;
-/** Speeds through the air (m/s) between which the plasma effects fade in. */
-const HYPERSONIC = [1300, 1900] as const;
-/** Climb rates (m/s) between which the plasma effects fade out. */
-const CLIMB = [20, 120] as const;
 /** Seconds a spent solid motor's casing keeps smoking. */
 const SMOULDER = 5;
 
@@ -604,16 +599,8 @@ export function updateFlightEffects(flight: Flight): void {
       if (r.flux > flux) flux = r.flux;
       if (r.temperature > hottest) hottest = r.temperature;
     }
-  // Air glows only behind a strong shock: plasma belongs to hypersonic flight. The thermal model's flux is
-  // also high at an ascent's maximum dynamic pressure (dense air, Mach 1–3), where a real rocket shows no
-  // glow at all, so the sheath and the flux-driven skin glow fade in between about Mach 4 and Mach 6.
-  // A climbing vessel is leaving the air that heats it: an ascent passes the same speeds as a shallow
-  // entry on this small planet, and must not light up, so the effect also fades out with the climb rate.
-  const hypersonic =
-    T.MathUtils.smoothstep(speed, HYPERSONIC[0], HYPERSONIC[1]) *
-    (1 - T.MathUtils.smoothstep(relative.dot(up), CLIMB[0], CLIMB[1]));
-  const heat =
-    T.MathUtils.clamp((flux - SHEATH_FLUX[0]) / (SHEATH_FLUX[1] - SHEATH_FLUX[0]), 0, 1) ** 0.7 * hypersonic;
+  const climb = relative.dot(up),
+    heat = entryGlow(flux, speed, climb);
   if (heat > 0.01) {
     const direction = side.copy(relative).divideScalar(speed);
     local.copy(direction).applyQuaternion(inverse.copy(flight.q).invert());
@@ -656,13 +643,16 @@ export function updateFlightEffects(flight: Flight): void {
   } else sheath.hide();
   // Skin temperature: the part's own, or what the flux alone would hold a surface at (radiative balance),
   // whichever shows more; the latter discounted since only the windward skin sees it.
-  const skin = 0.5 * hypersonic * (flux / (THERMAL.emissivity * THERMAL.sigma)) ** 0.25;
+  const skin = 0.5 * hypersonic(speed, climb) * (flux / (THERMAL.emissivity * THERMAL.sigma)) ** 0.25;
   if (readings && (glowActive || incandescence(Math.max(hottest, skin)) > 0)) {
     glowActive = false;
     for (const [id, r] of readings) {
       const object = objects.get(id);
       if (!object) continue;
-      const balance = 0.5 * hypersonic * (Math.max(0, r.flux) / (THERMAL.emissivity * THERMAL.sigma)) ** 0.25,
+      const balance =
+          0.5 *
+          hypersonic(speed, climb) *
+          (Math.max(0, r.flux) / (THERMAL.emissivity * THERMAL.sigma)) ** 0.25,
         level = flight.crashed ? 0 : incandescence(Math.max(r.temperature, balance));
       setPartGlow(object, level);
       if (level >= 0.02) glowActive = true;

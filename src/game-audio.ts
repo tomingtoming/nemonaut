@@ -1,9 +1,18 @@
+// The game's sound: the window with its settings, the music, and the effects of flight and hall. What is heard and how loud
+// is in sound-mix.ts, what happens in sound-ear.ts, the files in sound-files.ts, their playing in sound-desk.ts.
 import type {Shaped} from './shape.js';
 import {storageKey} from './app-id.js';
-import {FailureAudioCursor, type FailureFleet} from './failure-feedback.js';
+import {FailureAudioCursor} from './failure-feedback.js';
 import {spec} from './catalog.js';
 import {floatingWindow} from './floating-window.js';
 import {element} from './dom.js';
+import type {Flight, FlightPart} from './core.js';
+import type {PartType} from './catalog.js';
+import {finalStage, SoundDesk} from './sound-desk.js';
+import {FlightEar, HallEar, soundingOf} from './sound-ear.js';
+import {loadingOrder, SoundLoader, urlOf, type SoundPlace} from './sound-files.js';
+import {dockHits, HALL_MIX, separationHits, SOUND_WARP, steadyMix, type Hit} from './sound-mix.js';
+export {blastSound, type BlastSound} from './sound-mix.js';
 
 const KEY = storageKey('audio-v1');
 export const AUDIO_KEY = KEY;
@@ -39,18 +48,25 @@ export interface SoundFlight {
   wheelMotion?: ReadonlyMap<string, {speed?: number}> | null;
   rcsJets?: readonly {level: number}[] | null;
 }
-export type GameAudioFlight = SoundFlight & FailureFleet & {pos: import('three').Vector3};
+/** What else there is to hear by, beside the flight. */
+export interface SoundScenery {
+  /** The bench and what is in the hand. */
+  hall: {placing: PartType | null; parts: readonly FlightPart[]};
+  /** From the eye to the craft (m). */
+  eye: number;
+  /** Times faster than the world. */
+  warp: number;
+}
+/** Of everything together. */
+export const MASTER = 0.65;
+export type SoundKind = 'click' | 'switch' | 'stage' | 'dock';
 export interface GameAudio {
-  play(kind: string, level?: number): void;
-  update(flight: GameAudioFlight | null, center: boolean, paused?: boolean): void;
+  play(kind: SoundKind): void;
+  update(flight: Flight | null, center: boolean, paused: boolean, scenery: SoundScenery): void;
 }
 interface Voice {
   osc: OscillatorNode;
   gain: GainNode;
-}
-interface NoiseLoop {
-  gain: GainNode;
-  filter: BiquadFilterNode;
 }
 export function audioSettings(value: AudioSettingsInput | null = {}): AudioSettings {
   const level = (v: unknown, fallback: number): number =>
@@ -119,42 +135,37 @@ export const scores = {
 };
 const hz = (m: number): number => 440 * 2 ** ((m - 69) / 12);
 
-export interface BlastSound {
-  level: number;
-  /** Seconds until it is heard. */
-  delay: number;
-  /** Highest pitch let through (Hz), and how long it rolls (s). */
-  bright: number;
-  seconds: number;
+interface Note {
+  /** Hz, and seconds from the beginning of the bar. */
+  pitch: number;
+  at: number;
+  duration: number;
+  volume: number;
+  attack?: number;
 }
-/**
- * How the burst of `fuel` kg sounds `distance` metres off in air of this density (kg/m³): larger is deeper and longer;
- * it comes late and duller from far. Without air only what the craft's own frame carries is left, a dull knock.
- */
-export function blastSound(fuel: number, distance: number, density: number): BlastSound {
-  const air = Math.min(1, Math.max(0, density) / 1.2) ** 0.3,
-    size = Math.min(1, Math.cbrt(Math.max(0, fuel)) / 25),
-    near = 1 / (1 + distance / (60 + 160 * size));
+/** One bar of a scene's music: a chord that swells, and in all but the flight four single notes over it. */
+export function musicBar(scene: SoundScene, bar: number): {length: number; notes: Note[]} {
+  const chord = scores[scene][bar % 4],
+    slow = scene === 'space',
+    length = slow ? 8 : 6;
   return {
-    level: (0.35 + 0.65 * size) * near * (0.3 + 0.7 * air),
-    delay: air > 0.1 ? Math.min(2.5, distance / 340) : 0,
-    bright: (240 + 3600 * air * near) * (1 - 0.45 * size),
-    seconds: (1 + 2.6 * size) * (0.45 + 0.55 * air)
+    length,
+    notes: [
+      ...chord.map((n, i) => ({
+        pitch: hz(n),
+        at: i * 0.06,
+        duration: length * 0.95,
+        volume: 0.085,
+        attack: 0.9
+      })),
+      ...(scene === 'flight' ? [] : [0, 1, 2, 3]).map(i => ({
+        pitch: hz(chord[(bar + i) % 4] + 12),
+        at: 0.5 + (i * length) / 4,
+        duration: slow ? 2.8 : 1.2,
+        volume: 0.09
+      }))
+    ]
   };
-}
-/** Four seconds of noise with more in the deep than white noise has, uneven like something that burns. */
-function rumble(ctx: AudioContext): AudioBuffer {
-  const buffer = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate),
-    data = buffer.getChannelData(0);
-  let low = 0,
-    swell = 1;
-  for (let i = 0; i < data.length; i++) {
-    const white = Math.random() * 2 - 1;
-    low += (white - low) * 0.05;
-    if (i % 900 === 0) swell = 0.55 + 0.9 * Math.random();
-    data[i] = Math.max(-1, Math.min(1, (0.35 * white + 2.6 * low) * swell));
-  }
-  return buffer;
 }
 export function mountGameAudio(): GameAudio {
   let settings: AudioSettings;
@@ -167,19 +178,20 @@ export function mountGameAudio(): GameAudio {
     music: GainNode,
     effects: GainNode,
     master: GainNode,
-    engine: NoiseLoop,
-    jet: NoiseLoop,
-    rolling: NoiseLoop,
+    desk: SoundDesk,
+    loader: SoundLoader<AudioBuffer>,
     scene: SoundScene = 'center',
     next = 0,
     bar = 0,
-    previous: {flight: GameAudioFlight | null; crashed: boolean; paused: boolean} | null = null,
+    wanted: {place: SoundPlace; parts: readonly FlightPart[] | null} | null = null,
+    wasPaused = false,
+    separations = 0,
     lastClick = 0;
   const musicVoices = new Set<Voice>(),
     failureCursor = new FailureAudioCursor(),
     effectVoices = new Set<Voice>(),
-    blasts = new Set<AudioBufferSourceNode>();
-  let noise: AudioBuffer | null = null;
+    ear = new FlightEar(),
+    hallEar = new HallEar();
   const button = document.createElement('button');
   button.id = 'audioButton';
   button.textContent = '♫';
@@ -219,7 +231,7 @@ export function mountGameAudio(): GameAudio {
   };
   const gains = () => {
     if (!ctx) return;
-    master.gain.setTargetAtTime(settings.muted ? 0 : 0.65, ctx.currentTime, 0.04);
+    master.gain.setTargetAtTime(settings.muted ? 0 : MASTER, ctx.currentTime, 0.04);
     music.gain.setTargetAtTime(settings.music, ctx.currentTime, 0.08);
     effects.gain.setTargetAtTime(settings.effects, ctx.currentTime, 0.04);
   };
@@ -304,22 +316,6 @@ export function mountGameAudio(): GameAudio {
       effectVoices.delete(voice);
     };
   }
-  function noiseLoop(frequency: number): NoiseLoop {
-    const source = ctx.createBufferSource(),
-      filter = ctx.createBiquadFilter(),
-      gain = ctx.createGain(),
-      buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate),
-      data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    source.buffer = buffer;
-    source.loop = true;
-    filter.type = 'lowpass';
-    filter.frequency.value = frequency;
-    gain.gain.value = 0;
-    source.connect(filter).connect(gain).connect(effects);
-    source.start();
-    return {gain, filter};
-  }
   async function unlock() {
     if (document.hidden) return;
     try {
@@ -331,16 +327,26 @@ export function mountGameAudio(): GameAudio {
         }
         ctx = new Context();
         master = ctx.createGain();
-        const limiter = ctx.createDynamicsCompressor();
-        master.connect(limiter).connect(ctx.destination);
+        const last = finalStage(ctx);
+        master.connect(last.input);
+        last.output.connect(ctx.destination);
         music = ctx.createGain();
         effects = ctx.createGain();
         music.connect(master);
         effects.connect(master);
         gains();
-        engine = noiseLoop(300);
-        jet = noiseLoop(2500);
-        rolling = noiseLoop(180);
+        const context = ctx,
+          table = (desk = new SoundDesk(ctx, effects));
+        loader = new SoundLoader<AudioBuffer>({
+          fetch: async name => {
+            const answer = await fetch(new URL(urlOf(name), import.meta.url));
+            if (!answer.ok) throw Error('HTTP ' + answer.status);
+            return answer.arrayBuffer();
+          },
+          // (Safari before 14.1 knows only the form with two functions.)
+          decode: data => new Promise((done, failed) => void context.decodeAudioData(data, done, failed)),
+          ready: (name, sound) => table.add(name, sound)
+        });
         ctx.onstatechange = refresh;
       }
       if (ctx.state === 'suspended') await ctx.resume();
@@ -361,101 +367,91 @@ export function mountGameAudio(): GameAudio {
       unlock();
     }
   });
-  /** The bang and the long roll of a tank that bursts: see blastSound(). */
-  function blast({level, delay, bright, seconds}: BlastSound): void {
-    if (!ctx || ctx.state !== 'running' || settings.muted || document.hidden) return;
-    const t = ctx.currentTime + delay,
-      source = ctx.createBufferSource(),
-      filter = ctx.createBiquadFilter(),
-      gain = ctx.createGain();
-    source.buffer = noise ??= rumble(ctx);
-    source.playbackRate.value = 0.85 + 0.3 * Math.random();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(bright, t);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(45, bright * 0.035), t + seconds * 0.7);
-    gain.gain.setValueAtTime(0, ctx.currentTime);
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(level, t + 0.012);
-    // A crack, and then the roll.
-    gain.gain.exponentialRampToValueAtTime(level * 0.42, t + 0.14);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
-    source.connect(filter).connect(gain).connect(effects);
-    source.start(t);
-    source.stop(t + seconds + 0.05);
-    blasts.add(source);
-    source.onended = () => {
-      blasts.delete(source);
-      source.disconnect();
-      filter.disconnect();
-      gain.disconnect();
-    };
-    // The thump one feels.
-    tone(78, t, seconds * 0.45, 0.55 * level, effects, 'sine', 24, 0.01);
+  const audible = (): boolean => !!ctx && ctx.state === 'running' && !settings.muted && !document.hidden;
+  /** What is played of a file that has not come yet. */
+  function standIn({name, level, delay = 0}: Hit): void {
+    const t = ctx.currentTime + delay;
+    if (/^(burst|crash)/.test(name)) {
+      tone(65, t, 1.4, 0.5 * level, effects, 'sawtooth', 22);
+      tone(170, t, 0.55, 0.16 * level, effects, 'triangle', 31);
+    } else if (name.startsWith('separation')) {
+      tone(90, t, 0.5, 0.4 * level, effects, 'triangle', 28);
+      tone(1400, t, 0.09, 0.08 * level, effects, 'triangle', 120);
+    } else if (name === 'tear-b') {
+      tone(720, t, 0.18, 0.12 * level, effects, 'triangle', 110);
+      tone(210, t, 0.4, 0.18 * level, effects, 'triangle', 48);
+    } else if (name === 'dock')
+      [60, 64, 67, 72].forEach((n, i) => tone(hz(n), t + i * 0.1, 0.7, 0.14, effects));
   }
-  function play(kind: string, level = 1): void {
-    if (!ctx || ctx.state !== 'running' || settings.muted || document.hidden) return;
+  function sound(hits: readonly Hit[]): void {
+    if (audible()) for (const h of hits) if (!desk.hit(h)) standIn(h);
+  }
+  function play(kind: SoundKind): void {
+    if (!audible()) return;
     const t = ctx.currentTime;
     if (kind === 'click') {
       if (t - lastClick < 0.07) return;
       lastClick = t;
       tone(700, t, 0.065, 0.035, effects, 'sine', 430);
-    }
-    if (kind === 'stage') {
-      tone(90, t, 0.5, 0.4, effects, 'triangle', 28);
-      tone(1400, t, 0.09, 0.08, effects, 'triangle', 120);
-    }
-    if (kind === 'dock') {
-      [60, 64, 67, 72].forEach((n, i) => tone(hz(n), t + i * 0.1, 0.7, 0.14, effects));
-    }
-    if (kind === 'fracture') {
-      tone(720, t, 0.18, 0.12 * level, effects, 'triangle', 110);
-      tone(210, t, 0.4, 0.18 * level, effects, 'triangle', 48);
-    }
-    if (kind === 'crash') {
-      tone(65, t, 1.4, 0.5, effects, 'sawtooth', 22);
-      tone(170, t, 0.55, 0.16, effects, 'triangle', 31);
-    }
+    } else if (kind === 'switch') sound([{name: 'switch', level: 0.16}]);
+    else if (kind === 'stage') sound(separationHits(separations++, density));
+    else sound(dockHits());
+  }
+  /** Of the air round the craft, as last seen. */
+  let density = 1.2;
+  /** Fetches the files, the first for where the player is, and again in another order when that has changed. */
+  function fetchFor(place: SoundPlace, parts: readonly FlightPart[] | null): void {
+    if (settings.muted || settings.effects === 0) return;
+    if (wanted && wanted.place === place && (wanted.parts === parts || place === 'hall')) return;
+    wanted = {place, parts};
+    loader.want(loadingOrder(place, parts && soundingOf(parts)));
   }
   document.addEventListener('click', e => {
-    if (e.target instanceof Element && e.target.closest('button') && !e.target.closest('.audioWindow'))
-      play('click');
+    if (!(e.target instanceof Element) || e.target.closest('.audioWindow')) return;
+    const pressed = e.target.closest('button');
+    // What stays down or comes up again is a switch.
+    // (A part from the library is heard as it is taken into the hand.)
+    if (pressed && !pressed.matches('.partcard'))
+      play(pressed.matches('.navpanel :is(#sas,#brake,#flaps,[aria-pressed])') ? 'switch' : 'click');
   });
   refresh();
   return {
     play,
-    update(flight: GameAudioFlight | null, center: boolean, paused = false): void {
-      const state = soundState(flight, center, paused);
-      const failures = failureCursor.update(center ? null : flight, paused);
-      for (const e of failures) {
-        if (!flight) throw Error('破損音の対象機体がありません');
-        const distance = Math.hypot(...e.position.map((n, i) => n - flight.pos.getComponent(i)));
-        if (distance < 800)
-          if (e.effect === 'fuel-burst') {
-            if (blasts.size < 5)
-              blast(blastSound(e.fuel, distance, flight.telemetry?.atmosphere?.density ?? 0));
-          } else play('fracture', 1 / (1 + distance / 80));
-      }
-      if (paused && !previous?.paused)
+    update(flight: Flight | null, center: boolean, paused: boolean, scenery: SoundScenery): void {
+      const state = soundState(flight, center, paused),
+        inFlight = !center && !paused ? flight : null,
+        failures = failureCursor.update(center ? null : flight, paused);
+      if (paused && !wasPaused) {
         for (const voice of effectVoices) {
           voice.osc.stop();
           voice.osc.disconnect();
           voice.gain.disconnect();
         }
-      if (paused) {
         effectVoices.clear();
-        for (const source of blasts) source.stop();
-        blasts.clear();
+        if (ctx) desk.hush();
       }
-      if (previous?.flight === flight && state.crashed && !previous.crashed && !flight?.failureEvents?.length)
-        play('crash');
-      previous = {flight, crashed: state.crashed, paused};
+      wasPaused = paused;
+      if (!flight || center) ear.forget();
+      if (flight || center) hallEar.forget();
+      // (Read also while nothing is audible: what has happened then is not told later.)
+      const heard = inFlight
+          ? ear.read(inFlight, {failures, rolling: state.rolling, eye: scenery.eye, warp: scenery.warp})
+          : null,
+        built = !flight && !center ? hallEar.read(scenery.hall) : [];
+      if (heard) ({density} = heard.hearing);
       if (!ctx || ctx.state !== 'running' || document.hidden) return;
       const t = ctx.currentTime;
-      engine.gain.gain.setTargetAtTime(state.thrust * 0.48, t, 0.15);
-      engine.filter.frequency.setTargetAtTime(100 + state.thrust * 850, t, 0.15);
-      jet.gain.gain.setTargetAtTime(state.jets * 0.065, t, 0.04);
-      rolling.gain.gain.setTargetAtTime(state.rolling * 0.09, t, 0.08);
-      rolling.filter.frequency.setTargetAtTime(80 + state.rolling * 650, t, 0.08);
+      fetchFor(center ? 'center' : flight ? 'flight' : 'hall', flight?.parts ?? scenery.hall.parts);
+      desk.steady(
+        settings.muted || settings.effects === 0
+          ? []
+          : heard
+            ? steadyMix(heard.hearing)
+            : flight || center
+              ? []
+              : HALL_MIX
+      );
+      sound(heard && scenery.warp <= SOUND_WARP ? heard.hits : built);
       if (scene !== state.scene) {
         clearMusic();
         scene = state.scene;
@@ -469,13 +465,9 @@ export function mountGameAudio(): GameAudio {
       }
       if (next < t - 0.5) next = t + 0.05;
       if (next < t + 0.15) {
-        const chord = scores[scene][bar % 4],
-          slow = scene === 'space',
-          length = slow ? 8 : 6;
-        chord.forEach((n, i) => tone(hz(n), next + i * 0.06, length * 0.95, 0.085, music, 'sine', null, 0.9));
-        if (scene !== 'flight')
-          for (let i = 0; i < 4; i++)
-            tone(hz(chord[(bar + i) % 4] + 12), next + 0.5 + (i * length) / 4, slow ? 2.8 : 1.2, 0.09, music);
+        const {length, notes} = musicBar(scene, bar);
+        for (const n of notes)
+          tone(n.pitch, next + n.at, n.duration, n.volume, music, 'sine', null, n.attack);
         next += length;
         bar++;
       }

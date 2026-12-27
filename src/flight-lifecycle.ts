@@ -291,7 +291,8 @@ export function stage() {
       thrust: state.flight.parts.some(p => spec(p).thrust),
       braked: state.flight.brake && state.flight.parts.some(p => spec(p).wheel)
     });
-  gameAudio().play('stage');
+  // (What comes off is heard by itself, whoever let it go.)
+  if (!removed.size) gameAudio().play('switch');
   updateFlightControls(document, state.flight);
   for (const id of removed) {
     const o = objects.get(id);

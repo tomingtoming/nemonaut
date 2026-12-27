@@ -5,6 +5,10 @@ The game bundles the following third-party software. Each is used under its lice
 == JavaScript (vendor) ==
 three.js — MIT License — Copyright © 2010-2025 three.js authors — full text: vendor/THREE-LICENSE.txt
 
+== Sound effects (assets/sounds) ==
+No third-party recordings: every sound effect was generated for this game with OpenAI's sound generation (through Codex)
+from written descriptions, then cut, looped and equalised. The music is computed in the browser.
+
 == Rust crates compiled into engine/orbital_engine.wasm ==
 Rapier is built from https://github.com/dimforge/rapier at b716d375efc0201003f0cd9ef7168eee0b62c177 (crate 0.36.0).
 Where a crate offers a choice of licenses ("A OR B"), it is used under the first listed license.

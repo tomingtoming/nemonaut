@@ -280,7 +280,11 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       pipeline.settle(now);
       state.centerView?.pipeline.settle(now);
     }
-    gameAudio.update(state.flight, state.atCenter, flightPause.paused || flightPause.held);
+    gameAudio.update(state.flight, state.atCenter, flightPause.paused || flightPause.held, {
+      hall: state,
+      eye: camera.position.distanceTo(controls.target),
+      warp: found ? Number(found.warp.value) : 1
+    });
     if (state.flight) meetFleet(state.flight);
     let chuteGone = false;
     if (state.flight && !state.atCenter)

@@ -140,7 +140,7 @@ Kerbal Space Programのアクショングループと同じ考え方です。部
 src/            ゲーム本体（TypeScript、1ファイル1モジュール）と静的ファイル
   engine/       コンパイル済みの物理エンジン orbital_engine.wasm
   i18n/en.json  英語辞書（キーは日本語の原文）
-  assets/       部品と施設の3Dモデル（GLB）
+  assets/       部品と施設の3Dモデル（GLB）、効果音（MP3）
   vendor/       three.js の同梱コピー
 engine/         物理エンジンのRustソース
 assets-source/  3Dモデルを生成するBlender用Pythonスクリプトと .blend
@@ -154,6 +154,7 @@ tools/          ビルド、検査、試験用の参照実装、飛行実験
 - **表示言語**：画面の文言はコード中に日本語で書かれています。英語を選ぶと、`src/i18n.ts` が `src/i18n/en.json` を使って表示を置き換えます。辞書の過不足は試験で検査します。
 - **保存**：localStorageの `nemonaut-` で始まるキーに置かれます。
 - **3Dモデル**：`assets-source/` のPythonスクリプトをBlenderで実行して生成したGLBを `src/assets/` に置いています。
+- **効果音**：説明文からCodexの音声生成で作った音です。外部の録音は使っていません。`tools/sounds.mjs` で切り出し・ループ・圧縮して `src/assets/sounds/` に置いています。`tools/sound-renders.mjs` は飛行と組み立ての音をWAVに書き出して音量を測ります。
 - **利用統計**：`src/metrics.ts` が出来事をまとめて同じオリジンの `POST /metric` へ送り、`worker/` のWorkerが検査してWorkers Analytics Engineへ書きます。ビルドは、ビルド元のコミットを `dist/build-id.js` に書き出します（統計の行に付く版の印）。
 
 ## 利用状況の計測

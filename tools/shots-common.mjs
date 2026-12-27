@@ -21,6 +21,7 @@ const mime = {
   '.ktx2': 'image/ktx2',
   '.wasm': 'application/wasm',
   '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg',
   '.txt': 'text/plain'
 };
 /** Serves `dir` on a port the system picks (127.0.0.1); resolves with the listening server. */
