@@ -12,6 +12,8 @@ import {
   liftOffOf,
   rudderStrengthOf,
   steersInWater,
+  sidesOf,
+  slowestOf,
   strengthOf,
   afloatOf,
   weightOf,
@@ -23,12 +25,15 @@ import {hooks} from './app-hooks.js';
 import {followStart} from './start-place.js';
 import {editorMarkers, objects, sceneCore, selectionOverlays} from './scene.js';
 import {partName} from './shape-names.js';
-import {airCheck} from './aero-panel.js';
+import {airCheck, lopsided, WINGLESS} from './aero-panel.js';
+import {crabWheels, heldStraight} from './wheel-steer.js';
 import {follow} from './follow-edit.js';
 import {climbing} from './aero-stability.js';
 import {tellFindings} from './craft-findings.js';
-import {cureOf} from './fin-cure.js';
+import {cureOf, withCure, type Cure} from './fin-cure.js';
+import type {FlightPart} from './core.js';
 import {showGearStrip} from './gear-strip.js';
+import {gearCure, gearCureWords} from './gear-cure.js';
 import {gearRoom} from './gear-room.js';
 import {skinSurroundings} from './part-visuals.js';
 import {tailRoom} from './gear-zone.js';
@@ -38,6 +43,7 @@ import {VESSEL_COLLISION} from './vessel-collision.js';
 import {named} from './body-names.js';
 import {groundTime, landsWith, touchdownSpeed} from './heat-clock.js';
 import {formatDuration} from './orbit-plan.js';
+import {freeView} from './workshop-free-view.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 
@@ -62,7 +68,7 @@ const PAUSE = 220,
   STRONG = 400,
   /** No ship goes faster than this (m/s). */
   SHIP = 30;
-type Line = 'strength' | 'air' | 'runway' | 'yaw' | 'gear' | 'water' | 'rudder' | 'heat';
+type Line = 'strength' | 'air' | 'runway' | 'wheels' | 'sides' | 'yaw' | 'gear' | 'water' | 'rudder' | 'heat';
 interface Told {
   value: string;
   note: string;
@@ -75,6 +81,8 @@ const NAMES: Readonly<Record<Line, string>> = {
   strength: '折れる速さ',
   air: '上昇',
   runway: '離陸',
+  wheels: '曲がる',
+  sides: '左右',
   yaw: '向き',
   gear: '脚をしまう所',
   water: '喫水',
@@ -91,9 +99,7 @@ let cell: HTMLElement | null = null,
   surface: T.Mesh | null = null,
   wantsWater = false,
   /** The legs the line 「脚をしまう所」 speaks of. */
-  cramped: readonly string[] = [],
-  /** The parts the line 「上昇」 speaks of. */
-  lit: readonly string[] = [];
+  cramped: readonly string[] = [];
 const lines = new Map<Line, {button: HTMLButtonElement; now: string; before: string}>();
 const degrees = (rad: number) => Math.round((rad * 180) / Math.PI) + '°';
 
@@ -110,8 +116,8 @@ function mount(): HTMLElement {
     ],
     [
       'air',
-      'まっすぐ上がるあいだ、空気が機体を倒す力と、舵とエンジンの首振りが支える力をくらべます。押すと、なおす所を示します。',
-      () => showParts(lit)
+      'まっすぐ上がるあいだ、空気が機体を倒す力と、舵とエンジンの首振りが支える力をくらべます。押すと、書いてあるとおりになおします。',
+      cureAir
     ],
     [
       'runway',
@@ -127,6 +133,16 @@ function mount(): HTMLElement {
           on = !(comMarker.visible && aeroMarker.visible);
         comMarker.visible = aeroMarker.visible = on;
       }
+    ],
+    [
+      'wheels',
+      '前とうしろの車輪が同じ向きに切れると、車は曲がらずに横へ動きます。矢印は、A を押したときの各車輪の向き。押すと、うしろの車輪の操舵を切ります。',
+      steerInFront
+    ],
+    [
+      'sides',
+      '左右の翼が支える力のちがい。つり合わないと、まっすぐ飛んでいてもひとりでに傾きます。押すと、左右の翼を示します。',
+      () => showParts(levelWings())
     ],
     [
       'yaw',
@@ -167,7 +183,14 @@ function mount(): HTMLElement {
     made.append(button);
     lines.set(line, {button, now: '', before: ''});
   }
-  $('#viewport>.metrics', 'div').append(made);
+  const figures = $('#viewport>.metrics', 'div');
+  figures.append(made);
+  // They grow a line while a part is held: the hint of the placing stays under them.
+  new ResizeObserver(() => {
+    const {metrics} = freeView();
+    if (metrics && state.placing)
+      $('#placement', 'div').style.setProperty('--under-metrics', metrics + 8 + 'px');
+  }).observe(figures);
   return (cell = made);
 }
 /** "Before → now" speaks of the last edit alone, and for a few seconds. */
@@ -208,6 +231,63 @@ function straighten(): boolean {
   notify('車輪をまっすぐにしました（Ctrl+Z で戻せます）');
   return true;
 }
+/** What a craft is, for the cure that was worked out for it: choosing a part makes no other craft of it. */
+const craftKey = (parts: readonly FlightPart[]): string =>
+  JSON.stringify(parts.map(p => [p.id, p.p, p.r, p.shape]));
+/** The craft whose cure was asked for before it was known. */
+let wanted = '';
+/** One press on the advice for a rocket that would tumble does what it says, or says why it does not. */
+function cureAir(): void {
+  const craft = craftKey(state.parts);
+  if (cured?.craft !== craft) {
+    wanted = craft;
+    seekCure(craft);
+    notify('なおし方を調べています。見つかりしだい、なおします');
+    return;
+  }
+  const {cure} = cured,
+    made = withCure(state.parts, cure);
+  if (!made) {
+    showParts(cured.parts);
+    notify(
+      cure.kind === 'none'
+        ? 'フィンだけでは支えられません。上を軽く細くするか、推力を下げてください'
+        : 'ここにはフィンを付けられません。下の胴体のまわりを空けてください'
+    );
+    return;
+  }
+  checkpoint();
+  state.parts = made;
+  hooks.rebuild();
+  notify(
+    (cure.kind === 'larger'
+      ? '下のフィンを ' + cure.times.toFixed(2) + ' 倍にしました'
+      : 'フィンを4枚付けました') + '（Ctrl+Z で戻せます）'
+  );
+}
+/** One press for a car that goes sideways: only the wheels in front turn. */
+function steerInFront(): void {
+  const crab = crabWheels(state.parts);
+  if (!crab.length) {
+    notify('もう前輪だけで曲がります');
+    return;
+  }
+  checkpoint();
+  state.parts = heldStraight(state.parts, crab);
+  hooks.rebuild();
+  notify('前輪だけで曲がるようにしました（Ctrl+Z で戻せます）');
+}
+/** The level surfaces beside the body. */
+const levelWings = () =>
+  state.parts
+    .filter(
+      p =>
+        spec(p).wing &&
+        p.shape?.kind !== 'cut' &&
+        Math.abs(p.p[0]) > 0.05 &&
+        Math.abs(new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y) > 0.6
+    )
+    .map(p => p.id);
 const gear = () => state.parts.filter(p => spec(p).wheel).map(p => p.id);
 /** Whether every folding leg has room where it hangs; null where all have, or none folds. */
 function stowageOf(): Told | null {
@@ -222,7 +302,17 @@ function stowageOf(): Told | null {
   cramped = tight.map(t => t.id);
   if (!tight.length) return null;
   const wing = tight.some(t => t.on === 'wing'),
-    high = tight.some(t => t.room.over);
+    high = tight.some(t => t.room.over),
+    // What would help the worst of them; where nothing does, it is told as it is, and no warning is made of it.
+    [worst] = tight.filter(t => t.on === 'wing').sort((a, b) => b.room.over - a.room.over),
+    leg = worst && parts.find(p => p.id === worst.id),
+    cure = leg ? gearCure(leg, parts, skinSurroundings) : null;
+  if (cure) {
+    const {text, helps} = gearCureWords(cure);
+    return helps
+      ? {value: high ? '翼が薄い' : 'はみ出す', note: text, bad: true, grave: 30, parts: cramped}
+      : {value: '翼から出る', note: text, bad: false};
+  }
   return {
     value: high ? (wing ? '翼が薄い' : '胴体が薄い') : 'はみ出す',
     note: high
@@ -259,7 +349,10 @@ function showFin() {
 }
 function showRudder() {
   const p = state.parts.find(p => p.id === rudder);
-  if (!p) return;
+  if (!p) {
+    notify('この船には舵がありません');
+    return;
+  }
   hooks.select(p.id);
   notify(
     fouled
@@ -280,7 +373,10 @@ function showWeakest() {
       ),
     object = part && objects.get(part.id),
     {clash} = selectionOverlays();
-  if (!object || !part) return;
+  if (!object || !part) {
+    notify('この機体には、折れるおそれのある翼がありません');
+    return;
+  }
   clash.visible = true;
   clash.setFromObject(object);
   notify('いちばん先に折れるのは「' + partName(part) + '」。厚くするか、短くすると強くなります');
@@ -337,7 +433,8 @@ function* work(): Generator<void, void> {
     tumbles = !!climb && !airCheck(parts, climb)[0];
   // How long it works on the hot planet: for a craft that is made for it, or one that starts there.
   const hot = parts.some(p => spec(p).vault) || $('#environment', 'select').value.startsWith(OBORO.id);
-  host.hidden = !parts.length || (!winged && !afloat && !tumbles && !hot);
+  const crab = crabWheels(parts);
+  host.hidden = !parts.length || (!winged && !afloat && !tumbles && !hot && !crab.length);
   if (host.hidden) {
     tellFindings('will', []);
     floating = null;
@@ -345,13 +442,14 @@ function* work(): Generator<void, void> {
     return;
   }
   const weight = weightOf(parts),
-    craft = JSON.stringify(parts.map(p => [p.id, p.p, p.r, p.shape])),
+    craft = craftKey(parts),
     edited = craft !== seen;
   seen = craft;
   let strength: Told | null = null,
     air: Told | null = null,
     runway: Told | null = null,
     yaw: Told | null = null,
+    sides: Told | null = null,
     stowage: Told | null = null,
     water: Told | null = null,
     steering: Told | null = null,
@@ -391,10 +489,19 @@ function* work(): Generator<void, void> {
       grave: 58
     };
     if (cured?.craft !== craft) seekCure(craft);
-    else air.parts = lit = cured.parts;
+    else air.parts = cured.parts;
   }
   if (winged) {
     yield;
+    const both = sidesOf(parts, weight);
+    if (both && lopsided(both) && slowestOf(parts, weight) <= WINGLESS)
+      sides = {
+        value: both.offset > 0 ? '右へ傾く' : '左へ傾く',
+        note: '左 ' + both.left.toFixed(1) + ' / 右 ' + both.right.toFixed(1) + ' m² · 左右の翼をそろえる',
+        bad: true,
+        grave: 71,
+        parts: levelWings()
+      };
     const s = strengthOf(parts, weight),
       body = createBodyAerodynamics(parts, true);
     if (s) {
@@ -464,6 +571,9 @@ function* work(): Generator<void, void> {
       body.dispose();
     }
   }
+  const wheels: Told | null = crab.length
+    ? {value: '横へ動くだけ', note: '押すと、前輪だけで曲がる', bad: true, grave: 63, parts: crab}
+    : null;
   stowage = stowageOf();
   floating = null;
   if (afloat) {
@@ -515,6 +625,8 @@ function* work(): Generator<void, void> {
       [
         ['air', air],
         ['runway', runway],
+        ['wheels', wheels],
+        ['sides', sides],
         ['yaw', yaw],
         ['gear', stowage],
         ['water', water],
@@ -535,6 +647,8 @@ function* work(): Generator<void, void> {
     )
   );
   tell('runway', runway, edited);
+  tell('wheels', wheels, edited);
+  tell('sides', sides, edited);
   tell('yaw', yaw, edited);
   tell('gear', stowage, edited);
   tell('water', water, edited);
@@ -552,14 +666,19 @@ function* work(): Generator<void, void> {
   drawSurface();
 }
 /** The cure of a rocket that would tumble, for the craft it was worked out for. */
-let cured: {craft: string; note: string; parts: readonly string[]} | null = null,
+let cured: {
+    craft: string;
+    note: string;
+    parts: readonly string[];
+    cure: Cure;
+  } | null = null,
   seeking = 0;
 function seekCure(craft: string) {
   clearTimeout(seeking);
   const {parts} = state,
     search = cureOf(parts),
     step = () => {
-      if (state.parts !== parts || state.flight) return;
+      if (state.flight || (state.parts !== parts && craftKey(state.parts) !== craft)) return;
       const next = search.next();
       if (!next.done) {
         seeking = window.setTimeout(step, 30);
@@ -568,15 +687,18 @@ function seekCure(craft: string) {
       const cure = next.value;
       cured = {
         craft,
+        cure,
         note:
           cure.kind === 'larger'
-            ? '下のフィンを ' + cure.times.toFixed(2) + ' 倍に'
+            ? '押すと、下のフィンを ' + cure.times.toFixed(2) + ' 倍に'
             : cure.kind === 'four'
-              ? 'いちばん下に長さ ' + cure.span.toFixed(1) + ' m のフィンを4枚'
+              ? '押すと、いちばん下に長さ ' + cure.span.toFixed(1) + ' m のフィンを4枚'
               : '上を軽く細くするか、推力を下げる',
         parts: cure.kind === 'larger' ? cure.fins : cure.kind === 'four' ? [cure.at] : []
       };
       follow.later('will', work);
+      if (wanted === craft) cureAir();
+      wanted = '';
     };
   seeking = window.setTimeout(step, 60);
 }

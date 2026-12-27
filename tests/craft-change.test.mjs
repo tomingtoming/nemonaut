@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {preset} from '../dist/catalog.js';
 import '../dist/sample-craft.js';
-import {craftChange, oneIdea} from '../dist/craft-change.js';
+import {craftChange} from '../dist/craft-change.js';
+import {descendants} from '../dist/core.js';
+import {withSetMode} from '../dist/symmetry-number.js';
 import {nudgeOf} from '../dist/nudge.js';
 
 const parts = preset('sport-jet'),
@@ -45,30 +47,36 @@ test('a change has its name: what was added, removed, moved, shaped, painted, st
   assert.equal(kind(parts, []), 'other');
   assert.equal(kind(parts, parts), 'none');
 });
-test('the same thing done on to the same part is one idea, anything else is not', () => {
-  const at = z => edited('gearMainLight', p => ({p: [p.p[0], p.p[1], p.p[2] + z]})),
-    change = (a, b) => craftChange(draft(a), draft(b)),
-    first = change(parts, at(0.05)),
-    second = change(at(0.05), at(0.1)),
-    nose = change(
-      at(0.1),
-      at(0.1).map(p => (p.type === 'gearNoseLight' ? {...p, p: [0, 1, 1]} : p))
-    );
-  assert.equal(oneIdea(first, second), true);
-  assert.equal(oneIdea(second, nose), false);
-  assert.equal(oneIdea(change([], parts), change([], parts)), false);
+test('a change counts its parts as the shelf does, and a new name is a change by itself', () => {
+  const tail = parts.filter(p => p.shape?.kind === 'wing' || p.shape?.kind === 'cut'),
+    rest = parts.filter(p => !tail.includes(p));
+  assert.ok(tail.some(p => p.shape.kind === 'cut'));
+  assert.match(
+    craftChange(draft(parts), draft(rest)).text,
+    new RegExp('^「[^」]+」 ほか' + (tail.length - 1) + 'を外した$')
+  );
+  const named = craftChange(draft(parts, {name: 'Tobi-01'}), draft(parts, {name: 'Tobi-02'}));
+  assert.equal(named.kind, 'named');
+  assert.equal(named.text, '名前を「Tobi-01」から「Tobi-02」に変えた');
 });
-test('a section put into an outline is undone apart from the pull that follows it', () => {
-  const body = parts.find(p => p.shape?.kind === 'body'),
-    sections = body.shape.sections ?? [],
-    as = shape => parts.map(p => (p.id === body.id ? {...p, shape: {...p.shape, ...shape}} : p)),
-    one = as({sections: [...sections, {at: 0.41, w: 1, h: 1}]}),
-    two = as({sections: [...sections, {at: 0.41, w: 1, h: 1.2}]}),
-    three = as({sections: [...sections, {at: 0.41, w: 1, h: 1.3}]}),
-    change = (a, b) => craftChange(draft(a), draft(b));
-  assert.match(change(parts, one).text, /の形を変えた$/);
-  assert.equal(oneIdea(change(parts, one), change(one, two)), false);
-  assert.equal(oneIdea(change(one, two), change(two, three)), true);
+test('another number for a set is told as that, up and down, and not as parts put on or taken off', () => {
+  const rocket = preset('booster-launcher'),
+    id = rocket.find(p => /^radialDecoupler/.test(p.type)).id,
+    four = withSetMode(rocket, id, '4', 'vab').parts,
+    three = withSetMode(four, id, '3', 'vab').parts,
+    text = (a, b) => craftChange(draft(a), draft(b)).text;
+  assert.match(text(rocket, four), /^「側面分離装置[^」]*」の対称を 2 → 4 にした$/);
+  assert.match(text(four, three), /の対称を 4 → 3 にした$/);
+  assert.match(text(three, four), /の対称を 3 → 4 にした$/);
+  // One taken away by name is taken off.
+  const gone = descendants(four, id);
+  assert.match(
+    text(
+      four,
+      four.filter(p => !gone.has(p.id))
+    ),
+    /を外した$/
+  );
 });
 test('the arrows go where the player sees them go', () => {
   const v = (...a) => new T.Vector3(...a).normalize(),

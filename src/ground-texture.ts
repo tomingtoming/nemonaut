@@ -238,20 +238,29 @@ function* paintRelief(options: Relief): Painter<Uint8Array> {
   };
   for (let k = 0; k < options.pits; k++) {
     yield;
+    if (options.rimmed) {
+      // Old and shallow for the most part, a few young and deep; softly rounded over at the rim, all but the smallest
+      // rare: a sharp edge round an even floor lay on the dust like a coin.
+      const radius = 2.5 + 30 * random() ** 6,
+        depth = 0.1 + 0.32 * random() ** 2;
+      stamp(random() * SIZE, random() * SIZE, radius, d => {
+        const bowl = d < 1 ? (1 - d * d) ** 1.5 : 0,
+          rim = Math.exp(-(((d - 1) / 0.24) ** 2));
+        return [depth * (0.16 * rim - bowl), 1 - depth * (0.3 * bowl - 0.2 * rim)];
+      });
+      continue;
+    }
     const radius = 3 + 34 * random() ** 4,
       depth = 0.16 + 0.12 * random();
     stamp(random() * SIZE, random() * SIZE, radius, d =>
-      d < 1
-        ? [-depth * (1 - d * d) + (options.rimmed ? 0.05 * d * d : 0), 1 - 0.1 * (1 - d)]
-        : [
-            options.rimmed ? 0.05 * Math.exp(-(d - 1) * 5) : 0,
-            1 + (options.rimmed ? 0.06 * Math.exp(-(d - 1) * 4) : 0)
-          ]
+      d < 1 ? [-depth * (1 - d * d), 1 - 0.1 * (1 - d)] : [0, 1]
     );
   }
   for (let k = 0; k < options.stones; k++) {
     if (k % 16 === 0) yield;
-    const radius = options.broken ? 0.8 + 11 * random() ** 11 : 1.2 + 11 * random() ** 4,
+    const radius = options.broken
+        ? 0.8 + 11 * random() ** 11
+        : 1.2 + (options.rimmed ? 2.3 : 11) * random() ** 4,
       tall = 0.5 + 0.5 * random(),
       shade = 0.78 + 0.5 * random();
     if (options.broken) {
@@ -321,8 +330,10 @@ const painters = [
   paintTurf,
   // Soil and sand: grit, clods and a scatter of pebbles.
   () => paintRelief({seed: 4409, stones: 1500, pits: 60, rimmed: false, grain: 1.2, clods: 5}),
-  // Regolith: dust pocked by small impacts, with fewer, sharper stones.
-  () => paintRelief({seed: 2861, stones: 520, pits: 150, rimmed: true, grain: 0.9, clods: 4.5}),
+  // Regolith: dust pocked by small impacts, with fewer and small stones. (The same tile is laid out again at 16, 80 and
+  // 640 m, for its pits: a stone as large as a pit is a mound of ten metres there, and was taken for a crater with the
+  // light on the wrong side.)
+  () => paintRelief({seed: 2861, stones: 520, pits: 380, rimmed: true, grain: 0.9, clods: 4.5}),
   // Broken rock under dust: flakes of all sizes over coarse grit.
   () =>
     paintRelief({

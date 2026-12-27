@@ -39,15 +39,23 @@ function glideTo(position: T.Vector3, target: T.Vector3) {
   };
   if (calm()) stepView(Infinity);
 }
-/** How near (px) to the upper or lower edge of the free picture a held part makes the view slide along the craft. */
-const EDGE = 60;
-let slid = 0;
+/**
+ * How near (px) to the upper or lower edge of the free picture a held part makes the view slide along the craft, and how long
+ * (ms) it has to be held there: the view stays still under a hand that is only aiming.
+ */
+const EDGE = 14,
+  LEANT = 700;
+let slid = 0,
+  leaning = 0;
 /** With a part in the hand at the edge of the free picture the view goes on along the craft, as far as there is any. */
 function slide(now: number) {
   const seconds = Math.min(0.05, (now - slid) / 1000);
   slid = now;
   const at = holding?.at();
-  if (!at || glide) return;
+  if (!at || glide) {
+    leaning = 0;
+    return;
+  }
   const {camera, controls, canvas, craftRoot, viewport} = sceneCore(),
     view = canvas.getBoundingClientRect(),
     {metrics, bottom} = freeView(),
@@ -55,7 +63,12 @@ function slide(now: number) {
     low = viewport.clientHeight - bottom,
     y = at.y - view.top,
     pull = y < high + EDGE ? (high + EDGE - y) / EDGE : y > low - EDGE ? -(y - low + EDGE) / EDGE : 0;
-  if (!pull) return;
+  if (!pull) {
+    leaning = 0;
+    return;
+  }
+  leaning ||= now;
+  if (now - leaning < LEANT) return;
   const box = new T.Box3().setFromObject(craftRoot),
     corner = new T.Vector3();
   if (box.isEmpty()) return;
@@ -71,7 +84,7 @@ function slide(now: number) {
     foot = Math.max(foot, p);
   }
   // On, until the craft's end stands clear inside the picture.
-  if (pull > 0 ? top > high + 1.5 * EDGE : foot < low - 1.5 * EDGE) return;
+  if (pull > 0 ? top > high + 60 : foot < low - 60) return;
   const metre =
       2 * Math.tan(T.MathUtils.degToRad(camera.fov) / 2) * camera.position.distanceTo(controls.target),
     step = new T.Vector3(0, 1, 0)
@@ -155,14 +168,12 @@ function mindFloor() {
   const {camera, controls} = sceneCore();
   if (!inWorkshop() || (!glide && camera.position.y > controls.target.y)) showUnderside(false);
 }
-/** The keys of the views. */
-export const VIEW_KEYS: Readonly<Record<string, NamedView>> = {
-  Digit1: 'side',
-  Digit2: 'top',
-  Digit3: 'front',
-  Digit4: 'hero',
-  Digit5: 'below'
-};
+const VIEW_ORDER: readonly NamedView[] = ['side', 'top', 'front', 'hero', 'below'];
+/** The view a key means: Shift and 1 to 5, or the number pad, whose digits are nothing else. The row alone is the tools'. */
+export function viewOfKey(code: string, shift: boolean): NamedView | null {
+  const found = /^(Digit|Numpad)([1-5])$/.exec(code);
+  return found && (shift || found[1] === 'Numpad') ? (VIEW_ORDER[Number(found[2]) - 1] ?? null) : null;
+}
 /** Turns the view about one part: it comes to the middle, the angle and the distance stay. */
 export function lookAtPart(id: string): void {
   const object = objects.get(id);
@@ -281,7 +292,7 @@ export function mountWorkshopView(lookAt: () => void, reference: () => void): vo
   const turntable = document.createElement('button');
   turntable.type = 'button';
   turntable.id = 'showButton';
-  turntable.title = '機体をながめる：パネルをしまい、ゆっくり回して見ます L';
+  turntable.title = '機体をながめる：パネルをしまい、ゆっくり回して見ます Shift+L';
   turntable.setAttribute('aria-label', '機体をながめる');
   turntable.innerHTML =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l3 5v6H9V8z"/><path d="M6.5 14.6C4.3 15.3 3 16.2 3 17.2 3 19.3 7 21 12 21s9-1.7 9-3.800c0-1-1.3-1.9-3.500-2.600"/></svg>';
@@ -301,13 +312,13 @@ export function mountWorkshopView(lookAt: () => void, reference: () => void): vo
     open.setAttribute('aria-expanded', String(on));
   };
   for (const [label, key, title, run] of [
-    ['横から', '1', 'もう一度押すと反対側から', () => showView('side')],
-    ['上から', '2', 'もう一度押すと機首を上にして', () => showView('top')],
-    ['正面から', '3', 'もう一度押すとうしろから', () => showView('front')],
-    ['ななめから', '4', 'もう一度押すとうしろななめから', () => showView('hero')],
-    ['下から', '5', '床を消して腹側を見ます。もう一度押すとななめ下から', () => showView('below')],
+    ['横から', 'Shift+1', 'もう一度押すと反対側から', () => showView('side')],
+    ['上から', 'Shift+2', 'もう一度押すと機首を上にして', () => showView('top')],
+    ['正面から', 'Shift+3', 'もう一度押すとうしろから', () => showView('front')],
+    ['ななめから', 'Shift+4', 'もう一度押すとうしろななめから', () => showView('hero')],
+    ['下から', 'Shift+5', '床を消して腹側を見ます。もう一度押すとななめ下から', () => showView('below')],
     ['機体全体', 'F', 'いまの角度のまま、機体全体が入るところへ', frameCraft],
-    ['機体をながめる', 'L', 'パネルをしまい、ゆっくり回して見ます。光もえらべます', lookAt],
+    ['機体をながめる', 'Shift+L', 'パネルをしまい、ゆっくり回して見ます。光もえらべます', lookAt],
     ['下絵', '', '三面図や写真を機体のうしろに置いて、なぞります', reference],
     ['写真をとる', 'F1', 'パネルや印のない絵をPNGで保存します', takePhoto],
     ['パネルをかくす', 'H', 'もう一度 H か Esc でもどります', hideInterface]

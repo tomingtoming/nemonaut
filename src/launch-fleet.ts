@@ -9,6 +9,7 @@ import {loadFlight, type SavedFlight} from './flight-save.js';
 import {fleet} from './fleet.js';
 import {FLIGHT_ENVIRONMENTS} from './flight-environments.js';
 import {turnToEast} from './pad-orientation.js';
+import {readyToDrive} from './wheel-steer.js';
 export function freshLaunchParts(
   parts: FlightPart[],
   used: ReadonlySet<string> = new Set<string>(),
@@ -62,7 +63,7 @@ export function launchIntoFleet(
       throw Error('飛行中の合計部品数が400を超えます。既存の飛行は保持されています。');
     const time = validUniversalTime(universalTime ?? previous?.universalTime ?? 0);
     if (previous && time !== previous.universalTime) throw Error('出発時の共通時刻が保存と一致しません');
-    const fresh = freshLaunchParts(checked, used);
+    const fresh = freshLaunchParts([...readyToDrive(checked)], used);
     launched = new Flight(frozenLivery(fresh, name), environment, time);
     turnToEast(launched);
     const base = name.trim().slice(0, 70) || '新しい機体',

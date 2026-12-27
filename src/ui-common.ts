@@ -28,6 +28,20 @@ export function notify(msg: string, kind = '') {
   clearTimeout(state.timer);
   state.timer = setTimeout(() => $('#toast', 'div').classList.remove('show'), kind ? 6000 : 3600);
 }
+/** A button in the message that stands now, for the one thing to do about it; the message then stays longer. */
+export function offerInToast(label: string, run: () => void) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.onclick = () => {
+    $('#toast', 'div').classList.remove('show');
+    button.blur();
+    run();
+  };
+  $('#toast', 'div').append(button);
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => $('#toast', 'div').classList.remove('show'), 10000);
+}
 /** Reports a failure where the player can see it: the centre notice on the space-centre screen, the toast elsewhere. */
 export function reportFailure(msg: string) {
   if (state.atCenter) $('#centerNotice', 'p').textContent = msg;

@@ -28,6 +28,7 @@ import {hooks} from './app-hooks.js';
 import {$, notify} from './ui-common.js';
 import {setText, setTitle} from './dom.js';
 import type {Flight} from './core.js';
+import {spec} from './catalog.js';
 import {currentFlight, flightCenter} from './current-flight.js';
 import {viewPoint} from './view-point.js';
 import {sceneCore, flightFocus, frame} from './scene.js';
@@ -295,6 +296,27 @@ function approachAdvice({distance, speed}: {distance: number; speed: number}, la
       : 'SAS「相対逆行」で整列後、RCSを入れて（R）H で噴射'
     : 'SAS「相対逆行」で整列後、主エンジンで減速';
 }
+let braking: HTMLElement | null = null;
+/** Beside the speed, while the craft rolls against its brake: that it does, and what lets go of it. */
+function showBraking(f: Flight): void {
+  const speed = document.querySelector('.navSpeed'),
+    on =
+      f.brake &&
+      !!f.telemetry.groundContact &&
+      (f.telemetry.surfaceSpeed ?? 0) > 0.8 &&
+      f.parts.some(p => spec(p).wheel);
+  if (!braking) {
+    if (!on || !speed) return;
+    braking = document.createElement('em');
+    braking.id = 'brakeNote';
+    braking.setAttribute('role', 'status');
+    speed.append(braking);
+  }
+  if (braking.hidden !== !on) braking.hidden = !on;
+  speed?.classList.toggle('braking', on);
+  if (on)
+    setText(braking, document.body.classList.contains('touch') ? 'ブレーキ中' : 'ブレーキ中 · B で解除');
+}
 export function updateNavigation() {
   resolveTargets(currentFlight());
   updateDocking();
@@ -348,6 +370,7 @@ export function updateNavigation() {
     (spoiler && spoiler + ' · ') +
       'スポイラー：格納 → 待機（接地・推力0で自動展開）→ 展開（スピードブレーキ）'
   );
+  showBraking(fl);
   if ($('#clearTarget', 'button').hidden !== !relative) $('#clearTarget', 'button').hidden = !relative;
   const maneuver = updateFlightReadouts(fl),
     mode = shownSpeedMode(fl);

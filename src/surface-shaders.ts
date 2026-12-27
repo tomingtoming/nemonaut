@@ -1055,7 +1055,9 @@ vec3 craters(vec3 u,float cellM,float footprint,inout float albedo){
   // A bowl with a floor, steepest under a raised lip, and an ejecta blanket falling away outside it: steep
   // enough that a low sun leaves the wall facing away from it in the dark. The lip is as sharp as a pixel lets it.
   float soft=.6*min(pixel,1.)+.16*(1.-deep);
-  float slope=mix(x*(.7+1.4*x),-2.4*exp(-max(x-1.,0.)*3.5),smoothstep(.9-soft,1.07+soft,x));
+  // (Outside it falls half as steeply as the wall within rises: as steep as that, more of the crater stood above the
+  // plain than lay below it, and it was taken for a mound lit from the wrong side. tools/relief-probe.mjs.)
+  float slope=mix(x*(.7+1.4*x),-1.*exp(-max(x-1.,0.)*3.5),smoothstep(.9-soft,1.07+soft,x));
   albedo*=1.+present*(young*.24*exp(-max(x-1.,0.)*1.6)-.16*(1.-smoothstep(.4,1.,x)));
   // The rim's shadow in the bowl: from here toward the sun the rim stands (1 - x²) of the bowl's depth
   // (a little under half its radius when fresh) higher, t radii away. Long crescents under a low sun, a sliver under a high one.

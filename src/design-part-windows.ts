@@ -4,6 +4,7 @@ import {partName} from './shape-names.js';
 import {partSettings, type SettablePart} from './part-settings.js';
 import {symmetryTargets} from './symmetry.js';
 import type {PosePanel} from './part-pose.js';
+import type {ApartPanel} from './workshop-apart.js';
 import type {ShapePanel} from './shape-panel.js';
 import {floatingWindow, type FloatingWindow} from './floating-window.js';
 import {closest} from './dom.js';
@@ -21,6 +22,9 @@ export interface DesignPartWindow extends FloatingWindow {
   link: HTMLInputElement;
   shape?: ShapePanel;
   pose?: PosePanel;
+  twins: HTMLElement;
+  actions: HTMLElement;
+  apart?: ApartPanel;
   /** The rows of the settings, and what they were made for. */
   settings: HTMLElement;
   kind: string;
@@ -38,14 +42,22 @@ export interface DesignPartWindows {
   open(id: string, x: number, y: number): void;
   update(): void;
   clear(): void;
+  /** The part whose window was opened last; null when none is open. */
+  last(): string | null;
+  /** Another part is chosen: the window that is not pinned shows that one, at the same place; with none it closes. */
+  follow(id: string | null): void;
   /** Closes the window opened last; false when there is none. */
   closeLast(): boolean;
 }
 /** What the window does with the part itself. */
 export interface DesignPartAction {
-  label: string;
+  label: string | ((id: string) => string);
   title: string;
   danger?: boolean;
+  /** Only for these parts. */
+  only?: (id: string) => boolean;
+  /** The window stays open after it. */
+  stays?: boolean;
   run(id: string): void;
 }
 export function mountDesignPartWindows(
@@ -58,7 +70,11 @@ export function mountDesignPartWindows(
   /** The sliders of a part that has a shape of its own (shape-panel.ts). */
   shape: ((id: string, linked: () => boolean) => ShapePanel) | null = null,
   /** Where it stands and how it is turned (part-pose.ts). */
-  pose: ((id: string, linked: () => boolean) => PosePanel) | null = null
+  pose: ((id: string, linked: () => boolean) => PosePanel) | null = null,
+  /** What is offered where the two sides have come to differ (symmetry-field.ts). */
+  twins: (id: string) => HTMLElement | null = () => null,
+  /** Exchanging it, and opening the craft there (workshop-apart.ts). */
+  apart: ((id: string, linked: () => boolean) => ApartPanel) | null = null
 ): DesignPartWindows {
   const host = document.createElement('div');
   host.id = 'designPartWindows';
@@ -88,8 +104,12 @@ export function mountDesignPartWindows(
       const group = symmetryTargets(parts, id),
         targets = symmetryTargets(parts, id, w.link.checked);
       closest(w.link, 'label', 'label').hidden = group.length < 2;
+      const twin = w.link.checked && group.length > 1 ? twins(id) : null;
+      if (w.twins.textContent !== (twin?.textContent ?? '')) w.twins.replaceChildren(...(twin ? [twin] : []));
+      fillActions(id, w);
       w.shape?.update();
       w.pose?.update();
+      w.apart?.update();
       if (w.kind !== kindOf(p)) fillSettings(id, w, p);
       for (const s of partSettings(p)) {
         const row = w.rows.get(s.key);
@@ -173,6 +193,29 @@ export function mountDesignPartWindows(
       w.settings.append(text);
     }
   }
+  /** Its buttons say how many parts they take: with every change of the craft they say it anew. */
+  function fillActions(id: string, w: DesignPartWindow): void {
+    const now = actions
+        .filter(({only}) => !only || only(id))
+        .map(a => ({...a, text: typeof a.label === 'string' ? a.label : a.label(id)})),
+      said = now.map(a => a.text).join('|');
+    if (w.actions.dataset.said === said) return;
+    w.actions.dataset.said = said;
+    w.actions.replaceChildren(
+      ...now.map(({text, title, danger, stays, run}) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        b.title = title;
+        b.classList.toggle('danger', !!danger);
+        b.onclick = () => {
+          if (!w.pinned && !stays) close(id);
+          run(id);
+        };
+        return b;
+      })
+    );
+  }
   function open(id: string, x: number, y: number): void {
     const parts = getParts(),
       p = parts?.find(p => p.id === id);
@@ -195,27 +238,20 @@ export function mountDesignPartWindows(
         rows: new Map<string, DesignPartWindowRow>(),
         groups: new Map<string, GroupRowControl>(),
         link: document.createElement('input'),
+        twins: document.createElement('div'),
+        actions: document.createElement('div'),
         settings: document.createElement('div'),
         kind: ''
       }
     );
     windows.set(id, w);
     if (actions.length) {
-      const row = document.createElement('div');
-      row.className = 'partActions';
-      for (const {label, title, danger, run} of actions) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = label;
-        b.title = title;
-        b.classList.toggle('danger', !!danger);
-        b.onclick = () => {
-          if (!w.pinned) close(id);
-          run(id);
-        };
-        row.append(b);
-      }
-      w.content.append(row);
+      w.actions.className = 'partActions';
+      w.content.append(w.actions);
+    }
+    if (apart) {
+      w.apart = apart(id, () => w.link.checked);
+      w.content.append(w.apart.element);
     }
     if (spec(p).commandFrame)
       w.reference = referenceSelect(w.content, value => {
@@ -228,7 +264,7 @@ export function mountDesignPartWindows(
     w.link.type = 'checkbox';
     w.link.checked = true;
     link.append('対称配置に適用', w.link);
-    w.content.append(link);
+    w.content.append(link, w.twins);
     if (shape && p.shape) {
       w.shape = shape(id, () => w.link.checked);
       w.content.append(w.shape.element);
@@ -248,11 +284,24 @@ export function mountDesignPartWindows(
     update();
     w.clamp();
   }
+  const follow = (id: string | null) => {
+    for (const [other, w] of windows) {
+      if (other === id || w.pinned) continue;
+      const {left, top} = w.element.getBoundingClientRect();
+      close(other);
+      if (id === null || windows.has(id)) continue;
+      open(id, left - 12, top - 12);
+      const next = windows.get(id);
+      if (!next) continue;
+      Object.assign(next.element.style, {left: left + 'px', top: top + 'px'});
+      next.clamp();
+    }
+  };
   const closeLast = () => {
     const last = [...windows.keys()].at(-1);
     if (last === undefined) return false;
     close(last);
     return true;
   };
-  return {open, update, clear, closeLast};
+  return {open, update, clear, follow, last: () => [...windows.keys()].at(-1) ?? null, closeLast};
 }

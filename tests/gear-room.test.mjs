@@ -264,3 +264,44 @@ test('the workshop hears of a leg that has no room, and not of one that has', as
       }
   }
 });
+test('a leg without room is told what helps, and that helps; where nothing does, no warning is made of it', async () => {
+  const {gearRoom} = await import('../dist/gear-room.js'),
+    {gearCure, gearCureWords} = await import('../dist/gear-cure.js'),
+    {reshape} = await import('../dist/reshape.js'),
+    seen = new Set();
+  for (const type of LEGS.filter(t => PARTS[t].leg.fold !== 'up')) {
+    const {reach} = spec(part(type)).leg;
+    for (const share of [2, 4, 6, 9])
+      for (const thick of [0.05, 0.1, 0.16]) {
+        const parts = thinWings(type, Math.min(15, share * reach), thick, 0.05),
+          leg = parts.at(-1),
+          {over, beside} = gearRoom(leg, parts);
+        if (!over && !beside) continue;
+        const cure = gearCure(leg, parts),
+          {text, helps} = gearCureWords(cure),
+          wing = parts.find(p => p.id === leg.parent);
+        assert.equal(cure.now, thick);
+        if (cure.thick !== undefined) {
+          assert.ok(cure.thick > thick && cure.thick <= 0.2, 'a thickness that can be set');
+          assert.match(text, new RegExp(`厚さ ${Math.round(100 * cure.thick)}%`));
+          if (cure.inward === undefined) {
+            seen.add('thick');
+            // Done as it says, it fits.
+            const next = reshape(parts, wing.id, {...wing.shape, thick: [cure.thick, cure.thick]}),
+              now = gearRoom(
+                next.find(p => p.id === leg.id),
+                next
+              );
+            assert.deepEqual([now.over, now.beside], [0, false], `${type} ${share} ${thick}`);
+          } else seen.add('both');
+        } else if (cure.inward !== undefined) seen.add('inward');
+        else if (cure.lighter) seen.add('lighter');
+        else {
+          seen.add('none');
+          assert.match(text, /見た目だけ/);
+        }
+        assert.equal(helps, !/見た目だけ/.test(text));
+      }
+  }
+  assert.ok(seen.has('thick') && seen.has('none'), [...seen].join());
+});

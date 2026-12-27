@@ -2,6 +2,8 @@
 // guidance, returning to the center, entering a workshop, resuming a parked flight, the 3D center and its
 // facility buttons. No import-time side effects; app.ts calls wireCenterButtons and wireCenterFacilities at
 // the original places and awaits initializeCenter in boot.
+import {returnToBench} from './workbench.js';
+import {noteSince} from './test-flight.js';
 import {renderFirstSteps, isFirstVisit} from './first-steps.js';
 import {beginnerRocket, isStarterCraft, BEGINNER_NAME} from './beginner-craft.js';
 import {hooks} from './app-hooks.js';
@@ -41,7 +43,10 @@ function walkToWorkshop(bay: string, control: Element, samples = false) {
   if (!state.centerReady) return;
   void transit(
     bay === 'sph' ? '航空機格納庫へ移動中…' : 'ロケット組立棟へ移動中…',
-    () => enterWorkshop(bay),
+    () => {
+      enterWorkshop(bay);
+      returnToBench();
+    },
     control
   ).then(arrived => {
     if (arrived && samples) offerAircraftSamples();
@@ -196,6 +201,14 @@ export function resumeFromCenter(selection: {world: SavedWorld; observe: string 
   const record = flightFromWorld(selection?.world || state.parkedWorld);
   enterWorkshop(state.bayMode);
   if (record && restoreFlight(record)) {
+    if (!selection?.observe)
+      noteSince(
+        state.lastLaunch,
+        currentFlight().parts,
+        'このあと別の機体（' +
+          (playerName(currentFlight().vesselName) || '名称未設定') +
+          '）を操縦したので、もう戻せません'
+      );
     state.parts = draft.parts;
     $('#craftName', 'input').value = draft.name;
     $('#environment', 'select').value = draft.environment;

@@ -3,6 +3,7 @@
 // woodland, beacon glows and the facility highlight. Everything is added to the scene, never under the
 // campus model: the model alone is what facility picking raycasts and what the highlight box measures.
 import * as T from 'three';
+import {ADDED_LIGHT} from './glow-blend.js';
 import type {RenderQuality} from './render-quality.js';
 import {
   dressScenery,
@@ -480,7 +481,7 @@ export class FacilityGlow {
         transparent: true,
         depthWrite: false,
         side: T.DoubleSide,
-        blending: T.AdditiveBlending,
+        ...ADDED_LIGHT,
         uniforms: {uTime: {value: 0}, uLevel: {value: 0}, uSize: {value: new T.Vector3(1, 1, 1)}},
         vertexShader: `attribute float side; uniform vec3 uSize; varying vec3 vCurtain;
           void main() {

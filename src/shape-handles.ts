@@ -6,6 +6,7 @@
 //  Wing: the knob at the tip is span with sweep (seen from above) or dihedral (seen along the flight), the dots are
 //  the chords, the strip along the trailing edge draws control surfaces and its dots move their edges.
 import * as T from 'three';
+import {caughtSize, timesWords} from './size-steps.js';
 import {stabilityFigure} from './aero-panel.js';
 import {spec} from './catalog.js';
 import type {FlightPart} from './core.js';
@@ -96,6 +97,9 @@ const round = (v: number, [coarse, fine]: readonly [number, number], pull: Pull)
   const step = pull.fine || pull.free ? fine : coarse;
   return Math.round(v / step) * step;
 };
+/** A pulled length: by even steps, and drawn to the one it had and to twice that. */
+const pulledLength = (v: number, was: number, at: T.Vector3, pull: Pull): number =>
+  pull.free ? round(v, LENGTH, pull) : caughtSize(round(v, LENGTH, pull), was, ATTRACT * pixel(at));
 const metres = (v: number) => v.toFixed(2) + ' m',
   degrees = (v: number) => Math.round((v * 180) / Math.PI) + '°';
 /** Metres of the scene one pixel covers at a point. */
@@ -365,7 +369,7 @@ function stackHandles(p: FlightPart, shape: StackShape): Handle[] {
           const start = along(from.ray, tip, out);
           return pull => {
             const by = along(pull.ray, tip, out) - start,
-              length = Math.max(0.1, round(shape.length + by, LENGTH, pull)),
+              length = Math.max(0.1, pulledLength(shape.length + by, shape.length, tip, pull)),
               grown = !shell && cap && {...cap, length: Math.max(0.05, cap.length + length - shape.length)};
             previewShape(
               p.id,
@@ -378,7 +382,11 @@ function stackHandles(p: FlightPart, shape: StackShape): Handle[] {
                 : {...shape, length},
               halved ? {} : {hold: far}
             );
-            say(metres(grown ? grown.length : length));
+            say(
+              grown && cap
+                ? metres(grown.length) + timesWords(grown.length, cap.length)
+                : metres(length) + timesWords(length, shape.length)
+            );
           };
         }
       });
@@ -512,9 +520,10 @@ function coverHandles(p: FlightPart, shape: CoverShape): Handle[] {
         way(0, sign, 0),
         'arrow',
         (by, pull) => {
-          const next = limitCover({...shape, length: round(shape.length + by, LENGTH, pull)});
+          const at = partPointToVessel(p, [0, 0, foot]),
+            next = limitCover({...shape, length: pulledLength(shape.length + by, shape.length, at, pull)});
           previewShape(p.id, next, {slide: (sign * (next.length - shape.length)) / 2});
-          say(metres(now().length));
+          say(metres(now().length) + timesWords(now().length, shape.length));
         }
       )
     ),
@@ -846,15 +855,15 @@ function wingHandles(p: FlightPart, shape: WingShape): Handle[] {
             flat = new T.Vector3().crossVectors(top, ahead).normalize(),
             out = Math.sign(spanwise.dot(flat)) || 1,
             angle = round(Math.atan2(by.dot(top), by.dot(flat) * out), ANGLE, pull),
-            span = Math.max(0.2, round(by.length(), LENGTH, pull)),
+            span = Math.max(0.2, pulledLength(by.length(), shape.span, tip, pull)),
             now = wingAngles(p).dihedral,
             level = Math.abs(angle) < 1.2 * ANGLE[0] && !pull.free ? 0 : angle;
           previewShape(p.id, {...shape, span}, {turn: {dihedral: level - now}});
-          say(metres(span) + ' · 上反角 ' + degrees(level));
+          say(metres(span) + timesWords(span, shape.span) + ' · 上反角 ' + degrees(level));
           return;
         }
         const by = at.clone().sub(quarter),
-          span = Math.max(0.2, round(at.clone().sub(root).dot(spanwise), LENGTH, pull)),
+          span = Math.max(0.2, pulledLength(at.clone().sub(root).dot(spanwise), shape.span, tip, pull)),
           // The knob stands at the middle of the tip chord, a quarter chord behind the line that is swept.
           back = -(by.dot(ahead) + 0.25 * shape.tip),
           free: WingShape = {...shape, span, sweep: Math.atan2(back, span)},
@@ -871,7 +880,7 @@ function wingHandles(p: FlightPart, shape: WingShape): Handle[] {
           next = limitWing({...free, sweep});
         previewShape(p.id, next);
         say(
-          metres(next.span) + ' · 後退角 ' + degrees(leadOf(next)),
+          metres(next.span) + timesWords(next.span, shape.span) + ' · 後退角 ' + degrees(leadOf(next)),
           square
             ? [
                 {

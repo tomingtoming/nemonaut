@@ -2,7 +2,12 @@
 // attachment-node markers and symmetry copies, picking under the pointer, and the canvas pointer handlers.
 // app.ts calls wirePlacement at the original place. Calls up into app.ts through app-hooks. The raycaster
 // and pointer vector are plain values; no import-time side effects.
+import {isRudderFin, lies, middleOf} from './middle-fin.js';
+import {steerByFront, steerTurned, wheelsAhead} from './wheel-steer.js';
 import * as T from 'three';
+import {setText} from './dom.js';
+import {aimSymmetry, lendToCopy, syncSymmetryBar} from './symmetry-field.js';
+import {symmetrySet} from './symmetry-number.js';
 import {paintClick, painting} from './workshop-paint.js';
 import {hitPart, pointer, raycaster} from './workshop-pick.js';
 import {attachmentSizeLabel, attachmentMismatch} from './attachment-label.js';
@@ -39,7 +44,9 @@ import {
   snapLength,
   snapSkin,
   trailingEdge,
+  turnOf,
   turnStep,
+  turnedWords,
   type SkinBody,
   type SkinPoint,
   type SnapMark,
@@ -52,12 +59,17 @@ import {followHand, handOnView, keepInView, lookAtPart} from './workshop-view.js
 import {assemblyInterferences} from './assembly-interference.js';
 import {assetBounds} from './asset-loader.js';
 import {
+  onSymmetryAxis,
   symmetryCopies,
   symmetricParts,
   type PlacedPart,
   type SymmetryAxisMode
 } from './symmetry-placement.js';
 import {placementStages} from './stage-defaults.js';
+import {asBefore, homeNamed, homeOf, hungFrom, stackNeighbours, type Home} from './craft-apart.js';
+import {canExchange, exchange, exchangeWords, kindOf, type Exchanged} from './craft-exchange.js';
+import {renamedByHand, restage, restageWords} from './craft-restage.js';
+import {dipFloor} from './workshop-bay.js';
 import {nodePlacementRotation} from './placement-poses.js';
 import {bodyTarget, definitionMount} from './surface-mount.js';
 import {chooseStation, stationWay, stationsOf} from './stations.js';
@@ -72,7 +84,7 @@ import {
   symmetricBranchParts
 } from './symmetric-branch.js';
 import {branchModel, carriedModel, disposeGhost, ghostOf, partModels} from './part-ghost.js';
-import {hitAside} from './workshop-aside.js';
+import {hitAside, lowerAside} from './workshop-aside.js';
 import {onShapeHandle} from './shape-handles.js';
 import {descendants} from './core.js';
 import {normalizeSymmetry} from './symmetry.js';
@@ -169,11 +181,16 @@ export function warmPlacement(): void {
     return {begin: () => Promise.resolve()};
   });
 }
+/** The part in the hand stands on an end of the stack that the copies would go round. */
+let centred = false;
 /** How many copies: the toolbar's choice; the halves of a fairing always come as two, face to face. */
 const symmetryMode = (): string =>
-  state.placingShape?.kind === 'shell' && state.placingShape.form === 'fairing' && !state.branchDraft
-    ? '2'
-    : $('#symmetry', 'select').value;
+  // (One thing that was taken off goes back as one; so does what stands on an end in the middle, also tilted.)
+  (heldAside >= 0 && !state.aside[heldAside]?.set) || centred
+    ? '1'
+    : state.placingShape?.kind === 'shell' && state.placingShape.form === 'fairing' && !state.branchDraft
+      ? '2'
+      : $('#symmetry', 'select').value;
 /** The toolbar's symmetry-axis choice: around the vessel's axis or around the part attached to. */
 const symmetryAxis = (): SymmetryAxisMode =>
   $('#symmetryAxis', 'button').dataset.axis === 'parent' ? 'parent' : 'vessel';
@@ -201,7 +218,7 @@ let hintTop = 0,
   hintAsked = false;
 /** What the hint does not lie on, nor under. The second view keeps its place while it is not shown. */
 const BESIDE_HINT =
-  '#library,#toolbar,#buildSteps,#stageDock,#panelDock button,.viewactions,#viewport>.metrics,#paintPanel,.floatingWindow';
+  '#library,#toolbar,#buildSteps,#asideBar,#stageDock,#panelDock button,.viewactions,#viewport>.metrics,#paintPanel,.floatingWindow';
 let besideHint: HintBox[] = [],
   besideAt = -Infinity;
 /** Finds the hint a row of its own (hint-place.ts); a phone's stands where its layout puts it. */
@@ -253,7 +270,7 @@ const heldAt = (): {x: number; y: number} | null =>
     ? {x: aim.clientX, y: aim.clientY}
     : null;
 /** The view has moved under a pointer that stands still. */
-function placeAgain(): void {
+export function placeAgain(): void {
   if (state.placing && aim) posePlacement(aim);
 }
 function placementSubject() {
@@ -354,6 +371,10 @@ export function updatePlacementCopies() {
     return;
   }
   placementCopies.visible = true;
+  if (swapping) {
+    placementCopies.visible = false;
+    return;
+  }
   if (state.movingBranch) {
     if (!followers.length) return;
     const p = partById(state.parts, state.movingBranch.id),
@@ -434,7 +455,12 @@ function setFreeHand(on: boolean) {
 export function cancelPlacement() {
   cancelSlide();
   makeRoom(null);
-  between = null;
+  between = swapping = null;
+  centred = false;
+  lowerAside(dipFloor(null));
+  // Put back unplaced: the craft hangs from its first part again.
+  const {movingBranch} = state;
+  if (movingBranch?.was && state.parts === movingBranch.turned) state.parts = movingBranch.was;
   const {placementCopies} = selectionOverlays();
   for (const copy of [...placementCopies.children]) dropCopy(copy);
   placementCopies.clear();
@@ -451,6 +477,7 @@ export function cancelPlacement() {
   refusal = '';
   aim = null;
   turned.identity();
+  turnedBy.fill(0);
   setFreeHand(false);
   hideGuides();
   showClash(null);
@@ -460,6 +487,8 @@ export function cancelPlacement() {
   state.placing = null;
   state.placingShape = undefined;
   state.pendingPose = null;
+  showCount(null);
+  syncSymmetryBar();
   if (state.ghost) {
     disposeGhost(state.ghost);
     state.ghost = null;
@@ -541,6 +570,7 @@ export function beginPlacement(
       return {mapping, ghost};
     });
   }
+  aimSymmetry(null);
   state.branchDraft = branch;
   $('#symmetry', 'select').disabled = moving;
   gizmo.detach();
@@ -554,16 +584,39 @@ export function beginPlacement(
   $$('.partcard', 'button').forEach(b =>
     b.classList.toggle('active', !branch && (b.dataset.card ?? b.dataset.type) === card)
   );
+  syncSymmetryBar();
+  $('#symmetry', 'select').disabled = moving;
   showNodes();
+}
+/** Whether the first part of a craft can come off: it stands on another by an end. */
+const comesOff = (id: string): boolean => stackNeighbours(state.parts, id).length > 0;
+/** The craft hung from the largest part of what its first part stands on. */
+function withoutFirst(parts: readonly FlightPart[], id: string): FlightPart[] {
+  const next = stackNeighbours(parts, id)
+      .map(n => ({id: n.id, size: descendants(parts, n.id).size}))
+      .sort((a, b) => b.size - a.size)[0],
+    turned = next && hungFrom(parts, next.id);
+  if (!turned) throw Error('ほかの部品が付いていないので、外すものがありません');
+  return turned;
 }
 /** Takes a part of the craft into the hand with everything on it, or a copy of them. */
 export function pickUp(id: string, copy: boolean): void {
   try {
-    const branch = extractBranch(state.parts, id);
-    if (!copy && !partById(state.parts, id).parent)
-      throw Error('最初の部品は、ほかの部品を支えているため動かせません');
-    const {type, shape} = partById(state.parts, id);
+    const set = copy ? symmetrySet(state.parts, id, state.bayMode) : null,
+      was = state.parts,
+      turned = !copy && !partById(was, id).parent ? withoutFirst(was, id) : null;
+    // The first part of a craft comes off as any other: meanwhile the rest hangs from its neighbour.
+    const branch = extractBranch(turned ?? was, id),
+      {type, shape} = partById(was, id);
+    if (turned) {
+      cancelPlacement();
+      state.parts = turned;
+    }
     beginPlacement({type, shape}, branch, !copy);
+    if (turned && state.movingBranch) Object.assign(state.movingBranch, {was, turned});
+    if (copy) lendToCopy(set);
+    // It hangs on the pointer at once, wherever that is.
+    if (hovered) posePlacement({...hovered, altKey: false});
   } catch (e) {
     notify(errorMessage(e));
   }
@@ -573,18 +626,25 @@ export function carryBranch(branch: PartBranch, aside = -1): void {
   const {type, shape} = partById(branch.parts, branch.rootId);
   beginPlacement({type, shape}, branch);
   heldAside = aside;
+  // (What lay aside goes back once, whatever is set for the next part.)
+  if (aside < 0) return;
+  // A whole set goes on as that number again.
+  const set = state.aside[aside]?.set ?? null;
+  lendToCopy(set);
+  $('#symmetry', 'select').disabled = !set;
 }
 /** What is in the hand as a sub-assembly of its own; null for a part from the catalogue. */
 export const carriedBranch = (): PartBranch | null => state.branchDraft;
 /** Delete with something in the hand: a part taken off the craft or picked up from the side is gone. */
 export function discardCarried(): boolean {
   if (!state.placing) return false;
-  const {movingBranch} = state,
+  const {movingBranch, parts} = state,
     aside = heldAside;
   if (movingBranch || aside >= 0) {
     cancelPlacement();
     checkpoint();
-    if (movingBranch) state.parts = normalizeSymmetry(state.parts.filter(p => !movingBranch.ids.has(p.id)));
+    if (movingBranch)
+      state.parts = normalizeSymmetry(structuredClone(parts.filter(p => !movingBranch.ids.has(p.id))));
     else state.aside = state.aside.filter((_, i) => i !== aside);
     for (const p of state.parts)
       if (p.dockPartner !== undefined && !state.parts.some(q => q.id === p.dockPartner)) delete p.dockPartner;
@@ -593,6 +653,12 @@ export function discardCarried(): boolean {
     notify('部品を片づけました（Ctrl+Z で戻せます）');
   } else cancelPlacement();
   return true;
+}
+/** Where the part in the hand hung; the first part of the craft is still what the craft hangs from. */
+function homeHere(parts: readonly FlightPart[], id: string): Home | null {
+  const home = homeOf(parts, id),
+    was = state.movingBranch?.was;
+  return home && was ? {...home, root: id, order: was.map(p => p.id)} : home;
 }
 /** Lays what is in the hand down in the hall, off the craft. */
 function layAside() {
@@ -606,17 +672,31 @@ function layAside() {
   at.y += Math.max(0, state.workshopFloor + 0.2 - low);
   const laid = placeBranch([], branch, {position: at.toArray(), rotation: [e.x, e.y, e.z]}),
     others = moved ? moved.ids.size - branch.parts.length : 0,
-    from = heldAside;
+    from = heldAside,
+    {parts} = state,
+    lay = moved ? undefined : state.aside[from],
+    home = moved ? homeHere(parts, moved.id) : lay?.home,
+    names = new Map(branch.parts.map((p, i) => [p.id, laid.parts[i].id]));
   cancelPlacement();
   checkpoint();
-  if (moved) state.parts = normalizeSymmetry(state.parts.filter(p => !moved.ids.has(p.id)));
+  if (moved) state.parts = normalizeSymmetry(structuredClone(parts.filter(p => !moved.ids.has(p.id))));
   if (from >= 0) state.aside = state.aside.filter((_, i) => i !== from);
-  state.aside = [...state.aside, {rootId: laid.rootId, parts: laid.parts}];
+  renamedByHand(names);
+  // (It knows the way back, but for a set that was taken apart by it.)
+  state.aside = [
+    ...state.aside,
+    {
+      rootId: laid.rootId,
+      parts: laid.parts,
+      ...(home && !others && {home: homeNamed(home, names)}),
+      ...(lay?.set && {set: lay.set, others: lay.others})
+    }
+  ];
   state.selected = null;
   hooks.rebuild();
   notify(
     'わきに置きました（重さ・出発・保存には入りません）' +
-      (others ? ' · 対称の残り ' + others + ' 部品は外しました' : '')
+      (others ? ' · 対称の残り ' + others + ' 部品は外しました' : home ? ' · 「もどす」で同じ所へ' : '')
   );
 }
 type GhostTone = 'fits' | 'mismatch' | 'refused';
@@ -662,6 +742,54 @@ function facesAway(placed: Placed | null, q: T.Quaternion): boolean {
 const bayVertical = () => (state.bayMode === 'sph' ? new T.Vector3(0, 1, 0) : undefined);
 /** Why the carried part cannot go where the pointer is: said in the hint, and again when the player clicks. */
 let refusal = '';
+/** Beside the pointer: how many parts a click will add. */
+let countTag: HTMLElement | null = null;
+function showCount(pose: typeof state.pendingPose): void {
+  const text =
+    pose && aim && !touchUi()
+      ? [state.movingBranch ? '' : countWords(pose), turnedWords(turnedBy)].filter(Boolean).join('　')
+      : '';
+  if (!text) {
+    if (countTag) countTag.hidden = true;
+    return;
+  }
+  if (!countTag) {
+    countTag = document.createElement('div');
+    countTag.id = 'handCount';
+    sceneCore().viewport.append(countTag);
+  }
+  setText(countTag, text);
+  countTag.hidden = false;
+  const r = sceneCore().viewport.getBoundingClientRect(),
+    x = (aim?.clientX ?? 0) - r.left,
+    y = (aim?.clientY ?? 0) - r.top,
+    left = x + 22 + countTag.offsetWidth < r.width ? x + 22 : x - 22 - countTag.offsetWidth;
+  countTag.style.transform = 'translate(' + left + 'px,' + Math.max(4, y - 34) + 'px)';
+}
+/** 「2部品 × 3組 → ＋6部品」; '' where one part comes of it. */
+function countWords(pose: NonNullable<typeof state.pendingPose>): string {
+  // (One that takes another's place adds nothing.)
+  if (swapping) return '';
+  let sets = 1;
+  if (!between)
+    try {
+      sets = symmetryCopies(
+        state.parts,
+        pose,
+        symmetryMode(),
+        state.bayMode,
+        heldPart(),
+        symmetryAxis()
+      ).length;
+    } catch {
+      return '';
+    }
+  const each = state.branchDraft?.parts.length ?? ownParts(heldPart());
+  if (each * sets < 2) return '';
+  return sets > 1 ? each + '部品 × ' + sets + '組 → ＋' + each * sets + '部品' : '＋' + each + '部品';
+}
+/** A wing brings the control surfaces cut from it. */
+const ownParts = ({shape}: PlacedPart): number => 1 + (shape?.kind === 'wing' ? shape.cuts.length : 0);
 /** No place here: the ghost follows the pointer in red (or hides), and nothing will be attached. */
 function refusePlacement(message: string, at: T.Vector3 | null = null) {
   state.pendingPose = null;
@@ -760,11 +888,17 @@ function attachedWhere(pose: NonNullable<typeof state.pendingPose>): keyof typeo
   const around = !!state.placing && !!spec(heldPart()).surfaceCentred;
   if (!around && (mode !== 'node' || parentNode === undefined || !isStackEnd(target, parentNode))) {
     // On a deck it stands on top, under a belly or a thrust plate it hangs below.
-    const d = spec(heldPart()),
-      out =
-        d.thrustMedium === 'independent'
-          ? new T.Vector3(0, -1, 0).applyQuaternion(pose.q)
-          : definitionMount(d).normal.applyQuaternion(pose.q).negate();
+    const d = spec(heldPart());
+    if (mode === 'surface' && centred) return 'end';
+    if (mode === 'surface' && seatOf(heldPart()) === 'ends') {
+      // Alongside, or one of a ring of engines under the end.
+      const {y} = vesselPointToPart(target, pose.pos);
+      if (Math.abs(y) < spec(target).size[1] / 2 + 0.01) return 'side';
+    }
+    const out =
+      d.thrustMedium === 'independent'
+        ? new T.Vector3(0, -1, 0).applyQuaternion(pose.q)
+        : definitionMount(d).normal.applyQuaternion(pose.q).negate();
     return mode === 'surface' && Math.abs(out.y) > 0.8 ? (out.y > 0 ? 'top' : 'bottom') : 'side';
   }
   const normal =
@@ -825,7 +959,9 @@ let aim: Aim | null = null,
   /** 「自由に置く」 of the touch bar: Alt for a finger. */
   freeHand = false;
 /** How far the player has turned the carried part from the way it goes on by itself. */
-const turned = new T.Quaternion();
+const turned = new T.Quaternion(),
+  /** The same in degrees about the hall's axes, as the keys have added it up. */
+  turnedBy = [0, 0, 0];
 /** Pixels within which a plane, an angle or an end attracts; and a control surface the edge of a wing. */
 const ATTRACT = 10,
   EDGE_ATTRACT = 34,
@@ -867,6 +1003,14 @@ interface Placed {
   host?: {id: string; shape: PartShape};
   /** It goes into this joint, and what hangs there moves on. */
   between?: StackJoint;
+  /** It takes the place of this part. */
+  swap?: Swap;
+  /** It stands on an end of the stack, here, whichever way it is tilted. */
+  end?: T.Vector3;
+}
+interface Swap {
+  old: FlightPart;
+  made: Exchanged;
 }
 /** A pose turned by the player about the point it touches. */
 function turnAbout(at: T.Vector3, pose: {pos: T.Vector3; q: T.Quaternion}) {
@@ -911,8 +1055,21 @@ function rollStraight(held: Shaped, at: T.Vector3, pose: {pos: T.Vector3; q: T.Q
 }
 /** How deep a body mounted on a side stands in the hull, as a share of its smallest side. */
 const SUNK = 0.16;
-const isRudderFin = ({shape}: Shaped): boolean =>
-  shape?.kind === 'wing' && shape.cuts.some(c => c.role === 'rudder');
+/** One tail fin over the back or under the belly of a lying body belongs on its middle; a pair stands where it is held. */
+function onMiddle(held: Shaped, hit: Hit): Hit | null {
+  const parent = partById(state.parts, hit.id),
+    {y} = hitNormal(hit);
+  if (
+    state.bayMode !== 'sph' ||
+    !isRudderFin(held) ||
+    $('#symmetry', 'select').value !== '1' ||
+    Math.abs(y) < 0.3 ||
+    !lies(parent)
+  )
+    return null;
+  const at = middleOf(hit.root, parent.p[0], hit.point.z, y < 0);
+  return at && {...hit, point: at.point};
+}
 /** Pixels within which the places where a part belongs attract it, and a pair merges on the centre line. */
 const STATION_ATTRACT = 25,
   MERGE = 10,
@@ -1044,7 +1201,8 @@ function onStrip(held: Shaped): Hit | null {
 /** The carried part on the skin under a hit; `snaps` off puts it exactly where the pointer is. */
 function onSkin(held: Shaped, pointed: Hit, snaps: boolean): Placed {
   const zone = snaps ? zoneOf(held, state.movingBranch?.ids) : null,
-    hit = zone ? intoZone(held, zone, pointed) : pointed;
+    middle = snaps ? onMiddle(held, pointed) : null,
+    hit = zone ? intoZone(held, zone, pointed) : (middle ?? pointed);
   const parent = partById(state.parts, hit.id),
     body = skinBody(parent),
     // A fin with a rudder belongs on the centre line: twin fins stand clearly off it.
@@ -1063,7 +1221,8 @@ function onSkin(held: Shaped, pointed: Hit, snaps: boolean): Placed {
       contact.normal
     );
   let marks: SnapMark[] = [],
-    pose = skinPose(held, body, target, bayVertical());
+    // (With Alt a tail fin stands square to the skin where it is held; the bay would lay it flat.)
+    pose = skinPose(held, body, target, !snaps && isRudderFin(held) ? undefined : bayVertical());
   if (snaps && !ringed) {
     const snapped = station
       ? {point: target.point, normal: target.normal, marks: station.marks}
@@ -1098,8 +1257,13 @@ function onSkin(held: Shaped, pointed: Hit, snaps: boolean): Placed {
       ];
     }
   }
+  if (middle) {
+    target.point.x = parent.p[0];
+    target.normal.setX(0).normalize();
+    pose = skinPose(held, body, target);
+  }
   const stand =
-    isRudderFin(held) && snaps
+    isRudderFin(held) && snaps && !middle
       ? standing(target.normal, new T.Vector3(0, 1, 0).applyQuaternion(body.rotation), !!spec(parent).wing)
       : null;
   if (stand) {
@@ -1109,7 +1273,12 @@ function onSkin(held: Shaped, pointed: Hit, snaps: boolean): Placed {
     pose.q.premultiply(stand);
   }
   // A trunk or a pod sinks into the hull a little, so that the two grow together (skin-weld.ts).
-  if (snaps && held.shape?.kind === 'body' && spec(parent).shape?.kind === 'body') {
+  if (
+    snaps &&
+    held.shape?.kind === 'body' &&
+    held.shape.use !== 'tank' &&
+    spec(parent).shape?.kind === 'body'
+  ) {
     const {front, rear} = held.shape;
     pose.pos.addScaledVector(target.normal, -SUNK * Math.min(front.w, front.h, rear.w, rear.h));
   }
@@ -1307,6 +1476,7 @@ function onNode(held: Shaped, {id, index}: {id: string; index: number}): Placed 
     host = closesOn(target, index, worn, own);
   return {
     ...(host && {host: {id, shape: host}}),
+    ...(isStackEnd(target, index) && {end: point.clone()}),
     pos: point.sub(anchor.applyQuaternion(q)),
     q,
     parent: id,
@@ -1324,6 +1494,8 @@ function inCluster(held: Shaped, used: ReturnType<typeof occupiedNodes>, hit: Hi
   const d = spec(held),
     wide = d.stackDiameters?.[0] ?? null;
   if (d.thrustMedium !== 'independent' || wide === null) return null;
+  // (A booster held to the side of a tank is meant for the side.)
+  if (d.solidMotor && hit && onSide(hit)) return null;
   let best: {part: FlightPart; index: number; point: T.Vector3; share: number; reach: number} | null = null;
   for (const part of state.parts) {
     if (state.movingBranch?.ids.has(part.id) || spec(part).thrust) continue;
@@ -1464,6 +1636,28 @@ function intoJoint(held: Shaped, joint: StackJoint): Placed {
     ]
   };
 }
+/** Where the carried part, or what it pushes down, would stand in the floor, the floor gives way until the hand is empty. */
+function lowerFloor(pose: NonNullable<typeof state.pendingPose>) {
+  const low = (p: Shaped & {r: number[]}, y: number) =>
+      y -
+      new T.Vector3(...spec(p).size)
+        .toArray()
+        .reduce(
+          (sum, size, i) =>
+            sum +
+            Math.abs(
+              new T.Vector3().setComponent(i, size / 2).applyEuler(new T.Euler(p.r[0], p.r[1], p.r[2])).y
+            ),
+          0
+        ),
+    foot = Math.min(
+      ...posedParts(pose).map(p => low(p, p.p[1])),
+      ...(parted.length || swapping
+        ? state.parts.map(p => low(p, objects.get(p.id)?.position.y ?? Infinity))
+        : [])
+    );
+  lowerAside(dipFloor(foot));
+}
 /** The joint the shown pose goes into, and the objects that have made room for it. */
 let between: StackJoint | null = null,
   parted: readonly string[] = [];
@@ -1487,6 +1681,84 @@ function makeRoom(pose: {pos: T.Vector3; q: T.Quaternion} | null) {
     );
   parted = [...descendants(state.parts, child.id)];
   for (const id of parted) objects.get(id)?.position.addScaledVector(out, long);
+}
+/** Whether a hit is on the side of a body of the stack, not on its end. */
+function onSide(hit: Hit): boolean {
+  const part = partById(state.parts, hit.id),
+    d = spec(part);
+  if (d.wing || d.thrust || d.decoupler || (part.shape && part.shape.kind !== 'body')) return false;
+  if (!d.stackDiameters && !part.shape) return false;
+  const axis = new T.Vector3(0, 1, 0).applyQuaternion(partObject(part.id).quaternion);
+  return Math.abs(hitNormal(hit).dot(axis)) < 0.6;
+}
+/**
+ * How an end-mounted part takes to a side: a booster or a jet is meant for it as soon as the pointer is there and not
+ * near an end; a tank or a nose only where no end is near at all; an engine, a ring, a pod never (Alt still puts them).
+ */
+function sideways(held: Shaped, hit: Hit | null): 'gladly' | 'rather' | null {
+  if (!hit || seatOf(held) !== 'ends') return null;
+  const d = spec(held),
+    parent = partById(state.parts, hit.id),
+    jet = !!d.thrust && d.thrustMedium !== 'independent';
+  if (jet && spec(parent).wing && parent.shape?.kind === 'wing') return 'gladly';
+  if (!onSide(hit)) return null;
+  if (d.solidMotor || jet) return 'gladly';
+  return !d.decoupler && !d.thrust && !d.heatShield && !d.control && held.shape?.kind !== 'shell'
+    ? 'rather'
+    : null;
+}
+/** The kinds that are exchanged by being held over one of their own; the others from the part's window. */
+const SWAPS: ReadonlySet<string> = new Set([
+  'rocket',
+  'solid',
+  'jet',
+  'separator',
+  'shield',
+  'port',
+  'chute',
+  'command'
+]);
+let swapFound: {parts: readonly FlightPart[]; key: string; swap: Swap | null} | null = null;
+/** The carried part in the place of one of its kind that is pointed at. */
+function overItsKind(held: Shaped, id: string | undefined): Placed | null {
+  if (id === undefined || state.branchDraft || !state.placing) return null;
+  const old = partById(state.parts, id),
+    kind = kindOf(old),
+    taken: PlacedPart = {type: state.placing, shape: held.shape};
+  if (!kind || !(SWAPS.has(kind) || kind === 'body') || !canExchange(old, taken)) return null;
+  const key = [old.id, taken.type, taken.shape ? shapeKey(taken.shape) : '', state.linkSymmetry].join();
+  if (swapFound?.parts !== state.parts || swapFound.key !== key) {
+    let swap: Swap | null = null;
+    try {
+      swap = {old, made: exchange(state.parts, old.id, taken, {linked: state.linkSymmetry})};
+    } catch {}
+    swapFound = {parts: state.parts, key, swap};
+  }
+  const {swap} = swapFound,
+    now = swap?.made.parts.find(p => p.id === old.id);
+  if (!swap || !now) return null;
+  return {
+    pos: new T.Vector3(...now.p),
+    q: new T.Quaternion().setFromEuler(new T.Euler(...now.r)),
+    parent: old.parent ?? old.id,
+    attachment: now.attachment ?? {mode: 'free'},
+    ...(now.shape && {shape: now.shape}),
+    swap
+  };
+}
+/** What the carried part is taking the place of, and the objects that have moved for it. */
+let swapping: Swap | null = null,
+  shifted = false;
+/** Shows the craft closed up round the exchanged part, or as it is. */
+function showSwap(swap: Swap | null) {
+  if (!swap && !shifted) return;
+  shifted = !!swap;
+  for (const p of swap?.made.parts ?? state.parts) {
+    const o = objects.get(p.id);
+    if (!o) continue;
+    o.position.fromArray(p.p);
+    o.visible = p.id !== swap?.old.id && !state.movingBranch?.ids.has(p.id);
+  }
 }
 /** Where the carried part goes for a pointer over the craft; null: nowhere here. */
 function placeOn(held: Shaped, at: Aim, free: boolean): Placed | null {
@@ -1531,16 +1803,33 @@ function placeOn(held: Shaped, at: Aim, free: boolean): Placed | null {
   // A dot that is clicked is meant, whatever else could be here.
   const dot = endUnderPointer(at, held, used, hit, false);
   if (dot && onDot(dot, at)) return onNode(held, dot);
-  const joint = jointUnderPointer(held, at, hit);
-  if (joint) return intoJoint(held, joint);
+  const own = hit && kindOf(partById(state.parts, hit.id)),
+    swap = own && SWAPS.has(own) ? overItsKind(held, hit.id) : null;
+  if (swap) return swap;
+  // (A booster at the wall of a tank is not meant to go in between.)
+  const joint = spec(held).solidMotor && hit && onSide(hit) ? null : jointUnderPointer(held, at, hit);
+  if (joint) {
+    // A ring held to a ring's own joint takes its place: no two rings let go of each other.
+    const ring =
+      kindOf(held) === 'separator' &&
+      [joint.child, joint.parent].find(id => kindOf(partById(state.parts, id)) === 'separator');
+    return (ring && overItsKind(held, ring)) || intoJoint(held, joint);
+  }
   const engine = state.branchDraft ? null : inCluster(held, used, hit);
   if (engine) return engine;
   const node =
     seatUnderPointer(held, at, used, hit, true) ??
     endUnderPointer(at, held, used, hit, false) ??
-    seatUnderPointer(held, at, used, hit, false) ??
-    endUnderPointer(at, held, used, hit, true);
+    seatUnderPointer(held, at, used, hit, false);
   if (node) return onNode(held, node);
+  // Clear of the ends: a hull that is to hold something else, a booster at a tank's side.
+  const refit = overItsKind(held, hit?.id);
+  if (refit) return refit;
+  const side = sideways(held, hit);
+  if (hit && side === 'gladly') return onSkin(held, hit, true);
+  const far = endUnderPointer(at, held, used, hit, true);
+  if (far) return onNode(held, far);
+  if (hit && side) return onSkin(held, hit, true);
   const under = hit && partById(state.parts, hit.id);
   if (seat === 'ends') return under && hit && isSkinRing(under) ? onSkin(held, hit, true) : null;
   const skin = hitSkin(at);
@@ -1637,8 +1926,10 @@ const poseKey = (e: Aim): string => {
 function posePlacement(e: Aim) {
   if (!state.placing) return;
   aim = {clientX: e.clientX, clientY: e.clientY, altKey: e.altKey};
+  showCount(null);
   posed = poseKey(e);
   makeRoom(null);
+  showSwap(null);
   pointer(e);
   const draft = state.branchDraft,
     // Asked with the shape it was taken with; what it wears depends on where it is held.
@@ -1648,8 +1939,11 @@ function posePlacement(e: Aim) {
     placed = craft ? placeOn(held, e, free) : null,
     // (The last joint is remembered up to here: it lets go less easily than it takes.)
     into = placed?.between ?? null,
+    mode = $('#symmetry', 'select').value,
     shape = draft ? wear(undefined) : wear(placed?.shape ?? chosenShape);
   between = into;
+  centred = mode !== '1' && !!placed?.end && onSymmetryAxis(placed.end, mode, state.bayMode);
+  swapping = placed?.swap ?? null;
   let pos: T.Vector3, q: T.Quaternion, parent: string | null, attachment: PartAttachment;
   if (placed) ({pos, q, parent, attachment} = placed);
   else {
@@ -1668,9 +1962,12 @@ function posePlacement(e: Aim) {
       const at = raycaster.ray.intersectPlane(facing, new T.Vector3());
       shape.quaternion.copy(q);
       hideGuides();
-      if (carrying && !hitPart() && at) {
-        // Dragged clear of the craft: letting go lays it down here.
-        refusePlacement('ここで放すと、わきに置きます', at);
+      if ((carrying || (draft && !touchUi())) && !hitPart() && at) {
+        // Clear of the craft: letting go, or a click with a branch in the hand, lays it down here.
+        refusePlacement(
+          carrying ? 'ここで放すと、わきに置きます' : 'ここをクリックすると、わきに置きます',
+          at
+        );
         tintGhost(shape, 'fits');
         return;
       }
@@ -1696,7 +1993,7 @@ function posePlacement(e: Aim) {
         ? state.movingBranch.parent
         : state.selected || state.parts[0]?.id || null;
   }
-  if (placed && !free) toMiddle(held, placed, pos, q);
+  if (placed && !free && !swapping) toMiddle(held, placed, pos, q);
   shape.position.copy(pos);
   shape.quaternion.copy(q);
   shape.visible = true;
@@ -1707,6 +2004,8 @@ function posePlacement(e: Aim) {
   state.pendingPose = {pos, q, parent, attachment};
   hostShape = placed?.host ?? null;
   makeRoom(state.pendingPose);
+  showSwap(swapping);
+  if (placed) lowerFloor(state.pendingPose);
   showGuides(placed?.marks ?? [], e);
   const target = state.parts.find(p => p.id === parent),
     joint =
@@ -1717,8 +2016,8 @@ function posePlacement(e: Aim) {
         ? ([target, attachment.parentNode, heldPart(), attachment.ownNode] as const)
         : null,
     sizeLabel = joint ? attachmentSizeLabel(...joint) : '',
-    mismatch = !!joint && !hostShape && attachmentMismatch(...joint),
-    met = overlapping(posedParts(state.pendingPose));
+    mismatch = swapping ? !!swapping.made.size : !!joint && !hostShape && attachmentMismatch(...joint),
+    met = swapping ? [] : overlapping(posedParts(state.pendingPose));
   tintGhost(shape, met.length || mismatch ? 'mismatch' : 'fits');
   showClash(met[0] ?? null);
   placementHint(
@@ -1727,15 +2026,22 @@ function posePlacement(e: Aim) {
       placementWhere(state.pendingPose) +
       (onBelly(held, pos) ? ' · ⚠ この脚では腹が地面につきます。もっと長い脚を' : '') +
       (merged(state.pendingPose) ? ' · 中央に1つ' : '') +
-      (sizeLabel ? ' · ' + (mismatch ? '⚠ ' : '') + sizeLabel : '') +
+      (swapping?.made.size
+        ? ' · ⚠ ' + swapping.made.size
+        : sizeLabel
+          ? ' · ' + (mismatch ? '⚠ ' : '') + sizeLabel
+          : '') +
       overlapWords(met)
   );
+  showCount(state.pendingPose);
 }
 /** Whether symmetry is on and the pose stands where its copies fall together: one part comes of it. */
 function merged(pose: NonNullable<typeof state.pendingPose>): boolean {
   const mode = symmetryMode();
+  if (centred) return !state.branchDraft && !swapping;
   return (
     !state.branchDraft &&
+    !swapping &&
     mode !== '1' &&
     symmetryCopies(state.parts, pose, mode, state.bayMode, heldPart(), symmetryAxis()).length === 1
   );
@@ -1761,18 +2067,63 @@ function posedParts(pose: NonNullable<typeof state.pendingPose>): FlightPart[] {
 export function turnPlacement(code: string, fine: boolean): boolean {
   if (!state.placing || !isTurnKey(code)) return false;
   turned.premultiply(turnStep(heldPart(), code, fine)).normalize();
+  const {axis, degrees} = turnOf(heldPart(), code, fine);
+  turnedBy[axis] += degrees;
+  if (aim) posePlacement(aim);
+  return true;
+}
+/** The part in the hand as it was taken, before it was turned. */
+export function straightenPlacement(): boolean {
+  if (!state.placing) return false;
+  turned.identity();
+  turnedBy.fill(0);
   if (aim) posePlacement(aim);
   return true;
 }
 /** Alt went down or up under a pointer that stands still. */
 export function freePlacement(altKey: boolean): void {
+  // (The Alt of an Alt+click that took a copy is still down.)
+  if (altKey && copyAlt) return;
+  copyAlt = false;
   if (state.placing && aim && aim.altKey !== altKey) posePlacement({...aim, altKey});
+}
+/** 「下段の中型タンク」の側面 ×2: what a booster will hang on, and how many of them. */
+function sideName(target: FlightPart, pose: NonNullable<typeof state.pendingPose>): string {
+  const count = symmetryCopies(
+      state.parts,
+      pose,
+      state.movingBranch ? '1' : symmetryMode(),
+      state.bayMode,
+      heldPart(),
+      symmetryAxis()
+    ).length,
+    // Which stage of the stack: by the rings between it and either end.
+    rings = state.parts.filter(p => spec(p).decoupler && !isSeat(p) && p.attachment?.mode === 'node'),
+    way = new T.Vector3(0, 1, 0).applyEuler(new T.Euler(...target.r)),
+    [above, below] = [1, -1].map(
+      to => rings.filter(r => to * new T.Vector3(...r.p).sub(new T.Vector3(...target.p)).dot(way) > 0).length
+    ),
+    tier = above + below === 0 ? '' : below === 0 ? '下段の' : above === 0 ? '上段の' : '中段の';
+  return (
+    '「' +
+    tier +
+    partName(target) +
+    (target.shape?.kind === 'wing' ? '」' : '」の側面') +
+    (count > 1 ? ' ×' + count : '')
+  );
 }
 /** Where the shown pose puts the part, for the hint. */
 function placementWhere(pose: NonNullable<typeof state.pendingPose>): string {
   if (!state.parts.length) return '最初の部品';
   if (between) return 'あいだに入り、その先が動きます';
-  const where = attachedWhere(pose);
+  if (swapping) {
+    const {old, made} = swapping;
+    return '「' + partName(old) + '」と入れ替え' + (made.ids.length > 1 ? ' ×' + made.ids.length : '');
+  }
+  const where = attachedWhere(pose),
+    target = state.parts.find(p => p.id === pose.parent);
+  if (where === 'side' && target && seatOf(heldPart()) === 'ends')
+    return sideName(target, pose) + 'に付きます';
   return where ? WHERE[where][0] : '機体から離して置きます';
 }
 const BETWEEN = ' をあいだに入れました';
@@ -1788,6 +2139,7 @@ function place(keep = false) {
         throw Error('設計が変更されています。Escで取消してからやり直してください');
       const moved = state.movingBranch,
         aside = heldAside,
+        home = state.aside[heldAside]?.home,
         subject = placementSubject(),
         pose = state.pendingPose,
         where = attachedWhere(pose),
@@ -1818,11 +2170,30 @@ function place(keep = false) {
               symmetryAxis()
             ),
         result = joint ? {...put, parts: closeJoint(put.parts, joint, put.rootId)} : put,
-        again = keep && !moved && aside < 0;
+        again = keep && !moved && aside < 0,
+        each = state.branchDraft.parts.length,
+        sets = moved ? 1 : Math.round(('count' in put ? put.count : each) / each),
+        // (The parts of a copy stand behind the others, in the order they were taken in.)
+        names = new Map(
+          moved ? [] : state.branchDraft.parts.map((p, i) => [p.id, result.parts[craft.length + i].id])
+        ),
+        hung = moved?.was
+          ? asBefore(
+              result.parts,
+              moved.id,
+              moved.was.map(p => p.id)
+            )
+          : home
+            ? asBefore(result.parts, homeNamed(home, names).root, homeNamed(home, names).order)
+            : result.parts,
+        {parts: staged, moved: later} = restage(hung, [state.parts, state.branchDraft.parts], names);
+      renamedByHand(names);
+      if (moved?.was) state.parts = moved.was;
       checkpoint();
-      state.parts = result.parts;
+      state.parts = staged;
       if (aside >= 0) state.aside = state.aside.filter((_, i) => i !== aside);
       state.selected = result.rootId;
+      aimSymmetry(result.rootId);
       if (!again) cancelPlacement();
       hooks.rebuild();
       if (again) showNodes();
@@ -1837,7 +2208,9 @@ function place(keep = false) {
               : where
                 ? WHERE[where][1]
                 : ' を離して置きました') +
+          (sets > 1 ? ' · ' + each + '部品 × ' + sets + '組で ＋' + each * sets + '部品' : '') +
           ('alone' in result && result.alone ? ' · 対称の組からは外れました' : '') +
+          restageWords(later) +
           overlapWords(met)
       );
     } catch (e) {
@@ -1846,6 +2219,21 @@ function place(keep = false) {
     return;
   }
   const held = heldPart();
+  if (swapping) {
+    const {old, made} = swapping,
+      taken: PlacedPart = {type: held.type, shape: made.parts.find(p => p.id === old.id)?.shape};
+    checkpoint();
+    state.parts = made.parts;
+    state.selected = old.id;
+    swapping = null;
+    shifted = false;
+    hooks.rebuild();
+    if (keep) showNodes();
+    else cancelPlacement();
+    notify(exchangeWords(old, taken, made.ids.length, made.size));
+    keepInView(made.ids);
+    return;
+  }
   if (between && state.pendingPose.attachment.ownNode !== undefined) {
     try {
       const {pos, q, attachment} = state.pendingPose,
@@ -1911,7 +2299,21 @@ function place(keep = false) {
   created = stages.created;
   state.parts.push(...created);
   if (hostShape) state.parts = reshape(state.parts, hostShape.id, hostShape.shape);
+  const fresh = new Set(created.map(p => p.id));
+  state.parts = [...wheelsAhead(state.parts)];
+  state.parts =
+    steerTurned(
+      state.parts,
+      state.parts.filter(p => !fresh.has(p.id))
+    ) ?? state.parts;
+  // (Lane U: with steered wheels in front those behind roll straight, wheel-steer.ts.)
+  const steered = steerByFront(
+    state.parts,
+    created.map(p => p.id)
+  );
+  if (steered) state.parts = steered;
   state.selected = created[0].id;
+  aimSymmetry(created[0].id);
   hooks.rebuild();
   if (keep && !first) showNodes();
   // The hand is empty again, and the hint with it; Shift keeps the part for the next place.
@@ -1923,6 +2325,7 @@ function place(keep = false) {
       created.length +
       (first ? ' を置きました' : where ? WHERE[where][1] : ' を離して置きました') +
       size +
+      (steered ? ' · うしろの車輪の操舵は切りました（前輪だけで曲がる）' : '') +
       overlapWords(met)
   );
   keepInView(created.map(p => p.id));
@@ -1970,9 +2373,9 @@ function hitThing(): {part: string} | {aside: number} | null {
   if (aside && (!part || aside.distance < part.distance)) return {aside: aside.index};
   return part ? {part: part.id} : null;
 }
-/** The first part of the craft stays where it is: a drag on it turns the view, Alt+drag copies the craft. */
+/** A first part that stands on nothing stays where it is: a drag on it turns the view, Alt+drag copies the craft. */
 const isCraftRoot = (thing: ReturnType<typeof hitThing>): boolean =>
-  !!thing && 'part' in thing && !partById(state.parts, thing.part).parent;
+  !!thing && 'part' in thing && !partById(state.parts, thing.part).parent && !comesOff(thing.part);
 function startCarrying(e: PointerEvent) {
   if (!grip) return;
   if ('aside' in grip) {
@@ -2029,6 +2432,8 @@ function stopCarrying(e: PointerEvent) {
     if (why) notify(why + ' · 元の場所に戻しました');
   } else layAside();
 }
+/** Where the mouse stands over the hall, with nothing in the hand too. */
+let hovered: Aim | null = null;
 /** The Alt that copies, held on from the press, is not the Alt that frees the hand. */
 let copyAlt = false;
 const handAim = (e: PointerEvent): Aim => ({
@@ -2108,8 +2513,10 @@ export function wirePlacement() {
   });
   wireTouchGizmoSize(gizmo);
   // A finger drag rotates the camera; on touch the ghost moves by taps only (touchPlace).
+  canvas.addEventListener('pointerleave', () => (hovered = null));
   canvas.addEventListener('pointermove', e => {
     if (state.flight || e.pointerType === 'touch') return;
+    hovered = {clientX: e.clientX, clientY: e.clientY, altKey: false};
     if (
       grip &&
       e.buttons & 1 &&
@@ -2155,10 +2562,21 @@ export function wirePlacement() {
       }
       // (Where it was shown a moment ago is where it goes: not all of it is asked again.)
       if (!posedAt(handAim(e))) posePlacement(handAim(e));
-      place(e.shiftKey);
+      pointer(e);
+      if (!state.pendingPose && state.branchDraft && !hitPart()) layAside();
+      else place(e.shiftKey);
     } else {
       pointer(e);
-      const thing = hitThing();
+      const thing = hitThing(),
+        copied = e.altKey && !painting() && !outlining() ? gripped(thing) : null;
+      if (copied) {
+        // As in KSP: Alt and a click take a copy into the hand, with all that is on it.
+        if ('aside' in copied) carryBranch(state.aside[copied.aside]);
+        else pickUp(copied.part, true);
+        copyAlt = true;
+        posePlacement(handAim(e));
+        return;
+      }
       if (thing && 'aside' in thing && !painting()) {
         // A piece laid aside: one click takes it into the hand.
         carryBranch(state.aside[thing.aside], thing.aside);
@@ -2168,6 +2586,7 @@ export function wirePlacement() {
       if (paintClick(hit)) return;
       // While the outline is drawn a click beside its marks does not end it by the way: another body is taken instead, or nothing.
       if (outlining() && state.parts.find(p => p.id === hit)?.shape?.kind !== 'body') return;
+      aimSymmetry(hit);
       hooks.select(hit);
     }
   });

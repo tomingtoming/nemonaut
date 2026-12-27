@@ -11,10 +11,11 @@ import * as T from 'three';
 import type {Flight} from './core.js';
 import {clearWake, updateWake} from './ship-wake.js';
 import {bodyState, referenceBody} from './celestial.js';
-import {hasAir, satelliteById} from './bodies.js';
+import {hasAir, satelliteById, type SatelliteSurface} from './bodies.js';
 import {groundHeight} from './terrain.js';
 import {bodyAir} from './planet.js';
 import {surfaceVelocity} from './surface-frame.js';
+import {flightLight} from './flight-lighting.js';
 import {SUNLIGHT} from './sunlight.js';
 import {spec, typeOnly} from './catalog.js';
 import {BurstPieces, Shock, burstPuffs, fireLight, type Burst} from './burst-fx.js';
@@ -28,6 +29,7 @@ import {failureEnvelope} from './failure-visuals.js';
 import {
   isPlume,
   plumeBurnout,
+  plumePower,
   plumeExpansion,
   plumeLight,
   releasePlume,
@@ -38,10 +40,18 @@ import {
 } from './engine-plume.js';
 import {CLOUD_NIGHT, cloudDay, cloudDaylight} from './cloud-air.js';
 import {craftGlow} from './fx-glow.js';
-import {landingDust} from './landing-dust.js';
+import {landingDust, sweptDust} from './landing-dust.js';
 import {FxParticles, particleSpawn} from './fx-particles.js';
 import {warmPuffsInBackground} from './fx-noise.js';
-import {ReentrySheath, clearPartGlow, incandescence, setPartGlow} from './reentry-fx.js';
+import {
+  ReentrySheath,
+  clearPartGlow,
+  fitShock,
+  incandescence,
+  setPartGlow,
+  shockShape
+} from './reentry-fx.js';
+import {partPointToVessel} from './part-frame.js';
 import {THERMAL} from './thermal.js';
 
 /** Particles alive at once and emitted per second (trail, ground cloud, re-entry sparks) by tier. */
@@ -86,7 +96,8 @@ let sparkDebt = 0,
   smoulderDebt = 0,
   glowActive = false,
   extentParts: Flight['parts'] | null = null;
-const extent: {center: T.Vector3; radius: number}[] = [];
+const extent: {points: T.Vector3[]; centre: T.Vector3} = {points: [], centre: new T.Vector3()},
+  entryShape = shockShape();
 
 function create(): Effects {
   const {scene, pipeline} = sceneCore(),
@@ -167,11 +178,34 @@ function burningPlumes(): PlumeMesh[] {
 }
 /** Thrust (N) a burning plume stands for. */
 function plumeThrust(mesh: PlumeMesh): number {
-  const nominal: unknown = mesh.userData.nominalThrust,
-    power: unknown = mesh.material.uniforms.uPower.value;
-  return (typeof nominal === 'number' ? nominal : 0) * (typeof power === 'number' ? power : 0);
+  const nominal: unknown = mesh.userData.nominalThrust;
+  return (typeof nominal === 'number' ? nominal : 0) * plumePower(mesh);
 }
 
+const dusts = new WeakMap<SatelliteSurface, readonly [number, number, number]>();
+/** The colour of a moon's loose dust (linear albedo). */
+function dustOf(surface: SatelliteSurface): readonly [number, number, number] {
+  let dust = dusts.get(surface);
+  if (!dust) {
+    const [r, g, b] = surface.tint[0],
+      light = 6 * Math.min(0.35, surface.albedo[0]);
+    dusts.set(surface, (dust = [r * light, g * light, b * light]));
+  }
+  return dust;
+}
+
+/** The longest a puff is drawn out along the trail, in its own sizes. */
+const LONGEST_STREAK = 14;
+/**
+ * How much of a liquid engine's trail shows. High up and fast the puffs lie further apart than the longest streak
+ * reaches: each was a white cloud that flashed for one picture under the flame. There the trail fades out; low down,
+ * where the air is thick, it stands behind the craft whatever its speed. `apart`: from puff to puff, in puffs.
+ */
+export function trailShows(apart: number, haze: number): number {
+  const loose = T.MathUtils.smoothstep(apart, LONGEST_STREAK * 0.4, LONGEST_STREAK),
+    thin = 1 - T.MathUtils.smoothstep(haze, 0.3, 0.6);
+  return 1 - loose * thin;
+}
 /**
  * Smoke of one burning engine for `dt` seconds: the trail it leaves in the air and, when the exhaust
  * reaches the ground, the cloud that spreads from where it lands. `share` is the engine's part of the
@@ -190,7 +224,7 @@ function emitSmoke(
     look = smokeOf(mesh),
     radius = mesh.scale.x,
     length = mesh.scale.y,
-    power: number = mesh.material.uniforms.uPower.value,
+    power = plumePower(mesh),
     light = plumeLight(mesh),
     // A solid motor is the smokiest thing on a rocket: more puffs, born at the nozzle, that last.
     solid = mesh.userData.plume === 'solid',
@@ -224,6 +258,8 @@ function emitSmoke(
     // to the next puff is closed by its streak, which reaches back along the trail only.
     const gap = speed / Math.max(4, rate);
     spawn.size = radius * random(1.7, 2.6);
+    const column = solid ? 1 : trailShows((0.9 * gap) / (radius * 2.15), haze);
+    if (column <= 0) continue;
     spawn.age = back;
     spawn.position
       .copy(nozzle)
@@ -244,7 +280,7 @@ function emitSmoke(
     // In thin air smoke disperses sooner: a short dense trail, not a long ghost of faint balloons.
     spawn.life = random(3.2, 5.4) * long * lasting * persist * (0.4 + 0.6 * haze);
     spawn.color = look.color;
-    spawn.opacity = Math.min(1, look.opacity * 1.2) * (0.7 + 0.3 * haze);
+    spawn.opacity = Math.min(1, look.opacity * 1.2) * (0.7 + 0.3 * haze) * column;
     spawn.erosion = 0.3 * (1 - haze);
     // A jet's thin haze barely catches the flame.
     const warm = look.opacity / 0.55;
@@ -254,7 +290,7 @@ function emitSmoke(
     spawn.cooling = 22 + 0.5 * speed;
     // Seen from a vessel that leaves them behind, young puffs smear into a continuous column: each
     // streak reaches over the next puff and a little further.
-    spawn.stretch = Math.min(14, Math.max(0.5, (0.9 * gap) / spawn.size));
+    spawn.stretch = Math.min(LONGEST_STREAK, Math.max(0.5, (0.9 * gap) / spawn.size));
     spawn.buoyancy = random(0.5, 2);
     fx.particles.spawn(spawn);
     spawn.age = 0;
@@ -368,17 +404,25 @@ interface BurstPlace {
 /** When fires were lit lately (this module's clock). */
 let crowd: number[] = [];
 
-/** Where the vessel's parts are in its own frame, for the sheath to wrap around (cached per part list). */
-function vesselExtent(flight: Flight): typeof extent {
+/** Points on the vessel's hull in its own frame, for the glowing air to stand before (cached per part list). */
+function vesselExtent(flight: Flight): readonly T.Vector3[] {
   if (extentParts !== flight.parts) {
     extentParts = flight.parts;
-    extent.length = 0;
+    extent.points.length = 0;
+    extent.centre.set(0, 0, 0);
     for (const p of flight.parts) {
-      const size = spec(p).size;
-      extent.push({center: new T.Vector3(...p.p), radius: Math.hypot(...size) * 0.5});
+      const [x, y, z] = spec(p).size;
+      for (let k = 0; k < 16; k++) {
+        const a = (k * Math.PI) / 4;
+        extent.points.push(
+          partPointToVessel(p, [(Math.cos(a) * x) / 2, k < 8 ? y / 2 : -y / 2, (Math.sin(a) * z) / 2])
+        );
+      }
+      extent.centre.add(partPointToVessel(p, [0, 0, 0]));
     }
+    extent.centre.divideScalar(Math.max(1, flight.parts.length));
   }
-  return extent;
+  return extent.points;
 }
 
 /**
@@ -387,7 +431,7 @@ function vesselExtent(flight: Flight): typeof extent {
  */
 export function updateFlightEffects(flight: Flight): void {
   const fx = (effects ??= create()),
-    {camera, sun, ambient, pipeline} = sceneCore(),
+    {camera, sun, pipeline} = sceneCore(),
     time = flight.universalTime,
     step = lastTime === null ? 0 : time - lastTime,
     dt = Math.min(0.1, Math.max(0, step)),
@@ -420,7 +464,10 @@ export function updateFlightEffects(flight: Flight): void {
   particles.advance(dt, air);
   if (particles.origin.distanceToSquared(flight.pos) > 4000 ** 2) particles.rebase(flight.pos);
 
-  const look = satelliteById(body.id)?.surface.look;
+  const surface = satelliteById(body.id)?.surface,
+    look = surface?.look,
+    // The dust of a body without air.
+    ground = surface && !hasAir(body) ? dustOf(surface) : null;
   landingDust(particles, fx.tier, flight, {
     dt,
     steady,
@@ -454,6 +501,17 @@ export function updateFlightEffects(flight: Flight): void {
     lampColor.r += light[0] * weight;
     lampColor.g += light[1] * weight;
     lampColor.b += light[2] * weight;
+    if (steady && weight > 0 && ground && thick < 0.004 && axis.dot(up) < -0.5)
+      sweptDust(particles, fx.tier, {
+        dt: dt * weight,
+        up,
+        nozzle,
+        height: nozzle.dot(up) - centre.dot(up) - level,
+        thrust,
+        colour: ground,
+        // (By night the flame alone shows it.)
+        light: 0.2 + 0.8 * T.MathUtils.smoothstep(up.dot(SUNLIGHT), -0.02, 0.1)
+      });
     // (A jet leaves no smoke to see: its near-clear haze was paid for in every frame and showed in none.)
     if (steady && thick > 0.004 && !jet)
       emitSmoke(fx, mesh, dt, weight, thick, nozzle.dot(up) - centre.dot(up) - level, speed);
@@ -559,25 +617,10 @@ export function updateFlightEffects(flight: Flight): void {
   if (heat > 0.01) {
     const direction = side.copy(relative).divideScalar(speed);
     local.copy(direction).applyQuaternion(inverse.copy(flight.q).invert());
-    let front = -Infinity,
-      back = -Infinity,
-      radius = 0.3;
-    point.set(0, 0, 0);
-    const parts = vesselExtent(flight);
-    for (const p of parts) point.add(p.center);
-    point.divideScalar(Math.max(1, parts.length));
-    for (const p of parts) {
-      const along =
-          (p.center.x - point.x) * local.x +
-          (p.center.y - point.y) * local.y +
-          (p.center.z - point.z) * local.z,
-        across = Math.sqrt(Math.max(0, p.center.distanceToSquared(point) - along * along));
-      front = Math.max(front, along + p.radius);
-      back = Math.max(back, -along + p.radius);
-      radius = Math.max(radius, across + p.radius);
-    }
-    point.applyQuaternion(flight.q).add(flight.pos);
-    sheath.update(point, direction, front, back, radius, heat, speed, clock, gain);
+    fitShock(entryShape, vesselExtent(flight), extent.centre, local);
+    const {front, back, radius} = entryShape;
+    point.copy(extent.centre).applyQuaternion(flight.q).add(flight.pos);
+    sheath.update(point, flight.q, entryShape, heat, speed, clock, gain);
     if (steady) {
       sparkDebt += BUDGET[fx.tier].sparks * heat * dt;
       for (; sparkDebt >= 1; sparkDebt--) {
@@ -632,9 +675,10 @@ export function updateFlightEffects(flight: Flight): void {
   const daylight = T.MathUtils.smoothstep(up.dot(SUNLIGHT), -0.12, 0.08);
   sunColor.copy(sun.color).multiplyScalar(sun.intensity * 0.62 * daylight);
   ambientColor
-    .copy(ambient.color)
-    .lerp(ambient.groundColor, 0.4)
-    .multiplyScalar(ambient.intensity * 0.75);
+    // (As the sky gives it: not the light that lets one see the craft by night.)
+    .copy(flightLight.sky)
+    .lerp(flightLight.ground, 0.4)
+    .multiplyScalar(0.75);
   // At night the sky light on smoke is dim and grey: only the flame colours the column, and only near it.
   const grey = (ambientColor.r + ambientColor.g + ambientColor.b) / 3;
   ambientColor

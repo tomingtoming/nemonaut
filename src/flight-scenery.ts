@@ -4,6 +4,7 @@
 // Nothing here needs a renderer until syncEnvironment is given one: the tests build it in Node.
 import {mainDepthEncoding} from './scene-depth.js';
 import * as T from 'three';
+import {ADDED_LIGHT} from './glow-blend.js';
 import {PLANET, center} from './planet.js';
 import {MOON, type Satellite} from './bodies.js';
 import {bodyState, nearestMoon} from './celestial.js';
@@ -920,7 +921,7 @@ export class FlightScenery {
       sizeAttenuation: false,
       vertexColors: true,
       transparent: true,
-      blending: T.AdditiveBlending,
+      ...ADDED_LIGHT,
       depthTest: true,
       depthWrite: false,
       // The low haze would paint every star in its own colour: from the ground none was left.
@@ -1382,6 +1383,10 @@ export class FlightScenery {
     light.color.copy(WORKSHOP_SUN);
     if (light.shadow) light.shadow.autoUpdate = true;
     ambient.color.set(0xc7e8ff);
-    if (ambient instanceof T.HemisphereLight) ambient.groundColor.set(0x414346);
+    if (ambient instanceof T.HemisphereLight) {
+      ambient.groundColor.set(0x414346);
+      // (In a flight it stands along the local up: flight-lighting.ts.)
+      ambient.position.set(0, 1, 0);
+    }
   }
 }

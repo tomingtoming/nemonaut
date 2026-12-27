@@ -194,6 +194,8 @@ export function floatingWindow(
   let lastHeight = 0,
     lastWidth = element.offsetWidth;
   const resize = () => {
+    // Not on the screen it has no size and no place to be measured: it stays where it was.
+    if (!element.offsetWidth) return;
     const height = element.offsetHeight,
       grown = height !== lastHeight;
     lastHeight = height;

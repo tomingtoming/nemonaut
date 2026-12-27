@@ -2,6 +2,7 @@
 // save/load, and the arrow keys that orbit the camera. No import-time side effects except creating the held
 // arrow set; app.ts calls wireKeyboard and wireCameraKeys at the original places (the docking autopilot's
 // capture listener is registered between them by initDockingUi).
+import {openFlightMenu} from './flight-menu.js';
 import {cancelSlide} from './workshop-slide.js';
 import {
   flapControl,
@@ -36,13 +37,24 @@ import {spec} from './catalog.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
 import {nextFlightView} from './flight-view.js';
-import {undo, redo} from './workshop-undo.js';
-import {nudgeSelected} from './part-pose.js';
+import {closeUndoList, undo, redo} from './workshop-undo.js';
+import {nudgeSelected, turnSelected} from './part-pose.js';
 import {deleteSection, toggleOutline} from './shape-handles.js';
-import {cancelPlacement, discardCarried, freePlacement, pickUp, turnPlacement} from './workshop-place.js';
+import {freeForHall} from './hall-keys.js';
+import {shapeStep} from './build-steps.js';
+import {bringBack, copyWords, setAside} from './workshop-apart.js';
+import {
+  cancelPlacement,
+  carryBranch,
+  discardCarried,
+  freePlacement,
+  pickUp,
+  straightenPlacement,
+  turnPlacement
+} from './workshop-place.js';
 import {setMode, deleteSelected, cancelGizmoDrag} from './workshop-select.js';
 import {applySnap, workshopSymmetry} from './workshop-toolbar.js';
-import {sayNextNumber} from './symmetry-field.js';
+import {aimSymmetry, sayNextNumber, sayNoNumber} from './symmetry-field.js';
 import {
   toggleOrbitMap,
   orbitMapSelectionKey,
@@ -56,7 +68,7 @@ import {syncFlightControls, stage} from './flight-lifecycle.js';
 import {quickSave, requestQuickLoad} from './quick-save.js';
 import {isCameraKey} from './camera-up.js';
 import {cancelPull} from './shape-handles.js';
-import {VIEW_KEYS, frameCraft, handOnView, showView} from './workshop-view.js';
+import {frameCraft, handOnView, showView, viewOfKey} from './workshop-view.js';
 import {playerName} from './player-name.js';
 /** The ring ] and [ walked last (vessel-cycle.ts keeps it while the same vessels exist). */
 let ring: string[] | null = null;
@@ -107,8 +119,38 @@ function cycleVessel(step: 1 | -1) {
       {label: question.cancel, primary: true}
     ]);
 }
+/** The number keys as in KSP: place, move, turn, and in the place of the root part the shape. */
+function useTool(code: string) {
+  if (code === 'Digit1') {
+    // With a part in the hand one is placing already.
+    if (state.placing) return;
+    toggleOutline(true);
+    setMode('select');
+    return;
+  }
+  if (state.placing) {
+    notify('手の部品を置いてから使えます（Esc で手放します）');
+    return;
+  }
+  if (code === 'Digit2') setMode('translate');
+  else if (code === 'Digit3') setMode('rotate');
+  else shapeStep();
+}
+/** The keyboard goes to the search over the parts. */
+function findPart() {
+  const field = $('#search', 'input');
+  if (!field.checkVisibility({visibilityProperty: true}))
+    document.querySelector<HTMLElement>('#panelDock button[aria-controls="library"]')?.click();
+  aimSymmetry(null);
+  field.focus();
+  field.select();
+}
+/** The field in which something is typed that has not been taken yet: Ctrl+Z there is the field's own. */
+let unfinished: EventTarget | null = null;
 /** The part Ctrl+C was pressed on. */
 let copied: string | null = null;
+/** What Ctrl+X took off last, and the craft it left. */
+let taken: {piece: (typeof state.aside)[number]; left: typeof state.parts} | null = null;
 /** The button the mouse has pressed last: the focus it leaves there is not the keyboard's. */
 let pressed: EventTarget | null = null;
 export function wireKeyboard() {
@@ -120,6 +162,9 @@ export function wireKeyboard() {
   document.addEventListener('focusin', e => {
     if (e.target !== pressed) pressed = null;
   });
+  document.addEventListener('input', e => (unfinished = e.target), true);
+  document.addEventListener('change', () => (unfinished = null), true);
+  document.addEventListener('focusout', () => (unfinished = null), true);
   wireKeyboardReturn(() => !!state.flight && !state.atCenter && !$('#modal', 'dialog').open);
   window.addEventListener('keydown', e => {
     // Outside a field "select all" would only paint the whole interface blue.
@@ -134,9 +179,7 @@ export function wireKeyboard() {
       return;
     }
     if (
-      (state.flight
-        ? !acceptsFlightKey(e.target, e.code)
-        : e.target instanceof Element && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) ||
+      (state.flight ? !acceptsFlightKey(e.target, e.code) : !freeForHall(e, unfinished)) ||
       $('#modal', 'dialog').open
     )
       return;
@@ -188,6 +231,13 @@ export function wireKeyboard() {
       $('#orbitOverlay', 'section').hidden = true;
       return;
     }
+    // Nothing left to close: the flight stands still and the ways on are offered, as in KSP.
+    if (state.flight && e.code === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // (The key would close the dialog it has just opened.)
+      e.preventDefault();
+      if (!e.repeat) openFlightMenu();
+      return;
+    }
     if (state.flight && e.code === 'CapsLock' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       if (!e.repeat) $('#precisionControl', 'button').click();
@@ -221,6 +271,10 @@ export function wireKeyboard() {
         e.preventDefault();
         return;
       }
+      if (e.code === 'Space' && straightenPlacement()) {
+        e.preventDefault();
+        return;
+      }
     }
     // The camera keys (arrows, zoom) are not piloting: held, they neither stop time warp nor take the
     // craft from an autopilot. wireCameraKeys holds them.
@@ -249,14 +303,20 @@ export function wireKeyboard() {
     }
     // Ctrl on Windows and Linux, Cmd on macOS; Cmd+Shift+Z is the macOS redo.
     const command = e.ctrlKey || e.metaKey;
-    if (command && (e.code === 'KeyY' || (e.code === 'KeyZ' && e.metaKey && e.shiftKey))) {
+    if (command && (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey))) {
       e.preventDefault();
       redo();
     } else if (command && e.code === 'KeyZ') {
       e.preventDefault();
       undo();
     } else if (e.code === 'Escape') {
-      if (cancelPull() || cancelGizmoDrag() || cancelSlide()) return;
+      if (cancelPull() || cancelGizmoDrag() || cancelSlide() || closeUndoList()) return;
+      // Straight after Ctrl+X: what was taken off goes back.
+      if (!state.placing && taken?.left === state.parts && state.aside.includes(taken.piece)) {
+        bringBack(state.aside.indexOf(taken.piece));
+        taken = null;
+        return;
+      }
       if (!state.placing && partWindowPanels().designPartWindows.closeLast()) return;
       if (!state.placing && toggleOutline(true)) return;
       cancelPlacement();
@@ -264,25 +324,56 @@ export function wireKeyboard() {
     } else if (command && e.code === 'KeyD' && state.selected) {
       e.preventDefault();
       pickUp(state.selected, true);
+    } else if (command && e.code === 'KeyX' && state.selected && !state.placing) {
+      e.preventDefault();
+      const piece = setAside(state.selected) ? state.aside.at(-1) : undefined;
+      taken = piece ? {piece, left: state.parts} : null;
+    } else if (command && e.code === 'KeyS') {
+      e.preventDefault();
+      // (A name still being typed counts.)
+      if (e.target instanceof HTMLElement && e.target.tagName === 'INPUT') e.target.blur();
+      $('#save', 'button').click();
+    } else if (command && e.code === 'KeyO') {
+      e.preventDefault();
+      $('#load', 'button').click();
     } else if (command && e.code === 'KeyC' && state.selected) {
       copied = state.selected;
-      notify('写しを取りました · Ctrl+V で手に取ります');
+      aimSymmetry(null);
+      taken = null;
+      notify(copyWords(state.selected));
+    } else if (command && e.code === 'KeyV' && taken && state.aside.includes(taken.piece)) {
+      e.preventDefault();
+      carryBranch(taken.piece, state.aside.indexOf(taken.piece));
     } else if (command && e.code === 'KeyV' && copied && state.parts.some(p => p.id === copied)) {
       e.preventDefault();
       pickUp(copied, true);
-    } else if (e.code === 'KeyG') setMode('translate');
-    else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyR') workshopSymmetry().toggle();
-    else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyX') {
-      workshopSymmetry().cycle(e.shiftKey);
-      sayNextNumber();
-    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyV') workshopSymmetry().toggleAxis();
-    else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyC') {
+    } else if (command || e.altKey) return;
+    else if (e.key === '/' || e.key === '?') {
+      e.preventDefault();
+      if (e.key === '?') $('#help', 'button').click();
+      else findPart();
+    } else if (viewOfKey(e.code, e.shiftKey)) {
+      const view = viewOfKey(e.code, e.shiftKey);
+      if (view) showView(view);
+    }
+    // (Q and E are a pair on a chosen part in every mode; with nothing chosen E is the ring, as 3.)
+    else if (turnSelected(e.code, e.shiftKey)) return;
+    else if (/^Digit[1-4]$/.test(e.code)) useTool(e.code);
+    else if (e.code === 'KeyG') setMode('translate');
+    else if (e.code === 'KeyE') setMode('rotate');
+    else if (e.code === 'KeyO') shapeStep();
+    else if (e.code === 'KeyR') workshopSymmetry().toggle();
+    else if (e.code === 'KeyX') {
+      const what = workshopSymmetry().cycle(e.shiftKey);
+      if (what === 'next') sayNextNumber();
+      else if (what === 'none') sayNoNumber(e.shiftKey);
+    } else if (e.code === 'KeyV') workshopSymmetry().toggleAxis();
+    else if (e.code === 'KeyC') {
       $('#snap', 'input').checked = !$('#snap', 'input').checked;
       applySnap();
-    } else if (e.code === 'KeyE') setMode('rotate');
+    } else if (e.code === 'KeyM') $('#com', 'button').click();
+    else if (e.code === 'KeyL' && !e.shiftKey) $('#aero', 'button').click();
     else if (e.code === 'KeyF') frameCraft();
-    else if (!command && !e.altKey && e.code === 'KeyO') toggleOutline();
-    else if (!command && !e.altKey && e.code in VIEW_KEYS) showView(VIEW_KEYS[e.code]);
     else if (e.code === 'Delete' && !discardCarried() && !deleteSection()) deleteSelected();
   });
   window.addEventListener('keyup', e => {

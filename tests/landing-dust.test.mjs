@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-const {landingDust, standing, footRadius} = await import('../dist/landing-dust.js'),
+const {landingDust, sweptDust, standing, footRadius} = await import('../dist/landing-dust.js'),
   {part} = await import('../dist/catalog.js');
 
 const probe = () => ({
@@ -60,4 +60,29 @@ test('a craft that is found standing has its dust about it and raises none', () 
 test('the probe stands on a foot, a craft on two feet on none', () => {
   assert.ok(footRadius(probe().parts) > 0.3);
   assert.equal(footRadius([part('probeDeep', [-2, 2, 0]), part('probeDeep', [2, 2, 0])]), 0);
+});
+test('without air the exhaust sweeps grains out flat, only near the ground, and leaves no cloud', () => {
+  const up = new T.Vector3(0, 1, 0),
+    sweep = height => {
+      const list = [],
+        out = {spawn: p => list.push({...p, position: p.position.clone(), velocity: p.velocity.clone()})};
+      for (let i = 0; i < 60; i++)
+        sweptDust(out, 'high', {
+          dt: 1 / 60,
+          up,
+          nozzle: new T.Vector3(0, height, 0),
+          height,
+          thrust: 6e4,
+          colour: [0.2, 0.2, 0.2],
+          light: 1
+        });
+      return list;
+    };
+  assert.equal(sweep(20).length, 0);
+  const low = sweep(1.5);
+  assert.ok(low.length > 100 && sweep(6).length < low.length);
+  for (const p of low) {
+    assert.ok(p.velocity.y >= 0 && p.velocity.y < 0.12 * Math.hypot(p.velocity.x, p.velocity.z));
+    assert.ok(p.position.y > 0 && p.position.y < 0.3 && p.life < 1 && p.opacity === 0 && p.buoyancy === 0);
+  }
 });

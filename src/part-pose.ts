@@ -1,21 +1,33 @@
 // Where a part stands, by hand and to the centimetre: the arrow keys move the selected one (nudge.ts), and the fields of
-// its window show the place along named axes, with buttons that turn it. One change is one step for the undo, which joins
-// those that go on (workshop-undo.ts). No import-time side effects.
+// its window show the place along named axes, with buttons that turn it. One change is one step for the undo; a series of
+// arrow keys is one together (undo-history.ts). No import-time side effects.
 import * as T from 'three';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import type {FlightPart} from './core.js';
 import {releasedAttachments} from './attachment-nodes.js';
 import {NUDGE, AXIS_NAMES, nudgeOf} from './nudge.js';
-import {partRotation} from './part-frame.js';
+import {partPointToVessel, partRotation} from './part-frame.js';
+import {nodePose} from './attachment-nodes.js';
+import {nodes, spec} from './catalog.js';
+import {isTurnKey, turnOf, turnStep, turnedWords} from './smart-snap.js';
+import {definitionMount} from './surface-mount.js';
 import {editSymmetryPose} from './symmetry-geometry.js';
+import {uprightInMiddle} from './middle-fin.js';
 import {partName} from './shape-names.js';
-import {sceneCore} from './scene.js';
+import {objects, sceneCore} from './scene.js';
 import {errorMessage, notify} from './ui-common.js';
 import {checkpoint} from './workshop-undo.js';
 
 /** Gives a part a pose, with its symmetric fellows; false where it cannot. */
-function pose(p: FlightPart, position: readonly number[], q: T.Quaternion, linked: boolean): boolean {
+function pose(
+  p: FlightPart,
+  position: readonly number[],
+  q: T.Quaternion,
+  linked: boolean,
+  /** Presses of the same keys on the same part are one step for the undo. */
+  series: string | null = null
+): boolean {
   const e = new T.Euler().setFromQuaternion(q);
   try {
     const next = editSymmetryPose(
@@ -25,7 +37,7 @@ function pose(p: FlightPart, position: readonly number[], q: T.Quaternion, linke
         linked
       ),
       loose = releasedAttachments(state.parts, next);
-    checkpoint();
+    checkpoint(series);
     state.parts = next;
     hooks.rebuild();
     if (loose) notify(loose + ' 部品が、付いていた端から離れました（つかんで端に近づけると、また付きます）');
@@ -46,7 +58,7 @@ function carryOut() {
   if (!p) return;
   const at = p.p.map((v, i) => Math.round((v + by.getComponent(i)) * 1000) / 1000),
     axis = ([0, 1, 2] as const).find(i => by.getComponent(i)) ?? 0;
-  if (pose(p, at, partRotation(p), state.linkSymmetry))
+  if (pose(p, at, partRotation(p), state.linkSymmetry, 'nudge ' + p.id))
     notify('「' + partName(p) + '」 ' + AXIS_NAMES[axis] + ' ' + at[axis].toFixed(2) + ' m');
 }
 /** A key on the selected part; false: it means nothing here. */
@@ -75,6 +87,51 @@ export function nudgeSelected(e: {
   return true;
 }
 
+/** What the turning keys have added up on the part that is being turned. */
+let turning: {id: string; parts: readonly FlightPart[]; by: number[]} | null = null;
+/** Where a part is held: its end on the other's end, or the foot it stands on the skin with. */
+function heldAt(p: FlightPart): T.Vector3 {
+  const own = p.attachment?.mode === 'node' ? p.attachment.ownNode : undefined;
+  return own === undefined || !nodes(p)[own]
+    ? partPointToVessel(p, definitionMount(spec(p)).point.toArray())
+    : nodePose(p, own).position;
+}
+/** The keys that turn a part in the hand turn the chosen one too, by the same steps, about where it is held. */
+export function turnSelected(code: string, fine: boolean): boolean {
+  const p = chosen();
+  if (!p?.parent || state.flight || state.atCenter || state.placing || !isTurnKey(code)) return false;
+  const {axis, degrees} = turnOf(p, code, fine),
+    step = turnStep(p, code, fine),
+    at = heldAt(p),
+    place = new T.Vector3(...p.p).sub(at).applyQuaternion(step).add(at),
+    by = turning?.id === p.id && turning.parts === state.parts ? turning.by : [0, 0, 0];
+  if (!pose(p, place.toArray(), step.multiply(partRotation(p)), state.linkSymmetry, 'turn ' + p.id))
+    return true;
+  by[axis] += degrees;
+  turning = {id: p.id, parts: state.parts, by};
+  notify('「' + partName(p) + '」を回しました：' + (turnedWords(by) || 'もとの向き'));
+  return true;
+}
+/** A tail fin that stands beside the middle or leans: where it would stand upright, else null. */
+const middleFor = (p: FlightPart) =>
+  state.bayMode === 'sph' && p.parent
+    ? uprightInMiddle(
+        p,
+        state.parts.find(q => q.id === p.parent),
+        objects.get(p.parent)
+      )
+    : null;
+export function standsAside(id: string): boolean {
+  const p = state.parts.find(q => q.id === id);
+  return !!p && !!middleFor(p);
+}
+/** Sets it there, with its rudder and all that is on it. */
+export function standInMiddle(id: string): void {
+  const p = state.parts.find(q => q.id === id),
+    to = p && middleFor(p);
+  if (p && to && pose(p, to.pos.toArray(), to.q, false))
+    notify('「' + partName(p) + '」を中央にまっすぐ立てました（Ctrl+Z で戻せます）');
+}
 export interface PosePanel {
   element: HTMLElement;
   update(): void;
@@ -156,7 +213,8 @@ export function mountPose(id: string, linked: () => boolean): PosePanel {
     element.append(row);
   }
   note.className = 'poseKeys';
-  note.textContent = '矢印キー 5 cm · Shift 1 cm · Ctrl 25 cm · PageUp / PageDown 高さ';
+  note.textContent =
+    '矢印キー 5 cm · Shift 1 cm · Ctrl 25 cm · PageUp / PageDown 高さ · W S A D Q E で回す（Shift で細かく）';
   element.append(note);
   update();
   return {element, update};

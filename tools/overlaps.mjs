@@ -343,6 +343,23 @@ const STATES = {
       await h.press('#autopilotBar button:not(.apDismiss)');
       await h.wait(400);
     }),
+    escMenu: flying(
+      'climb',
+      async h => {
+        await h.page.keyboard.press('Escape');
+        await h.wait(400);
+        if (!(await h.page.evaluate(() => !!document.querySelector('#modal[open] #menuRevert'))))
+          throw Error('no menu');
+      },
+      h => h.page.keyboard.press('Escape')
+    ),
+    braking: flying('jet', async h => {
+      await h.page.keyboard.press('z');
+      await h.page.keyboard.press('Space');
+      await h.page.waitForFunction(() => document.getElementById('brakeNote')?.hidden === false, null, {
+        timeout: 30000
+      });
+    }),
     paused: flying('pad', h => h.press('#flightPause')),
     climb: flying('climb'),
     climbMessage: flying('climb', say),
@@ -462,6 +479,29 @@ const STATES = {
         h => h.page.evaluate(() => void (document.body.dataset.tray = 'mid'))
       )
     },
+    // A symmetric part chosen: the tool bar speaks of its set, the panel offers one alone.
+    setChosen: {
+      desktop: true,
+      ...hall(
+        h =>
+          h.page.evaluate(async () => {
+            const {state} = await import('./app-state.js');
+            (await import('./workshop-select.js')).select(state.parts.find(p => p.symmetryGroup).id);
+          }),
+        h => h.page.evaluate(async () => (await import('./workshop-select.js')).select(null))
+      )
+    },
+    // An empty hall: the message with the way back to the craft before.
+    otherCraft: hall(
+      async h => {
+        await h.page.evaluate(() => document.getElementById('newCraft').click());
+        await h.wait(700);
+      },
+      async h => {
+        await h.page.evaluate(() => document.querySelector('#toast button').click());
+        await h.wait(1200);
+      }
+    ),
     more: {
       touch: true,
       ...hall(
@@ -488,6 +528,21 @@ const STATES = {
     placingOverAero: carrying('radialDecoupler', {window: '#aero'}),
     placingOverAeroHigh: carrying('radialDecoupler', {window: '#aero', high: true}),
     placingHangar: carrying('radialDecoupler', {bay: 'sph', window: '#aero'}),
+    aeroBesideSettings: {
+      desktop: true,
+      ...hall(
+        async h => {
+          await h.press('#aero');
+          await h.page.evaluate(async () => {
+            const {state} = await import('./app-state.js'),
+              {hooks} = await import('./app-hooks.js');
+            hooks.partWindow(state.parts[1].id);
+          });
+          await h.wait(900);
+        },
+        h => h.closeWindows()
+      )
+    },
     selected: hall(async h => {
       await h.page.evaluate(async () => {
         const {state} = await import('./app-state.js'),
@@ -780,6 +835,16 @@ function look([touch, target]) {
         );
         break;
       }
+    }
+  }
+  // The window of the aerodynamic centre is read while one changes the craft: it leaves the settings and the parts free.
+  const aero = document.querySelector('.aeroWindow');
+  if (aero && visible(aero)) {
+    const a = aero.getBoundingClientRect();
+    for (const e of document.querySelectorAll('#designPartWindows .docked,#library,#inspector')) {
+      const r = e.getBoundingClientRect();
+      if (r.width && a.left < r.right && a.right > r.left && a.top < r.bottom && a.bottom > r.top)
+        found.covered.push(name(e) + ' < the window of the aerodynamic centre');
     }
   }
   // The windows of a flight end with it.

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {trailShows} from '../dist/flight-fx.js';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {FxParticles, particleSpawn} from '../dist/fx-particles.js';
@@ -144,4 +145,10 @@ test('the smoke puff atlas: nothing reaches a cell border, every cell has a body
       assert.ok(body > cell * cell * 0.08, `cell ${cx},${cy} has a body (${body} texels)`);
       assert.ok(contrast / body > 25, `cell ${cx},${cy} is lit differently from either side`);
     }
+});
+test('a trail is drawn where its puffs close up, or where the air is thick, and not where they would only flash', () => {
+  assert.equal(trailShows(2, 0.1), 1);
+  assert.equal(trailShows(40, 1), 1);
+  assert.equal(trailShows(40, 0.15), 0);
+  for (let apart = 0; apart < 30; apart++) assert.ok(trailShows(apart + 1, 0.2) <= trailShows(apart, 0.2));
 });

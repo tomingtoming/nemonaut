@@ -52,6 +52,8 @@ export interface GuideInput {
   speed: number;
   /** An engine is burning. */
   thrusting: boolean;
+  /** It stands on the pad with its engines burning, and what they push is this share of its weight. */
+  tooHeavy?: {share: number; full: boolean} | null;
   /** The throttle is closed. */
   throttled: boolean;
   /** A lit engine of the current stage still has fuel: opening the throttle is enough. */
@@ -258,7 +260,7 @@ function promptFor(i: GuideInput): GuidePrompt | null {
       return {key: i.touch ? 'スティック' : 'S', text: i.touch ? '手前に引いて機首上げ' : '機首上げ（離陸）'};
     return i.onGround ? null : burnCoach(i);
   }
-  if (i.onGround) return null;
+  if (i.onGround) return heavyPrompt(i);
   const stageKey = i.touch ? '次段' : 'Space',
     dry = isDry(i);
   // In orbit the pilot has a map and plans: the flight adds the way through a burn, planned or the first.
@@ -286,6 +288,21 @@ function promptFor(i: GuideInput): GuidePrompt | null {
   return i.orbited
     ? (returnPrompt(i, stageKey) ?? sightPrompt(i))
     : (fallPrompt(i, stageKey, dry) ?? returnPrompt(i, stageKey));
+}
+/** The engines burn and nothing moves: why, and what helps. */
+function heavyPrompt({tooHeavy, touch}: GuideInput): GuidePrompt | null {
+  if (!tooHeavy) return null;
+  const share = '推力が重さの ' + (Math.floor(tooHeavy.share * 100) / 100).toFixed(2) + ' 倍';
+  return tooHeavy.full
+    ? {
+        key: touch ? '' : 'Esc',
+        text:
+          '燃えていても上がりません：' +
+          share +
+          'しかありません · 「組立棟に戻って直す」で、エンジンを強くするか軽くする',
+        level: 'warn'
+      }
+    : {key: touch ? '全推力' : 'Z', text: 'まだ上がりません：' + share + ' · 全開にする'};
 }
 /** Seconds before the air from which the attitude is spoken of; under fast time a stop is ahead. */
 const AIR_SOON = 600,

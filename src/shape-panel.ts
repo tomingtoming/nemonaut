@@ -4,6 +4,7 @@
 import * as T from 'three';
 import type {FlightPart} from './core.js';
 import type {Dresser} from './dress.js';
+import {keyStep, slideBy, timesWords} from './size-steps.js';
 import {foamed, structureSeen} from './livery-structure.js';
 import {layingOutCraft, standingDresser} from './workshop-livery.js';
 import {
@@ -136,6 +137,7 @@ export function mountShapePanel(
       slider = document.createElement('input'),
       number = document.createElement('input'),
       sign = document.createElement('small'),
+      times = document.createElement('small'),
       steps = 1000,
       toSlider = (v: number) => {
         const t = T.MathUtils.clamp((v - min) / (max - min), 0, 1);
@@ -161,14 +163,65 @@ export function mountShapePanel(
     const put = (v: number) => {
       number.value = v.toFixed(digits);
     };
-    slider.oninput = () => {
+    const give = (v: number) => {
       start ??= read();
-      const v = fromSlider(Number(slider.value));
       put(v);
       write(v, start);
+      times.textContent = unit === 'm' && start > 0 ? timesWords(v, start) : '';
     };
+    slider.oninput = () => give(fromSlider(Number(slider.value)));
+    // The hand moves it from where it stands, finely at first; a press beside the knob goes one step that way.
+    slider.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || slider.disabled) return;
+      e.preventDefault();
+      slider.focus({preventScroll: true});
+      slider.setPointerCapture(e.pointerId);
+      const box = slider.getBoundingClientRect(),
+        from = Number(slider.value) / steps,
+        knob = box.left + 8 + from * (box.width - 16);
+      let moved = false,
+        fine = e.shiftKey,
+        base = {x: e.clientX, at: from},
+        at = from;
+      const move = (m: PointerEvent) => {
+          if (!moved && Math.abs(m.clientX - e.clientX) < 3) return;
+          moved = true;
+          if (m.shiftKey !== fine) {
+            fine = m.shiftKey;
+            base = {x: m.clientX, at};
+          }
+          at = T.MathUtils.clamp(base.at + slideBy((m.clientX - base.x) / (box.width - 16), fine), 0, 1);
+          slider.value = String(at * steps);
+          give(fromSlider(at * steps));
+        },
+        up = () => {
+          slider.removeEventListener('pointermove', move);
+          slider.removeEventListener('pointerup', up);
+          slider.removeEventListener('pointercancel', up);
+          if (!moved && Math.abs(e.clientX - knob) > 10) {
+            const v = T.MathUtils.clamp(read() + Math.sign(e.clientX - knob) * step * 2, min, max);
+            slider.value = String(toSlider(v));
+            give(v);
+            moved = true;
+          }
+          if (moved) slider.dispatchEvent(new Event('change', {bubbles: true}));
+        };
+      slider.addEventListener('pointermove', move);
+      slider.addEventListener('pointerup', up);
+      slider.addEventListener('pointercancel', up);
+    });
+    slider.addEventListener('keydown', e => {
+      const v = keyStep(e.code, e.shiftKey, read(), unit === 'm' ? 0.01 : step);
+      if (v === null || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      const to = T.MathUtils.clamp(v, min, max);
+      slider.value = String(toSlider(to));
+      give(to);
+      slider.dispatchEvent(new Event('change', {bubbles: true}));
+    });
     slider.onchange = () => {
       start = null;
+      times.textContent = '';
       commitShape();
     };
     number.onchange = () => {
@@ -186,7 +239,8 @@ export function mountShapePanel(
     slider.disabled = number.disabled = !!off;
     line.classList.toggle('off', !!off);
     line.title = off;
-    line.append(name, slider, number, sign);
+    times.className = 'times';
+    line.append(name, slider, number, sign, times);
     host.append(line);
     rows.push({
       read,

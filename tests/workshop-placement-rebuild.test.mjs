@@ -50,6 +50,7 @@ function placement(state) {
     stackHold,
     closedEnd,
     partName,
+    partById: (list, id) => list.find(p => p.id === id) ?? assert.fail('no part ' + id),
     isSeat,
     isTurnKey,
     seatOf,
@@ -151,4 +152,31 @@ test('A rebuild while placing keeps a pose on a part that still exists and redra
   markers.clear();
   context.refreshPlacement();
   assert.equal(markers.children.length, 0);
+});
+
+test('at the side of a tank a booster snaps without a key, an engine does not, a tank only where no end is near', () => {
+  const craft = preset('rocket'),
+    tank = craft.find(p => spec(p).fuel && spec(p).stackDiameters && !spec(p).thrust),
+    {context} = placement({
+      parts: craft,
+      placing: null,
+      branchDraft: null,
+      movingBranch: null,
+      bayMode: 'vab'
+    }),
+    solid = Object.keys(PARTS).find(t => PARTS[t].solidMotor && !PARTS[t].hidden && !PARTS[t].decoupler),
+    engine = Object.keys(PARTS).find(
+      t => PARTS[t].thrust && !PARTS[t].solidMotor && PARTS[t].thrustMedium === 'independent'
+    ),
+    object = context.objects.get(tank.id),
+    hit = normal => ({id: tank.id, object, face: {normal}, point: new T.Vector3(...tank.p)});
+  object.updateMatrixWorld(true);
+  const wall = hit(new T.Vector3(1, 0, 0)),
+    top = hit(new T.Vector3(0, 1, 0));
+  assert.equal(context.sideways({type: solid}, wall), 'gladly');
+  assert.equal(context.sideways({type: solid}, top), null, 'an end face is not a side');
+  assert.equal(context.sideways({type: solid}, null), null);
+  assert.equal(context.sideways({type: engine}, wall), null);
+  assert.equal(context.sideways({type: 'decoupler'}, wall), null);
+  assert.equal(context.sideways(tank, wall), 'rather');
 });

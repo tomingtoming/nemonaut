@@ -173,7 +173,14 @@ export function mountShowView(body: HTMLElement = document.body): () => void {
       if (!look) {
         const typing =
           e.target instanceof Element && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName);
-        if (e.code !== SHOW_KEY || !plain || e.repeat || typing || body.classList.contains('viewOnly'))
+        if (
+          e.code !== SHOW_KEY ||
+          !e.shiftKey ||
+          !plain ||
+          e.repeat ||
+          typing ||
+          body.classList.contains('viewOnly')
+        )
           return;
         if (state.flight || state.atCenter) return;
         e.preventDefault();

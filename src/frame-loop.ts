@@ -1,3 +1,4 @@
+import {updateWheelArrows} from './wheel-arrows.js';
 import {updateSolarVisual} from './solar-wing-visual.js';
 import {startAtMoon} from './flight-environments.js';
 import {named} from './body-names.js';
@@ -860,7 +861,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       );
     } else controls.maxPolarAngle = Math.PI;
     if (state.flight || state.atCenter || showing()) centreWhole(camera);
-    else centreView(camera, sceneCore().viewport);
+    else centreView(camera, sceneCore().viewport, false, !!state.placing);
     if (!state.flight) {
       stepView();
       stepShow(now);
@@ -883,6 +884,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     updateEngineOffer();
     updateStepOffer();
     updateGearStrip(now);
+    updateWheelArrows();
     fadeRest();
     updateReferences();
     frameParts.mark?.('warm');

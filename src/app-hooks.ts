@@ -42,6 +42,8 @@ export type AppHooks = {
   renderInterferences: () => void;
   /** Puts a sub-assembly on the shelf (part-shelf.ts). */
   shelve: (branch: PartBranch) => void;
+  /** Another part is chosen in the workshop, or none. */
+  selected: (id: string | null) => void;
   /** Opens the window of a part in the workshop. */
   partWindow: (id: string) => void;
   /** The outline of the row the selected body stands in, to be pulled as a whole. */
@@ -81,6 +83,7 @@ export const hooks: AppHooks = {
   updateWorkshop: unwired('updateWorkshop'),
   renderInterferences: unwired('renderInterferences'),
   shelve: unwired('shelve'),
+  selected: () => {},
   partWindow: unwired('partWindow'),
   outline: unwired('outline')
 };

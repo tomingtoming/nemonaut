@@ -16,7 +16,7 @@ const MAP =
     '.headright>*,#audioButton,#menuButton,#pauseVeil>div,#perfReadout,.runwaySight',
   WORKSHOP =
     'body>header>*,#library,#stageDock,#toolbar,#toolbarMore,#viewport>.metrics,#placement,#startPlace,#panelDock,' +
-    '.viewactions,#menuButton',
+    '.viewactions,#menuButton,#undoList.open,#viewChoices.open',
   SHEETS = '.floatingWindow,#inspector,#paintPanel,#appMenu,.sheetDetails[open]';
 /** Widths tried, px: one line across the screen where there is room, a narrow column beside a full one. */
 const WIDTHS = [720, 480, 360, 300, 240, 190];

@@ -2,24 +2,39 @@
 // design into the saved world or into an independent practice session, finishing practice, and the
 // launch/back buttons. Calls the space center through app-hooks (center-ui imports this module).
 // No import-time side effects; app.ts calls wireLaunchButtons.
+import * as T from 'three';
 import {Flight} from './core.js';
 import {loadFlight} from './flight-save.js';
 import {PracticeSession, type PracticeDesign} from './practice-session.js';
-import {departureMode, historyActionLabel} from './departure-mode.js';
+import {departureMode, historyActionLabel, updateDepartureButton} from './departure-mode.js';
 import {launchWorld} from './world-operations.js';
 import {fleet, canControl} from './fleet.js';
 import {launchHint} from './vessel-controls.js';
 import {editingParts, gameRecord} from './game-save.js';
-import {worldFromFlight, flightFromWorld} from './world-save.js';
+import {worldFromFlight, flightFromWorld, type WorldVessel} from './world-save.js';
+import {PRIMARY} from './bodies.js';
 import {blockerLabel, type LaunchSiteError} from './launch-clearance.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify, showModal} from './ui-common.js';
 import {currentFlight} from './current-flight.js';
 import {frame} from './scene.js';
-import {canRecoverParked, recoveredFlight, retireParked, showRecovery} from './tracking-recovery.js';
+import {showParts} from './show-parts.js';
+import {partName} from './shape-names.js';
+import {formatDuration} from './orbit-plan.js';
+import {leaveBench, lookAtBench, returnToBench} from './workbench.js';
+import {isTheTest, lostParts, oldTests, placeOfPart, revertRefusal, type LastLaunch} from './test-flight.js';
+import {bodyAltitude, bodyOrbitState, referenceBody} from './celestial.js';
+import {
+  canRecoverParked,
+  recoveredFlight,
+  retireAllParked,
+  retireParked,
+  showRecovery
+} from './tracking-recovery.js';
 import {openTracking} from './station-screen.js';
 import {select} from './workshop-select.js';
+import {layCraftAside, offerFormer} from './workshop-undo.js';
 import {setBay} from './workshop-toolbar.js';
 import {keys, physicsClock} from './flight-shared.js';
 import {updateInfo} from './info-hub.js';
@@ -105,6 +120,18 @@ export function finishPractice() {
   updateInfo();
   notify('練習を終了しました。通常世界の機体・時刻・設計に戻りました。');
 }
+/** Down at home or falling back to it: not on a way round, nor beyond the air. */
+function nearHome(v: WorldVessel): boolean {
+  const at = new T.Vector3(...v.pos),
+    [x, y, z] = v.vel,
+    body = referenceBody(at, v.universalTime),
+    altitude = bodyAltitude(at, v.universalTime, body);
+  return (
+    body.id === PRIMARY.id &&
+    altitude < body.atmosphereTop &&
+    !bodyOrbitState(at, new T.Vector3(x, y, z), v.universalTime, body).stable
+  );
+}
 function isLaunchSiteError(e: unknown): e is LaunchSiteError {
   return e instanceof Error && (!('blockers' in e) || e.blockers === undefined || Array.isArray(e.blockers));
 }
@@ -113,6 +140,7 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}) {
     notify('現在の飛行を終了してから出発してください');
     return;
   }
+  const bench = state.atCenter ? null : lookAtBench();
   let next: Flight | null = null,
     candidate: PracticeSession | null = null;
   const draft = {
@@ -141,11 +169,19 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}) {
     state.lastLaunch = {
       world: home.world,
       design: {...design, parts: structuredClone(design.parts)},
-      partIds: new Set(next.parts.map(p => p.id))
+      // (Of a craft from the list of designs nothing stands there.)
+      aside: alike(draft.parts, design.parts) ? structuredClone(state.aside) : [],
+      partIds: new Set(next.parts.map(p => p.id)),
+      origins: new Map(
+        next.parts.flatMap((p, i) => (design.parts[i] ? [[p.id, design.parts[i].id] as const] : []))
+      ),
+      since: ''
     };
+    if (!practice) state.launches = [...state.launches, state.lastLaunch.partIds];
     state.practiceSession = candidate;
     $('#modal', 'dialog').close();
     hooks.enterWorkshop(design.bay || state.bayMode);
+    leaveBench(bench);
     state.parts = structuredClone(next.parts);
     $('#craftName', 'input').value = next.vesselName;
     $('#environment', 'select').value = next.environment;
@@ -192,8 +228,37 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}) {
       const blockers = e.blockers;
       if (!blockers) throw Error('出発地点を使用中の機体が分かりません');
       showModal('<h2>出発地点を使用中</h2><div id="launchBlockers"></div>');
+      const old = oldTests(
+        state.parkedWorld?.vessels ?? [],
+        blockers.map(b => b.id),
+        state.launches,
+        nearHome
+      );
+      // The craft one has just tried and left there: it goes, and the next one departs.
+      if (old) {
+        const clear = document.createElement('button'),
+          about = document.createElement('p');
+        clear.className = 'primary';
+        clear.id = 'clearAndLaunch';
+        clear.textContent = '前の試験機を片づけて出発';
+        about.textContent =
+          'さっき出発した機体がまだここにいます。' +
+          (old.length > 1 ? 'はずれた部品もあわせて ' + old.length + ' つを' : '') +
+          '片づけて場所をあけ、この機体で出発します。設計はそのままです。';
+        clear.onclick = () => {
+          try {
+            retireAllParked(old.map(v => ({id: v.vesselId, mode: 'terminate'})));
+          } catch (error) {
+            about.textContent = errorMessage(error);
+            return;
+          }
+          $('#modal', 'dialog').close();
+          void transit(departureLabel(design.environment), () => launchAdditional(design), clear);
+        };
+        $('#launchBlockers', 'div').before(about, clear);
+      }
       // Craft that stand there whole (a rocket that never left, one that came back) can make room at once.
-      if (blockers.every(item => canRecoverParked(item.id))) {
+      else if (blockers.every(item => canRecoverParked(item.id))) {
         const clear = document.createElement('button'),
           about = document.createElement('p');
         clear.className = 'primary';
@@ -251,8 +316,7 @@ export function launchSiteName(environment: string): string {
 }
 /** Whether the flight in progress is the last departure (or a piece of it), so that it can start over. */
 export function canRestart(f: Flight | null | undefined): boolean {
-  const last = state.lastLaunch;
-  return !!f && !!last && fleet(f).some(v => v.parts.some(p => last.partIds.has(p.id)));
+  return !!f && !revertRefusal(f, state.lastLaunch);
 }
 /**
  * Starts the last departure over: the world goes back to the moment before it and the same craft
@@ -264,7 +328,7 @@ export function restartFromPad() {
   if (state.practiceSession) finishPractice();
   else {
     endFlight();
-    state.parkedWorld = last.world;
+    state.parkedWorld = structuredClone(last.world);
     state.universalTime = last.world.universalTime;
   }
   keys.clear();
@@ -276,6 +340,89 @@ export function requestRestart(control: Element | null = null) {
   const last = state.lastLaunch;
   if (!last || !canRestart(state.flight)) return;
   void transit('発射前の状態へもどしています…', restartFromPad, control);
+}
+/** Whether the design that left is still the one on the bench. */
+const alike = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * Back to the hall as if the flight had not been, as KSP's Revert to VAB: the world as it was before the departure and
+ * the craft as it was designed, in the hall it came from. `show`: with the parts lit up that the flight has cost.
+ */
+export function revertToWorkshop(show = false): void {
+  const last = state.lastLaunch,
+    f = state.flight;
+  if (!last || !f || !canRestart(f)) return;
+  const lost = lostParts({failureEvents: f.failureEvents, detached: fleet(f).slice(1)}, last.origins);
+  closeFlightMenus();
+  if (state.practiceSession) finishPractice();
+  else {
+    endFlight();
+    state.parkedWorld = structuredClone(last.world);
+    state.universalTime = last.world.universalTime;
+    // What could be brought back was taken from a world that is not there any more.
+    state.recoveryUndo = null;
+  }
+  state.lastLaunch = null;
+  keys.clear();
+  physicsClock.reset();
+  const {design} = last;
+  let another = false;
+  // A craft that left from the list of designs: it is what one wants to change now. The other one stays within reach
+  // with its own history; the same craft changed since is one undo away.
+  // What was taken off it and stood aside there stands there again.
+  if (!alike(state.parts, design.parts) || !alike(state.aside, last.aside)) {
+    another = !state.parts.some(p => design.parts.some(q => q.id === p.id));
+    if (another) layCraftAside();
+    else hooks.checkpoint();
+    state.parts = structuredClone(design.parts);
+    state.aside = structuredClone([...last.aside]);
+    $('#craftName', 'input').value = design.name;
+    hooks.rebuild();
+  }
+  setBay(design.bay ?? state.bayMode);
+  $('#environment', 'select').value = design.environment;
+  updateDepartureButton(document, design.environment);
+  returnToBench();
+  updateInfo();
+  persistWorkspace();
+  tellLosses(lost, show, 'この飛行は無かったことになりました。直したら、また出発できます');
+  if (another) offerFormer();
+}
+/** Lights up what the flight has broken, and says it. `choose`: the first of them is chosen too. */
+function tellLosses(lost: readonly string[], choose: boolean, otherwise = ''): void {
+  const here = lost.filter(id => state.parts.some(p => p.id === id));
+  if (!here.length) {
+    if (otherwise) notify(otherwise);
+    return;
+  }
+  if (choose || !state.selected) select(here[0]);
+  showParts(here, {lost: true});
+  const names = here.slice(0, 3).map(id => placeOfPart(id, state.parts, partName) ?? '');
+  notify(
+    'さっきの飛行でこわれた・はずれた部品：' +
+      names.join('、') +
+      (here.length > names.length ? ' ほか' + (here.length - names.length) : '')
+  );
+}
+/** A flight this long (s) is not thrown away with one press. */
+const LONG_FLIGHT = 300;
+/** revertToWorkshop as the player asks for it: behind the veil, and asked first after a long flight. */
+export function requestRevert(control: Element | null = null, show = false) {
+  const f = state.flight;
+  if (!f || !canRestart(f)) return;
+  const go = () => void transit('出発の前の組立棟へもどっています…', () => revertToWorkshop(show), control);
+  if (state.practiceSession || f.time < LONG_FLIGHT) go();
+  else
+    askChoice(
+      'この飛行を無かったことにしますか？',
+      [
+        formatDuration(f.time) +
+          ' 飛んだ機体と、そのあいだの出来事が消えます。ほかの機体も出発の前にもどります。'
+      ],
+      [
+        {label: '無かったことにして組立棟へ', danger: true, run: go},
+        {label: '飛行をつづける', primary: true}
+      ]
+    );
 }
 /** leaveFlight as the player asks for it: behind the veil. */
 export function requestLeaveFlight(control: Element | null = null) {
@@ -310,13 +457,19 @@ export function requestRecovery(control: Element | null = null) {
 /** Leaves the flight for the workshop; the craft stays where it is in the world (a practice ends). */
 export function leaveFlight() {
   closeFlightMenus();
-  const damaged = state.launchPartOrigins.get(state.flight?.failureEvents?.at(-1)?.partId);
+  const f = state.flight,
+    last = state.lastLaunch,
+    lost =
+      f && last && isTheTest(f, last)
+        ? lostParts({failureEvents: f.failureEvents, detached: fleet(f).slice(1)}, last.origins)
+        : [];
   if (state.practiceSession) finishPractice();
   else {
     parkFlight();
     endFlight();
   }
-  if (damaged && state.parts.some(p => p.id === damaged)) select(damaged);
+  returnToBench();
+  tellLosses(lost, false);
   persistWorkspace();
 }
 export function wireLaunchButtons() {

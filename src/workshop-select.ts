@@ -15,6 +15,7 @@ import {descendants, type FlightPart} from './core.js';
 import {occupiedNodes, nodeAvailable, nodeConnection, releasedAttachments} from './attachment-nodes.js';
 import {editSymmetryPose} from './symmetry-geometry.js';
 import {symmetryTargets, editSymmetrySetting, normalizeSymmetry, hasSymmetryGeometry} from './symmetry.js';
+import {stagedByHand} from './craft-restage.js';
 import {extractBranch} from './assembly-branch.js';
 import {assignActionGroup} from './action-groups.js';
 import {fuelNetworks} from './resources.js';
@@ -27,10 +28,11 @@ import {sceneCore, selectionOverlays, editorMarkers, objects, partObject} from '
 import {updateWorkshop} from './workshop-bay.js';
 import {checkpoint} from './workshop-undo.js';
 import {mountPose} from './part-pose.js';
-import {symmetryField} from './symmetry-field.js';
+import {symmetryField, syncSymmetryBar, twinOffer} from './symmetry-field.js';
 import {workshopOverlays, clearInterferenceHighlight, renderAssemblyTree} from './workshop-panels.js';
 import {cancelPlacement, beginPlacement, pickUp} from './workshop-place.js';
 import {closeCut} from './shape-edit.js';
+import {deleteLabel, goingAlong, goingSet, showGoesAlong} from './goes-along.js';
 import {wirePaint} from './workshop-paint.js';
 export function select(id: string | null) {
   const {gizmo} = editorMarkers();
@@ -47,6 +49,9 @@ export function select(id: string | null) {
   } else gizmo.detach();
   renderInspector();
   renderAssemblyTree();
+  syncSymmetryBar();
+  showGoesAlong(id);
+  hooks.selected(id);
 }
 export function isEditMode(value: string): value is EditMode {
   return value === 'select' || value === 'translate' || value === 'rotate';
@@ -93,10 +98,12 @@ function renderInspector() {
     )
     .join(
       ''
-    )}<label class="field">作動ステージ<select id="partStage">${Array.from({length: 10}, (_, i) => `<option value="${i}" ${p.stage === i ? 'selected' : ''}>${String(i).padStart(2, '0')}</option>`).join('')}</select></label><div class="actions"><button id="duplicate">同じ部品をもう1つ</button><button id="duplicateBranch">付いている部品ごと複製</button><button id="moveBranch">外して付けなおす</button><button id="shelveBranch">棚にしまう</button><button id="deletePart" class="danger">${descendants(state.parts, p.id).size} 部品を削除</button></div>`;
+    )}<label class="field">作動ステージ<select id="partStage">${Array.from({length: 10}, (_, i) => `<option value="${i}" ${p.stage === i ? 'selected' : ''}>${String(i).padStart(2, '0')}</option>`).join('')}</select></label><div class="actions"><button id="duplicate">同じ部品をもう1つ</button><button id="duplicateBranch">付いている部品ごと複製</button><button id="moveBranch">外して付けなおす</button><button id="shelveBranch">棚にしまう</button><button id="deletePart" class="danger">${deleteLabel(p.id)}</button>${goingSet(p.id).length > 1 ? '<button id="deleteOne" class="danger">この1つだけ削除</button>' : ''}</div>`;
   // (Lane U: the number of a set that is on the craft already.)
   const number = symmetryField(p.id);
   if (number) element(root, '.actions', 'div').before(number);
+  const twins = state.linkSymmetry ? twinOffer(p.id) : null;
+  if (twins) element(root, '.actions', 'div').before(twins);
   element(root, '.actions', 'div').before(mountPose(p.id, () => state.linkSymmetry).element);
   const feed = fuelNetworks(state.parts).network.get(p.id);
   if (feed && (feed.engines.length || feed.tanks.length)) {
@@ -129,7 +136,11 @@ function renderInspector() {
   });
   if (symmetryTargets(state.parts, p.id, state.linkSymmetry).some(q => q.stage !== p.stage))
     $('#partStage', 'select').insertAdjacentHTML('afterend', '<small>段が混在</small>');
-  $('#partStage', 'select').onchange = () => applySetting('stage', +$('#partStage', 'select').value);
+  $('#partStage', 'select').onchange = () => {
+    // (Lane E: a stage chosen by hand is not moved again when halves come together.)
+    stagedByHand(symmetryTargets(state.parts, p.id, state.linkSymmetry).map(q => q.id));
+    applySetting('stage', +$('#partStage', 'select').value);
+  };
   $('#duplicate', 'button').onclick = () => beginPlacement({type: p.type, shape: p.shape});
   $('#duplicateBranch', 'button').onclick = () => {
     pickUp(p.id, true);
@@ -138,7 +149,9 @@ function renderInspector() {
   $('#moveBranch', 'button').onclick = () => {
     pickUp(p.id, false);
   };
-  $('#deletePart', 'button').onclick = deleteSelected;
+  $('#deletePart', 'button').onclick = () => deleteSelected();
+  const one = root.querySelector('#deleteOne');
+  if (one instanceof HTMLButtonElement) one.onclick = () => deleteSelected(true);
 }
 /** Says so when an edit moved node-mounted parts off their joints (they become free attachments). */
 function notifyReleased(before: readonly FlightPart[], after: readonly FlightPart[]) {
@@ -202,18 +215,19 @@ export function shelvePart(id: string) {
     notify(errorMessage(e));
   }
 }
-export function deleteSelected() {
+export function deleteSelected(alone = false) {
   if (!state.selected || state.flight) return;
   // A control surface goes by closing its cut in the wing: it would grow back otherwise.
   if (closeCut(state.selected)) return;
+  const set = goingSet(state.selected, alone).length,
+    ids = goingAlong(state.selected, alone);
   checkpoint();
-  const ids = descendants(state.parts, state.selected);
   state.parts = normalizeSymmetry(state.parts.filter(p => !ids.has(p.id)));
   for (const p of state.parts)
     if (p.dockPartner !== undefined && ids.has(p.dockPartner)) delete p.dockPartner;
   state.selected = null;
   hooks.rebuild();
-  notify(`${ids.size} 部品を取り外しました`);
+  notify((set > 1 ? '対称の ' + set + 'つを外しました · ' : '') + ids.size + ' 部品を取り外しました');
 }
 /** Escape during a gizmo drag: drop the drag without committing it and put the parts back. */
 export function cancelGizmoDrag(): boolean {

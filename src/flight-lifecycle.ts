@@ -2,6 +2,8 @@
 // restored flight, syncing the flight controls, switching the controlled vessel, ending the flight, staging,
 // and replacing the flight after docking (kept separate from switchVessel: it does not select the vessel
 // through the fleet and does not notify). Calls up into app.ts through app-hooks. No import-time side effects.
+import {playerName} from './player-name.js';
+import {noteSince} from './test-flight.js';
 import {closeAttitudeWindow} from './attitude-window.js';
 import {startAtMoon} from './flight-environments.js';
 import {named} from './body-names.js';
@@ -14,6 +16,7 @@ import {showBrakeState, updateFlightControls} from './flight-controls.js';
 import {WorldRuntime} from './world-runtime.js';
 import {selectVessel, canControl} from './fleet.js';
 import {spec} from './catalog.js';
+import {readyToDrive} from './wheel-steer.js';
 import {Flight} from './core.js';
 import {ignitionHint} from './first-steps.js';
 import {launchHint, stagePressRuns} from './vessel-controls.js';
@@ -80,7 +83,7 @@ export function startFlight(restored: Flight | null = null) {
     restored instanceof Flight
       ? restored
       : new Flight(
-          frozenLivery(state.parts, $('#craftName', 'input').value),
+          frozenLivery([...readyToDrive(state.parts)], $('#craftName', 'input').value),
           $('#environment', 'select').value,
           state.universalTime
         );
@@ -191,6 +194,13 @@ export function switchVessel(target: Flight) {
       panel.stop('機体の切り替え');
     releaseFlightEffects();
     state.flight = next;
+    noteSince(
+      state.lastLaunch,
+      next.parts,
+      'この飛行の途中で別の機体（' +
+        (playerName(next.vesselName) || '名称未設定') +
+        '）も操縦したので、もう戻せません'
+    );
     state.parts = structuredClone(next.parts);
     hooks.rebuild();
     continueFlight(next);
@@ -239,6 +249,10 @@ export function endFlight() {
   resetOrbitMap();
   state.flight?.dispose();
   state.flight = null;
+  // What was shown on the craft before it flew is shown again: the buttons say so still.
+  const {comMarker, aeroMarker} = editorMarkers();
+  comMarker.visible = $('#com', 'button').classList.contains('active');
+  aeroMarker.visible = $('#aero', 'button').classList.contains('active');
   state.worldRuntime = null;
   releaseFlightEffects();
   craftRoot.position.set(0, 0, 0);

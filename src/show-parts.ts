@@ -4,7 +4,9 @@ import {state} from './app-state.js';
 import {objects, sceneCore} from './scene.js';
 import {frameCraft} from './workshop-view.js';
 
-const LIT = 4000;
+const LIT = 4000,
+  /** What a flight has cost stands longer: one looks round the craft. */
+  LOST = 20000;
 let boxes: T.Box3Helper[] = [],
   timer = 0;
 export function clearShown(): void {
@@ -15,7 +17,8 @@ export function clearShown(): void {
   }
   boxes = [];
 }
-export function showParts(ids: readonly string[]): void {
+/** `lost`: broken in the last flight; in red, and for longer. */
+export function showParts(ids: readonly string[], {lost = false}: {lost?: boolean} = {}): void {
   clearShown();
   if (state.flight || state.atCenter) return;
   const {scene, camera} = sceneCore();
@@ -24,7 +27,7 @@ export function showParts(ids: readonly string[]): void {
     const object = objects.get(id);
     if (!object) continue;
     const box = new T.Box3().setFromObject(object),
-      helper = new T.Box3Helper(box, '#ffb14d'),
+      helper = new T.Box3Helper(box, lost ? '#ff5a4d' : '#ffb14d'),
       at = box.getCenter(new T.Vector3()).project(camera);
     if (helper.material instanceof T.Material)
       Object.assign(helper.material, {depthTest: false, transparent: true});
@@ -34,5 +37,5 @@ export function showParts(ids: readonly string[]): void {
     away ||= Math.abs(at.x) > 0.9 || Math.abs(at.y) > 0.9 || at.z > 1;
   }
   if (away) frameCraft();
-  timer = window.setTimeout(clearShown, LIT);
+  timer = window.setTimeout(clearShown, lost ? LOST : LIT);
 }

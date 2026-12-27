@@ -15,7 +15,7 @@ import {limitShape} from './shape-fit.js';
 import {followers, withJoint, type Joint} from './shape-neighbours.js';
 import {shapeKey, type BodyEnd, type PartShape} from './shape.js';
 import {canWarp} from './shape-warp.js';
-import {wingAngles} from './wing-angles.js';
+import {wingTurn} from './wing-angles.js';
 import {definitionMount} from './surface-mount.js';
 import {spec} from './catalog.js';
 import {editSymmetryPose} from './symmetry-geometry.js';
@@ -192,7 +192,7 @@ export function previewShape(
 function moved(
   parts: readonly FlightPart[],
   id: string,
-  {dihedral = 0, incidence = 0}: WingTurn,
+  angles: WingTurn,
   slide: number,
   linked: boolean
 ): FlightPart[] {
@@ -200,17 +200,10 @@ function moved(
   if (!p) throw Error('部品が見つかりません');
   const q = new T.Quaternion().setFromEuler(new T.Euler(...p.r)),
     root = partPointToVessel(p, definitionMount(spec(p)).point.toArray()),
-    span = new T.Vector3(1, 0, 0).applyQuaternion(q),
     chord = new T.Vector3(0, 1, 0).applyQuaternion(q),
-    up = new T.Vector3(0, 1, 0),
-    // Of the two ways round the chord, the one that lifts the tip.
-    lift = Math.sign(chord.clone().cross(span).dot(up)) || 1,
-    {raise} = wingAngles(p),
-    turn = new T.Quaternion()
-      .setFromAxisAngle(chord, dihedral * lift)
-      .multiply(new T.Quaternion().setFromAxisAngle(span, incidence * raise)),
+    turn = wingTurn(p, angles),
     at = new T.Vector3(...p.p).sub(root).applyQuaternion(turn).add(root).addScaledVector(chord, slide),
-    e = new T.Euler().setFromQuaternion(turn.multiply(q));
+    e = new T.Euler().setFromQuaternion(turn.clone().multiply(q));
   return editSymmetryPose([...parts], id, {position: at.toArray(), rotation: [e.x, e.y, e.z]}, linked);
 }
 /** Makes a body's end go with the part at it: by size and slope, by size alone, or by neither. One undo step. */

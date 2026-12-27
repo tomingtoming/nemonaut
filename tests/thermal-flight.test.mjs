@@ -82,12 +82,14 @@ test('High-energy 7 km/s entry ablates shield-first; reversed and missing shield
     f.navigationFrame = 'surface';
     f.sasMode = 'retrograde';
     f.armParachutes();
-    if (mode === 'reverse') {
-      f.sasMode = 'prograde';
-      f.q.setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI);
-    }
+    // (Held there: its wheels are too weak to keep it from turning its shield to the wind by itself.)
+    const reversed = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI);
     let max = 0;
     for (let i = 0; i < 1000 * 60 && !f.crashed && !f.landed; i++) {
+      if (mode === 'reverse') {
+        f.q.copy(reversed);
+        f.omega.set(0, 0, 0);
+      }
       f.step(1 / 60);
       max = Math.max(max, ...[...f.thermal.values()].map(s => s.temperature));
     }

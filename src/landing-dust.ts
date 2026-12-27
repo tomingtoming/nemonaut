@@ -38,6 +38,67 @@ export function footRadius(list: Flight['parts']): number {
   return under.length === 1 && under[0].aside < 0.2 ? under[0].radius : 0;
 }
 
+/** From this height of a nozzle over bare ground without air (m) its exhaust begins to sweep it, and streaks per second. */
+const SWEEPS = 9,
+  STREAKS: Record<RenderTier, number> = {low: 90, medium: 220, high: 450};
+let owed = 0;
+export interface SweptPlace {
+  dt: number;
+  up: T.Vector3;
+  /** The nozzle, and its height over the ground (m). */
+  nozzle: T.Vector3;
+  height: number;
+  /** Its thrust (N), and what lies there (linear albedo). */
+  thrust: number;
+  colour: readonly [number, number, number];
+  /** The light on it: 1 in the full sun. */
+  light: number;
+}
+/**
+ * What a landing engine drives off the ground of a body without air: grains that run out flat and straight in all
+ * directions and are gone. Nothing holds them up or turns them over, so there is no cloud. Gives the streaks raised.
+ */
+export function sweptDust(particles: FxParticles, tier: RenderTier, at: SweptPlace): number {
+  const near = 1 - T.MathUtils.smoothstep(at.height, 0.25 * SWEEPS, SWEEPS),
+    strong = Math.min(1, at.thrust / 4e4);
+  if (!(near * strong > 0.02)) {
+    owed = 0;
+    return 0;
+  }
+  let raised = 0;
+  owed += STREAKS[tier] * near * at.dt;
+  side.set(0.31, 1, 0.17).cross(at.up).normalize();
+  for (; owed >= 1; owed--, raised++) {
+    other.copy(side).applyAxisAngle(at.up, random(0, 2 * Math.PI));
+    spawn.position
+      .copy(at.nozzle)
+      .addScaledVector(at.up, random(0.08, 0.22) - at.height)
+      .addScaledVector(other, random(0.7, 2.6));
+    // (A grain's path rises by a degree or two at most.)
+    spawn.velocity
+      .copy(other)
+      .multiplyScalar(random(9, 24) * (0.5 + 0.5 * strong))
+      .addScaledVector(at.up, random(0, 0.5));
+    spawn.drag = 0.01;
+    // Each a grain in its flight, a short thin line, not a puff: a puff here was a cloud, which needs air.
+    spawn.size = random(0.012, 0.03);
+    spawn.endSize = 1.5 * spawn.size;
+    spawn.life = random(0.2, 0.55);
+    spawn.color = [0, 0, 0];
+    spawn.opacity = 0;
+    const shine = random(0.12, 0.5) * near * at.light;
+    spawn.glow = [at.colour[0] * shine, at.colour[1] * shine, at.colour[2] * shine];
+    spawn.cooling = 1;
+    spawn.stretch = random(14, 40);
+    spawn.erosion = 0;
+    spawn.buoyancy = 0;
+    spawn.fire = -1;
+    particles.spawn(spawn);
+  }
+  spawn.stretch = spawn.fire = 0;
+  return raised;
+}
+
 export interface DustPlace {
   dt: number;
   /** The clock runs as it should: not warped, not wound back. */

@@ -437,7 +437,7 @@ export function buildWorkshopBay() {
     // (The grid lies on the floor and under the craft, which the pools draw at -12 (craft-batch.ts): without the grid the
     // floor comes after the craft like the rest of the hall, and is not shaded where the craft hides it.)
     floor.renderOrder = built.grid.visible ? -21 : -2;
-    built.stand.visible = !built.grid.visible;
+    built.stand.visible = !built.grid.visible && !dip;
   };
   bay.add(floor);
   const shell = new T.Mesh(
@@ -1402,6 +1402,24 @@ function drawStand(parts: Bay, beams: readonly Beam[], origin: readonly number[]
     stand.add(mesh);
   }
 }
+/** The floor as the craft wants it, and how far (m) it has gone down below that for what is carried. */
+let ownFloor = 0,
+  dip = 0;
+/** Air (m) left under what is carried. */
+const UNDER_HAND = 0.35;
+/**
+ * Lets the floor down where what is carried would stand in it (`foot`: how low that reaches), or up again (null). It does
+ * not come up by itself in between: a floor that follows the hand would sway. Returns how far it is down.
+ */
+export function dipFloor(foot: number | null): number {
+  const to = foot === null ? 0 : foot < ownFloor - dip + 0.02 ? ownFloor - foot + UNDER_HAND : dip;
+  if (to !== dip) {
+    dip = to;
+    state.workshopFloor = ownFloor - dip;
+    floorGlide = {from: sceneCore().bay.position.y, start: performance.now()};
+  }
+  return dip;
+}
 /** How far (m) the craft's middle may stand off the turntable's before the hall moves under it. */
 const HALL_SLACK = 3;
 export function updateWorkshop() {
@@ -1430,7 +1448,8 @@ export function updateWorkshop() {
       layout.origin[i] = bay.position[axis];
   const before = bay.position.y;
   bay.position.fromArray(layout.origin);
-  state.workshopFloor = layout.origin[1];
+  state.workshopFloor = ownFloor = layout.origin[1];
+  dip = 0;
   floorGlide = {from: before, start: performance.now()};
   standOrigin = layout.origin;
   standWanted = {parts: state.parts, kind, deck: layout.origin[1] + DECK_TOP};

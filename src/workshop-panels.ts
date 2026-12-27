@@ -10,6 +10,7 @@ import {partName} from './shape-names.js';
 import {descendants} from './core.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
+import {aimSymmetry} from './symmetry-field.js';
 import {$, disposeMaterial} from './ui-common.js';
 import {sceneCore} from './scene.js';
 import {assetBounds} from './asset-loader.js';
@@ -67,6 +68,7 @@ export function renderAssemblyTree() {
     button.setAttribute('aria-pressed', String(item.id === state.selected));
     button.onclick = () => {
       hooks.cancelPlacement();
+      aimSymmetry(item.id);
       hooks.select(item.id);
     };
     row.append(button);

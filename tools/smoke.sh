@@ -54,6 +54,16 @@ expect "save craft" "$(click 保存)" '保存'
 ev "()=>{document.getElementById('launch').click();return 1}" >/dev/null; arrived; sleep 6
 "$P" -s=$S press Space >/dev/null 2>&1; "$P" -s=$S press z >/dev/null 2>&1; sleep 6
 expect "climbing" "$(altitude)" '^"?[0-9.]+k?m"?$'
+# A test, a look, back to the hall as if it had not been, and off again: Esc, one press, the departure, Z, Space.
+world(){ ev "async()=>{const {state}=await import('./app-state.js');return [state.flight?'flight':'hall',(state.parkedWorld?.vessels??[]).length,(state.parkedWorld?.history??[]).length,state.parts.length].join(' ')}"; }
+"$P" -s=$S press Escape >/dev/null 2>&1; sleep 1
+expect "Esc stops the flight" "$(ev "async()=>{const {state}=await import('./app-state.js'),t=state.flight.time;await new Promise(r=>setTimeout(r,700));return document.getElementById('modal').open&&!document.getElementById('menuRevert').disabled&&state.flight.time===t}")" 'true'
+ev "()=>{document.getElementById('menuRevert').click();return 1}" >/dev/null; arrived; sleep 2
+expect "back as if not flown" "$(world)" '^"?hall 0 0 [1-9][0-9]*"?$'
+ev "()=>{document.getElementById('launch').click();return 1}" >/dev/null; arrived; sleep 3
+"$P" -s=$S press z >/dev/null 2>&1; "$P" -s=$S press Space >/dev/null 2>&1; sleep 6
+expect "off again" "$(world)" '^"?flight 1 1 '
+expect "climbing again" "$(altitude)" '^"?[0-9.]+k?m"?$'
 # A camera key is not piloting: held, it leaves the time warp as it is (2x is allowed under thrust).
 "$P" -s=$S press Period >/dev/null 2>&1; "$P" -s=$S keydown ArrowLeft >/dev/null 2>&1; sleep 1
 expect "camera key keeps warp" "$(ev "()=>document.getElementById('warp').value")" '^"?2"?$'

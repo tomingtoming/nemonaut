@@ -1,6 +1,7 @@
 // Taking craft out of the parked world: recovery and clearing away with the question before, the undo after, and the
 // result of the flight. Asked for in the tracking station (station-screen.ts), at a departure and after a flight.
 // Calls up into app.ts through app-hooks. No import-time side effects.
+import {noteSince} from './test-flight.js';
 import {worldTrackingList, retireWorldVessels} from './world-operations.js';
 import {cleanupDone, cleanupQuestion, namesLine, type Cleanup} from './cleanup-choice.js';
 import type {RetireMode} from './vessel-recovery.js';
@@ -108,6 +109,12 @@ export function retireAllParked(items: readonly {id: string; mode: RetireMode}[]
     state.parkedWorld = before;
     throw Error('保存できなかったため機体を保持しました');
   }
+  for (const {id} of items)
+    noteSince(
+      state.lastLaunch,
+      before.vessels.find(v => v.vesselId === id)?.parts ?? [],
+      'このあと別の機体を回収・片づけしたので、もう戻せません'
+    );
   metrics.milestones(result.world.history.slice(world.history.length));
   const message =
     said ?? result.removed[0].name + (items[0].mode === 'recover' ? ' を回収しました' : ' を片づけました');

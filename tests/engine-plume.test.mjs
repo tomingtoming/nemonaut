@@ -4,8 +4,10 @@ import * as T from 'three';
 import {
   createEnginePlume,
   enginePlumeKind,
+  goesOutIn,
   plumeExpansion,
   plumeBurnout,
+  plumePower,
   releasePlume,
   setPlumeAmbient,
   updateEnginePlume
@@ -34,13 +36,19 @@ test('Plume stays anchored to the nozzle exit when length changes and gimbal rot
   assert.equal(plume.material.depthWrite, false);
   // HDR emitter: tone-mapped by the material on the direct path, by the composite on the HDR path.
   assert.equal(plume.material.toneMapped, true);
-  assert.equal(plume.material.blending, T.AdditiveBlending);
+  // Its light is added, and the alpha that marks bare sky is left alone.
+  assert.equal(plume.material.blendDst, T.OneFactor);
+  assert.equal(plume.material.blendSrcAlpha, T.ZeroFactor);
+  assert.equal(plume.material.blendDstAlpha, T.OneFactor);
   releasePlume(plume);
 });
 
 test('Delivered thrust drives plume length and brightness; fuel exhaustion or damage hides it', () => {
   const plume = createEnginePlume(PARTS.engine),
     nominal = PARTS.engine.thrust;
+  setPlumeAmbient(1, 101325);
+  updateEnginePlume(plume, nominal, false);
+  setPlumeAmbient(2, 101325);
   updateEnginePlume(plume, nominal, false);
   const full = plume.scale.y;
   assert.equal(plume.material.uniforms.uPower.value, 1);
@@ -49,11 +57,15 @@ test('Delivered thrust drives plume length and brightness; fuel exhaustion or da
   assert.ok(plume.scale.y < full);
   assert.ok(Math.abs(plume.material.uniforms.uPower.value - 0.1) < 1e-9);
   updateEnginePlume(plume, 0, false);
+  setPlumeAmbient(3, 101325);
+  updateEnginePlume(plume, 0, false);
   assert.equal(plume.visible, false);
   updateEnginePlume(plume, nominal, true);
   assert.equal(plume.visible, false);
   updateEnginePlume(plume, nominal, false);
   assert.equal(plume.visible, true);
+  setPlumeAmbient(4, 101325);
+  updateEnginePlume(plume, nominal, false);
   assert.equal(plume.scale.y, full);
   releasePlume(plume);
 });
@@ -106,7 +118,33 @@ test('A wreck tint leaves plume materials alone, so they keep the uniforms all p
   original.dispose();
 });
 
-test('A solid motor sputters out over a second and then counts the time since; a liquid engine cuts off', () => {
+test('A flame comes and goes over some pictures, sooner on a small engine, and never in one step', () => {
+  assert.ok(Math.abs(goesOutIn(5e3) - 0.2) < 1e-9 && goesOutIn(1) === goesOutIn(5e3));
+  assert.ok(goesOutIn(6e4) > 0.2 && goesOutIn(6e4) < goesOutIn(3e5));
+  assert.ok(Math.abs(goesOutIn(1e8) - 0.4) < 1e-9);
+  for (const id of ['engine', 'srbMedium']) {
+    const plume = createEnginePlume(PARTS[id]),
+      {thrust} = PARTS[id];
+    let now = 20,
+      last = 0,
+      gone = 0;
+    // Lit, out, and lit again before the flame has quite gone. (A solid motor sputters as it dies.)
+    for (let i = 0; i < 260; i++) {
+      setPlumeAmbient((now += 1 / 60), 0);
+      const burns = (i >= 10 && i < 60) || (i >= 64 && i < 120);
+      updateEnginePlume(plume, burns ? thrust : 0, false);
+      const power = plume.visible ? plumePower(plume) : 0;
+      assert.ok(Math.abs(power - last) < 0.3, `${id} leaps from ${last} to ${power} in picture ${i}`);
+      if (i >= 120 && !gone && power === 0) gone = (i - 120) / 60;
+      if (i === 59 || i === 119) assert.equal(power, 1);
+      last = power;
+    }
+    assert.ok(id === 'engine' ? gone > 0.15 && gone < 0.42 : gone > 0.8 && gone <= 1.02, `${id}: ${gone} s`);
+    releasePlume(plume);
+  }
+});
+
+test('A solid motor sputters out over a second and then counts the time since', () => {
   const solid = createEnginePlume(PARTS.srbMedium),
     liquid = createEnginePlume(PARTS.engine),
     thrust = PARTS.srbMedium.thrust;
@@ -123,7 +161,7 @@ test('A solid motor sputters out over a second and then counts the time since; a
   assert.equal(plumeBurnout(solid), null);
   updateEnginePlume(solid, 0, false);
   updateEnginePlume(liquid, 0, false);
-  assert.equal(liquid.visible, false);
+  assert.equal(plumeBurnout(liquid), null);
   assert.equal(plumeBurnout(solid), 0);
   setPlumeAmbient(10.3, 101325);
   updateEnginePlume(solid, 0, false);

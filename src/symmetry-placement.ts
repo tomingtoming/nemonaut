@@ -150,6 +150,12 @@ export function symmetryCounterparts(
   }
   return own;
 }
+/**
+ * Whether a place lies on the line, or the plane, that the copies are arranged about. What stands on an end there is one,
+ * also where it was tilted: its copies would only lean out of the same end the other ways.
+ */
+export const onSymmetryAxis = ({x, y, z}: T.Vector3, mode: string, bay: string): boolean =>
+  mode === 'mirror' ? Math.abs(x) < SAME_SPOT : Math.hypot(x, bay === 'vab' ? z : y) < SAME_SPOT;
 /** Copies closer than this (m) to an earlier one stand on the same spot. */
 const SAME_SPOT = 1e-3;
 /**

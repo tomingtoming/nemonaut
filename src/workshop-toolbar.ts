@@ -1,3 +1,4 @@
+import {wheelArrows} from './wheel-arrows.js';
 import {mountSecondView} from './second-view.js';
 import {forgetStart, mountStartPlace} from './start-place.js';
 // Workshop toolbar, craft I/O and parts catalog: new craft, example
@@ -21,11 +22,13 @@ import {hooks} from './app-hooks.js';
 import {$, $$, dataValue, notify, errorMessage, showModal} from './ui-common.js';
 import {editorMarkers, frame} from './scene.js';
 import {partPicture, shapePicture} from './card-pictures.js';
-import {checkpoint, mountUndoList, undo, redo} from './workshop-undo.js';
-import {showNodes, cancelPlacement, beginPlacement, dragOut} from './workshop-place.js';
+import {layCraftAside, mountUndoList, offerFormer, undo, redo} from './workshop-undo.js';
+import {showNodes, cancelPlacement, beginPlacement, dragOut, placeAgain} from './workshop-place.js';
 import {leaveOut, mountWorkshopView} from './workshop-view.js';
 import {openReferences, referenceSheets} from './reference-picture.js';
+import {alongOutline} from './goes-along.js';
 import {gearStrip} from './gear-strip.js';
+import {adoptSymmetryBar, aimSymmetry} from './symmetry-field.js';
 import {engineGhost} from './engine-cover-offer.js';
 import {mountShowView} from './show-view.js';
 import {mountBuildSteps} from './build-steps.js';
@@ -62,14 +65,17 @@ export function loadData(data: SavedCraftInput, then: () => void = () => {}) {
   const loaded = loadCraft(data),
     name = typeof data.name === 'string' ? data.name.slice(0, 80) : 'Untitled';
   openCraft(loaded, name, parts => {
-    checkpoint();
+    layCraftAside();
     state.parts = parts;
     state.aside = [];
+    state.selected = null;
     $('#craftName', 'input').value = name;
     cancelPlacement();
     hooks.rebuild();
     frame();
+    notify('「' + playerName(name) + '」を開きました · ' + parts.length + '部品');
     then();
+    offerFormer();
   });
 }
 export function setBay(b: string) {
@@ -105,7 +111,7 @@ const HORIZONTAL_EXAMPLES: readonly string[] = [
 const loadExample = (k: string): void =>
   openCraft(preset(k), exampleTable[k][0], parts => showExample(k, parts));
 function showExample(k: string, parts: typeof state.parts) {
-  checkpoint();
+  layCraftAside();
   // End any placement first: setBay redraws the attach markers from the parts' scene objects,
   // which the new craft does not have until the rebuild below.
   cancelPlacement();
@@ -121,6 +127,8 @@ function showExample(k: string, parts: typeof state.parts) {
   updateDepartureButton(document, $('#environment', 'select').value);
   hooks.rebuild();
   frame();
+  notify('「' + exampleTable[k][0] + '」を開きました · ' + parts.length + '部品');
+  offerFormer();
 }
 /** Work that a sample would replace: a craft that is neither a starter nor an untouched sample. */
 function hasOwnWork(): boolean {
@@ -178,7 +186,7 @@ export function openExamples(first?: string, intro = '') {
                   '」は見本機「' +
                   exampleTable[k][0] +
                   '」に置きかわります。',
-                '残したいときは、先に「保存」を押してください（入れかえた直後なら Ctrl+Z でもどせます）。'
+                '残したいときは、先に「保存」を押してください（保存しなくても、このページを閉じるまでは「前の機体に戻る」でもどれます）。'
               ],
               [{label: '入れかえる', primary: true, run: () => loadExample(k)}, {label: 'やめる'}]
             );
@@ -202,7 +210,7 @@ export function wireWorkshopToolbar() {
   const {comMarker} = editorMarkers();
   $('#newCraft', 'button').onclick = () => {
     if (state.flight) return;
-    checkpoint();
+    layCraftAside();
     state.parts = [];
     state.aside = [];
     state.selected = null;
@@ -215,6 +223,7 @@ export function wireWorkshopToolbar() {
         ? '左の一覧から最初の部品を選び、画面をタップすると中央に置けます'
         : '左の一覧から最初の部品を選び、画面をクリックすると中央に置けます'
     );
+    offerFormer();
   };
   $('#examples', 'button').onclick = () => openExamples();
   $('#trim', 'input').oninput = () => {
@@ -225,8 +234,11 @@ export function wireWorkshopToolbar() {
   symmetry = mountWorkshopSymmetry(
     $('#symmetry', 'select'),
     $('#symmetryMode', 'button'),
-    $('#symmetryAxis', 'button')
+    $('#symmetryAxis', 'button'),
+    $('#symmetryTarget', 'small'),
+    placeAgain
   );
+  adoptSymmetryBar(symmetry);
   $('#vab', 'button').onclick = () => setBay('vab');
   $('#sph', 'button').onclick = () => {
     setBay('sph');
@@ -235,7 +247,9 @@ export function wireWorkshopToolbar() {
   const look = mountShowView();
   mountWorkshopView(look, openReferences);
   mountBuildSteps(look);
-  leaveOut(() => [referenceSheets(), engineGhost(), gearStrip()].filter(o => o !== null));
+  leaveOut(() =>
+    [referenceSheets(), engineGhost(), gearStrip(), alongOutline(), wheelArrows()].filter(o => o !== null)
+  );
   mountSecondView();
   $('#com', 'button').onclick = () => {
     comMarker.visible = !comMarker.visible;
@@ -394,14 +408,21 @@ export function wireCatalog() {
   $$('#categories button', 'button').forEach(
     (b, i) =>
       (b.onclick = () => {
+        aimSymmetry(null);
         state.category = CATEGORIES[i];
         $$('#categories button', 'button').forEach(x => x.classList.toggle('active', x === b));
         catalog();
       })
   );
   $('#search', 'input').oninput = catalog;
-  // Enter or Escape gives the keys back to the hall.
+  // What one looks for is put on next: the keys of the symmetry are for that.
+  $('#search', 'input').onfocus = () => aimSymmetry(null);
+  // Enter takes the first of what was found into the hand; it and Escape give the keys back to the hall.
   $('#search', 'input').onkeydown = e => {
-    if (e.key === 'Enter' || e.key === 'Escape') $('#search', 'input').blur();
+    if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+    const field = $('#search', 'input');
+    field.blur();
+    if (e.key === 'Enter' && field.value.trim())
+      document.querySelector<HTMLElement>('#parts .partcard')?.click();
   };
 }

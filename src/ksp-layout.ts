@@ -7,6 +7,7 @@ import {
 import {stagePerformance, type ResourcePart, type StagePerformance} from './resources.js';
 import {bodyAir} from './planet.js';
 import {formatDuration} from './orbit-plan.js';
+import type {EarlyFire} from './craft-restage.js';
 import {stageIcons, stagePlan, type StagePart} from './staging.js';
 import {wireStageIcon} from './stage-drag.js';
 import {spec} from './catalog.js';
@@ -40,6 +41,11 @@ export interface StageStackOptions {
   onStagePart?: ((ids: readonly string[], stage: number) => void) | null;
   /** Workshop: an icon dropped between two stages: its parts get a new stage of that number. */
   onStageInsert?: ((ids: readonly string[], at: number) => void) | null;
+  /** Ignitions that would burn into a stage still hanging under them, and what puts them right. */
+  early?: readonly EarlyFire[];
+  /** Stages that cut an engine loose on the press that lights it. */
+  cuts?: readonly {stage: number}[];
+  onStageRepair?: (() => void) | null;
 }
 export interface SasDirectionFlight {
   maneuver?: import('./maneuver-node.js').ManeuverNodeRecord | null;
@@ -202,7 +208,10 @@ export function renderStageStack(
     previewStage = null,
     selected = null,
     onStagePart = null,
-    onStageInsert = null
+    onStageInsert = null,
+    early = [],
+    cuts = [],
+    onStageRepair = null
   }: StageStackOptions
 ): void {
   const fuelLevels = stageFuelLevels(parts, flight?.fuel),
@@ -377,6 +386,27 @@ export function renderStageStack(
         readout.append(item);
       }
       row.append(readout);
+    }
+    const fire = early.find(f => f.engines.some(id => slot.actions.some(a => a.id === id)));
+    if (fire && onStageRepair) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'stageRepair';
+      b.textContent = '⚠ 下の段を付けたまま点火 · 段 ' + String(fire.stage).padStart(2, '0') + ' になおす';
+      b.title = '上のエンジンを、下の段を切り離すときに点火するようにします';
+      b.onclick = onStageRepair;
+      row.append(b);
+    }
+    const cut = cuts.find(h => h.stage === slot.stage);
+    if (cut && onStageRepair) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'stageRepair';
+      b.textContent = '⚠ 点火したとたんに切り離します · 分離をあとの段へ';
+      b.title =
+        'エンジンに火がつくのと同時に、そのエンジンごと離れてしまいます。押すと、切り離しを1つあとの段にします';
+      b.onclick = onStageRepair;
+      row.append(b);
     }
     const picked = !flight && onStagePart ? slot.actions.find(a => a.id === selected) : undefined;
     if (picked && onStagePart)

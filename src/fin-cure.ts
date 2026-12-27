@@ -77,6 +77,16 @@ function tried(
     return null;
   }
 }
+/** The craft with a cure carried out; null where there is none to carry out. */
+export const withCure = (parts: readonly FlightPart[], cure: Cure): FlightPart[] | null =>
+  cure.kind === 'none'
+    ? null
+    : tried(
+        parts,
+        cure.kind === 'larger' ? parts.filter(p => cure.fins.includes(p.id)) : [],
+        cure.kind === 'four' ? (parts.find(p => p.id === cure.at) ?? null) : null,
+        cure.kind === 'larger' ? cure.times : cure.span
+      );
 /** Finds the smallest cure; each step of the iteration is one trial. */
 export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure> {
   const foot = footOf(parts),

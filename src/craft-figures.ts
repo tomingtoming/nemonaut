@@ -31,6 +31,8 @@ const RAD = Math.PI / 180,
   AIR = 1.225,
   SOUND = 340,
   GRAVITY = 9.81,
+  /** Lift coefficient of a wing just before it stalls. */
+  MOST_LIFT = 1.1,
   /** Speed (m/s) at which the forces are found; they grow with its square. */
   PROBE = 80;
 /** Velocity of the craft in its own axes, moving level with its nose `alpha` (rad) up. */
@@ -236,6 +238,52 @@ export function yawHoldOf(parts: readonly FigurePart[], {com}: Weight, body: Bod
     if (away > 0) least = Math.min(least, back / away);
   }
   return least < Infinity ? least : null;
+}
+export interface Sides {
+  /** How far (m) the lift of level flight acts beside the centre of mass, to the left positive: there it rolls to the right. */
+  offset: number;
+  /** The same as a share of the span. */
+  share: number;
+  /** Level wing area (m²) on each side. */
+  left: number;
+  right: number;
+}
+/** Whether both sides carry alike; null without a level surface. */
+export function sidesOf(parts: readonly FigurePart[], {com}: Weight): Sides | null {
+  const flow = flowAt(3 * RAD),
+    up = new T.Vector3(0, flow.z, -flow.y).normalize(),
+    forces = craftSurfaceForces(parts, {velocity: flow, density: AIR, soundSpeed: SOUND});
+  let lift = 0,
+    roll = 0,
+    left = 0,
+    right = 0,
+    low = Infinity,
+    high = -Infinity;
+  for (const p of parts) {
+    const force = forces.get(p.id)?.force,
+      level = new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2;
+    if (!force || level < 0.3) continue;
+    const at = aeroPoint(p),
+      area = (spec(p).wing ?? 0) * level;
+    lift += force.dot(up);
+    roll += (at.x - com.x) * force.dot(up);
+    low = Math.min(low, at.x);
+    high = Math.max(high, at.x);
+    if (at.x > 0) left += area;
+    else right += area;
+  }
+  if (!(lift > 0)) return null;
+  // (The lift acts about half way out on each side.)
+  const span = Math.max(1, 2 * (high - low));
+  return {offset: roll / lift, share: roll / lift / span, left, right};
+}
+/** Slowest speed (m/s) at which its level surfaces carry the craft without flaps; Infinity without any. */
+export function slowestOf(parts: readonly FigurePart[], {mass}: Weight): number {
+  const area = parts.reduce(
+    (sum, p) => sum + (spec(p).wing ?? 0) * new T.Vector3(0, 0, 1).applyQuaternion(partRotation(p)).y ** 2,
+    0
+  );
+  return area > 0 ? Math.sqrt((2 * mass * GRAVITY) / (AIR * area * MOST_LIFT)) : Infinity;
 }
 /** Wheels of an aircraft that do not roll straight ahead, with the angle (rad) each is out by, about the vertical. */
 export function crookedWheels(parts: readonly FigurePart[]): {id: string; angle: number}[] {

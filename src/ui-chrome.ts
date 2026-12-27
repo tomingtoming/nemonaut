@@ -10,6 +10,7 @@
 //  - a prompt above the flight console naming the next key while it matters (throttle up, ignite,
 //    release the brakes).
 // The timer writes text and classes only when they change and does nothing outside flight.
+import {revertButton} from './flight-menu.js';
 import {onInstrumentTick} from './instrument-tick.js';
 import {state} from './app-state.js';
 import {PARTS, spec} from './catalog.js';
@@ -478,13 +479,15 @@ function mountPauseVeil(body: HTMLElement): void {
   again.id = 'pauseRestart';
   again.textContent = '発射前からやり直す';
   again.onclick = () => document.getElementById('restartFlight')?.click();
-  card.append(title, resume, again);
+  const back = revertButton('pauseRevert');
+  card.append(title, resume, back, again);
   veil.append(card);
   hud.prepend(veil);
   const sync = () => {
     const on = pause.getAttribute('aria-pressed') === 'true' && body.classList.contains('flying');
     if (veil.hidden === on) veil.hidden = !on;
     again.hidden = document.getElementById('restartFlight')?.hidden !== false;
+    back.hidden = document.getElementById('revertFlight')?.hidden !== false;
     if (body.classList.contains('paused') !== on) body.classList.toggle('paused', on);
   };
   new MutationObserver(sync).observe(pause, {attributes: true, attributeFilter: ['aria-pressed']});

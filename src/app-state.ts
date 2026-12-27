@@ -7,8 +7,10 @@ import type * as T from 'three';
 import type {FlightPart, Flight} from './core.js';
 import type {PartType, PartAttachment} from './catalog.js';
 import type {PartBranch} from './assembly-branch.js';
+import type {AsidePiece} from './craft-apart.js';
 import type {SavedWorld} from './world-save.js';
-import type {PracticeSession, PracticeDesign} from './practice-session.js';
+import type {PracticeSession} from './practice-session.js';
+import type {LastLaunch} from './test-flight.js';
 import type {SpaceCenter} from './space-center.js';
 import type {WorldRuntime} from './world-runtime.js';
 import type {FlightScenery} from './flight-scenery.js';
@@ -28,9 +30,12 @@ export type AppState = {
     before: string;
     parent: string | null;
     linked: boolean;
+    /** The first part of the craft in the hand: the craft as it hung from it, for as long as nothing is put down. */
+    was?: FlightPart[];
+    turned?: FlightPart[];
   } | null;
   /** Pieces laid aside in the hall, parts at their places there (workshop-aside.ts). */
-  aside: PartBranch[];
+  aside: AsidePiece[];
   universalTime: number;
   practiceSession: PracticeSession | null;
   activeFlightName: string;
@@ -62,7 +67,9 @@ export type AppState = {
   cameraKeyTime: number | null;
   launchPartOrigins: Map<string | undefined, string | undefined>;
   /** The last departure of this session: the world just before it, the craft that left and its part ids. */
-  lastLaunch: {world: SavedWorld; design: PracticeDesign & {bay?: string}; partIds: Set<string>} | null;
+  lastLaunch: LastLaunch | null;
+  /** The parts in flight of every departure of this session. */
+  launches: ReadonlySet<string>[];
   last: number;
   infoTime: number;
   dockingArmed: {flight: Flight | null; own: string; target: string} | null;
@@ -106,6 +113,7 @@ export const state: AppState = {
   cameraKeyTime: null,
   launchPartOrigins: new Map(),
   lastLaunch: null,
+  launches: [],
   last: 0,
   infoTime: 0,
   dockingArmed: null,

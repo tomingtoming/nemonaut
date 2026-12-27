@@ -6,6 +6,7 @@
 // the campus model is shared by two renderers that need their own night and time uniforms.
 // No DOM here: the node tests build the pad and the campus copies through these functions.
 import * as T from 'three';
+import {ADDED_LIGHT} from './glow-blend.js';
 import {followContentTier, textureAnisotropy} from './render-quality.js';
 
 type Uniforms = Record<string, T.IUniform<unknown>>;
@@ -681,7 +682,7 @@ export function lampGlows(
   const material = new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    blending: T.AdditiveBlending,
+    ...ADDED_LIGHT,
     uniforms: {scNight: context.night, scTime: context.time, scViewport: viewport},
     vertexShader: `attribute vec3 lampColor; attribute vec4 lampShape;
       uniform float scNight, scTime, scViewport;
@@ -842,7 +843,7 @@ export function lightPool(
     new T.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      blending: T.AdditiveBlending,
+      ...ADDED_LIGHT,
       uniforms: {scNight: context.night, scRadius: {value: radius}},
       vertexShader: `varying vec2 vPool;
         #include <common>

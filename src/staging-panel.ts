@@ -16,7 +16,10 @@ export function renderStagingPanel(
     previewStage = null,
     selected = null,
     onStagePart = null,
-    onStageInsert = null
+    onStageInsert = null,
+    early = [],
+    cuts = [],
+    onStageRepair = null
   }: StageStackOptions
 ): void {
   const stack = document.querySelector('#stageStack');
@@ -28,7 +31,10 @@ export function renderStagingPanel(
       previewStage,
       selected,
       onStagePart,
-      onStageInsert
+      onStageInsert,
+      early,
+      cuts,
+      onStageRepair
     });
   // Flight refreshes this on a timer and rebuilds only when the staging changes; the workshop always rebuilds.
   if (!signatureChanged(host, flight ? stagingSignature(parts, flight) : '') && flight) return;
@@ -75,7 +81,10 @@ export function renderStagingPanel(
         previewStage,
         selected,
         onStagePart,
-        onStageInsert
+        onStageInsert,
+        early,
+        cuts,
+        onStageRepair
       });
     };
     label.append(select);

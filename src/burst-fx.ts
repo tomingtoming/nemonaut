@@ -6,6 +6,7 @@
 //    sooner; in a vacuum there is no fire that lasts and no smoke, only a pale cloud that widens and fades.
 //  - Pieces are instances moved in closed form from their age, so they stand still when the flight does.
 import * as T from 'three';
+import {ADDED_LIGHT} from './glow-blend.js';
 import type {FxParticles} from './fx-particles.js';
 import {particleSpawn} from './fx-particles.js';
 import type {RenderTier} from './render-quality.js';
@@ -421,7 +422,7 @@ export class Shock {
       transparent: true,
       depthWrite: false,
       side: T.FrontSide,
-      blending: T.AdditiveBlending,
+      ...ADDED_LIGHT,
       uniforms: {uStrength: {value: 0}},
       vertexShader: `varying vec3 vN;varying vec3 vV;
       #include <common>

@@ -4,6 +4,7 @@
 // menu. The texts and decisions come from flight-guide.ts and flight-result.ts; this module samples the
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
+import {canRevert, REVERT, revertButton} from './flight-menu.js';
 import {pushesAhead, rcsState} from './rcs-keys.js';
 import type {FailureOrigin} from './failure-events.js';
 import {AZUKI, MOON, PRIMARY, SUN_FIRE, moonsOf, satelliteById, type Satellite} from './bodies.js';
@@ -14,6 +15,7 @@ import {orbitCapability} from './orbit-capability.js';
 import {spec, typeOnly} from './catalog.js';
 import type {Flight} from './core.js';
 import {bodyUp} from './celestial.js';
+import {heldByWeight} from './lift-check.js';
 import {heatClock, hotGround} from './heat-clock.js';
 import {keepWork, longestWork, SOUNDING, soundingReport, type SoundingReport} from './sounding.js';
 import {surveyRow, updateSurveyDock} from './survey-album.js';
@@ -80,6 +82,7 @@ import {
   canRestart,
   requestRestart,
   requestLeaveFlight,
+  requestRevert,
   requestRecovery,
   launchSiteName
 } from './launch-ui.js';
@@ -123,6 +126,8 @@ interface Memory {
   named: NamedKeys;
   /** Since when (flight time) the nose stands off what the SAS holds by itself. */
   pushedSince: number | null;
+  /** Since when (flight time) its engines burn and it stands all the same. */
+  heavySince: number | null;
   /** The burn by hand whose engine was cut close to its end: what is left, and since when (universal time). */
   burnt: {node: ManeuverNodeRecord; left: number; at: number; done: boolean} | null;
   /** The map was opened in orbit. */
@@ -179,6 +184,7 @@ function memory(f: Flight): Memory {
       reached: null,
       given: null,
       pushedSince: null,
+      heavySince: null,
       news: null,
       mapSeen: false,
       burnt: null,
@@ -566,6 +572,14 @@ const screwsDry = (f: Flight): boolean => {
   const screws = f.parts.filter(p => spec(p).thrustMedium === 'water' && f.active.has(p.id));
   return screws.length > 0 && screws.every(p => engineSubmersion(f, p) < 0.2);
 };
+/** Seconds an engine is given to come up to its thrust. */
+const COMES_UP = 1.5;
+function tooHeavy(f: Flight, m: Memory): GuideInput['tooHeavy'] {
+  const held = f.started ? heldByWeight(f) : null;
+  if (!held) m.heavySince = null;
+  else m.heavySince ??= f.time;
+  return m.heavySince !== null && f.time - m.heavySince >= COMES_UP ? held : null;
+}
 function guideInput(f: Flight, touch: boolean): GuideInput {
   const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
     m = memory(f),
@@ -608,6 +622,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     aircraft: hasCruiseHardware(f),
     fromHome: ['land', 'runway'].includes(f.environment) && f.orbit?.bodyId === 'planet',
     started: f.started,
+    tooHeavy: tooHeavy(f, m),
     onGround: f.landed || !!f.telemetry.groundContact,
     crashed: f.crashed,
     rollingOut: m.rolling,
@@ -774,6 +789,8 @@ export function mountFlightFlow(): void {
   restart.textContent = '発射前からやり直す';
   restart.title = '出発の直前にもどって、同じ機体でもう一度飛びます';
   $('#back', 'button').after(restart);
+  const revert = revertButton('revertFlight');
+  $('#back', 'button').before(revert);
   const restartNow = () => {
     card.hidden = true;
     requestRestart(restart);
@@ -965,7 +982,12 @@ export function mountFlightFlow(): void {
     if (onward) add('飛行をつづける', () => {}, true);
     else if (canRestart(f))
       add('もう一度（' + launchSiteName(f.environment) + 'から）', () => requestRestart(restart), !recover);
-    add('組立棟へ', () => requestLeaveFlight($('#back', 'button')), !onward && !recover && !canRestart(f));
+    if (canRevert()) add(REVERT, () => requestRevert(revert, true)).title = revert.title;
+    add(
+      canRevert() ? '残して組立棟へ' : '組立棟へ',
+      () => requestLeaveFlight($('#back', 'button')),
+      !onward && !recover && !canRestart(f)
+    );
     add('宇宙センターへ', () => $('#toCenter', 'button').click());
     close.className = 'resultClose';
     close.textContent = '×';
@@ -993,6 +1015,7 @@ export function mountFlightFlow(): void {
     )
       m.mapSeen = true;
     if (restart.hidden !== !canRestart(f)) restart.hidden = !canRestart(f);
+    if (revert.hidden !== !canRevert()) revert.hidden = !canRevert();
     followMilestones(f, m);
     followSounding(f, m);
     updateSurveyDock(f, hud, !card.hidden);

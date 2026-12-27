@@ -1,6 +1,8 @@
 // Design library dialogs: the stored designs in this browser, saving
 // the workshop design and the launch library of the pad, runway and workshop. Calls up into app.ts through
 // app-hooks. No import-time side effects.
+import {versionWords} from './design-diff.js';
+import {formerCraft} from './workshop-undo.js';
 import {offerShow} from './build-steps.js';
 import {transit} from './transition-veil.js';
 import {storageKey} from './app-id.js';
@@ -47,6 +49,7 @@ export function loadDesigns(): import('./design-library.js').DesignLibrary {
 /** A new name, which the craft wears too. */
 function rename(name: string) {
   const field = $('#craftName', 'input');
+  if (field.value !== name) hooks.checkpoint();
   field.value = name;
   field.dispatchEvent(new Event('change'));
 }
@@ -167,8 +170,36 @@ export function openLaunchLibrary(facility: string) {
         list.append(row);
       }
     }
+    // What was worked on in this visit goes on with its history; a saved version begins anew.
+    const today = facility === 'workshop' ? formerCraft() : [];
+    if (today.length) {
+      const heading = (text: string) => {
+        const h = document.createElement('h3');
+        h.textContent = text;
+        list.append(h);
+      };
+      heading('続きから（元に戻す・やり直すも、そのまま使えます）');
+      for (const craft of today) {
+        const row = document.createElement('article'),
+          name = document.createElement('strong'),
+          info = document.createElement('p'),
+          go = document.createElement('button');
+        row.className = 'facilityRow goOn';
+        name.textContent = craft.name;
+        info.textContent = craft.parts + '部品' + (craft.last ? ' · 最後にしたこと：' + craft.last : '');
+        go.className = 'primary';
+        go.textContent = '続きから';
+        go.onclick = () => {
+          $('#modal', 'dialog').close();
+          craft.open();
+        };
+        row.append(name, info, go);
+        list.append(row);
+      }
+      if (library.designs.length) heading('保存した版（保存したときの形で開きます）');
+    }
     const wanted: Parameters<typeof drawDesigns>[0] = [];
-    for (const design of [...library.designs].reverse()) {
+    for (const [place, design] of [...library.designs.entries()].reverse()) {
       const row = document.createElement('article');
       row.className = 'facilityRow';
       const name = document.createElement('strong'),
@@ -181,6 +212,10 @@ export function openLaunchLibrary(facility: string) {
         design.bay.toUpperCase() +
         ' · ' +
         (design.savedAt ? new Date(design.savedAt).toLocaleString() : '以前の保存');
+      const before = library.designs.slice(0, place).findLast(d => d.name === design.name),
+        differs = document.createElement('p');
+      if (before) differs.textContent = '前の版から：' + versionWords(before.parts, design.parts);
+      else differs.hidden = true;
       button.textContent =
         facility === 'workshop' ? '設計を読み込む' : facility === 'pad' ? '発射台から出発' : '滑走路から出発';
       button.onclick = () => {
@@ -205,7 +240,7 @@ export function openLaunchLibrary(facility: string) {
       image.alt = '';
       image.hidden = true;
       row.classList.add('designRow');
-      row.append(image, name, info, button);
+      row.append(image, name, info, differs, button);
       list.append(row);
       wanted.push({
         id: design.id,

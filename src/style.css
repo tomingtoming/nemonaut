@@ -146,6 +146,10 @@ dialog p{color:var(--text-2);line-height:1.8;font-size:var(--t-sm)}
 #toast.show{opacity:1;transform:translate(-50%,0)}#toast.placed.show{transform:none}
 .at-center>#toast{visibility:hidden}
 #toast:empty{display:none}
+#toast>button{display:inline-block;margin:0 0 0 12px;padding:5px 12px;color:var(--accent-hi);border-color:var(--accent-line)}
+#toast.show>button{pointer-events:auto}
+body.touch #toast>button{min-height:44px}
+#undoList>b{display:block;margin:6px 10px 2px;color:var(--text-3);font-size:var(--t-xs);font-weight:600}
 /* While a part is being placed its prompt keeps its place and a message appears under it, not over it. */
 #placement{position:absolute;top:calc(var(--bar-h) + 76px);left:50%;transform:translateX(-50%);padding:8px 16px;background:var(--surface-panel);border:1px solid var(--warn);color:var(--warn);font-size:var(--t-sm);white-space:nowrap;border-radius:var(--r-pill);box-shadow:var(--shadow-panel);z-index:3}
 #placementCancel,#placementFree{display:none}
@@ -304,13 +308,17 @@ body.touch #viewButton,body.touch #shelf.empty{display:none}
 .at-center #startPlace,.flying #startPlace{display:none}
 .designRow{display:grid;grid-template-columns:132px 1fr;column-gap:var(--s3);align-items:center}
 .designRow>*{grid-column:2}.designRow>button{justify-self:start}
-.designPicture{grid-column:1!important;grid-row:1/4;width:132px;height:88px;object-fit:cover;border-radius:var(--r-sm)}
+.designPicture{grid-column:1!important;grid-row:1/5;width:132px;height:88px;object-fit:cover;border-radius:var(--r-sm)}
+.designRow>p{margin:2px 0}#launchDesignRows>h3{margin:var(--s4) 0 var(--s2);color:var(--text-2);font-size:var(--t-sm)}
 .designPicture[hidden]{display:block;visibility:hidden}
 #nameForm{display:flex;gap:var(--s2)}#nameForm input{flex:1}
 .gripLine{fill:none;stroke:#6fe3f2;stroke-width:1.5;opacity:.55}
 #scene.shaping{cursor:grabbing!important}
 #shapeReadout{position:absolute;left:0;top:0;z-index:4;pointer-events:none;padding:4px 10px;border-radius:var(--r-sm);background:#07161be6;color:var(--accent-hi);font:600 var(--t-sm)/1.45 var(--font-num);white-space:pre;font-variant-numeric:tabular-nums}
-#shapeReadout[hidden]{display:none}
+#shapeReadout[hidden],#handCount[hidden]{display:none}
+#handCount{position:absolute;left:0;top:0;z-index:4;pointer-events:none;padding:4px 10px;border-radius:var(--r-sm);background:#07161be6;color:var(--accent-hi);font:600 var(--t-sm)/1.45 var(--font-num);white-space:nowrap}
+#symmetryTarget{color:var(--text-3);font-size:var(--t-xs)}#symmetryTarget.standing{color:var(--accent-hi);font-weight:600}
+.twinOffer{display:grid;gap:4px;margin:var(--s2) 0;padding:var(--s2);border:1px solid var(--warn);border-radius:var(--r-md);background:var(--warn-soft)}.twinOffer small{color:var(--warn)}
 .shapeWindow{width:330px}
 /* The window of a part stands at the right edge, the stages fold to a strip beside it, and the view makes room
    (workshop-centre.ts). Dragged by its title it floats. */
@@ -323,6 +331,8 @@ body:not(.touch):not(.flying):has(#designPartWindows .docked) :is(.stageStackRow
 .shapeRow input[type=range]{width:100%;min-width:0;margin:0}
 .shapeRow input[type=number]{width:100%;padding:3px 4px;text-align:right;font-variant-numeric:tabular-nums}
 .shapeRow small{color:var(--text-3)}
+.shapeRow{position:relative}.shapeRow .times{position:absolute;left:92px;top:-13px;padding:0 5px;border-radius:var(--r-sm);background:#07161be6;color:var(--accent-hi);pointer-events:none}.shapeRow .times:empty{display:none}
+#goesAlong{align-self:center;padding:0 10px;color:var(--text-2);white-space:nowrap;font-variant-numeric:tabular-nums}#goesAlong[hidden]{display:none}
 .shapeChoice{display:grid;grid-template-columns:86px 1fr;gap:6px;align-items:center;font-size:var(--t-sm)}
 .shapeChoice>.segments:only-child{grid-column:1/-1}
 .segments{display:flex;min-width:0}.segments.many{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}.segments.many button{border-radius:var(--r-sm)!important}
@@ -343,8 +353,13 @@ body.noLaunch:not(.flying) #viewport>.metrics :is(div:has(>#twr),div:has(>#dv),#
 .shapeCut legend button{padding:2px 9px}
 body.touch .shapeRow{min-height:44px;grid-template-columns:92px 1fr 72px 18px}
 body.touch :is(.segments,.shapeButtons,.shapeCut legend) button{min-height:44px}
-.partActions{display:flex;gap:4px;margin-bottom:var(--s2)}
+.partActions{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:var(--s2)}
 .partActions button{flex:1;padding:6px 4px;white-space:nowrap}
+.partApart .partActions{flex-wrap:wrap}.partApart .partActions button{flex-basis:45%}
+.partChoices{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;max-height:232px;overflow:auto;margin-bottom:var(--s2)}.partChoices[hidden]{display:none}
+.partChoices button{display:grid;gap:2px;justify-items:center;padding:4px;font-size:var(--t-xs);line-height:1.25;text-align:center}.partChoices img{width:64px;height:48px;object-fit:contain}.partChoices b{font-weight:600}.partChoices small{color:var(--muted)}
+.stageRepair{grid-column:1/-1;white-space:normal;text-align:left;color:var(--warn);border-color:var(--warn);font-size:var(--t-xs);padding:5px 7px}
+#asideBar{position:absolute;z-index:3;bottom:calc(var(--edge-b) + 96px);left:calc(var(--edge-l) + var(--lib-w) + var(--s2));display:flex;flex-wrap:wrap;align-items:center;gap:4px;max-width:min(640px,46vw);padding:4px 4px 4px 12px;background:var(--surface-panel);border:1px solid var(--line);border-radius:var(--r-lg);font-size:var(--t-sm)}#asideBar[hidden],body:is(.flying,.at-center) #asideBar{display:none}#asideBar button{padding:5px 10px}#asideBar button b{font-weight:600}#asideBar button span{color:var(--muted)}body.touch #asideBar button{min-height:44px;text-align:left;overflow-wrap:anywhere}
 body:not(.flying) :is(.stageStackIcons button,.stageStackRow .stagePreview){position:relative;touch-action:none;cursor:grab;overflow:visible}
 .stageCount{position:absolute;top:-8px;right:-5px;padding:0 4px;border-radius:var(--r-pill);background:var(--accent);color:var(--accent-ink);font:700 11px/15px var(--font-num)}
 .stageStackIcons button.pulled{opacity:.35}
@@ -498,6 +513,7 @@ body.touch #selection{scroll-margin-top:104px}
 .partPose{display:grid;gap:6px;margin:var(--s2) 0;padding-top:var(--s2);border-top:1px solid var(--line);font-size:var(--t-xs)}.partPose>b{font-weight:600;color:var(--text-2)}
 .posePlaces{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.posePlaces label{display:grid;gap:2px}.posePlaces span,.poseTurn span{color:var(--text-3)}.posePlaces input{width:100%;padding:6px 4px;font:var(--t-sm) var(--font-num)}
 .poseTurn{display:grid;grid-template-columns:minmax(0,1fr) repeat(4,38px);gap:3px;align-items:center}.poseTurn button{padding:4px 0;font:var(--t-xs) var(--font-num)}.poseKeys{color:var(--text-3)}
+body.touch .poseTurn{grid-template-columns:minmax(0,1fr) repeat(4,42px)}
 body.touch .poseKeys{display:none}body.touch .poseTurn button{min-height:44px}
 body:not(.flying) #stageDock:not(:has(.stageStackRow)){display:none}
 #buildSteps{position:absolute;z-index:3;bottom:calc(var(--edge-b) + 52px);left:calc(var(--edge-l) + var(--lib-w) + var(--s2));display:flex;gap:2px;padding:3px;background:var(--surface-panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-panel)}body.library-closed #buildSteps{left:var(--edge-l)}
@@ -739,6 +755,8 @@ body.touch .autoWarp input{width:22px;height:22px}
 #pauseVeil strong{font-size:var(--t-xl);font-weight:600;letter-spacing:.08em}
 #pauseVeil button{min-width:168px;min-height:44px;font-size:var(--t-md);font-weight:700}
 body.paused #flightPrompt{display:none}
+/* What to press next is no question while the card says how the flight ended. */
+body.flying:has(#flightResult:not([hidden])) #flightPrompt{visibility:hidden}
 /* One stage button on a phone: 「次段」 by the thumb (touch-flight.ts); the stage box lists the stages. */
 body.touch.flying #stageDock>#stage{display:none}
 body.touch.sheet-open #pauseVeil>div{display:none}
@@ -959,6 +977,7 @@ body:not(.touch) .centerSidebar #centerLanguage{position:absolute;top:calc(var(-
 @media(max-width:1280px){
   :root{--lib-w:264px;--insp-w:280px;--dock-w:156px}
   #toolbar kbd,#toolbar .keyhint,header nav button span{display:none}
+  body:not(.touch) #toolbar button{padding:6px 5px}body:not(.touch) #toolbar label{gap:3px;margin:0}
   .partcard img{height:72px}
 }
 @media(max-width:1040px){
@@ -1279,6 +1298,7 @@ body.touch #toolbarMore>select{max-width:none}
   body.touch:not(.flying) #viewport>.metrics b{font-size:var(--t-lg)}
   body.touch:not(.flying) #viewport>.metrics span{font-size:13px}
   body.touch:not(.flying) #stageDock{top:calc(var(--bar-h) + 4px);bottom:auto;max-height:calc(100dvh - var(--bar-h) - 12px)}
+  body.touch #asideBar{bottom:62px;left:calc(var(--edge-l) + var(--lib-w) + 8px);max-width:calc(100vw - var(--lib-w) - var(--dock-w) - 40px)}
   body.touch:not(.flying) #toolbar{left:calc(var(--edge-l) + var(--lib-w) + 8px);bottom:4px;width:min(340px,calc(100vw - var(--lib-w) - var(--dock-w) - 40px))}
   body.touch #placement{top:calc(var(--bar-h) + 58px);left:calc(var(--edge-l) + var(--lib-w) + 8px);right:calc(var(--edge-r) + var(--dock-w) + 8px);max-width:none}
   /* A sheet takes the right 45 %: the palette steps aside so the craft stays in view. */
@@ -1343,6 +1363,7 @@ body.touch #toolbarMore>select{max-width:none}
   body.touch:not(.flying) .headright{order:2;margin-left:0}
   /* The start stands under 出発, between frame and 機体: the bar has no room for it. */
   body.touch:not(.flying) #startPlace{position:absolute;top:calc(env(safe-area-inset-top,0px) + var(--bar-h) + 4px);left:calc(var(--edge-l) + 192px);right:calc(var(--edge-r) + 64px);width:auto;max-width:none;height:44px;background:var(--surface-panel)}
+  body.touch #asideBar{top:calc(var(--top-h) + 6px);bottom:auto;left:var(--edge-l);max-width:calc(100vw - 148px - var(--edge-l) - var(--edge-r))}
   body.touch:not(.flying) #stageDock{top:calc(var(--top-h) + 6px);right:var(--edge-r);bottom:auto;width:124px;max-height:calc(100dvh - var(--top-h) - var(--tool-h) - var(--tray-h) - 62px)}
   body.touch #library{left:0;right:0;top:auto;bottom:var(--tool-h);width:auto;height:var(--tray-h);border-radius:16px 16px 0 0;border-width:1px 0 0;background:var(--sheet);transition:height var(--dur-panel) var(--ease)}
   body.touch #trayHandle{display:block;flex:none;width:100%;height:22px;min-height:22px;padding:0;border:0;border-radius:0;background:transparent;touch-action:none;cursor:grab}
@@ -2412,3 +2433,20 @@ html[lang=en] body:not(.touch):not(.flying) .stageStackIcons{grid-template-colum
 
 /* ── Why an autopilot did not start ── */
 #cruiseStatus.refused{padding:7px 9px;border:1px solid var(--warn);border-radius:var(--r-md);color:var(--warn);font-weight:600}
+
+/* ── The menu of Esc in flight: the ways on, one under the other ── */
+#flightWays{display:grid;gap:var(--s2);margin-top:var(--s3)}
+#flightWays button{display:grid;gap:2px;width:100%;min-height:48px;padding:9px 14px;text-align:left;font-weight:600}
+#flightWays small{font-size:var(--t-xs);font-weight:400;color:var(--text-3);line-height:1.5}
+#flightWays button:disabled{opacity:1;color:var(--text-3)}
+#flightWays button:disabled small{color:var(--warn)}
+#failureLog button{width:100%;margin-top:6px}
+#failureLog li.dropped{color:var(--text-3)}#failureLog li.first{margin-top:6px;padding-top:8px;border-top:1px solid var(--line)}
+/* Against the brake (flight-hud.ts showBraking): over the speed; on a phone in the place of its name. */
+.navSpeed{position:relative}
+#brakeNote{position:absolute;left:0;bottom:calc(100% + 16px);padding:5px 12px;border:1px solid var(--warn);border-radius:var(--r-pill);background:var(--surface-hud);color:var(--warn);font-style:normal;font-size:var(--t-sm);font-weight:700;white-space:nowrap;pointer-events:none}
+#brakeNote[hidden]{display:none}
+body.touch.flying #brakeNote{left:0;right:0;bottom:auto;top:5px;padding:0;border:0;background:none;text-align:center;font-size:12px}
+body.touch.flying .navSpeed.braking #navigationFrame{font-size:0}
+html[lang] body.touch.flying .navSpeed.braking #navigationFrame{font-size:0}
+body.touch #modal .close{min-width:44px}

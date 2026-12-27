@@ -24,6 +24,10 @@ export function renderAside(): void {
     group.add(piece);
   }
 }
+/** The pieces stay on the floor when that goes down (m) for a moment. */
+export function lowerAside(by: number): void {
+  if (root) root.position.y = -by;
+}
 /** Hides one piece (it is in the hand) or shows all; everything in flight. */
 export function showAside(shown: boolean, except = -1): void {
   if (!root) return;

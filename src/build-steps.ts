@@ -8,6 +8,7 @@ import {outlining} from './outline-handles.js';
 import {toggleOutline} from './shape-handles.js';
 import {showing} from './hall-light.js';
 import {$, notify} from './ui-common.js';
+import {mountGoesAlong} from './goes-along.js';
 import {cancelPlacement} from './workshop-place.js';
 import {setMode} from './workshop-select.js';
 
@@ -29,7 +30,7 @@ function go(step: Step, look: () => void) {
   else if (step === 'paint') {
     if (!paintOpen()) $('#paintTool', 'button').click();
   } else if (step === 'show') look();
-  else {
+  else if (!openSizes()) {
     // The outline is that of a row of bodies: of the selected one, or of the largest there is.
     const bodies = state.parts.filter(p => p.shape?.kind === 'body'),
       size = (p: (typeof bodies)[number]) => spec(p).size.reduce((a, b) => a * b, 1),
@@ -43,6 +44,18 @@ function go(step: Step, look: () => void) {
     if (!outlining()) toggleOutline();
   }
 }
+/** A wing, a tail or a fairing has no outline to draw: its sizes are in its own window. */
+function openSizes(): boolean {
+  const kind = state.parts.find(p => p.id === state.selected)?.shape?.kind;
+  if (!state.selected || !kind || kind === 'body') return false;
+  hooks.partWindow(state.selected);
+  return true;
+}
+/** The key of the step 「形」, and the same key again. */
+export function shapeStep(): void {
+  if (outlining() || state.parts.find(p => p.id === state.selected)?.shape?.kind === 'body') toggleOutline();
+  else go('shape', () => {});
+}
 export function mountBuildSteps(look: () => void): void {
   const steps = document.createElement('div'),
     buttons = new Map<Step, HTMLButtonElement>();
@@ -51,14 +64,23 @@ export function mountBuildSteps(look: () => void): void {
   steps.setAttribute('aria-label', '機体づくり');
   for (const [step, name, title] of [
     ['build', '組む', '部品を選んで付け、つかんで動かします'],
-    ['shape', '形', '胴体のならび全体の輪郭を、ふちの点で引きます O'],
+    [
+      'shape',
+      '形',
+      '胴体は、ならび全体の輪郭をふちの点で引きます。翼や尾翼は、その部品の寸法を開きます 4 / O'
+    ],
     ['paint', '塗る', '色とデザイン、名前や番号、手で貼るマーク'],
-    ['show', '眺める', 'パネルをしまい、ゆっくり回して見ます L']
+    ['show', '眺める', 'パネルをしまい、ゆっくり回して見ます Shift+L']
   ] as const) {
     const b = document.createElement('button');
     b.type = 'button';
     b.dataset.step = step;
     b.textContent = name;
+    if (step === 'shape') {
+      const key = document.createElement('kbd');
+      key.textContent = '4';
+      b.append(' ', key);
+    }
     b.title = title;
     b.onclick = () => {
       go(step, look);
@@ -69,6 +91,7 @@ export function mountBuildSteps(look: () => void): void {
     steps.append(b);
   }
   $('#toolbar', 'div').after(steps);
+  mountGoesAlong(steps);
   bar = steps;
   const update = () => {
     const now = current();

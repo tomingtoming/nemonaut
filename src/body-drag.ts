@@ -41,6 +41,7 @@ await physics.init();
 export const MIN_BODY_DRAG_FORCE = 1e-4; // Newtons; upper bound, not a speed cutoff.
 export interface BodyDragPart extends AeroPart {
   id: string;
+  parent?: string | null;
   cargoOpen?: boolean;
 }
 export interface BodyDragBox extends Shaped {
@@ -54,6 +55,8 @@ export interface BodyAerodynamics {
   dispose(): void;
   /** Engines firing now (thrust by part id, as engineBurn returns): their exhaust ends lose base drag. */
   burning(thrust: ReadonlyMap<string, number>): void;
+  /** Of a capsule behind its open heat shield: what turns that to the wind; null for every other craft. */
+  shield: ShieldRest | null;
   /** Wetted area (m²) carrying skin friction. */
   wettedArea: number;
   /** Upper bound of the drag area below MACH_DRAG_ONSET; MACH_DRAG_MAX times it bounds any Mach. */
@@ -231,6 +234,81 @@ export function wettedArea(boxes: readonly BodyDragBox[]): number {
   });
   return total;
 }
+/** What makes a blunt craft behind an open heat shield hang on the wind shield first (shieldFirst()). */
+export interface ShieldRest {
+  /** The way the shield looks (vessel axes, unit). */
+  normal: T.Vector3;
+  /** How far (m) nearer to the shield than the parts say the weight of such a craft lies. */
+  lever: number;
+  /** Damping of its swinging: area times diameter squared (m⁴); times density and speed, halved, N·m per rad/s. */
+  damping: number;
+  /** Rows of the rings the shield stands in: hoops round its rim, no slender bodies of their own. */
+  rings: ReadonlySet<string>;
+}
+/** A capsule's weight lies low, near its shield, a quarter of the diameter under the middle of its hull. */
+const LOW_WEIGHT = 0.25;
+/** Damping moment of the swing, on the shield's area and the square of its diameter: more than a wind tunnel would give, so
+ * that a capsule left alone has settled when the air gets thick. */
+const SWING = 4;
+/** Longer than this many diameters, or wider than this many radii, a craft is no capsule behind its shield. */
+const CAPSULE_LENGTH = 2.5,
+  CAPSULE_WIDTH = 1.35;
+/**
+ * The rest of a capsule in the wind. Heat shields are blunt, and the craft behind them are packed heavy side down, so
+ * that they turn the shield to the wind by themselves, as Mercury, Soyuz and Apollo did. The parts here carry their mass in
+ * the middle of their boxes, which left a pod with a cover on its nose heavier above than below: it tumbled. The
+ * drag is therefore taken to pull at a point that much behind the mass. Only for a commanded craft that is all shadow
+ * of an open shield: with a stage under the shield, with wings, or longer or wider than a capsule nothing is added.
+ */
+export function shieldFirst(
+  parts: readonly BodyDragPart[],
+  boxes: readonly BodyDragBox[]
+): ShieldRest | null {
+  if (!parts.some(p => spec(p).control) || parts.some(p => spec(p).wing)) return null;
+  let best: ShieldRest | null = null,
+    widest = 0;
+  for (const p of parts) {
+    const {ablator, shieldRadius = 0, shieldNormal} = spec(p);
+    if (!ablator || !shieldNormal || shieldRadius <= widest) continue;
+    const normal = new T.Vector3(...shieldNormal).applyQuaternion(partRotation(p)),
+      at = new T.Vector3(...p.p),
+      // A decoupler's ring round the rim, once nothing hangs on it any more.
+      rings = new Set(
+        parts
+          .filter(q => q.parent === p.id && spec(q).shroudSupport && !parts.some(r => r.parent === q.id))
+          .map(q => q.id)
+      ),
+      fits = boxes.every(b => {
+        if (b.id === p.id || rings.has(b.id)) return true;
+        for (let i = 0; i < 8; i++) {
+          const corner = b.center.clone().sub(at);
+          b.axes.forEach((axis, k) =>
+            corner.addScaledVector(axis, (i & (1 << k) ? 1 : -1) * b.half.getComponent(k))
+          );
+          const ahead = corner.dot(normal),
+            // (The corners of a round part's box stand outside it.)
+            aside = corner.addScaledVector(normal, -ahead).length() / (round(spec(b)) ? Math.SQRT2 : 1);
+          if (
+            ahead > 0.05 ||
+            -ahead > CAPSULE_LENGTH * 2 * shieldRadius ||
+            aside > CAPSULE_WIDTH * shieldRadius
+          )
+            return false;
+        }
+        return true;
+      });
+    if (!fits) continue;
+    widest = shieldRadius;
+    const across = 2 * shieldRadius;
+    best = {
+      normal,
+      lever: LOW_WEIGHT * across,
+      damping: SWING * Math.PI * shieldRadius ** 2 * across ** 2,
+      rings
+    };
+  }
+  return best;
+}
 /** Skin over box face: a shaped body's sides taper within its box, and a capped end has no face of its own. */
 function skinShare({ends}: PartDefinition, axis: number, side: number): number {
   if (!ends) return 1;
@@ -322,7 +400,8 @@ const abandoned = new FinalizationRegistry<{wasm: NonNullable<ReturnType<typeof 
 );
 
 export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = true): BodyAerodynamics {
-  const boxes = bodyDragBoxes(parts, gearDeployed);
+  const boxes = bodyDragBoxes(parts, gearDeployed),
+    shield = shieldFirst(parts, boxes);
 
   const wetted = wettedArea(boxes),
     friction = SKIN_FRICTION * wetted;
@@ -360,12 +439,13 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
       [rows[j + 23], rows[j + 24]] = baseSpans(d);
       rows[j + 25] = sectionFill(d);
       [rows[j + 26], rows[j + 27]] = joinedEnds(box, boxes, waveDragBases(d));
-      rows[j + 28] = slenderBody(d) ? 1 : 0;
+      rows[j + 28] = slenderBody(d) && !shield?.rings.has(box.id) ? 1 : 0;
     });
     // Rows of the parts that can fire out of their -Y end.
     const engines = boxes.flatMap((box, i) => (spec(box).thrust ? [{id: box.id, row: i * stride + 21}] : []));
     const model: BodyAerodynamics = {
       maxCdArea,
+      shield,
       wettedArea: wetted,
       burning(thrust) {
         if (!engines.length) return;
@@ -398,10 +478,40 @@ export function createBodyAerodynamics(parts: BodyDragPart[], gearDeployed = tru
     throw error;
   }
 }
+/** The moment (m³, vessel axes, about `com`) of the wind on a capsule behind its open shield; `local`: its motion. */
+function capsuleMoment(
+  model: BodyAerodynamics,
+  {normal: shield, lever, damping}: ShieldRest,
+  local: T.Vector3,
+  mach: number,
+  com: T.Vector3,
+  /** The wind's force and moment on it as it stands. */
+  now: {force: T.Vector3; about: T.Vector3},
+  turning: {omega: T.Vector3; dt: number} | undefined,
+  orientation: T.Quaternion
+): T.Vector3 {
+  const speed = local.length(),
+    swing = turning ? turning.omega.clone().applyQuaternion(orientation.clone().invert()) : new T.Vector3(),
+    rate = swing.length(),
+    // (As the craft turns one way the wind turns the other way about it.)
+    ahead = local.clone();
+  let {force, about} = now;
+  if (turning && rate > 1e-9) {
+    ahead.applyAxisAngle(swing.clone().divideScalar(rate), -Math.min(0.5, 0.5 * rate * turning.dt));
+    const then = model.forceArea(ahead, mach);
+    force = then.force;
+    about = then.moment.sub(com.clone().cross(then.normal));
+  }
+  // The drag pulls behind the mass: a turn from the shield's normal to the way it flies.
+  about.addScaledVector(shield.clone().cross(ahead), (-force.dot(ahead) / speed / speed) * lever);
+  swing.addScaledVector(shield, -swing.dot(shield));
+  return about.addScaledVector(swing, -damping / speed);
+}
 /**
  * `soundSpeed` (m/s) is that of the air the vessel flies through (planet.ts atmosphere()). Call the
  * model's `burning` first when engines fire. The moment is about `com` (vessel axes; the vessel origin
- * when absent), in world axes.
+ * when absent), in world axes. `turning`: a capsule behind its shield swings, and is damped; the moment on it is that
+ * of the attitude half a step on, for by the one at its beginning every swing would grow a little.
  */
 export function bodyDrag(
   model: BodyAerodynamics,
@@ -409,7 +519,8 @@ export function bodyDrag(
   velocity: T.Vector3,
   density: number,
   soundSpeed: number,
-  com: T.Vector3 = new T.Vector3()
+  com: T.Vector3 = new T.Vector3(),
+  turning?: {omega: T.Vector3; dt: number}
 ): BodyDragResult {
   const speed = velocity.length();
   if (speed < 1e-8 || density <= 0) return {force: new T.Vector3(), cdArea: 0, moment: new T.Vector3()};
@@ -428,6 +539,8 @@ export function bodyDrag(
     // centre; the drag along the wind acts through the centre and turns nothing.
     about = moment.sub(com.clone().cross(normal)),
     cdArea = -force.dot(local) / speed;
+  if (model.shield)
+    about.copy(capsuleMoment(model, model.shield, local, mach, com, {force, about}, turning, orientation));
   return {
     force: force.multiplyScalar(q).applyQuaternion(orientation),
     cdArea,

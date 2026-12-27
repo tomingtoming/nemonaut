@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {Flight} from '../dist/core.js';
-import {preset} from '../dist/catalog.js';
+import {part, preset} from '../dist/catalog.js';
 import {bodyUp} from '../dist/celestial.js';
 import {keyAxis, pitchKeys, rollCommand, yawCommand} from '../dist/flight-keyboard.js';
 import {manualTranslation} from '../dist/flight-input.js';
@@ -226,9 +226,12 @@ const noseToPort = roll => () => {
   });
   return rolled(loadFlight(flightFromWorld(withRendezvousTarget(world, {close: true}))), roll);
 };
-/** Undocked from its twin: a probe whose port looks up, not ahead. */
+/** Undocked from its twin: a probe whose port looks up, not ahead (it has a wheel: such a core looks along the ground). */
 const topToPort = roll => () => {
-  let f = new Flight(preset('docking'), 'orbit');
+  const parts = preset('docking');
+  for (const core of parts.filter(p => p.type === 'probe'))
+    parts.push(part('roverWheel', [core.p[0] + 0.8, core.p[1], core.p[2]], [0, 0, 0], core.id));
+  let f = new Flight(parts, 'orbit');
   f = operatePort(f, f.parts.find(p => p.dockPartner).id, 'undock');
   const own = f.parts.find(p => p.type === 'dockingPort').id,
     target = portWindowState(f, own).targets[0];

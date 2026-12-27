@@ -124,3 +124,22 @@ test('extraction reads nested template pieces and open tags, and skips comments'
     rmSync(dir, {recursive: true, force: true});
   }
 });
+test('sentences of the hall put together from pieces read as English, with one and with many', () => {
+  const t = makeTranslator(JSON.parse(readFileSync(new URL('../src/i18n/en.json', import.meta.url)))),
+    said = {
+      '1部品 × 2組 → ＋2部品': '1 part × 2 sets → +2 parts',
+      '7部品 × 3組 → ＋21部品': '7 parts × 3 sets → +21 parts',
+      '押すと、いちばん下に長さ 0.9 m のフィンを4枚': 'Press to add four 0.9 m fins at the bottom',
+      '押すと、下のフィンを 1.50 倍に': 'Press to make the lower fins 1.50 times as large',
+      '下のフィンを 1.50 倍にしました': 'The lower fins are now 1.50 times as large',
+      選んだ1部品: 'Selected: 1 part',
+      '対称の数を 3 にしました · 31 → 38部品': 'Copies in the set: 3 · 31 → 38 parts',
+      '削除 · 4部品': 'Delete · 4 parts',
+      '1 部品を取り外しました': '1 part removed',
+      '「タンク」なら収まります': '“Tank” would fit',
+      'タンク を端に取り付けました · 1部品 × 2組で ＋2部品 · 対称の組からは外れました':
+        'Tank attached on the end · 1 part × 2 sets: +2 parts · no longer part of its symmetric set',
+      '「タンク」 前後 -3.17 m': '“Tank” Lengthways -3.17 m'
+    };
+  for (const [ja, en] of Object.entries(said)) assert.equal(t(ja), en);
+});

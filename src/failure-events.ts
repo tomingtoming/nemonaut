@@ -35,10 +35,14 @@ export interface FailureRecorder {
 }
 
 export const FAILURE_EVENT_LIMIT = 64;
-export function failureCaption(e: Pick<FailureEvent, 'type' | 'cause' | 'effect' | 'origin'>): string {
+/** `part`: which one it was, where that is known better than by the name of its kind. */
+export function failureCaption(
+  e: Pick<FailureEvent, 'type' | 'cause' | 'effect' | 'origin'>,
+  part?: string | null
+): string {
   return (
     // The part's name, not its catalogue code: "CP-1" says nothing to a new player.
-    (spec(typeOnly(e.type))?.name ?? e.type) +
+    (part ?? spec(typeOnly(e.type))?.name ?? e.type) +
     ' · ' +
     (e.origin?.blast
       ? '爆発で破損'

@@ -1803,7 +1803,8 @@ export class Flight {
       shelter ? relativeVelocity.clone().sub(shelter.body(com)) : relativeVelocity,
       density,
       air.soundSpeed,
-      st.com
+      st.com,
+      {omega: this.omega, dt}
     );
     apply(bodyAero.force, com);
     const bodyMoment = bodyAero.moment;

@@ -11,9 +11,16 @@ const now = {x: 0, y: 0},
   goal = {x: 0, y: 0};
 let frames = 0,
   drawn = '';
-export function centreView(camera: PerspectiveCamera, viewport: HTMLElement, atOnce = false): void {
+/** `still`: a part is in the hand; the picture stays where it is, whatever the panels do. */
+export function centreView(
+  camera: PerspectiveCamera,
+  viewport: HTMLElement,
+  atOnce = false,
+  still = false
+): void {
   const {clientWidth: w, clientHeight: h} = viewport;
   if (!w || !h) return;
+  if (still && !atOnce && camera.view?.enabled) return;
   if (atOnce || frames++ % LOOK === 0) Object.assign(goal, freeMiddle(freeView(), w, h));
   for (const axis of ['x', 'y'] as const) {
     const left = goal[axis] - now[axis];

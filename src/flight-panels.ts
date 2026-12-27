@@ -14,6 +14,7 @@ import {mountDockingWindow} from './docking-window.js';
 import {mountDeliveryPanel} from './delivery-panel.js';
 import {mountAeroPanel} from './aero-panel.js';
 import {mountBuoyancyPanel} from './buoyancy-panel.js';
+import {mountApart} from './workshop-apart.js';
 import {mountDesignPartWindows} from './design-part-windows.js';
 import {mountPartWindows} from './part-windows.js';
 import {frameTrackedVessel} from './camera-up.js';
@@ -41,7 +42,10 @@ import {applySetting, applyActionGroup, deleteSelected, select, shelvePart} from
 import {openPaint} from './workshop-paint.js';
 import {cancelPlacement, pickUp} from './workshop-place.js';
 import {mountShapePanel} from './shape-panel.js';
-import {mountPose} from './part-pose.js';
+import {deleteLabel} from './goes-along.js';
+import {twinOffer} from './symmetry-field.js';
+import {symmetryTargets} from './symmetry.js';
+import {mountPose, standInMiddle, standsAside} from './part-pose.js';
 import {moonStepNode, type MoonStepKind} from './moon-mission.js';
 import {fixGuidedPlan} from './orbit-map-ui.js';
 import {keys, physicsClock} from './flight-shared.js';
@@ -137,23 +141,40 @@ export function mountPartWindowPanels(): PartWindowPanels {
     openPaint,
     [
       {
+        label: '中央に立てる',
+        title: '胴体のまん中に、まっすぐ立てます。舵もいっしょに動きます',
+        only: standsAside,
+        stays: true,
+        run: standInMiddle
+      },
+      {
         label: '動かす',
         title: '付いている部品ごと外して、付けなおす（ドラッグでも）',
         run: id => pickUp(id, false)
       },
       {
         label: '複製',
-        title: '付いている部品と塗装ごと写しを手に取る（Alt+ドラッグ、Ctrl+D）',
+        title: '付いている部品と塗装ごと写しを手に取る（Alt+クリック、Ctrl+D）',
         run: id => pickUp(id, true)
       },
       {label: '棚へ', title: '付いている部品ごと、部品一覧の下の棚にしまう', run: shelvePart},
       {
-        label: '削除',
-        title: '付いている部品ごと外す（Delete）',
+        label: deleteLabel,
+        title: '付いている部品ごと外す。対称の組はいっしょに（Delete）',
         danger: true,
         run: id => {
           hooks.select(id);
           deleteSelected();
+        }
+      },
+      {
+        label: 'この1つだけ削除',
+        title: '対称の相手は残して、この部品だけ外す',
+        danger: true,
+        only: id => symmetryTargets(state.parts, id, state.linkSymmetry).length > 1,
+        run: id => {
+          hooks.select(id);
+          deleteSelected(true);
         }
       }
     ],
@@ -164,7 +185,9 @@ export function mountPartWindowPanels(): PartWindowPanels {
         () => state.parts,
         linked
       ),
-    mountPose
+    mountPose,
+    twinOffer,
+    mountApart
   );
   windows = {partWindows, designPartWindows};
   return windows;

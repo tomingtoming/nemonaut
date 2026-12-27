@@ -254,7 +254,7 @@ export function standing(normal: T.Vector3, axis: T.Vector3, onWing = false): T.
   const about = new T.Vector3().crossVectors(out, pole).normalize();
   return new T.Quaternion().setFromAxisAngle(about, T.MathUtils.degToRad(slope - FIN_LEAN));
 }
-const KEYS: Record<string, readonly [axis: number, sign: 1 | -1]> = {
+const KEYS: Record<string, readonly [axis: 0 | 1 | 2, sign: 1 | -1]> = {
   KeyW: [0, 1],
   KeyS: [0, -1],
   KeyA: [1, 1],
@@ -269,10 +269,23 @@ export const isTurnKey = (code: string): boolean => code in KEYS;
  * with Shift by 15 and 5.
  */
 export function turnStep(held: Shaped, code: string, fine: boolean): T.Quaternion {
-  const [axis, sign] = KEYS[code],
-    degrees = seatOf(held) === 'ends' ? (fine ? 15 : 90) : fine ? 5 : 15;
+  const {axis, degrees} = turnOf(held, code, fine);
   return new T.Quaternion().setFromAxisAngle(
     new T.Vector3().setComponent(axis, 1),
-    (sign * degrees * Math.PI) / 180
+    (degrees * Math.PI) / 180
   );
 }
+/** The same press in numbers: the axis of the hall it goes about, and the degrees with their sign. */
+export function turnOf(held: Shaped, code: string, fine: boolean): {axis: 0 | 1 | 2; degrees: number} {
+  const [axis, sign] = KEYS[code];
+  return {axis, degrees: sign * (seatOf(held) === 'ends' ? (fine ? 15 : 90) : fine ? 5 : 15)};
+}
+const TURNED = ['前後に', 'その場で', '横に'] as const;
+/** How far something has been turned by the keys: 「前後に 15° · 横に −5°」; '' where it stands as before. */
+export const turnedWords = (degrees: readonly number[]): string =>
+  degrees
+    .flatMap((d, axis) => {
+      const left = ((((d + 180) % 360) + 360) % 360) - 180;
+      return left ? [TURNED[axis] + ' ' + String(left === -180 ? 180 : left).replace('-', '−') + '°'] : [];
+    })
+    .join(' · ');

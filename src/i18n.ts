@@ -56,11 +56,19 @@ export function setLanguage(language: Language, storage?: Storage): void {
   } catch {}
   globalThis.location?.reload();
 }
+/** What pieces put together leave wrong in English: one of a thing, and the corner brackets round a name. */
+const tidy = (text: string): string =>
+  text
+    .replace(/(?<![\d.,])1 (part|piece|set|fin|wheel|stage)s\b/g, '1 $1')
+    .replace(/「([^「」"”]*)["”」]/g, '“$1”')
+    .replaceAll('、', ', ');
 // Longest keys first, so "モナカ周回" wins over "モナカ" at the same position.
 export function makeTranslator(dictionary: Record<string, string>): Translator {
-  const keys = Object.keys(dictionary)
-    .filter(k => JA.test(k))
-    .sort((a, b) => b.length - a.length);
+  const words = new Map(Object.entries(dictionary));
+  // 「部品 · 」 beside 「部品」 says nothing more, and would take the dot from a phrase that begins with it.
+  for (const [k, v] of words)
+    if (k.endsWith(' · ') && words.get(k.slice(0, -3)) + ' · ' === v) words.delete(k);
+  const keys = [...words.keys()].filter(k => JA.test(k)).sort((a, b) => b.length - a.length);
   if (!keys.length) return (s: string) => s;
   const pattern = new RegExp(keys.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g'),
     cache = new Map<string, string>();
@@ -68,7 +76,15 @@ export function makeTranslator(dictionary: Record<string, string>): Translator {
     if (!JA.test(text)) return text;
     let out = cache.get(text);
     if (out !== undefined) return out;
-    out = text.replace(pattern, m => dictionary[m]);
+    out = tidy(
+      text.replace(pattern, (m, at: number) => {
+        const word = words.get(m) ?? m;
+        // 「2部品」: a heading's word after a number is an ordinary one.
+        return /\d/.test(text[at - 1] ?? '') && /^[A-Z][a-z]/.test(word)
+          ? ' ' + word[0].toLowerCase() + word.slice(1)
+          : word;
+      })
+    );
     if (cache.size > 20000) cache.clear();
     cache.set(text, out);
     return out;

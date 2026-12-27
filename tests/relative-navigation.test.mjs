@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
+import {instrumentForward} from '../dist/command-frame.js';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
 import {saveFlight, loadFlight} from '../dist/flight-save.js';
@@ -105,7 +106,8 @@ test('Target SAS rotates using installed RCS and cannot rotate a powerless unequ
     f.sasMode = 'target';
     const initial = f.q.clone();
     for (let i = 0; i < 1200; i++) f.step(1 / 120);
-    const forward = new T.Vector3(0, 0, 1).applyQuaternion(f.q),
+    // (Along the stack: its core stands on a tank.)
+    const forward = instrumentForward(f.rocketAxes, f.instrumentRotation).applyQuaternion(f.q),
       direction = relativeState(f, g).direction;
     if (enabled) assert.ok(forward.dot(direction) > 0.95);
     else assert.ok(f.q.angleTo(initial) < 1e-6);

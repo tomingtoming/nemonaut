@@ -43,7 +43,9 @@ test('frame priority and automatic compatibility mode are explicit', () => {
     auto: {...PARTS.probe},
     motor: {...PARTS.engine},
     jet: {...PARTS.jet},
-    screw: {...PARTS.propeller}
+    screw: {...PARTS.propeller},
+    shield: {...PARTS.heatShieldSmall},
+    wheel: {...PARTS.roverWheel}
   };
   const check = (...types) =>
     usesAxialControls(
@@ -56,7 +58,23 @@ test('frame priority and automatic compatibility mode are explicit', () => {
   assert.equal(check('auto', 'jet'), false);
   assert.equal(check('auto', 'screw'), false);
   assert.equal(check('auto'), false);
+  // Behind a heat shield a core flies end on without an engine too; what rolls keeps its way ahead.
+  assert.equal(check('auto', 'shield'), true);
+  assert.equal(check('auto', 'shield', 'wheel'), false);
+  assert.equal(check('auto', 'shield', 'horizontal'), false);
   assert.equal(check(), false);
+});
+test('a core with its stack on an end flies along it, upright or lying; beside things or with wings it does not', () => {
+  const axial = (r, ...more) => {
+      const core = part('probe', [0, 0, 0], r);
+      return usesAxialControls([core, ...more.map(p => ({...p, parent: core.id}))], PARTS);
+    },
+    lying = [Math.PI / 2, 0, 0];
+  assert.equal(axial([0, 0, 0], part('tank', [0, -1.2, 0])), true);
+  assert.equal(axial(lying, part('tank', [0, 0, -1.2], lying)), true);
+  assert.equal(axial([0, 0, 0], part('tank', [0, 0, -1.2], lying)), false);
+  assert.equal(axial([0, 0, 0], part('solar', [1.6, 0, 0])), false);
+  assert.equal(axial([0, 0, 0], part('tank', [0, -1.2, 0]), part('wing', [1, 0, 0])), false);
 });
 test('renamed axial controller reaches Flight and survives saved restoration', () => {
   const original = PARTS.cockpit;

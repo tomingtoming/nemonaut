@@ -1,3 +1,6 @@
+import {partName} from './shape-names.js';
+import {canRevert} from './flight-menu.js';
+import {placeOfPart} from './test-flight.js';
 import {wireMapShift} from './map-shift.js';
 import {throttleUp} from './flight-keyboard.js';
 import {orbitMapOpen} from './orbit-map-ui.js';
@@ -22,7 +25,7 @@ import {bootDone, bootError, bootStage} from './boot-screen.js';
 import {installTranslation, currentLanguage, setLanguage} from './i18n.js';
 import {closest} from './dom.js';
 import {state} from './app-state.js';
-import {wireHooks} from './app-hooks.js';
+import {hooks, wireHooks} from './app-hooks.js';
 import {$, errorMessage} from './ui-common.js';
 import {
   createRenderer,
@@ -46,8 +49,10 @@ import {followName, prepareDress, prepareDresser} from './workshop-livery.js';
 import {dropSettling} from './shape-edit.js';
 import {updatePaint} from './workshop-paint.js';
 import {renderAside} from './workshop-aside.js';
+import {renderAsideBar} from './workshop-apart.js';
 import {settleShapes} from './shape-settle.js';
 import {wireEngineOffer} from './engine-cover-offer.js';
+import {aimSymmetry} from './symmetry-field.js';
 import {wireShapeHandles, toggleOutline} from './shape-handles.js';
 import {mountShelf, shelve} from './part-shelf.js';
 import {lookAtPart} from './workshop-view.js';
@@ -78,7 +83,7 @@ import {wireFlightControls} from './flight-controls-ui.js';
 import {persistWorkspace, restoreWorkspace, wireWorkspacePersistence} from './workspace-ui.js';
 import {wireGameData, showImportNotice, showSetDownNotice} from './game-file-ui.js';
 import {wireQuickSave} from './quick-save.js';
-import {launchAdditional, wireLaunchButtons} from './launch-ui.js';
+import {launchAdditional, requestLeaveFlight, requestRevert, wireLaunchButtons} from './launch-ui.js';
 import {addMoonStarts} from './departure-mode.js';
 import {
   refreshCenter,
@@ -125,6 +130,8 @@ wireHooks({
   updateWorkshop,
   renderInterferences,
   shelve,
+  // (The window of the part goes along, once there are windows.)
+  selected: () => {},
   partWindow: id => openDesignWindow(id, innerWidth / 2, innerHeight / 2),
   outline: () => toggleOutline()
 });
@@ -202,6 +209,7 @@ function followCraft() {
   select(state.selected);
   updateWorkshop();
   renderAside();
+  renderAsideBar();
   refreshPlacement();
   updatePaint();
   // The figures and the lists come after the picture that shows the part in its place.
@@ -235,8 +243,10 @@ wireShapeHandles();
 wireEngineOffer();
 wirePlacement();
 const {partWindows, designPartWindows} = mountPartWindowPanels();
+hooks.selected = id => designPartWindows.follow(id);
 const canOpenPartWindow = () => !state.atCenter && !state.placing && !state.movingBranch && !gizmo.dragging;
 function openDesignWindow(id: string, x: number, y: number) {
+  aimSymmetry(id);
   select(id);
   designPartWindows.open(id, x, y);
   // On a small screen the window takes half the picture: the part comes into the other half.
@@ -289,7 +299,14 @@ wireKeyboard();
 initDockingUi({keys, gameAudio, dockingWindow: () => flightPanels().dockingWindow});
 wireCameraKeys();
 new ResizeObserver(resize).observe(viewport);
-const failureLog = mountFailureLog(closest($('#flightStatus', 'span'), '.hudtop', 'div'));
+const failureLog = mountFailureLog(closest($('#flightStatus', 'span'), '.hudtop', 'div'), {
+  place: id => {
+    const last = state.lastLaunch,
+      part = last?.origins.get(id);
+    return last && part ? placeOfPart(part, last.design.parts, partName) : null;
+  },
+  mend: () => (canRevert() ? requestRevert(null, true) : requestLeaveFlight())
+});
 state.last = performance.now();
 mountFlightAudio();
 startFrameLoop(failureLog);

@@ -1,3 +1,4 @@
+import {sidesOf, slowestOf, weightOf} from './craft-figures.js';
 import {updateCraftWill} from './craft-will.js';
 import {follow} from './follow-edit.js';
 // The info hub: updateInfo refreshes the flight and design panels
@@ -14,9 +15,10 @@ import {craftSummary, showCraftSummary} from './craft-summary.js';
 import {findings, onFindings, tellFindings, type Finding} from './craft-findings.js';
 import {showGearStrip} from './gear-strip.js';
 import {showParts} from './show-parts.js';
-import {chuteHazard, stagingHazards} from './stage-defaults.js';
+import {earlyFires, lateFires, letStage, restageWords, stagedByHand} from './craft-restage.js';
+import {chuteHazard, repairStaging, stagingHazards} from './stage-defaults.js';
 import {climbing, climbStability, flightGrip} from './aero-stability.js';
-import {airCheck, shareText, verdictText, type AeroVerdict} from './aero-panel.js';
+import {airCheck, shareText, verdictText, type AeroVerdict, wingless} from './aero-panel.js';
 import {flightStageFigures} from './ksp-layout.js';
 import {usesAxialControls} from './command-frame.js';
 import {hasPoweredWheel} from './vessel-controls.js';
@@ -255,7 +257,12 @@ function* figuresInSteps(): Generator<void, void> {
   const verdict: AeroVerdict = climb
     ? {kind: 'rocket', climb, ahead: climb.center - st.com.y}
     : stability
-      ? {kind: 'aircraft', margin: stability.staticMargin, behind: st.com.z - stability.center.z}
+      ? {
+          kind: 'aircraft',
+          margin: stability.staticMargin,
+          behind: st.com.z - stability.center.z,
+          ...(!state.flight && sidedness(viewParts))
+        }
       : {
           kind: 'none',
           why: rocket
@@ -272,7 +279,10 @@ function* figuresInSteps(): Generator<void, void> {
       : climb
         ? area + '上昇中の空力：' + verdictText(verdict).text
         : winged
-          ? area + `静安定余裕 ${((stability?.staticMargin ?? 0) * 100).toFixed(0)}% MAC`
+          ? area +
+            (verdict.kind === 'aircraft' && wingless(verdict)
+              ? '主翼が足りない'
+              : `前後の静安定余裕 ${((stability?.staticMargin ?? 0) * 100).toFixed(0)}% MAC`)
           : st.aero.area
             ? `翼面積 ${st.aero.area.toFixed(2)} m² · 縦向きの翼：水平飛行用の静安定余裕は対象外`
             : '空力部品なし'
@@ -357,6 +367,17 @@ function* figuresInSteps(): Generator<void, void> {
           '：点火と同時に切り離される部分があります · 右下の段で「分離」をあとの段へ'
       ],
       60
+    );
+  // An upper engine lit with the lower stage still under it (craft-restage.ts).
+  const burns = state.flight ? undefined : earlyFires(state.parts)[0];
+  if (burns)
+    check(
+      [
+        false,
+        '上の段のエンジンが、下の段を付けたまま点火します · 右下の段の警告を押すと、切り離しと同時になります'
+      ],
+      61,
+      burns.engines
     );
   // The parachute opens with an engine burning, or on the press meant for a separation. Before the first
   // press a craft on the pad is told as well: there is still time to take it back.
@@ -497,6 +518,7 @@ function* figuresInSteps(): Generator<void, void> {
         hooks.cancelPlacement();
         hooks.checkpoint();
         state.parts = next;
+        stagedByHand(next.filter(p => p.stage === stage).map(p => p.id));
         hooks.rebuild();
         notify(partName(part) + ' を段 ' + String(stage).padStart(2, '0') + ' へ移しました');
       } catch (e) {
@@ -517,11 +539,27 @@ function* figuresInSteps(): Generator<void, void> {
         }
         hooks.checkpoint();
         state.parts = next;
+        stagedByHand(ids);
         hooks.rebuild();
         notify(partName(part) + ' の段を新しく作りました · 段 ' + String(part.stage).padStart(2, '0'));
       } catch (e) {
         notify(errorMessage(e));
       }
+    },
+    early: state.flight ? [] : earlyFires(state.parts),
+    cuts: state.flight ? [] : stagingHazards(state.parts),
+    onStageRepair: () => {
+      if (state.flight) return;
+      const {parts: later, moved} = lateFires(state.parts),
+        cuts = stagingHazards(later),
+        parts = cuts.length ? repairStaging(later) : later;
+      if (!moved.length && !cuts.length) return;
+      hooks.cancelPlacement();
+      hooks.checkpoint();
+      letStage(moved.flatMap(f => f.engines));
+      state.parts = parts;
+      hooks.rebuild();
+      notify('段の順番をなおしました' + restageWords(moved));
     }
   });
 }
@@ -560,6 +598,11 @@ function attitudeCheck({stage, mass, turn, turnRcs}: StageAuthority): [boolean, 
       time(turnRcs ?? turn) +
       '） · ホイールかRCSを追加'
   ];
+}
+/** How slowly its wings carry the craft, and whether both sides do alike. */
+function sidedness(parts: Parameters<typeof weightOf>[0]) {
+  const weight = weightOf(parts);
+  return {slowest: slowestOf(parts, weight), sides: sidesOf(parts, weight)};
 }
 export function updateInfo() {
   follow.drop('figures');

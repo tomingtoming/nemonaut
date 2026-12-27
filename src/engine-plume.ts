@@ -8,6 +8,7 @@
 //    its last material and would compile it again at the next ignition.
 //  - Colours are scene-referred HDR (see render-pipeline.ts): the core is far above the bloom threshold.
 import * as T from 'three';
+import {ADDED_LIGHT} from './glow-blend.js';
 import {fxNoiseTexture} from './fx-noise.js';
 
 export interface EnginePlumeDefinition {
@@ -105,7 +106,16 @@ const LOOKS: Record<PlumeKind, PlumeLook> = {
   }
 };
 /** Seconds a solid motor's flame takes to die at burn-out. */
-const TAIL_OFF = 1;
+const TAIL_OFF = 1,
+  /** Seconds in which any flame is there, and in which a liquid or a jet engine's goes out: small ones and great ones. */
+  RISE = 0.13,
+  GOES_OUT = [0.2, 0.4] as const;
+/** How long the flame of an engine of this thrust (N) takes to go out (s): what is in its chamber and pipes burns off. */
+export const goesOutIn = (thrust: number): number =>
+  T.MathUtils.lerp(...GOES_OUT, T.MathUtils.clamp(Math.log10(Math.max(1, thrust) / 5e3) / 2.3, 0, 1));
+/** What share of a flame there is `since` seconds after its engine stopped, 1 to 0, and all gone at `whole`. */
+export const afterBurn = (since: number, whole: number): number =>
+  since < 0 || since >= whole ? 0 : (1 - since / whole) ** 2;
 /** The effect clock (s) as last given to setPlumeAmbient, unwrapped. */
 let clock = 0;
 /** Sea-level pressure (Pa) the expansion is measured against. */
@@ -174,6 +184,7 @@ varying float vAlong;
 varying float vShell;
 varying float vFacing;
 varying float vSplash;
+varying float vRun;
 varying vec2 vUv;
 #include <common>
 #include <logdepthbuf_pars_vertex>
@@ -190,7 +201,7 @@ void main() {
   float vacuum = max(uVacuum, uSpread);
   vShell = shell;
   vUv = uv;
-  vSplash = 0.;
+  vSplash = vRun = 0.;
   vec4 mv;
   if (shell < 2.5) {
     float t = -position.y;
@@ -209,14 +220,19 @@ void main() {
       vec3 out3 = mv.xyz - centre;
       out3 -= uGround.xyz * dot(out3, uGround.xyz);
       float spread = length(out3);
-      mv.xyz += uGround.xyz * (depth + .04 + .22 * spread) + (spread > 1e-4 ? out3 / spread : vec3(0.)) * depth * 1.1;
-      vSplash = min(1., depth * 3.);
+      // (Without air nothing holds it together or lifts it: it runs off wide and flat, and is soon too thin to see.)
+      mv.xyz += uGround.xyz * (depth + .04 + mix(.22, .03, vacuum) * spread) + (spread > 1e-4 ? out3 / spread : vec3(0.)) * depth * mix(1.1, 1.9, vacuum);
+      vSplash = min(1., depth * mix(3., .7, vacuum));
+      vRun = depth / (length(modelMatrix[0].xyz) * 5.);
       vFacing = mix(vFacing, .8, vSplash);
     }
   } else {
     // Nozzle glow: a quad facing the viewer, sized by the nozzle's world radius.
     mv = modelViewMatrix * vec4(0., -.04, 0., 1.);
-    mv.xy += uv * length(modelMatrix[0].xyz) * (3.2 + 2.5 * vacuum);
+    float wide = length(modelMatrix[0].xyz) * (3.2 + 2.5 * vacuum);
+    mv.xy += uv * wide;
+    // (How far it is above the ground: it fades before it meets it, or the ground would cut it off in a line.)
+    vRun = (dot(mv.xyz, uGround.xyz) + uGround.w) / wide;
     vFacing = 1.;
     vAlong = 0.;
   }
@@ -230,6 +246,7 @@ uniform float uVacuum;
 uniform float uSpread;
 uniform float uSeed;
 uniform float uPower;
+uniform float uShare;
 uniform float uGain;
 uniform float uDiamonds;
 uniform float uShock;
@@ -242,18 +259,19 @@ varying float vAlong;
 varying float vShell;
 varying float vFacing;
 varying float vSplash;
+varying float vRun;
 varying vec2 vUv;
 #include <common>
 #include <logdepthbuf_pars_fragment>
 void main() {
   #include <logdepthbuf_fragment>
   // Multisampling extrapolates varyings past a triangle's edge: clamp what goes into pow().
-  float vacuum = max(uVacuum, uSpread), power = .3 + .7 * uPower, facing = clamp(vFacing, 0., 1.);
+  float vacuum = max(uVacuum, uSpread), power = (.3 + .7 * uPower) * uShare, facing = clamp(vFacing, 0., 1.);
   float flicker = (.9 + .1 * sin(uTime * 53. + uSeed * 40.)) * (.94 + .06 * sin(uTime * 19.7 + uSeed * 11.));
   vec3 color;
   if (vShell > 2.5) {
     float r = length(vUv);
-    color = mix(uMantle, uCore, .35) * pow(max(0., 1. - r), 3.) * .55 * mix(1., .45, vacuum) * uGlow;
+    color = mix(uMantle, uCore, .35) * pow(max(0., 1. - r), 3.) * .55 * mix(1., .45, vacuum) * uGlow * smoothstep(0., .4, vRun);
   } else {
     float t = clamp(vAlong, 0., 1.);
     // Streaks running down the plume, faster in the core.
@@ -267,7 +285,8 @@ void main() {
       streak = mix(streak, 2.6 * uGain * m.r * m.g * (.35 + m.r), splash);
     }
     // What lands still burns: the flame does not fade out on its way down as it does in free air.
-    float tail = mix(1. - smoothstep(mix(.72, .3, vacuum), 1., t), 1., .4 * splash);
+    float tail = mix(1. - smoothstep(mix(.72, .3, vacuum), 1., t), 1., .4 * splash * (1. - vacuum));
+    tail *= mix(1., exp(-2.6 * max(vRun, 0.)), vacuum);
     float thin = mix(1., .22, vacuum);
     // A shell seen edge-on is its outline. In air that rim is the flame's edge; in vacuum, where the shells
     // are wide apart, it would draw each of them as a hard band, so there they fade toward their rims.
@@ -296,7 +315,7 @@ void main() {
   }
   // Where the jet lands it is hottest: a white disc under the nozzle, cooling outward along the ground.
   float landed = clamp(vSplash, 0., 1.);
-  color *= 1. + (2.2 * smoothstep(0., .12, landed) * (1. - landed) * (1. - landed) + .3 * landed) * uGain * uGain;
+  color *= 1. + (2.2 * smoothstep(0., .12, landed) * (1. - landed) * (1. - landed) + .3 * landed) * uGain * uGain * (1. - .9 * vacuum);
   // Dither: the shells' smooth gradients band in the float target without it.
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
   color *= .94 + .12 * grain;
@@ -372,6 +391,7 @@ function plumeMaterial(kind: PlumeKind): T.ShaderMaterial {
       uVacuum: ambient.uVacuum,
       uNoise: {value: fxNoiseTexture()},
       uPower: {value: 1},
+      uShare: {value: 1},
       uSeed: {value: 0},
       uSpread: {value: 0},
       uGround: ambient.uGround,
@@ -389,10 +409,10 @@ function plumeMaterial(kind: PlumeKind): T.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     side: T.DoubleSide,
-    blending: T.AdditiveBlending
+    ...ADDED_LIGHT
   });
   const u = material.uniforms;
-  u.uPower.value = 1;
+  u.uPower.value = u.uShare.value = 1;
   u.uSeed.value = Math.random();
   u.uSpread.value = look.spread;
   u.uDiamonds.value = look.diamonds;
@@ -419,9 +439,20 @@ export function createPlume(kind: PlumeKind, radius: number, length: number): Pl
   mesh.visible = false;
   return mesh;
 }
-/** Sets a plume's strength (0–1): brightness in the shader, with the visibility left to the caller. */
-export function setPlumePower(mesh: PlumeMesh, power: number): void {
+/**
+ * Sets a plume's strength (0–1): brightness in the shader, with the visibility left to the caller. A throttled flame
+ * is still a bright one; `share` below 1 makes it weaker than any throttle does, down to nothing.
+ */
+export function setPlumePower(mesh: PlumeMesh, power: number, share = 1): void {
   mesh.material.uniforms.uPower.value = power;
+  mesh.material.uniforms.uShare.value = share;
+}
+/** The share of its full thrust a plume's flame and light stand for just now (0–1). */
+export function plumePower(mesh: PlumeMesh): number {
+  const {uPower, uShare} = mesh.material.uniforms,
+    power: unknown = uPower.value,
+    share: unknown = uShare.value;
+  return typeof power === 'number' && typeof share === 'number' ? power * share : 0;
 }
 /** True for the meshes createPlume made. */
 export function isPlume(o: T.Object3D): o is PlumeMesh {
@@ -516,24 +547,46 @@ export function updateEnginePlume(mesh: PlumeMesh, thrust: number, crashed: bool
   const ratio = Math.min(1, Math.max(0, thrust / (mesh.userData.nominalThrust || 1))),
     length: unknown = mesh.userData.plumeLength;
   let power = ratio,
+    share = 1,
     visible = thrust > 1 && !crashed;
+  const data = mesh.userData,
+    burnt = typeof data.burnPower === 'number' ? data.burnPower : 0;
   if (visible) {
-    mesh.userData.burnPower = ratio;
-    mesh.userData.burnEnd = undefined;
-  } else if (mesh.userData.plume === 'solid' && !crashed && typeof mesh.userData.burnPower === 'number') {
-    // Tail-off: a solid motor does not cut out, the last grain sputters for a second.
-    const end: unknown = mesh.userData.burnEnd,
-      since = clock - (typeof end === 'number' ? end : (mesh.userData.burnEnd = clock));
-    if (since >= 0 && since < TAIL_OFF) {
-      const left = 1 - since / TAIL_OFF;
-      power =
-        mesh.userData.burnPower * left * left * (0.55 + 0.45 * Math.sin(since * 61) * Math.sin(since * 23));
-      visible = power > 0.01;
+    // (From nothing, or from what was left of the flame: it never steps down as it is lit again.)
+    if (typeof data.litAt !== 'number')
+      data.litAt = clock - RISE * Math.sqrt(typeof data.left === 'number' ? data.left : 0);
+    share = T.MathUtils.clamp((clock - data.litAt) / RISE, 0.1, 1) ** 2;
+    data.burnPower = ratio;
+    data.burnShare = share;
+    data.burnEnd = undefined;
+  } else {
+    data.litAt = undefined;
+    if (!crashed && burnt > 0) {
+      // Tail-off: a solid motor does not cut out, the last grain sputters for a second; the others go out quickly.
+      const solid = data.plume === 'solid',
+        nominal: unknown = data.nominalThrust,
+        whole = solid ? TAIL_OFF : goesOutIn(typeof nominal === 'number' ? nominal : 0),
+        since = clock - (typeof data.burnEnd === 'number' ? data.burnEnd : (data.burnEnd = clock));
+      if (since >= 0 && since < whole) {
+        const left = 1 - since / whole;
+        power =
+          burnt *
+          (solid
+            ? left *
+              left *
+              (1 - 0.45 * Math.min(1, since / 0.12) * (1 - Math.sin(since * 61) * Math.sin(since * 23)))
+            : 1);
+        share = solid
+          ? 1
+          : afterBurn(since, whole) * (typeof data.burnShare === 'number' ? data.burnShare : 1);
+        visible = power * share > 0.002;
+      }
     }
   }
+  data.left = visible ? share : 0;
   mesh.visible = visible;
-  mesh.scale.y = (typeof length === 'number' ? length : 1) * (0.4 + 0.6 * power);
-  setPlumePower(mesh, power);
+  mesh.scale.y = (typeof length === 'number' ? length : 1) * (0.4 + 0.6 * power * share);
+  setPlumePower(mesh, power, share);
 }
 /** Seconds since a solid motor's plume burnt out, or null while it burns or before it was lit. */
 export function plumeBurnout(mesh: T.Object3D): number | null {

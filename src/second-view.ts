@@ -115,11 +115,25 @@ function make(): View | null {
 }
 let measured = '',
   place: DOMRect | null = null;
+/** Left of the window with a part's settings and of the stages that stand beside it, where one is at the right edge. */
+function dodge(box: HTMLElement): string {
+  const left = (e: Element | null) => {
+      const r = e?.getBoundingClientRect();
+      return r?.width ? r.left : innerWidth;
+    },
+    aside = left(document.querySelector('#designPartWindows .docked')),
+    right =
+      aside < innerWidth
+        ? Math.round(innerWidth - Math.min(aside, left(document.querySelector('#stageDock'))) + 8) + 'px'
+        : '';
+  if (box.style.right !== right) box.style.right = right;
+  return right;
+}
 /** Where the view stands or will stand while a part is in the hand; null where it is not wanted. */
 export function secondViewPlace(): DOMRect | null {
   if (!state.parts.length || !fits() || !wanted()) return null;
   const box = make()?.box,
-    size = innerWidth + 'x' + innerHeight;
+    size = innerWidth + 'x' + innerHeight + (box ? dodge(box) : '');
   if (!box) return null;
   if (measured === size) return place;
   measured = size;
@@ -241,6 +255,7 @@ function picture(made: View, now: number) {
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   last = now;
+  dodge(box);
   const start = performance.now();
   draw(made);
   took = performance.now() - start;
