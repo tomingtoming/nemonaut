@@ -991,6 +991,16 @@ export class Flight {
     resolveTargets(this);
     return advanceWorldPhysics(fleet<Flight>(this), this.universalTime, dt, this.vesselId, input);
   }
+  /** Carried round with the ground for `dt` seconds up to its own clock, nothing else. */
+  lieStill(dt: number): void {
+    const frozen = frozenSurfaceState(this, this.universalTime - dt, dt);
+    this.pos.copy(frozen.pos);
+    this.q.copy(frozen.q);
+    this.vel.copy(frozen.vel);
+    this.omega.copy(frozen.omega);
+    if (this.holdQ) this.holdQ.premultiply(frozen.turn).normalize();
+    this.orbit = bodyOrbitState(centerOfMass(this), this.vel, this.universalTime);
+  }
   stepBody(
     dt: number,
     input: FlightInput = {},
@@ -1005,13 +1015,7 @@ export class Flight {
       startBody = bodyState(reference, startTime),
       endBody = bodyState(reference, this.universalTime);
     if (this.crashed && !this.failureDynamics) {
-      const frozen = frozenSurfaceState(this, startTime, dt);
-      this.pos.copy(frozen.pos);
-      this.q.copy(frozen.q);
-      this.vel.copy(frozen.vel);
-      this.omega.copy(frozen.omega);
-      if (this.holdQ) this.holdQ.premultiply(frozen.turn).normalize();
-      this.orbit = bodyOrbitState(centerOfMass(this), this.vel, this.universalTime);
+      this.lieStill(dt);
       return;
     }
     if (!this.parts.length) return;

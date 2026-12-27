@@ -7,14 +7,11 @@ import {
   PRIMARY,
   SATELLITES,
   SUN,
-  WORLDS,
   bodyById,
   isBodyId,
-  moonsOf,
   orbitShape,
   satelliteById,
   type CelestialBodyId,
-  type OrbitingBody,
   type Satellite
 } from './bodies.js';
 import {named, namedPlace} from './body-names.js';
@@ -23,7 +20,7 @@ import {centerOfVessel} from './relative-navigation.js';
 import {launchPlaneGuide} from './launch-plane.js';
 import {deliveryMapView, openOrbitView} from './map-site.js';
 import {selectedDeliverySite, deliverySitePosition} from './delivery-sites.js';
-import {MapBodies, mapViewVector} from './map-bodies.js';
+import {mapViewVector} from './map-bodies.js';
 import {mapVessels, type MapVessel, type MapVesselEntry} from './map-vessels.js';
 import {
   timedRendezvousTransfer,
@@ -48,12 +45,24 @@ import {
   pulledHandle,
   type ManeuverHandle
 } from './maneuver-gizmo.js';
-import {placeLabels, type MapLabel, type MapRect} from './map-labels.js';
+import {
+  AIR_COLOR,
+  FARTHEST,
+  MapSky,
+  PITCH,
+  YAW,
+  bodyImages,
+  mapConic,
+  type MapConicOrbit,
+  type MapFocusHit,
+  type MapOrbitHit
+} from './map-sky.js';
+export {mapConic} from './map-sky.js';
+import type {MapRect} from './map-labels.js';
 import {altitudeText, mapRows, untilText} from './map-rows.js';
 import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
 import {autopilotStatus} from './autopilot-status.js';
 import {groundMarks, groundPicked, pickingGround} from './landing-map.js';
-import {NAMED_PLACES, hasPlaces} from './named-places.js';
 import {pointBelow, pointPosition, standsIn, type SurfacePoint} from './surface-point.js';
 import {warpingToPoint, warpToPoint} from './auto-warp-ui.js';
 import {POINT_LEAD, type WarpPoint} from './auto-warp.js';
@@ -67,10 +76,10 @@ import {orbitAt} from './maneuver-chain.js';
 import {planStyle} from './plan-style.js';
 import * as T from 'three';
 import {element, byId, closest, setText, signatureChanged} from './dom.js';
-import {bodyState, type CelestialBody, type OrbitState} from './celestial.js';
+import {bodyState, type OrbitState} from './celestial.js';
 import {center} from './planet.js';
-import {projectTrackingPoint} from './tracking-orbits.js';
 import {mapViewByKeys, MAP_KEYS} from './camera-up.js';
+import {bodyChooser} from './map-body-choice.js';
 import {formatDistance} from './orbit-readout.js';
 import {clampExtent, hitRadius, DoubleTap, Pinch} from './touch-map.js';
 import {nameField} from './name-field.js';
@@ -87,11 +96,6 @@ import {
 import {playerName} from './player-name.js';
 /** The flight fields the map reads (a Flight satisfies it). */
 export type FlightMapVessel = TimedTransferVessel & MapVessel & {environment?: string};
-/** Orbit fields mapConic draws from. */
-export type MapConicOrbit = Pick<
-  OrbitState,
-  'normal' | 'p' | 'eccentricity' | 'evec' | 'r' | 'body' | 'center'
->;
 /** A maneuver preview, optionally with a finite-burn comparison. */
 export type FlightMapPreview = (ManeuverPreview | import('./maneuver.js').NodeOrbitPreview) & {
   finite?: Pick<import('./finite-burn.js').FiniteBurnPreview, 'points' | 'orbit'> | null;
@@ -165,23 +169,6 @@ export interface MapMarker {
   y: number;
   key: string;
 }
-export interface MapFocusHit {
-  x: number;
-  y: number;
-  radius: number;
-  focus: string;
-}
-export interface MapOrbitHit {
-  x: number;
-  y: number;
-  point: T.Vector3;
-  /** Its place along the drawn orbit: neighbours are half a degree apart. */
-  index: number;
-  /** Behind a body: drawn faint, and picked only where nothing in front is as near. */
-  hidden: boolean;
-  /** The orbit it lies on: 0 the one being flown, k the one plan k stands on or would. */
-  track: number;
-}
 export type MapScreenHandle = ManeuverHandle & {x: number; y: number};
 export interface MapDrag {
   button: number;
@@ -205,35 +192,6 @@ export interface MapDrag {
     index: number;
   } | null;
 }
-/** Points of the conic every half degree, null where it is not drawn; `take` supplies the vectors to fill. */
-export function mapConic(
-  o: MapConicOrbit,
-  limit: number,
-  take: () => T.Vector3 = () => new T.Vector3()
-): (T.Vector3 | null)[] {
-  if (o.normal.lengthSq() < 0.5 || o.p < 1) return [];
-  const x = o.eccentricity > 1e-7 ? o.evec.clone().normalize() : o.r.clone().normalize(),
-    y = o.normal.clone().cross(x).normalize(),
-    points: (T.Vector3 | null)[] = [];
-  for (let i = 0; i <= 720; i++) {
-    const a = (i * Math.PI) / 360,
-      den = 1 + o.eccentricity * Math.cos(a),
-      r = o.p / den;
-    points.push(
-      den > 0 && r >= o.body.radius && r <= Math.min(limit, o.body.sphereOfInfluence ?? Infinity)
-        ? take()
-            .copy(x)
-            .multiplyScalar(r * Math.cos(a))
-            .addScaledVector(y, r * Math.sin(a))
-            .add(o.center)
-        : null
-    );
-  }
-  return points;
-}
-/** The discs of the Sun and of the home planet where they are too small for a picture. */
-const SUN_DISC: readonly [string, string] = ['#fff6d8', '#ffce66'],
-  HOME_DISC: readonly [string, string] = ['#628c83', '#274c63'];
 /** Marker radius of a gizmo handle, and its distance from the node (px). */
 const HANDLE_RADIUS = 15,
   HANDLE_REACH = 68;
@@ -253,14 +211,8 @@ const PLAN_COLOR = '#7de6ef',
  * autopilot's bar, the planner, the legend. The orbit is centred and sized in it.
  */
 const FRAME = {left: 274, top: 128, right: 348, bottom: 40};
-/** The named places of a body are written on it from this radius on (px). */
-const PLACES_FROM = 70,
-  PLACE_COLOR = '#e3c3ab';
 /** An orbit drawn smaller than this (its half length, px) keeps its labels for the pointer. */
 const CROWDED = 60;
-/** The default view. */
-const YAW = 0.5,
-  PITCH = 0.55;
 /**
  * The colours of a path past the edge of a sphere of influence: in the Moon's, and out of it again. For the
  * orbit being flown two of their own; a burn's keep its hue, lighter and darker.
@@ -303,8 +255,6 @@ const styleName = (style: boolean | 'dotted' | readonly number[]): string =>
       : style
         ? 'dashed'
         : 'solid';
-/** The part of an orbit that runs through the air. */
-const AIR_COLOR = '#ff5d4d';
 const CRAFT = '◆ 機体';
 /** The points of the orbit that have a card, and how the warp to them is named. */
 const POINTS = {
@@ -315,24 +265,6 @@ const POINTS = {
 } as const;
 /** The moons in the list of targets. */
 const entryOf = (moon: Satellite): string => 'body:' + moon.id;
-/** From this extent (m) on the map shows the Sun and the planets' orbits: nearer, its disc is only in the way. */
-const SOLAR = 1e9;
-/** An open orbit is drawn out to here (m), where its body has no edge of its own. */
-const FARTHEST = 4e11;
-/** The ellipse a body goes round on, from its parent's centre: the same at all times. */
-const moonOrbits = new Map<string, T.Vector3[]>();
-function moonOrbit(moon: OrbitingBody): T.Vector3[] {
-  let points = moonOrbits.get(moon.id);
-  if (!points) {
-    const {period} = orbitShape(moon);
-    points = Array.from({length: 361}, (_, i) => {
-      const time = (period * i) / 360;
-      return bodyState(moon, time).position.sub(bodyState({id: moon.parent}, time).position);
-    });
-    moonOrbits.set(moon.id, points);
-  }
-  return points;
-}
 /** The selected vessel's marker and orbit. */
 const SELECTED_COLOR = '#ffe27a';
 export function mountFlightMap(
@@ -372,19 +304,6 @@ export function mountFlightMap(
   const context = canvas.getContext('2d');
   if (!context) throw Error('2D描画を初期化できません');
   const ctx = context;
-  // Made when a body is first drawn on the map: its WebGL context and surface materials (which need the
-  // noise volumes) do not belong in start-up. null: it could not be made.
-  let bodyRenderer: MapBodies | null | undefined;
-  const bodyImages = (): MapBodies | null => {
-    if (bodyRenderer === undefined)
-      try {
-        bodyRenderer = new MapBodies();
-      } catch (error) {
-        bodyRenderer = null;
-        console.warn('Map surface renderer unavailable', error);
-      }
-    return bodyRenderer;
-  };
   const flightNow = () => {
       const f = getFlight();
       if (!f) throw Error('飛行中の機体がありません');
@@ -491,21 +410,7 @@ export function mountFlightMap(
     b.onclick = () => lookAt(key);
     toolbar.append(b);
   }
-  // The bodies in one chooser: the Sun and its planets, then the moons of each.
-  const bodyChoice = document.createElement('select');
-  bodyChoice.className = 'mapBodyChoice';
-  bodyChoice.setAttribute('aria-label', '地図の中心にする天体');
-  bodyChoice.append(new Option('天体', ''));
-  for (const [name, list] of [
-    ['太陽と惑星', [SUN, ...PLANETS]],
-    ...PLANETS.map((p): [string, readonly CelestialBody[]] => [p.name + 'の衛星', moonsOf(p)])
-  ] as const) {
-    if (!list.length) continue;
-    const group = document.createElement('optgroup');
-    group.label = name;
-    for (const b of list) group.append(new Option(b.name, b.id));
-    bodyChoice.append(group);
-  }
+  const bodyChoice = bodyChooser();
   // (A phone held upright has no room for these two as buttons: style.css.)
   const siteChoice = new Option(selectedDeliverySite().name, 'site');
   bodyChoice.append(new Option('全体', 'system'), siteChoice);
@@ -1893,29 +1798,12 @@ export function mountFlightMap(
         : centred && orbit.bodyId === centred.id
           ? {...orbit, center: place3(centred.id)}
           : orbit;
-    const project = (v: T.Vector3): [number, number, number] => {
-      const p = projectTrackingPoint(v.clone().sub(origin).toArray(), yaw, pitch);
-      return [cx + p[0] * scale, cy - p[1] * scale, p[2]];
-    };
-    ctx.fillStyle = '#03070e';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 180; i++) {
-      ctx.fillStyle = i % 7 ? '#586574' : '#bac3cf';
-      ctx.fillRect((((i * 7919) % 1009) / 1009) * w, (((i * 3571) % 997) / 997) * h, i % 7 ? 1 : 1.5, 1);
-    }
-    const solar = size > SOLAR,
-      bodies = (): [CelestialBody, T.Vector3][] =>
-        BODIES.filter(b => solar || b !== SUN).map(b => [b, place3(b.id)]);
-    // What hides a path point: each body's projected centre, depth and squared radius, once per draw.
-    const discs = bodies().map(([b, p]) => {
-      const [bx, by, bz] = project(p),
-        r = b.radius * scale;
-      return {bx, by, bz, rr: r * r};
-    });
-    const bodyDepth = project(o.center)[2];
+
+    const sky = new MapSky(ctx, {w, h, cx, cy, scale, size, yaw, pitch, time, origin}, bodyAt, o.center),
+      {project, path, want, solar} = sky;
     groundAt = (x, y) => {
       // The nearer body, where one stands before the other.
-      const hit = bodies()
+      const hit = sky.bodies
         .map(([b, p]) => {
           const [bx, by, bz] = project(p),
             right = (x - bx) / scale,
@@ -1933,177 +1821,10 @@ export function mountFlightMap(
           )
         : null;
     };
-    // The same arithmetic as project(), without its temporaries.
-    const cosYaw = Math.cos(yaw),
-      sinYaw = Math.sin(yaw),
-      cosPitch = Math.cos(pitch),
-      sinPitch = Math.sin(pitch);
     conicsTaken = 0;
-    /** Kinds of line on the map now that the legend must explain. */
-    let inAir = false,
-      behind = false;
-    /**
-     * A path in space. What passes behind a body goes on as a faint broken line; the far side is thinner
-     * than the near one. With `air`, an orbit's body and centre: what really runs below the top of its
-     * atmosphere is drawn in a warning colour. The haze around the body is only its outline on screen, so
-     * a tilted orbit crosses it at any height.
-     */
-    const path = (
-      points: readonly (T.Vector3 | null)[],
-      color: string,
-      dashed: boolean | 'dotted' | readonly number[] = false,
-      {
-        pick = null,
-        air = null,
-        alpha = 1
-      }: {pick?: number | null; air?: Pick<MapConicOrbit, 'body' | 'center'> | null; alpha?: number} = {}
-    ) => {
-      const top = air?.body.atmosphereTop ? air.body.radius + air.body.atmosphereTop : 0,
-        // Runs of points of one look: [x, y, x, y, …], by look (1 hidden, 2 far, 4 in the air).
-        runs = new Map<number, number[][]>();
-      let look = -1,
-        run: number[] = [];
-      for (const [index, v] of points.entries()) {
-        if (!v) {
-          look = -1;
-          continue;
-        }
-        const dy = v.x - origin.x,
-          dz = v.y - origin.y,
-          dx = v.z - origin.z,
-          xx = cosYaw * dx + sinYaw * dz,
-          zz = -sinYaw * dx + cosYaw * dz,
-          x = cx + xx * scale,
-          y = cy - (cosPitch * dy - sinPitch * zz) * scale,
-          z = sinPitch * dy + cosPitch * zz,
-          hidden = discs.some(d => z < d.bz && (x - d.bx) ** 2 + (y - d.by) ** 2 < d.rr),
-          low = top > 0 && air !== null && v.distanceToSquared(air.center) < top * top,
-          next = (hidden ? 1 : z < bodyDepth ? 2 : 0) + (low ? 4 : 0);
-        if (pick !== null) orbitHits.push({x, y, point: v, index, hidden, track: pick});
-        if (next !== look) {
-          // Where the look changes the new run starts at the end of the last one.
-          run = look < 0 ? [] : run.slice(-2);
-          runs.set(next, [...(runs.get(next) ?? []), run]);
-          look = next;
-        }
-        run.push(x, y);
-      }
-      for (const [key, parts] of runs) {
-        const hidden = !!(key & 1),
-          low = !!(key & 4);
-        inAir ||= low;
-        behind ||= hidden;
-        ctx.strokeStyle = low ? AIR_COLOR : color;
-        ctx.globalAlpha = (hidden ? 0.65 : 1) * alpha;
-        ctx.lineWidth = (hidden || key & 2 ? 1.25 : 2) + (low ? 1 : 0);
-        ctx.setLineDash(
-          hidden || dashed === 'dotted'
-            ? [2, 5]
-            : typeof dashed === 'object'
-              ? [...dashed]
-              : dashed
-                ? [7, 5]
-                : []
-        );
-        ctx.beginPath();
-        for (const p of parts)
-          for (let i = 0; i < p.length; i += 2)
-            if (i) ctx.lineTo(p[i] ?? 0, p[i + 1] ?? 0);
-            else ctx.moveTo(p[0] ?? 0, p[1] ?? 0);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-      ctx.setLineDash([]);
-    };
-    focusHits = [];
     const lines: [string, string, string][] = [];
-    // Labels are asked for while the markers are drawn and placed together at the end, in this order.
-    const wanted: (MapLabel & {lines: string[]; color: string; rank: number})[] = [];
-    const want = (
-      key: string,
-      x: number,
-      y: number,
-      text: string,
-      color: string,
-      dx: number,
-      dy: number,
-      rank = 5
-    ) => {
-      ctx.font = 'bold 12px sans-serif';
-      const rows = text.split('\n');
-      wanted.push({
-        key,
-        x,
-        y,
-        dx,
-        dy,
-        w: Math.max(...rows.map(t => ctx.measureText(t).width)) + 6,
-        h: rows.length * 15 + 2,
-        lines: rows,
-        color,
-        rank
-      });
-    };
-    for (const [b, pos] of bodies().sort((a, b) => project(a[1])[2] - project(b[1])[2])) {
-      const [x, y] = project(pos),
-        r = b.radius * scale;
-      focusHits.push({x, y, radius: Math.max(12, r), focus: b.id});
-      if (x + r < 0 || y + r < 0 || x - r > w || y - r > h) continue;
-      const surface = r >= 3 && b !== SUN ? bodyImages() : null;
-      if (surface) {
-        ctx.drawImage(surface.image(b, yaw, pitch, time), x - r, y - r, r * 2, r * 2);
-      } else {
-        const g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.4, 0, x, y, Math.max(1, r));
-        const [lit, limb] = satelliteById(b.id)?.surface.disc ?? (b === SUN ? SUN_DISC : HOME_DISC);
-        g.addColorStop(0, lit);
-        g.addColorStop(0.65, limb);
-        g.addColorStop(1, b === SUN ? limb : '#0a1726');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(x, y, Math.max(b === SUN ? 5 : 2, r), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (b.atmosphereTop) {
-        // The air as a haze on the limb, thinning out to nothing at its top: a sphere seen from outside. No
-        // edge: a line there is taken for a limit that an orbit crossing it on screen has passed.
-        const depth = (r * b.atmosphereTop) / b.radius,
-          inner = Math.max(0, r - depth * 1.2),
-          tint = satelliteById(b.id)?.surface.haze ?? '#6db4e0',
-          haze = ctx.createRadialGradient(x, y, inner, x, y, r + depth);
-        haze.addColorStop(0, tint + '00');
-        haze.addColorStop((r - inner) / (r + depth - inner), tint + '6e');
-        haze.addColorStop((r + depth * 0.35 - inner) / (r + depth - inner), tint + '2c');
-        haze.addColorStop(1, tint + '00');
-        ctx.fillStyle = haze;
-        ctx.beginPath();
-        ctx.arc(x, y, r + depth, 0, Math.PI * 2);
-        ctx.arc(x, y, inner, 0, Math.PI * 2, true);
-        ctx.fill();
-        if (depth > 2)
-          lines.push([
-            b.id === PRIMARY.id ? '#5ea9d870' : tint + '70',
-            'band',
-            b.name + 'の大気（高度 ' + altitudeText(b.atmosphereTop) + 'まで）'
-          ]);
-      }
-      // Seen from so far that a moon stands in its planet, the planet's name is enough.
-      if ((satelliteById(b.id)?.orbitRadius ?? Infinity) * scale > 12)
-        want('body:' + b.id, x, y + Math.max(2, r) + 4, b.name, '#bdc8d5', 0, 1);
-      // The named places on the side one sees, once the ball is large enough to have room for them.
-      if (hasPlaces(b.id) && r > PLACES_FROM) {
-        const middle = project(pos)[2];
-        for (const place of NAMED_PLACES.filter(p => p.landing.body === b.id))
-          for (const [i, label] of place.labels.entries()) {
-            const [px, py, depth] = project(pointPosition(label, time));
-            if (depth <= middle || px < 4 || py < 4 || px > w - 4 || py > h - 4) continue;
-            ctx.fillStyle = PLACE_COLOR;
-            ctx.beginPath();
-            ctx.arc(px, py, 2, 0, Math.PI * 2);
-            ctx.fill();
-            want('place:' + place.id + i, px, py, place.name, PLACE_COLOR, 0, -1, 7);
-          }
-      }
-    }
+    sky.drawBodies(bodyImages, lines);
+    ({focusHits} = sky);
     for (const vessel of vessels)
       if (!vessel.stopped)
         path(
@@ -2111,18 +1832,10 @@ export function mountFlightMap(
           vessel.id === selected ? SELECTED_COLOR : vessel.target ? '#ee95e8' : '#526e78',
           vessel.id !== selected
         );
-    orbitHits = [];
+    ({orbitHits} = sky);
     tracks.clear();
     tracks.set(0, o);
-    // (No orbit of a moon is drawn that would be a dot.)
-    const moons = WORLDS.filter(s => s.parent !== SUN.id && s.orbitRadius * scale > 6);
-    for (const s of [...(solar ? PLANETS : []), ...moons]) {
-      const about = place3(s.parent);
-      path(
-        moonOrbit(s).map(p => p.clone().add(about)),
-        '#49515c'
-      );
-    }
+    const moons = sky.drawRounds();
     /** The further patches of what is drawn, for the legend. */
     const patches: [string, string, string][] = [];
     /**
@@ -2282,8 +1995,8 @@ export function mountFlightMap(
       path(mapConic(finite.orbit, FARTHEST, conicPoint), '#9be888', true, {air: finite.orbit});
     }
     // Beside the orbits they are about, and only when there is such a part.
-    if (inAir) lines.splice(own + planLines.length, 0, [AIR_COLOR, 'solid', '大気の中を通る部分']);
-    if (behind) lines.push(['#aab4bf', 'dotted', '天体の向こう側']);
+    if (sky.inAir) lines.splice(own + planLines.length, 0, [AIR_COLOR, 'solid', '大気の中を通る部分']);
+    if (sky.behind) lines.push(['#aab4bf', 'dotted', '天体の向こう側']);
     showLegend(lines);
     const [bodyX, bodyY] = project(o.center),
       craftAt = project(o.r.clone().add(o.center)),
@@ -2688,49 +2401,23 @@ export function mountFlightMap(
       );
       marker(other, targetName, '#ee95e8', null, 7);
     }
-    // The texts, clear of each other, of the markers, the handles and the panels.
-    wanted.sort((a, b) => a.rank - b.rank);
-    const texts = new Map(wanted.map(l => [l.key, l])),
-      placed = placeLabels(
-        wanted,
-        [
-          ...panels,
-          ...handles.map(p => ({
-            left: p.x - HANDLE_RADIUS,
-            right: p.x + HANDLE_RADIUS,
-            top: p.y - HANDLE_RADIUS,
-            bottom: p.y + HANDLE_RADIUS
-          })),
-          ...stems
-        ],
-        edges,
-        labelMemory
-      );
+    const placed = sky.drawTexts(
+      [
+        ...panels,
+        ...handles.map(p => ({
+          left: p.x - HANDLE_RADIUS,
+          right: p.x + HANDLE_RADIUS,
+          top: p.y - HANDLE_RADIUS,
+          bottom: p.y + HANDLE_RADIUS
+        })),
+        ...stems
+      ],
+      edges,
+      labelMemory
+    );
     labelHits = placed.filter(
       b => /^(apoapsis|periapsis|epoch:.*)$/.test(b.key) || b.key === CRAFT || labelledMoon(b.key)
     );
-    ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'center';
-    for (const box of placed) {
-      const label = texts.get(box.key);
-      if (!label) continue;
-      const middle = (box.left + box.right) / 2;
-      if (box.leader) {
-        ctx.strokeStyle = label.color + '99';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(label.x, label.y);
-        ctx.lineTo(
-          Math.max(box.left, Math.min(box.right, label.x)),
-          Math.max(box.top, Math.min(box.bottom, label.y))
-        );
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#03070eb8';
-      ctx.fillRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
-      ctx.fillStyle = label.color;
-      for (const [i, line] of label.lines.entries()) ctx.fillText(line, middle, box.top + 13 + i * 15);
-    }
     status.textContent = size >= 1e9 ? (size / 1e9).toFixed(1) + ' Gm' : (size / 1000).toFixed(0) + ' km';
     for (const b of toolbar.querySelectorAll('button')) {
       b.setAttribute('aria-pressed', String(b.dataset.focus === focus));

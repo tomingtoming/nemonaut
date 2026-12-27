@@ -20,7 +20,10 @@ arrived(){ ev "()=>new Promise(r=>{const t=()=>document.body.dataset.transit?set
 "$P" -s=$S open "$URL" >/dev/null 2>&1; booted
 ev "()=>{window.smokeLeft=1;localStorage.clear();location.reload();return 1}" >/dev/null; booted
 expect "first steps" "$(ev "()=>document.getElementById('centerFirstSteps')?.hidden===false")" '^"?true"?$'
-expect "tracking opens" "$(ev "()=>{document.getElementById('centerTracking').click();const o=document.getElementById('modal').open;document.getElementById('modal').close();return o}")" 'true'
+ev "()=>{document.getElementById('centerTracking').click();return 1}" >/dev/null; arrived; sleep 1
+expect "tracking opens" "$(ev "()=>document.getElementById('station')?.hidden===false")" 'true'
+"$P" -s=$S press Escape >/dev/null 2>&1; sleep 1
+expect "tracking closes" "$(ev "()=>document.getElementById('station').hidden&&!document.getElementById('spaceCenter').hidden")" 'true'
 ev "()=>{document.getElementById('enterVAB').click();return 1}" >/dev/null; arrived; sleep 3
 expect "every group of parts has parts" "$(ev "()=>{const g=[...document.querySelectorAll('#categories button')],n=b=>{b.click();return document.querySelectorAll('.partcard').length},all=n(g[0]),each=g.slice(1).map(n),again=n(g[0]);return each.length>6&&each.every(x=>x>0&&x<all)&&again===all}")" 'true'
 expect "part selected" "$(ev "()=>{const c=[...document.querySelectorAll('.partcard')][1];c.click();return document.querySelector('.partcard.active, .partcard[aria-pressed=\"true\"]')?'yes':c?'clicked':'none'}")" 'yes|clicked'
@@ -64,7 +67,7 @@ expect "quick load" "$(ev "()=>document.getElementById('toast')?.textContent")" 
 # The restored flight is the game save from here on, so that an autosave after it counts (it is earlier than before).
 expect "quick load saved" "$(ev "async()=>{const {state}=await import('./app-state.js');return JSON.parse(localStorage.getItem('nemonaut-game-v1')).world.universalTime===state.flight.universalTime}")" 'true'
 click 宇宙センター >/dev/null; arrived; sleep 2
-ev "()=>{document.getElementById('centerTracking').click();return 1}" >/dev/null; sleep 1
+ev "()=>{document.getElementById('centerTracking').click();return 1}" >/dev/null; arrived; sleep 1
 expect "resume from tracking" "$(click 観察を再開)" '観察'
 arrived; sleep 3
 expect "resumed flight" "$(altitude)" '^"?[0-9.]+k?m"?$'

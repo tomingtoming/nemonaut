@@ -2,6 +2,7 @@ import * as T from 'three';
 import {PLANET, center} from './planet.js';
 import {WORLDS, satelliteById, type CelestialBodyId} from './bodies.js';
 import {bodyState} from './celestial.js';
+import {compileReady} from './compile-ready.js';
 import {moonMaterial, surfaceMaterial, viewBody} from './flight-scenery.js';
 
 // Inverse of projectTrackingPoint: screen right/up/toward camera to inertial.
@@ -22,6 +23,10 @@ export interface MapBodyImage {
 // (sun, terminator, haze), so the scene holds no lights. The cloud layer is left out to keep the ground
 // readable.
 export class MapBodies {
+  /** Bodies whose programs are there, and those whose are being made, one after the other. */
+  private readonly there = new Set<MapBodyKind>();
+  private readonly asked = new Set<MapBodyKind>();
+  private making: Promise<unknown> = Promise.resolve();
   declare cache: Map<MapBodyKind, MapBodyImage>;
   declare camera: T.OrthographicCamera;
   declare materials: Map<MapBodyKind, T.MeshStandardMaterial>;
@@ -48,6 +53,26 @@ export class MapBodies {
     this.mesh.position.copy(center);
     this.scene.add(this.mesh);
     this.cache = new Map();
+  }
+  /** Whether a body can be drawn without waiting for the driver; if not its program is begun, and `then` told of it. */
+  ready(kind: MapBodyKind, then: () => void): boolean {
+    if (this.there.has(kind)) return true;
+    if (!this.asked.has(kind)) {
+      this.asked.add(kind);
+      const made = () => {
+        this.there.add(kind);
+        then();
+      };
+      this.making = this.making
+        .then(() => {
+          const material = this.materials.get(kind);
+          if (!material || this.there.has(kind)) return undefined;
+          this.mesh.material = material;
+          return compileReady(this.renderer, this.scene, this.camera);
+        })
+        .then(made, made);
+    }
+    return false;
   }
   image(
     body: Pick<import('./celestial.js').CelestialBody, 'id'>,
@@ -85,6 +110,7 @@ export class MapBodies {
     viewBody(this.mesh.material, this.camera.position, tick * 10);
     this.camera.updateMatrixWorld();
     this.renderer.render(this.scene, this.camera);
+    this.there.add(kind);
     const ctx = entry.canvas.getContext('2d');
     if (!ctx) throw Error('2D描画を初期化できません');
     ctx.clearRect(0, 0, 512, 512);

@@ -51,6 +51,8 @@ export interface SelectableVessel {
   name: string;
   controllable: boolean;
   landed: boolean;
+  /** On the water and still. */
+  afloat?: boolean;
   crashed: boolean;
   /** 'シルコ砂海 · ' where it stands on named ground. */
   place?: string;
@@ -63,13 +65,15 @@ export interface SelectableVessel {
   };
 }
 /** One line: body, status as the tracking station words it (tracking.ts), altitude and orbital speed. */
-export function vesselSituation(v: Pick<SelectableVessel, 'orbit' | 'landed' | 'crashed' | 'place'>): string {
+export function vesselSituation(
+  v: Pick<SelectableVessel, 'orbit' | 'landed' | 'afloat' | 'crashed' | 'place'>
+): string {
   const o = v.orbit;
   return (
     o.body.name +
     ' · ' +
     (v.place ?? '') +
-    (v.crashed ? '損傷' : v.landed ? '着地' : o.stable ? '周回軌道' : '飛行中') +
+    (v.crashed ? '損傷' : v.landed ? '着地' : v.afloat ? '着水' : o.stable ? '周回軌道' : '飛行中') +
     ' · 高度 ' +
     (o.altitude / 1000).toFixed(1) +
     ' km · 軌道速度 ' +

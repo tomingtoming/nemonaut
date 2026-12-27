@@ -7,7 +7,9 @@ export function advanceWorldPhysics(
   universalTime: number,
   dt: number,
   activeVesselId: string,
-  input: import('./core.js').FlightInput = {}
+  input: import('./core.js').FlightInput = {},
+  /** Wrecks that lie still far away: carried round with the ground, not stepped (left-alone.ts). */
+  asleep?: ReadonlySet<object>
 ): number {
   if (!Number.isFinite(dt) || dt <= 0 || !Number.isFinite(universalTime) || universalTime < 0)
     throw Error('物理更新の時刻が不正です');
@@ -38,18 +40,20 @@ export function advanceWorldPhysics(
   for (const v of vessels) v.universalTime = endTime;
   try {
     for (const v of vessels)
-      v.stepBody(
-        dt,
-        v.vesselId === activeVesselId ? input : {},
-        snapshots.get(v.navigationTarget) ?? null,
-        shelters?.get(v)
-      );
+      if (asleep?.has(v)) v.lieStill(dt);
+      else
+        v.stepBody(
+          dt,
+          v.vesselId === activeVesselId ? input : {},
+          snapshots.get(v.navigationTarget) ?? null,
+          shelters?.get(v)
+        );
   } catch (error) {
     // The caller keeps its clock when a step fails; vessels left ahead of it would be rejected forever.
     for (const v of vessels) v.universalTime = universalTime;
     throw error;
   }
   // Vessels step in separate worlds; contacts between them are resolved afterwards.
-  resolveVesselCollisions(vessels, dt);
+  resolveVesselCollisions(asleep?.size ? vessels.filter(v => !asleep.has(v)) : vessels, dt);
   return endTime;
 }

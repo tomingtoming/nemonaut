@@ -2,10 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {MOON, bodyState, bodyOrbitState, advanceCelestialOrbit} from '../dist/celestial.js';
-import {center} from '../dist/planet.js';
 import {maneuverPreview} from '../dist/maneuver.js';
 import {apsisPlan} from '../dist/orbit-plan.js';
-import {orbitSegments} from '../dist/tracking-orbits.js';
+import {mapConic} from '../dist/map-sky.js';
 import {createManeuverNode, validateManeuverNode} from '../dist/maneuver-node.js';
 test('Lunar future burn follows the moon and agrees with coast integration', () => {
   const epoch = 30000,
@@ -34,21 +33,17 @@ test('Lunar future burn follows the moon and agrees with coast integration', () 
   assert.equal(validateManeuverNode(node).universalTime, epoch + preview.time);
   assert.throws(() => validateManeuverNode({...node, universalTime: NaN}));
 });
-test('Lunar tracking geometry has a common parent origin and is clipped at the lunar sphere', () => {
+test('The orbit of a craft at the moon is drawn round the moon and ends at its sphere', () => {
   const time = 80000,
     b = bodyState(MOON, time),
-    offset = b.position.clone().sub(center),
     radius = 220000,
     pos = b.position.clone().add(new T.Vector3(0, radius, 0)),
-    vel = b.velocity.clone().add(new T.Vector3(0, 0, Math.sqrt(MOON.mu / radius)));
-  const segments = orbitSegments(pos, vel, {time});
-  assert.equal(segments.length, 720);
-  for (const p of segments.flat())
-    assert.ok(Math.abs(new T.Vector3(...p).sub(offset).length() - radius) < 1e-6);
-  const escape = orbitSegments(pos, b.velocity.clone().add(vel.clone().sub(b.velocity).multiplyScalar(2)), {
-    time
-  });
+    vel = b.velocity.clone().add(new T.Vector3(0, 0, Math.sqrt(MOON.mu / radius))),
+    circle = mapConic(bodyOrbitState(pos, vel, time), Infinity);
+  assert.equal(circle.length, 721);
+  for (const p of circle) assert.ok(Math.abs(p.distanceTo(b.position) - radius) < 1e-5);
+  const fast = b.velocity.clone().add(vel.clone().sub(b.velocity).multiplyScalar(2)),
+    escape = mapConic(bodyOrbitState(pos, fast, time), Infinity).filter(Boolean);
   assert.ok(escape.length > 0);
-  for (const p of escape.flat())
-    assert.ok(new T.Vector3(...p).sub(offset).length() <= MOON.sphereOfInfluence);
+  for (const p of escape) assert.ok(p.distanceTo(b.position) <= MOON.sphereOfInfluence);
 });

@@ -3,7 +3,18 @@ import {relativeState, type NavigationVessel} from './relative-navigation.js';
 import {centerOfMass} from './center-of-mass.js';
 import {bodyOrbitState, type OrbitState} from './celestial.js';
 import {standsIn} from './surface-point.js';
+import {overWater, surfaceRelativeVelocity} from './surface-frame.js';
 import {playerName} from './player-name.js';
+/** Held up by the water and still (m, m/s): the middle of a floating craft lies near its surface. */
+function floats(v: MapVessel): boolean {
+  const c = centerOfMass(v),
+    {body, altitude} = bodyOrbitState(c, v.vel, v.universalTime);
+  return (
+    overWater(c, v.universalTime, body) &&
+    Math.abs(altitude) < 12 &&
+    surfaceRelativeVelocity(c, v.vel, v.universalTime, body).length() < 2
+  );
+}
 export interface MapVessel extends NavigationVessel {
   detached: MapVessel[];
   navigationTarget?: MapVessel | null;
@@ -20,6 +31,7 @@ export interface MapVesselEntry {
   orbit: OrbitState;
   stopped: boolean | undefined;
   landed: boolean;
+  afloat?: boolean;
   /** 'シルコ砂海 · ' where it stands on named ground. */
   place: string;
   crashed: boolean;
@@ -43,6 +55,7 @@ export function mapVessels(root: MapVessel): MapVesselEntry[] {
         orbit: bodyOrbitState(position, v.vel, v.universalTime),
         stopped: v.landed || v.crashed,
         landed: !!v.landed,
+        afloat: !v.landed && floats(v),
         place: v.landed ? standsIn(v) : '',
         crashed: !!v.crashed,
         controllable: canControl(v),

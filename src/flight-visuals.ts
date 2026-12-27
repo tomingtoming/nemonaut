@@ -136,6 +136,16 @@ export function updateDebrisVisuals(root: Flight, now: number) {
     }
   }
 }
+/** A vessel that is no longer in the world is not drawn any more. */
+export function forgetDebrisVisuals(root: Flight): void {
+  const there = new Set(allDebris(root));
+  for (const [f, group] of debrisVisuals) {
+    if (there.has(f)) continue;
+    for (const canopy of group.userData.canopies?.values() ?? []) canopy.removeFromParent();
+    group.removeFromParent();
+    debrisVisuals.delete(f);
+  }
+}
 export function controlName(list: readonly FlightPart[]) {
   const control = list.find(p => spec(p).control);
   return control ? spec(control).name : '制御なし';

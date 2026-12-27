@@ -14,6 +14,8 @@ import {flightFromWorld, worldFromFlight} from '../dist/world-save.js';
 import {loadFlight} from '../dist/flight-save.js';
 import {withRendezvousTarget} from '../dist/rendezvous-practice.js';
 import '../dist/sample-craft.js';
+import {BehindView, behindDistance} from '../dist/behind-view.js';
+import {viewPoint} from '../dist/view-point.js';
 import {pushesAhead, rcsState} from '../dist/rcs-keys.js';
 import {compassFrame, drawNavball} from '../dist/navigation.js';
 import {portGuidance} from '../dist/port-navigation.js';
@@ -270,6 +272,78 @@ test('at the port too, however the craft is rolled, and the mark of the scope go
           f.dispose();
         }
       }
+});
+/** The camera of the view from behind, as it stands some seconds after it was chosen. */
+function cameraBehind(f, seconds = 0) {
+  const view = new BehindView(),
+    camera = new T.PerspectiveCamera(40, 16 / 9, 0.05, 1e7),
+    at = viewPoint(f);
+  view.start(f);
+  const {offset, up} = view.step(f, seconds, behindDistance(f, camera.fov, camera.aspect));
+  camera.position.copy(at).add(offset);
+  camera.up.copy(up);
+  camera.lookAt(at);
+  camera.updateMatrixWorld();
+  return {camera, at};
+}
+/** Where in that picture a way goes. */
+function inPicture({camera}, way) {
+  const seen = way.clone().normalize().applyQuaternion(camera.quaternion.clone().invert());
+  return Math.abs(seen.z) > 0.8
+    ? seen.z < 0
+      ? 'ahead'
+      : 'back'
+    : Math.abs(seen.x) > Math.abs(seen.y)
+      ? seen.x < 0
+        ? 'left'
+        : 'right'
+      : seen.y > 0
+        ? 'top'
+        : 'bottom';
+}
+test('seen from behind each key pushes the craft the way it is named in the picture', () => {
+  const makers = [
+    ...[0, 70, 200].flatMap(roll => [
+      ['rocket ' + roll, flown('rendezvous', 200, 30, roll)],
+      ['aircraft ' + roll, flown(spaceplane, 90, -80, roll)]
+    ]),
+    ...[0, 90, 200, -50].flatMap(roll => [
+      ['port ahead ' + roll, noseToPort(roll)],
+      ['port on top ' + roll, topToPort(roll)]
+    ])
+  ];
+  for (const [name, make] of makers)
+    for (const code of ['KeyH', 'KeyN', 'KeyJ', 'KeyL', 'KeyK', 'KeyI']) {
+      const f = make();
+      try {
+        assert.equal(inPicture(cameraBehind(f), push(make, code, 0.25)), WAYS[code], name + ' ' + code);
+      } finally {
+        f.dispose();
+      }
+    }
+});
+test('from behind the whole craft is in the picture, its middle in the middle, and the port ahead is not hidden', () => {
+  for (const make of [flown('crew-launcher', 90, 0, 0), flown(spaceplane, 90, 0, 30), noseToPort(0)]) {
+    const f = make();
+    try {
+      const {camera, at} = cameraBehind(f),
+        middle = at.clone().project(camera);
+      assert.ok(Math.hypot(middle.x, middle.y) < 1e-6);
+      let most = 0;
+      for (const p of f.parts) {
+        const seen = new T.Vector3(...p.p).applyQuaternion(f.q).add(f.pos).project(camera);
+        most = Math.max(most, Math.abs(seen.x), Math.abs(seen.y));
+        assert.ok(seen.z < 1);
+      }
+      assert.ok(most < 0.75 && most > 0.1, String(most));
+      if (f.dockingPorts) {
+        const {target, own} = portGuidance(f, f.dockingPorts.own, f.navigationTarget, f.dockingPorts.target);
+        assert.ok(target.position.clone().project(camera).y > own.position.clone().project(camera).y);
+      }
+    } finally {
+      f.dispose();
+    }
+  }
 });
 /** Draws the ball and reports where the letters, the marks (by colour), and the pixels stand. */
 function ball(f, extras = {}) {

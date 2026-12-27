@@ -19,7 +19,7 @@ import {$, notify} from './ui-common.js';
 import {currentFlight} from './current-flight.js';
 import {viewPoint} from './view-point.js';
 import {sceneCore, flightFocus, resize, frame} from './scene.js';
-import {openTracking} from './tracking-recovery.js';
+import {closeStation, openTracking} from './station-screen.js';
 import {loadDesigns, openLaunchLibrary} from './design-library-ui.js';
 import {cancelPlacement} from './workshop-place.js';
 import {setBay, offerAircraftSamples} from './workshop-toolbar.js';
@@ -30,6 +30,8 @@ import {parkFlight, persistWorkspace} from './workspace-ui.js';
 import {restoreFlight} from './quick-save.js';
 import {finishPractice} from './launch-ui.js';
 import {transit} from './transition-veil.js';
+import {askChoice} from './choice-dialog.js';
+import {leftBehind} from './let-go.js';
 import {playerName} from './player-name.js';
 /**
  * Into a workshop behind the veil (the hall's first frame compiles its shaders). `samples`: the aircraft
@@ -148,6 +150,7 @@ export function refreshCenter() {
   $('#centerResumeInfo', 'p').textContent = flightInfo;
 }
 export function showCenter() {
+  closeStation();
   partWindowPanels().designPartWindows.clear();
   if (state.practiceSession) finishPractice();
   else {
@@ -169,6 +172,7 @@ export function showCenter() {
 }
 export function enterWorkshop(bay: string) {
   if (!state.centerReady) return;
+  closeStation();
   state.atCenter = false;
   document.title = 'Nemonaut · ' + bay.toUpperCase();
   $('#spaceCenter', 'section').hidden = true;
@@ -232,8 +236,24 @@ export async function initializeCenter() {
   refreshCenter();
 }
 export function wireCenterButtons() {
-  $('#toCenter', 'button').onclick = () =>
-    void transit('宇宙センターへ移動中…', showCenter, $('#toCenter', 'button'));
+  $('#toCenter', 'button').onclick = () => {
+    const go = () => void transit('宇宙センターへ移動中…', showCenter, $('#toCenter', 'button')),
+      left = state.flight && !state.practiceSession ? leftBehind(state.flight) : null;
+    // Before a craft is lost for want of a pilot, the player is asked.
+    if (left?.urgent)
+      askChoice(
+        '宇宙センターへ行きますか？',
+        [left.text],
+        [
+          {label: '飛行をつづける', primary: true},
+          {label: '宇宙センターへ', run: go}
+        ]
+      );
+    else {
+      go();
+      if (left) notify(left.text);
+    }
+  };
   $('#enterVAB', 'button').onclick = () => walkToWorkshop('vab', $('#enterVAB', 'button'));
   $('#enterSPH', 'button').onclick = () => walkToWorkshop('sph', $('#enterSPH', 'button'), true);
   $('#centerResume', 'button').onclick = () =>
@@ -255,7 +275,7 @@ function openCenterFacility(id: string) {
     walkToWorkshop(id, $(id === 'vab' ? '#enterVAB' : '#enterSPH', 'button'));
     return;
   }
-  if (id === 'tracking') openTracking();
+  if (id === 'tracking') openTracking(null, $('#centerTracking', 'button'));
   else if (id === 'pad' || id === 'runway') openLaunchLibrary(id);
 }
 export function wireCenterFacilities() {
@@ -266,7 +286,7 @@ export function wireCenterFacilities() {
     button.addEventListener('focus', () => state.centerView?.focusFacility(id));
     button.addEventListener('blur', () => state.centerView?.focusFacility(null));
   }
-  $('#centerTracking', 'button').onclick = () => openTracking();
+  $('#centerTracking', 'button').onclick = () => openTracking(null, $('#centerTracking', 'button'));
   $('#centerPad', 'button').onclick = () => openLaunchLibrary('pad');
   $('#centerRunway', 'button').onclick = () => openLaunchLibrary('runway');
 }

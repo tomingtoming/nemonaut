@@ -1,4 +1,6 @@
 import {fleet} from './fleet.js';
+import {spec} from './catalog.js';
+import {liesFar} from './left-alone.js';
 import type {Flight, FlightInput} from './core.js';
 import type {CoastOptions, CoastResult} from './coast-flight.js';
 import {resolveWorldTargets} from './relative-navigation.js';
@@ -29,13 +31,42 @@ export class WorldRuntime {
   get active(): Flight | undefined {
     return this.vessels.get(this.activeVesselId);
   }
-  step(dt: number, input: FlightInput = {}): void {
+  /** Wrecks that lie still far from the flown craft, looked for once a second of the world. */
+  private asleep: {at: number; of: Map<string, Flight>; set: ReadonlySet<object>} | null = null;
+  /** `kept`: vessels that are looked at or aimed at; given, wrecks at rest far away are not stepped. */
+  step(dt: number, input: FlightInput = {}, kept?: ReadonlySet<object>): void {
     const vessels = [...this.vessels.values()];
     resolveWorldTargets(vessels);
     const root = this.active;
-    this.universalTime = advanceWorldPhysics(vessels, this.universalTime, dt, this.activeVesselId, input);
+    this.universalTime = advanceWorldPhysics(
+      vessels,
+      this.universalTime,
+      dt,
+      this.activeVesselId,
+      input,
+      kept && root ? this.sleepers(root, vessels, kept) : undefined
+    );
     if (!root) throw Error('操縦中の機体が見つかりません');
     this.replace(root);
+  }
+  private sleepers(root: Flight, vessels: readonly Flight[], kept: ReadonlySet<object>): ReadonlySet<object> {
+    const known = this.asleep,
+      since = known ? this.universalTime - known.at : NaN;
+    if (
+      known &&
+      since >= 0 &&
+      since < 1 &&
+      vessels.length === known.of.size &&
+      vessels.every(v => known.of.get(v.vesselId) === v)
+    )
+      return known.set;
+    const set = new Set<object>(
+      vessels.filter(
+        v => v !== root && !kept.has(v) && !v.parts.some(p => spec(p).control) && liesFar(v, root.pos)
+      )
+    );
+    this.asleep = {at: this.universalTime, of: new Map(vessels.map(v => [v.vesselId, v])), set};
+    return set;
   }
   coast(duration: number, options: CoastOptions = {}): CoastResult {
     const result = advanceWorldCoast(

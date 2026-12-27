@@ -186,9 +186,7 @@ export function vesselControls(
   rows.push(
     {action: '一時停止', how: touch ? '「Ⅱ」ボタン' : 'P'},
     {action: '軌道マップ', how: touch ? '「軌道マップ」ボタン' : 'M'},
-    touch
-      ? {action: '視点を動かす', how: '画面をドラッグ・2本指で拡大'}
-      : {action: 'カメラを機体に合わせる', how: 'V'}
+    touch ? {action: '視点を動かす', how: '画面をドラッグ・2本指で拡大'} : {action: '視点を替える', how: 'V'}
   );
   return rows;
 }

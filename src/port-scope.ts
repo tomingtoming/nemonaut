@@ -9,22 +9,28 @@ export interface ScopePoint {
   x: number;
   y: number;
 }
-/**
- * The angle from the target port's top to the pilot's own, in the plane of the port, toward the pilot's left: the craft
- * may face the port rolled any way. With the port on the nose up is where the navball has it; a port that looks
- * elsewhere is looked through as if the head were turned there the short way.
- */
-export function pilotRoll(
-  f: {q: T.Quaternion; rocketAxes: boolean; instrumentRotation: T.Quaternion},
-  g: {own: {normal: T.Vector3}; right: T.Vector3; top: T.Vector3}
-): number {
+type Piloted = {q: T.Quaternion; rocketAxes: boolean; instrumentRotation: T.Quaternion};
+/** The pilot's up when the head is turned from the nose to look along `way`, the short way. */
+export function turnedTop(f: Piloted, way: T.Vector3): T.Vector3 {
   const own = f.q.clone().multiply(f.instrumentRotation),
     nose = new T.Vector3(0, f.rocketAxes ? 1 : 0, f.rocketAxes ? 0 : 1).applyQuaternion(own),
     up = new T.Vector3(0, f.rocketAxes ? 0 : 1, f.rocketAxes ? -1 : 0).applyQuaternion(own);
   // (To a port at the very tail the head turns to the side: up stays up.)
-  if (nose.dot(g.own.normal) > -0.99)
-    up.applyQuaternion(new T.Quaternion().setFromUnitVectors(nose, g.own.normal.clone().normalize()));
-  const left = up.dot(g.right),
+  if (nose.dot(way) > -0.99)
+    up.applyQuaternion(new T.Quaternion().setFromUnitVectors(nose, way.clone().normalize()));
+  return up;
+}
+/**
+ * The angle from the target port's top to the pilot's own, in the plane of the port, toward the pilot's left: the craft
+ * may face the port rolled any way. With the port on the nose up is where the navball has it; a port that looks
+ * elsewhere is looked through as if the head were turned there.
+ */
+export function pilotRoll(
+  f: Piloted,
+  g: {own: {normal: T.Vector3}; right: T.Vector3; top: T.Vector3}
+): number {
+  const up = turnedTop(f, g.own.normal),
+    left = up.dot(g.right),
     high = up.dot(g.top);
   return Math.hypot(left, high) > 0.1 ? Math.atan2(left, high) : 0;
 }

@@ -3,6 +3,7 @@
 // control and targeting, the navigation readout with the navball, and the lunar transfer guide. app.ts calls
 // mountWarpGuard and wireFlightHud at their original places (each handler of wireFlightHud is the only one of
 // its element and event). Calls up into app.ts through app-hooks. No import-time side effects.
+import {formatDuration} from './orbit-plan.js';
 import {chuteLetter, pushHelp, rcsState, spoilerLetter} from './rcs-keys.js';
 import {steeredDirection, steering} from './steered-attitude.js';
 import {announceWarp} from './warp-gate.js';
@@ -30,7 +31,7 @@ import type {Flight} from './core.js';
 import {currentFlight, flightCenter} from './current-flight.js';
 import {viewPoint} from './view-point.js';
 import {sceneCore, flightFocus, frame} from './scene.js';
-import {openTracking} from './tracking-recovery.js';
+import {openTracking} from './station-screen.js';
 import {updateDocking} from './docking-ui.js';
 import {physicsClock} from './flight-shared.js';
 import {allDebris} from './flight-visuals.js';
@@ -62,8 +63,7 @@ export function mountWarpGuard() {
   warpInspect.onclick = () => {
     const id = state.lastCoastBlocker?.vesselId;
     if (!id) return;
-    hooks.showCenter();
-    openTracking(id);
+    openTracking(id, warpInspect);
   };
   // Pointer and keyboard activation of flight controls must not leave fast physics
   // running while the pilot changes thrust, staging or attitude commands. Floating windows
@@ -129,6 +129,8 @@ function shortName(name: string): string {
   const piece = / \/ (分離 \d+)$/.exec(name)?.[1];
   return piece ? '切り離した「' + piece : '機体「' + playerName(name);
 }
+const forText = ({wait}: import('./coast-flight.js').CoastBlocker): string =>
+  wait !== undefined && wait >= 1 ? '（あと約' + formatDuration(wait) + '）' : '';
 /** Who holds up the time and until when, in one sentence that fits the line under the warp. */
 export function coastBlockerText(b: import('./coast-flight.js').CoastBlocker): string {
   const {near} = b,
@@ -136,14 +138,17 @@ export function coastBlockerText(b: import('./coast-flight.js').CoastBlocker): s
   if (!near)
     return b.vesselId === flown
       ? b.reason
-      : shortName(b.vesselName) + (HELD_UP[b.code ?? ''] ?? '」が動いているあいだは、50倍までです');
+      : shortName(b.vesselName) +
+          (HELD_UP[b.code ?? ''] ?? '」が動いているあいだは、50倍までです') +
+          forText(b);
   return (
     shortName(b.vesselId === flown ? (b.otherVesselName ?? '他の機体') : b.vesselName) +
     '」まで ' +
     Math.round(near.distance) +
     ' m。' +
     Math.ceil(near.clear / 10) * 10 +
-    ' m離れるまで50倍までです'
+    ' m離れるまで50倍までです' +
+    forText(b)
   );
 }
 export function showCoastBlocker(blocked: import('./coast-flight.js').CoastBlocker | null) {

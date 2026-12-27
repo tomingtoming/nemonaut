@@ -966,8 +966,9 @@ export const airlessGLSL = `
   vec3 toPlanet=normalize(planetRel-rel);
   colour+=albedo*vec3(.5,.7,1.)*(.012*(1.-dot(sunDir,toPlanet))*max(dot(N,surfaceRotation*toPlanet),0.)+.0015);
   // An eye used to the dark: from orbit the night side is a dim ground under the craft, not a hole in the
-  // stars. Nothing of it where the sun shines.
-  colour+=albedo*vec3(.6,.74,1.)*(.22*(1.-smoothstep(-.12,.02,dot(p,sunF)))*(.35+.65*max(dot(N,V),0.)));
+  // stars. It gives way to the sun as that grows.
+  float sunned=SUN_L*lookGain.x*.5*(level+sqrt(level*level+.012))*smoothstep(-.015,.03,dot(p,sunF));
+  colour+=albedo*vec3(.6,.74,1.)*(beside(.22,sunned)*(.35+.65*max(dot(N,V),0.)));
   vec3 trans,haze=scatter(-planetRel,rd,dist,sunDir,trans);
   // (Azuki's moons, seen from under its dust.)
   outgoingLight=(colour*trans+haze*skyGain)*throughDust.w+throughDust.rgb;
@@ -989,6 +990,10 @@ export const craterGLSL = `${airlessParsGLSL}
 uniform vec2 bodyAlbedo,bodyLoose;uniform vec3 bodyTintA,bodyTintB;uniform vec4 bodyTintC;
 // The sun's direction along the ground (unit, noise frame) and the tangent of its height: set before craters().
 vec3 crSun,crUp;float crTan,crEye;
+// What is left of the light an eye used to the dark sees by night, beside the sun's on level ground: the two together
+// never fall below the night's. (Taken away by the height of the sun it was gone before the sun had come, and a black
+// belt ran round every moon between day and night.)
+float beside(float night,float sun){return night*night/(night+max(sun,0.));}
 #ifdef GROUND_DETAIL
 // A relief tile laid turned by r (a rotation whose rows are 3-4-5 fractions: the tile still wraps with the
 // detail origin if its size divides 640 m), and its slope in body-fixed axes.

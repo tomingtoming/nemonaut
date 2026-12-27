@@ -51,7 +51,7 @@ test('the controls panel lists G (touch: the gear button) only for craft with re
   assert.match(row(vesselControls(preset('plane'), {touch: true})).how, /「ギア上げ」「ギア下げ」/);
   for (const kind of ['rover', 'rocket', 'sub'])
     assert.equal(row(vesselControls(preset(kind))), undefined, kind);
-  const camera = vesselControls(preset('rocket')).find(r => r.action === 'カメラを機体に合わせる');
+  const camera = vesselControls(preset('rocket')).find(r => r.action === '視点を替える');
   assert.equal(camera.how, 'V', 'flight framing moved from F to V (F is for the flaps, 9d)');
 });
 

@@ -32,7 +32,13 @@ import {hasVacuumEngine} from './engine-medium.js';
 import {floatingWindow, type FloatingWindow} from './floating-window.js';
 import {acceptsFlightKey} from './flight-keyboard.js';
 import {onInstrumentTick, refreshInstruments} from './instrument-tick.js';
-import {TOUCHDOWN, landingSettings, setLanding, type LandingSettings} from './lander-settings.js';
+import {
+  TOUCHDOWN,
+  landingHere,
+  landingSettings,
+  setLanding,
+  type LandingSettings
+} from './lander-settings.js';
 import {LandingRefusal, nearestReach} from './landing-reach.js';
 import {pickGround, pickingGround, registerGroundMarks, type GroundMark} from './landing-map.js';
 import {
@@ -195,7 +201,7 @@ export function mountRocketLanding(
     const now = performance.now();
     if (expected?.flight === f && now - looked < LOOK_EVERY) return expected;
     looked = now;
-    const settings = landingSettings(f);
+    const settings = landingHere(f);
     try {
       if (byCapsule(f)) {
         const {plan} = CapsuleLanding.plan(f, settings),
@@ -244,6 +250,7 @@ export function mountRocketLanding(
   };
   const change = (f: Flight, settings: Partial<LandingSettings>): void => {
     try {
+      // (A target elsewhere is kept when only the speed is changed.)
       setLanding(f, {...landingSettings(f), ...settings});
       if (messageOf === f) message = '';
     } catch (e) {
@@ -255,7 +262,7 @@ export function mountRocketLanding(
   };
   /** The landing gave the vessel back: say why, here until the next start and on the indicator. */
   const ended = (f: Flight, reason: string, done = false) => {
-    const {target} = landingSettings(f),
+    const {target} = landingHere(f),
       where = done ? placeText(touchedDown(f, target)) : '';
     if (pilot) burntAside(f, pilot.spent);
     if (done || f.crashed) forgetPlansAside(f);
@@ -290,7 +297,7 @@ export function mountRocketLanding(
       done
         ? {done}
         : {
-            resume: () => engage(f, !!landingSettings(f).target, true),
+            resume: () => engage(f, !!landingHere(f).target, true),
             resumable: () => getState().flight === f && !f.crashed && !f.landed
           }
     );
@@ -348,7 +355,7 @@ export function mountRocketLanding(
   };
   /** Starts the landing from the state the vessel is in; returns '' or why it does not. */
   const engage = (f: Flight, aimed: boolean, fallback = false): string => {
-    const settings = {...landingSettings(f), ...(aimed ? {} : {target: null})};
+    const settings = {...landingHere(f), ...(aimed ? {} : {target: null})};
     try {
       if (aimed && !settings.target) throw Error('目標地点を決めてください（地図で選ぶ・場所・緯度と経度）');
       const next: LandingPilot = byCapsule(f) ? new CapsuleLanding() : new RocketLanding(),
@@ -386,7 +393,7 @@ export function mountRocketLanding(
   /** Moves a target that is out of reach to the nearest ground the craft can land on. */
   const reach = (f: Flight) => {
     const {near} = look(f),
-      settings = landingSettings(f),
+      settings = landingHere(f),
       {target} = settings;
     if (!near || !target) return;
     const found = nearestReach(target, near, place => {
@@ -438,10 +445,17 @@ export function mountRocketLanding(
     sheet.open = !touch;
     pickGround(point => {
       root.body.classList.remove('ground-picking');
-      if (point && current() === f) change(f, {target: point});
+      if (point && current() === f) {
+        change(f, {target: point});
+        if (!landingHere(f).target) {
+          message = bodyById(point.body).name + 'の目標は、着いてから使います';
+          messageOf = f;
+        }
+      }
       // On a phone the end of this very tap would fall on whatever opens under the finger.
       if (!touch) sheet.open = true;
-      else if (point) told = {text: TARGET_SET, until: performance.now() + 8000};
+      else if (point)
+        told = {text: messageOf === f && message ? message : TARGET_SET, until: performance.now() + 8000};
       refresh();
     });
     root.body.classList.add('ground-picking');
@@ -629,7 +643,7 @@ export function mountRocketLanding(
       update() {
         const f = current();
         if (!f) return;
-        const settings = landingSettings(f),
+        const settings = landingHere(f),
           own = pilot?.owner === f ? pilot : null,
           point = settings.target,
           grounded = f.landed || !!f.telemetry.groundContact,
@@ -730,7 +744,7 @@ export function mountRocketLanding(
   const idle = (f: Flight, grounded: boolean): string =>
     f.crashed ? '機体損傷' : grounded ? '地上にいます' : '待機';
   const forecastNow = (f: Flight): LandingForecastView | null =>
-    pilot?.owner === f ? pilotForecast(pilot, landingSettings(f).target) : look(f).view;
+    pilot?.owner === f ? pilotForecast(pilot, landingHere(f).target) : look(f).view;
   // Among the map's panels: the window lies under the map.
   const mapPanel = root.createElement('details'),
     summary = root.createElement('summary');
@@ -830,9 +844,14 @@ export function mountRocketLanding(
   registerGroundMarks(() => {
     const f = current();
     if (!f) return [];
+    // On the map a target at another body is seen too, on that body.
     const {target} = landingSettings(f),
       own = pilot?.owner === f ? pilot : null,
-      forecast = own ? pilotForecast(own, target) : views.some(seen) && !f.landed ? look(f).view : null,
+      forecast = own
+        ? pilotForecast(own, landingHere(f).target)
+        : views.some(seen) && !f.landed
+          ? look(f).view
+          : null,
       wait = forecast ? forecast.touchdown - f.universalTime : NaN,
       marks: GroundMark[] = [],
       near = !!target && !!forecast?.place && forecast.miss < 3000;

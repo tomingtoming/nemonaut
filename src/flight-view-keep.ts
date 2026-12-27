@@ -7,7 +7,8 @@ import {bodyUp} from './celestial.js';
 import {viewPoint} from './view-point.js';
 import {keepWindowPlaces} from './floating-window.js';
 import {showInspector} from './overlay-panels.js';
-import {sceneCore} from './scene.js';
+import {behindView} from './behind-view.js';
+import {lookFromBehind, sceneCore} from './scene.js';
 /** The windows a flight ends with, and the button that opens each. */
 const WINDOWS = [
   ['.maneuverWindow', '#openManeuverAutopilot'],
@@ -39,6 +40,8 @@ export function keepFlightView(): () => void {
     level = upright(bodyUp(center, flight.universalTime)).invert(),
     target = controls.target.clone().sub(center).applyQuaternion(level),
     eye = camera.position.clone().sub(controls.target).applyQuaternion(level),
+    behind = behindView.following,
+    away = camera.position.distanceTo(controls.target),
     forgetPlaces = keepWindowPlaces();
   return () => {
     const next = state.flight;
@@ -48,6 +51,10 @@ export function keepFlightView(): () => void {
       controls.target.copy(target).applyQuaternion(turn).add(at);
       camera.position.copy(eye).applyQuaternion(turn).add(controls.target);
       controls.update();
+      if (behind) {
+        lookFromBehind();
+        camera.position.sub(controls.target).setLength(away).add(controls.target);
+      }
       const details = document.querySelector<HTMLDetailsElement>('#flightSystems');
       if (details && !touch) details.open = systems;
       if (inspector && !touch) showInspector();

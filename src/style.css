@@ -85,9 +85,9 @@ dialog[open]{animation:dialogIn var(--dur-panel) var(--ease)}
 @keyframes dialogIn{from{opacity:0;transform:translateY(8px) scale(.985)}}
 dialog h2{font-size:var(--t-xl);margin:0 var(--s6) var(--s3) 0}
 /* The close button has a column of its own beside the text, which scrolls (the controls list is long). */
-#modal[open]:not(.trackingDialog){display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr) auto;overflow:hidden;padding-right:var(--s2)}
-#modal:not(.trackingDialog)>#modalBody{grid-area:1/1;overflow:auto;min-height:0;padding-right:var(--s2)}
-#modal:not(.trackingDialog)>.close{position:static;grid-area:1/2;align-self:start;margin:-10px 0 0;background:var(--surface-raised);border-color:var(--line)}
+#modal[open]{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr) auto;overflow:hidden;padding-right:var(--s2)}
+#modal>#modalBody{grid-area:1/1;overflow:auto;min-height:0;padding-right:var(--s2)}
+#modal>.close{position:static;grid-area:1/2;align-self:start;margin:-10px 0 0;background:var(--surface-raised);border-color:var(--line)}
 dialog p{color:var(--text-2);line-height:1.8;font-size:var(--t-sm)}
 #modal h3{font-size:var(--t-md);font-weight:600;margin:var(--s5) 0 0;color:var(--text);padding-bottom:var(--s1);border-bottom:1px solid var(--line)}
 .close{position:absolute;right:var(--s3);top:var(--s3);width:36px;height:36px;padding:0;border-color:transparent;background:transparent;font-size:20px;line-height:1;border-radius:var(--r-pill)}
@@ -861,27 +861,9 @@ body.paused #flightGoal{visibility:hidden}
 .centerFacilityCard h2{font-size:var(--t-xl);font-weight:600;margin:0 0 var(--s1)}
 .centerFacilityCard p{font-size:var(--t-sm);line-height:1.7;margin:0;color:var(--text-2)}
 body.at-center #modal{z-index:30}
-#modal.trackingDialog{width:min(1100px,94vw);max-width:1100px}
-.trackingDialog #modalBody{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(260px,1fr);column-gap:20px}
-.trackingDialog #modalBody>.eyebrow,.trackingDialog #modalBody>h2,.trackingDialog #modalBody>p{grid-column:1/-1}
-.trackingDialog #trackingMapHost{grid-column:1;min-width:0}
-.trackingDialog #trackingRows{grid-column:2;max-height:58vh;overflow:auto;padding:4px}
-.trackingMap{border:1px solid var(--line);padding:var(--s3);background:var(--surface-sunken);border-radius:var(--r-md);margin:var(--s4) 0}
-.trackingMap canvas{display:block;width:100%;height:auto;cursor:pointer}
-.trackingMapControls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
-.trackingMapControls label{display:flex;align-items:center;gap:8px;font-size:var(--t-xs)}
-.trackingMapControls input{width:90px}
-.trackingMap small{font-size:var(--t-xs);color:var(--text-2);line-height:1.7}
-.trackingMapLegend{color:var(--text);font-size:var(--t-sm)}
-.trackingDialog .facilityRow{border:1px solid var(--line);border-left:3px solid var(--vessel-color);border-radius:var(--r-md);padding:var(--s3);margin:var(--s2) 0}
-.trackingDialog .facilityRow strong{color:var(--vessel-color)}
-.trackingDialog .selectedVessel{background:var(--surface-raised);outline:1px solid var(--vessel-color)}
-.trackingDialog .facilityRow{cursor:pointer}
 .facilityActions{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--s2)}
 .facilityActions button{margin:0}
 .facilityActions button.primary{order:-1;padding-left:16px;padding-right:16px}
-.trackingDialog #modalBody{grid-template-rows:auto auto auto minmax(0,1fr)}
-.trackingDialog .trackingMap{margin:var(--s3) 0 0}
 
 /* ── 6. Orbit map ──────────────────────────────────────────────────────────────────────────────── */
 #orbitOverlay{position:fixed;z-index:1000;inset:0;background:#03070e;overflow:hidden}
@@ -1301,18 +1283,6 @@ body.touch #toolbarMore>select{max-width:none}
   body.touch #placement{top:calc(var(--bar-h) + 58px);left:calc(var(--edge-l) + var(--lib-w) + 8px);right:calc(var(--edge-r) + var(--dock-w) + 8px);max-width:none}
   /* A sheet takes the right 45 %: the palette steps aside so the craft stays in view. */
   body.touch.sheet-open:not(.flying) #library{visibility:hidden}
-  /* Tracking: the whole screen, the map beside the list; the list scrolls inside. */
-  body.touch #modal.trackingDialog{width:100vw;max-width:none;height:100dvh;max-height:none;margin:0;padding:10px 14px 10px max(14px,env(safe-area-inset-left,0px));border:0;border-radius:0;overflow:hidden}
-  body.touch .trackingDialog #modalBody{height:100%;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);column-gap:12px}
-  body.touch .trackingDialog #modalBody>.eyebrow,body.touch .trackingDialog #modalBody>p{display:none}
-  body.touch .trackingDialog #modalBody>h2{margin:0 0 6px;font-size:var(--t-lg);line-height:36px}
-  body.touch .trackingDialog #trackingMapHost{grid-row:2;min-height:0;overflow:hidden auto}
-  body.touch .trackingDialog .trackingMap{margin:0;padding:6px}
-  body.touch .trackingDialog .trackingMap small,body.touch .trackingDialog .trackingMapControls label{display:none}
-  body.touch .trackingDialog .trackingMapControls{margin-top:6px;gap:6px}
-  body.touch .trackingDialog #trackingRows{grid-row:2;max-height:none;min-height:0;overflow:hidden auto;padding:1px 2px 28px;-webkit-mask-image:linear-gradient(#000 calc(100% - 28px),#0000);mask-image:linear-gradient(#000 calc(100% - 28px),#0000)}
-  body.touch .trackingDialog .facilityRow{margin:0 0 8px}
-  body.touch .trackingDialog .close{top:6px;right:max(8px,env(safe-area-inset-right,0px));width:44px;height:44px}
   /* Centre: the column in two columns, the facility card beside it. */
   body.touch .centerSidebar{width:min(560px,68vw);padding:10px 16px 28px var(--edge-l);display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:min-content;align-content:start;gap:var(--s2)}
   body.touch .centerSidebar>*{max-width:none}
@@ -1430,7 +1400,6 @@ body.touch #toolbarMore>select{max-width:none}
   body.touch.at-center #audioButton{bottom:auto;top:8px}
   #orbitOverlay .mapHeader h2{display:none}
   #orbitCaution{max-width:230px}
-  .trackingDialog #modalBody{display:block}.trackingDialog #trackingRows{max-height:none;overflow:visible}
   dialog{padding:var(--s5) var(--s4)}
   .examplegrid{grid-template-columns:1fr}
   .helpgrid{grid-template-columns:1fr;gap:2px var(--s3)}.helpgrid b{margin-top:var(--s2)}
@@ -2181,32 +2150,114 @@ body.touch .mapVesselCard{overflow:hidden auto;overscroll-behavior:contain}
 /* Upright and low: an open card gets the line of the clocks, as an open sheet does. */
 @media(orientation:portrait) and (max-height:800px){body.touch #orbitOverlay:has(.mapVesselCard:not([hidden])) .mapClocks{display:none}}
 
-/* ── Clearing away many craft at once (tracking-recovery.ts) ── */
-/* Opaque, and the strip over it too: the rows run under it. */
-.cleanupBar{position:sticky;top:-4px;z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:-4px -4px var(--s2);padding:8px 4px;background:#111b22;border-bottom:1px solid var(--line)}
-.choosing .cleanupBar{box-shadow:0 -28px 0 #111b22}
-button+.cleanupBar{margin-top:8px}
-.cleanupBar [hidden],.cleanupBar[hidden]{display:none!important}
-.cleanupBar button{margin:0}
-.cleanupBar>b{flex:1 1 auto;font-variant-numeric:tabular-nums}
-.cleanupPicks{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px}
-.cleanupPicks button{padding:5px 10px;font-size:var(--t-xs);border-radius:var(--r-pill)}
-.cleanupPicks button[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-hi)}
-.cleanupTick,.cleanupTag{display:none}
-.choosing .facilityRow{position:relative;padding:8px 10px 8px 48px!important;margin:4px 0!important;min-height:44px;user-select:none;-webkit-user-select:none}
-.choosing .facilityRow.chosen{background:var(--accent-soft);outline:1px solid var(--accent-line)}
-.choosing .facilityRow:not(.chosen).selectedVessel{background:none;outline:0}
-.choosing :is(.facilityActions,.nameField .pencil),.choosing .facilityRow p~p{display:none}
-.choosing .facilityRow p{margin:2px 0 0}
-.choosing .cleanupTick{display:block;position:absolute;left:14px;top:50%;width:20px;height:20px;margin:-10px 0 0}
-.choosing .cleanupTag{display:inline-block;margin-top:4px;padding:1px 8px;border:1px solid var(--warn);border-radius:var(--r-pill);color:var(--warn);font-size:var(--t-xs)}
+/* ── The tracking station: a screen of its own, the map and the list of all craft (station-screen.ts) ── */
+#station{position:fixed;inset:0;z-index:26;display:grid;grid-template:auto minmax(0,1fr)/minmax(0,1fr) minmax(340px,400px);background:#03070e}
+#station[hidden],#station [hidden]{display:none!important}
+.at-station #audioButton{visibility:hidden!important}
+.stationHead{display:flex;align-items:center;gap:var(--s4);padding:var(--edge-t) var(--s4) var(--s2) var(--edge-l);background:var(--surface-sunken);border-bottom:1px solid var(--line)}
+.stationHead h1{font-size:var(--t-xl)}
+.stationHead p{display:flex;gap:var(--s3);margin:0;color:var(--text-3);font-variant-numeric:tabular-nums}
+.stationBack::before{content:'';display:inline-block;width:8px;height:8px;margin:0 8px 1px 2px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(45deg)}
+.stationField{position:relative;grid-area:2/1;min-width:0;min-height:0;overflow:hidden}
+.stationField canvas{position:absolute;inset:0;display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+.stationTools{position:absolute;top:var(--s3);left:var(--edge-l);display:flex;gap:var(--s1);padding:5px;background:var(--surface-panel);border:1px solid var(--line);border-radius:var(--r-lg)}
+.stationTools button{padding:6px 12px;background:transparent;border-color:transparent;font-weight:600}
+.stationTools button[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent-line)}
+.stationTools .stationZoom{padding:6px 10px;font-size:var(--t-lg);line-height:1.1}
+.stationChoices{position:absolute;display:flex;flex-direction:column;gap:2px;max-height:min(300px,80%);max-width:260px;overflow:auto;padding:5px;background:var(--surface-panel);border:1px solid #ffe27a88;border-radius:var(--r-lg);box-shadow:var(--shadow-panel)}
+.stationChoices button{flex:none;text-align:left;background:transparent;border-color:transparent;overflow-wrap:anywhere}
+.stationSide{grid-area:1/2/3/3;display:flex;flex-direction:column;min-height:0;background:#131c23;border-left:1px solid var(--line)}
+.stationGrip{display:none}
+.stationBar{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-height:44px;padding:var(--edge-t) var(--edge-r) var(--s2) var(--s4)}
+.stationSearch{flex:1 1 60px;padding:8px 10px}
+.stationBar h2,.stationMany,.stationSide>:not(.stationList){flex:none}
+.choosing .stationBar{display:none}
+/* Every body's craft can come to the top of the list. */
+.stationList>section:last-child{min-height:100%}
+.stationCleaning{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:var(--s2) var(--edge-r) var(--s2) var(--s4);background:var(--surface-raised)}
+.stationCleaning>b{flex:1 1 auto;font-variant-numeric:tabular-nums}
+.stationPicks{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px}
+.stationPicks button{padding:5px 10px;font-size:var(--t-xs);border-radius:var(--r-pill)}
+.stationCleaning>button.primary::first-letter{text-transform:uppercase}
+.stationNotice{margin:0;padding:var(--s2) var(--edge-r) var(--s2) var(--s4);color:var(--warn);font-size:var(--t-xs)}
+.stationNotice button{display:block;margin-top:6px}
+.stationList{flex:1 1 0;min-height:0;overflow:hidden auto;overscroll-behavior:contain;padding:0 0 env(safe-area-inset-bottom,0px)}
+.stationBody{position:sticky;top:0;z-index:1;display:flex;width:100%;gap:var(--s2);align-items:baseline;padding:7px var(--edge-r) 7px var(--s4);border:0;border-radius:0;background:#1a252d;font-weight:700;text-align:left}
+.stationBody small,.stationFold small{color:var(--text-3);font-size:var(--t-xs);font-weight:400}
+.stationRow{border-bottom:1px solid #ffffff12}
+.stationRow.open{background:#ffe27a12;box-shadow:inset 3px 0 #ffe27a}
+.stationRow.chosen{background:var(--accent-soft)}
+.stationPick{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px var(--s2);width:100%;padding:8px var(--edge-r) 8px 32px;border:0;border-radius:0;background:none!important;text-align:left}
+.stationPick:hover{background:#ffffff0a!important}
+.stationPick:active:not(:disabled){transform:none}
+.stationPick:focus-visible,.stationBody:focus-visible,.stationFold:focus-visible{outline-offset:-2px}
+.stationPick::before{content:'';position:absolute;left:var(--s4);top:14px;width:8px;height:8px;border-radius:50%;background:var(--state)}
+.stationPick>input{position:absolute;left:10px;top:50%;width:18px;height:18px;margin:0!important;transform:translateY(-50%);pointer-events:none}
+.choosing .stationPick{padding-left:40px}
+.choosing .stationPick::before{display:none}
+.stationName{display:flex;align-items:baseline;gap:6px;min-width:0;color:var(--text);font-size:var(--t-md)}
+.stationName b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.stationName i{flex:none;padding:0 6px;border:1px solid var(--line-strong);border-radius:var(--r-pill);color:var(--text-2);font-size:11px;font-style:normal}
+.choosing .guarded .stationName i{border-color:var(--warn);color:var(--warn)}
+.stationState{color:var(--state);font-weight:600;text-align:right}
+.stationAbout,.stationNext{color:var(--text-3);font-size:var(--t-xs)}
+.stationAbout{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stationNext{color:var(--text-2);text-align:right;font-variant-numeric:tabular-nums}
+.stationNext.late,.stationWarn{color:var(--warn)}
+.stationHold{grid-column:1/-1;color:var(--warn);font-size:var(--t-xs)}
+.stationFold{display:flex;gap:var(--s2);align-items:baseline;width:100%;padding:8px var(--edge-r) 8px 32px;border:0;border-bottom:1px solid #ffffff12;border-radius:0;background:none!important;color:var(--text-2)!important;text-align:left;position:relative}
+.stationFold:disabled{opacity:1}
+.stationFold::before{content:'';position:absolute;left:17px;top:13px;border:solid transparent;border-width:4px 0 4px 6px;border-left-color:currentColor}
+.stationFold[aria-expanded=true]::before{transform:rotate(90deg)}
+.stationDetails{padding:0 var(--edge-r) var(--s3) 32px}
+.stationRow{position:relative}
+.stationRename{position:absolute;top:4px;left:var(--behind);max-width:none}
+.stationRename .nameShown{padding:6px 8px}
+.stationRename .nameShown>span{display:none}
+.stationRename .pencil{margin:0}
+.stationRename:has(input:not([hidden])){left:26px;right:var(--edge-r);z-index:1}
+.stationRow.open .stationName b{margin-right:26px}
+body.touch .stationRename{top:0}
+body.touch .stationRename .nameShown{min-width:44px;justify-content:center;align-items:flex-start;padding-top:12px}
+body.touch .stationRow.open .stationName b{margin-right:40px}
+.stationHolding{margin:0 var(--edge-r) var(--s2) var(--s4);border-color:var(--warn);background:var(--warn-soft);color:var(--warn);font-weight:600;text-align:left}
+.stationFold em{color:var(--warn);font-size:var(--t-xs);font-style:normal}
+.stationDetails .mapRows{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:2px 10px;margin:4px 0 var(--s2)}
+.stationDetails .mapRows dd{text-align:left}
+.stationDetails .mapRows dd[data-row=orbit]{grid-column:2/-1}
+.stationDetails p{margin:0 0 var(--s2);font-size:var(--t-xs)}
+.stationActions{display:flex;flex-wrap:wrap;gap:6px}
+.stationActions button{padding:7px 10px}
+.stationEmpty{padding:var(--s4);color:var(--text-2)}
 .cleanupNames{max-height:30vh;overflow:auto;color:var(--warn)}
-body.touch .cleanupBar button{min-height:44px}
-body.touch .cleanupPicks button{font-size:var(--t-sm);padding:5px 12px}
+body.touch :is(.stationTools button,.stationTools select,.stationBack,.stationMany,.stationCleaning button,.stationActions button,.stationNotice button,.stationHolding,.stationChoices button,.stationBody,.stationFold,.stationSearch){min-height:44px;font-size:var(--t-sm)}
+body.touch .stationSearch,body.touch .stationTools select{font-size:16px}
+body.touch :is(.stationTools button){min-width:44px}
+body.touch :is(.stationBody,.stationFold){align-items:center}
+body.touch .stationFold::before{top:18px}
+body.touch .stationBack kbd{display:none}
 /* One row on a phone; what does not fit is scrolled to. */
-body.touch .cleanupPicks{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;width:100%;flex:none;box-sizing:border-box;padding-right:22px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),#0000);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),#0000)}
-body.touch .cleanupPicks button{flex:none}
-.cleanupBar>button.primary::first-letter{text-transform:uppercase}
+body.touch .stationPicks{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;width:100%;padding-right:22px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 22px),#0000);mask-image:linear-gradient(90deg,#000 calc(100% - 22px),#0000)}
+body.touch .stationPicks button{flex:none}
+@media(max-height:560px){
+  #station{grid-template-columns:minmax(0,1fr) minmax(300px,44%)}
+  .stationHead{padding-bottom:4px;padding-top:max(4px,env(safe-area-inset-top,0px));gap:var(--s3)}
+  .stationHead h1{font-size:var(--t-lg)}
+  .stationHead p{display:none}
+  .stationBar{padding-top:max(4px,env(safe-area-inset-top,0px));padding-bottom:4px}
+}
+/* Upright on a phone the list is a sheet under the map; its grip makes it tall. */
+@media(orientation:portrait) and (max-width:700px){
+  #station{grid-template:auto minmax(0,1fr) var(--sheet)/minmax(0,1fr)}
+  .stationHead{padding-bottom:6px}
+  .stationHead h1{font-size:var(--t-lg);white-space:nowrap}
+  .stationHead p{display:none}
+  .stationField{grid-area:2/1}
+  .stationSide{grid-area:3/1;border-left:0;border-top:1px solid var(--line);overflow:hidden}
+  .stationGrip{display:block;flex:none;height:28px;padding:0;border:0;background:none!important;touch-action:none}
+  .stationGrip::before{content:'';display:block;width:44px;height:5px;margin:0 auto;border-radius:3px;background:var(--line-strong)}
+  .stationBar{padding-top:0}
+}
 /* ── The flight screen on a phone: nothing stands on anything else (tools/overlaps.mjs) ── */
 /* The console: the speed and the ball, the throttle under them, the heading under that; right of them every
    switch in one grid, 44 px each, as many columns as the craft needs. */

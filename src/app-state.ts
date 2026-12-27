@@ -35,6 +35,8 @@ export type AppState = {
   practiceSession: PracticeSession | null;
   activeFlightName: string;
   atCenter: boolean;
+  /** The tracking station lies over the space centre (atCenter is true as well). */
+  atStation: boolean;
   centerReady: boolean;
   parkedWorld: SavedWorld | null;
   centerView: SpaceCenter | null;
@@ -79,6 +81,7 @@ export const state: AppState = {
   practiceSession: null,
   activeFlightName: '',
   atCenter: true,
+  atStation: false,
   centerReady: false,
   parkedWorld: null,
   centerView: null,

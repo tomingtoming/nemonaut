@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {preset} from '../dist/catalog.js';
-import {MOON, PRIMARY} from '../dist/celestial.js';
+import {MOON, PRIMARY, bodyState} from '../dist/celestial.js';
 import {groundPicked, pickGround, pickingGround} from '../dist/landing-map.js';
 import {centerOfMass} from '../dist/center-of-mass.js';
 import {advanceChain} from '../dist/chain-flight.js';
@@ -12,7 +12,7 @@ import {addLater, planCount, startChain} from '../dist/maneuver-chain.js';
 import {createManeuverNode} from '../dist/maneuver-node.js';
 import {maneuverPreview} from '../dist/maneuver.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
-import {landingSettings, setLanding} from '../dist/lander-settings.js';
+import {landingHere, landingSettings, setLanding} from '../dist/lander-settings.js';
 import {
   landingPhase,
   landingRows,
@@ -303,6 +303,22 @@ test('places on the ground: units, distances, the vessel below, bad values', () 
     {body: 'moon', latitude: NaN, longitude: 0}
   ])
     assert.equal(validPoint(bad), null);
+});
+test('a target at another body is none where the craft is, and stands again there', () => {
+  const f = craft('lander', f => orbit(f, MOON, 15000));
+  try {
+    const target = ground(MOON, 5, 6);
+    setLanding(f, {target, touchdown: 1.1});
+    assert.deepEqual(landingHere(f), {target, touchdown: 1.1});
+    const there = f.pos.clone();
+    f.pos.copy(bodyState(PRIMARY, f.universalTime).position).add(new T.Vector3(0, PRIMARY.radius + 90000, 0));
+    assert.deepEqual(landingHere(f), {target: null, touchdown: 1.1});
+    assert.deepEqual(landingSettings(f).target, target);
+    f.pos.copy(there);
+    assert.deepEqual(landingHere(f).target, target);
+  } finally {
+    f.dispose();
+  }
 });
 test('the target and the touchdown speed are saved with the vessel; older saves and other builds do without', () => {
   const f = craft('lander', f => orbit(f, MOON, 15000));

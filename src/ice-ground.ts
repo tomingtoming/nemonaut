@@ -330,8 +330,13 @@ export const iceGLSL = `
   }
 #endif
   // Light of the planet, and an eye used to the dark (as on the Moon).
-  colour+=base*vec3(.5,.7,1.)*(.03*(1.-dot(sunDir,toPlanet))*max(dot(N,planetF),0.)+.002);
-  colour+=mix(base,vec3(.02,.22,.26),seams.x)*vec3(.52,.76,1.)*(.22*(1.-smoothstep(-.12,.02,up))*(.35+.65*max(dot(N,V),0.)));
+  // From far a dark ball; near the ground enough to land by.
+  float even=(up+.075)/1.075,sunned=SUN_L*lookGain.x*.5*(even+sqrt(even*even+.006))*open;
+  // The planet's light gives the land form, not brightness: a lighter middle of the night would leave a dark ring round it.
+  float dark=mix(.055,.2,1.-smoothstep(8000.,70000.,crEye)),over=dot(p,planetF),moonlit=.4*(1.-dot(sunDir,toPlanet))*smoothstep(0.,.3,over);
+  float form=mix(.35+.65*max(dot(N,V),0.),max(dot(N,planetF),0.)/max(over,.2),moonlit);
+  colour+=base*vec3(.5,.7,1.)*.002;
+  colour+=mix(base,vec3(.02,.22,.26),seams.x)*vec3(.52,.76,1.)*(beside(dark,sunned)*form);
   vec3 trans,haze=scatter(-planetRel,rd,dist,sunDir,trans);
   outgoingLight=colour*trans+haze*skyGain;
 }

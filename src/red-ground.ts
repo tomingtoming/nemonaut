@@ -146,8 +146,8 @@ export const redGLSL = `
   float open=.55+.45*dot(N,p);
   vec3 colour=ground*(sun*lit*shadow*pits+(sky*open+vec3(.36,.17,.08)*SUN_L*.12*max(mu,0.)*(1.-open)*2.)*(.6+.4*pits));
   // Night: from orbit a dim ground, not a hole; near it enough to see by where one lands, on dark lava too.
-  float close=1.-smoothstep(8000.,90000.,eyeHigh-high);
-  colour+=mix(ground,vec3(.2,.17,.16),.45*close)*vec3(.6,.66,.85)*(mix(.1,.85,close)*(1.-smoothstep(-.14,.03,mu))*(.35+.65*max(dot(N,V),0.)));
+  float close=1.-smoothstep(8000.,90000.,eyeHigh-high),sunned=dot(sun*max(mu,0.)+sky,vec3(.3333));
+  colour+=mix(ground,vec3(.2,.17,.16),.45*close)*vec3(.6,.66,.85)*(beside(mix(.1,.85,close),sunned)*(.35+.65*max(dot(N,V),0.)));
   float veil=dustVeil(eyeHigh,high,dist);
   colour=mix(colour,dustGlow(rd,upW)*SUN_L*DUST_LIGHT,veil);
   // (No way from here passes through the home planet's air.)

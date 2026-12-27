@@ -4,7 +4,14 @@ import * as T from 'three';
 import {AZUKI, ICE_MOON, MOON, OBORO, PRIMARY} from '../dist/bodies.js';
 import {bodyState, sunward} from '../dist/celestial.js';
 import {FlightScenery, moonMaterial, surfaceMaterial} from '../dist/flight-scenery.js';
-import {DETAIL_PERIOD, planetGLSL, skyFragmentGLSL} from '../dist/surface-shaders.js';
+import {
+  airlessGLSL,
+  craterGLSL,
+  DETAIL_PERIOD,
+  planetGLSL,
+  skyFragmentGLSL
+} from '../dist/surface-shaders.js';
+import {redGLSL} from '../dist/red-ground.js';
 import {ICE_PERIOD, iceGLSL} from '../dist/ice-ground.js';
 import {center, PLANET} from '../dist/planet.js';
 const SUN_DIRECTION = sunward();
@@ -109,6 +116,29 @@ test('The home planet takes the ground tiles on medium and high only', () => {
     assert.equal(!!shader.uniforms.earthMap, tier !== 'low', tier);
     material.dispose();
   }
+});
+test('Between day and night the light never falls below that of the night', () => {
+  // What the shaders of all bodies without a thick sky take for the light of an eye used to the dark (tools/
+  // terminator-check.mjs measures the pictures themselves).
+  const body = craterGLSL.match(/float beside\(float night,float sun\)\{return ([^;]+);\}/)?.[1];
+  assert.ok(body);
+  const beside = new Function(
+    'night',
+    'sun',
+    `return ${body.replaceAll('max(', 'Math.max(').replaceAll('0.)', '0)')};`
+  );
+  for (const night of [0.055, 0.2, 0.22, 0.85]) {
+    let before = night;
+    for (let sun = 0; sun < 6; sun += 0.01) {
+      const both = sun + beside(night, sun);
+      assert.ok(both >= before - 1e-9, `night ${night}, sun ${sun}`);
+      before = both;
+    }
+    assert.ok(Math.abs(beside(night, 0) - night) < 1e-12);
+    assert.ok(beside(night, 6) < 0.13 * night, 'and none is left by day');
+  }
+  for (const [name, source] of Object.entries({airlessGLSL, iceGLSL, redGLSL}))
+    assert.match(source, /beside\([^;]*sunned\)/, name);
 });
 test('No shader raises less than zero to a power', () => {
   // The product of two unit vectors may round to more than 1: straight up, 1 - |dot| was a hair below zero and the

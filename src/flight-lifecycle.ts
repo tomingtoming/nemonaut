@@ -35,6 +35,7 @@ import {flightPanels, partWindowPanels} from './flight-panels.js';
 import {dockingPilot} from './docking-ui.js';
 import {autopilotStatus, noteAutopilotStart} from './autopilot-status.js';
 import {updateInfo} from './info-hub.js';
+import {leftBehind} from './let-go.js';
 import {parachuteVisuals, debrisVisuals, exhaust} from './flight-visuals.js';
 import {showCoastBlocker, updateDebrisList, updateNavigation} from './flight-hud.js';
 // 精密操縦 lives in its button, whose click handler (flight-controls-ui.ts) switches it.
@@ -181,7 +182,8 @@ export function syncFlightControls() {
 }
 export function switchVessel(target: Flight) {
   try {
-    const next = selectVessel(currentFlight(), target),
+    const left = state.practiceSession ? null : leftBehind(currentFlight()),
+      next = selectVessel(currentFlight(), target),
       blueprint = state.parts;
     keys.clear();
     const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels();
@@ -196,7 +198,12 @@ export function switchVessel(target: Flight) {
     syncFlightControls();
     const control = currentFlight().parts.find(p => spec(p).control);
     if (!control) throw Error('操縦する部品が見つかりません');
-    notify('操縦対象を変更しました · ' + spec(control).name);
+    notify(
+      '操縦対象を変更しました · ' +
+        spec(control).name +
+        (left ? '\n' + left.text + (left.urgent ? '。もどるには、もう一度その機体に切り替えます' : '') : ''),
+      left?.urgent ? 'warn' : ''
+    );
   } catch (e) {
     notify(errorMessage(e));
   }

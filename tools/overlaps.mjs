@@ -1,7 +1,7 @@
 // What covers what: drives the built game to the states of a screen at several sizes, in both languages, and
 // reports every control and every word that something else lies on, controls too small for a finger, and texts
 // that run out of their box. The pictures of a finding are kept; nothing found, exit 0.
-// Usage: node tools/overlaps.mjs [--screens=flight,map,workshop] [--states=pad,orbit] [--sizes=740x360,1600x900]
+// Usage: node tools/overlaps.mjs [--screens=flight,map,workshop,station] [--states=pad,orbit] [--sizes=740x360,1600x900]
 //          [--langs=ja,en] [--out=artifacts/overlaps] [--dist=dist] [--target=40] [--shots] [--list]
 //   NODE_PATH must reach a `playwright` package, as for tools/ui-shots.mjs. dist must be built.
 //   A size with a side under 600 px is a phone (touch), any other a desktop with a mouse.
@@ -20,7 +20,7 @@ const args = process.argv.slice(2),
   option = name => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3),
   dist = path.resolve(root, option('dist') ?? 'dist'),
   out = path.resolve(root, option('out') ?? 'artifacts/overlaps'),
-  screens = (option('screens') ?? 'flight,map,workshop').split(','),
+  screens = (option('screens') ?? 'flight,map,workshop,station').split(','),
   only = option('states')?.split(','),
   sizes = (option('sizes') ?? '915x412,740x360,412x915,360x740')
     .split(',')
@@ -95,6 +95,27 @@ const WORLDS = {
     void worldFromFlight;
     return JSON.stringify(gameRecord({world: near, draft: game.workshop}));
   },
+  // Craft at three bodies, with what one of them dropped.
+  fleet: () =>
+    world(
+      [
+        ['sport-jet', 'スポーツ機', 'runway'],
+        ['research-ship', '調査船', 'water'],
+        ['scout-rover', '探検車', 'moon-surface'],
+        ['space-tug', 'モナカ測量機', 'moon-orbit'],
+        ['oboro-probe', 'シラタマ周回機', 'icemoon-orbit'],
+        ['scout-rover', '探検車 2号', 'icemoon-surface'],
+        ['moon-expedition', 'モナカ探検船 1号', 'orbit']
+      ],
+      f => {
+        f.throttle = 0;
+        f.stageNext();
+        steps(f, 1);
+        f.stageNext();
+        f.throttle = 0;
+        steps(f, 10);
+      }
+    ),
   // A few seconds before the ground.
   falling: () =>
     world([['sport-jet', 'スポーツ機', 'drop']], f => {
@@ -243,7 +264,33 @@ const hall = (run = () => {}, undo) => ({
   },
   undo
 });
+const stationed = (run = () => {}, undo) => ({
+  world: 'fleet',
+  run: async h => {
+    if (await h.page.evaluate(() => document.getElementById('station')?.hidden !== false)) {
+      await h.press('#centerTracking');
+      await h.arrived();
+      await h.wait(1500);
+    }
+    await run(h);
+    await h.wait(600);
+  },
+  undo
+});
 const STATES = {
+  station: {
+    station: stationed(),
+    chosen: stationed(h => h.press('.stationRow:nth-of-type(2) .stationPick')),
+    body: stationed(h => h.press('.stationList section:nth-of-type(2) .stationBody')),
+    debris: stationed(h => h.press('.stationFold')),
+    clearing: stationed(
+      async h => {
+        await h.press('.stationMany');
+        await h.press('.stationPicks button:not(:disabled)');
+      },
+      h => h.page.keyboard.press('Escape')
+    )
+  },
   flight: {
     pad: flying('pad'),
     padMessage: flying('pad', say),
@@ -572,6 +619,8 @@ function look([touch, target]) {
         );
       });
     },
+    /** The heading of a list that stays at its top: rows run under it as they do under the list's edge. */
+    heading = e => getComputedStyle(e.closest('button') ?? e).position === 'sticky',
     /** What lies on `e` within `r`, or null. */
     cover = (e, r, box) => {
       const w = r.width,
@@ -593,6 +642,7 @@ function look([touch, target]) {
         if (!at || at === e || e.contains(at) || at.contains(e)) continue;
         // (The hint of a placement is read while a window stands open beside it: it has to keep clear of that.)
         if (at.closest(passing) && !e.closest(passing) && !e.closest('#placement')) continue;
+        if (heading(at)) return null;
         const label = at.closest('label');
         if (label && (label.contains(e) || e.contains(label))) continue;
         return at;
@@ -609,7 +659,8 @@ function look([touch, target]) {
         : [...document.querySelectorAll('#orbitOverlay,#autopilotBar,#toast')],
     all = selector => roots.flatMap(r => [...r.querySelectorAll(selector)]);
   for (const e of all('button,select,summary,input,textarea,a[href]')) {
-    if (!visible(e)) continue;
+    // (The tick of a row is a picture of what the whole row is.)
+    if (!visible(e) || e.getAttribute('aria-hidden') === 'true') continue;
     const r = e.getBoundingClientRect(),
       box = room(e);
     if (
@@ -657,6 +708,9 @@ function look([touch, target]) {
     for (const b of controls.slice(i + 1)) {
       if (a.e.contains(b.e) || b.e.contains(a.e)) continue;
       if (!!a.e.closest(passing) !== !!b.e.closest(passing)) continue;
+      if (heading(a.e) || heading(b.e)) continue;
+      // The pencil stands on its row, behind the name (whose words are looked at below).
+      if (b.e.closest('.stationRename') && a.e.parentElement === b.e.closest('.stationRow')) continue;
       if (Math.min(a.right, b.right) - Math.max(a.left, b.left) < 3) continue;
       if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) < 3) continue;
       const [circle, box] = a.round ? [a, b] : [b, a];

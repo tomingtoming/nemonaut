@@ -34,7 +34,6 @@ export function reportFailure(msg: string) {
   else notify(msg);
 }
 export function showModal(html: string) {
-  $('#modal', 'dialog').classList.remove('trackingDialog');
   $('#modalBody', 'div').innerHTML = html;
   const modal = $('#modal', 'dialog');
   modal.showModal();

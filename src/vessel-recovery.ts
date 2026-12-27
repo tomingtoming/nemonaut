@@ -41,6 +41,8 @@ export interface RecoveryStatus {
   bodyId: string;
   action: string;
   reason: string;
+  /** It floats on the sea, still or not. */
+  afloat: boolean;
 }
 export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
   const motion = relativeMotion(v.pos, v.vel, v.universalTime),
@@ -82,7 +84,8 @@ export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
           : '着地・静止'
         : v.landed || afloat
           ? '動いている'
-          : '飛行中'
+          : '飛行中',
+    afloat
   };
 }
 

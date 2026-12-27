@@ -120,6 +120,10 @@ export class BodyView {
   /** The view has gone to the skyline on this way down. */
   private settled = false;
   private turn: {from: Vector3; to: Vector3; start: number; seconds: number} | null = null;
+  /** The view is as the player has turned it. */
+  get players(): boolean {
+    return this.own;
+  }
   /** The player turns the view. */
   turned(now: number): void {
     this.touched = now;

@@ -23,7 +23,7 @@ test('the rover lists driving, steering and the brake, and no throttle or Space'
   assert.equal(row(rows, 'ブレーキ').how, 'B');
   assert.equal(row(rows, '全推力 / 停止'), undefined, 'no engine, no throttle row');
   assert.ok(!actions(rows).some(a => /次段|始動/.test(a)), 'nothing to stage on a wheels-only rover');
-  for (const a of ['一時停止', '軌道マップ', 'カメラを機体に合わせる']) assert.ok(row(rows, a), a);
+  for (const a of ['一時停止', '軌道マップ', '視点を替える']) assert.ok(row(rows, a), a);
 });
 test('the rocket lists throttle, the Space start and attitude, and no driving', () => {
   const rows = vesselControls(preset('rocket'));

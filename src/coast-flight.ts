@@ -24,10 +24,11 @@ import {pendingBurns, type BurnScheduleVessel} from './burn-schedule.js';
 import * as T from 'three';
 import {spec} from './catalog.js';
 import {isParked, type ParkedVessel} from './ground-rest.js';
+import {LEFT_FAR, atRestAlone, endOf, fallAt, fallOf, setDown, type Fall} from './left-alone.js';
 import {settleChutes, type ParachuteState} from './recovery.js';
 import {partCenter} from './aero.js';
 export {isParked} from './ground-rest.js';
-import {fleet, type FleetNode} from './fleet.js';
+import {canControl, fleet, type FleetNode} from './fleet.js';
 import {PRIMARY, hasAir} from './bodies.js';
 import {named} from './body-names.js';
 import {nearEdges} from './coast-orbit.js';
@@ -97,6 +98,8 @@ export interface CoastBlocker {
   scheduledTime: number | null;
   /** Of a proximity: how far apart the two are (m), how fast they close in (m/s, negative: they part) and from what distance the rails carry them. */
   near?: {distance: number; closing: number; clear: number};
+  /** Seconds until it is over, where that can be told: a fall that ends, two that part. */
+  wait?: number;
 }
 /** A wreck without failure dynamics: carried along the surface/orbit with its attitude frozen. */
 interface FrozenCoastUpdate extends FrozenSurfaceState {
@@ -119,8 +122,20 @@ interface LiveCoastUpdate {
   observations: ObservationMap;
   orbit: OrbitState;
 }
+/** A vessel nobody flies on its way down (left-alone.ts). */
+interface FallingCoastUpdate {
+  kind: 'falls';
+  v: CoastVessel;
+  fall: Fall;
+}
 export interface CoastOptions {
   input?: boolean;
+  /**
+   * Vessels nobody flies hold the time no longer than they must (left-alone.ts): what rests rests, and what falls far
+   * from the flown craft follows a way down that is worked out once. `kept`: those that are looked at or aimed at.
+   * Left out, every vessel keeps its full claim to the physics.
+   */
+  alone?: {kept: ReadonlySet<object>};
   maxSteps?: number;
   /**
    * Whether this burn plan (a vessel's `maneuver` or `transferGuide`) no longer stops the coast. Given, a plan
@@ -141,6 +156,12 @@ export interface CoastResult {
   reason: string | null;
   blocker: CoastBlocker | null;
   remaining: number;
+  /** With `alone`: vessels whose way down ended; those that are broken no longer belong to the world. */
+  ended?: LeftEnd[];
+}
+export interface LeftEnd {
+  vesselId: string;
+  fall: Fall;
 }
 
 const zero = new T.Vector3(),
@@ -251,6 +272,16 @@ function blocker(
 export function coastBlocker(root: CoastVessel, options: CoastOptions = {}): CoastBlocker | null {
   return worldCoastBlocker(fleet(root), root.universalTime, root, options);
 }
+/** How long a fall that holds the time still lasts, worked out anew every few seconds of it. */
+const lasting = new WeakMap<CoastVessel, {made: number; end: number}>();
+function fallLasts(v: CoastVessel): number {
+  let known = lasting.get(v);
+  if (!known || Math.abs(v.universalTime - known.made) > 5) {
+    known = {made: v.universalTime, end: endOf(fallOf(v, canControl(v)))};
+    lasting.set(v, known);
+  }
+  return Math.max(0, known.end - v.universalTime);
+}
 /** Metres kept free around two vessels on rails, and the least step (s) worth taking there. */
 const CLEARANCE = 100,
   LEAST_STEP = 0.05;
@@ -284,18 +315,43 @@ function watched(
     (steered(a) || steered(b))
   );
 }
+/** Seconds of a step in which a vessel nobody flies may cross the edge of a sphere of influence. */
+const EDGE_STEP = 1;
+const girth = (v: CoastVessel): number =>
+  v.parts.reduce(
+    (r, p) => Math.max(r, partCenter(p).distanceTo(v.stats.com) + Math.hypot(...spec(p).size) / 2),
+    0
+  );
+/** Two that need no watch where vessels go their way alone: neither is flown, or a dropped piece drifts away from the flown one. */
+function passes(
+  a: CoastVessel,
+  b: CoastVessel,
+  active: CoastVessel,
+  alone: NonNullable<CoastOptions['alone']>
+): boolean {
+  const other = a === active ? b : b === active ? a : null;
+  if (!other || goesAlone(other, active, alone)) return true;
+  if (alone.kept.has(other) || other.parts.some(p => spec(p).control)) return false;
+  const {distance, closing} = separation(a, b);
+  return closing <= 0 && distance > girth(a) + girth(b);
+}
 /** With a long stride only the flown craft is watched, and for others that can be flown: a dropped stage goes by untouched. */
 const meetsPilot = (a: CoastVessel, b: CoastVessel, active: CoastVessel): boolean =>
   (a === active || b === active) && [a, b].every(v => v === active || v.parts.some(p => spec(p).control));
 /** The vessel too near for the rails right now, which only the first coast step would find out; else null. */
-export function coastProximity(root: CoastVessel): CoastBlocker | null {
+export function coastProximity(root: CoastVessel, alone?: CoastOptions['alone']): CoastBlocker | null {
   const vessels = fleet(root);
   for (let i = 0; i < vessels.length; i++)
     for (let j = i + 1; j < vessels.length; j++) {
       const [a, b] = [vessels[i], vessels[j]];
-      if (!watched(a, b, root, stillFor(root))) continue;
+      if ((alone && passes(a, b, root, alone)) || !watched(a, b, root, stillFor(root, alone))) continue;
       const {step, ...near} = separation(a, b);
-      if (step < LEAST_STEP) return {...blocker('他機体への接近', a, 'proximity', b), near};
+      if (step < LEAST_STEP)
+        return {
+          ...blocker('他機体への接近', a, 'proximity', b),
+          near,
+          ...(near.closing < -0.01 && {wait: (near.clear - near.distance) / -near.closing})
+        };
     }
   return null;
 }
@@ -337,6 +393,30 @@ export function enginesPush(v: DrivenVessel): boolean {
     ).values()
   ].some(force => force > 0);
 }
+/** The way down each vessel nobody flies is on, for as long as nothing else moves it. */
+const falls = new WeakMap<CoastVessel, {fall: Fall; at: T.Vector3}>();
+/** Whether a vessel nobody flies is far enough from the flown one, and nobody's business, to go its way alone. */
+const goesAlone = (v: CoastVessel, active: CoastVessel, alone: CoastOptions['alone']): boolean =>
+  !!alone && v !== active && !alone.kept.has(v) && v.pos.distanceTo(active.pos) > LEFT_FAR;
+const followed = (v: CoastVessel): Fall | null => {
+  const known = falls.get(v);
+  return known && known.at.distanceToSquared(v.pos) < 1 && endOf(known.fall) > v.universalTime
+    ? known.fall
+    : null;
+};
+/** The way down a vessel is on that nobody flies, begun where its orbit ends; null while its orbit carries it. */
+function fallsNow(v: CoastVessel): Fall | null {
+  const known = followed(v);
+  if (known) return known;
+  const limit = coastStepLimit(center(v), v.vel, v.universalTime, {margin: 1, surfaceMargin: 1});
+  if (limit.reason !== 'surface' || limit.dt >= LEAST_STEP) return null;
+  const fall = fallOf(v, canControl(v));
+  falls.set(v, {fall, at: v.pos.clone()});
+  return fall;
+}
+/** An engine that is left running far away is shut; a solid motor burns out first. */
+const shuts = (v: CoastVessel): boolean =>
+  !v.parts.some(p => spec(p).solidMotor && v.started && v.active.has(p.id) && (v.fuel.get(p.id) || 0) > 0);
 function throttleBlocksCoast(v: CoastVessel, active: CoastVessel, still: boolean): boolean {
   // Keep the pilot's cutoff requirement. Any other vessel may keep the throttle it was left with (a capsule
   // that came home behind its last engine): only an engine that pushes needs physics, and, on a vessel that
@@ -369,11 +449,17 @@ function atRest(v: CoastVessel): boolean {
   );
 }
 /** Whether a vessel stands still for the coast: the flown one strictly, any other as `atRest` says. */
-const stillFor = (active: CoastVessel) => (v: CoastVessel) => (v === active ? isParked(v) : atRest(v));
+const stillFor = (active: CoastVessel, alone?: CoastOptions['alone']) => (v: CoastVessel) =>
+  v === active
+    ? isParked(v)
+    : atRest(v) || (!!alone && !followed(v) && atRestAlone(v, goesAlone(v, active, alone)));
 /** isParked, evaluated at most once per vessel until `clear` (a coast step reads it up to five times). */
-function parkedMemo(active: CoastVessel): {(v: CoastVessel): boolean | undefined; clear(): void} {
+function parkedMemo(
+  active: CoastVessel,
+  alone: CoastOptions['alone']
+): {(v: CoastVessel): boolean | undefined; clear(): void} {
   const known = new Map<CoastVessel, boolean | undefined>(),
-    still = stillFor(active);
+    still = stillFor(active, alone);
   const parked = (v: CoastVessel): boolean | undefined => {
     if (!known.has(v)) known.set(v, still(v));
     return known.get(v);
@@ -381,7 +467,14 @@ function parkedMemo(active: CoastVessel): {(v: CoastVessel): boolean | undefined
   return Object.assign(parked, {clear: () => known.clear()});
 }
 /** How far from the ground a vessel's rails end, and with a long stride how they are laid (coast-orbit.ts). */
-function marginsFor(v: CoastVessel, active: CoastVessel, stride: number): CoastStepLimitOptions {
+function marginsFor(
+  v: CoastVessel,
+  active: CoastVessel,
+  stride: number,
+  alone?: CoastOptions['alone']
+): CoastStepLimitOptions {
+  // Nobody has to be given room to brake in what goes its way alone.
+  if (goesAlone(v, active, alone)) return {margin: 1, surfaceMargin: 1, longest: stride, settled: true};
   if (stride <= 5) return {surfaceMargin: coastSurfaceMargin(v)};
   return {
     ...{longest: stride, settled: true},
@@ -395,39 +488,103 @@ function worldCoastBlocker(
   vessels: readonly CoastVessel[],
   universalTime: number,
   active: CoastVessel,
-  {input = false, passed, stride = 5}: CoastOptions = {},
-  parked: (v: CoastVessel) => boolean | undefined = stillFor(active)
+  {input = false, passed, stride = 5, alone}: CoastOptions = {},
+  parked: (v: CoastVessel) => boolean | undefined = stillFor(active, alone)
 ): CoastBlocker | null {
   if (input) return blocker('操作中', active, 'input');
   for (const v of vessels) {
     if (v.universalTime !== universalTime) return blocker('機体の共通時刻が不一致', v, 'clock');
     if (v.crashed && !v.failureDynamics) continue;
-    if (throttleBlocksCoast(v, active, !!parked(v))) return blocker('スロットルが入ったまま', v, 'thrust');
+    const lone = goesAlone(v, active, alone);
+    if (!(lone && shuts(v)) && throttleBlocksCoast(v, active, !!parked(v)))
+      return blocker('スロットルが入ったまま', v, 'thrust');
     if (
       [...v.thermal.values()].some(
-        s => (s.failed && !v.failureDynamics) || !Number.isFinite(s.temperature) || s.temperature < 3
+        s => (s.failed && !v.failureDynamics && !lone) || !Number.isFinite(s.temperature) || s.temperature < 3
       )
     )
       return blocker('熱状態を確認してください', v, 'thermal');
-    if (parked(v)) continue;
+    if (parked(v) || (lone && fallsNow(v))) continue;
     const limit = coastStepLimit(center(v), v.vel, v.universalTime, {
       deadline: deadline(v, passed),
-      ...marginsFor(v, active, stride)
+      ...marginsFor(v, active, stride, alone)
     });
-    if (limit.dt < 0.05)
-      return blocker(
-        (limit.reason &&
-          {surface: '大気・地表への接近', soi: edgeName(v), maneuver: '予定噴射の直前'}[limit.reason]) ||
-          '通常物理が必要',
-        v,
-        limit.reason
-      );
+    if (limit.dt < 0.05 && !(lone && limit.reason === 'soi'))
+      return {
+        ...blocker(
+          (limit.reason &&
+            {surface: '大気・地表への接近', soi: edgeName(v), maneuver: '予定噴射の直前'}[limit.reason]) ||
+            '通常物理が必要',
+          v,
+          limit.reason
+        ),
+        ...(alone && v !== active && limit.reason === 'surface' && {wait: fallLasts(v)})
+      };
   }
   return null;
 }
 
+/** Carries a vessel along its way down to `time`; at its end it stands or floats there, or it is told to be broken. */
+function follow(v: CoastVessel, fall: Fall, time: number, dt: number, ended: LeftEnd[]): void {
+  const {body, end} = fall,
+    over = endOf(fall) <= time + 1e-6,
+    at = over && end === 'leaves' ? coastFrom(fall, time) : fallAt(fall, time);
+  v.universalTime = time;
+  v.time += dt;
+  v.lastThrust = 0;
+  v.engineThrust.clear();
+  v.rcsJets = [];
+  // Its parachutes are where they are on that way: the flight's own steps may have to go on from there.
+  const {status, fraction} = fallAt(fall, time).chute;
+  if (status !== 'cut')
+    for (const s of v.chutes?.values() ?? [])
+      if (s.status !== 'cut' && s.status !== 'landed') Object.assign(s, {status, fraction});
+  if (over && (end === 'stands' || end === 'floats')) {
+    const down = setDown(v, at.position, time, body, end === 'floats');
+    v.pos.copy(down.pos);
+    v.q.copy(down.q);
+    v.omega.copy(down.omega);
+    v.holdQ?.copy(down.q);
+    v.vel.copy(surfaceVelocity(center(v), time, body));
+    v.landed = end === 'stands';
+    v.landedTime = end === 'stands' ? 1 : 0;
+    if (v.chutes) settleChutes(v.chutes);
+  } else {
+    v.pos.copy(at.position).sub(v.stats.com.clone().applyQuaternion(v.q));
+    v.vel.copy(at.velocity);
+    v.landed = false;
+    v.landedTime = 0;
+  }
+  v.orbit = bodyOrbitState(center(v), v.vel, time);
+  if (over) {
+    falls.delete(v);
+    if (end !== 'leaves') ended.push({vesselId: v.vesselId, fall});
+  } else falls.set(v, {fall, at: v.pos.clone()});
+}
+/** Out of the air again: from there its new orbit carries it. */
+function coastFrom(fall: Fall, time: number): BodyState {
+  const out = endOf(fall),
+    at = fallAt(fall, out);
+  return time > out ? coastDrift(at.position, at.velocity, out, time - out) : at;
+}
 export function coastEligibility(root: CoastVessel, options?: CoastOptions): string | null {
   return coastBlocker(root, options)?.reason ?? null;
+}
+/**
+ * Lane D, for the tracking station: every craft besides the flown one that would hold up fast time, by its id, and why.
+ * Each is asked alone; two that are only too near each other are not among them.
+ */
+export function coastHolds(root: CoastVessel & {vesselId: string}): Map<string, CoastBlocker> {
+  const holds = new Map<string, CoastBlocker>();
+  for (const v of fleet(root)) {
+    // (Of a plan of another craft whose time has passed nothing is expected any more.)
+    const held =
+      v === root
+        ? null
+        : worldCoastBlocker([v], root.universalTime, root, {passed: () => false, alone: {kept: new Set()}});
+    if (held) holds.set(v.vesselId, held);
+  }
+  return holds;
 }
 
 // All vessels advance together or none do. SAS/RCS torques are suspended in
@@ -442,12 +599,14 @@ export function advanceCoastFleet(
   return advanceWorldCoast(fleet(root), root.universalTime, root.vesselId, requested, options);
 }
 export function advanceWorldCoast(
-  vessels: readonly CoastVessel[],
+  all: readonly CoastVessel[],
   universalTime: number,
   activeVesselId: string,
   requested: number,
-  {input = false, maxSteps = 64, passed, stride = 5}: CoastOptions = {}
+  {input = false, maxSteps = 64, passed, stride = 5, alone}: CoastOptions = {}
 ): CoastResult {
+  let vessels = all;
+  const ended: LeftEnd[] = [];
   const active = vessels.find(v => v.vesselId === activeVesselId);
   if (
     !active ||
@@ -466,10 +625,12 @@ export function advanceWorldCoast(
   if (!(stride >= 5) || !Number.isFinite(stride)) throw Error('時間加速の要求が不正です');
   const far = stride > 5;
   // Vessel state changes only where the updates are applied below; the memo is cleared there.
-  const parkedOf = parkedMemo(active);
+  const parkedOf = parkedMemo(active, alone);
+  if (alone)
+    for (const v of vessels) if (v.throttle > 0 && goesAlone(v, active, alone) && shuts(v)) v.throttle = 0;
   let advanced = 0,
     steps = 0,
-    blocked = worldCoastBlocker(vessels, universalTime, active, {input, passed, stride}, parkedOf),
+    blocked = worldCoastBlocker(vessels, universalTime, active, {input, passed, stride, alone}, parkedOf),
     reason = blocked?.reason ?? null;
 
   while (!reason && advanced < requested && steps < maxSteps) {
@@ -480,11 +641,20 @@ export function advanceWorldCoast(
       near: CoastBlocker['near'];
     for (const v of vessels) {
       if ((v.crashed && !v.failureDynamics) || parkedOf(v)) continue;
+      const lone = goesAlone(v, active, alone),
+        fall = lone ? fallsNow(v) : null;
+      if (fall) {
+        // Its end falls on the end of a step.
+        dt = Math.min(dt, Math.max(LEAST_STEP, endOf(fall) - v.universalTime));
+        continue;
+      }
       const limit = coastStepLimit(center(v), v.vel, v.universalTime, {
         requested: dt,
         deadline: deadline(v, passed),
-        ...marginsFor(v, active, stride)
+        ...marginsFor(v, active, stride, alone)
       });
+      // Over the edge of a sphere of influence it goes in a stride: a second about the wrong body bends no path.
+      if (lone && limit.reason === 'soi') limit.dt = Math.max(limit.dt, Math.min(dt, EDGE_STEP));
       if (limit.dt < dt) {
         dt = limit.dt;
         limiting = limit.reason;
@@ -497,6 +667,7 @@ export function advanceWorldCoast(
       for (let j = i + 1; j < vessels.length; j++) {
         const a = vessels[i],
           b = vessels[j];
+        if (alone && passes(a, b, active, alone)) continue;
         if (!watched(a, b, active, parkedOf) || (far && !meetsPilot(a, b, active))) continue;
         const apart = separation(a, b);
         if (apart.step < dt) {
@@ -533,8 +704,10 @@ export function advanceWorldCoast(
       break;
     }
     // Compute on copies first: a failed propagation cannot split fleet clocks.
-    const updates = vessels.map((v): FrozenCoastUpdate | LiveCoastUpdate => {
+    const updates = vessels.map((v): FrozenCoastUpdate | LiveCoastUpdate | FallingCoastUpdate => {
       if (v.crashed && !v.failureDynamics) return {kind: 'frozen', v, ...frozenSurfaceState(v, time, dt)};
+      const fall = goesAlone(v, active, alone) && !parkedOf(v) ? fallsNow(v) : null;
+      if (fall) return {kind: 'falls', v, fall};
       const c = center(v),
         parked = parkedOf(v),
         body = referenceBody(c, time),
@@ -622,6 +795,10 @@ export function advanceWorldCoast(
     });
     for (const u of updates) {
       const v = u.v;
+      if (u.kind === 'falls') {
+        follow(v, u.fall, end, dt, ended);
+        continue;
+      }
       v.pos.copy(u.pos);
       v.vel.copy(u.vel);
       v.universalTime = end;
@@ -665,11 +842,13 @@ export function advanceWorldCoast(
         engine: 'Kepler coast'
       };
     }
+    if (ended.length)
+      vessels = all.filter(v => !ended.some(e => e.vesselId === v.vesselId && e.fall.end === 'broken'));
     parkedOf.clear();
     universalTime = end;
     advanced += dt;
     steps++;
-    blocked = worldCoastBlocker(vessels, universalTime, active, {passed, stride}, parkedOf);
+    blocked = worldCoastBlocker(vessels, universalTime, active, {passed, stride, alone}, parkedOf);
     reason = blocked?.reason ?? null;
   }
   return {
@@ -678,6 +857,7 @@ export function advanceWorldCoast(
     steps,
     reason,
     blocker: blocked,
-    remaining: Math.max(0, requested - advanced)
+    remaining: Math.max(0, requested - advanced),
+    ...(alone && {ended})
   };
 }

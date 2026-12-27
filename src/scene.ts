@@ -16,7 +16,9 @@ import {
 } from './camera-up.js';
 import {SUNLIGHT, faceSun} from './sunlight.js';
 import {bodyView, bodyViewOffset, highOver} from './body-view.js';
+import {groundHeight} from './terrain.js';
 import {chaseOffset, wayAhead} from './chase-view.js';
+import {behindDistance, behindView, pilotAxes, viewRound} from './behind-view.js';
 import {bodyAltitude, bodyUp, referenceBody} from './celestial.js';
 import {workshopFrame, type WorkshopFrame} from './workshop-layout.js';
 import {centreView} from './workshop-centre.js';
@@ -69,6 +71,8 @@ export type SelectionOverlays = {
 };
 /** Part id → its object under craftRoot (filled by rebuild and by the flight). */
 export const objects = new Map<string, T.Object3D>();
+/** So far (px) a pressed pointer moves before it is a drag of the view. */
+const DRAGGED = 4;
 /** The point the camera follows in flight. */
 export const flightFocus = new T.Vector3();
 let base: {
@@ -161,10 +165,26 @@ export function createView(viewport: HTMLElement): SceneCore {
     },
     true
   );
+  const held = new Map<number, number>();
   // The view the player turns is his: the game leaves it alone (body-view.ts).
   canvas.addEventListener('pointermove', e => {
-    if (state.flight && e.buttons) bodyView.turned(performance.now());
+    if (!state.flight || !e.buttons) return;
+    bodyView.turned(performance.now());
+    // Two fingers bring the view nearer; it goes on behind the craft. A trembling press does not end it either.
+    held.set(e.pointerId, (held.get(e.pointerId) ?? 0) + Math.abs(e.movementX) + Math.abs(e.movementY));
+    if (held.size > 1 || (held.get(e.pointerId) ?? 0) < DRAGGED) return;
+    viewRound.turned();
+    if (behindView.following) behindView.release();
   });
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel'] as const)
+    window.addEventListener(
+      type,
+      e => {
+        if (type === 'pointerdown' && e.target === canvas) held.set(e.pointerId, 0);
+        else held.delete(e.pointerId);
+      },
+      true
+    );
   let hangar = hangarEnvironment(renderer);
   scene.environment = hangar;
   // The hall's map is lost with the WebGL context; rebuilt when the context comes back.
@@ -378,6 +398,7 @@ export function workshopShot(direction: T.Vector3): {
 /** Frames the craft: in the workshop from the opening view, in flight from where it is best seen. */
 export function frame() {
   const {camera, controls, craftRoot} = sceneCore();
+  behindView.clear();
   setCameraUp(state.flight ? bodyUp(flightCenter(), state.flight.universalTime) : new T.Vector3(0, 1, 0));
   if (!state.flight) {
     // (The line of sight stands in the middle of the free part: workshop-centre.ts.)
@@ -458,4 +479,28 @@ export function frame() {
           : flightViewOffset(distance, up, SUNLIGHT, size.y, onPad)
     );
   controls.update();
+}
+/** The view from behind the craft, which then goes with it (behind-view.ts). */
+export function lookFromBehind(): void {
+  const {camera, controls} = sceneCore(),
+    f = state.flight;
+  if (!f) return;
+  followed.settle();
+  flightFocus.copy(viewPoint(f));
+  controls.target.copy(flightFocus);
+  behindView.start(f);
+  // The loop puts the eye there before the next picture; it keeps the distance from here.
+  const {ahead} = pilotAxes(f),
+    time = f.universalTime,
+    stand = (beside: boolean) =>
+      camera.position
+        .copy(flightFocus)
+        .addScaledVector(ahead, -behindDistance(f, camera.fov, camera.aspect, beside)),
+    body = referenceBody(flightFocus, time);
+  // A rocket on the ground is seen from its side until it has climbed.
+  if (
+    bodyAltitude(stand(false), time, body) < groundHeight(camera.position, time, body) &&
+    bodyAltitude(flightFocus, time, body) > 0
+  )
+    stand(true);
 }

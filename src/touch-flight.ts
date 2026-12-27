@@ -84,7 +84,7 @@ const BUTTONS: readonly (readonly [
   group: 'roll' | 'main' | 'rcs'
 ])[] = [
   // The workshop's ⊙ is hidden in flight; this one sits in the roll row, which has room in both orientations.
-  [cameraFrameKey, '⊙', 'カメラを機体に合わせる', 'roll'],
+  [cameraFrameKey, '⊙', '視点を替える：機体の全体 / 真後ろから', 'roll'],
   [rollKeys[0], '↺', '左にロール', 'roll'],
   [rollKeys[1], '↻', '右にロール', 'roll'],
   [throttleKeys[0], '全推力', 'スロットル全開', 'main'],

@@ -11,6 +11,7 @@ import {
   StandingWarp
 } from './warp-refusal.js';
 import {groundTurn} from './chase-view.js';
+import {behindView, viewRound} from './behind-view.js';
 import {BurnCourtesy} from './burn-courtesy.js';
 import {airEntry, airLead, AirStop} from './air-entry.js';
 import {setWarpGate, announceRefusal, announceWarp, warpNews, warpRefusedAt} from './warp-gate.js';
@@ -120,7 +121,14 @@ import {keys, physicsClock, gameAudio as flightAudio} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
 import {updateInfo} from './info-hub.js';
 import {showCanopy} from './fallen-canopy.js';
-import {parachuteVisuals, allDebris, updateDebrisVisuals, controlName} from './flight-visuals.js';
+import {
+  parachuteVisuals,
+  allDebris,
+  forgetDebrisVisuals,
+  updateDebrisVisuals,
+  controlName
+} from './flight-visuals.js';
+import {keptVessels, letGo} from './let-go.js';
 import {
   coastBlockerText,
   showCoastBlocker,
@@ -156,6 +164,28 @@ function unseen(): (id: string) => boolean {
     ? [state.flight, ...allDebris(state.flight)].map(f => hiddenIn(f.parts))
     : [hiddenIn(state.parts)];
   return id => inside.some(ids => ids.has(id));
+}
+let behindAt = 0;
+/** The eye goes on behind the craft, over the ground, at the distance the player has chosen. */
+function followBehind(f: ReturnType<typeof currentFlight>, now: number): void {
+  const {camera, controls} = sceneCore(),
+    time = f.universalTime,
+    body = referenceBody(flightFocus, time),
+    over = (at: T.Vector3) =>
+      bodyAltitude(at, time, body) - (overWater(at, time, body) ? 0 : groundHeight(at, time, body)),
+    // Under water the view goes down with the craft.
+    dived = over(flightFocus) < 0,
+    distance = camera.position.distanceTo(controls.target),
+    seen = behindView.step(
+      f,
+      Math.min(0.1, (now - behindAt) / 1000),
+      distance,
+      offset => dived || over(offset.add(flightFocus)) > Math.max(CAMERA_GROUND_MARGIN, camera.near * 2)
+    );
+  if (!seen) return;
+  setCameraUp(seen.up);
+  controls.target.copy(flightFocus);
+  camera.position.copy(flightFocus).add(seen.offset);
 }
 /** What the translation keys do now: whether H and N push, and which way is up for the pilot at the port. */
 function translationNow(f: ReturnType<typeof currentFlight>): {ahead: boolean; roll: number} {
@@ -215,6 +245,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     viewedAt = 0;
   /** After the rails refused, automatic warp steps for a while (auto-warp.ts). */
   const rails = new RailsRetry();
+  /** The warp that another craft holds up, to go back to. */
+  let wish: {level: number; asked: number} | null = null;
   /** Why they refused. */
   let railsWhy = '';
   /** The plan 「噴射前まで加速」 was on its way to at the last frame. */
@@ -282,7 +314,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     }
     if (state.atCenter) {
       state.last = now;
-      state.centerView?.render();
+      if (!state.atStation) state.centerView?.render();
       pictureShown();
       return;
     }
@@ -372,12 +404,14 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
               touch: document.body.classList.contains('touch')
             }),
           // The piloted vessel's plans have their stop above; another vessel's stop the coast once.
+          // What nobody flies far away, or lies at rest, does not hold the time (left-alone.ts).
+          alone = {kept: keptVessels(flown)},
           passed = (plan: object) =>
             plan === flown.maneuver || plan === flown.transferGuide || courtesy.passed(plan),
           railsBlocker = () => {
-            const stop = coastBlocker(flown, {input, passed});
+            const stop = coastBlocker(flown, {input, passed, alone});
             if (stop) return stop.vesselId === coastAnchor(flown) ? stop.reason : coastBlockerText(stop);
-            const near = coastProximity(flown);
+            const near = coastProximity(flown, alone);
             return near ? coastBlockerText(near) : '';
           };
         setWarpGate(level =>
@@ -420,6 +454,16 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         // 「噴射前まで加速」 ended before the burn: that was the one stop.
         if (approaching && !warpingToBurn()) courtesy.announce(flown, ignitionIn);
         approaching = warpingToBurn();
+        // The warp another craft held up goes back to where it was.
+        if (wish && Number(hud.warp.value) !== 50) wish = null;
+        else if (wish && !waiting && now - wish.asked > 500) {
+          wish.asked = now;
+          if (!refusal(wish.level) && !railsBlocker()) {
+            hud.warp.value = String(wish.level);
+            announceWarp('');
+            wish = null;
+          }
+        }
         const wanted = Number(hud.warp.value);
         if (wanted <= 4 ? wanted > 1 && !!stopNow : !!refusal(wanted)) {
           announceRefusal('通常速度へ：', wanted);
@@ -456,9 +500,16 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
                 maxSteps: 64,
                 // From 100,000x on in long steps, on orbits that meet nothing (coast-flight.ts).
                 ...(selectedWarp > 10000 && {stride: 600}),
-                passed
+                passed,
+                alone
               }
             );
+            if (result.ended?.length) {
+              const told = letGo(flown, result.ended);
+              forgetDebrisVisuals(flown);
+              world.replace(flown);
+              if (told) notify(told);
+            }
             const blocked = showCoastBlocker(result.blocker);
             warpState = selectedWarp + '倍で加速中 · 向きは固定';
             if (result.reason) {
@@ -466,6 +517,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
               const fallback =
                 result.blocker && !refusal(50) ? coastFallback(result.blocker, coastAnchor(flown)) : 1;
               hud.warp.value = String(fallback);
+              // Held by another craft: back to what the player had as soon as that is over.
+              if (fallback === 50) wish = {level: selectedWarp, asked: now};
               // Longer each time they are refused at once: a craft that stays near does not make the warp flicker.
               railsWhy = result.reason;
               rails.refused(flown.vesselId, flown.universalTime, result.advanced);
@@ -502,23 +555,27 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
                 notify('ブレーキを解除しました');
               }
               world.replace(stepped);
-              world.step(step, {
-                ...manualTranslation(
-                  keys,
-                  stepped.rocketAxes,
-                  Number(hud.portPower.value) / 100,
-                  stepped.instrumentRotation,
-                  translationNow(stepped)
-                ),
-                precision: hud.precisionControl.getAttribute('aria-pressed') === 'true',
-                drive: pitch,
-                pitch,
-                yaw: yawCommand(keys, stepped.rocketAxes, onSteeredWheels(stepped)),
-                stabilizerTrim: keyAxis(keys, stabilizerTrimKeys),
-                roll: rollCommand(keys),
-                assemblyAttitude: autopilotCommands,
-                ...dockingCommands
-              });
+              world.step(
+                step,
+                {
+                  ...manualTranslation(
+                    keys,
+                    stepped.rocketAxes,
+                    Number(hud.portPower.value) / 100,
+                    stepped.instrumentRotation,
+                    translationNow(stepped)
+                  ),
+                  precision: hud.precisionControl.getAttribute('aria-pressed') === 'true',
+                  drive: pitch,
+                  pitch,
+                  yaw: yawCommand(keys, stepped.rocketAxes, onSteeredWheels(stepped)),
+                  stabilizerTrim: keyAxis(keys, stabilizerTrimKeys),
+                  roll: rollCommand(keys),
+                  assemblyAttitude: autopilotCommands,
+                  ...dockingCommands
+                },
+                alone.kept
+              );
               updateFlightChallenges();
               const stop =
                 selectedWarp > 1
@@ -636,6 +693,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       if (turn)
         for (const place of [camera.position, controls.target])
           place.sub(flightFocus).applyQuaternion(turn).add(flightFocus);
+      if (turn) behindView.carry(turn);
       camera.position.add(delta);
       controls.target.add(delta);
       flightFocus.copy(focus);
@@ -722,12 +780,14 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       hud.stage.disabled = true;
     }
     setCameraUp(
-      state.flight
-        ? bodyUp(
-            state.trackedDebris ? vesselCenter(state.trackedDebris) : flightCenter(),
-            state.flight.universalTime
-          )
-        : new T.Vector3(0, 1, 0)
+      state.flight && behindView.up && !state.trackedDebris
+        ? behindView.up
+        : state.flight
+          ? bodyUp(
+              state.trackedDebris ? vesselCenter(state.trackedDebris) : flightCenter(),
+              state.flight.universalTime
+            )
+          : new T.Vector3(0, 1, 0)
     );
     {
       const cameraDt = state.cameraKeyTime === null ? 0 : Math.min(0.1, (now - state.cameraKeyTime) / 1000);
@@ -735,10 +795,17 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       const view = cameraKeyView({center: state.atCenter, mapOpen: orbitMapOpen()});
       if (view === 'map') moveOrbitMapByKeys(cameraKeys, cameraDt);
       else if (view === 'scene') {
-        if (orbitByArrows(controls, cameraKeys, cameraDt)) bodyView.turned(now);
+        if (orbitByArrows(controls, cameraKeys, cameraDt)) {
+          bodyView.turned(now);
+          viewRound.turned();
+          if (behindView.following) behindView.release();
+        }
         zoomByKeys(controls, cameraKeys, cameraDt);
       }
     }
+    if (state.trackedDebris) behindView.clear();
+    // While it goes with the craft no other view comes by itself.
+    if (behindView.following) bodyView.turned(now);
     if (state.flight && !state.trackedDebris) {
       const time = state.flight.universalTime,
         position = flightCenter(),
@@ -770,8 +837,16 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         SUNLIGHT
       );
     }
+    if (state.flight && behindView.following) followBehind(state.flight, now);
+    else if (state.flight && !bodyView.players)
+      behindView.ease(
+        bodyUp(flightCenter(), state.flight.universalTime),
+        Math.min(0.1, (now - behindAt) / 1000)
+      );
+    behindAt = now;
     // In flight the view cannot be turned below the ground or the sea (camera-up.ts groundPolarLimit).
-    if (state.flight) {
+    if (behindView.up) controls.maxPolarAngle = Math.PI;
+    else if (state.flight) {
       const time = state.flight.universalTime,
         body = referenceBody(controls.target, time),
         ground = groundHeight(controls.target, time, body),

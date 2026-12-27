@@ -26,10 +26,10 @@ export interface Capsule {
 }
 /** Seconds before the air at which the stages under the capsule are left. */
 export const SEPARATE = 75;
-const MACHS = [0, 0.3, 0.6, 0.8, 0.95, 1.05, 1.2, 1.5, 2, 3, 5, 8, 12];
+export const MACHS = [0, 0.3, 0.6, 0.8, 0.95, 1.05, 1.2, 1.5, 2, 3, 5, 8, 12];
 export const dragTable = (body: BodyAerodynamics): Capsule['drag'] =>
   MACHS.map(mach => [mach, body.dragArea(new T.Vector3(0, -1, 0), mach)] as const);
-function dragAt(table: Capsule['drag'], mach: number): number {
+export function dragAt(table: Capsule['drag'], mach: number): number {
   for (let i = 1; i < table.length; i++) {
     const [m1, a1] = table[i];
     if (mach <= m1) {

@@ -93,7 +93,7 @@ import {flyby, strandedBy} from './way-home.js';
 import {airEntry, airLead} from './air-entry.js';
 import {followEncounter} from './moon-encounter.js';
 import {acceptsFlightKey, cameraFrameKey} from './flight-keyboard.js';
-import {landingSettings} from './lander-settings.js';
+import {landingHere} from './lander-settings.js';
 import {greatestDepth} from './dive-record.js';
 import {placeText, touchedDown} from './landing-readout.js';
 /** What this module remembers about one flight (a vessel switch or a restored save starts afresh). */
@@ -1078,7 +1078,7 @@ export function mountFlightFlow(): void {
           chute: fleet(f).some(v => v.parts.some(p => spec(p).parachute)),
           chuteUsed: m.chuteUsed,
           ...(rest?.recoverable && input.rocket
-            ? {place: placeText(touchedDown(f, landingSettings(f).target))}
+            ? {place: placeText(touchedDown(f, landingHere(f).target))}
             : {})
         });
       if (outcome) {

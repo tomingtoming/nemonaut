@@ -52,7 +52,7 @@ import {wireShapeHandles, toggleOutline} from './shape-handles.js';
 import {mountShelf, shelve} from './part-shelf.js';
 import {lookAtPart} from './workshop-view.js';
 import {updateExploration} from './exploration-ui.js';
-import {openTracking} from './tracking-recovery.js';
+import {openTracking} from './station-screen.js';
 import {requestSave, openLaunchLibrary} from './design-library-ui.js';
 import {checkpoint} from './workshop-undo.js';
 import {createWorkshopOverlays, renderInterferences} from './workshop-panels.js';

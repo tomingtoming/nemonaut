@@ -116,11 +116,11 @@ const SCENES = [
       await h.click('#centerTracking');
       await h.expect(
         () =>
-          document.getElementById('modal').open &&
-          document.getElementById('modal').classList.contains('trackingDialog') &&
-          document.querySelectorAll('#trackingRows .facilityRow').length > 0,
+          document.getElementById('station')?.hidden === false &&
+          !document.body.dataset.transit &&
+          document.querySelectorAll('#station .stationRow').length > 0,
         null,
-        'the tracking dialog lists no vessel'
+        'the tracking station lists no vessel'
       );
     }
   },

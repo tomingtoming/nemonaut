@@ -1,7 +1,9 @@
 // What the player asked of the automatic landing: the target on the ground and the touchdown speed. Kept
 // beside the vessel (the flight core has no field for it), saved with it as an optional field, and the
 // touchdown speed also for the flights to come.
+import type {Vector3} from 'three';
 import {storageKey} from './app-id.js';
+import {referenceBody} from './celestial.js';
 import {validPoint, type SurfacePoint} from './surface-point.js';
 export interface LandingSettings {
   /** The target; null: land somewhere near. */
@@ -25,6 +27,17 @@ function lastSpeed(): number {
 }
 export const landingSettings = (f: object): LandingSettings =>
   asked.get(f) ?? {target: null, touchdown: lastSpeed()};
+/**
+ * The same as they hold where the craft is now: a target at another body (one it has left again, or one it has yet to
+ * reach) is none here, and stands again when the craft is there.
+ */
+export function landingHere(f: {pos: Vector3; universalTime: number}): LandingSettings {
+  const settings = landingSettings(f),
+    {target} = settings;
+  return target && target.body !== referenceBody(f.pos, f.universalTime).id
+    ? {...settings, target: null}
+    : settings;
+}
 /** The settings of a vessel somebody set, for its save; null for the usual ones. */
 export const askedLanding = (f: object): LandingSettings | null => asked.get(f) ?? null;
 /** Takes them over, checked; throws what is wrong with them. */

@@ -8,7 +8,7 @@ export interface MapView {
   pitch: number;
 }
 /** The view from this direction (a unit vector of the world): north is up (tracking-orbits.ts projectTrackingPoint). */
-const anglesFrom = (d: T.Vector3): MapView => ({
+export const anglesFrom = (d: T.Vector3): MapView => ({
   yaw: Math.atan2(-d.z, d.y),
   pitch: Math.asin(Math.max(-1, Math.min(1, d.x)))
 });

@@ -200,7 +200,7 @@ export function pointPhase(point: WarpPoint, now: number): AutoWarpPhase | null 
 }
 /** Seconds of flight for which automatic warp steps after the coast on rails was refused, and the longest. */
 const RAILS_HOLD = 20,
-  RAILS_HOLD_MAX = 640;
+  RAILS_HOLD_MAX = 40;
 /**
  * The coast on rails was stopped (another craft within some hundred metres): for a while automatic warp steps
  * instead of asking for the rails again in every frame, which stood time still. The wait belongs to the

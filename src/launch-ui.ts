@@ -17,13 +17,8 @@ import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify, showModal} from './ui-common.js';
 import {currentFlight} from './current-flight.js';
 import {frame} from './scene.js';
-import {
-  canRecoverParked,
-  openTracking,
-  recoveredFlight,
-  retireParked,
-  showRecovery
-} from './tracking-recovery.js';
+import {canRecoverParked, recoveredFlight, retireParked, showRecovery} from './tracking-recovery.js';
+import {openTracking} from './station-screen.js';
 import {select} from './workshop-select.js';
 import {setBay} from './workshop-toolbar.js';
 import {keys, physicsClock} from './flight-shared.js';
@@ -33,6 +28,7 @@ import {parkFlight, persistWorkspace} from './workspace-ui.js';
 import {metrics} from './metrics.js';
 import {stagingHazards, repairStaging} from './stage-defaults.js';
 import {askChoice} from './choice-dialog.js';
+import {leftBehind} from './let-go.js';
 import {transit} from './transition-veil.js';
 /** What the veil says on the way to a start of this kind. */
 export function departureLabel(environment: string): string {
@@ -224,10 +220,7 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}) {
         row.className = 'facilityRow';
         name.textContent = blockerLabel(item);
         button.textContent = '追跡施設で確認';
-        button.onclick = () => {
-          hooks.showCenter();
-          openTracking(item.id);
-        };
+        button.onclick = () => openTracking(item.id, button);
         row.append(name, button);
         $('#launchBlockers', 'div').append(row);
       }
@@ -331,14 +324,18 @@ export function wireLaunchButtons() {
   $('#back', 'button').onclick = () => {
     // Leaving a craft that is flying and intact is asked first; a wreck or a craft at rest is not.
     const f = state.flight,
-      moving = !!f && f.started && !f.crashed && !f.landed && !f.telemetry.groundContact;
+      moving = !!f && f.started && !f.crashed && !f.landed && !f.telemetry.groundContact,
+      left = f && !state.practiceSession ? leftBehind(f) : null;
     if (!moving) requestLeaveFlight($('#back', 'button'));
     else
       askChoice(
         '飛行をやめて組立棟へもどりますか？',
         state.practiceSession
           ? ['練習はここで終わります。']
-          : ['機体はいまの場所で飛んだまま残ります。宇宙センターの追跡施設から、あとで操縦にもどれます。'],
+          : [
+              '機体はいまの場所で飛んだまま残ります。宇宙センターの追跡施設から、あとで操縦にもどれます。',
+              ...(left ? ['ほかの機体で時間を進めると：' + left.text] : [])
+            ],
         [
           {label: '飛行をつづける', primary: true},
           {label: '組立棟へもどる', run: () => requestLeaveFlight($('#back', 'button'))}

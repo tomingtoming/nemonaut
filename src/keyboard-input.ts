@@ -35,7 +35,7 @@ import {vesselCenter} from './current-flight.js';
 import {spec} from './catalog.js';
 import {state} from './app-state.js';
 import {$, notify} from './ui-common.js';
-import {frame} from './scene.js';
+import {nextFlightView} from './flight-view.js';
 import {undo, redo} from './workshop-undo.js';
 import {nudgeSelected} from './part-pose.js';
 import {deleteSection, toggleOutline} from './shape-handles.js';
@@ -145,7 +145,7 @@ export function wireKeyboard() {
     // Flight frames the camera with V; F is kept free for the flaps, G is the gear.
     if (state.flight && e.code === cameraFrameKey) {
       e.preventDefault();
-      if (!e.repeat) frame();
+      if (!e.repeat) nextFlightView();
       return;
     }
     if (state.flight && e.code === 'KeyP' && !e.ctrlKey && !e.metaKey && !e.altKey) {

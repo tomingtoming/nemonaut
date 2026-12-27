@@ -258,6 +258,9 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             // The sun's light, the light of the ground, what comes through a block from its far side; the shadow.
             vRockLit=vec4(sunlit*diffuse*surge*foot,ground*sunlit*max(mus,0.)*(.5-.5*dot(Nw,up))*1.2*foot+.0015,
               sunlit*day*(.35+.65*pow(max(.5-.5*dot(rkSun,Nw),0.),2.)*(1.+max(dot(-V,rkSun),0.))),shade);
+            // The light of the night, as the ground there has it (surface-shaders.ts beside(), ice-ground.ts).
+            float dark=rkBody.z>.5?.2:.22,even=.5*(mus+sqrt(mus*mus+.012))*smoothstep(-.015,.03,mus);
+            vRockDust=rkTint*ground*(rkBody.z>.5?vec3(.24,.52,.75):vec3(.6,.74,1.))*(dark*dark/(dark+sunlit*even)*(shade>.5?.8:(.45+.55*dot(Nw,up))*albedo/max(ground,.001)));
             if(rkBody.z>1.5){
               // Under dust: the sun through it, and a tan sky that leaves no shade black.
               float high=length(rkEye+root)-rkBody.x,lampOf=${glsl(SUN_LIGHT)}*rkLook.y*.44*smoothstep(-.18,.14,mus);
@@ -265,7 +268,9 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
               vRockAlbedo=mix(vec3(.1,.05,.036),vec3(.29,.115,.055),fract(rock.w*29.3));
               vRockDust=shade>.5?mix(vec3(.33,.13,.06),vec3(.93,.9,.87),rkFrost)*vec3(.62,.43,.28)*lampOf*.42:vRockAlbedo*(fill+vec3(.36,.17,.08)*vRockLit.y*.6);
               // (by night as much as the ground beside it)
-              if(shade<.5)vRockDust+=vec3(.06,.056,.068)*(1.-smoothstep(-.14,.03,mus))*(.45+.55*dot(Nw,up));
+              // (their shadows as well, or they would lie as black streaks on a ground that has it)
+              float left=.85*.85/(.85+dot(fill,vec3(.3333))+sunlit*max(mus,0.));
+              vRockDust+=shade>.5?mix(vec3(.33,.13,.06),vec3(.2,.17,.16),.45)*vec3(.6,.66,.85)*left*.48:vec3(.06,.056,.068)*(.45+.55*dot(Nw,up))*left/.85;
               vRockAlbedo*=dustSun(mus,high);
               if(rkBody.z>2.5){
                 // Under the cloud: light from all above and none of the sun's, and the lamp of a probe.
@@ -302,7 +307,7 @@ export function moonRocks(tier: RenderTier, noiseFrame: T.Matrix3): MoonRocks | 
             through=mix(vec3(.05,.17,.2),vec3(.02,.1,.13),rim)*vRockLit.z*(1.-.8*frost);
           }else stone*=1.+.35*worn*(1.-fine);
           if(rkBody.z>1.5)outgoingLight=max(vRockLit.w>.5?vRockDust:vRockAlbedo*(1.+.3*worn*(1.-fine))*vRockLit.x*rockShadow+vRockDust,0.);
-          else outgoingLight=vRockLit.w>.5?vec3(.0006)+(rkBody.z>.5?vec3(.0015,.005,.006):vec3(0.)):max(stone*(vRockLit.x*rockShadow+vRockLit.y)+through,0.);
+          else outgoingLight=vRockLit.w>.5?vec3(.0006)+(rkBody.z>.5?vec3(.0015,.005,.006):vec3(0.))+vRockDust:max(stone*(vRockLit.x*rockShadow+vRockLit.y)+through+vRockDust,0.);
           #include <opaque_fragment>`
           );
       };
