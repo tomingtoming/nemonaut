@@ -23,7 +23,8 @@ import {setText, setTitle, signatureChanged} from './dom.js';
 import {flightPrompt, flightAlerts} from './flight-prompt.js';
 import {heatClock, hotGround} from './heat-clock.js';
 import {soundingAlert} from './sounding-text.js';
-import {flightGuidePrompt} from './flight-flow-ui.js';
+import {hasPoweredWheel} from './vessel-controls.js';
+import {flightGuidePrompt, hasDriven, noneFed} from './flight-flow-ui.js';
 import {mountPhoneUi} from './phone-ui.js';
 import {mountFlightReadouts, autopilotFlying} from './flight-readouts.js';
 import {burningStageFuel} from './stage-fuel.js';
@@ -238,13 +239,17 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       launch = flightPrompt({
         started: f.started,
         // On its wheels counts as landed for the prompt (`landed` clears once the engines run).
-        landed: f.landed || !!f.telemetry.groundContact,
+        // (Afloat it is about to set out as well.)
+        landed: f.landed || !!f.telemetry.groundContact || (f.afloat && !f.started),
         crashed: f.crashed,
         controllable: canControl(f),
         throttle: f.throttle,
         thrust,
         braked: f.brake && f.parts.some(p => spec(p).wheel),
-        touch: body.classList.contains('touch')
+        touch: body.classList.contains('touch'),
+        car: !thrust && f.driveEnabled && hasPoweredWheel(f.parts),
+        driven: hasDriven(f),
+        unfed: noneFed(f)
       }),
       touch = body.classList.contains('touch'),
       precise = document.getElementById('precisionControl')?.getAttribute('aria-pressed') === 'true';
@@ -263,6 +268,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
     // After lift-off the flow owner's guide goes on (flight-guide.ts): the way up and the way home.
     const next =
       launch ??
+      (guide?.first ? guide : null) ??
       (attitudeReading(f)?.losing && !autopilotFlying() ? attitudeHelp(f, touch) : null) ??
       (!precise && !asked && performance.now() - spunAt < 4000 && f.omega.length() > SPIN_SLOW
         ? spinWarning(touch)
@@ -312,7 +318,13 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         f.parts,
         0.5 * (f.telemetry.atmosphere?.density ?? 0) * (f.telemetry.surfaceSpeed ?? 0) ** 2
       ),
-      stalled: !f.rocketAxes && !f.landed && !f.telemetry.groundContact && (f.telemetry.stallCount ?? 0) > 0
+      // (One surface at its limit is no stall of the craft: a good part of them is.)
+      stalled:
+        !f.rocketAxes &&
+        !f.landed &&
+        !f.telemetry.groundContact &&
+        (f.telemetry.stallCount ?? 0) >= Math.max(1, f.parts.filter(p => spec(p).wing).length / 3),
+      touch
     });
     const measured = soundingAlert(f, !!f.orbit && hotGround(f.orbit.body) && goalShown);
     if (measured) shown.push(measured);

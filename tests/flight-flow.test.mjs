@@ -213,8 +213,8 @@ test('a changed sample is saved under its own name', () => {
   assert.equal(ownDesignName(BEGINNER_NAME, beginnerRocket(), 'land'), BEGINNER_NAME);
   assert.equal(ownDesignName(BEGINNER_NAME, beginnerRocket().slice(0, -1), 'land'), BEGINNER_NAME + ' Mk2');
 });
-test('the craft panel sums up what was found in one line, the worst first', () => {
-  assert.deepEqual(craftSummary([]), {ok: true, text: 'この機体は出発できます'});
+test('the craft panel says what was noticed in one line, the worst first, and passes no verdict', () => {
+  assert.deepEqual(craftSummary([]), {ok: true, text: 'いつでも「出発」で試せます'});
   const found = worstFirst([
     {text: '安定が弱い', grave: 45},
     {text: 'エンジンがありません', grave: 90},
@@ -222,9 +222,9 @@ test('the craft panel sums up what was found in one line, the worst first', () =
   ]);
   assert.deepEqual(craftSummary(found), {
     ok: false,
-    text: 'なおすところが 3 つあります：エンジンがありません'
+    text: '気になるところが 3 つ：エンジンがありません'
   });
-  assert.deepEqual(craftSummary(found.slice(2)), {ok: false, text: 'なおすところ：安定が弱い'});
+  assert.deepEqual(craftSummary(found.slice(2)), {ok: false, text: '気になるところ：安定が弱い'});
 });
 test('the beginner rocket reaches space and brings its capsule home under the parachute', () => {
   const parts = beginnerRocket();

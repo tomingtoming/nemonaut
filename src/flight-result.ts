@@ -30,6 +30,8 @@ export interface OutcomeInput {
   shed?: {type: PartType; speed: number} | null;
   /** What was flown; a rocket when left out. */
   craft?: 'rocket' | 'aircraft' | 'other';
+  /** What the last minute of the flight shows of it (flight-record.ts): said in place of what broke last. */
+  told?: {what: string; help: string} | null;
   /** The vessel whose hit began the break-up, when it was one. */
   struck?: Struck | null;
   /** At rest and intact on land or on water; null while moving. */
@@ -54,6 +56,8 @@ export interface OutcomeInput {
   /** A parachute is aboard / was armed or open at some point. */
   chute: boolean;
   chuteUsed: boolean;
+  /** What to try after it, for an aircraft that came down whole (first-goals.ts). */
+  next?: readonly string[];
   /** Where it stands, with the distance from the landing target it was given. */
   place?: string;
 }
@@ -188,48 +192,57 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
     const origin = i.failure?.origin,
       struck = i.failure?.cause === 'impact' && !origin ? i.struck : null,
       whom = struck && '「' + (playerName(struck.name) || '名称未設定の機体') + '」';
-    const what = origin
-      ? rammed(origin)
-      : struck
-        ? (struck.own ? '切り離した' : struck.parked ? '止めてあった' : '飛んでいた機体') +
-          whom +
-          'に 秒速 ' +
-          Math.round(struck.speed) +
-          ' m でぶつかって、こわれました。'
-        : i.failure?.cause === 'thermal'
-          ? name + ' が熱にたえられず、こわれました。'
-          : i.failure?.cause === 'structural'
-            ? name + ' に力がかかりすぎて、折れました。'
-            : i.failure?.cause === 'scrape'
-              ? name + ' が地面とこすれて、こわれました。'
-              : i.failure
-                ? name + ' が 秒速 ' + speed + ' m でぶつかって、こわれました。'
-                : '機体がこわれて、操縦できなくなりました。';
-    const advice = origin
-      ? LET_GO
-      : struck
-        ? struck.own
-          ? struck.inSpace
-            ? '宇宙では、切り離したものはすぐ近くを一緒に飛びつづけます。そちらへ向けて噴射しないように、離れる向きを向いてから切り離しましょう。'
-            : '切り離したものは、風で後ろへ流されます。速度を落としてから切り離しましょう。'
-          : struck.parked
-            ? '出発する前に、じゃまな機体を回収するか、手前で飛びこえましょう。'
-            : 'ほかの機体の近くでは、速度をそろえて、間をあけましょう。'
-        : (i.craft ?? 'rocket') !== 'rocket' && i.failure?.cause !== 'thermal'
-          ? groundAdvice(i)
+    const {told} = i;
+    const what = told
+      ? told.what
+      : origin
+        ? rammed(origin)
+        : struck
+          ? (struck.own ? '切り離した' : struck.parked ? '止めてあった' : '飛んでいた機体') +
+            whom +
+            'に 秒速 ' +
+            Math.round(struck.speed) +
+            ' m でぶつかって、こわれました。'
           : i.failure?.cause === 'thermal'
-            ? i.hotAir
-              ? HOT_AIR
-              : '空気に速くつっこむと熱くなります。熱シールドを下に向けてもどりましょう。'
-            : !i.flew
-              ? '発射台でこわれたときは、段（点火と切り離しの順番）を組立棟で見直しましょう。'
-              : i.maxAltitude < 500
-                ? '打ち上げてすぐは、まっすぐ上へ。かたむけるのは高く上がってからにしましょう。'
-                : !i.chute
-                  ? 'パラシュートを付けると、ゆっくり降りられます。'
-                  : !i.chuteUsed
-                    ? '降りるときは、落ちはじめたらパラシュートを用意しましょう。'
-                    : '組立棟で設計を見直して、もう一度ためしましょう。';
+            ? name + ' が熱にたえられず、こわれました。'
+            : i.failure?.cause === 'structural'
+              ? name + ' に力がかかりすぎて、折れました。'
+              : i.failure?.cause === 'scrape'
+                ? name + ' が地面とこすれて、こわれました。'
+                : i.failure
+                  ? name + ' が 秒速 ' + speed + ' m でぶつかって、こわれました。'
+                  : '機体がこわれて、操縦できなくなりました。';
+    const advice = told
+      ? told.help
+      : origin
+        ? LET_GO
+        : struck
+          ? struck.own
+            ? struck.inSpace
+              ? '宇宙では、切り離したものはすぐ近くを一緒に飛びつづけます。そちらへ向けて噴射しないように、離れる向きを向いてから切り離しましょう。'
+              : '切り離したものは、風で後ろへ流されます。速度を落としてから切り離しましょう。'
+            : struck.parked
+              ? '出発する前に、じゃまな機体を回収するか、手前で飛びこえましょう。'
+              : 'ほかの機体の近くでは、速度をそろえて、間をあけましょう。'
+          : (i.craft ?? 'rocket') !== 'rocket' && i.failure?.cause !== 'thermal'
+            ? groundAdvice(i)
+            : i.failure?.cause === 'thermal'
+              ? i.hotAir
+                ? HOT_AIR
+                : '空気に速くつっこむと熱くなります。熱シールドを下に向けてもどりましょう。'
+              : !i.flew
+                ? '発射台でこわれたときは、段（点火と切り離しの順番）を組立棟で見直しましょう。'
+                : i.maxAltitude < 500
+                  ? '打ち上げてすぐは、まっすぐ上へ。かたむけるのは高く上がってからにしましょう。'
+                  : !i.chute
+                    ? 'パラシュートを付けると、ゆっくり降りられます。'
+                    : !i.chuteUsed
+                      ? '降りるときは、落ちはじめたらパラシュートを用意しましょう。'
+                      : i.failure?.cause === 'impact' && speed < 25
+                        ? '降りるのが少し速すぎました。パラシュートを足すか、下の段を切り離すと、ゆっくり降りられます。'
+                        : i.failure?.cause === 'structural'
+                          ? '速いときに力がかかりすぎました。推力をしぼるか、折れた所を短く丈夫にしましょう。'
+                          : '組立棟で設計を見直して、もう一度ためしましょう。';
     return {
       kind: 'crashed',
       title: 'こわれてしまいました',
@@ -273,6 +286,13 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
       : best === 'orbit'
         ? '軌道から帰ってきました！'
         : down,
-    lines: [...(best ? [deedText(i.reached)] : []), ...nextStep(best), ...loss, ...where, record]
+    lines: [
+      ...(best ? [deedText(i.reached)] : []),
+      ...nextStep(best),
+      ...(best ? [] : (i.next ?? [])),
+      ...loss,
+      ...where,
+      record
+    ]
   };
 }

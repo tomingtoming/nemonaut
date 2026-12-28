@@ -7,6 +7,7 @@ import {orbitMapOpen} from './orbit-map-ui.js';
 import {watchTouchDevice} from './touch-device.js';
 import {mountTouchFlight} from './touch-flight.js';
 import {mountVesselControls} from './vessel-controls-panel.js';
+import {mountFirstBuild} from './first-build.js';
 import {mountHandednessNotice} from './handedness-notice.js';
 import {wireHelp} from './help-dialog.js';
 import {wireNumberFields} from './number-fields.js';
@@ -15,6 +16,7 @@ import {mountFailureLog} from './failure-feedback.js';
 import {mountUiChrome} from './ui-chrome.js';
 import {mountCraftNames} from './craft-rename.js';
 import {mountToastPlace} from './toast-place.js';
+import {chosenExtent} from './part-row.js';
 import {mountAutopilotIndicator} from './autopilot-indicator.js';
 import {mountFlightFlow} from './flight-flow-ui.js';
 import './overlay-panels.js'; // import-time DOM setup (panel dock); keeps its original evaluation order
@@ -284,6 +286,7 @@ $('#modal', 'dialog').addEventListener('click', e => {
   if (e.target === $('#modal', 'dialog')) $('#modal', 'dialog').close();
 });
 wireWorkshopToolbar();
+mountFirstBuild($('#buildSteps', 'div'));
 followName(rebuild);
 mountOrbitMapPanels(() => {
   maneuverPanel.stop('スロットル操作');
@@ -391,6 +394,6 @@ const {maneuverPanel, orbitalPanel, landingPanel} = mountFlightPanels(thrustOver
 // Chrome over the finished layout: glass tier, stats bar, status line, prompts (ui-chrome.ts).
 mountUiChrome();
 mountCraftNames();
-mountToastPlace();
+mountToastPlace(chosenExtent);
 mountAutopilotIndicator(document, keys);
 mountFlightFlow();

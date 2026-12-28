@@ -12,6 +12,9 @@ import {formatUniversalTime} from './universal-time.js';
 import {insertStage} from './staging.js';
 import {editSymmetrySetting} from './symmetry.js';
 import {craftSummary, showCraftSummary} from './craft-summary.js';
+import {PRIMARY} from './bodies.js';
+import {HARD} from './flight-lesson.js';
+import {touchdownSpeed} from './heat-clock.js';
 import {findings, onFindings, tellFindings, type Finding} from './craft-findings.js';
 import {showGearStrip} from './gear-strip.js';
 import {showParts} from './show-parts.js';
@@ -32,13 +35,14 @@ import {statistics} from './core.js';
 import {neutralPoint} from './aero.js';
 import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
 import * as T from 'three';
-import {usesTankPropellant, fuelNetworks, stagePerformance} from './resources.js';
+import {usesTankPropellant, fuelNetworks, unfedEngines, stagePerformance} from './resources.js';
 import {TURN_LIMIT, weakestStage, type StageAuthority} from './attitude-authority.js';
 import {formatDuration} from './orbit-plan.js';
 import {orbitCapability} from './orbit-capability.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
+import {callHandles} from './handle-layer.js';
 import {setText, signatureChanged} from './dom.js';
 import {objects, editorMarkers} from './scene.js';
 import {assets} from './asset-loader.js';
@@ -80,7 +84,7 @@ export function refreshPanels() {
   designPartWindows.update();
   updateExploration();
   $('#practiceNotice', 'span').hidden = !state.practiceSession;
-  setText($('#back', 'button'), state.practiceSession ? '練習終了 · 組立棟へ' : '← 組立棟に戻る');
+  setText($('#back', 'button'), state.practiceSession ? '練習終了 · 組立棟へ' : '← 機体をここに残して戻る');
   // The key is its own piece: ui-chrome.ts draws it as a keycap, which a touch screen does not show.
   setText($('#quickSave', 'button'), (state.practiceSession ? '練習内保存' : '飛行保存') + ' F5');
   setText($('#quickLoad', 'button'), (state.practiceSession ? '練習内復帰' : '飛行復帰') + ' F9');
@@ -202,6 +206,7 @@ function* figuresInSteps(): Generator<void, void> {
               : '✗ あと ' + Math.max(1, -spare).toLocaleString() + ' 足りない'
     );
     cell.dataset.verdict = orbit?.verdict ?? 'none';
+    orbitHelp(cell, orbit?.verdict === 'short' ? -spare : null);
     const about =
       '発射台から高度80 kmの円軌道へ上がるのに使うΔvの目安。母星の重力・自転から求めた値に、重力と空気抵抗の損失（自動投入の実測）を足したもの。発射台以外から始める機体や、ロケット段の無い機体では「—」。';
     if (cell.title !== about) cell.title = about;
@@ -293,21 +298,22 @@ function* figuresInSteps(): Generator<void, void> {
    * A check, and how bad it is when it fails (craft-findings.ts), with the parts it speaks of. 0: the verdict has it from
    * craft-will.ts, with a cure.
    */
-  const check = ([ok, text]: [boolean, string], bad: number, parts: readonly string[] = []) => {
+  const check = ([ok, text]: [boolean, string], bad: number, parts: readonly string[] = [], id = '') => {
     warnings.push([ok, text]);
-    grave.set(text, {grave: bad, parts});
+    grave.set(text, {grave: bad, parts, id});
   };
   const hasControl = viewParts.some(p => spec(p).control),
     engines = viewParts.filter(p => spec(p).thrust),
     roots = viewParts.filter(p => !p.parent);
-  check([hasControl, hasControl ? '操縦する部品がある' : '操縦する部品がありません'], 100);
+  check([hasControl, hasControl ? '操縦する部品がある' : '操縦する部品がありません'], 100, [], 'control');
   check(
     [
       roots.length === 1,
       roots.length === 1 ? '部品がすべてつながっている' : `離れた部品のまとまりが ${roots.length} つあります`
     ],
     95,
-    roots.slice(1).map(p => p.id)
+    roots.slice(1).map(p => p.id),
+    'loose'
   );
   const start = $('#environment', 'select').value;
   if (
@@ -316,7 +322,7 @@ function* figuresInSteps(): Generator<void, void> {
     !engines.length &&
     !hasPoweredWheel(viewParts)
   )
-    check([false, 'エンジンがありません'], 90);
+    check([false, 'エンジンがありません'], 90, [], 'noengine');
   // An aircraft that cannot stand on the runway.
   if (
     !state.flight &&
@@ -326,35 +332,36 @@ function* figuresInSteps(): Generator<void, void> {
     viewParts.some(p => spec(p).wing) &&
     viewParts.filter(p => spec(p).wheel || spec(p).landingLeg).length < 3
   )
-    check([false, '車輪が足りません：主脚を左右に、前脚を1つ付けます'], 73);
+    check([false, '車輪が足りません：主脚を左右に、前脚を1つ付けます'], 73, [], 'wheels');
   yield;
   const networks = fuelNetworks(viewParts);
-  const unfed = networks.groups
-    .filter(
-      g =>
-        g.engines.length &&
-        !g.tanks.some(t => (state.flight ? (state.flight.fuel.get(t.id) || 0) > 0 : (spec(t).fuel ?? 0) > 0))
-    )
-    .flatMap(g => g.engines);
-  if (engines.some(usesTankPropellant) && (state.flight || !unfed.length))
+  const unfed = unfedEngines(viewParts, state.flight?.fuel);
+  if (engines.some(usesTankPropellant))
     check(
       [
         !unfed.length,
         unfed.length
-          ? '燃料が届かないエンジン ' + unfed.length + '基 · タンクとの接続・分離リングを確認'
+          ? unfed.length + '基のエンジンに燃料が来ません。このままでは火がつきません'
           : 'すべてのエンジンに燃料がとどく'
       ],
       85,
-      unfed.map(p => p.id)
+      unfed.map(p => p.id),
+      'unfed'
     );
-  if ((state.flight?.environment ?? $('#environment', 'select').value) === 'land' && engines.length)
+  // (A car on the pad is not to rise.)
+  if (
+    (state.flight?.environment ?? $('#environment', 'select').value) === 'land' &&
+    engines.length &&
+    !hasPoweredWheel(viewParts)
+  )
     check(
       [
         (plan[0]?.seaTwr || 0) > 1,
         (plan[0]?.seaTwr || 0) > 1 ? 'まっすぐ上がれる力がある' : 'まっすぐ上がるには力が足りません'
       ],
       80,
-      engines.filter(p => p.stage === plan[0]?.stage).map(p => p.id)
+      engines.filter(p => p.stage === plan[0]?.stage).map(p => p.id),
+      'weak'
     );
   // A separator firing on the press that lights the engines it carries (stage-defaults.ts).
   const hazard = state.flight ? undefined : stagingHazards(state.parts)[0];
@@ -366,7 +373,9 @@ function* figuresInSteps(): Generator<void, void> {
           String(hazard.stage).padStart(2, '0') +
           '：点火と同時に切り離される部分があります · 右下の段で「分離」をあとの段へ'
       ],
-      60
+      60,
+      [],
+      'cuts'
     );
   // An upper engine lit with the lower stage still under it (craft-restage.ts).
   const burns = state.flight ? undefined : earlyFires(state.parts)[0];
@@ -377,7 +386,8 @@ function* figuresInSteps(): Generator<void, void> {
         '上の段のエンジンが、下の段を付けたまま点火します · 右下の段の警告を押すと、切り離しと同時になります'
       ],
       61,
-      burns.engines
+      burns.engines,
+      'burns'
     );
   // The parachute opens with an engine burning, or on the press meant for a separation. Before the first
   // press a craft on the pad is told as well: there is still time to take it back.
@@ -391,11 +401,29 @@ function* figuresInSteps(): Generator<void, void> {
           String(early).padStart(2, '0') +
           '：パラシュートが点火・分離と同時に作動します · ' +
           (state.flight
-            ? '飛行 →「← 組立棟に戻る」で、右下の段から「傘」をいちばんあとの段へ'
+            ? '飛行 →「この飛行を無かったことにして直す」で、右下の段から「傘」をいちばんあとの段へ'
             : '右下の段で「傘」を押して、いちばんあとの段へ')
       ],
-      62
+      62,
+      [],
+      'chute'
     );
+  // How fast it meets the ground under its parachutes, with all that no separation has taken off.
+  if (!state.flight && start === 'land' && engines.length && viewParts.some(p => spec(p).parachute)) {
+    const speed = touchdownSpeed(state.parts, PRIMARY),
+      safe = speed < HARD;
+    check(
+      [
+        safe,
+        safe
+          ? 'パラシュートで、秒速 ' + speed.toFixed(0) + ' m で降りる'
+          : 'パラシュートが足りません：秒速 ' + speed.toFixed(0) + ' m で降りて、着地でこわれます'
+      ],
+      54,
+      viewParts.filter(p => spec(p).parachute).map(p => p.id),
+      'hard'
+    );
+  }
   // Whether the air turns it over on the way up (aero-stability.ts).
   if (climb && $('#environment', 'select').value === 'land') check(airCheck(state.parts, climb), 0);
   // Whether the nose comes back by itself when a gust lifts it: the air must take hold behind the mass.
@@ -407,8 +435,10 @@ function* figuresInSteps(): Generator<void, void> {
           ? '機首がひとりでにもどる'
           : '空力点が重心より前にあり、機首があばれます · 主翼か尾翼をうしろへ'
       ],
-      64,
-      viewParts.filter(p => p.shape?.kind === 'wing' && Math.abs(p.p[0]) > 0.05).map(p => p.id)
+      // (craft-will.ts has it, with what helps.)
+      0,
+      viewParts.filter(p => p.shape?.kind === 'wing' && Math.abs(p.p[0]) > 0.05).map(p => p.id),
+      'margin'
     );
   // Whether it can hold and turn itself once it coasts in space (attitude-authority.ts).
   yield;
@@ -428,14 +458,15 @@ function* figuresInSteps(): Generator<void, void> {
       ? []
       : warnings.flatMap(([ok, text]) =>
           ok || !grave.get(text)?.grave ? [] : [{text, grave: 40, ...grave.get(text)}]
-        )
+        ),
+    state.parts
   );
   showVerdict();
   if (!state.flight && unfed.length) {
     const list = document.createElement('details'),
       summary = document.createElement('summary');
     list.className = 'unfedEngines';
-    summary.textContent = '燃料未供給 · ' + unfed.length + '基';
+    summary.textContent = '燃料が来ないエンジン · ' + unfed.length + '基';
     list.append(summary);
     for (const engine of unfed) {
       const button = document.createElement('button');
@@ -565,6 +596,52 @@ function* figuresInSteps(): Generator<void, void> {
 }
 /** The check of the weakest stage that coasts in space: how long a 90° turn takes, and what is missing. */
 /** The one line that says how the design stands; a press shows the parts it speaks of. */
+/** What stands beside the lack of Δv: the way to a longer tank, and why a stronger engine has made it larger. */
+let orbitWas: {lack: number; engines: string; mass: number; parts: unknown} | null = null;
+function orbitHelp(cell: HTMLElement, lack: number | null): void {
+  const {parts} = state,
+    [tank] = parts
+      .filter(p => p.shape?.kind === 'body' && !!spec(p).fuel)
+      .sort((a, b) => (spec(b).fuel ?? 0) - (spec(a).fuel ?? 0)),
+    engines = parts
+      .filter(p => spec(p).thrust)
+      .map(p => p.type)
+      .sort()
+      .join(),
+    mass = weightOf(parts).mass;
+  let more = document.querySelector<HTMLButtonElement>('#orbitMore'),
+    why = document.querySelector<HTMLElement>('#orbitWhy');
+  if (!more || !why) {
+    more = document.createElement('button');
+    more.type = 'button';
+    more.id = 'orbitMore';
+    more.textContent = 'タンクを伸ばす';
+    more.title = 'いちばん大きなタンクを選び、引いて伸ばす矢印を光らせます';
+    why = document.createElement('small');
+    why.id = 'orbitWhy';
+    cell.append(more, why);
+  }
+  more.hidden = lack === null || !tank;
+  more.onclick = () => {
+    if (!tank) return;
+    hooks.cancelPlacement();
+    hooks.select(tank.id);
+    callHandles('arrow');
+    notify('光っている矢印を引くと、タンクが伸びます');
+  };
+  // Said until the craft is changed again.
+  if (orbitWas?.parts !== parts) {
+    const heavier =
+      lack !== null &&
+      !!orbitWas?.engines &&
+      orbitWas.engines !== engines &&
+      lack > orbitWas.lack + 50 &&
+      mass > orbitWas.mass + 50;
+    why.textContent = heavier ? 'エンジンが重いぶん、遠くへ行けません' : '';
+    orbitWas = {lack: lack ?? 0, engines, mass, parts};
+  }
+  why.hidden = lack === null || !why.textContent;
+}
 function showVerdict() {
   const found = state.flight || !state.parts.length ? [] : findings(),
     [worst] = found,
@@ -578,9 +655,7 @@ function showVerdict() {
       if (worst?.parts?.length) showParts(worst.parts);
     }
   );
-  // Whoever goes straight for the button is told as well.
-  // (Not while the first few parts are being put together.)
-  launch.toggleAttribute('data-warn', !!worst && worst.grave >= 50 && state.parts.length > 4);
+  // (The button itself bears no mark: one may try any craft at any time.)
   launch.title = worst && worst.grave >= 50 ? craftSummary(found).text : '';
 }
 function attitudeCheck({stage, mass, turn, turnRcs}: StageAuthority): [boolean, string] {

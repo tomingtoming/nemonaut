@@ -107,6 +107,11 @@ export const formerCraft = (): {name: string; parts: number; last: string; open:
       last: f.history.list(f.raw, 1).at(0)?.text ?? '',
       open: () => backTo(f)
     }));
+/** The way back to the craft that stood here before, or null. */
+export function formerBack(): (() => void) | null {
+  const [last] = formers;
+  return last ? () => formers.includes(last) && backTo(last) : null;
+}
 /** Puts 「前の機体に戻る」 into the message that stands now, where there is such a craft. */
 export function offerFormer(): void {
   const [last] = formers;

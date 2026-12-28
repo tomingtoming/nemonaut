@@ -1,4 +1,5 @@
 import {MOON} from './bodies.js';
+import type {Milestone} from './flight-milestones.js';
 import {playerName} from './player-name.js';
 export const CENTER_FACILITIES = {
   vab: {
@@ -52,6 +53,8 @@ export interface CenterGuidanceInput {
   vesselCount: number;
   libraryError?: boolean;
   history?: readonly CenterHistoryEvent[];
+  /** What the player has reached in any flight, also in one that was undone since (flight-milestones.ts). */
+  reached?: ReadonlySet<Milestone>;
 }
 export interface CenterGuidanceItem {
   title: string;
@@ -85,7 +88,8 @@ export function centerGuidance({
   designCount,
   vesselCount,
   libraryError = false,
-  history = []
+  history = [],
+  reached = new Set()
 }: CenterGuidanceInput): CenterGuidanceItem[] {
   const progress = explorationProgress(history);
   const build = libraryError
@@ -95,8 +99,10 @@ export function centerGuidance({
       : partCount
         ? `作業中 ${partCount} 部品。組立棟で設計を保存して、発射台・滑走路へ。`
         : 'VAB/SPHで機体を作り、設計を保存して地表から出発しましょう。';
-  const title = (name: string, event: CenterHistoryEvent | null) =>
-    name + (event ? ' · 記録済み' : ' · 記録なし');
+  const title = (name: string, event: CenterHistoryEvent | null, deed?: Milestone) =>
+    name + (event ? ' · 記録済み' : deed && reached.has(deed) ? ' · 到達済み' : ' · 記録なし');
+  /** The world has gone back since; that the player was there has not. */
+  const undone = '到達した飛行は無かったことにしましたが、届いた記録は残っています。';
   const evidence = (event: CenterHistoryEvent) =>
     playerName(event.name) + ' · UT ' + event.universalTime.toFixed(1) + ' s';
   const apsides = (event: CenterHistoryEvent) => {
@@ -111,11 +117,12 @@ export function centerGuidance({
       text: progress.departure ? evidence(progress.departure) + '。' + build : build
     },
     {
-      title: title('母星軌道投入', progress.orbit),
-      completed: !!progress.orbit,
+      title: title('母星軌道投入', progress.orbit, 'orbit'),
+      completed: !!progress.orbit || reached.has('orbit'),
       text: progress.orbit
         ? evidence(progress.orbit) + apsides(progress.orbit)
-        : '地表から打ち上げ、母星に束縛された軌道で近点を70 kmより高くします。練習・旧保存の未記録の飛行は達成数に含めません。'
+        : (reached.has('orbit') ? undone : '') +
+          '地表から打ち上げ、母星に束縛された軌道で近点を70 kmより高くします。練習・旧保存の未記録の飛行は達成数に含めません。'
     },
     {
       title: title('軌道から帰還・回収', progress.returned),
@@ -128,18 +135,20 @@ export function centerGuidance({
           '軌道から逆噴射して無損傷で着地した機体を、着地後の「回収」（追跡施設でもできます）で回収すると記録します。着地しただけではまだ記録になりません。'
     },
     {
-      title: title('モナカ到達', progress.moonArrival),
-      completed: !!progress.moonArrival,
+      title: title('モナカ到達', progress.moonArrival, 'moon-arrival'),
+      completed: !!progress.moonArrival || reached.has('moon-arrival'),
       text: progress.moonArrival
         ? evidence(progress.moonArrival)
-        : '地表から出発した機体でモナカの重力圏へ。周回後、モナカ遷移マニューバで接近を準備します。'
+        : (reached.has('moon-arrival') ? undone : '') +
+          '地表から出発した機体でモナカの重力圏へ。周回後、モナカ遷移マニューバで接近を準備します。'
     },
     {
-      title: title('モナカ着陸', progress.moonLanding),
-      completed: !!progress.moonLanding,
+      title: title('モナカ着陸', progress.moonLanding, 'moon-landing'),
+      completed: !!progress.moonLanding || reached.has('moon-landing'),
       text: progress.moonLanding
         ? evidence(progress.moonLanding)
-        : 'モナカで減速し、無損傷で接地・静止します。着陸脚と離陸用の燃料を用意しましょう。'
+        : (reached.has('moon-landing') ? undone : '') +
+          'モナカで減速し、無損傷で接地・静止します。着陸脚と離陸用の燃料を用意しましょう。'
     },
     {
       title: title('モナカ探査から帰還・回収', progress.moonReturn),

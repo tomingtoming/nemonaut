@@ -27,3 +27,17 @@ export function freeForHall(e: KeyboardEvent, unfinished: EventTarget | null): b
           : null;
   return keyIsFree(field, e, unfinished === target);
 }
+/** The key that deletes, by the word on it: on a Mac it is the one that erases backwards. */
+export const deleteKey = (platform = globalThis.navigator?.platform ?? ''): string =>
+  /Mac|iPhone|iPad/.test(platform) ? '⌫' : 'Delete';
+/** Whether a key deletes a part: a Mac's keyboard has only the one that a PC erases text with. */
+export const erases = (code: string): boolean => code === 'Delete' || code === 'Backspace';
+/**
+ * What such a key takes: a section of a body only while its outline is drawn and the pointer is on it, else the part that is
+ * chosen, whatever mark the pointer happens to stand on. 'ask': nothing is chosen.
+ */
+export const eraseWhat = (now: {
+  outline: boolean;
+  onSection: boolean;
+  chosen: boolean;
+}): 'section' | 'part' | 'ask' => (now.outline && now.onSection ? 'section' : now.chosen ? 'part' : 'ask');

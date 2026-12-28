@@ -45,7 +45,7 @@ function behindNozzle(engine: StagedPart, other: StagedPart): boolean {
  *  - An engine lights with the engines of its own section. The first engine under a separator lights one
  *    stage before that separator fires; one above it lights as it fires.
  *  - An escape tower, a separator with a motor of its own, leaves on the press after the first ignition.
- *  - A parachute goes after everything else, and stays there: the parts placed after it come before it, unless
+ *  - A parachute goes after everything else, with those that are there already, and stays there: the parts placed after it come before it, unless
  *    the player has given it a place among them.
  */
 export function placementStages<P extends StagedPart>(
@@ -115,7 +115,12 @@ function stagesFor<P extends StagedPart>(
       if (section.stage > 0) stage = section.stage - 1;
       else open(0);
     } else stage = section.stage;
-  } else stage = Math.min(lastUsed + 1, LAST_STAGE);
+  } else {
+    // (One press readies them all.)
+    const others = parts.filter(p => staged(p) && !spec(p).parachute).map(p => p.stage),
+      last = parts.filter(p => spec(p).parachute && p.stage > Math.max(-1, ...others)).map(p => p.stage);
+    stage = last.length ? Math.max(...last) : Math.min(lastUsed + 1, LAST_STAGE);
+  }
   const from = shiftFrom;
   return {
     parts: from === null ? [...parts] : parts.map(p => (p.stage >= from ? {...p, stage: p.stage + 1} : p)),

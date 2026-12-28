@@ -113,6 +113,9 @@ import {showAside} from './workshop-aside.js';
 import {updateGearStrip} from './gear-strip.js';
 import {updateEngineOffer} from './engine-cover-offer.js';
 import {updateStepOffer} from './step-offer.js';
+import {updatePartRow} from './part-row.js';
+import {updateFirstBuild} from './first-build.js';
+import {keepWhole} from './whole-view.js';
 import {updateReferences} from './reference-picture.js';
 import {fadeRest} from './outline-fade.js';
 import {updateShapeHandles} from './shape-handles.js';
@@ -158,6 +161,7 @@ import {steering, stepSteering} from './steered-attitude.js';
 import {waitForPower} from './autopilot-power.js';
 import {economise} from './skin-economy.js';
 import {playerName} from './player-name.js';
+import {noteMoment} from './flight-record.js';
 /** Starts the loop: requests the first frame. The failure visuals and log are created by app.ts at their original places. */
 /** Whether a part of any vessel stands inside something closed, where nobody sees it (enclosed.ts). */
 function unseen(): (id: string) => boolean {
@@ -293,8 +297,20 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
           if (announcedFailures.has(e.id)) continue;
           announcedFailures.add(e.id);
           if (announcedFailures.size > 128) announcedFailures.delete(announcedFailures.values().next().value);
-          // (What an explosion took along is not told piece by piece.)
-          if (state.flight.universalTime - e.time < 0.5 && !(e.origin?.blast && e.effect === 'fragments')) {
+          // (What an explosion took along is not told piece by piece, nor what the pieces of a craft that the air has torn
+          // do to each other.)
+          const flown = state.flight,
+            aftermath =
+              e.cause === 'impact' &&
+              !flown.telemetry.groundContact &&
+              flown.failureEvents.some(
+                t => t.cause === 'structural' && t.id !== e.id && e.time - t.time < 5 && e.time >= t.time
+              );
+          if (
+            state.flight.universalTime - e.time < 0.5 &&
+            !(e.origin?.blast && e.effect === 'fragments') &&
+            !aftermath
+          ) {
             // A piece that was cut loose breaking up far below is not the craft being flown.
             const owner = failureOwner(v, state.flight);
             notify((owner && owner + '：') + failureCaption(e));
@@ -581,6 +597,11 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
                 },
                 alone.kept
               );
+              noteMoment(currentFlight(), {
+                pull: -pitch,
+                side: stepped.rocketAxes ? yawCommand(keys, true, false) : rollCommand(keys),
+                auto: autopilotFlying()
+              });
               updateFlightChallenges();
               const stop =
                 selectedWarp > 1
@@ -669,9 +690,10 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       for (const [id, canopy] of parachuteVisuals) {
         const chute = state.flight.chutes.get(id);
         showCanopy(canopy, state.flight, partById.get(id), chute, camera.position);
+        // (So far off that the canopy stands clear of the lines at the top of the screen.)
         if (canopy.visible && chute && !state.chuteFramed && chute.fraction > 0.1) {
           const offset = camera.position.clone().sub(controls.target);
-          camera.position.copy(controls.target).add(offset.setLength(Math.max(50, offset.length())));
+          camera.position.copy(controls.target).add(offset.setLength(Math.max(64, offset.length())));
           state.chuteFramed = true;
         }
       }
@@ -887,6 +909,9 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     updateShapeHandles();
     updateEngineOffer();
     updateStepOffer();
+    updatePartRow();
+    updateFirstBuild();
+    keepWhole();
     updateGearStrip(now);
     updateWheelArrows();
     fadeRest();

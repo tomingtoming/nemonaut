@@ -16,14 +16,15 @@ const MAP =
     '.headright>*,#audioButton,#menuButton,#pauseVeil>div,#perfReadout,.runwaySight',
   WORKSHOP =
     'body>header>*,#library,#stageDock,#toolbar,#toolbarMore,#viewport>.metrics,#placement,#startPlace,#panelDock,' +
-    '.viewactions,#menuButton,#undoList.open,#viewChoices.open',
+    '.viewactions,#menuButton,#undoList.open,#viewChoices.open,#firstChoice,#firstLine,#firstMark,#partRow',
   SHEETS = '.floatingWindow,#inspector,#paintPanel,#appMenu,.sheetDetails[open]';
 /** Widths tried, px: one line across the screen where there is room, a narrow column beside a full one. */
 const WIDTHS = [720, 480, 360, 300, 240, 190];
 /** How often its place is looked at again while it stands, ms. */
 const LOOK = 400;
 
-export function mountToastPlace(): void {
+/** `chosen`: what the player has just put on or chosen, which a message leaves in sight where there is room. */
+export function mountToastPlace(chosen: () => ScreenBox | null = () => null): void {
   const toast = element(document, '#toast', 'div'),
     body = document.body;
   const boxes = (): ScreenBox[] => {
@@ -47,7 +48,9 @@ export function mountToastPlace(): void {
       .map(e => e.getBoundingClientRect())
       .filter(r => r.width > 1 && r.height > 1);
   const place = () => {
-    if (!placeOff(boxes()) && !placeOff(controls())) {
+    const taken = boxes(),
+      part = chosen();
+    if (!(part && placeOff([...taken, part])) && !placeOff(taken) && !placeOff(controls())) {
       // A screen without any room: the words come first, for the moment they stand.
       toast.classList.remove('placed');
       toast.style.left = toast.style.top = toast.style.maxWidth = '';

@@ -7,15 +7,30 @@ import {frameCraft} from './workshop-view.js';
 const LIT = 4000,
   /** What a flight has cost stands longer: one looks round the craft. */
   LOST = 20000;
-let boxes: T.Box3Helper[] = [],
+let boxes: {id: string; helper: T.Box3Helper}[] = [],
+  following = 0,
   timer = 0;
 export function clearShown(): void {
   clearTimeout(timer);
-  for (const b of boxes) {
-    b.removeFromParent();
-    b.dispose();
+  cancelAnimationFrame(following);
+  for (const {helper} of boxes) {
+    helper.removeFromParent();
+    helper.dispose();
   }
   boxes = [];
+}
+/** The frames stay on their parts while the craft is changed, and go with a part that goes. */
+function follow(): void {
+  boxes = boxes.filter(({id, helper}) => {
+    const object = objects.get(id);
+    if (object) helper.box.setFromObject(object);
+    else {
+      helper.removeFromParent();
+      helper.dispose();
+    }
+    return !!object;
+  });
+  if (boxes.length) following = requestAnimationFrame(follow);
 }
 /** `lost`: broken in the last flight; in red, and for longer. */
 export function showParts(ids: readonly string[], {lost = false}: {lost?: boolean} = {}): void {
@@ -33,9 +48,10 @@ export function showParts(ids: readonly string[], {lost = false}: {lost?: boolea
       Object.assign(helper.material, {depthTest: false, transparent: true});
     helper.renderOrder = 22;
     scene.add(helper);
-    boxes.push(helper);
+    boxes.push({id, helper});
     away ||= Math.abs(at.x) > 0.9 || Math.abs(at.y) > 0.9 || at.z > 1;
   }
+  following = requestAnimationFrame(follow);
   if (away) frameCraft();
   timer = window.setTimeout(clearShown, lost ? LOST : LIT);
 }

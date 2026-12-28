@@ -2,14 +2,23 @@
 // hall comes with the world as it was before the departure (launch-ui.ts requestRevert). No import-time side effects.
 import {state} from './app-state.js';
 import {flightPanels} from './flight-panels.js';
-import {canRestart, requestLeaveFlight, requestRestart, requestRevert} from './launch-ui.js';
+import {
+  canRestart,
+  downWhole,
+  requestLeaveFlight,
+  requestRecovery,
+  requestRestart,
+  requestRevert
+} from './launch-ui.js';
 import {leftBehind} from './let-go.js';
 import {formatDuration} from './orbit-plan.js';
 import {revertRefusal} from './test-flight.js';
 import {$, showModal} from './ui-common.js';
 
 /** The words of the way back, for every place that offers it. */
-export const REVERT = '組立棟に戻って直す';
+export const REVERT = 'この飛行を無かったことにして直す';
+export const KEEP = '機体をここに残して戻る';
+export const RECOVER = '機体を回収して戻る';
 interface Way {
   id: string;
   label: string;
@@ -26,6 +35,13 @@ function ways(): Way[] {
     ago = f ? 'T+ ' + formatDuration(f.time) : '';
   const list: Way[] = [];
   // A practice is thrown away by leaving it: there is one way to the hall, and nothing that could stay.
+  if (!practice && f && downWhole(f))
+    list.push({
+      id: 'menuRecover',
+      label: RECOVER,
+      about: 'ぶじに降りた機体を引きとります。滑走路や発射台も空きます',
+      run: () => requestRecovery()
+    });
   if (practice)
     list.push({
       id: 'menuLeave',
@@ -37,7 +53,8 @@ function ways(): Way[] {
     list.push({
       id: 'menuRevert',
       label: REVERT,
-      about: refused || 'この試験（' + ago + '）は無かったことになり、機体も世界も出発の前にもどります',
+      about:
+        refused || '作った機体の設計はそのまま残ります。消えるのは、飛ばしたこの1機（' + ago + '）だけです',
       run: () => requestRevert(),
       refused
     });
@@ -51,7 +68,7 @@ function ways(): Way[] {
   if (!practice)
     list.push({
       id: 'menuKeep',
-      label: '飛行を残して組立棟へ',
+      label: KEEP,
       about: '機体はいまの場所に残り、追跡施設から続けられます',
       // (That a craft is lost without its pilot is asked first, as from the flight's own menu.)
       run: () => (f && leftBehind(f)?.urgent ? $('#back', 'button').click() : requestLeaveFlight())
@@ -108,7 +125,7 @@ export function revertButton(id: string): HTMLButtonElement {
   button.type = 'button';
   button.id = id;
   button.textContent = REVERT;
-  button.title = 'この飛行を無かったことにして、出発の前の設計にもどります';
+  button.title = '作った機体の設計はそのまま残ります。消えるのは、飛ばしたこの1機だけです';
   button.onclick = () => requestRevert(button);
   return button;
 }

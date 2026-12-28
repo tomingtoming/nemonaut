@@ -30,6 +30,9 @@ import {crabWheels, heldStraight} from './wheel-steer.js';
 import {follow} from './follow-edit.js';
 import {climbing} from './aero-stability.js';
 import {tellFindings} from './craft-findings.js';
+import {finAside} from './foresight.js';
+import {neutralPoint} from './aero.js';
+import {DRIFTS, GRAVE, LATE, ROUND, STEADY, stanceAil, takeOffAil} from './plane-ails.js';
 import {cureOf, withCure, type Cure} from './fin-cure.js';
 import type {FlightPart} from './core.js';
 import {showGearStrip} from './gear-strip.js';
@@ -49,21 +52,6 @@ import {$, notify} from './ui-common.js';
 
 /** Quiet time (ms) after the last change before the figures are worked out. */
 const PAUSE = 220,
-  /**
-   * Below STEADY (craft-figures.ts yawHoldOf) a slip of 5 degrees grows slowly instead of dying away; below ROUND the
-   * craft goes round within seconds. Flown free with the samples (1.07 and more), with their fins cut down step by step
-   * (0.99 to 0.87: the slip grows to some 15 degrees) and without fins (0.2 to 0.4: round in 2 to 4 s).
-   */
-  STEADY = 1,
-  ROUND = 0.8,
-  /**
-   * A craft falls onto a wing on the runway where it can lean less than NARROW on its wheels: at 11 degrees it did from
-   * 60 m/s on, the samples (21 and more) never do. Below TIPS it sits down on its tail or its nose at rest.
-   */
-  NARROW = (16 * Math.PI) / 180,
-  TIPS = (3 * Math.PI) / 180,
-  /** With less room than this under the tail the nose does not come up far enough. */
-  SCRAPES = (6 * Math.PI) / 180,
   /** No wing breaks and no jet pulls on beyond this (m/s): not worth a warning. */
   STRONG = 400,
   /** No ship goes faster than this (m/s). */
@@ -73,6 +61,8 @@ interface Told {
   value: string;
   note: string;
   bad: boolean;
+  /** What it is about (foresight.ts). */
+  id?: string;
   /** For the one verdict (craft-findings.ts): how bad, and the parts it speaks of. */
   grave?: number;
   parts?: readonly string[];
@@ -89,6 +79,11 @@ const NAMES: Readonly<Record<Line, string>> = {
   rudder: '舵',
   heat: '熱い地上'
 };
+const STANDS: Readonly<Record<string, readonly [value: string, note: string] | undefined>> = {
+  tailheavy: ['尻もちをつく', '主脚をうしろへ動かす'],
+  noseheavy: ['前にのめる', '前脚を前へ動かす'],
+  narrow: ['横に倒れやすい', '左右の車輪の間をひろげる']
+};
 let cell: HTMLElement | null = null,
   timer = 0,
   weakest = '',
@@ -99,7 +94,9 @@ let cell: HTMLElement | null = null,
   surface: T.Mesh | null = null,
   wantsWater = false,
   /** The legs the line 「脚をしまう所」 speaks of. */
-  cramped: readonly string[] = [];
+  cramped: readonly string[] = [],
+  /** What there is to say of legs that show and do no harm: only to one who asks. */
+  outside = '';
 const lines = new Map<Line, {button: HTMLButtonElement; now: string; before: string}>();
 const degrees = (rad: number) => Math.round((rad * 180) / Math.PI) + '°';
 
@@ -152,7 +149,10 @@ function mount(): HTMLElement {
     [
       'gear',
       '折りたたんだ車輪と脚が、付いている翼や胴体の中におさまるか。少し足りないだけなら、上の面がなめらかにふくらみます。押すと、おさまらない脚を示します。',
-      () => showParts(cramped)
+      () => {
+        showParts(cramped);
+        if (outside) notify(outside);
+      }
     ],
     [
       'water',
@@ -213,7 +213,7 @@ function tell(line: Line, told: Told | null, edited: boolean) {
   own.button.classList.toggle('warn', told.bad);
 }
 /** Turns the wheels straight that stand crooked; false: none does. */
-function straighten(): boolean {
+export function straighten(): boolean {
   const crooked = new Map(crookedWheels(state.parts).map(w => [w.id, w.angle]));
   if (!crooked.size) return false;
   checkpoint();
@@ -236,8 +236,8 @@ const craftKey = (parts: readonly FlightPart[]): string =>
   JSON.stringify(parts.map(p => [p.id, p.p, p.r, p.shape]));
 /** The craft whose cure was asked for before it was known. */
 let wanted = '';
-/** One press on the advice for a rocket that would tumble does what it says, or says why it does not. */
-function cureAir(): void {
+/** One press on the advice for a rocket that would tumble does what it says. */
+export function cureAir(): void {
   const craft = craftKey(state.parts);
   if (cured?.craft !== craft) {
     wanted = craft;
@@ -249,22 +249,33 @@ function cureAir(): void {
     made = withCure(state.parts, cure);
   if (!made) {
     showParts(cured.parts);
-    notify(
-      cure.kind === 'none'
-        ? 'フィンだけでは支えられません。上を軽く細くするか、推力を下げてください'
-        : 'ここにはフィンを付けられません。下の胴体のまわりを空けてください'
-    );
+    notify('ひと押しではなおせません。上を軽く細くするか、下の段を軽くしてください');
     return;
   }
   checkpoint();
   state.parts = made;
   hooks.rebuild();
-  notify(
-    (cure.kind === 'larger'
-      ? '下のフィンを ' + cure.times.toFixed(2) + ' 倍にしました'
-      : 'フィンを4枚付けました') + '（Ctrl+Z で戻せます）'
-  );
+  notify(cureWords(cure) + '：なおしました（Ctrl+Z で戻せます）');
 }
+/** What the cure of a rocket that would tumble is, in the same words wherever it is spoken of. */
+const cureWords = (cure: Cure): string =>
+  cure.kind === 'larger'
+    ? '下のフィンを ' + cure.times.toFixed(2) + ' 倍に'
+    : cure.kind === 'four'
+      ? 'いちばん下に、長さ ' + cure.span.toFixed(1) + ' m のフィンを4枚'
+      : cure.kind === 'weaker'
+        ? 'エンジンが強すぎるので、「' + partName({type: cure.type, shape: undefined}) + '」に'
+        : '上を軽く細くするか、下の段を軽く';
+/** What helps the rocket on the bench, once it is known; null: not yet, or nothing that one press could do. */
+export function airOffer(): {words: string; label: string} | null {
+  if (cured?.craft !== craftKey(state.parts) || cured.cure.kind === 'none') return null;
+  return {
+    words: cureWords(cured.cure),
+    label: cured.cure.kind === 'weaker' ? '入れ替える' : 'これでなおす'
+  };
+}
+/** Whether that is still being looked for. */
+export const airPending = (): boolean => cured?.craft !== craftKey(state.parts);
 /** One press for a car that goes sideways: only the wheels in front turn. */
 function steerInFront(): void {
   const crab = crabWheels(state.parts);
@@ -277,6 +288,10 @@ function steerInFront(): void {
   hooks.rebuild();
   notify('前輪だけで曲がるようにしました（Ctrl+Z で戻せます）');
 }
+const nameOf = (id: string): string => {
+  const p = state.parts.find(q => q.id === id);
+  return p ? partName(p) : '翼';
+};
 /** The level surfaces beside the body. */
 const levelWings = () =>
   state.parts
@@ -300,6 +315,7 @@ function stowageOf(): Told | null {
         : [];
     });
   cramped = tight.map(t => t.id);
+  outside = '';
   if (!tight.length) return null;
   const wing = tight.some(t => t.on === 'wing'),
     high = tight.some(t => t.room.over),
@@ -311,7 +327,7 @@ function stowageOf(): Told | null {
     const {text, helps} = gearCureWords(cure);
     return helps
       ? {value: high ? '翼が薄い' : 'はみ出す', note: text, bad: true, grave: 30, parts: cramped}
-      : {value: '翼から出る', note: text, bad: false};
+      : ((outside = text), {value: '翼から出る', note: '見た目だけ', bad: false});
   }
   return {
     value: high ? (wing ? '翼が薄い' : '胴体が薄い') : 'はみ出す',
@@ -436,7 +452,7 @@ function* work(): Generator<void, void> {
   const crab = crabWheels(parts);
   host.hidden = !parts.length || (!winged && !afloat && !tumbles && !hot && !crab.length);
   if (host.hidden) {
-    tellFindings('will', []);
+    tellFindings('will', [], parts);
     floating = null;
     drawSurface();
     return;
@@ -486,6 +502,7 @@ function* work(): Generator<void, void> {
       value: '転倒する',
       note: cured?.craft === craft ? cured.note : 'なおし方を調べています…',
       bad: true,
+      id: 'tumbles',
       grave: 58
     };
     if (cured?.craft !== craft) seekCure(craft);
@@ -499,7 +516,8 @@ function* work(): Generator<void, void> {
         value: both.offset > 0 ? '右へ傾く' : '左へ傾く',
         note: '左 ' + both.left.toFixed(1) + ' / 右 ' + both.right.toFixed(1) + ' m² · 左右の翼をそろえる',
         bad: true,
-        grave: 71,
+        id: 'sides',
+        grave: 76,
         parts: levelWings()
       };
     const s = strengthOf(parts, weight),
@@ -509,7 +527,12 @@ function* work(): Generator<void, void> {
       strength =
         s.speed > STRONG
           ? {value: 'じょうぶ', note: '', bad: false}
-          : {value: Math.round(s.speed) + ' m/s', note: s.load.toFixed(0) + ' g', bad: s.speed < 220};
+          : {
+              value: Math.round(s.speed) + ' m/s',
+              note:
+                '「' + nameOf(s.weakest) + '」が先に折れる' + (s.speed < 220 ? ' · 厚く短くすると強い' : ''),
+              bad: s.speed < 220
+            };
     }
     try {
       yield;
@@ -523,56 +546,89 @@ function* work(): Generator<void, void> {
           value: hold < ROUND ? '回ってしまう' : '安定が弱い',
           note: '垂直尾翼が小さい',
           bad: true,
-          grave: hold < ROUND ? 72 : 45,
+          id: 'yaw',
+          grave: hold < ROUND ? GRAVE.yaw : DRIFTS,
           parts: finOf()
         };
+      // It holds the nose, but pulls to its own side.
+      const aside = finAside(parts);
+      if (aside && !yaw)
+        yaw = {
+          value: '片側へ曲がる',
+          note: '垂直尾翼が片側に寄っている',
+          bad: true,
+          id: 'finAside',
+          grave: 77,
+          parts: [aside.id]
+        };
       yield;
-      const off = liftOffOf(parts, weight, (flow, density, sound) =>
-        bodyDrag(body, new T.Quaternion(), flow, density, sound, weight.com)
-      );
+      const air = (flow: T.Vector3, density: number, sound: number) =>
+          bodyDrag(body, new T.Quaternion(), flow, density, sound, weight.com),
+        off = liftOffOf(parts, weight, air),
+        ail = takeOffAil({
+          off,
+          margin: neutralPoint(parts, weight.com, air)?.staticMargin ?? null,
+          room: tailRoom(parts)
+        }),
+        powered = parts.some(p => spec(p).thrust);
+      // (Without an engine it goes nowhere, and nobody need know how.)
       runway =
-        off === 'none'
-          ? parts.some(p => spec(p).thrust)
+        off === null
+          ? null
+          : ail === 'margin' && powered
             ? {
-                value: 'できない',
-                note:
-                  tailRoom(parts) < SCRAPES ? '脚が短く、機首を上げると尾をこする' : '翼か尾翼の力が足りない',
+                value: '宙返りする',
+                note: '主翼が前すぎて、浮くと機首が上がりつづける',
                 bad: true,
-                grave: 74
+                id: 'margin',
+                grave: GRAVE.margin
               }
-            : {value: 'できない', note: 'エンジンがない', bad: true}
-          : off && {
-              value: '約' + Math.round(off.speed / 5) * 5 + ' m/s',
-              note: off.speed > 110 && off.limit === 'nose' ? '機首が上がりにくい' : '',
-              bad: off.speed > 110
-            };
+            : off === 'none'
+              ? powered
+                ? {
+                    value: 'できない',
+                    note: ail === 'scrapes' ? '脚が短く、機首を上げると尾をこする' : '翼か尾翼の力が足りない',
+                    bad: true,
+                    id: ail ?? 'nolift',
+                    grave: GRAVE.nolift
+                  }
+                : {value: 'できない', note: 'エンジンがない', bad: true}
+              : {
+                  value: '約' + Math.round(off.speed / 5) * 5 + ' m/s',
+                  note: off.speed > LATE && off.limit === 'nose' ? '機首が上がりにくい' : '',
+                  bad: off.speed > LATE,
+                  id: off.limit === 'nose' ? 'late' : 'slow',
+                  grave: GRAVE.late
+                };
       if (runway && crooked)
         runway = {
           value: 'まっすぐ走れない',
           note: '車輪が ' + (crooked / (Math.PI / 180)).toFixed(1) + '° 横を向いている · 押すと直す',
           bad: true,
+          id: 'crooked',
           grave: 66,
           parts: crookedWheels(parts).map(w => w.id)
         };
-      else if (stance && Math.min(stance.back, stance.fore) < TIPS)
-        runway =
-          stance.back < TIPS
-            ? {value: '尻もちをつく', note: '主脚をうしろへ動かす', bad: true, grave: 65, parts: gear()}
-            : {value: '前にのめる', note: '前脚を前へ動かす', bad: true, grave: 65, parts: gear()};
-      else if (runway && stance && stance.side < NARROW)
-        runway = {
-          value: '横に倒れやすい',
-          note: '左右の車輪の間をひろげる',
-          bad: true,
-          grave: 55,
-          parts: gear()
-        };
+      // (What throws it about in the air is told first; the wheels are put right with it.)
+      else if (runway?.id !== 'margin') {
+        const stands = stanceAil(stance),
+          told = stands && STANDS[stands];
+        if (stands && told && (runway || stands !== 'narrow'))
+          runway = {
+            value: told[0],
+            note: told[1],
+            bad: true,
+            id: stands,
+            grave: GRAVE[stands],
+            parts: gear()
+          };
+      }
     } finally {
       body.dispose();
     }
   }
   const wheels: Told | null = crab.length
-    ? {value: '横へ動くだけ', note: '押すと、前輪だけで曲がる', bad: true, grave: 63, parts: crab}
+    ? {value: '横へ動くだけ', note: '押すと、前輪だけで曲がる', bad: true, id: 'crab', grave: 63, parts: crab}
     : null;
   stowage = stowageOf();
   floating = null;
@@ -580,7 +636,7 @@ function* work(): Generator<void, void> {
     yield;
     const w = yield* afloatOf(parts, weight);
     yield;
-    if (w === 'sinks') water = {value: '沈む', note: '重すぎます', bad: true, grave: 78};
+    if (w === 'sinks') water = {value: '沈む', note: '重すぎます', bad: true, id: 'sinks', grave: 78};
     else if (w) {
       floating = w;
       const over = w.heel > 0.6;
@@ -592,6 +648,7 @@ function* work(): Generator<void, void> {
             ? '重心を下げるか、幅を広げる'
             : '横 ' + degrees(w.heel) + ' · 前後 ' + degrees(w.trim),
         bad: over || w.dry.length > 0 || w.heel > 0.09,
+        id: over ? 'capsizes' : w.dry.length ? 'dry' : 'leans',
         grave: over ? 76 : w.dry.length ? 70 : 35,
         parts: w.dry
       };
@@ -605,11 +662,18 @@ function* work(): Generator<void, void> {
           value: 'スクリューに当たる',
           note: '舵を後ろへ離す',
           bad: true,
+          id: 'fouled',
           grave: 56,
           parts: [clash.part]
         };
       else if (screws && !steersInWater(parts, weight, w))
-        steering = {value: 'ない', note: '「吊り下げ舵」をスクリューの後ろへ付ける', bad: true, grave: 52};
+        steering = {
+          value: 'ない',
+          note: '「吊り下げ舵」をスクリューの後ろへ付ける',
+          bad: true,
+          id: 'rudderless',
+          grave: 52
+        };
       else if (r)
         steering =
           r.speed > SHIP
@@ -638,13 +702,15 @@ function* work(): Generator<void, void> {
         ? [
             {
               text: NAMES[line] + '：' + told.value + (told.note ? ' · ' + told.note : ''),
+              id: told.id ?? '',
               grave: told.grave,
               parts: told.parts ?? [],
               ...(line === 'runway' && {gear: true as const})
             }
           ]
         : []
-    )
+    ),
+    parts
   );
   tell('runway', runway, edited);
   tell('wheels', wheels, edited);
@@ -688,13 +754,15 @@ function seekCure(craft: string) {
       cured = {
         craft,
         cure,
-        note:
+        note: (cure.kind === 'none' ? '' : '押すと、') + cureWords(cure),
+        parts:
           cure.kind === 'larger'
-            ? '押すと、下のフィンを ' + cure.times.toFixed(2) + ' 倍に'
+            ? cure.fins
             : cure.kind === 'four'
-              ? '押すと、いちばん下に長さ ' + cure.span.toFixed(1) + ' m のフィンを4枚'
-              : '上を軽く細くするか、推力を下げる',
-        parts: cure.kind === 'larger' ? cure.fins : cure.kind === 'four' ? [cure.at] : []
+              ? [cure.at]
+              : cure.kind === 'weaker'
+                ? [cure.engine]
+                : []
       };
       follow.later('will', work);
       if (wanted === craft) cureAir();

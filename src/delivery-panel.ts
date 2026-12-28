@@ -60,6 +60,7 @@ export function mountDeliveryPanel(
     if (localStorage.getItem(storageKey('challenge')) === 'precision') challenge = 'precision';
   } catch {}
   let followed = false,
+    openedIn = '',
     window: FloatingWindow | null = null,
     qualityMarkup: string | null = null,
     comparedMarkup = '',
@@ -158,9 +159,13 @@ export function mountDeliveryPanel(
   function update() {
     const site = selectedDeliverySite(),
       {flight, history, practice, atCenter, world} = getState(),
+      // Opened in the centre or in one flight, it does not go along into the hall or into the next.
+      place = atCenter ? 'center' : (flight?.vesselId ?? 'hall'),
       done = history.find(e => e.type === 'delivery' && e.siteId === selectedDeliverySite().id);
     const precise = challenge === 'precision',
       precisionDone = history.some(e => e.type === 'precision-landing' && e.siteId === site.id);
+    if (place !== openedIn) close();
+    openedIn = place;
     centerButton.textContent = (precise ? precisionDone : done) ? '探査計画 ✓' : '探査計画';
     const d = flight ? deliveryTelemetry(flight, history, {practice, site}) : null;
     hud.hidden = !followed || !flight || atCenter;

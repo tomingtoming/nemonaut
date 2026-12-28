@@ -498,7 +498,7 @@ const STATES = {
         await h.wait(700);
       },
       async h => {
-        await h.page.evaluate(() => document.querySelector('#toast button').click());
+        await h.page.evaluate(() => document.querySelector('#firstChoice .former').click());
         await h.wait(1200);
       }
     ),
@@ -587,7 +587,22 @@ const STATES = {
     hangar: hall(async h => {
       await h.press('#sph');
       await h.wait(1500);
-    })
+    }),
+    // A craft begun from nothing: what comes next, in one line, and the place marked.
+    firstLine: hall(
+      async h => {
+        await h.page.evaluate(() => document.getElementById('newCraft').click());
+        await h.wait(700);
+        await h.page.evaluate(() => document.querySelector('#firstChoice>div button').click());
+        await h.wait(5000);
+      },
+      async h => {
+        await h.page.evaluate(() => document.getElementById('undo').click());
+        await h.wait(700);
+        await h.page.evaluate(() => document.querySelector('#firstChoice .former').click());
+        await h.wait(1200);
+      }
+    )
   }
 };
 if (args.includes('--list')) {

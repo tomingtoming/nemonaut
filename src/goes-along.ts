@@ -1,6 +1,7 @@
 // What goes with the chosen part when it is deleted or taken off: its outline in a quieter colour round every such part, and
 // the number in words, before anything is pressed. No import-time side effects.
 import * as T from 'three';
+import {deleteKey} from './hall-keys.js';
 import {state} from './app-state.js';
 import {descendants} from './core.js';
 import {PartOutline} from './part-outline.js';
@@ -54,8 +55,8 @@ export function showGoesAlong(id: string | null): void {
       setText(
         words,
         cut === all.size
-          ? 'Delete · Ctrl+X で ' + all.size + '部品'
-          : 'Delete で ' + all.size + '部品 · Ctrl+X で ' + cut + '部品'
+          ? deleteKey() + ' · Ctrl+X：' + all.size + '部品'
+          : deleteKey() + '：' + all.size + '部品 · Ctrl+X：' + cut + '部品'
       );
   }
   const others = [...all].flatMap(other => (other === id ? [] : (objects.get(other) ?? []))),

@@ -147,6 +147,18 @@ export function deedText(reached: ReadonlySet<Milestone>): string {
 const KEY = storageKey('flight-milestones'),
   /** Entries kept: some five for each of the last forty flights. */
   KEPT = 200;
+/** What the player has ever reached: it stays when a flight is undone. */
+const EVER = storageKey('reached');
+export function everReached(storage: Pick<Storage, 'getItem'>): Set<Milestone> {
+  let kept: unknown = null;
+  try {
+    kept = JSON.parse(storage.getItem(EVER) ?? '[]');
+  } catch {
+    // It begins anew.
+  }
+  const names = [...(Array.isArray(kept) ? kept : []), ...readKept(storage).flatMap(e => e[2])];
+  return new Set(MILESTONES.filter(m => names.includes(m)));
+}
 type Kept = [vesselId: string, time: number, reached: string[]];
 function readKept(storage: Pick<Storage, 'getItem'>): Kept[] {
   try {
@@ -194,7 +206,9 @@ export function keepMilestone(
   storage: Pick<Storage, 'getItem' | 'setItem'>
 ): void {
   try {
+    const ever = everReached(storage).add(reached);
     storage.setItem(KEY, JSON.stringify([...readKept(storage), [vesselId, time, [reached]]].slice(-KEPT)));
+    storage.setItem(EVER, JSON.stringify([...ever]));
   } catch {
     // A full store only costs the words after a reload.
   }

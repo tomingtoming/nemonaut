@@ -194,6 +194,22 @@ const drop = ({element, grip}: Drawn) => {
   grip?.element.remove();
   grip?.line.remove();
 };
+let called: {word: string; until: number} | null = null;
+/** Lights up for some seconds the handles whose key has this word in it: here it is that one can pull. */
+export function callHandles(word: string): void {
+  called = {word, until: performance.now() + 6000};
+  for (const [key, {element}] of drawn) element.classList.toggle('called', key.includes(word));
+  setTimeout(() => {
+    if (called && performance.now() < called.until - 50) return;
+    called = null;
+    for (const {element} of drawn.values()) element.classList.remove('called');
+  }, 6000);
+}
+/** Where the handles stand that are taken by the hand (px of the picture), for what must not lie on them. */
+export const handleSpots = (): {x: number; y: number}[] =>
+  [...drawn.values()].flatMap(({handle, points}) =>
+    handle.idle || handle.mark === 'ring' || handle.mark === 'strip' ? [] : [points[0]]
+  );
 /** Draws the handles of this frame; an empty list puts them away. `room`: with grips for a finger, inside it. */
 export function drawHandles(handles: readonly Handle[], room: Room | null = null): void {
   if (!handles.length && !drawn.size) return;
@@ -229,6 +245,7 @@ export function drawHandles(handles: readonly Handle[], room: Room | null = null
     if (!element.isConnected) host.append(element);
     element.classList.toggle('hover', handle.key === hovered);
     element.classList.toggle('idle', !!handle.idle);
+    element.classList.toggle('called', !!called && handle.key.includes(called.word));
     drawn.set(handle.key, {
       handle,
       points,
@@ -265,8 +282,19 @@ function away(p: {x: number; y: number}, {points, handle}: Drawn): number {
   }
   return least;
 }
+let still = false;
+/** The marks stand back: fainter, and with less reach, so that the part between them is taken as easily. */
+export function quietHandles(on: boolean): void {
+  still = on;
+  layer?.classList.toggle('quiet', on);
+}
+export const quiet = (): boolean => still;
 /** The handle under a point of the page. */
-export function handleAt(e: {clientX: number; clientY: number; pointerType?: string}): Handle | null {
+/** The handle under the pointer; `more`: also one that is so many pixels farther off. */
+export function handleAt(
+  e: {clientX: number; clientY: number; pointerType?: string},
+  more = 0
+): Handle | null {
   if (!drawn.size) return null;
   const r = sceneCore().canvas.getBoundingClientRect(),
     p = {x: e.clientX - r.left, y: e.clientY - r.top},
@@ -276,7 +304,10 @@ export function handleAt(e: {clientX: number; clientY: number; pointerType?: str
   for (const d of drawn.values()) {
     // A finger takes the grips alone, so that the part itself stays free for the view and the long press.
     const distance = finger && d.grip ? Math.hypot(d.grip.x - p.x, d.grip.y - p.y) : away(p, d);
-    if (distance > (finger && d.grip ? FINGER : REACH[d.handle.mark] * (finger ? 2 : 1))) continue;
+    if (
+      distance > (finger && d.grip ? FINGER : REACH[d.handle.mark] * (finger ? 2 : still ? 0.75 : 1) + more)
+    )
+      continue;
     const value = distance + RANK[d.handle.mark];
     if (value < least) {
       least = value;

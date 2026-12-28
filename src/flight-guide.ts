@@ -8,14 +8,14 @@ import {landsByChute} from './planet-air.js';
 import {MOON, hasAir, type Satellite} from './bodies.js';
 import {named} from './body-names.js';
 import {spec, type Part} from './catalog.js';
-import type {Prompt} from './flight-prompt.js';
+import {UNFED, type Prompt} from './flight-prompt.js';
 import {climbCoach, climbAim, countdown, type ClimbProgramme, type Guided} from './climb-coach.js';
 import {burnCoach} from './burn-coach.js';
 import {AIR_LEAD} from './air-entry.js';
 import type {Flyby} from './way-home.js';
 import type {HomeBurnState} from './moon-mission.js';
 import {altitudeText, untilText} from './map-rows.js';
-import {deedText, deedsAt, SPACE_ALTITUDE, type Milestone} from './flight-milestones.js';
+import {atMoon, deedText, deedsAt, SPACE_ALTITUDE, type Milestone} from './flight-milestones.js';
 export {SPACE_ALTITUDE} from './flight-milestones.js';
 export {turnTilt} from './climb-coach.js';
 export interface GuideInput {
@@ -167,8 +167,19 @@ export interface GuideInput {
   measured?: string | undefined;
   /** The path about the Moon while the craft is in its sphere; null elsewhere. */
   moon?: 'passing' | 'orbit' | 'falling' | 'landed' | null;
-  /** The orbit map has been opened in this flight. */
+  /** The orbit map has been opened in this flight, in orbit; and at any time. */
   mapSeen?: boolean;
+  mapOpened?: boolean;
+  /** It turned out of the way it flew, on the way up, and has not come back to it. */
+  tumbled?: boolean;
+  /** An aircraft is up and has never been told how one turns it. */
+  turnTip?: boolean;
+  /** It flies near the speed at which its wing breaks; 'turn': and is pulled round hard. */
+  tooFast?: 'fast' | 'turn' | null;
+  /** Parts of it have broken, and it lies or rolls on the ground: no take-off is left to aim at. */
+  broken?: boolean;
+  /** The engines are told to burn and get no fuel. */
+  unfed?: boolean;
   /** This flight has been in orbit (both ends of its path above the air). */
   orbited?: boolean;
   /** The automatic ascent could take over from here. */
@@ -179,6 +190,16 @@ export interface GuideInput {
   facesBack?: boolean;
   /** The craft had a parachute, and it broke. */
   chuteLost?: boolean;
+  /** False: the automatic return cannot take this craft home as it is (no fuel, and more than its parachutes land). */
+  returnsAlone?: boolean;
+  /** Wheels that drive it, and no wings; an engine may push it as well. */
+  car?: boolean;
+  /** Why it does not do what is asked of it (no-go.ts). */
+  noGo?: string;
+  /** The next of the first goals (first-goals.ts), in words; null: they are done. */
+  first?: string | null;
+  /** What the player has reached in any flight before this one. */
+  before?: ReadonlySet<Milestone>;
   /** The highest point of this flight so far (m). */
   maxAltitude: number;
   touch: boolean;
@@ -191,7 +212,8 @@ export interface GuideInput {
 }
 /** The views the long way offers: home behind, the Moon ahead, home ahead. */
 export type Sight = 'away' | 'moon' | 'home';
-export type GuidePrompt = Prompt & {level?: 'warn'; sight?: Sight};
+/** `first`: it goes before what is said of the attitude. */
+export type GuidePrompt = Prompt & {level?: 'warn'; sight?: Sight; first?: true};
 const km = (m: number) => Math.round(m / 1000) + ' km';
 /** Whether what stays on after the stage that follows `stage` still has a parachute and something to steer it by. */
 export function chuteStays(
@@ -234,6 +256,13 @@ export function guidePrompt(i: GuideInput): GuidePrompt | null {
   return prompt && about !== MOON ? {...prompt, text: named(prompt.text, about)} : prompt;
 }
 function promptFor(i: GuideInput): GuidePrompt | null {
+  if (i.noGo && !i.crashed && i.controllable && !i.piloted) return {key: '', text: i.noGo, level: 'warn'};
+  if (i.unfed && i.onGround && !i.crashed && i.controllable)
+    return {
+      key: i.touch ? '' : 'Esc',
+      text: UNFED,
+      level: 'warn'
+    };
   if (!i.started || i.crashed || !i.controllable) return null;
   if (i.piloted) return sightPrompt(i);
   if (i.moon === 'landed' && i.rocket)
@@ -258,11 +287,31 @@ function promptFor(i: GuideInput): GuidePrompt | null {
         : {key: '', text: '加速中。約 ' + Math.round(i.liftSpeed ?? 0) + ' m/sで機首上げ'};
     if (i.onGround && i.speed > 25)
       return {key: i.touch ? 'スティック' : 'S', text: i.touch ? '手前に引いて機首上げ' : '機首上げ（離陸）'};
-    return i.onGround ? null : burnCoach(i);
+    if (i.onGround) return null;
+    if (i.tooFast)
+      return {
+        key: i.touch ? '' : 'C',
+        text:
+          (i.tooFast === 'turn' ? '速すぎます：強く曲げると折れます · ' : '速すぎます · ') +
+          (i.touch ? '推力のレバーを下げる' : '推力をしぼる'),
+        level: 'warn'
+      };
+    if (i.turnTip)
+      return {
+        key: '',
+        text: i.touch
+          ? 'スティックを横に倒して機体をかたむけ、手前に引くと曲がる'
+          : 'D（右）か A（左）で少し傾けて、S で引くと曲がる'
+      };
+    return burnCoach(i);
   }
   if (i.onGround) return heavyPrompt(i);
   const stageKey = i.touch ? '次段' : 'Space',
     dry = isDry(i);
+  if (i.tumbled && !i.orbited && i.altitude < SPACE_ALTITUDE) {
+    const now = tumbledPrompt(i, stageKey);
+    if (now) return now;
+  }
   // In orbit the pilot has a map and plans: the flight adds the way through a burn, planned or the first.
   if (i.periapsis >= SPACE_ALTITUDE)
     return i.inserting && i.thrusting && !i.pending
@@ -289,6 +338,27 @@ function promptFor(i: GuideInput): GuidePrompt | null {
     ? (returnPrompt(i, stageKey) ?? sightPrompt(i))
     : (fallPrompt(i, stageKey, dry) ?? returnPrompt(i, stageKey));
 }
+/** It has turned over on the way up: no thrust mends that. What is left is the way home of what can land. */
+function tumbledPrompt(i: GuideInput, stageKey: string): GuidePrompt | null {
+  const say = (key: string, text: string): GuidePrompt => ({
+    key,
+    text: '転倒しました · ' + text,
+    level: 'warn',
+    first: true
+  });
+  if (i.nextStage.includes('separate') && i.chuteStays)
+    return i.thrusting ? say(i.touch ? '推力0' : 'X', 'まず推力を切る') : say(stageKey, 'カプセルを切り離す');
+  if (i.chute === 'open' || i.chute === 'armed') return null;
+  if (i.thrusting) return say(i.touch ? '推力0' : 'X', '推力を切る');
+  if (i.chute === 'stowed')
+    return i.vertical > -5
+      ? say('', '落ちはじめたら、パラシュートを知らせます')
+      : say(
+          i.nextStage.includes('chute') ? stageKey : i.touch || i.pushing ? CHUTE_KEY : 'H',
+          'パラシュートを用意（安全な高さで自動でひらきます）'
+        );
+  return null;
+}
 /** The engines burn and nothing moves: why, and what helps. */
 function heavyPrompt({tooHeavy, touch}: GuideInput): GuidePrompt | null {
   if (!tooHeavy) return null;
@@ -299,7 +369,7 @@ function heavyPrompt({tooHeavy, touch}: GuideInput): GuidePrompt | null {
         text:
           '燃えていても上がりません：' +
           share +
-          'しかありません · 「組立棟に戻って直す」で、エンジンを強くするか軽くする',
+          'しかありません · 「この飛行を無かったことにして直す」で、エンジンを強くするか軽くする',
         level: 'warn'
       }
     : {key: touch ? '全推力' : 'Z', text: 'まだ上がりません：' + share + ' · 全開にする'};
@@ -427,7 +497,7 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
     };
   if (dry) return {key: stageKey, text: stageOn(i)};
   if (i.altitude >= SPACE_ALTITUDE)
-    return i.planned
+    return i.planned || i.mapOpened
       ? null
       : {key: i.touch ? '軌道マップ' : 'M', text: 'ここは宇宙！ 軌道マップで自分の道すじを見る'};
   return climbCoach(climb);
@@ -487,8 +557,15 @@ function thinAirPrompt(i: GuideInput): GuidePrompt | null {
 export const CHUTE_KEY = 'パラシュート';
 /** The way home, once it is one (`returning`). */
 function returnPrompt(i: GuideInput, stageKey: string): GuidePrompt | null {
+  // (Parachutes in a stage of their own, put on later.)
+  if (i.chute === 'open' || i.chute === 'armed')
+    if (i.nextStage.includes('chute') && !i.nextStage.includes('separate') && !i.nextStage.includes('engine'))
+      return {key: stageKey, text: 'まだ用意していない傘があります。もう一度'};
   if (i.chute === 'open') return {key: '', text: 'パラシュートで降下中。そのまま着地を待とう'};
-  if (!returning(i)) return null;
+  if (!returning(i))
+    return i.powerless && i.chute === 'stowed' && i.altitude >= SPACE_ALTITUDE && i.vertical < -5
+      ? {key: '', text: '落ちはじめました。傘はまだ早いので、このまま待ちます。高度70 kmから下で知らせます'}
+      : null;
   if (i.nextStage.includes('separate') && i.chuteStays)
     return {
       key: stageKey,
@@ -544,13 +621,15 @@ export interface Goal {
   /**
    * A helper the HUD can offer beside the goal: the automatic ascent on the pad and on the Moon, the landing
    * assist in the air, the automatic return of a craft with a parachute, the automatic landing on the Moon, and
-   * what is still possible for a craft that cannot get home.
+   * what is still possible for a craft that cannot get home; and the way back to the hall for one that does not go.
    */
-  action: 'ascent' | 'landing' | 'home' | 'moon' | 'stranded' | null;
+  action: 'ascent' | 'landing' | 'home' | 'moon' | 'stranded' | 'back' | null;
   /** The goal is reached. */
   done: boolean;
   /** The goal is the runway: where it is stands beside it (runway-sign.ts). */
   runway?: boolean;
+  /** It is a place of the first goals (first-goals.ts goalPlace), shown the same way. */
+  place?: boolean;
 }
 /** Said honestly, and with what the flight was worth: home is out of reach. */
 function strandedGoal(i: GuideInput, reached: ReadonlySet<Milestone>): Goal | null {
@@ -783,6 +862,8 @@ function moonwardGoal(i: GuideInput): Goal {
       )
   );
 }
+/** Without an engine: what the player has to do about the way down, and that he will be told when. */
+const CHUTE_HOME = '傘で帰れます。開くときに知らせます';
 /** A path that climbs this high (m) from the home planet comes near the Moon's, 11,400 km away. */
 export const MOON_WARD = 8e6;
 /** The goal of a flight from the home pad or runway, or about the Moon; null for every other flight. */
@@ -791,6 +872,16 @@ export function flightGoal(i: GuideInput): Goal | null {
     goal = goalFor(about === MOON ? i : {...i, reached: deedsAt(i.reached ?? new Set(), about)});
   return goal && about !== MOON ? {...goal, text: named(goal.text, about)} : goal;
 }
+/** What the last landing has promised (flight-result.ts): beyond what was reached before, as far as this craft goes. */
+function padGoal({before, reachesOrbit}: GuideInput): string {
+  if (!before?.has('space')) return '目標：宇宙へ行く（高度70 km）';
+  if (reachesOrbit === false)
+    return '目標：もう一度、宇宙へ（高度70 km）· 軌道に乗るには、もう少し燃料が要りそうです';
+  if (!before.has('orbit')) return '目標：軌道に乗って、母星をひと回り';
+  return [...before].some(m => atMoon(m))
+    ? '目標：もう一度、宇宙へ（高度70 km）'
+    : '目標：軌道に乗って、そこからモナカへ';
+}
 function goalFor(i: GuideInput): Goal | null {
   const reached = i.reached ?? new Set<Milestone>();
   if (i.voyage && !i.crashed && i.rocket && !i.thrusting) return voyageGoal(i, i.voyage);
@@ -798,7 +889,14 @@ function goalFor(i: GuideInput): Goal | null {
     return (i.moon !== 'falling' && strandedGoal(i, reached)) || moonGoal(i, reached);
   if (i.screwsDry && !i.crashed)
     return {text: 'スクリューが水面より上にあります · 低く付けるか、船を重くする', action: null, done: false};
-  if (!i.fromHome || i.crashed || (!i.rocket && !i.aircraft)) return null;
+  if (!i.fromHome || i.crashed) return null;
+  if (i.car && !i.aircraft && !i.rocket)
+    return i.noGo || (i.unfed && i.onGround)
+      ? {text: '目標：走らせる', action: 'back', done: false}
+      : i.first
+        ? {text: i.first, action: null, done: false, place: true}
+        : null;
+  if (!i.rocket && !i.aircraft) return null;
   if (i.backHome)
     return {
       text: reached.size
@@ -809,21 +907,26 @@ function goalFor(i: GuideInput): Goal | null {
       action: null,
       done: true
     };
+  if (!i.rocket && i.broken && i.onGround) return null;
   if (!i.rocket) {
     const airborne = i.started && !i.onGround && i.maxAltitude > 0;
     return airborne
-      ? {text: '目標：滑走路へもどって着陸する', action: 'landing', done: false, runway: true}
+      ? i.first
+        ? {text: i.first, action: 'landing', done: false, place: true}
+        : {text: '目標：滑走路へもどって着陸する', action: 'landing', done: false, runway: true}
       : i.rollingOut
         ? {text: '目標：止まる', action: null, done: false}
         : {
             text: '目標：離陸する' + (i.runwayBlocked ? ' · ' + i.runwayBlocked : ''),
-            action: null,
+            action: i.noGo || i.unfed ? 'back' : null,
             done: false
           };
   }
   // The way to the automatic ascent stays in sight until the craft is in orbit.
+  // (Where the automatic return would refuse, the parachute is the way.)
   const action = i.ascentReady && !i.piloted ? 'ascent' : null,
-    home = i.chute !== 'none' && i.chute !== 'open' && !i.piloted ? 'home' : null;
+    home = i.chute !== 'none' && i.chute !== 'open' && !i.piloted && i.returnsAlone !== false ? 'home' : null,
+    byChute = i.returnsAlone === false && !i.onGround && (i.chute === 'stowed' || i.chute === 'armed');
   // Broken up, or burnt out short of space: there is no way up any more, only the way home.
   if (
     i.maxAltitude < SPACE_ALTITUDE &&
@@ -837,7 +940,7 @@ function goalFor(i: GuideInput): Goal | null {
         i.chute === 'none'
           ? 'エンジンもパラシュートも残っていません'
           : (i.rammed && !i.touch && i.vertical > 0 ? '爆発からぬけ出しました · ' : '') +
-            '目標：ぶじに地上へ帰る',
+            (byChute && i.chute === 'stowed' ? CHUTE_HOME : '目標：ぶじに地上へ帰る'),
       action: home,
       done: false
     };
@@ -854,7 +957,7 @@ function goalFor(i: GuideInput): Goal | null {
       : {
           text: i.boosters
             ? '目標：宇宙へ行く（高度70 km）· 自動投入は固体ブースターを切り離してから'
-            : '目標：宇宙へ行く（高度70 km）',
+            : padGoal(i),
           action: i.started || i.reachesOrbit === false || i.boosters ? null : 'ascent',
           done: false
         };
@@ -877,6 +980,8 @@ function goalFor(i: GuideInput): Goal | null {
         }
       : {text: '目標：モナカからぶじに地上へ帰る', action: home, done: false};
   if (i.periapsis >= SPACE_ALTITUDE && i.apoapsis > MOON_WARD) return moonwardGoal(i);
+  if (i.landing && i.periapsis >= SPACE_ALTITUDE)
+    return {text: '目標：ぶじに地上へ帰る', action: null, done: false};
   if (i.periapsis >= SPACE_ALTITUDE)
     // Until the map has been seen, what there is to do from here; then the pilot knows the way.
     return {
@@ -899,7 +1004,12 @@ function goalFor(i: GuideInput): Goal | null {
         action,
         done: false
       }
-    : {text: '宇宙に到達！ つぎの目標：ぶじに地上へ帰る', action: home, done: false};
+    : {
+        text:
+          '宇宙に到達！ ' + (byChute && i.chute === 'stowed' ? CHUTE_HOME : 'つぎの目標：ぶじに地上へ帰る'),
+        action: home,
+        done: false
+      };
 }
 /** True on the sample that first sees the craft above the edge of space. */
 export function reachedSpace(previousMax: number | null, altitude: number): boolean {

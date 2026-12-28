@@ -14,15 +14,38 @@ export interface PromptInput {
   /** The wheel brake is on and the vessel has wheels. */
   braked: boolean;
   touch: boolean;
+  /** It drives by its wheels and has no engine. */
+  car?: boolean;
+  /** None of its engines is fed by a tank: they will not light. */
+  unfed?: boolean;
+  /** It has driven. */
+  driven?: boolean;
 }
 export interface Prompt {
   /** The key (or, on touch, the on-screen button) to press. */
   key: string;
   text: string;
+  level?: 'warn';
 }
+/** An engine that no fuel reaches, before it is lit and after. */
+export const UNFED = '火がつきません：エンジンに燃料が届いていません · 戻って、燃料タンクをつなぐ';
 /** The next step of a launch or take-off while the vessel still stands on the ground; null otherwise. */
 export function flightPrompt(i: PromptInput): Prompt | null {
-  if (i.crashed || !i.controllable || !i.landed || !i.thrust) return null;
+  if (i.crashed || !i.controllable || !i.landed) return null;
+  // (Nothing to light: what one needs is where the keys are.)
+  if (!i.thrust)
+    return i.car && !i.driven
+      ? {
+          key: '',
+          text: i.touch ? '「走行」スティックで走る · BRAKEで止まる' : 'W 走る · A D 曲がる · B 止まる'
+        }
+      : null;
+  if (i.unfed)
+    return {
+      key: i.touch ? '' : 'Esc',
+      text: UNFED,
+      level: 'warn'
+    };
   if (!i.started)
     return i.throttle === 0
       ? {key: i.touch ? '全推力' : 'Z', text: 'スロットル全開'}
@@ -55,6 +78,8 @@ export interface AlertInput {
   drain?: string;
   /** Wings beyond their stall angle, on a vessel flown as an aircraft and off the ground. */
   stalled: boolean;
+  /** Played by touch: the stick, not a key. */
+  touch?: boolean;
   /** Open solar wings stand in too strong a wind (solar-wings.ts). */
   wind?: boolean;
 }
@@ -99,7 +124,12 @@ export function flightAlerts(i: AlertInput): Alert[] {
       text: '太陽翼に強い風',
       title: 'ひらいた太陽翼が強い風を受けています。空気のある所ではたたみましょう'
     });
-  if (i.stalled) alerts.push({level: 'danger', text: '失速'});
+  if (i.stalled)
+    alerts.push({
+      level: 'danger',
+      text: i.touch ? '失速 · スティックをはなして機首を下げる' : '失速 · Sをはなして機首を下げる',
+      title: '翼が空気に当たる角度が大きすぎて、持ち上げる力をなくしています。速さがあっても起こります'
+    });
   if (i.thrust && i.started && i.fuelRatio <= 0) alerts.push({level: 'danger', text: '燃料切れ'});
   else if (i.thrust && i.started && i.fuelRatio < 0.1)
     alerts.push({level: 'warn', text: '全段の燃料 残り ' + Math.max(1, Math.round(i.fuelRatio * 100)) + '%'});

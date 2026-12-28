@@ -1,9 +1,11 @@
 // What makes a rocket stable that the air would turn over: how much larger its own fins must be, or how wide four new
-// ones at its foot. Tried out on the climb itself (aero-stability.ts), one trial at a call so that the hall does not
+// ones at its foot, or, where no fin holds it, an engine that does not drive it so hard. Tried out on the climb itself (aero-stability.ts), one trial at a call so that the hall does not
 // halt. Pure.
 import * as T from 'three';
 import {DESIGN_LIMIT, flyClimb} from './aero-stability.js';
-import {spec, type Part} from './catalog.js';
+import {spec, typeOnly, type Part, type PartType} from './catalog.js';
+import {choicesFor, exchange} from './craft-exchange.js';
+import {stagePerformance} from './resources.js';
 import type {FlightPart} from './core.js';
 import {CraftBuilder} from './craft-builder.js';
 import {partRotation} from './part-frame.js';
@@ -18,7 +20,9 @@ export type Cure =
   | {kind: 'larger'; times: number; fins: string[]}
   /** Four fins of this span (m) round this body. */
   | {kind: 'four'; span: number; at: string}
-  /** No fins would do. */
+  /** An engine less strong in the place of its first one: no fin holds the craft at this pace. */
+  | {kind: 'weaker'; engine: string; type: PartType}
+  /** Nothing here would do. */
   | {kind: 'none'};
 const TIMES = [1.25, 1.5, 1.75, 2, 2.5],
   SPANS = [0.6, 0.9, 1.2, 1.6, 2, 2.6, 3.2];
@@ -77,16 +81,30 @@ function tried(
     return null;
   }
 }
+function weaker(
+  parts: readonly FlightPart[],
+  {engine, type}: Extract<Cure, {kind: 'weaker'}>
+): FlightPart[] | null {
+  try {
+    return exchange(parts, engine, {type, shape: undefined}).parts;
+  } catch {
+    return null;
+  }
+}
+/** Lifts the craft off the pad well enough. */
+const LIFTS = 1.2;
 /** The craft with a cure carried out; null where there is none to carry out. */
 export const withCure = (parts: readonly FlightPart[], cure: Cure): FlightPart[] | null =>
   cure.kind === 'none'
     ? null
-    : tried(
-        parts,
-        cure.kind === 'larger' ? parts.filter(p => cure.fins.includes(p.id)) : [],
-        cure.kind === 'four' ? (parts.find(p => p.id === cure.at) ?? null) : null,
-        cure.kind === 'larger' ? cure.times : cure.span
-      );
+    : cure.kind === 'weaker'
+      ? weaker(parts, cure)
+      : tried(
+          parts,
+          cure.kind === 'larger' ? parts.filter(p => cure.fins.includes(p.id)) : [],
+          cure.kind === 'four' ? (parts.find(p => p.id === cure.at) ?? null) : null,
+          cure.kind === 'larger' ? cure.times : cure.span
+        );
 /** Finds the smallest cure; each step of the iteration is one trial. */
 export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure> {
   const foot = footOf(parts),
@@ -94,19 +112,15 @@ export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure
       parts.reduce((sum, p) => sum + p.p[1] * spec(p).mass, 0) /
       parts.reduce((sum, p) => sum + spec(p).mass, 0),
     own = parts.filter(p => p.shape?.kind === 'wing' && p.p[1] < weight);
-  /** The least of these sizes that holds the craft; -1: none does. Larger is always steadier: halved down to it. */
+  /** The least of these sizes that holds the craft; -1: none does. One by one: a fin too large reaches up past the mass. */
   function* least(sizes: readonly number[], fins: readonly FlightPart[]): Generator<undefined, number> {
-    let low = 0,
-      high = sizes.length;
-    while (low < high) {
-      const middle = (low + high) >> 1,
-        made = tried(parts, fins, foot, sizes[middle]),
+    for (const [i, size] of sizes.entries()) {
+      const made = tried(parts, fins, foot, size),
         climb = made && flyClimb(made);
-      if (climb && climb.worst.share <= DESIGN_LIMIT) high = middle;
-      else low = middle + 1;
+      if (climb && climb.worst.share <= DESIGN_LIMIT) return i;
       yield;
     }
-    return low < sizes.length ? low : -1;
+    return -1;
   }
   if (own.length >= 2) {
     const at = yield* least(TIMES, own);
@@ -114,5 +128,29 @@ export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure
   }
   // (Lane F.) Fins on boosters leave with them: what the rest needs then is fins of its own.
   const at = foot ? yield* least(SPANS, []) : -1;
-  return at >= 0 && foot ? {kind: 'four', span: SPANS[at], at: foot.id} : {kind: 'none'};
+  if (at >= 0 && foot) return {kind: 'four', span: SPANS[at], at: foot.id};
+  const first = stagePerformance(parts, undefined, null)[0]?.stage,
+    engine = parts.find(
+      p =>
+        spec(p).thrust && spec(p).thrustMedium === 'independent' && !spec(p).solidMotor && p.stage === first
+    ),
+    thrust = (type: PartType) => spec(typeOnly(type)).thrust ?? 0,
+    ground = (type: PartType) => {
+      const {isp = 0, ispSeaLevel = 0} = spec(typeOnly(type));
+      return ispSeaLevel > 0.7 * isp;
+    };
+  if (engine)
+    for (const {type} of choicesFor(parts, engine.id)
+      .filter(c => thrust(c.type) < thrust(engine.type))
+      // (One made for space burns badly down here: those come last.)
+      .sort((a, b) => Number(ground(b.type)) - Number(ground(a.type)) || thrust(b.type) - thrust(a.type))) {
+      const cure = {kind: 'weaker', engine: engine.id, type} as const,
+        made = weaker(parts, cure);
+      if (made && (stagePerformance(made, undefined, null)[0]?.seaTwr ?? 0) > LIFTS) {
+        const climb = flyClimb(made);
+        if (climb && climb.worst.share <= DESIGN_LIMIT) return cure;
+      }
+      yield;
+    }
+  return {kind: 'none'};
 }

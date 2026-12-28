@@ -63,6 +63,8 @@ export interface OrbitalAscentHooks {
 }
 export interface OrbitalAscentPanel {
   update(): void;
+  /** Starts at once with the settings as they are, its window beside it where there is room; '' or why it cannot. */
+  begin(): string;
   /** `manual`: the player holds an attitude key this step. */
   step(f: OrbitalAscentFlight, dt: number, manual?: boolean): void;
   /** Offers on the indicator to go on with the ascent this vessel was flying when it was saved. */
@@ -482,7 +484,7 @@ export function mountOrbitalAscent(
     if (!session.owner) ended(was, session.message, session.state === 'complete');
     if (stage !== f.stage || sas !== f.sas || !session.owner) sync();
   }
-  button.onclick = () => {
+  const open = () => {
     if (panel) {
       panel.front();
       return;
@@ -498,6 +500,7 @@ export function mountOrbitalAscent(
     render(getState().flight ?? missing('自動投入の対象機体'));
     update();
   };
+  button.onclick = open;
   // The burn at the apoapsis, for the rows beside the navball: the numbers of the window above.
   let burnOf: unknown = null,
     burnMost = 0;
@@ -638,6 +641,13 @@ export function mountOrbitalAscent(
   );
   return {
     update,
+    begin() {
+      const {flight: f} = getState();
+      if (!f) return '';
+      const refused = solidUnspent(f) ? BOOSTERS : engage(f, f.orbitalAscentSettings ?? lastAscentTarget());
+      if (!root.body.classList.contains('touch')) open();
+      return refused;
+    },
     step,
     offer: (f, reason) => {
       bound = f;

@@ -17,6 +17,9 @@ type Chased = Pick<
 const STEEP = 0.94,
   /** Its movement over the ground (m/s) then does, from here on. */
   MOVING = 5;
+/** A craft that goes by its wheels and has no wings. */
+export const onRoad = (f: Chased): boolean =>
+  !f.rocketAxes && f.parts.some(p => spec(p).poweredWheel) && !f.parts.some(p => spec(p).wing);
 const onGround = (f: Chased): boolean => !!f.landed || !!f.telemetry.groundContact;
 /** The level direction the craft is flown in (a unit vector), null for a rocket and for a craft that stands on its tail. */
 export function wayAhead(f: Chased): Vector3 | null {
@@ -36,15 +39,24 @@ export function wayAhead(f: Chased): Vector3 | null {
 }
 /** Degrees over the level behind a craft on land or in the air, and on the water, where the view follows a shallow dive. */
 const OVER = 14,
-  OVER_WATER = 7;
+  OVER_WATER = 7,
+  /** Behind a car: over its roof the road is seen. And so many times farther off than any other craft of its size. */
+  OVER_CAR = 19,
+  CAR_AWAY = 1.7;
 /** The way from the craft to the camera behind it, which looks past the craft where it is going. */
-export function chaseOffset(distance: number, up: Vector3, ahead: Vector3, water = false): Vector3 {
-  const over = ((water ? OVER_WATER : OVER) * Math.PI) / 180;
+export function chaseOffset(
+  distance: number,
+  up: Vector3,
+  ahead: Vector3,
+  /** True: on the water. */
+  on: boolean | 'road' = false
+): Vector3 {
+  const over = ((on === 'road' ? OVER_CAR : on ? OVER_WATER : OVER) * Math.PI) / 180;
   return ahead
     .clone()
     .multiplyScalar(-Math.cos(over))
     .addScaledVector(up, Math.sin(over))
-    .multiplyScalar(distance);
+    .multiplyScalar(on === 'road' ? CAR_AWAY * distance : distance);
 }
 /** How far the ground under the craft has turned in `seconds`, for a view that stands on it; null: the view keeps its place among the stars. */
 export function groundTurn(f: Chased & Pick<Flight, 'orbit'>, seconds: number): Quaternion | null {

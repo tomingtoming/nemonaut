@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CAPTURE_LATENCY, ReturnPilot, returnReadiness} from '../dist/runway-return-pilot.js';
+import {CAPTURE_LATENCY, quickerEnd, ReturnPilot, returnReadiness} from '../dist/runway-return-pilot.js';
 import {Flight} from '../dist/core.js';
 import {preset} from '../dist/catalog.js';
 import {bodyAltitude} from '../dist/celestial.js';
@@ -8,7 +8,8 @@ import {TakeoffPrototype} from '../dist/takeoff-prototype.js';
 import {landingReadiness} from '../dist/landing-session.js';
 import {landingFixture} from '../tools/landing-profile.mjs';
 import {runReturnFlight} from '../tools/return-flight-profile.mjs';
-import {RUNWAY} from '../dist/runway-navigation.js';
+import {runwayApproach, RUNWAY} from '../dist/runway-navigation.js';
+import {follow, fly} from './support/hall-craft.mjs';
 test('return control owns only its original aircraft and respects pause and manual release', () => {
   const f = landingFixture(),
     other = landingFixture();
@@ -128,4 +129,38 @@ test('plane-large full fuel stays ready for a landing for the capture latency af
   } finally {
     f.dispose();
   }
+});
+test('a fast light jet is not sent far away first: how it slows down is seen, and a shorter way is taken', () => {
+  const parts = follow('plane').map(p => (p.type === 'jet' ? {...p, type: 'jetAfterburner'} : p)),
+    wing = new Set(parts.filter(p => p.shape?.kind === 'wing' && Math.abs(p.p[0]) > 2).map(p => p.id));
+  for (const p of parts) if (wing.has(p.parent)) wing.add(p.id);
+  for (const p of parts) if (wing.has(p.id)) p.p = [p.p[0], p.p[1], p.p[2] - 0.8];
+  fly(parts, 'runway', f => {
+    f.throttle = 1;
+    f.stageNext();
+    f.brake = false;
+    for (let i = 0; i < 54 * 120; i++) {
+      const rate = i < 48 * 120 ? 25 : 5;
+      f.step(1 / 120, {
+        pitch: i < 8 * 120 ? 0 : -Math.max(-0.5, Math.min(0.6, (rate - f.orbit.vertical) * 0.03))
+      });
+      if (i === 48 * 120) f.gearDeployed = false;
+    }
+    assert.ok(f.telemetry.surfaceSpeed > 300);
+    const p = new ReturnPilot(f, {speed: 120, end: '09'}),
+      first = p.timeLeft();
+    let seconds = 0,
+      far = 0;
+    for (; seconds < 1200 && p.phase === 'return'; seconds += 1 / 120) {
+      f.step(1 / 120, p.update(f, 1 / 120));
+      far = Math.max(far, runwayApproach(f.pos, f.universalTime, '09').distance);
+    }
+    // It was 31 minutes, and 69 km out. (Straight on until it is slow and down: in a turn before that it stalls.)
+    assert.equal(p.phase, 'capture');
+    assert.ok(seconds < 18.5 * 60, seconds / 60 + ' min');
+    assert.ok(far < 45000, far + ' m');
+    assert.ok(Math.abs(first - seconds - p.finalLeg / p.speed) < 240, first + ' ' + seconds);
+    // The other end of the runway may be nearer.
+    assert.ok(['09', '27'].includes(quickerEnd(f, 120)));
+  });
 });

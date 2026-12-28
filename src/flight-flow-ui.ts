@@ -4,7 +4,10 @@
 // menu. The texts and decisions come from flight-guide.ts and flight-result.ts; this module samples the
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
-import {canRevert, REVERT, revertButton} from './flight-menu.js';
+import {canRevert, KEEP, RECOVER, REVERT, revertButton} from './flight-menu.js';
+import {learnFrom, teach, type Lesson} from './flight-lesson.js';
+import {causeOf, recordOf, tellCause, type Cause} from './flight-record.js';
+import {tornOff} from './test-flight.js';
 import {pushesAhead, rcsState} from './rcs-keys.js';
 import type {FailureOrigin} from './failure-events.js';
 import {AZUKI, MOON, PRIMARY, SUN_FIRE, moonsOf, satelliteById, type Satellite} from './bodies.js';
@@ -14,7 +17,7 @@ import * as T from 'three';
 import {orbitCapability} from './orbit-capability.js';
 import {spec, typeOnly} from './catalog.js';
 import type {Flight} from './core.js';
-import {bodyUp} from './celestial.js';
+import {bodyUp, referenceBody} from './celestial.js';
 import {heldByWeight} from './lift-check.js';
 import {heatClock, hotGround} from './heat-clock.js';
 import {keepWork, longestWork, SOUNDING, soundingReport, type SoundingReport} from './sounding.js';
@@ -24,14 +27,14 @@ import {placeUnder} from './surface-point.js';
 import {atmosphere} from './planet.js';
 import {straightUp} from './aero-stability.js';
 import {availableEngineForce} from './descent.js';
-import {solidUnspent} from './resources.js';
+import {solidUnspent, unfedEngines} from './resources.js';
 import {suborbitalReason} from './ascent-readiness.js';
 import {canControl, fleet} from './fleet.js';
 import {VESSEL_COLLISION} from './vessel-collision.js';
 import {obstacleText, runwayObstacle} from './runway-sight.js';
 import {mountRunwaySign, showRunwaySign} from './runway-sign.js';
 import {bodyDrag} from './body-drag.js';
-import {liftOffOf, weightOf} from './craft-figures.js';
+import {liftOffOf, strengthOf, weightOf} from './craft-figures.js';
 import {engineSubmersion} from './engine-medium.js';
 import {stagePlan} from './staging.js';
 import {recoveryStatus} from './vessel-recovery.js';
@@ -49,6 +52,7 @@ import {
   type Goal
 } from './flight-guide.js';
 import {
+  everReached,
   keepMilestone,
   milestonesNow,
   recallMilestones,
@@ -60,7 +64,7 @@ import {
   type Milestone
 } from './flight-milestones.js';
 import {attitudeReading} from './attitude-state.js';
-import {autopilotFlying} from './flight-readouts.js';
+import {autopilotFlying, noOrbit} from './flight-readouts.js';
 import {flownByHand, flyByHand, handRest, nodeTiming, noseOff} from './node-timing.js';
 import {COACH_FROM} from './burn-coach.js';
 import {maneuverUntouched, type ManeuverNodeRecord} from './maneuver-node.js';
@@ -70,6 +74,7 @@ import {endMoonClimb, moonClimb} from './moon-climb-coach.js';
 import {climbFigures, climbSteering, nodeKey, type NamedKeys} from './steer-key.js';
 import {hasCruiseHardware} from './cruise-pilot.js';
 import {hangsFromChute} from './recovery.js';
+import {comesHomeByChute} from './return-stages.js';
 import {canopySinks} from './fallen-canopy.js';
 import {flightOutcome, type Outcome, type Struck} from './flight-result.js';
 import {state} from './app-state.js';
@@ -99,6 +104,39 @@ import {acceptsFlightKey, cameraFrameKey} from './flight-keyboard.js';
 import {landingHere} from './lander-settings.js';
 import {greatestDepth} from './dive-record.js';
 import {placeText, touchedDown} from './landing-readout.js';
+import {
+  firstGoal,
+  GOAL_PLACE,
+  goalPlace,
+  goalAfter,
+  goalsDone,
+  goalsNow,
+  keepGoals,
+  type FirstGoal,
+  type Whereabouts
+} from './first-goals.js';
+import {ailsOf, tailOf} from './plane-ails.js';
+import {tailRoom} from './gear-zone.js';
+import {findings} from './craft-findings.js';
+import {placeSight} from './runway-sight.js';
+import {storageKey} from './app-id.js';
+import {updateFlightControls} from './flight-controls.js';
+import {refreshInstruments} from './instrument-tick.js';
+import {whyNoseDown, whyStanding, type NoGo} from './no-go.js';
+import {keyAxis, pitchKeys} from './flight-keyboard.js';
+import {keys} from './flight-shared.js';
+import {overWater, shoreline} from './surface-frame.js';
+/** The first goals that were reached in any flight, read once. */
+let goals: Set<FirstGoal> | null = null;
+const doneGoals = (): Set<FirstGoal> => {
+  if (!goals)
+    try {
+      goals = goalsDone(localStorage);
+    } catch {
+      goals = new Set();
+    }
+  return goals;
+};
 /** What this module remembers about one flight (a vessel switch or a restored save starts afresh). */
 interface Memory {
   startAltitude: number;
@@ -111,6 +149,8 @@ interface Memory {
   reached: Set<Milestone> | null;
   /** Where a practice flight was put to begin with. */
   given: ReadonlySet<Milestone> | null;
+  /** What the player had reached before this flight. */
+  before: ReadonlySet<Milestone>;
   news: {text: string; since: number | null} | null;
   /** What its probe has done on another planet, as last seen; undefined before the first look. */
   sounding?: {moon: Satellite; stood: number; report: SoundingReport; starved: boolean} | null;
@@ -160,6 +200,24 @@ interface Memory {
   struck: (Struck & {at: number}) | null;
   flew: boolean;
   chuteUsed: boolean;
+  /** Since when (flight time) a key is held to no effect, and how the nose stood then. */
+  held: {what: 'nose' | 'drive'; since: number; nose: number} | null;
+  noGo: NoGo | null;
+  /** Whether its parachutes alone would take it home, for its parts and their state. */
+  byChute: {parts: Flight['parts']; states: string; can: boolean} | null;
+  /** It has driven on its wheels. */
+  drove: boolean;
+  /** No engine aboard has anything left to burn, as last looked at. */
+  powerless?: boolean;
+  /** The map was opened, wherever it was. */
+  mapOpened?: boolean;
+  /** Since when (flight time) it is out of the way it flew, or back in it: a rocket that turns over on its way up. */
+  tumble?: {since: number; over: boolean};
+  /** The way to turn has been shown since then (flight time). */
+  turnTold?: number;
+  /** The speed at which its wing breaks, for its parts and mass; and since when it was told to be near it. */
+  breaks?: {parts: Flight['parts']; mass: number; speed: number};
+  fast?: {told: number | null};
   /** When the craft came to rest (performance.now()), null while moving. */
   settledAt: number | null;
   /** When it was found broken. */
@@ -170,6 +228,13 @@ interface Memory {
   endShown?: boolean;
 }
 const memories = new WeakMap<Flight, Memory>();
+function reachedEver(): Set<Milestone> {
+  try {
+    return everReached(localStorage);
+  } catch {
+    return new Set();
+  }
+}
 function memory(f: Flight): Memory {
   let m = memories.get(f);
   if (!m) {
@@ -183,6 +248,7 @@ function memory(f: Flight): Memory {
       named: {lean: null, node: null},
       reached: null,
       given: null,
+      before: reachedEver(),
       pushedSince: null,
       heavySince: null,
       news: null,
@@ -201,6 +267,10 @@ function memory(f: Flight): Memory {
       struck: null,
       flew: false,
       chuteUsed: false,
+      held: null,
+      noGo: null,
+      byChute: null,
+      drove: false,
       settledAt: null,
       crashedAt: null,
       resultShown: false
@@ -321,6 +391,13 @@ const facesBack = (f: Flight): boolean =>
   !!f.orbit &&
   new T.Vector3(0, 1, 0).applyQuaternion(f.q).dot(f.orbit.relativeVelocity) <
     -Math.cos((25 * Math.PI) / 180) * f.orbit.relativeVelocity.length();
+/** Whether the automatic return would take it on without fuel: what the landing window asks as well. */
+function returnsByChute(f: Flight, m: Memory): boolean {
+  const states = [...f.chutes.values()].map(c => c.status).join();
+  if (m.byChute?.parts !== f.parts || m.byChute.states !== states)
+    m.byChute = {parts: f.parts, states, can: comesHomeByChute(f, referenceBody(f.pos, f.universalTime))};
+  return m.byChute.can;
+}
 function chuteState(f: Flight): GuideInput['chute'] {
   const states = [...f.chutes.values()].map(c => c.status);
   if (!withChute(f)) return 'none';
@@ -496,23 +573,130 @@ function handTiming(f: Flight, m: Memory): ReturnType<typeof nodeTiming> {
   return timing;
 }
 /** The take-off speed of each flown craft, worked out once for its parts: some milliseconds. */
-const takeOffs = new WeakMap<readonly object[], number>();
+const takeOffs = new WeakMap<readonly object[], ReturnType<typeof liftOffOf>>();
 /**
  * The speed at which the stick is to be pulled: the workshop's own figure (craft-figures.ts), which knows whether the
  * tail can raise the nose. NaN for a craft that does not take off by itself.
  */
 function takeOffSpeed(f: Flight): number {
-  let speed = takeOffs.get(f.parts);
-  if (speed === undefined) {
-    const weight = weightOf(f.parts),
-      off = liftOffOf(f.parts, weight, (flow, density, sound) =>
-        bodyDrag(f.bodyAerodynamics, new T.Quaternion(), flow, density, sound, weight.com)
-      );
-    speed = off && off !== 'none' ? off.speed : NaN;
-    takeOffs.set(f.parts, speed);
-  }
-  return speed;
+  const off = takeOff(f);
+  return off && off !== 'none' ? off.speed : NaN;
 }
+function takeOff(f: Flight): ReturnType<typeof liftOffOf> {
+  let off = takeOffs.get(f.parts);
+  if (off === undefined) {
+    const weight = weightOf(f.parts);
+    off = liftOffOf(f.parts, weight, (flow, density, sound) =>
+      bodyDrag(f.bodyAerodynamics, new T.Quaternion(), flow, density, sound, weight.com)
+    );
+    takeOffs.set(f.parts, off);
+  }
+  return off;
+}
+/** How far (rad) the nose may have come up and still count as down. */
+const STAYED = 0.05;
+/** A key held to no effect: the stick back with the nose down, the drive of a car that stands. */
+function followHeld(f: Flight, m: Memory): void {
+  const ground = !f.crashed && (f.landed || !!f.telemetry.groundContact),
+    pitch = keyAxis(keys, pitchKeys),
+    speed = f.telemetry.surfaceSpeed ?? 0,
+    nose = Math.asin(
+      T.MathUtils.clamp(
+        new T.Vector3(0, 0, 1).applyQuaternion(f.q).dot(bodyUp(f.pos, f.universalTime)),
+        -1,
+        1
+      )
+    ),
+    what =
+      !ground || autopilotFlying() || !canControl(f)
+        ? null
+        : hasCruiseHardware(f) && pitch < 0 && speed > 25
+          ? 'nose'
+          : isCar(f) && pitch > 0 && speed < 0.5
+            ? 'drive'
+            : null;
+  if (isCar(f) && ground && speed > 3) m.drove = true;
+  // What was said stands until the craft does what it should.
+  if (!ground || (m.noGo && m.held?.what === 'drive' && speed > 1)) m.noGo = null;
+  if (!what) {
+    m.held = null;
+    return;
+  }
+  if (m.held?.what !== what || (what === 'nose' && nose > m.held.nose + STAYED)) {
+    m.held = {what, since: f.time, nose};
+    return;
+  }
+  const held = f.time - m.held.since;
+  if (what === 'nose')
+    m.noGo =
+      whyNoseDown({
+        held,
+        speed,
+        off: takeOff(f),
+        scrapes: tailRoom(f.parts) < SCRAPES,
+        tail: tailOf(f.parts).length > 0
+      }) ?? m.noGo;
+  else {
+    const wheels = f.parts.filter(p => spec(p).wheel).length;
+    m.noGo =
+      whyStanding({
+        held,
+        brake: f.brake,
+        driven: f.driveEnabled
+          ? f.parts.filter(p => spec(p).poweredWheel && p.driveEnabled !== false).length
+          : 0,
+        touching: f.telemetry.contacts,
+        wheels,
+        power: (f.telemetry.power?.ratio ?? 1) > 0
+      }) ?? m.noGo;
+  }
+}
+/** Less room (rad) than this under the tail, and it touches before the nose is up. */
+const SCRAPES = (6 * Math.PI) / 180;
+/** It goes on wheels that drive it, whatever else pushes it, and has no wings: its goal is one on the ground. */
+const rolls = (f: Flight): boolean =>
+  !f.rocketAxes && !hasCruiseHardware(f) && f.parts.some(p => spec(p).poweredWheel);
+const isCar = (f: Flight): boolean =>
+  !f.rocketAxes && !f.parts.some(p => spec(p).thrust) && f.parts.some(p => spec(p).poweredWheel);
+/** Whether this craft has moved on its wheels in this flight: the keys for it are known. */
+export const hasDriven = (f: Flight): boolean => memory(f).drove;
+/** Where the craft is as the first goals see it, and the next of them; worked out with the goal line. */
+function whereabouts(f: Flight): Whereabouts {
+  const to = (place: T.Vector3) => placeSight(f, place)?.distance ?? Infinity;
+  return {
+    sea: to(GOAL_PLACE.sea),
+    coast: to(GOAL_PLACE.coast),
+    altitude: f.orbit?.altitude ?? 0,
+    over: overWater(f.pos, f.universalTime),
+    shore: Math.max(0, shoreline(f.pos, f.universalTime).distance)
+  };
+}
+const goalKind = (f: Flight): 'aircraft' | 'car' | null =>
+  hasCruiseHardware(f) ? 'aircraft' : rolls(f) ? 'car' : null;
+function followGoals(f: Flight, m: Memory): Pick<GuideInput, 'first' | 'car'> {
+  const kind = goalKind(f);
+  if (
+    !kind ||
+    state.practiceSession ||
+    f.orbit?.bodyId !== 'planet' ||
+    !['land', 'runway'].includes(f.environment)
+  )
+    return {car: kind === 'car'};
+  const at = whereabouts(f),
+    done = doneGoals(),
+    fresh = f.crashed || (kind === 'aircraft' && !m.flew) ? [] : goalsNow(kind, at).filter(g => !done.has(g));
+  if (fresh.length) {
+    for (const g of fresh) done.add(g);
+    keepGoals(done, localStorage);
+    notify(GOAL_NEWS[fresh[fresh.length - 1]], 'milestone');
+  }
+  return {car: kind === 'car', first: firstGoal(kind, at, done)};
+}
+const GOAL_NEWS: Readonly<Record<FirstGoal, string>> = {
+  high: '高度1000 mまで上がりました！',
+  sea: '海の上に出ました！',
+  coast: '海岸に着きました！'
+};
 /** What an aircraft on its wheels has to know: its brake, when the wing carries it, what stands in the way. */
 function groundRun(f: Flight): Pick<GuideInput, 'braked' | 'liftSpeed' | 'runwayBlocked'> {
   const wheels = f.parts.some(p => spec(p).wheel),
@@ -549,7 +733,8 @@ function watchCollisions(): void {
     const f = state.flight;
     if (!f || e.speed <= VESSEL_COLLISION.impactSpeed || (e.a !== f.vesselId && e.b !== f.vesselId)) return;
     const other = fleet(f).find(v => v !== f && (v.vesselId === e.a || v.vesselId === e.b));
-    if (!other) return;
+    // (A piece of itself that the air or the ground has torn off is no other vessel.)
+    if (!other || tornOff(other.vesselName)) return;
     const m = memory(f);
     // What broke off flies among the pieces: the first hit is the news.
     if (m.struck && f.universalTime - m.struck.at < STRUCK_FOR) return;
@@ -566,6 +751,84 @@ function watchCollisions(): void {
     };
   };
 }
+/** A rocket that has turned over on its way up: so far off its way in the air, for so long (s), and back in it. */
+const OVERTURNED = {off: 50, back: 20, pressure: 400, seconds: 0.7, steady: 3};
+function tumbled(f: Flight, m: Memory): boolean {
+  const now = recordOf(f).at(-1);
+  if (!f.rocketAxes || !now || f.landed || m.orbited) return false;
+  const t = (m.tumble ??= {since: f.time, over: false}),
+    other = t.over
+      ? now.off < OVERTURNED.back
+      : now.off > OVERTURNED.off &&
+        now.pressure > OVERTURNED.pressure &&
+        (m.maxAltitude ?? 0) < SPACE_ALTITUDE &&
+        // (Falling home it hangs as it likes.)
+        (now.vertical > 0 || now.thrust);
+  if (!other) t.since = f.time;
+  else if (f.time - t.since > (t.over ? OVERTURNED.steady : OVERTURNED.seconds))
+    m.tumble = {since: f.time, over: !t.over};
+  return !!m.tumble?.over;
+}
+const TOLD_TURN = storageKey('told-turn');
+/** How long (s) after lift-off, and how high (m), the way to turn is shown, until a turn was flown: once for a player. */
+const TURN_TIP = {after: 60, for: 14};
+function turnTip(f: Flight, m: Memory): boolean {
+  const now = recordOf(f).at(-1);
+  if (
+    !now ||
+    now.ground ||
+    now.altitude < TURN_TIP.after ||
+    now.stalled ||
+    now.off > 15 ||
+    !hasCruiseHardware(f) ||
+    autopilotFlying()
+  )
+    return false;
+  try {
+    if (m.turnTold === undefined) {
+      if (localStorage.getItem(TOLD_TURN)) return false;
+      m.turnTold = f.time;
+    }
+    const done = f.time - m.turnTold > TURN_TIP.for || (now.top < 0.94 && now.pull > 0.3);
+    if (done) localStorage.setItem(TOLD_TURN, '1');
+    return !done;
+  } catch {
+    return false;
+  }
+}
+/** Near the speed that breaks it (a share of it, by the push of the air), and how long (s) that is said by itself. */
+const TOO_FAST = {share: 0.95, calm: 0.85, for: 8};
+/** An aircraft near the speed at which a hard pull breaks its wing: said once, and again whenever it is pulled round there. */
+function tooFast(f: Flight, m: Memory): GuideInput['tooFast'] {
+  const now = recordOf(f).at(-1);
+  if (!now || now.ground || now.auto || !hasCruiseHardware(f)) return null;
+  if (m.breaks?.parts !== f.parts || Math.abs(m.breaks.mass / f.stats.mass - 1) > 0.1) {
+    const weight = weightOf(f.parts);
+    m.breaks = {parts: f.parts, mass: f.stats.mass, speed: strengthOf(f.parts, weight)?.speed ?? Infinity};
+  }
+  // (That speed is reckoned in the air at the sea; higher up it may be faster.)
+  const share = Math.sqrt((2 * now.pressure) / 1.225) / m.breaks.speed,
+    fast = (m.fast ??= {told: null});
+  if (share < TOO_FAST.calm) fast.told = null;
+  if (share < TOO_FAST.share) return null;
+  if (Math.abs(now.side) > 0.5 || Math.abs(now.pull) > 0.5) return 'turn';
+  fast.told ??= f.time;
+  return f.time - fast.told < TOO_FAST.for ? 'fast' : null;
+}
+/** No engine of it is fed by a tank with anything in it, so that none will light. */
+export function noneFed(f: Flight): boolean {
+  const engines = f.parts.filter(p => spec(p).thrust && spec(p).thrustMedium !== 'water');
+  if (!engines.length || f.lastThrust > 0) return false;
+  const without = new Set(unfedEngines(f.parts, f.fuel).map(p => p.id));
+  return engines.every(p => without.has(p.id));
+}
+/** Told to burn, and none of the engines that are lit gets any fuel. */
+const unfed = (f: Flight): boolean => {
+  if (!f.started || !(f.throttle > 0) || f.lastThrust > 0 || f.crashed) return false;
+  const lit = f.parts.filter(p => spec(p).thrust && spec(p).thrustMedium !== 'water' && f.active.has(p.id)),
+    without = new Set(unfedEngines(f.parts, f.fuel).map(p => p.id));
+  return lit.length > 0 && lit.every(p => without.has(p.id));
+};
 /** The screws are told to turn, and none of them is in the water the craft floats on. */
 const screwsDry = (f: Flight): boolean => {
   if (!f.afloat || !f.started || !(f.throttle > 0.05)) return false;
@@ -617,6 +880,8 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     ),
     steering = climbSteering(f, climb, touch, m.named),
     correcting = (m.correcting = judge(climbAim(climb), tilt, steering.heading, m.correcting) !== 'good');
+  const powerless = !thrusting && !engineReady && !figures.stageAbove && !solidUnspent(f);
+  m.powerless = powerless;
   return {
     rocket: f.rocketAxes,
     aircraft: hasCruiseHardware(f),
@@ -638,7 +903,8 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
       dockingPilot.active,
     ...climb,
     speed: f.telemetry.surfaceSpeed ?? 0,
-    powerless: !thrusting && !engineReady && !figures.stageAbove && !solidUnspent(f),
+    powerless,
+    returnsAlone: !powerless || !withChute(f) || returnsByChute(f, m),
     rammed: f.failureEvents.some(e => e.origin),
     aborted: lastStoppedAutopilot()?.done === false,
     engineReady,
@@ -671,6 +937,9 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     ignitionIn: timing ? (timing.onAlignment || timing.partial ? 0 : timing.ignitionIn) : undefined,
     pushedOff: pushedOff(f, m),
     reached: m.reached ?? undefined,
+    before: m.before,
+    ...(m.noGo && {noGo: m.noGo.text + ' · ' + m.noGo.help}),
+    ...followGoals(f, m),
     fromMoon: [...(m.given ?? [])].some(k => ['orbit', 'landing'].includes(atMoon(k)?.deed ?? '')),
     moon: moonPath(f),
     ascending: orbitalPanel.active,
@@ -688,6 +957,12 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     viewed: m.viewed,
     orbited: m.orbited,
     mapSeen: m.mapSeen,
+    mapOpened: m.mapOpened,
+    tumbled: tumbled(f, m),
+    turnTip: turnTip(f, m),
+    tooFast: tooFast(f, m),
+    unfed: unfed(f),
+    broken: !!brokenNow(f, m),
     ascentReady: ascentReady(f, m),
     maxAltitude: m.maxAltitude ?? 0,
     // At rest after losing parts to a failure is not "home safely".
@@ -761,6 +1036,44 @@ function chuteFall(f: Flight): {open: boolean; falling: number} | null {
     ? {open: states.includes('open'), falling: Math.max(0, -(f.orbit?.vertical ?? 0))}
     : null;
 }
+/** What the hall has foreseen of the design that flies here. */
+function foreseen(m: Memory): Set<string> {
+  const parts = state.lastLaunch?.design.parts;
+  if (!parts || !canRevert()) return new Set();
+  return new Set([
+    ...findings().flatMap(f => f.id ?? []),
+    ...(m.craft === 'aircraft' ? ailsOf(parts).map(a => a.id) : [])
+  ]);
+}
+/** What this flight has taught about its design; nothing on a practice, and of a craft that did not leave from here. */
+function learn(f: Flight, m: Memory, {fromHome}: GuideInput, cause: Cause | null): Lesson | null {
+  const last = state.lastLaunch,
+    broke = cause?.broke ?? firstFailure(f);
+  // (Hit by its own stage: that is no matter of the design.)
+  if (!last || state.practiceSession || !canRevert() || broke?.origin) return null;
+  const parts = last.design.parts;
+  return learnFrom(
+    {
+      rocket: m.craft === 'rocket' && fromHome && !m.reached?.size,
+      flew: m.flew,
+      cause: cause && {
+        kind: cause.kind,
+        byHand: cause.kind === 'tumble' && !!cause.by,
+        what: tellCause(cause, m.craft ?? 'other').what
+      },
+      failure: broke && {
+        type: broke.type,
+        cause: broke.cause,
+        speed: broke.speed,
+        part: last.origins.get(broke.partId)
+      },
+      chuteUsed: m.chuteUsed,
+      maxAltitude: m.maxAltitude ?? 0,
+      mass: weightOf(parts).mass
+    },
+    new Set(parts.map(p => p.id))
+  );
+}
 export function mountFlightFlow(): void {
   watchCollisions();
   const hud = $('#flightHud', 'div'),
@@ -813,13 +1126,29 @@ export function mountFlightFlow(): void {
     if (offered) viewed.add(offered);
   });
   let goalRun: (() => void) | null = null;
+  /** Why an offer could not begin, and until when (performance.now()) the line says so. */
+  let refused: {text: string; until: number} | null = null;
+  const begin = (panel: {begin(): string}, yes: string, no: string) => {
+    // One window at a time beside the flight.
+    const {orbitalPanel, landingPanel, cruisePanel} = flightPanels();
+    for (const other of [orbitalPanel, landingPanel, cruisePanel]) if (other !== panel) other.close();
+    const why = panel.begin();
+    goalAction.blur();
+    refused = why ? {text: no + '：' + why, until: performance.now() + 12000} : null;
+    notify(
+      refused ? refused.text : yes + '。操縦キーを押すと、いつでも自分の操縦にもどります',
+      refused ? 'warn' : undefined
+    );
+    refreshInstruments();
+  };
   goalAction.onclick = () => goalRun?.();
   const showGoal = (shown: Goal | null, status: string | null) => {
     const text = status ?? shown?.text ?? '',
       offered = document.getElementById('autopilotBar'),
-      // Stopped just now, the ascent offers its 再開 above the console: one way in is enough.
+      // Stopped just now, the ascent offers its 再開 above the console: one way in is enough. (What has ended well hides nothing.)
       action =
-        status || (!!shown?.action && shown.action !== 'landing' && offered?.hidden === false)
+        status ||
+        (shown?.action === 'ascent' && offered?.hidden === false && offered.dataset.kind === 'stopped')
           ? null
           : (shown?.action ?? null),
       label = action
@@ -828,6 +1157,7 @@ export function mountFlightFlow(): void {
             landing: '着陸アシスト',
             home: '自動で帰る',
             moon: '自動で着陸',
+            back: '戻って直す',
             stranded: document.body.classList.contains('touch') ? 'できること' : 'これからできること'
           }[action]
         : '';
@@ -837,17 +1167,29 @@ export function mountFlightFlow(): void {
     if (goalAction.hidden !== !label) goalAction.hidden = !label;
     setText(goalAction, label);
     goal.classList.toggle('short', !!label && (text.length < 14 || action === 'stranded'));
-    // Both helpers live in the 機器 drawer; the goal line opens their windows from where the pilot looks.
+    // A press begins it: the pilot takes over at once, and the window with its numbers opens beside the flight.
     goalRun =
       action === 'ascent'
-        ? () => document.querySelector<HTMLButtonElement>('#openOrbitalAscent')?.click()
+        ? () => begin(flightPanels().orbitalPanel, '自動で軌道へ向かいます', '自動で軌道へは行けません')
         : action === 'landing'
-          ? () => document.querySelector<HTMLButtonElement>('#openCruise')?.click()
+          ? () =>
+              begin(
+                flightPanels().cruisePanel,
+                '自動で滑走路へもどって着陸します',
+                '着陸アシストは始められません'
+              )
           : action === 'home' || action === 'moon'
-            ? () => document.querySelector<HTMLButtonElement>('#openLanding')?.click()
+            ? () =>
+                begin(
+                  flightPanels().landingPanel,
+                  action === 'home' ? '自動で帰ります' : '自動で着陸します',
+                  action === 'home' ? '自動では帰れません' : '自動では着陸できません'
+                )
             : action === 'stranded'
               ? askStranded
-              : null;
+              : action === 'back'
+                ? goBack
+                : null;
   };
   /** The moment the button offers, and the one its warp is on the way to. */
   let offered: Moment | null = null,
@@ -858,6 +1200,11 @@ export function mountFlightFlow(): void {
     const f = state.flight;
     momentWarp.blur();
     if (!f) return;
+    if (flightPanels().cruisePanel.passenger) {
+      hurry(Number($('#warp', 'select').value) > 1 ? 1 : HURRY);
+      showMoment(f);
+      return;
+    }
     if (underway(f)) {
       if (under?.point) warpToPoint(null);
       else if (f.maneuver) warpToBurn(f.maneuver);
@@ -865,6 +1212,11 @@ export function mountFlightFlow(): void {
     } else if (offered?.refusal) notify(offered.refusal);
     else if (offered) {
       under = offered;
+      // (An open throttle on empty tanks burns nothing, and holds the fast time up.)
+      if (offered.kind === 'fall' && f.throttle) {
+        f.throttle = 0;
+        updateFlightControls(document, f);
+      }
       if (under.point) {
         under.point.arrived = text => notify(text);
         warpToPoint(under.point);
@@ -872,6 +1224,17 @@ export function mountFlightFlow(): void {
     }
     showMoment(f);
   };
+  /** The fastest time in which every step is flown: what an aircraft that is flown home by itself can take. */
+  const HURRY = 4;
+  /** The player has asked for it: it ends when the landing begins. */
+  let hurried = false;
+  function hurry(level: number): void {
+    const warp = $('#warp', 'select');
+    hurried = level > 1;
+    if (warp.value === String(level)) return;
+    warp.value = String(level);
+    warp.dispatchEvent(new Event('change', {bubbles: true}));
+  }
   const warpBox = document.getElementById('flightQuickNav');
   let laidOut = '';
   /** Room for the goal: right of the box with the warp; on a phone the orbit rows stand under it (flow.css). */
@@ -896,6 +1259,19 @@ export function mountFlightFlow(): void {
    * gravity into the planet's, or a parachute that opens, moves it a little.
    */
   function showMoment(f: Flight): void {
+    if (flightPanels().cruisePanel.passenger) {
+      const fast = Number($('#warp', 'select').value) > 1;
+      if (momentWarp.hidden) momentWarp.hidden = false;
+      setText(momentWarp, fast ? '1倍にもどす' : '早送り（' + HURRY + '倍）');
+      momentWarp.dataset.kind = 'home';
+      setTitle(momentWarp, '滑走路の手前で、1倍へ戻ります');
+      momentWarp.removeAttribute('aria-disabled');
+      return;
+    }
+    if (hurried) {
+      hurry(1);
+      notify('もうすぐ着陸です：1倍へ戻しました');
+    }
     const timing = f.maneuver && !f.maneuver.complete ? nodeTiming(f) : null,
       falling = chuteFall(f),
       going = underway(f);
@@ -908,6 +1284,7 @@ export function mountFlightFlow(): void {
             landed: f.landed || !!f.telemetry.groundContact,
             ignitionIn: timing && !timing.onAlignment && !timing.partial ? timing.ignitionIn : null,
             orbited: memory(f).orbited,
+            powerless: memory(f).powerless && !firing(f),
             turn: turnSeconds(f),
             chute: falling
           });
@@ -924,6 +1301,19 @@ export function mountFlightFlow(): void {
     if (momentWarp.getAttribute('aria-disabled') !== off) momentWarp.setAttribute('aria-disabled', off);
     if (goal.hidden) goal.hidden = false;
   }
+  /** To the hall, where the craft stands beside what would help it. */
+  const goBack = () => {
+    const f = state.flight,
+      last = state.lastLaunch,
+      why = f && memory(f).noGo;
+    if (!f || !canRevert()) {
+      requestLeaveFlight($('#back', 'button'));
+      return;
+    }
+    if (why?.id && last)
+      teach({id: why.id, text: why.text, label: '', parts: []}, new Set(last.design.parts.map(p => p.id)));
+    requestRevert(revert);
+  };
   /** Home is out of reach: every way on, none of them a loss. */
   const askStranded = () => {
     const f = state.flight;
@@ -946,7 +1336,7 @@ export function mountFlightFlow(): void {
       ]
     );
   };
-  const showResult = (f: Flight, outcome: Outcome) => {
+  const showResult = (f: Flight, outcome: Outcome, lesson: Lesson | null) => {
     const title = document.createElement('h2'),
       actions = document.createElement('div'),
       close = document.createElement('button');
@@ -956,6 +1346,11 @@ export function mountFlightFlow(): void {
     for (const line of outcome.lines) {
       const p = document.createElement('p');
       p.textContent = line;
+      card.append(p);
+    }
+    if (lesson && outcome.kind !== 'crashed') {
+      const p = document.createElement('p');
+      p.textContent = lesson.text;
       card.append(p);
     }
     const pictures = outcome.kind === 'crashed' && surveyRow(f);
@@ -976,17 +1371,29 @@ export function mountFlightFlow(): void {
     const onward = outcome.kind !== 'crashed' && !!satelliteById(f.orbit?.bodyId);
     // Down whole at home: only recovered does the flight stand in the operations record as one that came back.
     const recover = outcome.kind !== 'crashed' && f.orbit?.bodyId === 'planet' && !state.practiceSession;
+    // What would help stands ready in the hall (first-build.ts): on the way there the craft itself is not lost.
+    if (lesson)
+      add(
+        lesson.label,
+        () =>
+          recover ? requestRecovery($('#toCenter', 'button')) : requestRevert(revert, lesson.id === 'torn'),
+        true
+      ).title = '組立棟に戻って直します。作った機体の設計はそのまま残っています';
     if (recover)
-      add('回収', () => requestRecovery($('#toCenter', 'button')), true).title =
-        '機体を回収して宇宙センターへ。軌道や衛星からの帰還は、回収すると運用記録に残ります';
+      add(RECOVER, () => requestRecovery($('#toCenter', 'button')), !lesson).title =
+        '機体を引きとって組立棟へ。軌道や衛星からの帰還は、回収すると運用記録に残ります';
     if (onward) add('飛行をつづける', () => {}, true);
     else if (canRestart(f))
-      add('もう一度（' + launchSiteName(f.environment) + 'から）', () => requestRestart(restart), !recover);
+      add(
+        'もう一度（' + launchSiteName(f.environment) + 'から）',
+        () => requestRestart(restart),
+        !recover && !lesson
+      );
     if (canRevert()) add(REVERT, () => requestRevert(revert, true)).title = revert.title;
     add(
-      canRevert() ? '残して組立棟へ' : '組立棟へ',
+      canRevert() || recover ? KEEP : '組立棟へ',
       () => requestLeaveFlight($('#back', 'button')),
-      !onward && !recover && !canRestart(f)
+      !onward && !recover && !lesson && !canRestart(f)
     );
     add('宇宙センターへ', () => $('#toCenter', 'button').click());
     close.className = 'resultClose';
@@ -1009,11 +1416,10 @@ export function mountFlightFlow(): void {
     const m = memory(f),
       altitude = f.orbit?.altitude ?? 0,
       touch = document.body.classList.contains('touch');
-    if (
-      document.getElementById('orbitOverlay')?.hidden === false &&
-      (f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE
-    )
-      m.mapSeen = true;
+    if (document.getElementById('orbitOverlay')?.hidden === false) {
+      m.mapOpened = true;
+      if ((f.orbit?.periapsis ?? 0) >= SPACE_ALTITUDE) m.mapSeen = true;
+    }
     if (restart.hidden !== !canRestart(f)) restart.hidden = !canRestart(f);
     if (revert.hidden !== !canRevert()) revert.hidden = !canRevert();
     followMilestones(f, m);
@@ -1026,6 +1432,8 @@ export function mountFlightFlow(): void {
     if (!f.landed && !f.telemetry.groundContact && Math.abs(altitude - m.startAltitude) > 15) m.flew = true;
     if (!f.landed && !f.telemetry.groundContact && altitude > 30) m.flyingAt = f.universalTime;
     followRoll(f, m);
+    followHeld(f, m);
+    document.body.classList.toggle('no-orbit', noOrbit(f));
     const chute = chuteState(f);
     if (chute === 'armed' || chute === 'open') m.chuteUsed = true;
     if (!satelliteById(f.orbit?.bodyId)) m.leaving = false;
@@ -1044,8 +1452,15 @@ export function mountFlightFlow(): void {
     }
     m.inserting = insertionRuns(input) && (m.inserting || !m.orbited);
     const shownGoal = flightGoal(input);
-    showGoal(shownGoal, status);
-    showRunwaySign(shownGoal?.runway ? f : null);
+    if (refused && (performance.now() > refused.until || status)) refused = null;
+    showGoal(refused && shownGoal ? {...shownGoal, text: refused.text, done: false} : shownGoal, status);
+    const kind = goalKind(f),
+      // (On its way home by itself the runway is the goal, whatever was.)
+      place = shownGoal?.place && kind && !status ? goalPlace(kind, doneGoals()) : null;
+    showRunwaySign(
+      refused ? null : place || shownGoal?.runway || (status && kind === 'aircraft') ? f : null,
+      place
+    );
     showMoment(f);
     layGoal();
     // The result card: a moment after the break-up, or once the craft has been at rest for two seconds.
@@ -1066,6 +1481,10 @@ export function mountFlightFlow(): void {
         shed = broke && landedWithout(f, m) ? broke : null,
         failure = shed ? null : broke,
         lost = broke ? null : firstFailure(f),
+        cause =
+          (f.crashed || failure) && f.orbit?.bodyId === 'planet'
+            ? causeOf(recordOf(f), f.failureEvents, m.craft ?? 'other', foreseen(m))
+            : null,
         outcome = flightOutcome({
           crashed: f.crashed,
           failure: failure
@@ -1081,6 +1500,7 @@ export function mountFlightFlow(): void {
             : null,
           shed: shed && {type: shed.type, speed: shed.speed},
           craft: m.craft,
+          told: cause && tellCause(cause, m.craft ?? 'other'),
           struck: struckBy(failure, m.struck),
           // A rover that stops after a bump has not "landed": only rockets, aircraft and what dived get that card.
           settled:
@@ -1100,6 +1520,7 @@ export function mountFlightFlow(): void {
           time: f.time,
           chute: fleet(f).some(v => v.parts.some(p => spec(p).parachute)),
           chuteUsed: m.chuteUsed,
+          ...(m.craft === 'aircraft' && f.environment === 'runway' && {next: goalAfter(doneGoals())}),
           ...(rest?.recoverable && input.rocket
             ? {place: placeText(touchedDown(f, landingHere(f).target))}
             : {})
@@ -1107,7 +1528,7 @@ export function mountFlightFlow(): void {
       if (outcome) {
         m.resultShown = true;
         m.endShown = outcome.kind === 'crashed';
-        showResult(f, outcome);
+        showResult(f, outcome, learn(f, m, input, cause));
       }
     }
     // Flying on after a landing closes its card and lets the next landing show one.

@@ -2,6 +2,7 @@
 // attachment-node markers and symmetry copies, picking under the pointer, and the canvas pointer handlers.
 // app.ts calls wirePlacement at the original place. Calls up into app.ts through app-hooks. The raycaster
 // and pointer vector are plain values; no import-time side effects.
+import {beginCraftDrag, cancelCraftDrag, draggingCraft, endCraftDrag, stepCraftDrag} from './craft-drag.js';
 import {isRudderFin, lies, middleOf} from './middle-fin.js';
 import {steerByFront, steerTurned, wheelsAhead} from './wheel-steer.js';
 import * as T from 'three';
@@ -807,7 +808,7 @@ function refusePlacement(message: string, at: T.Vector3 | null = null) {
   clearHint(recentView().metrics + 8);
 }
 /** Free height (m) under the first part of a new craft: a tank and an engine fit in the vertical bay. */
-const FIRST_HEIGHT = {vab: 3.5, sph: 1.5};
+export const FIRST_HEIGHT = {vab: 5, sph: 1.5};
 const vector = new T.Vector3();
 /** A point of the scene in the pixels of the canvas, as the pointer events count them. */
 function onScreen(v: T.Vector3): {x: number; y: number} {
@@ -1159,7 +1160,9 @@ function overZone(held: Shaped, zone: GearZone, aimed: number, along: number): H
         if (there >= zone.rear && there <= zone.front)
           places.push([side * (Math.max(Math.abs(x), zone.aside) + out), there]);
       }
-  places.push([x, along], [side * 0.2, along]);
+  // Under a body that is narrower than that: as wide as it gives a hold.
+  for (const share of [1, 0.9, 0.8, 0.7, 0.5]) places.push([x * share, along]);
+  places.push([side * 0.2, along]);
   for (const [across, there] of places) {
     const met = hitPart(
         true,
@@ -1761,6 +1764,41 @@ function showSwap(swap: Swap | null) {
   }
 }
 /** Where the carried part goes for a pointer over the craft; null: nowhere here. */
+/** The place that has been marked for what is in the hand (first-build.ts), and the way out of the skin there. */
+let marked: {at: T.Vector3; out: T.Vector3} | null = null;
+export function markPlace(place: typeof marked): void {
+  marked = place;
+}
+/** Pixels from the mark within which it is what is meant, also where the craft itself hides the place. */
+const MARKED = 34;
+function onMark(held: Shaped, at: Aim): Placed | null {
+  if (!marked) return null;
+  const s = onScreen(marked.at);
+  if (Math.hypot(s.x - at.clientX, s.y - at.clientY) > MARKED) return null;
+  // (A joint that stood open a moment ago has closed, but not yet for a ray.)
+  sceneCore().craftRoot.updateMatrixWorld(true);
+  // A wheel goes to the best place of its strip, whatever wing lies before it in the picture.
+  const zone = zoneOf(held, state.movingBranch?.ids);
+  if (zone) {
+    const over = overZone(held, zone, marked.at.x, zone.best);
+    return over && onSkin(held, over, true);
+  }
+  // The skin is asked from right before the place, not from where one looks.
+  // (A hair beside it: the models have a seam along the middle of the back and the belly.)
+  // Where a nose is already narrow at that height, a little higher or lower on it.
+  for (const by of [0, 0.15, 0.3, 0.45, -0.15, -0.3]) {
+    raycaster.set(
+      marked.at
+        .clone()
+        .addScaledVector(marked.out, 3)
+        .add(new T.Vector3(1e-3, 1e-3 + (marked.out.y ? 0 : by), 1e-3)),
+      marked.out.clone().negate()
+    );
+    const hit = hitPart(true);
+    if (hit) return onSkin(held, hit, true);
+  }
+  return null;
+}
 function placeOn(held: Shaped, at: Aim, free: boolean): Placed | null {
   const used = occupiedNodes(state.parts.filter(p => !state.movingBranch?.ids.has(p.id))),
     seat = seatOf(held);
@@ -1768,6 +1806,8 @@ function placeOn(held: Shaped, at: Aim, free: boolean): Placed | null {
     const hit = hitSkin(at);
     return hit && onSkin(held, hit, false);
   }
+  const mark = onMark(held, at);
+  if (mark) return mark;
   const hit = hitPart(),
     // (A wheel aimed at the green strip in the air under the wing is meant for what is over it.)
     meant = hit ? null : onStrip(held);
@@ -2323,7 +2363,11 @@ function place(keep = false) {
     partName(held) +
       ' ×' +
       created.length +
-      (first ? ' を置きました' : where ? WHERE[where][1] : ' を離して置きました') +
+      (first
+        ? ' を置きました' + (state.bayMode === 'vab' ? ' · 下にも積めます' : '')
+        : where
+          ? WHERE[where][1]
+          : ' を離して置きました') +
       size +
       (steered ? ' · うしろの車輪の操舵は切りました（前輪だけで曲がる）' : '') +
       overlapWords(met)
@@ -2373,7 +2417,15 @@ function hitThing(): {part: string} | {aside: number} | null {
   if (aside && (!part || aside.distance < part.distance)) return {aside: aside.index};
   return part ? {part: part.id} : null;
 }
-/** A first part that stands on nothing stays where it is: a drag on it turns the view, Alt+drag copies the craft. */
+/** The first part on an empty floor, over its middle, without a hand that carries it there. */
+export function placeFirst(part: PlacedPart, card: string): void {
+  if (state.flight || state.parts.length) return;
+  beginPlacement({type: part.type, shape: part.shape}, null, false, card);
+  const r = sceneCore().canvas.getBoundingClientRect();
+  posePlacement({clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, altKey: false});
+  place();
+}
+/** A first part that stands on nothing: a drag on it moves the whole craft, Alt+drag copies it. */
 const isCraftRoot = (thing: ReturnType<typeof hitThing>): boolean =>
   !!thing && 'part' in thing && !partById(state.parts, thing.part).parent && !comesOff(thing.part);
 function startCarrying(e: PointerEvent) {
@@ -2386,6 +2438,14 @@ function startCarrying(e: PointerEvent) {
   } else {
     const {part} = grip,
       from = state.pointerDown;
+    if (!gripCopies && gripAt && isCraftRoot(grip)) {
+      beginCraftDrag(gripAt);
+      grip = null;
+      hooks.select(part);
+      sceneCore().canvas.setPointerCapture(e.pointerId);
+      stepCraftDrag(e);
+      return;
+    }
     if (!gripCopies && from && gripAt && beginSlide(part, from, gripAt)) {
       grip = null;
       hooks.select(part);
@@ -2496,7 +2556,6 @@ export function wirePlacement() {
     pointer(e);
     const thing = gripped(hitThing());
     gripAt = hitPart()?.point.clone() ?? null;
-    if (isCraftRoot(thing) && !e.altKey) return;
     grip = thing;
     gripCopies = copyAlt = e.altKey;
   });
@@ -2508,7 +2567,7 @@ export function wirePlacement() {
       button: e.button,
       placing: !!state.placing,
       onGizmo: !!gizmo.axis || gizmo.dragging,
-      onPart: (thing => !!thing && (e.altKey || !isCraftRoot(thing)))(hitThing())
+      onPart: !!hitThing()
     });
   });
   wireTouchGizmoSize(gizmo);
@@ -2525,6 +2584,10 @@ export function wirePlacement() {
     )
       startCarrying(e);
     if (!e.altKey) copyAlt = false;
+    if (draggingCraft()) {
+      stepCraftDrag(e);
+      return;
+    }
     if (sliding()) {
       slideOn(e);
       if (sliding()) return;
@@ -2534,10 +2597,15 @@ export function wirePlacement() {
   canvas.addEventListener('pointercancel', () => {
     grip = null;
     cancelSlide();
+    cancelCraftDrag();
     if (carrying) cancelPlacement();
   });
   canvas.addEventListener('pointerup', e => {
     grip = null;
+    if (draggingCraft() && e.button === 0) {
+      endCraftDrag();
+      return;
+    }
     if (sliding() && e.button === 0) {
       endSlide();
       return;

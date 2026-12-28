@@ -22,9 +22,9 @@ import {TakeoffPreviewClient} from './takeoff-preview-client.js';
 import {LandingSession, landingReadiness} from './landing-session.js';
 import {LandingPlanClient} from './landing-plan-client.js';
 import {ReturnSession} from './return-session.js';
-import {returnReadiness} from './runway-return-pilot.js';
+import {approachSpeedLimit, quickerEnd, returnReadiness} from './runway-return-pilot.js';
 import {returnChecklist} from './return-checklist.js';
-import {runwayApproach} from './runway-navigation.js';
+import {runwayApproach, runwayThreshold} from './runway-navigation.js';
 import {compassHeading} from './navigation.js';
 import {bodyAltitude} from './celestial.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
@@ -52,6 +52,13 @@ export interface CruisePanelHooks {
 }
 export interface CruisePanel {
   update(): void;
+  /**
+   * Home and down by one press, from wherever the craft flies: at once where the return can begin, else level and at its
+   * height first. Its window beside it where there is room; '' or why it cannot.
+   */
+  begin(): string;
+  /** A return on which time may run faster: it is on its way and not yet near the landing. */
+  readonly passenger: boolean;
   /** `manual`: the player holds an attitude key this step (cruise then yields the attitude). */
   step(f: CruisePanelFlight, dt: number, manual?: boolean): AutopilotCommands | undefined;
   /** Stops whatever flies; the reason is shown ('' when the flight itself ends). */
@@ -64,6 +71,8 @@ export interface CruisePanel {
   release(): PilotRelease | null;
 }
 type CruiseNumberKey = Exclude<keyof CruiseSettings, 'mode'>;
+/** What the cruise says while it brings the craft to where the return can begin. */
+const HOMING = '帰り支度：水平にもどし、高さをそろえています';
 const RETURN_STATUS: Readonly<Record<string, string | undefined>> = {
   return: '帰投',
   capture: '進入へ整列',
@@ -103,6 +112,10 @@ export function mountCruisePanel(
     inputError: string | null = null;
   // An attitude key is held over the cruise pilot.
   let overridden = false;
+  /** The cruise only brings the craft to where the return can begin. */
+  let homing = false,
+    /** When the return is asked for again (universal time). */
+    homeAsked = 0;
   let takeoff: TakeoffPilot | null = null,
     takeoffPrevious: CruisePrevious | null = null,
     landingNotice: string | null = null;
@@ -200,6 +213,7 @@ export function mountCruisePanel(
             ? '自動帰投'
             : '';
   const stop = (reason = '停止ボタン') => {
+    homing = false;
     const name = flyingName();
     if (name && reason) noteAutopilotStop(name, reason);
     landingNotice = null;
@@ -246,6 +260,63 @@ export function mountCruisePanel(
     };
     while (ground && value.speed < 350 && cruiseTargetReadiness(f, value)) value.speed += 5;
     return value;
+  }
+  function returnNow(f: CruisePanelFlight, speed: number): void {
+    claim();
+    stop();
+    owner = f;
+    returning.start(f, {speed, end: runwaySelection.end});
+    metrics.autopilot('return');
+    noteAutopilotStart();
+    message = '帰投';
+    sync();
+  }
+  /** The speed a return is asked for: it flies as fast as its approach lets it (approachSpeedLimit). */
+  const RETURN_SPEED = 120;
+  /** One press: home from here, to the end of the runway that is reached sooner. */
+  function goHome(f: CruisePanelFlight): string {
+    const authority = cruiseAuthority(f) || cruisePropulsion(f);
+    if (authority) return authority;
+    if (f.telemetry.contacts || !f.started) return '離陸してから使えます';
+    if (!runwayApproach(f.pos, f.universalTime)) return 'この星には滑走路がありません';
+    try {
+      if (returnReadiness(f, RETURN_SPEED, runwaySelection.end)) {
+        // Too high, too far, on the way up or leaning over: it flies level towards the runway until it can.
+        const speed = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length();
+        if (speed < 40) return '遅すぎます（' + Math.round(speed) + ' m/s）。機首を下げて40 m/s以上に';
+        claim();
+        stop();
+        owner = f;
+        homing = true;
+        pilot = new CruisePilot(f, homeward(f));
+        noteAutopilotStart();
+        message = '';
+        sync();
+      } else {
+        runwaySelection.set(quickerEnd(f, RETURN_SPEED));
+        returnNow(f, RETURN_SPEED);
+      }
+      return '';
+    } catch (error) {
+      homing = false;
+      return error instanceof Error ? error.message : String(error);
+    } finally {
+      update();
+    }
+  }
+  /** Level, at the height of a return, towards the runway. */
+  function homeward(f: CruisePanelFlight): CruiseSettings {
+    const at = runwayThreshold(runwaySelection.end, f.universalTime).sub(f.pos),
+      least = approachSpeedLimit(f),
+      far = at.length() > 38000,
+      now = compassHeading(new T.Vector3(0, 0, 1).applyQuaternion(f.q), f.pos, f.universalTime) ?? 90;
+    return cruiseSettings({
+      speed: Math.round(Math.max(least, Math.min(far ? 220 : 1.3 * least, 350))),
+      altitude: 1200,
+      heading: Math.round(far ? (compassHeading(at, f.pos, f.universalTime) ?? now) : now) % 360,
+      mode: 'altitude',
+      vertical: 0
+    });
   }
   function render(f: CruisePanelFlight) {
     const win = panel;
@@ -476,14 +547,7 @@ export function mountCruisePanel(
           refuse(() => returnReadiness(f, next.speed, runwaySelection.end), reason);
           return;
         }
-        claim();
-        stop();
-        owner = f;
-        returning.start(f, {speed: next.speed, end: runwaySelection.end});
-        metrics.autopilot('return');
-        noteAutopilotStart();
-        message = '帰投';
-        sync();
+        returnNow(f, next.speed);
       } catch (error) {
         inputError = error instanceof Error ? error.message : String(error);
       }
@@ -561,7 +625,7 @@ export function mountCruisePanel(
     const doing =
         returnStatus() ||
         landingStatus() ||
-        (takeoff ? takeoffStatus() : overridden ? '手動操縦中' : pilot?.status),
+        (takeoff ? takeoffStatus() : overridden ? '手動操縦中' : homing ? HOMING : pilot?.status),
       status = doing ? [doing, runwayDistance(f)].filter(Boolean).join(' · ') : doing;
     button.textContent = status ? '自動操縦 · ' + status : '自動操縦';
     if (!panel) return;
@@ -646,6 +710,9 @@ export function mountCruisePanel(
       setText(item, (row.ok ? '✓ ' : '! ') + row.label + ' · ' + row.value);
     }
   }
+  /** Down whole and standing: however the pilot has ended its roll, that is a landing. */
+  const atRest = (f: CruisePanelFlight): boolean =>
+    !f.crashed && !!f.telemetry.groundContact && (f.telemetry.surfaceSpeed ?? 9) < 3;
   /** The autopilot that has just ended by itself: `message` says how. */
   const ended = (name: string, done = false) => noteAutopilotStop(name, message, {done});
   function step(f: CruisePanelFlight, dt: number, manual = false): AutopilotCommands | undefined {
@@ -672,12 +739,12 @@ export function mountCruisePanel(
         commands = returning.step(f, dt);
       if (!returning.owner) {
         message =
-          returning.state === 'landed'
+          returning.state === 'landed' || atRest(f)
             ? '着陸完了'
             : returning.state === 'failed'
               ? '異常停止 · ' + (returning.message || '制御不能')
               : '待機';
-        ended('自動帰投', returning.state === 'landed');
+        ended('自動帰投', returning.state === 'landed' || atRest(f));
         sync();
       } else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
       return commands;
@@ -745,6 +812,16 @@ export function mountCruisePanel(
       stop('機体の切り替え');
       return;
     }
+    if (homing && !manual && f.universalTime >= homeAsked) {
+      homeAsked = f.universalTime + 1;
+      if (!returnReadiness(f, RETURN_SPEED, runwaySelection.end)) {
+        runwaySelection.set(quickerEnd(f, RETURN_SPEED));
+        returnNow(f, RETURN_SPEED);
+        update();
+        return {};
+      }
+      pilot.target = homeward(f);
+    }
     if (!hasCruiseHardware(f)) {
       stop('異常停止');
       return;
@@ -765,7 +842,7 @@ export function mountCruisePanel(
       ended('自動操縦');
     } else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
   }
-  button.onclick = () => {
+  const open = () => {
     if (panel) {
       panel.front();
       return;
@@ -777,6 +854,7 @@ export function mountCruisePanel(
     render(f);
     update();
   };
+  button.onclick = open;
   /** What the runway pilots and the cruise do next, as far as it is known. */
   const upcoming = (f: CruisePanelFlight): string => {
     if (takeoff) return '浮揚後は 自動操縦（高度 ' + Math.round(takeoff.target.altitude) + ' m）へ';
@@ -800,8 +878,12 @@ export function mountCruisePanel(
     return {
       id: 'cruise',
       name,
-      phase: returnPhase() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status) || '',
-      next: upcoming(owner),
+      phase:
+        returnPhase() ||
+        landingStatus() ||
+        (takeoff ? takeoffStatus() : homing ? HOMING : pilot?.status) ||
+        '',
+      next: homing ? '整ったら、自動で滑走路へ向かいます' : upcoming(owner),
       manual: overridden,
       stop: () => {
         stop();
@@ -853,6 +935,16 @@ export function mountCruisePanel(
   });
   return {
     update,
+    begin() {
+      const {flight: f} = getState();
+      if (!f) return '';
+      const refused = goHome(f);
+      if (!root.body.classList.contains('touch')) open();
+      return refused;
+    },
+    get passenger() {
+      return homing || (returning.state === 'return' && !!returning.pilot?.outbound);
+    },
     step,
     stop,
     close,
@@ -860,7 +952,8 @@ export function mountCruisePanel(
       return !!pilot || !!takeoff || !!landing.pilot || !!returning.owner;
     },
     progress() {
-      const status = returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : pilot?.status);
+      const status =
+        returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : homing ? HOMING : pilot?.status);
       if (!owner || !status) return null;
       // The distance stands beside it (runway-sign.ts).
       const left = timeText(owner);

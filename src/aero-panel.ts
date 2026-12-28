@@ -77,12 +77,7 @@ export function airCheck(parts: readonly FlightPart[], climb: ClimbStability): [
   const from = '約' + about(loses.speed, 10) + ' m/s（高度 約' + about(loses.altitude, 100) + ' m）';
   return parts.some(p => spec(p).landingLeg) && orbitCapability(parts, 'land')?.verdict !== 'enough'
     ? [true, '低速の飛行向き：' + from + 'より速いと空気に負けて転倒します']
-    : [
-        false,
-        '空力的に不安定：全開で上昇すると ' +
-          from +
-          'から空気に負けて転倒します · 尾部（いちばん下）に、大きめのフィンを4枚'
-      ];
+    : [false, '空力的に不安定：全開で上昇すると ' + from + 'から空気に負けて転倒します'];
 }
 let latest: AeroVerdict | null = null;
 /** The craft's stability as one figure, for the read-out of a wing that is being shaped; null when it has none. */

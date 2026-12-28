@@ -15,6 +15,8 @@ import {
   handleAt,
   hoverHandle,
   hoveredHandle,
+  quiet,
+  quietHandles,
   toScreen,
   type Handle,
   type Pull
@@ -836,7 +838,7 @@ function wingHandles(p: FlightPart, shape: WingShape): Handle[] {
   handles.push({
     key: 'tip',
     mark: 'knob',
-    label: '長さと後退角',
+    label: '翼を伸ばす・うしろへ流す',
     at: tip,
     grab: from => {
       const {camera} = sceneCore(),
@@ -898,7 +900,7 @@ function wingHandles(p: FlightPart, shape: WingShape): Handle[] {
     handles.push({
       key: 'dihedral',
       mark: 'arrow',
-      label: '上反角',
+      label: '翼を上へ傾ける（大きさは変わらない）',
       at: tip,
       toward: normal.clone().multiplyScalar(Math.sign(normal.dot(top)) || 1),
       grab: from => {
@@ -1133,7 +1135,12 @@ export function updateShapeHandles(): void {
   // (With the view too: the fillet's and the "+" stand where they face the viewer.)
   if (outlining() && p.shape.kind !== 'body') outlineMode(true);
   current = outlining()
-    ? [...outlineHandles(p, {pixel, along, say}), ...rowPlus(p)]
+    ? [
+        ...outlineHandles(p, {pixel, along, say}),
+        ...rowPlus(p),
+        // (Its length as well: one looks for it here.)
+        ...(p.shape.kind === 'body' ? stackHandles(p, p.shape).filter(h => h.key.endsWith(' arrow')) : [])
+      ]
     : p.shape.kind === 'body' || p.shape.kind === 'shell'
       ? stackHandles(p, p.shape)
       : p.shape.kind === 'wing'
@@ -1150,7 +1157,9 @@ export function updateShapeHandles(): void {
     // With its window open the sliders do it all, and the picture shows the part.
     drawHandles(document.body.classList.contains('sheet-open') ? [] : forFingers(p, current), gripRoom());
   else drawHandles(current);
-  showHint(p);
+  // Choosing a part is not yet wanting another shape of it: the marks stand back until one is reached for.
+  quietHandles(state.mode === 'select' && !outlining() && !pulling);
+  showHint(quiet() ? null : p);
 }
 /** The free part of the picture, in its own pixels. */
 function gripRoom(): Room {
@@ -1344,6 +1353,8 @@ export function wireShapeHandles(): void {
     },
     true
   );
+  /** So far (px) from a knob its name is said. */
+  const NEAR = 28;
   /** Two taps on one handle within this time (ms) are a double one. */
   const DOUBLE = 380;
   let lastTap = {key: '', at: -Infinity};
@@ -1365,7 +1376,9 @@ export function wireShapeHandles(): void {
         if ((handle?.key === 'plus') !== (hoveredHandle() === 'plus')) shown = null;
         hoverHandle(handle?.key ?? '');
         canvas.style.cursor = handle ? 'grab' : '';
-        if (handle) readout(e, handle.label);
+        // (Beside one its name is said already: there are several, and they do different things.)
+        const word = (handle ?? handleAt(e, NEAR))?.label;
+        if (word) readout(e, word);
         else hideReadout();
         return;
       }

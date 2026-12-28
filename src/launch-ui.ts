@@ -7,6 +7,8 @@ import {Flight} from './core.js';
 import {loadFlight} from './flight-save.js';
 import {PracticeSession, type PracticeDesign} from './practice-session.js';
 import {departureMode, historyActionLabel, updateDepartureButton} from './departure-mode.js';
+import {cameHome} from './after-flight.js';
+import {everReached} from './flight-milestones.js';
 import {launchWorld} from './world-operations.js';
 import {fleet, canControl} from './fleet.js';
 import {launchHint} from './vessel-controls.js';
@@ -41,7 +43,7 @@ import {updateInfo} from './info-hub.js';
 import {startFlight, endFlight} from './flight-lifecycle.js';
 import {parkFlight, persistWorkspace} from './workspace-ui.js';
 import {metrics} from './metrics.js';
-import {stagingHazards, repairStaging} from './stage-defaults.js';
+import {runwayObstacle} from './runway-sight.js';
 import {askChoice} from './choice-dialog.js';
 import {leftBehind} from './let-go.js';
 import {transit} from './transition-veil.js';
@@ -59,37 +61,9 @@ export function departureLabel(environment: string): string {
 function departDraft() {
   void transit(departureLabel($('#environment', 'select').value), launchDraft, $('#launch', 'button'));
 }
-/** The departure button: asks first when the staging would cut burning boosters loose at ignition. */
+/** The departure button. Whatever the hall foresees, one may set out: it says so beside the craft, and holds nobody back. */
 export function requestLaunch() {
-  const hazards = stagingHazards(state.parts);
-  if (!hazards.length) {
-    departDraft();
-    return;
-  }
-  askChoice(
-    'このままでは点火と同時に機体がこわれます',
-    [
-      '段 ' +
-        String(hazards[0].stage).padStart(2, '0') +
-        ' で、エンジンの点火と、そのエンジンが付いた部分の切り離しが同時に起きます。',
-      '「なおして出発」を選ぶと、切り離しをひとつあとの段へ移します（点火 → もう一度 Space で切り離し）。'
-    ],
-    [
-      {
-        label: 'なおして出発',
-        primary: true,
-        run: () => {
-          hooks.cancelPlacement();
-          hooks.checkpoint();
-          state.parts = repairStaging(state.parts);
-          hooks.rebuild();
-          departDraft();
-        }
-      },
-      {label: '組立棟で見直す'},
-      {label: 'このまま出発', danger: true, run: departDraft}
-    ]
-  );
+  departDraft();
 }
 function launchDraft() {
   launchAdditional({
@@ -135,7 +109,44 @@ function nearHome(v: WorldVessel): boolean {
 function isLaunchSiteError(e: unknown): e is LaunchSiteError {
   return e instanceof Error && (!('blockers' in e) || e.blockers === undefined || Array.isArray(e.blockers));
 }
-export function launchAdditional(design: PracticeDesign & {bay?: string}) {
+/**
+ * Something stands on the runway in the way of a craft that is about to roll: it is asked first. True when it was; the
+ * answer sets out itself.
+ */
+function askWayClear(next: Flight, depart: () => void): boolean {
+  const obstacle = next.environment === 'runway' ? runwayObstacle(next, fleet(next)) : null;
+  if (!obstacle) return false;
+  const whole = canRecoverParked(obstacle.id),
+    clear = whole ? '回収して出発' : '片づけて出発';
+  askChoice(
+    '滑走路の ' + Math.round(obstacle.ahead / 10) * 10 + ' m先に「' + obstacle.name + '」がいます',
+    [
+      whole
+        ? '回収すると、滑走路が空きます。設計はそのまま残ります。'
+        : '片づけると、滑走路が空きます。設計はそのまま残ります。',
+      'そのまま出発すると、手前で飛び上がるか、よけて走ることになります。'
+    ],
+    [
+      {
+        label: clear,
+        primary: true,
+        run: () => {
+          try {
+            retireParked(obstacle.id, whole ? 'recover' : 'terminate');
+          } catch (e) {
+            notify(errorMessage(e));
+            return;
+          }
+          depart();
+        }
+      },
+      {label: 'そのまま出発', run: depart},
+      {label: 'やめる'}
+    ]
+  );
+  return true;
+}
+export function launchAdditional(design: PracticeDesign & {bay?: string}, wayAsked = false) {
   if (state.flight || state.practiceSession) {
     notify('現在の飛行を終了してから出発してください');
     return;
@@ -164,6 +175,22 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}) {
     const launchedRecord = flightFromWorld(launchedWorld);
     if (!launchedRecord) throw Error('出発した機体の記録がありません');
     next = loadFlight(launchedRecord);
+    if (
+      !practice &&
+      !wayAsked &&
+      askWayClear(
+        next,
+        () =>
+          void transit(
+            departureLabel(design.environment),
+            () => launchAdditional(design, true),
+            $('#launch', 'button')
+          )
+      )
+    ) {
+      next.dispose();
+      return;
+    }
     state.launchPartOrigins = new Map(next.parts.map((p, i) => [p.id, design.parts[i]?.id]));
     // What a restart needs: the world as it was and the craft that left (launch-ui restartFromPad).
     state.lastLaunch = {
@@ -384,7 +411,7 @@ export function revertToWorkshop(show = false): void {
   returnToBench();
   updateInfo();
   persistWorkspace();
-  tellLosses(lost, show, 'この飛行は無かったことになりました。直したら、また出発できます');
+  tellLosses(lost, show, '出発の前にもどりました。作った機体はそのままです');
   if (another) offerFormer();
 }
 /** Lights up what the flight has broken, and says it. `choose`: the first of them is chosen too. */
@@ -394,8 +421,14 @@ function tellLosses(lost: readonly string[], choose: boolean, otherwise = ''): v
     if (otherwise) notify(otherwise);
     return;
   }
+  // Where nearly all of it broke a frame round everything tells nothing: what went first does.
+  const all = here.length > 3 && here.length > 0.5 * state.parts.length;
   if (choose || !state.selected) select(here[0]);
-  showParts(here, {lost: true});
+  showParts(all ? here.slice(0, 1) : here, {lost: true});
+  if (all) {
+    notify('さっきの飛行で、はじめにこわれた部品：' + (placeOfPart(here[0], state.parts, partName) ?? ''));
+    return;
+  }
   const names = here.slice(0, 3).map(id => placeOfPart(id, state.parts, partName) ?? '');
   notify(
     'さっきの飛行でこわれた・はずれた部品：' +
@@ -405,30 +438,42 @@ function tellLosses(lost: readonly string[], choose: boolean, otherwise = ''): v
 }
 /** A flight this long (s) is not thrown away with one press. */
 const LONG_FLIGHT = 300;
-/** revertToWorkshop as the player asks for it: behind the veil, and asked first after a long flight. */
+/** Down whole at home after a flight: it is worth more than a way back to the drawing board. */
+export const downWhole = (f: Flight): boolean =>
+  !f.crashed && f.orbit?.bodyId === PRIMARY.id && !f.failureEvents.length && f.landed && f.maxAltitude > 100;
+/** revertToWorkshop as the player asks for it: behind the veil, and asked first where there is something to lose. */
 export function requestRevert(control: Element | null = null, show = false) {
   const f = state.flight;
   if (!f || !canRestart(f)) return;
-  const go = () => void transit('出発の前の組立棟へもどっています…', () => revertToWorkshop(show), control);
-  if (state.practiceSession || f.time < LONG_FLIGHT) go();
+  const go = () => void transit('出発の前の組立棟へもどっています…', () => revertToWorkshop(show), control),
+    whole = downWhole(f),
+    // (A wreck, and nobody else whose time would go back with it.)
+    nothingLost =
+      (f.crashed || (f.landed && f.failureEvents.length > 0)) && !state.lastLaunch?.world.vessels.length;
+  if (state.practiceSession || nothingLost || (f.time < LONG_FLIGHT && !whole)) go();
   else
     askChoice(
-      'この飛行を無かったことにしますか？',
+      '組立棟に戻って、設計を直しますか？',
       [
-        formatDuration(f.time) +
-          ' 飛んだ機体と、そのあいだの出来事が消えます。ほかの機体も出発の前にもどります。'
+        '作った機体の設計は、そのまま残ります。',
+        '消えるのは、いま飛ばしたこの1機（' +
+          formatDuration(f.time) +
+          ' の飛行）だけです。' +
+          (state.lastLaunch?.world.vessels.length ? 'ほかの機体は、出発の前の時刻にもどります。' : ''),
+        ...(everReached(localStorage).size ? ['宇宙などに届いた記録は消えません。'] : [])
       ],
       [
-        {label: '無かったことにして組立棟へ', danger: true, run: go},
-        {label: '飛行をつづける', primary: true}
+        ...(whole ? [{label: '機体を回収して戻る', primary: true, run: () => requestRecovery(control)}] : []),
+        {label: 'この飛行を無かったことにして直す', primary: !whole, run: go},
+        {label: '飛行をつづける'}
       ]
     );
 }
 /** leaveFlight as the player asks for it: behind the veil. */
 export function requestLeaveFlight(control: Element | null = null) {
-  void transit('組立棟へ移動中…', leaveFlight, control);
+  void transit('組立棟へ移動中…', () => leaveFlight(), control);
 }
-/** Recovers the craft of the flight in progress, landed whole at home, as the player asks for it: behind the veil. */
+/** Recovers the craft of the flight in progress, landed whole at home, and goes back to the hall: behind the veil. */
 export function requestRecovery(control: Element | null = null) {
   void transit(
     '機体を回収しています…',
@@ -436,26 +481,25 @@ export function requestRecovery(control: Element | null = null) {
       const f = state.flight;
       if (!f) return;
       const id = f.vesselId;
-      closeFlightMenus();
-      hooks.showCenter();
-      let text: string;
+      // (What was let go on the way has gone to pieces somewhere: that is no loss of a craft that came home whole.)
+      if (downWhole(f)) cameHome(state.lastLaunch?.design.parts ?? []);
+      leaveFlight(!downWhole(f));
       // Asked for while the craft is still there.
       const result = recoveredFlight(id);
+      let text: string;
       try {
         text = retireParked(id, 'recover');
         if (result) showRecovery(result);
       } catch (e) {
         text = errorMessage(e);
       }
-      hooks.refreshCenter();
-      $('#centerNotice', 'p').textContent = text;
       if (!result || !$('#modal', 'dialog').open) notify(text);
     },
     control
   );
 }
 /** Leaves the flight for the workshop; the craft stays where it is in the world (a practice ends). */
-export function leaveFlight() {
+export function leaveFlight(tellLost = true) {
   closeFlightMenus();
   const f = state.flight,
     last = state.lastLaunch,
@@ -469,7 +513,7 @@ export function leaveFlight() {
     endFlight();
   }
   returnToBench();
-  tellLosses(lost, false);
+  if (tellLost) tellLosses(lost, false);
   persistWorkspace();
 }
 export function wireLaunchButtons() {
@@ -491,7 +535,7 @@ export function wireLaunchButtons() {
             ],
         [
           {label: '飛行をつづける', primary: true},
-          {label: '組立棟へもどる', run: () => requestLeaveFlight($('#back', 'button'))}
+          {label: '機体をここに残して戻る', run: () => requestLeaveFlight($('#back', 'button'))}
         ]
       );
   };

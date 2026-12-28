@@ -160,7 +160,7 @@ function showStageFuel(
 ): void {
   meter.max = Math.max(1, fuel.capacity);
   meter.value = fuel.remaining;
-  setText(value, fuel.capacity ? Math.round((fuel.remaining / fuel.capacity) * 100) + '%' : '未供給');
+  setText(value, fuel.capacity ? Math.round((fuel.remaining / fuel.capacity) * 100) + '%' : '燃料なし');
   setTitle(
     gauge,
     '使用可能燃料 ' +
@@ -168,7 +168,7 @@ function showStageFuel(
       ' / ' +
       fuel.capacity +
       ' kg' +
-      (fuel.unfed ? ' · 未供給 ' + fuel.unfed + '基' : '')
+      (fuel.unfed ? ' · 燃料なし ' + fuel.unfed + '基' : '')
   );
   gauge.classList.toggle('empty', fuel.remaining <= 0);
   row.classList.toggle(

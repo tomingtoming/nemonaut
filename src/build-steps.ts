@@ -114,7 +114,7 @@ export function offerShow(): void {
   const bubble = document.createElement('button');
   bubble.type = 'button';
   bubble.id = 'showOffer';
-  bubble.textContent = 'できあがりを眺めてみませんか';
+  bubble.textContent = 'この機体を眺めてみませんか';
   bubble.onclick = () => bar?.querySelector<HTMLButtonElement>('[data-step=show]')?.click();
   offer = bubble;
   bar.append(bubble);

@@ -17,7 +17,7 @@ import {
 import {SUNLIGHT, faceSun} from './sunlight.js';
 import {bodyView, bodyViewOffset, highOver} from './body-view.js';
 import {groundHeight} from './terrain.js';
-import {chaseOffset, wayAhead} from './chase-view.js';
+import {chaseOffset, wayAhead, onRoad} from './chase-view.js';
 import {behindDistance, behindView, pilotAxes, viewRound} from './behind-view.js';
 import {bodyAltitude, bodyUp, referenceBody} from './celestial.js';
 import {workshopFrame, type WorkshopFrame} from './workshop-layout.js';
@@ -475,7 +475,7 @@ export function frame() {
       highOver(body, altitude)
         ? bodyViewOffset(distance, up, body, altitude, SUNLIGHT)
         : ahead
-          ? chaseOffset(distance, up, ahead, water)
+          ? chaseOffset(distance, up, ahead, water || (onRoad(state.flight) && 'road'))
           : flightViewOffset(distance, up, SUNLIGHT, size.y, onPad)
     );
   controls.update();

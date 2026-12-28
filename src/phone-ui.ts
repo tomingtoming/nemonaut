@@ -48,7 +48,11 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
     markersTitle = make('small', {className: 'menuLabel menuWorkshopOnly', text: '表示'}),
     markers = make('div', {className: 'menuGrid menuWorkshopOnly'}),
     common = make('div', {className: 'menuGrid menuCommon'}),
+    guide = make('button', {id: 'firstCallMenu', text: '作り方の案内'}),
     menuButton = make('button', {id: 'menuButton', text: '≡', label: 'メニュー'});
+  // The 「?」 of the hall (first-build.ts), which has no place of its own on a small screen.
+  guide.type = 'button';
+  guide.onclick = () => document.getElementById('firstCall')?.click();
   menu.hidden = true;
   menu.setAttribute('role', 'dialog');
   menuButton.type = menuClose.type = 'button';
@@ -268,6 +272,7 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
     place(q('#flightMenu .hudtop') ?? q('.menuFlight .hudtop'), on(flightBox));
     place(q('#vesselControls'), on(flightBox));
     place(q('.craftFiles'), on(files));
+    if (touch && !files.contains(guide)) files.append(guide);
     for (const b of viewToggles) place(b, on(markers));
     place(q('#viewChoices'), on(markers));
     place(q('#language'), on(common));

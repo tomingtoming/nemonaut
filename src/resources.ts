@@ -148,6 +148,18 @@ export const fuelMass = (
   fuel instanceof Map
     ? fuel.get(p.id) || 0
     : (spec(p).fuel || spec(p).monoprop || 0) * fuel * (p.fuelLoad ?? 1);
+/**
+ * The engines that no tank feeds: they will not light. `fuel`: what is left in each tank in flight; left out for a design,
+ * whose tanks are as full as they were made. (What takes its air from outside needs fuel all the same.)
+ */
+export function unfedEngines<P extends ResourcePart = Part>(
+  parts: readonly P[],
+  fuel?: ReadonlyMap<string, number>
+): P[] {
+  return fuelNetworks(parts)
+    .groups.filter(g => !g.tanks.some(t => (fuel ? (fuel.get(t.id) ?? 0) > 0 : (spec(t).fuel ?? 0) > 0)))
+    .flatMap(g => g.engines);
+}
 // A separator blocks the parent edge unless its crossfeed is switched on. Its children share the
 // discarded side's fuel.
 /** P defaults to the catalog Part so an untyped (`any`) argument still yields catalog parts. */

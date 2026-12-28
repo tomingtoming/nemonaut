@@ -73,10 +73,13 @@ test('Examples that climb to orbit are stable, finless stacks are not', () => {
   // An aircraft, a boat and a craft that cannot lift itself have no climb.
   for (const kind of ['plane', 'boat']) assert.equal(climbStability(preset(kind)), null, kind);
 });
-test('The check names the speed and the remedy; a hopper with legs is told its speed only', () => {
+test('The check names the speed, and leaves the remedy to the one place that has reckoned it; a hopper with legs is told its speed only', () => {
   const [ok, text] = airCheck(stack(), climbStability(stack()));
   assert.equal(ok, false);
-  assert.match(text, /^空力的に不安定：全開で上昇すると 約[12]\d0 m\/s（高度 約[\d,]+ m）から.*フィンを4枚$/);
+  assert.match(
+    text,
+    /^空力的に不安定：全開で上昇すると 約[12]\d0 m\/s（高度 約[\d,]+ m）から空気に負けて転倒します$/
+  );
   const hopper = preset('hopper');
   assert.equal(airCheck(hopper, climbStability(hopper))[0], true);
   assert.match(airCheck(hopper, climbStability(hopper))[1], /^低速の飛行向き：約\d+ m\/s/);

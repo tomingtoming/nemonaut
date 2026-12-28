@@ -98,6 +98,8 @@ export interface RocketLandingHooks {
 }
 export interface RocketLandingPanel {
   update(): void;
+  /** Starts at once, to the target that was chosen or else near here, its window beside it where there is room; '' or why it cannot. */
+  begin(): string;
   step(f: Flight, dt: number, manual?: boolean): void;
   /** Offers on the indicator to go on with the landing this vessel was flying when it was saved. */
   offer(f: Flight, reason: string): void;
@@ -812,7 +814,7 @@ export function mountRocketLanding(
     showHint();
     for (const v of views) if (seen(v)) v.update();
   }
-  button.onclick = () => {
+  const open = () => {
     if (window_) {
       window_.front();
       return;
@@ -830,6 +832,7 @@ export function mountRocketLanding(
     refresh();
     window_.clamp();
   };
+  button.onclick = open;
   mapPanel.addEventListener('toggle', () => {
     looked = -Infinity;
     if (!mapPanel.open) return;
@@ -943,6 +946,13 @@ export function mountRocketLanding(
   );
   return {
     update,
+    begin() {
+      const f = current();
+      if (!f) return '';
+      const refused = engage(f, !!landingHere(f).target, true);
+      if (!root.body.classList.contains('touch')) open();
+      return refused;
+    },
     step(f, dt, manual = false) {
       const was = flying();
       if (!was || !pilot) return;

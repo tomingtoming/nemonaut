@@ -40,7 +40,9 @@ import {nextFlightView} from './flight-view.js';
 import {closeUndoList, undo, redo} from './workshop-undo.js';
 import {nudgeSelected, turnSelected} from './part-pose.js';
 import {deleteSection, toggleOutline} from './shape-handles.js';
-import {freeForHall} from './hall-keys.js';
+import {eraseWhat, erases, freeForHall} from './hall-keys.js';
+import {cancelCraftDrag} from './craft-drag.js';
+import {outlining} from './outline-handles.js';
 import {shapeStep} from './build-steps.js';
 import {bringBack, copyWords, setAside} from './workshop-apart.js';
 import {
@@ -310,7 +312,7 @@ export function wireKeyboard() {
       e.preventDefault();
       undo();
     } else if (e.code === 'Escape') {
-      if (cancelPull() || cancelGizmoDrag() || cancelSlide() || closeUndoList()) return;
+      if (cancelPull() || cancelCraftDrag() || cancelGizmoDrag() || cancelSlide() || closeUndoList()) return;
       // Straight after Ctrl+X: what was taken off goes back.
       if (!state.placing && taken?.left === state.parts && state.aside.includes(taken.piece)) {
         bringBack(state.aside.indexOf(taken.piece));
@@ -374,13 +376,22 @@ export function wireKeyboard() {
     } else if (e.code === 'KeyM') $('#com', 'button').click();
     else if (e.code === 'KeyL' && !e.shiftKey) $('#aero', 'button').click();
     else if (e.code === 'KeyF') frameCraft();
-    else if (
-      // (The delete key of a Mac is Backspace.)
-      (e.code === 'Delete' || (e.code === 'Backspace' && !command && !e.altKey)) &&
-      !discardCarried() &&
-      !deleteSection()
-    )
-      deleteSelected();
+    // (A section of a body goes only while its outline is drawn; else the part goes that is chosen, whatever mark the pointer
+    // happens to stand on.)
+    else if (erases(e.code) && !discardCarried()) {
+      const what = eraseWhat({
+        outline: outlining(),
+        onSection: outlining() && deleteSection(),
+        chosen: !!state.selected
+      });
+      if (what === 'part') deleteSelected();
+      else if (what === 'ask')
+        notify(
+          state.parts.length
+            ? '消す部品をクリックで選んでください'
+            : '消す部品がありません。一覧から選んで始めます'
+        );
+    }
   });
   window.addEventListener('keyup', e => {
     keys.delete(e.code);

@@ -8,6 +8,7 @@ import {renderFirstSteps, isFirstVisit} from './first-steps.js';
 import {beginnerRocket, isStarterCraft, BEGINNER_NAME} from './beginner-craft.js';
 import {hooks} from './app-hooks.js';
 import {frameTrackedVessel} from './camera-up.js';
+import {everReached} from './flight-milestones.js';
 import {historyActionLabel} from './departure-mode.js';
 import {formatUniversalTime} from './universal-time.js';
 import {fleet} from './fleet.js';
@@ -51,6 +52,15 @@ function walkToWorkshop(bay: string, control: Element, samples = false) {
   ).then(arrived => {
     if (arrived && samples) offerAircraftSamples();
   });
+}
+/** The craft the card of the flight in progress is about. */
+let resumes: string | null = null;
+function reachedEver() {
+  try {
+    return everReached(localStorage);
+  } catch {
+    return new Set<never>();
+  }
 }
 function refreshHistory() {
   const list = $('#worldHistoryRows', 'ol');
@@ -117,7 +127,8 @@ export function refreshCenter() {
     designCount,
     vesselCount,
     libraryError,
-    history
+    history,
+    reached: reachedEver()
   })) {
     const row = document.createElement('li'),
       title = document.createElement('b'),
@@ -132,12 +143,14 @@ export function refreshCenter() {
   $('#centerDraft', 'p').textContent =
     playerName(name) + ' · ' + state.parts.length + '部品 · ' + state.bayMode.toUpperCase();
   const centerWorld = state.parkedWorld,
-    active =
-      centerWorld?.vessels.find(v => v.vesselId === centerWorld.activeVesselId) || centerWorld?.vessels[0];
+    // (A stage let go or a piece that broke off is no flight in progress.)
+    flown = (centerWorld?.vessels ?? []).filter(v => v.parts.some(p => spec(p).control)),
+    active = flown.find(v => v.vesselId === centerWorld?.activeVesselId) ?? flown[0];
   // Other craft: the ones with a control part. Spent stages and wreckage are not "craft" to a player.
   const others = (centerWorld?.vessels ?? []).filter(
     v => v !== active && v.parts.some(p => spec(p).control)
   ).length;
+  resumes = active?.vesselId ?? null;
   $('#centerResume', 'button').disabled = !state.centerReady || !active;
   const flightInfo =
     active && centerWorld
@@ -270,7 +283,19 @@ export function wireCenterButtons() {
   $('#enterVAB', 'button').onclick = () => walkToWorkshop('vab', $('#enterVAB', 'button'));
   $('#enterSPH', 'button').onclick = () => walkToWorkshop('sph', $('#enterSPH', 'button'), true);
   $('#centerResume', 'button').onclick = () =>
-    void transit('飛行を再開しています…', () => resumeFromCenter(), $('#centerResume', 'button'));
+    void transit(
+      '飛行を再開しています…',
+      () => {
+        const world = state.parkedWorld;
+        // The craft the card names, not a piece of it.
+        resumeFromCenter(
+          world && resumes && resumes !== world.activeVesselId
+            ? {world: {...world, activeVesselId: resumes}, observe: null}
+            : null
+        );
+      },
+      $('#centerResume', 'button')
+    );
 }
 function highlightCenterFacility(id: string | null) {
   const facility = Object.entries(CENTER_FACILITIES).find(([key]) => key === id)?.[1];

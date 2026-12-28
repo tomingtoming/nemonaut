@@ -26,6 +26,7 @@ import {shadowBias, sunPenumbra} from './flight-shadows.js';
 import {StandSearch, type StandFor} from './stand-search.js';
 import {layingOutCraft, standingDresser, whenLaidOut} from './workshop-livery.js';
 import type {Part} from './catalog.js';
+import {opensBelow} from './first-craft.js';
 import {LEG, standKind, STAND_HEIGHT, type Beam} from './craft-stand.js';
 import {groundPlane} from './deck-contact.js';
 import {spec} from './catalog.js';
@@ -1420,6 +1421,8 @@ export function dipFloor(foot: number | null): number {
   }
   return dip;
 }
+/** Air (m) that is kept under a rocket while something can still be hung below it: more than a tank and an engine. */
+const ROOM_BELOW = 3.5;
 /** How far (m) the craft's middle may stand off the turntable's before the hall moves under it. */
 const HALL_SLACK = 3;
 export function updateWorkshop() {
@@ -1428,7 +1431,10 @@ export function updateWorkshop() {
     {workshopDeck, uniforms} = parts;
   if (state.flight) return;
   const bounds = new T.Box3().setFromObject(craftRoot),
-    kind = bounds.isEmpty() ? 'none' : standKind(state.parts),
+    // Nothing stands under a rocket that goes on downwards: one sees the room there is.
+    open =
+      !finished && state.bayMode === 'vab' && standKind(state.parts) === 'launch' && opensBelow(state.parts),
+    kind = bounds.isEmpty() || open ? 'none' : standKind(state.parts),
     onLegs = kind === 'own' && state.parts.some(p => LEG.test(p.type));
   if (onLegs)
     bounds.min.y = Math.max(bounds.min.y, Math.min(bounds.max.y, lowestDrawn(state.parts.map(p => p.id))));
@@ -1436,7 +1442,7 @@ export function updateWorkshop() {
     bounds,
     camera.fov,
     camera.aspect,
-    STAND_HEIGHT[kind],
+    open ? ROOM_BELOW : STAND_HEIGHT[kind],
     // On its own wheels it stands on the floor at once; a stand reaches up to it until the craft is looked at.
     kind === 'own' || finished
   );

@@ -14,7 +14,7 @@ import {edgeWords, followLeaving, leavingWarp} from './moon-leaving.js';
 import {passesMoon} from './lunar-return.js';
 import {altitudeText} from './map-rows.js';
 
-export type MomentKind = 'burn' | 'sphere' | 'moon' | 'leave' | 'air' | 'ground';
+export type MomentKind = 'burn' | 'fall' | 'sphere' | 'moon' | 'leave' | 'air' | 'ground';
 export interface Moment {
   kind: MomentKind;
   /** The button's words, and the shorter ones for a narrow screen. */
@@ -36,13 +36,16 @@ export interface MomentInput {
   turn: number;
   /** Hanging under a parachute: how far it is open (reefed: a little), and how fast the craft falls (m/s). */
   chute: {open: boolean; falling: number} | null;
+  /** Nothing left to burn: past the top there is only the way down. */
+  powerless?: boolean;
 }
 /** The button of the last quiet minutes, and of the other two: what the player asked for by these names. */
 export const AIR_WARP = '大気の手前まで加速',
   CLOSEST_WARP = 'モナカのいちばん近くまで加速',
   GROUND_WARP = '着地の手前まで加速',
   SPHERE_WARP = 'モナカの重力圏まで加速',
-  BURN_WARP = '噴射前まで加速';
+  BURN_WARP = '噴射前まで加速',
+  FALL_WARP = '落ち始めるまで早送り';
 /** Seconds before the touchdown at which the warp ends: about a hundred metres up, time to look down. */
 export const GROUND_LEAD = 15;
 /** Above a path that would come nearer to the Moon's ground than this (m) the warp is not started. */
@@ -121,6 +124,21 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
         }
       });
   }
+  // Above the air, on the way up of a path that comes down again, with nothing left to do but wait.
+  const top =
+    i.powerless && o.vertical > 0 && o.altitude > o.body.atmosphereTop && o.periapsis < o.body.atmosphereTop
+      ? apsisPlan(o).apoapsis?.time
+      : null;
+  if (top)
+    found.push({
+      ...{kind: 'fall', label: FALL_WARP, short: FALL_WARP, time: top, refusal: ''},
+      point: {
+        event: '落ち始めるまで',
+        universalTime: now + top,
+        lead: 0,
+        reached: 'いちばん高い所を過ぎて、落ち始めました：1倍へ戻しました'
+      }
+    });
   const home = dips ? {orbit: o, from: 0} : homeward(o),
     down = home && airEntry(home.orbit),
     returning = atMoon || i.orbited || o.vertical < 0;

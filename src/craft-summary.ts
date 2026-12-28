@@ -2,16 +2,16 @@
 // to open by itself full of engineering sections; in the workshop it now shows the summary, the checks,
 // the selected part and the stages, and the rest only after くわしく見る. Flight shows everything it has.
 import type {Finding} from './craft-findings.js';
-/** The summary of what was found: all fine, or the worst of it and how many more. */
+/** What was noticed, the worst of it and how many more; with nothing to say, what one can do at any time. */
 export function craftSummary(found: readonly Finding[]): {ok: boolean; text: string} {
   const [first] = found;
-  if (!first) return {ok: true, text: 'この機体は出発できます'};
+  if (!first) return {ok: true, text: 'いつでも「出発」で試せます'};
   return {
     ok: false,
     text:
       found.length > 1
-        ? 'なおすところが ' + found.length + ' つあります：' + first.text
-        : 'なおすところ：' + first.text
+        ? '気になるところが ' + found.length + ' つ：' + first.text
+        : '気になるところ：' + first.text
   };
 }
 /** Writes the summary into the panel, creating the line and the details switch on first use. `show`: a press on it. */

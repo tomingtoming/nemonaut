@@ -160,7 +160,7 @@ export function mountPartWindowPanels(): PartWindowPanels {
       {label: '棚へ', title: '付いている部品ごと、部品一覧の下の棚にしまう', run: shelvePart},
       {
         label: deleteLabel,
-        title: '付いている部品ごと外す。対称の組はいっしょに（Delete）',
+        title: '付いている部品ごと外す。対称の組はいっしょに（Delete / ⌫）',
         danger: true,
         run: id => {
           hooks.select(id);

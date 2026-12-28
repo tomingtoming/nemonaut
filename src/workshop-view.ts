@@ -5,7 +5,7 @@
 import * as T from 'three';
 import {OPENING_VIEW, keepAboveFloor, keepInHall, viewDirection, type NamedView} from './workshop-camera.js';
 import {editorMarkers, objects, sceneCore, selectionOverlays, setWorkshopFog, workshopShot} from './scene.js';
-import {freeView, recentView} from './workshop-free-view.js';
+import {freeMiddle, freeView, recentView} from './workshop-free-view.js';
 import {followFill, hallRoom, seenFromBelow, showUnderside} from './workshop-bay.js';
 import {hideGuides} from './placement-guide.js';
 import {workshopOverlays} from './workshop-panels.js';
@@ -152,6 +152,30 @@ const direction = () => {
 /** The whole craft, seen from where the camera is. */
 export function frameCraft(): void {
   if (inWorkshop()) look(direction());
+}
+/** A craft only just begun, from where the camera is: with the floor under it, and the room there is for the rest. */
+export function frameWithRoom(): void {
+  if (!inWorkshop()) return;
+  const {craftRoot} = sceneCore(),
+    {min, max} = new T.Box3().setFromObject(craftRoot),
+    {camera, viewport} = sceneCore(),
+    way = direction(),
+    touch = document.body.classList.contains('touch'),
+    // (On a phone the hint of the next placing comes over the upper edge, and there is less room to show.)
+    hint = touch ? 70 : 0,
+    low = Math.max(state.workshopFloor, min.y - (touch ? 1.8 : 6)),
+    tall = max.y + 0.5 - low,
+    h = viewport.clientHeight,
+    // As much of the picture as the panels leave.
+    {high} = freeMiddle(freeView(), viewport.clientWidth, h),
+    wide = 2 * Math.tan((camera.fov * Math.PI) / 360),
+    far = Math.max(touch ? 8 : 11, tall / (wide * Math.max(0.2, high - hint / h))),
+    target = new T.Vector3(
+      (min.x + max.x) / 2,
+      low + tall / 2 + (hint / 2 / h) * wide * far,
+      (min.z + max.z) / 2
+    );
+  glideTo(target.clone().addScaledVector(way, far), target);
 }
 export function showView(view: NamedView): void {
   if (!inWorkshop()) return;

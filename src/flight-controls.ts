@@ -74,6 +74,11 @@ export function updateFlightControls(
   // Nothing left to stage: the button says so by being off (Space then only reports it).
   if (controllable && flight.stage !== undefined && !stagePressRuns(parts, flight.stage))
     element(root, '#stage', 'button').disabled = true;
+  // A car has nothing to light: the button does not call for a press.
+  element(root, '#stage', 'button').classList.toggle(
+    'idle',
+    !parts.some(p => spec(p).thrust || spec(p).decoupler || spec(p).parachute)
+  );
   // The wheel brake shows on craft with wheels only ("BRAKE ON" on a rocket meant nothing).
   const brake = element(root, '#brake', 'button');
   if (brake.hidden !== !parts.some(p => spec(p).wheel)) brake.hidden = !parts.some(p => spec(p).wheel);

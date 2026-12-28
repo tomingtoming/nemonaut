@@ -18,7 +18,7 @@ export function timesWords(value: number, was: number): string {
 /** Of the way of the hand along a slider (shares of its length) what the slider goes, from where it was taken. */
 export function slideBy(by: number, fine: boolean): number {
   const far = Math.abs(by);
-  return by * (fine ? 0.08 : Math.min(1, 0.25 + 3 * far));
+  return by * (fine ? 0.08 : Math.min(1, 0.12 + 3.6 * far * far));
 }
 /** The value after a key: arrows one step, with Shift or the page keys ten; null: not one of these keys. */
 export function keyStep(code: string, shift: boolean, value: number, step: number): number | null {

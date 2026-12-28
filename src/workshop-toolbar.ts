@@ -8,7 +8,7 @@ import {forgetStart, mountStartPlace} from './start-place.js';
 import {examples, exampleGroups} from './examples.js';
 import {mountWorkshopSymmetry, type WorkshopSymmetry} from './workshop-symmetry.js';
 import {updateDepartureButton} from './departure-mode.js';
-import {PARTS, CATEGORIES, preset, typeOnly, type PartType} from './catalog.js';
+import {PARTS, CATEGORIES, preset, spec, typeOnly, type PartType} from './catalog.js';
 import {loadCraft, saveCraft, type SavedCraftInput} from './craft-save.js';
 import {readSave, saveText} from './paint-save.js';
 import {metrics, exampleId} from './metrics.js';
@@ -159,8 +159,12 @@ export function openExamples(first?: string, intro = '') {
             return `<button data-example="${k}"><b>${v[1]}</b><span>${v[0]}<br>${v[2]}</span>${orbitLine(k)}</button>`;
           })
           .join('') +
-        '</div>'
+        '</div><button type="button" id="fromNothing">見本を使わず、はじめから作る</button>'
     );
+    $('#fromNothing', 'button').onclick = () => {
+      $('#modal', 'dialog').close();
+      $('#newCraft', 'button').click();
+    };
     $('.exampleIntro', 'p').textContent = intro;
     $('.exampleIntro', 'p').hidden = !intro;
     $$('[data-example-group]', 'button').forEach(
@@ -218,11 +222,7 @@ export function wireWorkshopToolbar() {
     $('#craftName', 'input').value = 'Untitled / 01';
     hooks.rebuild();
     frame();
-    notify(
-      document.body.classList.contains('touch')
-        ? '左の一覧から最初の部品を選び、画面をタップすると中央に置けます'
-        : '左の一覧から最初の部品を選び、画面をクリックすると中央に置けます'
-    );
+    notify('床を空けました');
     offerFormer();
   };
   $('#examples', 'button').onclick = () => openExamples();
@@ -329,7 +329,60 @@ function shapeCardButton(card: ShapeCard): HTMLButtonElement {
   return b;
 }
 /** The group and search the list was last drawn for. */
-let shownCategory = '';
+let shownCategory = '',
+  /** The card of the part that comes next, and whether the group was opened for one (first-build.ts). */
+  nextCard: string | null = null,
+  opened = false,
+  /** What the first shelf was last drawn for. */
+  shelfFor = '';
+/** What one begins with, in either hall. */
+const BEGIN: Readonly<Record<string, {cards: readonly string[]; types: readonly PartType[]}>> = {
+  vab: {cards: [], types: ['capsule', 'capsuleWide', 'probe']},
+  sph: {cards: ['deck', 'hull'], types: ['cockpitFighter', 'lightCabin']}
+};
+const begins = (): boolean => !state.parts.some(p => spec(p).control);
+/** The first shelf comes and goes with the part that commands; what one looks at in the list stays where it is. */
+export function keepShelf(): void {
+  if (state.placing || shelfFor === state.bayMode + begins()) return;
+  const list = $('#parts', 'div'),
+    {scrollTop, scrollHeight} = list;
+  catalog();
+  if (scrollTop) list.scrollTop = scrollTop + list.scrollHeight - scrollHeight;
+}
+/** Marks the part that comes next, and opens its group where the player has asked to be led; null: none is meant. */
+export function openShelf(card: string | null, group: string | null): void {
+  nextCard = card;
+  const to = group ?? (opened ? 'すべて' : null);
+  opened = group !== null;
+  if (to && !$('#search', 'input').value && state.category !== to) {
+    showGroup(to);
+    catalog();
+  }
+  markNext(group !== null);
+  // (The cards have their height only once their pictures are there.)
+  if (group !== null && card) setTimeout(() => nextCard === card && markNext(true), 400);
+}
+function markNext(show: boolean): void {
+  let first: HTMLElement | null = null;
+  for (const b of $$('#parts .partcard', 'button')) {
+    const on = nextCard !== null && (b.dataset.card ?? b.dataset.type) === nextCard;
+    b.classList.toggle('nextPart', on);
+    if (on) first ??= b;
+  }
+  if (!show || !first) return;
+  const list = $('#parts', 'div'),
+    a = list.getBoundingClientRect(),
+    r = first.getBoundingClientRect();
+  if (r.top < a.top || r.bottom > a.bottom || r.left < a.left || r.right > a.right)
+    list.scrollBy(r.left - a.left - 8, r.top - a.top - 8);
+}
+function showGroup(name: string): void {
+  state.category = name;
+  $$('#categories button', 'button').forEach((x, i) => x.classList.toggle('active', CATEGORIES[i] === name));
+}
+/** All tyres look alike: which of them turn by themselves is said under the picture. */
+const wheelWord = (d: (typeof PARTS)[PartType]): string =>
+  d.poweredWheel ? '<small class="wheelWord">自分で回って走る</small>' : '';
 export function catalog() {
   const word = $('#search', 'input').value.trim(),
     q = plain(word),
@@ -352,7 +405,7 @@ export function catalog() {
     elsewhere = q && !all ? found.filter(e => !shown.includes(e)) : [],
     cardsElsewhere = q && !all ? foundCards.filter(c => !cards.includes(c)) : [];
   const card = ([k, d]: (typeof shown)[number]) =>
-      `<button class="partcard" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img loading="lazy" src="${partPicture(k)}" alt=""><strong>${d.name}</strong></button>`,
+      `<button class="partcard" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img loading="lazy" src="${partPicture(k)}" alt=""><strong>${d.name}</strong>${wheelWord(d)}</button>`,
     heading = (text: string) => `<h3 class="partShelf">${text}</h3>`,
     list = $('#parts', 'div');
   list.innerHTML = lean
@@ -362,6 +415,19 @@ export function catalog() {
     : shown.map(card).join('');
   list.prepend(...cards.map(shapeCardButton));
   if (lean && cards.length) list.insertAdjacentHTML('afterbegin', heading(SHAPES_SHELF));
+  shelfFor = state.bayMode + begins();
+  if (lean && all && !q && begins()) {
+    const {cards: first, types} = BEGIN[state.bayMode] ?? {cards: [], types: []},
+      shelf = document.createElement('template');
+    shelf.innerHTML = heading('はじめに置く部品') + types.map(t => card([t, PARTS[t]])).join('');
+    list.prepend(shelf.content);
+    list.firstElementChild?.after(
+      ...first.flatMap(id => {
+        const c = SHAPE_CARDS.find(c => c.id === id);
+        return c ? [shapeCardButton(c)] : [];
+      })
+    );
+  }
   if (elsewhere.length || cardsElsewhere.length) {
     list.insertAdjacentHTML('beforeend', heading('ほかの分類'));
     list.append(...cardsElsewhere.map(shapeCardButton));
@@ -384,6 +450,7 @@ export function catalog() {
   if (shownCategory !== state.category + q) $('#parts', 'div').scrollTo(0, 0);
   shownCategory = state.category + q;
   if (!found.length && !foundCards.length) nothingFound(word);
+  markNext(false);
 }
 /** Nothing to show has a reason: the word still in the search field. */
 function nothingFound(word: string): void {
@@ -409,11 +476,25 @@ export function wireCatalog() {
     (b, i) =>
       (b.onclick = () => {
         aimSymmetry(null);
-        state.category = CATEGORIES[i];
-        $$('#categories button', 'button').forEach(x => x.classList.toggle('active', x === b));
+        showGroup(CATEGORIES[i]);
+        opened = false;
+        // One wants to see the group, not what was looked for before.
+        $('#search', 'input').value = '';
         catalog();
       })
   );
+  const wipe = document.createElement('button');
+  wipe.type = 'button';
+  wipe.id = 'searchClear';
+  wipe.textContent = '×';
+  wipe.title = '検索をやめる';
+  wipe.setAttribute('aria-label', wipe.title);
+  wipe.onclick = () => {
+    $('#search', 'input').value = '';
+    catalog();
+    wipe.blur();
+  };
+  $('#search', 'input').after(wipe);
   $('#search', 'input').oninput = catalog;
   // What one looks for is put on next: the keys of the symmetry are for that.
   $('#search', 'input').onfocus = () => aimSymmetry(null);

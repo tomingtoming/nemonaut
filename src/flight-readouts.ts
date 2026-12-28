@@ -22,6 +22,7 @@ import {airBelow} from './periapsis-watch.js';
 import {planNumber} from './maneuver-chain.js';
 import {driftText, planDrift} from './vessel-forecast.js';
 import {state} from './app-state.js';
+import {storageKey} from './app-id.js';
 import type {Flight} from './core.js';
 interface Row {
   row: HTMLElement;
@@ -103,6 +104,7 @@ export function mountFlightReadouts(): void {
   };
   rows.deltaV.row.after(bar);
   element(document, '.navpanel', 'div').append(host);
+  mountWanted(host);
   markSasButtons();
   // The one-line plan text of the left panel said the same with another clock (「噴射まで」): the rows
   // replace it. The element stays for the code that places it.
@@ -373,3 +375,39 @@ export function updateFlightReadouts(f: Flight): T.Vector3 | null {
   rows.off.row.classList.toggle('warn', angle !== null && angle > 5 && (burning || ignitionIn < 60));
   return node.complete ? null : node.direction;
 }
+
+const WANTED = storageKey('orbit-numbers');
+/**
+ * The numbers of an orbit say nothing of a craft that flies in the air like an aircraft, or drives: there they stand behind
+ * a button, and stay out for one who has pressed it.
+ */
+function mountWanted(host: HTMLElement): void {
+  const button = document.createElement('button'),
+    show = (on: boolean) => {
+      document.body.classList.toggle('orbit-wanted', on);
+      button.setAttribute('aria-expanded', String(on));
+      setText(button, on ? '軌道の数字をしまう' : '軌道の数字');
+    };
+  button.id = 'orbitWanted';
+  button.type = 'button';
+  button.title = '遠点・近点など。宇宙へ向かうときは、ひとりでに出ます';
+  let on = false;
+  try {
+    on = localStorage.getItem(WANTED) === '1';
+  } catch {}
+  show(on);
+  button.onclick = () => {
+    on = !on;
+    show(on);
+    try {
+      localStorage.setItem(WANTED, on ? '1' : '0');
+    } catch {}
+    button.blur();
+  };
+  host.prepend(button);
+}
+/** Up to this highest point (m) an aircraft stays one. */
+const IN_THE_AIR = 40000;
+/** Whether an orbit has nothing to say to this craft now. */
+export const noOrbit = (f: Flight): boolean =>
+  !f.rocketAxes && !f.maneuver && f.orbit?.bodyId === 'planet' && f.orbit.apoapsis < IN_THE_AIR;
