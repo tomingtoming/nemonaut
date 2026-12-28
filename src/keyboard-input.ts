@@ -279,7 +279,7 @@ export function wireKeyboard() {
     // The camera keys (arrows, zoom) are not piloting: held, they neither stop time warp nor take the
     // craft from an autopilot. wireCameraKeys holds them.
     if (!isCameraKey(e.code)) keys.add(e.code);
-    if ([stageKey, 'Delete', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+    if ([stageKey, 'Delete', 'Backspace', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     if (state.flight) {
       if (e.code === toggleRcs.code) $('#' + toggleRcs.input, 'input').click();
@@ -374,7 +374,13 @@ export function wireKeyboard() {
     } else if (e.code === 'KeyM') $('#com', 'button').click();
     else if (e.code === 'KeyL' && !e.shiftKey) $('#aero', 'button').click();
     else if (e.code === 'KeyF') frameCraft();
-    else if (e.code === 'Delete' && !discardCarried() && !deleteSection()) deleteSelected();
+    else if (
+      // (The delete key of a Mac is Backspace.)
+      (e.code === 'Delete' || (e.code === 'Backspace' && !command && !e.altKey)) &&
+      !discardCarried() &&
+      !deleteSection()
+    )
+      deleteSelected();
   });
   window.addEventListener('keyup', e => {
     keys.delete(e.code);

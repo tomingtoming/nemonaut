@@ -17,7 +17,7 @@ test("Ctrl+Z after a slider or a number that was entered is the craft's, while t
   assert.equal(keyIsFree({tagName: 'TEXTAREA'}, ctrl('KeyZ'), false), false);
 });
 test('letters and digits are taken from nobody who types, a slider keeps the keys that move it', () => {
-  for (const code of ['KeyG', 'Digit2', 'KeyX', 'Slash', 'Delete']) {
+  for (const code of ['KeyG', 'Digit2', 'KeyX', 'Slash', 'Delete', 'Backspace']) {
     assert.equal(keyIsFree(text, key(code), false), false);
     assert.equal(keyIsFree(number, key(code), false), false);
     assert.equal(keyIsFree({tagName: 'SELECT'}, key(code), false), false);
