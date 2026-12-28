@@ -816,12 +816,8 @@ body.paused #flightGoal{visibility:hidden}
 #centerScene{width:100%;height:100%;display:block}
 .centerSidebar{position:absolute;z-index:2;left:0;top:0;bottom:0;width:404px;padding:var(--s6) var(--s5) var(--s5) max(var(--s6),env(safe-area-inset-left,0px));overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:var(--s3);background:linear-gradient(90deg,#070c10f2 0,#070c10db 62%,#070c1000 100%)}
 .centerSidebar>*{max-width:320px;width:100%;flex:none}
-.centerBrand{font:700 34px/1 var(--font-num);letter-spacing:.34em;color:#fff;margin:var(--s2) 0 0;text-shadow:0 2px 18px #000a}
-/* The emblem: a small world, its orbit and a moon, drawn here (no outside artwork). */
-.centerBrand::before{content:'';display:block;width:44px;height:44px;margin:0 0 10px;background:linear-gradient(135deg,var(--accent) 20%,#fff 60%,var(--brand-warm));-webkit-mask:var(--emblem) center/contain no-repeat;mask:var(--emblem) center/contain no-repeat;filter:drop-shadow(0 2px 6px #0008)}
-:root{--emblem:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='15' cy='17' r='6.2'/%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' d='M8.2 12.4C4.300 14.300 1.800 16.900 2.400 19.200c1 3.700 9.200 4.300 17.200 1.500S31.800 13.300 29.800 10.200c-1.100-1.700-4.100-2.300-7.700-1.900'/%3E%3Ccircle cx='25.800' cy='5.600' r='2.300'/%3E%3C/svg%3E")}
-.centerBrand::after{content:'';display:block;width:72px;height:3px;margin-top:var(--s3);border-radius:2px;background:linear-gradient(90deg,var(--accent),var(--brand-warm))}
-.centerSidebar h1{font-size:var(--t-md);font-weight:600;letter-spacing:.3em;color:var(--text-2);margin:0 0 var(--s3)}
+.centerBrand{margin:var(--s2) 0 0}.centerBrand img{display:block;width:100%;height:auto;filter:drop-shadow(0 2px 18px #000a)}
+.centerSidebar h1{font-size:var(--t-md);font-weight:600;letter-spacing:.2em;color:var(--text-2);margin:0 0 var(--s3)}
 #centerLoading{color:var(--text-2);font-size:var(--t-sm)}
 .centerFirstSteps{padding:var(--s4);border:1px solid var(--accent-line);border-radius:var(--r-lg);background:linear-gradient(160deg,#12303af2,#101b22f2);box-shadow:var(--shadow-panel)}
 .centerFirstSteps h2{font-size:var(--t-lg);font-weight:700;margin:0;color:var(--accent-hi)}
@@ -956,15 +952,14 @@ body.touch .mapVesselCard button{min-height:44px;font-size:var(--t-sm)}
 #undo{--i:var(--i-undo)}#redo{--i:var(--i-redo)}#frame{--i:var(--i-focus)}#audioButton{--i:var(--i-note)}
 #audioButton[aria-label*="ミュート"],#audioButton[aria-label*="Mute"],#audioButton[aria-label*="mute"]{color:var(--text-3);background:repeating-linear-gradient(135deg,var(--surface-raised) 0 6px,#ffffff14 6px 7px)}
 
-/* Space centre with a mouse: the language button sits on the emblem's row, top right of the column, not
+/* Space centre with a mouse: the language button sits on the title's row, top right of the column, not
    at the foot of the list (where a 900-px window cut it and pushed 運用 off screen). */
 body:not(.touch) .centerSidebar #centerLanguage{position:absolute;top:calc(var(--s6) + var(--s2) + 4px);left:calc(max(var(--s6),env(safe-area-inset-left,0px)) + 320px);transform:translateX(-100%);min-width:0;white-space:nowrap}
 /* A short window (laptop, 900 px and less): the same list a little tighter, so 運用 is on screen. */
 @media(max-height:960px){
   body:not(.touch) .centerSidebar{padding-top:var(--s4);gap:10px}
   body:not(.touch) .centerSidebar #centerLanguage{top:calc(var(--s4) + var(--s2))}
-  body:not(.touch) .centerBrand::before{width:36px;height:36px;margin-bottom:var(--s2)}
-  body:not(.touch) .centerSidebar h1{margin-bottom:var(--s1)}
+  body:not(.touch) .centerSidebar h1{margin:var(--s1) 0 var(--s2)}
   body:not(.touch) .centerFirstSteps{padding:var(--s3) var(--s4)}
   body:not(.touch) .centerFirstSteps .centerGuide{gap:var(--s2);margin:var(--s2) 0 var(--s3)}
   body:not(.touch) .centerFirstSteps .centerGuide span{line-height:1.5;margin-top:0}
@@ -1307,9 +1302,7 @@ body.touch #toolbarMore>select{max-width:none}
   body.touch .centerSidebar{width:min(560px,68vw);padding:10px 16px 28px var(--edge-l);display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:min-content;align-content:start;gap:var(--s2)}
   body.touch .centerSidebar>*{max-width:none}
   body.touch .centerSidebar>:is(.centerBrand,h1,.centerFirstSteps,.centerResumeCard,#centerLoading,#centerNotice,#centerRecords){grid-column:1/-1}
-  body.touch .centerBrand{font-size:20px;margin:0;display:inline}
-  body.touch .centerBrand::after{display:none}
-  body.touch .centerBrand::before{display:inline-block;width:1.1em;height:1.1em;margin:0 .4em 0 0;vertical-align:-.2em}
+  body.touch .centerBrand{margin:0;max-width:200px}
   body.touch .centerSidebar h1{margin:0;font-size:13px}
   body.touch .centerSidebar>.centerBrand{grid-column:1}body.touch .centerSidebar>h1{grid-column:2;align-self:center;text-align:right}
   body.touch .centerFacilities{display:contents}
@@ -1406,9 +1399,7 @@ body.touch #toolbarMore>select{max-width:none}
   body.touch .centerSidebar{left:0;right:0;top:auto;bottom:0;width:auto;max-height:55dvh;padding:28px var(--edge-r) 36px var(--edge-l);gap:var(--s2);background:linear-gradient(0deg,#070c10f7 0,#070c10f2 calc(100% - 28px),#070c1000 100%)}
   body.touch.at-center #spaceCenter::after{content:'';position:absolute;z-index:3;left:0;right:0;bottom:0;height:36px;background:linear-gradient(#070c1000,#070c10);pointer-events:none}
   body.touch .centerSidebar>*{max-width:none}
-  body.touch .centerBrand{font-size:22px;margin:0}
-  body.touch .centerBrand::after{display:none}
-  body.touch .centerBrand::before{display:inline-block;width:1.1em;height:1.1em;margin:0 .4em 0 0;vertical-align:-.2em}
+  body.touch .centerBrand{margin:0;max-width:230px}
   body.touch .centerSidebar h1{display:none}
   body.touch .centerFacilities{grid-template-columns:1fr 1fr}
   body.touch .centerFacilities strong{font-size:var(--t-lg)}
@@ -1580,10 +1571,11 @@ header nav button{white-space:nowrap}
 .centerTools{display:flex;gap:var(--s2);align-self:flex-start}
 .centerTools button{white-space:nowrap;background:var(--surface-panel)}
 #centerData::before{content:'';display:inline-block;width:16px;height:16px;margin-right:6px;vertical-align:-3px;flex:none;background:currentColor;-webkit-mask:var(--i-save) center/contain no-repeat;mask:var(--i-save) center/contain no-repeat}
-body:not(.touch) .centerSidebar .centerTools{position:absolute;top:calc(var(--s6) + var(--s2) + 4px);left:calc(max(var(--s6),env(safe-area-inset-left,0px)) + 320px);width:max-content;transform:translateX(-100%)}
+/* (Under the logo, which takes the whole width: on the row that says where one is.) */
+body:not(.touch) .centerSidebar .centerTools{position:absolute;top:calc(var(--s6) + var(--s2) + 60px);left:calc(max(var(--s6),env(safe-area-inset-left,0px)) + 320px);width:max-content;transform:translateX(-100%)}
 body:not(.touch) .centerSidebar .centerTools #centerLanguage{position:static;transform:none}
 body.touch .centerTools{grid-column:1/-1}
-@media(max-height:960px){body:not(.touch) .centerSidebar .centerTools{top:calc(var(--s4) + var(--s2))}}
+@media(max-height:960px){body:not(.touch) .centerSidebar .centerTools{top:calc(var(--s4) + var(--s2) + 58px)}}
 @media(max-width:1720px){
   body:not(.flying) #viewport>.metrics{flex-wrap:wrap}
   body:not(.flying) #viewport>.metrics #orbitNeed{order:3;flex:0 0 100%;contain:inline-size;box-sizing:border-box;display:flex;justify-content:flex-start;align-items:baseline;gap:5px;border-left:0;border-top:1px solid var(--line);margin-top:4px;padding-top:3px}

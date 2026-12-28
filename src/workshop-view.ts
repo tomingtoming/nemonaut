@@ -223,6 +223,8 @@ let besides: () => readonly T.Object3D[] = () => [];
 export function leaveOut(what: typeof besides): void {
   besides = what;
 }
+/** The logo a photo is signed with, fetched with the hall. */
+let signature: HTMLImageElement | null = null;
 export function takePhoto(): void {
   if (!inWorkshop()) return;
   if (!state.parts.length) {
@@ -266,7 +268,9 @@ export function takePhoto(): void {
     pen.font = `600 ${Math.round(26 * u)}px system-ui,sans-serif`;
     pen.fillText(playerName(name), 32 * u, sheet.height - 52 * u);
     pen.font = `500 ${Math.round(13 * u)}px system-ui,sans-serif`;
-    pen.fillText('NEMONAUT', 33 * u, sheet.height - 30 * u);
+    if (signature?.complete && signature.naturalWidth)
+      pen.drawImage(signature, 32 * u, sheet.height - 42 * u, 16 * u * (1216 / 200), 16 * u);
+    else pen.fillText('NEMONAUT', 33 * u, sheet.height - 30 * u);
   } catch (e) {
     notify(errorMessage(e));
     return;
@@ -283,6 +287,8 @@ export function mountWorkshopView(lookAt: () => void, reference: () => void): vo
     list = document.createElement('div');
   const photo = document.createElement('button');
   photo.type = 'button';
+  signature = new Image();
+  signature.src = 'logo.svg';
   photo.id = 'photoButton';
   photo.title = '写真をとる：パネルや印のない絵をPNGで保存します F1';
   photo.setAttribute('aria-label', '写真をとる');

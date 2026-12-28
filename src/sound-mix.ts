@@ -324,10 +324,6 @@ export const gearHits = (density: number): Hit[] => {
     {name: 'gear', level: 0.85 * level, cut, delay: 0.05}
   ];
 };
-/** The canopy of a craft that has come down sinks beside it. */
-export const canopyHits = (density: number): Hit[] => [
-  {name: 'chute-open', level: 0.14 * carried(density).level, rate: 0.7, cut: 2200, delay: 0.5}
-];
 /** The same motor, slower and softer. */
 export const wingHits = (density: number): Hit[] => [
   {name: 'gear', level: 0.35 * carried(density).level, cut: Math.min(3000, carried(density).cut), rate: 0.62}

@@ -16,7 +16,6 @@ import {hasRetractableGear} from './landing-gear.js';
 import {entryGlow} from './entry-glow.js';
 import {
   burstHits,
-  canopyHits,
   chuteHits,
   crashHits,
   gearHits,
@@ -149,7 +148,6 @@ export class FlightEar {
         const was = this.chutes.get(id);
         if (status !== was && (status === 'reefed' || status === 'open'))
           hits.push(...chuteHits(status === 'open', density));
-        if (status === 'landed' && was !== 'landed' && !wet) hits.push(...canopyHits(density));
       }
       if (f.gearDeployed !== this.gear && hasRetractableGear(f.parts)) hits.push(...gearHits(density));
       // (Fewer parts are no wing that has moved.)
