@@ -24,6 +24,10 @@ export interface Moment {
   slip: number;
   /** How fast the nose comes up as the pilot sees it (rad/s). */
   rise: number;
+  /** How fast the nose turns, whichever way (rad/s). */
+  turn?: number;
+  /** Between the nose and where the SAS wants it (degrees); null while that is off. */
+  strayed?: number | null;
   /** What the pilot asked for: the stick back, and to a side (−1 to 1). */
   pull: number;
   side: number;
@@ -70,6 +74,13 @@ export function noteMoment(f: Flight, {pull, side, auto}: {pull: number; side: n
         ? Math.abs(sine(way.dot(new T.Vector3(1, 0, 0).applyQuaternion(f.q)) / speed))
         : 0,
     rise: -f.omega.clone().applyQuaternion(f.q.clone().invert()).x,
+    turn: f.omega.clone().addScaledVector(ahead, -f.omega.dot(ahead)).length(),
+    strayed:
+      f.sas && f.holdQ
+        ? (f.rocketAxes ? new T.Vector3(0, 1, 0) : new T.Vector3(0, 0, 1))
+            .applyQuaternion(f.holdQ)
+            .angleTo(ahead) * RAD
+        : null,
     pull,
     side,
     pressure: ((f.telemetry.atmosphere?.density ?? 0) * speed ** 2) / 2,
@@ -83,6 +94,63 @@ export function noteMoment(f: Flight, {pull, side, auto}: {pull: number; side: n
 }
 export const recordOf = (f: object): readonly Moment[] => records.get(f) ?? [];
 
+/** Whether a rocket has turned over in the air and does not come back, and since when it looks the other way (`Moment.at`). */
+export interface Overturn {
+  over: boolean;
+  since: number;
+}
+const LOST = {
+  /** So far off its way (degrees), in air that pushes so hard (Pa). */
+  off: 35,
+  pressure: 400,
+  /** So far from where the SAS wants it (degrees), and so fast a turn (rad/s): nobody has asked for it. */
+  strayed: 20,
+  turn: 0.35,
+  whirl: 2,
+  /** A key belongs to what the craft does for so long (s) after it was let go. */
+  hand: 1.5,
+  /** Its nose so far (degrees) over the horizon, a craft that is pushed upwards is climbing, however its way points. */
+  nose: 20,
+  back: 20,
+  calm: 0.15,
+  /** So long (s) before it is said, and before it is over. */
+  begin: 0.7,
+  end: 1
+};
+/**
+ * Followed moment by moment on the way up. Not every nose far off its way has turned over: a heavy rocket that was leant
+ * by hand while it was slow flies sideways for a while and climbs all the same. Out of control is one that turns on
+ * though neither the pilot nor the SAS asks for it.
+ */
+export function followOverturn(record: readonly Moment[], was: Overturn | null): Overturn {
+  const now = record.at(-1);
+  if (!now) return was ?? {over: false, since: 0};
+  const before = record.findLast(m => m.at <= now.at - 0.5) ?? record[0],
+    state = was ?? {over: false, since: now.at},
+    turn = now.turn ?? 0,
+    hands = record.some(m => m.at > now.at - LOST.hand && (Math.abs(m.pull) > 0.1 || Math.abs(m.side) > 0.1)),
+    climbing = now.thrust && now.vertical > 0 && now.nose > LOST.nose,
+    strays =
+      (now.strayed ?? 0) > LOST.strayed && (now.strayed ?? 0) > (before.strayed ?? 0) && now.off > before.off,
+    // (On its way to where the SAS wants it, it is asked to turn; one that whirls round is past that.)
+    asked = now.strayed != null && (now.strayed < LOST.strayed || now.strayed < (before.strayed ?? 0)),
+    spins = turn > LOST.whirl || (turn > LOST.turn && !asked),
+    lost =
+      !now.ground &&
+      now.off > LOST.off &&
+      now.pressure > LOST.pressure &&
+      // (Falling home it hangs as it likes.)
+      (now.vertical > 0 || now.thrust) &&
+      (spins || (strays && !climbing)) &&
+      // (Hands that work against it do not hide it once it flies backwards.)
+      (!hands || (now.off > 90 && now.nose < LOST.nose)),
+    well = (now.off < LOST.back && turn < LOST.turn) || (climbing && turn < LOST.calm),
+    other = state.over ? well : lost;
+  if (!other) return {over: state.over, since: now.at};
+  return now.at - state.since > (state.over ? LOST.end : LOST.begin)
+    ? {over: !state.over, since: now.at}
+    : state;
+}
 export type CauseKind =
   /** The nose of an aircraft went up by itself, and over. */
   | 'over'

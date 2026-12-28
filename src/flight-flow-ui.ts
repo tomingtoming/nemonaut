@@ -6,7 +6,7 @@
 // Plain structure from existing classes: the look belongs to the stylesheets.
 import {canRevert, KEEP, RECOVER, REVERT, revertButton} from './flight-menu.js';
 import {learnFrom, teach, type Lesson} from './flight-lesson.js';
-import {causeOf, recordOf, tellCause, type Cause} from './flight-record.js';
+import {causeOf, followOverturn, recordOf, tellCause, type Cause, type Overturn} from './flight-record.js';
 import {tornOff} from './test-flight.js';
 import {pushesAhead, rcsState} from './rcs-keys.js';
 import type {FailureOrigin} from './failure-events.js';
@@ -212,7 +212,7 @@ interface Memory {
   /** The map was opened, wherever it was. */
   mapOpened?: boolean;
   /** Since when (flight time) it is out of the way it flew, or back in it: a rocket that turns over on its way up. */
-  tumble?: {since: number; over: boolean};
+  tumble?: Overturn;
   /** The way to turn has been shown since then (flight time). */
   turnTold?: number;
   /** The speed at which its wing breaks, for its parts and mass; and since when it was told to be near it. */
@@ -751,22 +751,10 @@ function watchCollisions(): void {
     };
   };
 }
-/** A rocket that has turned over on its way up: so far off its way in the air, for so long (s), and back in it. */
-const OVERTURNED = {off: 50, back: 20, pressure: 400, seconds: 0.7, steady: 3};
+/** A rocket that has turned over on its way up through the air (flight-record.ts). */
 function tumbled(f: Flight, m: Memory): boolean {
-  const now = recordOf(f).at(-1);
-  if (!f.rocketAxes || !now || f.landed || m.orbited) return false;
-  const t = (m.tumble ??= {since: f.time, over: false}),
-    other = t.over
-      ? now.off < OVERTURNED.back
-      : now.off > OVERTURNED.off &&
-        now.pressure > OVERTURNED.pressure &&
-        (m.maxAltitude ?? 0) < SPACE_ALTITUDE &&
-        // (Falling home it hangs as it likes.)
-        (now.vertical > 0 || now.thrust);
-  if (!other) t.since = f.time;
-  else if (f.time - t.since > (t.over ? OVERTURNED.steady : OVERTURNED.seconds))
-    m.tumble = {since: f.time, over: !t.over};
+  if (!f.rocketAxes || f.landed || m.orbited || (m.maxAltitude ?? 0) >= SPACE_ALTITUDE) m.tumble = undefined;
+  else m.tumble = followOverturn(recordOf(f), m.tumble ?? null);
   return !!m.tumble?.over;
 }
 const TOLD_TURN = storageKey('told-turn');

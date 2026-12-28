@@ -5,7 +5,10 @@ import {follow, fly} from './support/hall-craft.mjs';
 import {PRIMARY} from '../dist/celestial.js';
 import {GOAL_PLACE} from '../dist/first-goals.js';
 import {guidePrompt, flightGoal} from '../dist/flight-guide.js';
-import {causeOf, cureOf, noteMoment, recordOf, tellCause} from '../dist/flight-record.js';
+import {causeOf, cureOf, followOverturn, noteMoment, recordOf, tellCause} from '../dist/flight-record.js';
+import {exchange} from '../dist/craft-exchange.js';
+import {preset} from '../dist/catalog.js';
+import {reshape} from '../dist/reshape.js';
 import {lessonOf} from '../dist/flight-lesson.js';
 import {flightOutcome} from '../dist/flight-result.js';
 import {placeSight, turnText} from '../dist/runway-sight.js';
@@ -185,4 +188,102 @@ test('the sea is one place: its distance only falls on the way there, and an arr
     at(-2000);
     assert.match(turnText(placeSight(f, GOAL_PLACE.sea).turn), /^右へ (8|9)\d°$/);
   });
+});
+
+/** The rocket of the hall's proposals, its tank so many times as long. */
+const stretched = times => {
+  const parts = follow('rocket'),
+    tank = parts.find(p => p.shape?.kind === 'body');
+  return times === 1 ? parts : reshape(parts, tank.id, {...tank.shape, length: tank.shape.length * times});
+};
+/** Flies it up by `yaw(seconds, flight)` and lists when it was said to have turned over (true), and when no longer. */
+const overturns = (parts, yaw, seconds) =>
+  fly(parts, 'land', f => {
+    f.throttle = 1;
+    f.stageNext();
+    let was = null,
+      most = 0;
+    const said = [];
+    for (let i = 0; i < seconds * 120 && !f.crashed; i++) {
+      const input = {yaw: yaw(i / 120, f) ?? 0};
+      f.step(1 / 120, input);
+      noteMoment(f, {pull: 0, side: input.yaw, auto: false});
+      if (i % 30) continue;
+      const now = recordOf(f).at(-1),
+        before = !!was?.over;
+      if (now.pressure > 400) most = Math.max(most, now.off);
+      was = followOverturn(recordOf(f), was);
+      if (was.over !== before) said.push({at: i / 120, over: was.over, off: now.off});
+    }
+    return {said, most, altitude: f.orbit.altitude};
+  });
+const during = (t, from, to) => t > from && t < to;
+test('a rocket leant over by hand that climbs has not turned over, however slowly its way follows', () => {
+  for (const side of [1, -1]) {
+    // The first shot of a player who wants it to go far: D for two seconds, back with A.
+    const light = overturns(stretched(1), t => (during(t, 5, 7) ? side : during(t, 8, 9) ? -side : 0), 40);
+    assert.deepEqual(light.said, []);
+    assert.ok(light.altitude > 1000);
+    // The second, with the longer tank: it hardly lifts itself, and flies far off its nose for a while.
+    const heavy = overturns(stretched(1.6), t => (during(t, 5, 6) ? side : 0), 60);
+    assert.deepEqual(heavy.said, []);
+    assert.ok(heavy.most > 50 && heavy.altitude > 1000, heavy.most + '° ' + heavy.altitude + ' m');
+  }
+});
+test('one that the air turns over is told so, and stays told while it whirls', () => {
+  const long = stretched(3),
+    {id} = long.find(p => p.type === 'engine'),
+    {parts} = exchange(long, id, {type: 'engineSeaLarge', shape: undefined});
+  for (const yaw of [() => 0, t => (during(t, 8, 8.6) ? 1 : 0)]) {
+    const {said} = overturns(parts, yaw, 30);
+    assert.equal(said[0]?.over, true);
+    assert.ok(said[0].at < 13, String(said[0].at));
+    assert.equal(said.length, 1);
+  }
+});
+test('letting a stage go is no turning over, nor is a turn the SAS was asked for', () => {
+  for (const craft of ['booster-launcher', 'first-rocket']) {
+    let last = 0,
+      pressed = 0;
+    const {said} = overturns(
+      preset(craft),
+      (t, f) => {
+        if (t < 5 || f.lastThrust || t - last < 3) return;
+        last = t;
+        pressed++;
+        f.stageNext();
+      },
+      150
+    );
+    assert.ok(pressed > 0);
+    assert.deepEqual(said, []);
+  }
+  const asked = overturns(
+    stretched(1),
+    (t, f) => {
+      if (during(t, 10, 10.02)) f.sasMode = 'normal';
+    },
+    14
+  );
+  assert.ok(asked.most > 50);
+  assert.deepEqual(asked.said, []);
+});
+test('it is over as soon as it climbs calmly again', () => {
+  const moment = (at, more) => ({
+      ...{at, altitude: 900, speed: 80, vertical: 40, nose: -10, top: 0, off: 100, slip: 0, rise: 0},
+      ...{turn: 1, strayed: 90 + at, pull: 0, side: 0, pressure: 3000, thrust: true, fuel: true},
+      ...{ground: false, stalled: false, auto: false, ...more}
+    }),
+    record = [];
+  let was = null;
+  const go = (from, to, more) => {
+    for (let t = from; t < to; t += 0.1) was = followOverturn((record.push(moment(t, more)), record), was);
+    return was.over;
+  };
+  assert.equal(go(0, 2, {}), true);
+  assert.equal(go(2, 3.4, {nose: 66, off: 52, turn: 0.02, strayed: 1}), false);
+  // The same with a key held all the while was never one.
+  record.length = 0;
+  was = null;
+  assert.equal(go(0, 2, {side: 1, nose: 30, off: 60}), false);
 });
