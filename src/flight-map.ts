@@ -60,7 +60,10 @@ import {
 export {mapConic} from './map-sky.js';
 import type {MapRect} from './map-labels.js';
 import {altitudeText, mapRows, untilText} from './map-rows.js';
-import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
+import {apsisPlan, surfaceFoot, surfaceImpactTime} from './orbit-plan.js';
+import {state} from './app-state.js';
+import {fallAhead} from './fall-ahead.js';
+import {height} from './flight-result.js';
 import {autopilotStatus} from './autopilot-status.js';
 import {groundMarks, groundPicked, pickingGround} from './landing-map.js';
 import {pointBelow, pointPosition, standsIn, type SurfacePoint} from './surface-point.js';
@@ -2107,6 +2110,21 @@ export function mountFlightMap(
       }
     };
     if (!getFlight()?.landed) apsides(o, '', '#b9dcff', true, 0, freePass?.enter != null);
+    // Where the arc of a craft that falls back meets the ground, and how far that is from its start.
+    const {flight: craft} = state,
+      falls =
+        craft && craft === getFlight() && !solar && craft.orbit?.bodyId === o.bodyId
+          ? fallAhead(craft)
+          : null,
+      foot = falls && surfaceFoot(o);
+    if (falls && foot)
+      marker(
+        foot.add(o.center),
+        '約 ' + height(falls.distance) + ' 先\nあと ' + untilText(falls.time) + (falls.sure ? '' : '以上'),
+        '#ffb27a',
+        null,
+        0.5
+      );
     // A burn of nothing changes no apsis: only the orbit's own are named.
     if (burn && Math.hypot(...(burn.preview.impulse?.toArray() ?? [1])) >= 0.5)
       apsides(

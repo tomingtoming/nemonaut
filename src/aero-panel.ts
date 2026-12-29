@@ -50,7 +50,7 @@ export function verdictText(v: AeroVerdict): {ok: boolean; text: string} {
   if (v.kind === 'none') return {ok: true, text: '—'};
   if (v.kind === 'aircraft')
     return wingless(v)
-      ? {ok: false, text: '主翼が足りない'}
+      ? {ok: false, text: '主翼が小さい'}
       : lopsided(v.sides)
         ? {ok: false, text: '左右がつり合わない'}
         : v.margin > 0.03

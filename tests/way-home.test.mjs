@@ -101,7 +101,7 @@ test('the goal line stops offering the way home once no fuel can take the craft 
     assert.equal(flightGoal({...goal, stranded: null}).action, 'home');
     const said = flightGoal({...goal, stranded});
     assert.equal(said.action, 'stranded');
-    assert.match(said.text, /モナカに降りた機体です。.*燃料はもうありません/);
+    assert.match(said.text, /モナカに降りた機体です。.*残りの燃料は \d+ m\/s、母星へ帰るには/);
     assert.equal(homeNeed({...f.orbit, periapsis: 50000}), 0, 'falling home already');
   } finally {
     f.dispose();

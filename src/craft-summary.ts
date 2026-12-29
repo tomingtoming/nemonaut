@@ -2,22 +2,21 @@
 // to open by itself full of engineering sections; in the workshop it now shows the summary, the checks,
 // the selected part and the stages, and the rest only after くわしく見る. Flight shows everything it has.
 import type {Finding} from './craft-findings.js';
+/** What nothing can be flown with: said plainly. All else is what may come of the craft, and is no fault of it. */
+const FAULTS = new Set(['control', 'loose', 'unfed', 'noengine']);
 /** What was noticed, the worst of it and how many more; with nothing to say, what one can do at any time. */
-export function craftSummary(found: readonly Finding[]): {ok: boolean; text: string} {
+export function craftSummary(found: readonly Finding[]): {ok: boolean; text: string; fault?: true} {
   const [first] = found;
   if (!first) return {ok: true, text: 'いつでも「出発」で試せます'};
-  return {
-    ok: false,
-    text:
-      found.length > 1
-        ? '気になるところが ' + found.length + ' つ：' + first.text
-        : '気になるところ：' + first.text
-  };
+  const more = found.length > 1 ? '（ほかに ' + (found.length - 1) + ' つ）' : '';
+  return FAULTS.has(first.id ?? '')
+    ? {ok: false, fault: true, text: first.text + more}
+    : {ok: false, text: 'このままだと · ' + first.text + more};
 }
 /** Writes the summary into the panel, creating the line and the details switch on first use. `show`: a press on it. */
 export function showCraftSummary(
   panel: HTMLElement,
-  summary: {ok: boolean; text: string} | null,
+  summary: {ok: boolean; text: string; fault?: true} | null,
   show: () => void
 ): void {
   let line = panel.querySelector<HTMLButtonElement>('#craftSummary'),
@@ -50,5 +49,5 @@ export function showCraftSummary(
   line.disabled = summary.ok;
   line.title = summary.ok ? '' : '押すと、その部品を機体の上で示します';
   if (line.textContent !== summary.text) line.textContent = summary.text;
-  if (line.classList.contains('warn') === summary.ok) line.classList.toggle('warn', !summary.ok);
+  line.classList.toggle('warn', !!summary.fault);
 }

@@ -2,6 +2,7 @@
 // overlay with its panels (finite burn, map throttle, maneuver stop, flight map, trajectory), the burn plan
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
+import {askChoice} from './choice-dialog.js';
 import {targetMoon, targetMoonOrbit} from './moon-target.js';
 import {AZUKI, MOON, PRIMARY, SUN, homeMoonById, satelliteById, type Satellite} from './bodies.js';
 import {passAhead} from './moon-leaving.js';
@@ -735,10 +736,32 @@ const moonDoor = {
         : '。噴射のあと、軌道面を移る小さな噴射（約 ' + Math.ceil(way.mend) + ' m/s）を途中で作ります')
     );
   },
+  /** Why a plan that was asked about first could not be made after all. */
+  failed(why: string): void {
+    if (why) notify(why, 'warn');
+  },
   /** Makes the plan of the next step, or the way home; '' or why there is none. */
-  make(chained = true, wanted?: MoonStepKind, goal?: Satellite): string {
+  make(chained = true, wanted?: MoonStepKind, goal?: Satellite, sure = false): string {
     const f = state.flight;
     if (!f) return '飛行中の機体がありません';
+    // Said before it leaves, not once it is there; going all the same is the player's to say.
+    const next = wanted && wanted !== 'departure' ? null : this.step(chained, goal);
+    if (!sure && next?.kind === 'departure' && next.lack) {
+      const revert = document.getElementById('revertFlight');
+      askChoice(
+        named('モナカへ行けます', next.moon),
+        [
+          named('モナカを回って母星へ帰るには、燃料があと 約 ', next.moon) + next.lack + ' m/s 要ります。',
+          'そばを通るだけなら、道すじによっては帰ってこられます。'
+        ],
+        [
+          {label: '行く', primary: true, run: () => this.failed(this.make(chained, wanted, goal, true))},
+          ...(revert && !revert.hidden ? [{label: '燃料を足す（組立棟へ）', run: () => revert.click()}] : []),
+          {label: 'やめる'}
+        ]
+      );
+      return '';
+    }
     const {planner} = mapPanels(),
       o = orbitOf(f);
     try {

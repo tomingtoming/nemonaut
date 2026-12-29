@@ -57,7 +57,7 @@ test('Recovery guidance follows separation, arming, deployment and damage across
     assert.match(recoveryGuidance(f), /追跡施設から回収できます/);
     assert.match(recoveryGuidance(f, {practice: true}), /通常世界へ戻れます/);
     f.crashed = true;
-    assert.match(recoveryGuidance(f), /損傷/);
+    assert.match(recoveryGuidance(f), /こわれました/);
   } finally {
     f.dispose();
   }

@@ -11,7 +11,7 @@ import {
   standingRefusal,
   StandingWarp
 } from './warp-refusal.js';
-import {groundTurn} from './chase-view.js';
+import {groundTurn, roadTurn} from './chase-view.js';
 import {behindView, viewRound} from './behind-view.js';
 import {BurnCourtesy} from './burn-courtesy.js';
 import {airEntry, airLead, AirStop} from './air-entry.js';
@@ -247,7 +247,9 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     standing = new StandingWarp();
   /** The flight the last frame showed, and its time then. */
   let viewed: object | null = null,
-    viewedAt = 0;
+    viewedAt = 0,
+    /** Where the car that is viewed pointed at the last picture. */
+    drove: T.Vector3 | null = null;
   /** After the rails refused, automatic warp steps for a while (auto-warp.ts). */
   const rails = new RailsRetry();
   /** The warp that another craft holds up, to go back to. */
@@ -715,12 +717,26 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
           viewed === state.flight && !state.trackedDebris
             ? groundTurn(state.flight, state.flight.universalTime - viewedAt)
             : null;
+      const road =
+        viewed === state.flight && !state.trackedDebris
+          ? roadTurn(state.flight, turn && drove ? drove.applyQuaternion(turn) : drove)
+          : {ahead: null, turn: 0};
+      drove = road.ahead;
       viewed = state.flight;
       viewedAt = state.flight.universalTime;
       if (turn)
         for (const place of [camera.position, controls.target])
           place.sub(flightFocus).applyQuaternion(turn).add(flightFocus);
       if (turn) behindView.carry(turn);
+      if (road.turn) {
+        const round = new T.Quaternion().setFromAxisAngle(
+          bodyUp(flightFocus, state.flight.universalTime),
+          road.turn
+        );
+        for (const place of [camera.position, controls.target])
+          place.sub(flightFocus).applyQuaternion(round).add(flightFocus);
+        behindView.carry(round);
+      }
       camera.position.add(delta);
       controls.target.add(delta);
       flightFocus.copy(focus);
@@ -785,7 +801,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         state.flight.crashed
           ? [...state.flight.thermal.values()].some(s => s.failed)
             ? '熱損傷 — 耐熱限界を超えました'
-            : '機体損傷 — 組立棟で設計を見直してください'
+            : '機体はこわれました'
           : `T+ ${formatDuration(state.flight.time)} · ${situation(state.flight) || (state.flight.started ? '飛行中' : ['orbit', 'transfer'].includes(state.flight.environment) || startAtMoon(state.flight.environment) ? '初期円軌道・惰性飛行' : state.flight.environment === 'entry' ? '再突入試験 · SAS逆行で遮熱' : state.flight.environment === 'drop' ? 'カプセル降下試験' : '点火待機')}`
       );
       if (instrumentsDue(now)) {

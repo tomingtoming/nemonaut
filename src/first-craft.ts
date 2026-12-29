@@ -48,6 +48,8 @@ interface Rule {
   times?: number;
   text: string;
   copies?: NextPart['copies'];
+  /** It serves only beside this one: who turns that down is not asked for it. */
+  with?: string;
   done(parts: Parts): boolean;
   at?(parts: Parts): Spot;
 }
@@ -152,6 +154,7 @@ const PLAN: Readonly<Record<Kind, readonly Rule[]>> = {
       id: 'ring',
       part: 'decoupler',
       text: 'カプセルの下に、分離リング。帰りは、ここから下を切り離します',
+      with: 'chute',
       // (Whoever has gone on below has chosen another way home.)
       done: p => has(p, d => d.decoupler || d.thrust || (d.fuel && !d.wing)),
       at: p => end(p, DOWN)
@@ -356,8 +359,15 @@ export function kindOf(parts: Parts, hall: string): Kind {
   return has(parts, d => d.poweredWheel) ? 'car' : 'plane';
 }
 /** The part to put on next, or null: it is all there. */
-export function nextPart(kind: Kind, parts: Parts): NextPart | null {
-  const rule = PLAN[kind].find(r => !r.done(parts));
+export function nextPart(
+  kind: Kind,
+  parts: Parts,
+  /** What the player has turned down for this craft. */
+  passed: ReadonlySet<string> = new Set()
+): NextPart | null {
+  const rule = PLAN[kind].find(
+    r => !r.done(parts) && !passed.has(r.id) && !(r.with !== undefined && passed.has(r.with))
+  );
   return rule ? made(rule, parts) : null;
 }
 /** The part of one step, for a craft that has it already or not. */

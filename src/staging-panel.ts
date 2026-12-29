@@ -42,7 +42,7 @@ export function renderStagingPanel(
   const note = document.createElement('p');
   note.className = 'muted';
   note.textContent = flight
-    ? '現在の機体の作動段。段の組みかえは、「飛行」→「この飛行を無かったことにして直す」で組立棟に戻って行います。'
+    ? '現在の機体の作動段。段の組みかえは、「飛行」→「組立棟へ戻って変える」で組立棟に戻って行います。'
     : 'Spaceを押すたびに、上から順に動きます。順番は、画面の右下にある段の絵を引いて変えられます。';
   host.append(note);
   const plan = stagePlan(parts);

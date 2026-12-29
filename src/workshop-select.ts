@@ -71,7 +71,7 @@ function renderInspector() {
     root = $('#selection', 'div');
   $('#inspector', 'aside').classList.toggle('partShown', !!p);
   if (!p) {
-    root.innerHTML = '<p class="muted">機体の部品をクリックすると<br>ここで細かく直せます。</p>';
+    root.innerHTML = '<p class="muted">機体の部品をクリックすると<br>ここで細かく変えられます。</p>';
     return;
   }
   const d = spec(p),

@@ -46,7 +46,7 @@ test('the prompt chain goes on after lift-off: up, turn, space, and the way home
   assert.match(guidePrompt({...flying, altitude: 10000, tilt: 14}).text, /よい傾き · 目標 16° · いま 14°/);
   assert.match(
     guidePrompt({...flying, altitude: 12000, tilt: 45}).text,
-    /寝かせすぎ.* · 目標 20° · いま 45°/
+    /目標より寝ています.* · 目標 20° · いま 45°/
   );
   assert.equal(guidePrompt({...flying, tilt: 50}).level, 'warn', 'far from vertical low in the air');
   assert.match(guidePrompt({...flying, altitude: 20000, reachesOrbit: false}).text, /70 km/);
@@ -132,7 +132,7 @@ test('the result card says what broke in plain words, or that the craft came hom
   });
   assert.equal(landed.kind, 'landed');
   assert.match(landed.lines.join(' '), /宇宙/);
-  assert.match(landed.lines.join(' '), /97 km · 飛行時間 1分15秒/);
+  assert.match(landed.figures.join(' '), /最高高度,97 km.*飛行時間,1分15秒/);
   assert.equal(flightOutcome({...base, settled: 'water'}).kind, 'splashed');
   const crash = flightOutcome({
     ...base,
@@ -143,12 +143,15 @@ test('the result card says what broke in plain words, or that the craft came hom
   assert.equal(crash.kind, 'crashed');
   assert.doesNotMatch(crash.lines[0], /CP-1/, 'the part by its name, not its code');
   assert.match(crash.lines[0], /秒速 82 m/);
-  assert.match(crash.lines.at(-1), /パラシュートを用意/);
+  assert.match(crash.wishes.map(w => w.how).join(), /パラシュートを用意/);
   assert.match(
-    flightOutcome({...base, crashed: true, chute: false, failure: null}).lines.at(-1),
-    /パラシュートを付ける/
+    flightOutcome({
+      ...{...base, crashed: true, chute: false},
+      failure: {type: 'capsule', cause: 'impact', speed: 82.4}
+    }).wishes.at(-1).how,
+    /パラシュート/
   );
-  assert.match(flightOutcome({...base, crashed: true, flew: false}).lines.at(-1), /段/);
+  assert.match(flightOutcome({...base, crashed: true, flew: false}).wishes.at(-1).how, /段/);
   const remnant = flightOutcome({
     ...base,
     settled: 'land',
@@ -159,7 +162,13 @@ test('the result card says what broke in plain words, or that the craft came hom
     'crashed',
     'a capsule lying in the grass after the rocket broke is not a landing'
   );
-  assert.match(flightOutcome({...base, crashed: true, maxAltitude: 64}).lines.at(-1), /まっすぐ上へ/);
+  assert.match(
+    flightOutcome({
+      ...{...base, crashed: true, maxAltitude: 64},
+      failure: {type: 'engine', cause: 'impact', speed: 19}
+    }).wishes[0].how,
+    /まっすぐ上へ/
+  );
 });
 test('a part lost on the Moon does not make the landing at home a break-up', () => {
   const home = flightOutcome({
@@ -222,9 +231,9 @@ test('the craft panel says what was noticed in one line, the worst first, and pa
   ]);
   assert.deepEqual(craftSummary(found), {
     ok: false,
-    text: '気になるところが 3 つ：エンジンがありません'
+    text: 'このままだと · エンジンがありません（ほかに 2 つ）'
   });
-  assert.deepEqual(craftSummary(found.slice(2)), {ok: false, text: '気になるところ：安定が弱い'});
+  assert.deepEqual(craftSummary(found.slice(2)), {ok: false, text: 'このままだと · 安定が弱い'});
 });
 test('the beginner rocket reaches space and brings its capsule home under the parachute', () => {
   const parts = beginnerRocket();
@@ -308,7 +317,7 @@ test('after touch-down the aircraft is told to stop, not to take off again', () 
     braked: false,
     liftSpeed: 62
   };
-  assert.equal(flightGoal(roll).text, '目標：止まる');
+  assert.equal(flightGoal(roll).text, '減速中');
   assert.deepEqual([guidePrompt(roll).key, guidePrompt({...roll, touch: true}).key], ['B', 'BRAKE']);
   assert.match(guidePrompt({...roll, braked: true}).text, /減速中/);
   assert.equal(guidePrompt({...roll, throttled: false}).key, 'X');
@@ -336,9 +345,12 @@ test('the advice after a crash fits the craft and names what it hit', () => {
     chuteUsed: false,
     failure: {type: 'stabilizerLarge', cause: 'impact', speed: 15}
   };
-  const words = o => flightOutcome({...crash, ...o}).lines,
+  const words = o => {
+      const {lines, wishes} = flightOutcome({...crash, ...o});
+      return [...lines, ...wishes.map(w => w.wish + w.how)];
+    },
     struck = {name: 'Swift / 03', speed: 58.7, parked: true, own: false};
-  assert.match(words({craft: 'rocket'}).at(-1), /打ち上げてすぐは/);
+  assert.match(words({craft: 'rocket'}).join(), /低いうちは、まっすぐ上へ/);
   for (const craft of ['aircraft', 'other'])
     for (const maxAltitude of [39, 2000])
       for (const flew of [true, false])

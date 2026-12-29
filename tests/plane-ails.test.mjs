@@ -63,7 +63,7 @@ test('one press settles all of it, and it flies', () => {
     assert.ok(flown.up && flown.whole && flown.nose < 25, JSON.stringify(flown));
   }
   const offer = settledOffer({parts, changes, left}, loops);
-  assert.equal(offer.label, 'まとめて直す');
+  assert.equal(offer.label, 'まとめて変える');
   assert.match(offer.words, /主翼をうしろへ/);
 });
 test('a tail never outgrows the wing, however often it is asked for', () => {

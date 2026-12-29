@@ -88,3 +88,20 @@ test('a ship with a screw and no rudder is known not to steer', () => {
   assert.equal(steers(parts), true);
   assert.equal(steers(parts.filter(p => !/rudder|sternPlane/i.test(p.type))), false);
 });
+
+test('fins that would not do are exchanged, not doubled: no more parts than before, and it flies as far', () => {
+  // The newcomer's third rocket: with the four fins of the hall, its tank made longer and a larger engine under it.
+  const bare = follow('rocket').filter(p => p.shape?.kind !== 'wing' && p.type !== 'parachute'),
+    finned = withCure(bare, run(bare)),
+    tank = finned.find(p => p.shape?.kind === 'body'),
+    long = reshape(finned, tank.id, {...tank.shape, length: 2.5 * tank.shape.length}),
+    {id} = long.find(p => p.type === 'engine'),
+    small = exchange(long, id, {type: 'engineSeaMedium', shape: undefined}).parts,
+    cure = run(small);
+  assert.equal(cure.kind, 'four');
+  assert.equal(cure.instead.length, 4);
+  const made = withCure(small, cure);
+  assert.equal(made.length, small.length);
+  assert.equal(made.filter(p => p.shape?.kind === 'wing').length, 4);
+  assert.ok(climbStability(made).worst.share <= DESIGN_LIMIT);
+});

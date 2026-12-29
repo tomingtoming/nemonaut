@@ -298,10 +298,10 @@ test('Struck by what it let go in space, a craft is not told of the wind', () =>
       ...{crashed: true, settled: null, flew: true, reached: new Set(), maxAltitude: 110000, time: 60},
       ...{chute: true, chuteUsed: false, failure: {type: 'heatShieldSmall', cause: 'impact', speed: 14}},
       struck: {name: 'Vesper Probe / 分離 1', speed: 14, parked: false, own: true, inSpace}
-    }).lines.at(-1);
-  assert.match(advice(true), /宇宙では.*離れる向き/);
-  assert.doesNotMatch(advice(true), /風/);
-  assert.match(advice(false), /風/);
+    }).wishes[0].how;
+  assert.match(advice(true), /離れる向き/);
+  assert.doesNotMatch(advice(true), /速度/);
+  assert.match(advice(false), /速度を落として/);
 });
 test('Over Oboro the goal names the press that lets the probe go, while there is a ship to let it go from', () => {
   const ship = preset('oboro-probe'),
@@ -325,7 +325,7 @@ test('Over Oboro the goal names the press that lets the probe go, while there is
       goal(ship.slice(0, 1), 0, false, {moon, chute: 'none', chuteLost: true}),
       /^パラシュートを失いました/
     );
-    assert.match(goal(ship.slice(0, 1), 0, false, {moon, chute: 'none'}), /^パラシュートがないと/);
+    assert.match(goal(ship.slice(0, 1), 0, false, {moon, chute: 'none'}), /^パラシュートがないので/);
   }
   const f = new Flight(ship, 'oboro-orbit', 1000);
   try {

@@ -49,7 +49,7 @@ export function recoveryGuidance(
   flight: RecoveryGuidanceVessel,
   {practice = false}: {practice?: boolean} = {}
 ): string {
-  if (flight.crashed) return '機体が損傷しています。帰還装備と再突入姿勢を見直してください';
+  if (flight.crashed) return '機体はこわれました';
   if (flight.landed && practice)
     return '練習の着地を確認しました。「練習終了 · 組立棟へ」または宇宙センターで通常世界へ戻れます。練習は回収・実績の対象外です';
   if (flight.landed && satelliteById(flight.orbit?.bodyId))

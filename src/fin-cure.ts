@@ -17,9 +17,9 @@ import type {WingShape} from './shape.js';
 
 export type Cure =
   /** Its own fins this many times as large. */
-  | {kind: 'larger'; times: number; fins: string[]}
-  /** Four fins of this span (m) round this body. */
-  | {kind: 'four'; span: number; at: string}
+  | {kind: 'larger'; times: number; fins: string[]; thick?: number}
+  /** Four fins of this span (m) round this body, in the place of those that are on the rocket's middle there already. */
+  | {kind: 'four'; span: number; at: string; instead: string[]; thick?: number}
   /** An engine less strong in the place of its first one: no fin holds the craft at this pace. */
   | {kind: 'weaker'; engine: string; type: PartType}
   /** Nothing here would do. */
@@ -42,12 +42,22 @@ function fin(span: number): WingShape {
   const k = span / shape.span;
   return limitWing({...shape, span, root: shape.root * k, tip: shape.tip * k});
 }
+/** The craft less these parts, and what is on them. */
+function without(parts: readonly FlightPart[], ids: readonly string[]): FlightPart[] {
+  const gone = new Set(ids);
+  for (let size = -1; size !== gone.size;) {
+    size = gone.size;
+    for (const p of parts) if (p.parent && gone.has(p.parent)) gone.add(p.id);
+  }
+  return parts.filter(p => !gone.has(p.id));
+}
 /** The craft with a cure tried on it; null where it cannot be put on. */
 function tried(
   parts: readonly FlightPart[],
   own: readonly FlightPart[],
   foot: FlightPart | null,
-  size: number
+  size: number,
+  instead: readonly string[] = []
 ): FlightPart[] | null {
   try {
     if (own.length) {
@@ -74,7 +84,7 @@ function tried(
         foot.shape?.kind === 'body'
           ? bodySkin(foot.shape).at(T.MathUtils.clamp(y - foot.p[1], -half, half)).w / 2
           : spec(foot).size[0] / 2;
-    c.parts.push(...parts);
+    c.parts.push(...without(parts, instead));
     c.mount(foot, shape, [foot.p[0] + r, y, foot.p[2]], [1, 0, 0], {copies: '4'});
     return c.parts;
   } catch {
@@ -94,7 +104,28 @@ function weaker(
 /** Lifts the craft off the pad well enough. */
 const LIFTS = 1.2;
 /** The craft with a cure carried out; null where there is none to carry out. */
-export const withCure = (parts: readonly FlightPart[], cure: Cure): FlightPart[] | null =>
+export const withCure = (parts: readonly FlightPart[], cure: Cure): FlightPart[] | null => {
+  const made = carried(parts, cure);
+  return made && 'thick' in cure && cure.thick ? thicker(made, cure.thick) : made;
+};
+/** The same cure with its fins so many times as thick, for a craft that would break them; the others have none. */
+export const thickened = (cure: Cure): Cure[] =>
+  cure.kind === 'larger' || cure.kind === 'four' ? [1.5, 2].map(thick => ({...cure, thick})) : [];
+function thicker(parts: readonly FlightPart[], by: number): FlightPart[] | null {
+  try {
+    let made = [...parts];
+    const done = new Set<string>();
+    for (const {id, shape, symmetryGroup: group} of parts) {
+      if (shape?.kind !== 'wing' || (group && done.has(group))) continue;
+      if (group) done.add(group);
+      made = reshape(made, id, limitWing({...shape, thick: [shape.thick[0] * by, shape.thick[1] * by]}));
+    }
+    return made;
+  } catch {
+    return null;
+  }
+}
+const carried = (parts: readonly FlightPart[], cure: Cure): FlightPart[] | null =>
   cure.kind === 'none'
     ? null
     : cure.kind === 'weaker'
@@ -103,7 +134,8 @@ export const withCure = (parts: readonly FlightPart[], cure: Cure): FlightPart[]
           parts,
           cure.kind === 'larger' ? parts.filter(p => cure.fins.includes(p.id)) : [],
           cure.kind === 'four' ? (parts.find(p => p.id === cure.at) ?? null) : null,
-          cure.kind === 'larger' ? cure.times : cure.span
+          cure.kind === 'larger' ? cure.times : cure.span,
+          cure.kind === 'four' ? cure.instead : []
         );
 /** Finds the smallest cure; each step of the iteration is one trial. */
 export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure> {
@@ -113,9 +145,13 @@ export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure
       parts.reduce((sum, p) => sum + spec(p).mass, 0),
     own = parts.filter(p => p.shape?.kind === 'wing' && p.p[1] < weight);
   /** The least of these sizes that holds the craft; -1: none does. One by one: a fin too large reaches up past the mass. */
-  function* least(sizes: readonly number[], fins: readonly FlightPart[]): Generator<undefined, number> {
+  function* least(
+    sizes: readonly number[],
+    fins: readonly FlightPart[],
+    instead: readonly string[] = []
+  ): Generator<undefined, number> {
     for (const [i, size] of sizes.entries()) {
-      const made = tried(parts, fins, foot, size),
+      const made = tried(parts, fins, foot, size, instead),
         climb = made && flyClimb(made);
       if (climb && climb.worst.share <= DESIGN_LIMIT) return i;
       yield;
@@ -127,8 +163,13 @@ export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure
     if (at >= 0) return {kind: 'larger', times: TIMES[at], fins: own.map(p => p.id)};
   }
   // (Lane F.) Fins on boosters leave with them: what the rest needs then is fins of its own.
-  const at = foot ? yield* least(SPANS, []) : -1;
-  if (at >= 0 && foot) return {kind: 'four', span: SPANS[at], at: foot.id};
+  // Those of the rocket's middle are exchanged: a second set on top of the first is weight, and one in the other's way.
+  const boosters = new Set(
+      parts.filter(p => Math.hypot(p.p[0], p.p[2]) > 0.3 && p.shape?.kind !== 'wing').map(p => p.id)
+    ),
+    instead = own.filter(p => !p.parent || !boosters.has(p.parent)).map(p => p.id),
+    at = foot ? yield* least(SPANS, [], instead) : -1;
+  if (at >= 0 && foot) return {kind: 'four', span: SPANS[at], at: foot.id, instead};
   const first = stagePerformance(parts, undefined, null)[0]?.stage,
     engine = parts.find(
       p =>

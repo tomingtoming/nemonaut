@@ -29,29 +29,28 @@ export interface Pull {
 }
 export function whyNoseDown({held, speed, off, scrapes, tail}: Pull): NoGo | null {
   if (held < HELD_FOR || speed < TOO_SLOW || off === null) return null;
-  const more = tail ? '水平尾翼を大きくすると、軽く上がります' : 'うしろに水平尾翼を付けると、上がります';
+  const more = tail ? '早く上げたいなら、水平尾翼を大きく' : '早く上げたいなら、うしろに水平尾翼を';
   if (off === 'none')
     return scrapes
       ? {
           id: 'scrapes',
-          text: '機首が上がりません：尾が地面につかえます',
-          help: '主脚を長くするか、うしろへ動かします'
+          text: '尾が地面につかえて、機首が上がりません',
+          help: '上げたいなら、主脚を長くするか、うしろへ'
         }
-      : {id: 'nolift', text: '機首が上がりません：持ち上げる力が足りません', help: more};
+      : {id: 'nolift', text: '機首を持ち上げる力より、機首の重さが勝っています', help: more};
   if (off.limit === 'nose')
     return speed < off.speed || speed > off.speed + 15
       ? {
           id: 'late',
-          text:
-            '機首が上がりません：持ち上げる力が足りず、約 ' + Math.round(off.speed) + ' m/s まで上がりません',
+          text: '機首が上がるのは、約 ' + Math.round(off.speed) + ' m/s からです',
           help: more
         }
       : null;
   return speed < off.speed
     ? {
         id: 'slow',
-        text: 'まだ浮きません：約 ' + Math.round(off.speed) + ' m/s 必要です',
-        help: '主翼を大きくすると、早く浮きます'
+        text: '浮くのは、約 ' + Math.round(off.speed) + ' m/s からです',
+        help: '早く浮かせたいなら、主翼を大きく'
       }
     : null;
 }
@@ -69,9 +68,13 @@ export interface Drive {
 }
 export function whyStanding(i: Drive): NoGo | null {
   if (i.held < HELD_FOR || i.brake) return null;
-  if (!i.driven) return {id: '', text: '走りません：車輪の駆動が切れています', help: '「機器」で入れます'};
-  if (!i.power) return {id: '', text: '走りません：電気が残っていません', help: '電池か太陽電池を足します'};
+  if (!i.driven) return {id: '', text: '車輪の駆動が切れています', help: '走らせるなら、「機器」で入れる'};
+  if (!i.power) return {id: '', text: '電気が残っていません', help: '走らせるなら、電池か太陽電池を足す'};
   return i.touching < i.wheels
-    ? {id: 'wheels', text: '走りません：地面に届いていない車輪があります', help: '車輪の高さをそろえます'}
-    : {id: '', text: '走りません：重すぎるか、何かにつかえています', help: '車輪を足すか、軽くします'};
+    ? {id: 'wheels', text: '地面に届いていない車輪があります', help: '走らせるなら、車輪の高さをそろえる'}
+    : {
+        id: '',
+        text: '重さに負けているか、何かにつかえています',
+        help: '走らせるなら、車輪を足すか、軽くする'
+      };
 }

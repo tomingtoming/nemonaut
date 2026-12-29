@@ -16,6 +16,8 @@ import {shadersPending} from './shader-gate.js';
 import {openCraft, openingCraft} from './craft-ahead.js';
 import {isStarterCraft} from './beginner-craft.js';
 import {orbitCapability} from './orbit-capability.js';
+import {heightStraightUp} from './shot.js';
+import {height} from './flight-result.js';
 import {askChoice} from './choice-dialog.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
@@ -40,14 +42,16 @@ import {RETIRED, SHAPES_SHELF, formerNames, onShelves, searchText, shapesOnly} f
 import {isEditMode, setMode} from './workshop-select.js';
 import {playerName} from './player-name.js';
 const exampleTable: Record<string, string[]> = examples;
-/** One line on an example that takes off from the pad: does it reach orbit, and its Δv; '' for the others. */
+/** One line on an example that takes off from the pad: how far it goes, and its Δv; '' for the others. */
 function orbitLine(k: string): string {
-  const orbit = orbitCapability(preset(k), exampleTable[k][3]);
+  const parts = preset(k),
+    orbit = orbitCapability(parts, exampleTable[k][3]);
   if (!orbit) return '';
-  const reaches = orbit.verdict === 'enough';
+  const reaches = orbit.verdict === 'enough',
+    up = orbit.verdict === 'short' ? heightStraightUp(parts) : Infinity;
   return (
-    `<em class="exampleOrbit" data-reaches="${reaches}">${reaches ? '軌道投入 ✓' : '軌道には届かない ✗'}` +
-    `${orbit.verdict === 'drag' ? ' · 空気抵抗が大きい' : ''} · Δv ${Math.round(orbit.have).toLocaleString()} m/s</em>`
+    `<em class="exampleOrbit" data-reaches="${reaches}">${reaches ? '軌道まで' : up < Infinity ? '高度 ' + height(up) + ' まで' : '空の途中まで'}` +
+    `${orbit.verdict === 'drag' ? ' · 風を受ける所が大きい' : ''} · Δv ${Math.round(orbit.have).toLocaleString()} m/s</em>`
   );
 }
 let symmetry: WorkshopSymmetry | null = null;

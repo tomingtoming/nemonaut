@@ -48,7 +48,7 @@ export function burnCoach(i: BurnInput): GuidePrompt | null {
   if (i.nodeOver !== undefined && i.thrusting)
     return {
       key: i.touch ? '推力0' : 'X',
-      text: '噴きすぎ！ 推力を切る · 行きすぎ ' + speed(i.nodeOver),
+      text: '計画の分をこえました。推力を切る · こえた分 ' + speed(i.nodeOver),
       level: 'warn'
     };
   if (i.nodeDone && !i.thrusting && i.nodeDone.ago < SAID_FOR) return done(i, i.nodeDone.left);

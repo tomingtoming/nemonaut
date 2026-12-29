@@ -2,7 +2,7 @@
 // JS and static files are copied byte for byte; .ts files are transformed one by one (no bundling,
 // import paths stay as written, e.g. './celestial.js'; every import is kept, as
 // verbatimModuleSyntax asks, so an import kept only for its side effects still runs).
-// The two module workers are then bundled in place from the transformed modules: an import map does
+// The module workers are then bundled in place from the transformed modules: an import map does
 // not apply inside a worker, so they cannot share the page's 'three' specifier or its modules.
 // dist/build-id.js is generated: the short commit of HEAD (`dev` without git), read by src/metrics.ts.
 // Usage: node tools/build.mjs [--quiet]
@@ -15,7 +15,7 @@ import {fileURLToPath} from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(root, 'src'),
   OUT = path.join(root, 'dist');
-export const WORKERS = ['takeoff-forecast-worker.js', 'landing-plan-worker.js'];
+export const WORKERS = ['takeoff-forecast-worker.js', 'landing-plan-worker.js', 'shot-worker.js'];
 // Page modules imported only on request (the `?perf` readout): left out of the preload list, so a page
 // without the flag does not fetch them.
 export const ON_REQUEST = [

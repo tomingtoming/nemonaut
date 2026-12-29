@@ -128,7 +128,7 @@ test('an engine that runs on past the end of a plan is called out until it is cu
   const over = {pending: false, thrusting: true, engineReady: true, nextStage: [], touch: false};
   const said = burnCoach({...over, nodeOver: 143.5});
   assert.deepEqual([said.key, said.level], ['X', 'warn']);
-  assert.match(said.text, /推力を切る · 行きすぎ 144 m\/s/);
+  assert.match(said.text, /推力を切る · こえた分 144 m\/s/);
   assert.equal(burnCoach({...over, touch: true, nodeOver: 3}).key, '推力0');
   assert.equal(burnCoach({...over, thrusting: false, nodeOver: 143.5}), null);
   assert.equal(burnCoach(over), null);

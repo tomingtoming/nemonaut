@@ -58,6 +58,15 @@ export function chaseOffset(
     .addScaledVector(up, Math.sin(over))
     .multiplyScalar(on === 'road' ? CAR_AWAY * distance : distance);
 }
+/** How far (rad, about the up of the place) a car on its wheels has turned since it was last looked at: the view behind it turns with it. */
+export function roadTurn(f: Chased, was: Vector3 | null): {ahead: Vector3 | null; turn: number} {
+  const ahead = onRoad(f) && onGround(f) ? wayAhead(f) : null;
+  if (!ahead || !was) return {ahead, turn: 0};
+  const up = bodyUp(f.pos, f.universalTime),
+    turn = Math.atan2(was.clone().cross(ahead).dot(up), was.dot(ahead));
+  // (Turned over, or set down elsewhere: no drive turns it so.)
+  return {ahead, turn: Math.abs(turn) < 0.5 ? turn : 0};
+}
 /** How far the ground under the craft has turned in `seconds`, for a view that stands on it; null: the view keeps its place among the stars. */
 export function groundTurn(f: Chased & Pick<Flight, 'orbit'>, seconds: number): Quaternion | null {
   const o = f.orbit;

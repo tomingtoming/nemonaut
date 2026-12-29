@@ -32,7 +32,7 @@ export function apsisPlan(o: ApsisInput): ApsisPlan {
       periapsis: null,
       caution:
         o.periapsis < 0
-          ? '地表と交差：地表通過後の予測は無効'
+          ? '地表へもどる道すじ：当たるまでの予測です（空気の抵抗で変わります）'
           : o.periapsis < body.atmosphereTop
             ? '大気と交差：抗力によって予測が変わります'
             : '二体軌道の予測（今後の噴射は含みません）'
@@ -111,6 +111,25 @@ export function radiusPassTimes(
 export function surfaceImpactTime(o: ApsisInput): number {
   if (!(o.periapsis < 0) || !(o.energy < 0)) return Infinity;
   return radiusPassTimes(o, (o.body || PLANET).radius)?.descending ?? Infinity;
+}
+/** Where a path that falls back meets the ball of its body, from the middle of that; null for one that does not. */
+export function surfaceFoot(
+  o: Pick<
+    import('./celestial.js').OrbitState,
+    'eccentricity' | 'evec' | 'normal' | 'p' | 'periapsis' | 'energy'
+  > & {
+    body: {radius: number};
+  }
+): import('three').Vector3 | null {
+  if (!(o.periapsis < 0) || !(o.energy < 0) || !(o.eccentricity > 1e-6)) return null;
+  const cos = (o.p / o.body.radius - 1) / o.eccentricity,
+    ahead = o.evec.clone().normalize();
+  if (!(Math.abs(cos) <= 1)) return null;
+  // (On the way down to the periapsis, not on the way up from it.)
+  const side = o.normal.clone().normalize().cross(ahead);
+  return ahead
+    .multiplyScalar(cos * o.body.radius)
+    .addScaledVector(side, -Math.sqrt(1 - cos * cos) * o.body.radius);
 }
 /** Hours of a day at home, the day of every time to go in the game. */
 const DAY_HOURS = 6;

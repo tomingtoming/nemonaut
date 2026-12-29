@@ -5,8 +5,26 @@
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
 import {canRevert, KEEP, RECOVER, REVERT, revertButton} from './flight-menu.js';
-import {learnFrom, teach, type Lesson} from './flight-lesson.js';
-import {causeOf, followOverturn, recordOf, tellCause, type Cause, type Overturn} from './flight-record.js';
+import {learnFrom, lessonFrom, teach, type Flown, type Lesson} from './flight-lesson.js';
+import {beginTrack, comeSoFar, fallAhead, followTrack} from './fall-ahead.js';
+import {AFTER_DISTANCE, formerFlights, keepFlight, THROWN, type Former} from './flight-bests.js';
+import {farWishes, kilometres, type FarWish} from './far-words.js';
+import {pastItsBest, shotCourse, steerOf} from './shot-steer.js';
+import {countLeanFrom, leanOf} from './flight-lean.js';
+import {onReckoned, reckon, reckoned} from './reckoning.js';
+import {aim, forOrbit, isAway, onAim, putAway, reachedAim, takeAim, type Aim} from './aims.js';
+import type {Wish} from './wishes.js';
+import {
+  brokeInAir,
+  byHand,
+  causeOf,
+  followOverturn,
+  lastPress,
+  recordOf,
+  tellCause,
+  type Cause,
+  type Overturn
+} from './flight-record.js';
 import {tornOff} from './test-flight.js';
 import {pushesAhead, rcsState} from './rcs-keys.js';
 import type {FailureOrigin} from './failure-events.js';
@@ -69,16 +87,19 @@ import {flownByHand, flyByHand, handRest, nodeTiming, noseOff} from './node-timi
 import {COACH_FROM} from './burn-coach.js';
 import {maneuverUntouched, type ManeuverNodeRecord} from './maneuver-node.js';
 import {chainOf} from './maneuver-chain.js';
-import {climbAim, insertionRuns, judge, MOON_CLIMB} from './climb-coach.js';
+import {climbAim, insertionRuns, judge, MOON_CLIMB, shotClimb} from './climb-coach.js';
+import type {Way} from './shot-judge.js';
+import {photograph} from './photo.js';
 import {endMoonClimb, moonClimb} from './moon-climb-coach.js';
 import {climbFigures, climbSteering, nodeKey, type NamedKeys} from './steer-key.js';
 import {hasCruiseHardware} from './cruise-pilot.js';
 import {hangsFromChute} from './recovery.js';
 import {comesHomeByChute} from './return-stages.js';
 import {canopySinks} from './fallen-canopy.js';
-import {flightOutcome, type Outcome, type Struck} from './flight-result.js';
+import {flightOutcome, height, type Outcome, type Struck} from './flight-result.js';
+import {named} from './body-names.js';
 import {state} from './app-state.js';
-import {$, notify} from './ui-common.js';
+import {$, notify, offerInToast} from './ui-common.js';
 import {setText, setTitle} from './dom.js';
 import {flightPanels} from './flight-panels.js';
 import {dockingPilot} from './docking-ui.js';
@@ -125,7 +146,7 @@ import {refreshInstruments} from './instrument-tick.js';
 import {whyNoseDown, whyStanding, type NoGo} from './no-go.js';
 import {keyAxis, pitchKeys} from './flight-keyboard.js';
 import {keys} from './flight-shared.js';
-import {overWater, shoreline} from './surface-frame.js';
+import {overWater, PRIMARY_ROTATION_PERIOD, shoreline} from './surface-frame.js';
 /** The first goals that were reached in any flight, read once. */
 let goals: Set<FirstGoal> | null = null;
 const doneGoals = (): Set<FirstGoal> => {
@@ -156,6 +177,8 @@ interface Memory {
   sounding?: {moon: Satellite; stood: number; report: SoundingReport; starved: boolean} | null;
   /** The longest that one had worked there before this one (s). */
   longest?: number;
+  /** The greatest speed over the ground (m/s): null where it was first seen under way. */
+  fastest: number | null;
   /** The burn at the top of the climb runs (climb-coach.ts). */
   inserting: boolean;
   /** The nose is on its way back to where the climb wants it. */
@@ -205,6 +228,14 @@ interface Memory {
   noGo: NoGo | null;
   /** Whether its parachutes alone would take it home, for its parts and their state. */
   byChute: {parts: Flight['parts']; states: string; can: boolean} | null;
+  /** What such flights came to before this one, read once: this one is not among them, however often its card is shown. */
+  former?: Former;
+  /** How far from straight up (degrees) it held its nose while it burnt, weighed by the time. */
+  leant?: {up: T.Vector3; sum: number; time: number; at: number};
+  /** While it burnt: how far (m) it would have come with the engine shut there and then, at the best moment, and how high that was. */
+  most?: {distance: number; height: number};
+  /** The same distances, a second apart. */
+  falls?: {at: number; list: number[]};
   /** It has driven on its wheels. */
   drove: boolean;
   /** No engine aboard has anything left to burn, as last looked at. */
@@ -213,6 +244,15 @@ interface Memory {
   mapOpened?: boolean;
   /** Since when (flight time) it is out of the way it flew, or back in it: a rocket that turns over on its way up. */
   tumble?: Overturn;
+  /** What first went wrong in the air, whenever that was: it gave way, or turned over; and when (performance.now()) that was seen. */
+  loss?: {cause: Cause; seen: number; cut: boolean};
+  /** How it does as a shot has been asked for. */
+  judged?: boolean;
+  /** Coming down on a moon, as last seen; and that its nearest point was told. */
+  sinks?: boolean;
+  passed?: boolean;
+  /** It is, or was about to be, a shot over the ground. */
+  far?: boolean;
   /** The way to turn has been shown since then (flight time). */
   turnTold?: number;
   /** The speed at which its wing breaks, for its parts and mass; and since when it was told to be near it. */
@@ -241,6 +281,7 @@ function memory(f: Flight): Memory {
     m = {
       startAltitude: f.orbit?.altitude ?? 0,
       maxAltitude: null,
+      fastest: f.time < 5 ? 0 : null,
       orbited: false,
       inserting: false,
       leaving: false,
@@ -276,6 +317,7 @@ function memory(f: Flight): Memory {
       resultShown: false
     };
     memories.set(f, m);
+    beginTrack(f);
   }
   return m;
 }
@@ -355,6 +397,10 @@ function followMilestones(f: Flight, m: Memory): void {
   }
   const best = MILESTONES.findLast(k => fresh.includes(k));
   if (best && !first) m.news = {text: milestoneNews(best), since: null};
+  // (What was reached on the way to a farther goal leaves that one standing.)
+  if (fresh.includes('space')) reachedAim(['space']);
+  if (fresh.includes('orbit')) reachedAim(['space', 'orbit']);
+  if (fresh.some(k => atMoon(k)?.deed === 'landing')) reachedAim(['moon']);
   if (!m.news) return;
   // Not over a burn, and after the line that says the burn is done.
   const now = performance.now();
@@ -363,8 +409,23 @@ function followMilestones(f: Flight, m: Memory): void {
     m.news.since ??= now + (best === 'orbit' || atMoon(best)?.deed === 'orbit' || f.throttle > 0 ? 1200 : 0);
   if (m.news.since !== null && now >= m.news.since) {
     notify(m.news.text, 'milestone');
+    offerInToast('写真をとる', photograph);
     m.news = null;
   }
+}
+/** So near (m) to a moon that it fills a part of the picture. */
+const SIGHT = 600000;
+/** Past the lowest point of a pass by a moon: the moment for a picture. */
+function followPass(f: Flight, m: Memory): void {
+  const o = f.orbit,
+    moon = o && !f.landed ? satelliteById(o.bodyId) : null,
+    sinks = !!o && o.vertical < 0;
+  if (moon && o && m.sinks && !sinks && !m.passed && o.altitude < SIGHT && !state.practiceSession) {
+    m.passed = true;
+    notify(named('モナカにいちばん近い所です（高度 ', moon) + height(o.altitude) + '）', 'milestone');
+    offerInToast('写真をとる', photograph);
+  }
+  m.sinks = !!moon && sinks;
 }
 /** Seconds the nose must stay off before the air is blamed: a turn by hand needs some to settle. */
 const PUSHED_FOR = 5;
@@ -688,6 +749,7 @@ function followGoals(f: Flight, m: Memory): Pick<GuideInput, 'first' | 'car'> {
   if (fresh.length) {
     for (const g of fresh) done.add(g);
     keepGoals(done, localStorage);
+    reachedAim(fresh);
     notify(GOAL_NEWS[fresh[fresh.length - 1]], 'milestone');
   }
   return {car: kind === 'car', first: firstGoal(kind, at, done)};
@@ -755,7 +817,22 @@ function watchCollisions(): void {
 function tumbled(f: Flight, m: Memory): boolean {
   if (!f.rocketAxes || f.landed || m.orbited || (m.maxAltitude ?? 0) >= SPACE_ALTITUDE) m.tumble = undefined;
   else m.tumble = followOverturn(recordOf(f), m.tumble ?? null);
-  return !!m.tumble?.over;
+  const over = !!m.tumble?.over;
+  if (over && !m.loss) {
+    const record = recordOf(f),
+      at = f.universalTime;
+    m.loss = {
+      cause: {
+        kind: 'tumble',
+        at,
+        speed: record.at(-1)?.speed ?? 0,
+        ...(byHand(record, at) && {by: 'pull' as const})
+      },
+      seen: performance.now(),
+      cut: false
+    };
+  }
+  return over;
 }
 const TOLD_TURN = storageKey('told-turn');
 /** How long (s) after lift-off, and how high (m), the way to turn is shown, until a turn was flown: once for a player. */
@@ -808,14 +885,16 @@ export function noneFed(f: Flight): boolean {
   const engines = f.parts.filter(p => spec(p).thrust && spec(p).thrustMedium !== 'water');
   if (!engines.length || f.lastThrust > 0) return false;
   const without = new Set(unfedEngines(f.parts, f.fuel).map(p => p.id));
-  return engines.every(p => without.has(p.id));
+  // (One whose tank is burnt out lacks no tank.)
+  return engines.every(p => without.has(p.id) && !(f.started && f.networks.network.get(p.id)?.tanks.length));
 }
 /** Told to burn, and none of the engines that are lit gets any fuel. */
 const unfed = (f: Flight): boolean => {
   if (!f.started || !(f.throttle > 0) || f.lastThrust > 0 || f.crashed) return false;
   const lit = f.parts.filter(p => spec(p).thrust && spec(p).thrustMedium !== 'water' && f.active.has(p.id)),
     without = new Set(unfedEngines(f.parts, f.fuel).map(p => p.id));
-  return lit.length > 0 && lit.every(p => without.has(p.id));
+  // (One whose tank is burnt out lacks no tank.)
+  return lit.length > 0 && lit.every(p => without.has(p.id) && !f.networks.network.get(p.id)?.tanks.length);
 };
 /** The screws are told to turn, and none of them is in the water the craft floats on. */
 const screwsDry = (f: Flight): boolean => {
@@ -831,6 +910,58 @@ function tooHeavy(f: Flight, m: Memory): GuideInput['tooHeavy'] {
   else m.heavySince ??= f.time;
   return m.heavySince !== null && f.time - m.heavySince >= COMES_UP ? held : null;
 }
+/** How long (ms) it is said that something gave way: long enough to be read, whatever the time warp. */
+const LOSS_SAID = 15000;
+/** What has just gone wrong, why, and what became of the thrust. */
+const lossText = ({cause, cut}: NonNullable<Memory['loss']>): string =>
+  tellCause(cause).replace(/。$/, '') + (cut ? ' · そのとき推力は0%になりました' : '');
+/** Air that pushes so hard (Pa) breaks what is laid over in it. */
+const HARD_AIR = 20000;
+/** How the craft that flies is held for the farthest it bears; null for one who is not after distance, or while that is not known. */
+function shotWay(f: Flight, m: Memory, wanted: Aim | null | undefined): Way | null {
+  const parts = state.lastLaunch?.design.parts;
+  if (!parts || !f.rocketAxes || state.practiceSession || m.orbited || m.loss) return null;
+  if (wanted !== 'far' && (wanted || formerOf(m).thrown < AFTER_DISTANCE)) return null;
+  const now = reckoned(parts);
+  if (!now) reckon(parts, {than: 0});
+  const best = now?.verdict?.best;
+  return best && !now.verdict?.rough && best.range < Infinity ? best : null;
+}
+const BENT = storageKey('told-bend');
+/** How long (s) after lift-off it is said, once for a player, how a rocket is bent. */
+const BEND_TIP = {from: 3, to: 14};
+function bendTip(f: Flight): boolean {
+  if (!f.rocketAxes || f.time < BEND_TIP.from || f.time > BEND_TIP.to || autopilotFlying()) return false;
+  try {
+    if (localStorage.getItem(BENT)) return false;
+    if (f.time > BEND_TIP.to - 1) localStorage.setItem(BENT, '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** What the goal line has to know of one who is after distance. */
+function shooting(f: Flight, m: Memory, wanted: Aim | null | undefined): Partial<GuideInput> {
+  const way = shotWay(f, m, wanted);
+  const {best, thrown} = formerOf(m),
+    often = thrown >= AFTER_DISTANCE || wanted === 'far';
+  return {
+    ...(often && best.distance !== undefined && {farBefore: best.distance}),
+    ahead: fallAhead(f)?.distance ?? null,
+    ...(often && {shutNow: shutNow(f, m, way), shooter: true}),
+    ...(way && {
+      shotWay: {
+        lean: way.lean,
+        throttle: way.throttle,
+        now: f.throttle,
+        ...(way.stop !== undefined && {stop: way.range}),
+        steer: steerOf(f, way.lean),
+        fast: 0.5 * (f.telemetry.atmosphere?.density ?? 0) * (f.telemetry.surfaceSpeed ?? 0) ** 2 > HARD_AIR
+      }
+    }),
+    shot: wanted === 'far' || (often && !wanted && !withChute(f))
+  };
+}
 function guideInput(f: Flight, touch: boolean): GuideInput {
   const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
     m = memory(f),
@@ -839,6 +970,8 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     push = f.telemetry.engineForce?.length() ?? 0,
     thrusting = push > 1,
     reachesOrbit = orbitReach(f),
+    wanted = aimOf(),
+    best = shotWay(f, m, wanted),
     engineReady = f.parts.some(
       p =>
         spec(p).thrust &&
@@ -856,19 +989,26 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
       reachesOrbit,
       uprightTo: straightUp(f)?.leanFrom,
       ...figures,
+      ...(!forOrbit(wanted) && !m.leaving && {reachesOrbit: false}),
       inserting: m.inserting,
       dry: isDry({thrusting, engineReady, nextStage, stageAbove: figures.stageAbove}),
       throttled: f.throttle === 0,
       ...(m.leaving && !f.landed && !f.telemetry.groundContact
         ? {programme: MOON_CLIMB, guided: moonClimb(f, thrusting)}
-        : {})
+        : {}),
+      ...(best && {programme: shotClimb(best.lean, shotCourse(f)), reachesOrbit: true, uprightTo: undefined})
     };
-  const tilt = T.MathUtils.radToDeg(
-      new T.Vector3(0, 1, 0).applyQuaternion(f.q).angleTo(bodyUp(f.pos, f.universalTime))
-    ),
+  // (Counted from the straight up of its start only while it burns: far off the ground has turned away under it.)
+  countLeanFrom(f, (best && thrusting && m.leant?.up) || null);
+  const tilt = leanOf(f),
     steering = climbSteering(f, climb, touch, m.named),
     correcting = (m.correcting = judge(climbAim(climb), tilt, steering.heading, m.correcting) !== 'good');
   const powerless = !thrusting && !engineReady && !figures.stageAbove && !solidUnspent(f);
+  // Nothing is left to burn anywhere: an open throttle is no thrust, and holds the fast time up for nothing.
+  if (powerless && f.started && f.throttle > 0 && f.fuelRatio < 0.0005 && f.parts.some(p => spec(p).thrust)) {
+    f.throttle = 0;
+    updateFlightControls(document, f);
+  }
   m.powerless = powerless;
   return {
     rocket: f.rocketAxes,
@@ -890,6 +1030,14 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
       cruisePanel.active ||
       dockingPilot.active,
     ...climb,
+    reachesOrbit,
+    aim: wanted,
+    passed: isAway,
+    ...(f.rocketAxes && !state.practiceSession && shooting(f, m, wanted)),
+    sas: f.sas ? f.sasMode : undefined,
+    flown: m.flew,
+    floating: f.afloat && isCar(f) && !f.parts.some(p => spec(p).thrustMedium === 'water'),
+    bendTip: bendTip(f),
     speed: f.telemetry.surfaceSpeed ?? 0,
     powerless,
     returnsAlone: !powerless || !withChute(f) || returnsByChute(f, m),
@@ -947,6 +1095,8 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     mapSeen: m.mapSeen,
     mapOpened: m.mapOpened,
     tumbled: tumbled(f, m),
+    ...(m.loss?.cause.kind === 'load' &&
+      performance.now() - m.loss.seen < LOSS_SAID && {loss: lossText(m.loss)}),
     turnTip: turnTip(f, m),
     tooFast: tooFast(f, m),
     unfed: unfed(f),
@@ -1016,6 +1166,8 @@ const flewOn = (failed: number, flying: number | undefined): boolean =>
 const NARROW = 1400;
 const MOMENT_TIP =
   '時間を進め、手前で1倍へ戻します。もう一度押すか、時間倍率を変えると止まります。操縦キーを押している間は1倍です';
+/** What the player is out for; undefined on a practice, which has a goal of its own. */
+const aimOf = (): Aim | null | undefined => (state.practiceSession ? undefined : aim());
 const firing = (f: Flight): boolean => (f.telemetry.engineForce?.lengthSq() ?? 0) > 1;
 /** How a craft hangs under its parachutes: null while none carries it. */
 function chuteFall(f: Flight): {open: boolean; falling: number} | null {
@@ -1033,21 +1185,26 @@ function foreseen(m: Memory): Set<string> {
     ...(m.craft === 'aircraft' ? ailsOf(parts).map(a => a.id) : [])
   ]);
 }
-/** What this flight has taught about its design; nothing on a practice, and of a craft that did not leave from here. */
-function learn(f: Flight, m: Memory, {fromHome}: GuideInput, cause: Cause | null): Lesson | null {
+/** What this flight tells of its design; nothing on a practice, and of a craft that did not leave from here. */
+function flownBy(
+  f: Flight,
+  m: Memory,
+  {fromHome}: GuideInput,
+  cause: Cause | null
+): {flown: Flown; of: ReadonlySet<string>} | null {
   const last = state.lastLaunch,
     broke = cause?.broke ?? firstFailure(f);
   // (Hit by its own stage: that is no matter of the design.)
   if (!last || state.practiceSession || !canRevert() || broke?.origin) return null;
   const parts = last.design.parts;
-  return learnFrom(
-    {
+  return {
+    flown: {
       rocket: m.craft === 'rocket' && fromHome && !m.reached?.size,
       flew: m.flew,
       cause: cause && {
         kind: cause.kind,
         byHand: cause.kind === 'tumble' && !!cause.by,
-        what: tellCause(cause, m.craft ?? 'other').what
+        what: tellCause(cause)
       },
       failure: broke && {
         type: broke.type,
@@ -1057,10 +1214,160 @@ function learn(f: Flight, m: Memory, {fromHome}: GuideInput, cause: Cause | null
       },
       chuteUsed: m.chuteUsed,
       maxAltitude: m.maxAltitude ?? 0,
+      ...(wasThrown(f, m, !!broke) && {
+        thrown: {distance: comeSoFar(f)?.distance ?? 0, before: formerOf(m).last.distance}
+      }),
       mass: weightOf(parts).mass
     },
-    new Set(parts.map(p => p.id))
+    of: new Set(parts.map(p => p.id))
+  };
+}
+/** The wing of the design that broke, and whether it has a tank to make longer: what the hall can change after this. */
+function changeable(failure: {type: string; partId: string} | null): {
+  design: boolean;
+  tank: boolean;
+  wing?: string;
+} {
+  const last = state.lastLaunch;
+  if (!last || !canRevert()) return {design: false, tank: false};
+  const {parts} = last.design,
+    id = failure ? last.origins.get(failure.partId) : undefined,
+    part = parts.find(p => p.id === id);
+  return {
+    design: true,
+    tank: parts.some(p => p.shape?.kind === 'body' && !!spec(p).fuel),
+    ...(part && spec(part).wing && {wing: part.id})
+  };
+}
+/** The kind of craft whose flights are compared. */
+const kindOfCraft = (m: Memory) => m.craft ?? 'other';
+/** What such flights came to before this one. */
+function formerOf(m: Memory): Former {
+  // (Which kind of craft it is shows at the first look round.)
+  if (!m.craft) return {last: {}, best: {}, thrown: 0};
+  if (!m.former)
+    try {
+      m.former = formerFlights(kindOfCraft(m), localStorage);
+    } catch {
+      m.former = {last: {}, best: {}, thrown: 0};
+    }
+  return m.former;
+}
+/** After distance: he has said so, has shot far before, or this one went far (or was about to) with nothing to slow it. */
+function shootsFar(f: Flight, m: Memory): boolean {
+  if (kindOfCraft(m) !== 'rocket' || m.orbited || m.chuteUsed || state.practiceSession) return false;
+  if (aim()) return aim() === 'far';
+  m.far ||=
+    formerOf(m).thrown > 0 || Math.max(comeSoFar(f)?.distance ?? 0, fallAhead(f)?.distance ?? 0) > THROWN;
+  return m.far;
+}
+/** The judgement of its design is asked for on the way: the card has it by the time it comes down. */
+function askJudgement(f: Flight, m: Memory): void {
+  const parts = state.lastLaunch?.design.parts;
+  if (m.judged || !parts || !m.flew || !canRevert() || !shootsFar(f, m)) return;
+  m.judged = true;
+  reckon(parts, {than: 0});
+}
+/** What would have carried it farther, most first, by the design it was; while that is worked out, that it is. */
+function fartherWishes(m: Memory, went: number): FarWish[] {
+  const parts = state.lastLaunch?.design.parts,
+    now = parts && reckoned(parts);
+  if (!parts || !canRevert()) return [];
+  if (!now?.verdict || now.verdict.rough || (!now.done && !now.better?.length))
+    return [{how: PENDING, label: ''}];
+  // (What is known already is told; more may come.)
+  if (!now.done)
+    return [...farWishes(now.verdict, now.better, went, leantBy(m)).slice(0, 1), {how: PENDING, label: ''}];
+  return farWishes(now.verdict, now.better, went, leantBy(m));
+}
+const PENDING = '計算中…';
+/** How far from straight up it was held while it burnt (degrees). */
+const leantBy = (m: Memory): number | null =>
+  m.leant && m.leant.time > 3 ? m.leant.sum / m.leant.time : null;
+/** A part that has given way to the air is noted as it does. */
+function followBreaks(f: Flight, m: Memory): void {
+  if (m.loss?.cause.kind === 'load' || f.landed || f.telemetry.groundContact) return;
+  const event = f.failureEvents.find(e => e.cause === 'structural' && !e.origin);
+  if (event)
+    m.loss = {
+      // (What turned over first and then broke has turned over.)
+      cause: m.loss && m.loss.cause.at < event.time - 0.5 ? m.loss.cause : brokeInAir(recordOf(f), event),
+      seen: performance.now(),
+      cut: f.throttle === 0
+    };
+}
+/** Below this height (m) nobody shuts the engine of a shot; and so far (m) it has to carry by then. */
+const SHUT_FROM = 25000,
+  SHUT_WORTH = 100000,
+  /** While it turns faster (rad/s) the place where it comes down says nothing. */
+  SHUT_TURNS = 0.1;
+/** The moment to shut the engine of a shot: it carries as far as was reckoned, or every second more brings it down nearer. */
+function shutNow(f: Flight, m: Memory, way: Way | null): number | null {
+  if (!m.most || m.most.distance < SHUT_WORTH || !(f.lastThrust > 0) || (f.orbit?.altitude ?? 0) < SHUT_FROM)
+    return null;
+  const ahead = fallAhead(f)?.distance ?? null;
+  return ahead === null ||
+    (f.omega.length() < SHUT_TURNS && pastItsBest(m.falls?.list ?? [])) ||
+    (way?.stop !== undefined && ahead >= way.range)
+    ? (ahead ?? Infinity)
+    : null;
+}
+/** That it burnt past the moment that would have carried it farthest, and what came of that; '' where it did not. */
+function pastBest(f: Flight, m: Memory, went: number | undefined): string {
+  if (!m.most || m.orbited || !went || went > m.most.distance * 0.7) return '';
+  const turned = Math.round((f.time / PRIMARY_ROTATION_PERIOD) * 360);
+  return (
+    '高度 ' +
+    height(m.most.height) +
+    ' でエンジンを止めていれば、' +
+    kilometres(m.most.distance) +
+    ' 先でした。そのあとも噴いて 高度 ' +
+    height(m.maxAltitude ?? 0) +
+    (turned >= 30
+      ? ' まで上がり、落ちてくるまでに 母星が ' + turned + '° 回りました。'
+      : ' まで上がりました。')
   );
+}
+/** How the nose is held on the way up through the air, against the straight up of the start. */
+function followLean(f: Flight, m: Memory): void {
+  if (!f.rocketAxes || !f.orbit || f.orbit.bodyId !== 'planet') return;
+  if (!m.leant) {
+    if (f.time < 5) m.leant = {up: bodyUp(f.pos, f.universalTime), sum: 0, time: 0, at: f.time};
+    return;
+  }
+  const passed = f.time - m.leant.at;
+  m.leant.at = f.time;
+  if (passed > 0 && passed < 30 && f.lastThrust > 0 && (f.telemetry.surfaceSpeed ?? 0) > 60) {
+    m.leant.sum +=
+      T.MathUtils.radToDeg(new T.Vector3(0, 1, 0).applyQuaternion(f.q).angleTo(m.leant.up)) * passed;
+    m.leant.time += passed;
+    const ahead = (f.orbit.altitude ?? 0) > SHUT_FROM ? fallAhead(f) : null,
+      falls = (m.falls ??= {at: f.time, list: []});
+    if (ahead && f.time - falls.at >= 1) {
+      falls.at = f.time;
+      falls.list.push(ahead.distance);
+    }
+    if (ahead && ahead.distance > (m.most?.distance ?? 0))
+      m.most = {distance: ahead.distance, height: f.orbit.altitude};
+  }
+}
+/** Shot far off and hit, with nothing to slow it: what one does who is after distance. */
+const wasThrown = (f: Flight, m: Memory, hit: boolean): boolean =>
+  hit && kindOfCraft(m) === 'rocket' && !m.orbited && !m.chuteUsed && (comeSoFar(f)?.distance ?? 0) > THROWN;
+/** How far from its start over the ground, how fast at the most, and how fast at the end. */
+function figuresAtEnd(f: Flight, m: Memory, failure: {cause: string; speed: number; time: number} | null) {
+  const record = recordOf(f),
+    home = f.orbit?.bodyId === 'planet',
+    // (What came down and rolls or lies there has its last speed in the air behind it.)
+    end = failure ? record.findLast(k => k.at <= failure.time) : (record.findLast(k => !k.ground) ?? null);
+  return {
+    ...comeSoFar(f),
+    ...(m.fastest !== null && {
+      fastest: Math.max(m.fastest, failure?.cause === 'impact' ? failure.speed : 0)
+    }),
+    ...(failure?.cause === 'impact' ? {last: failure.speed} : end ? {last: end.speed} : {}),
+    onWater: home && overWater(f.pos, f.universalTime)
+  };
 }
 export function mountFlightFlow(): void {
   watchCollisions();
@@ -1068,17 +1375,33 @@ export function mountFlightFlow(): void {
     goal = document.createElement('div'),
     goalText = document.createElement('span'),
     goalAction = document.createElement('button'),
+    goalTake = document.createElement('button'),
+    goalLeave = document.createElement('button'),
     momentWarp = document.createElement('button'),
     card = document.createElement('section'),
     restart = document.createElement('button');
   goal.id = 'flightGoal';
   goal.setAttribute('role', 'status');
   goal.hidden = true;
-  goalAction.hidden = momentWarp.hidden = true;
+  goalAction.hidden = goalTake.hidden = goalLeave.hidden = momentWarp.hidden = true;
+  goalTake.className = 'take';
+  goalTake.textContent = 'めざす';
+  goalTake.title = '目標にして、あとどれだけかを数えます';
+  goalLeave.className = 'leave';
+  goalLeave.textContent = '×';
+  goalTake.onclick = () => {
+    if (offeredAim) takeAim(offeredAim);
+    goalTake.blur();
+  };
+  goalLeave.onclick = () => {
+    const now = offeredAim ?? aim();
+    if (now) putAway(now);
+    goalLeave.blur();
+  };
   momentWarp.id = 'nextMoment';
   goal.append(goalText);
   mountRunwaySign(goal, hud);
-  goal.append(goalAction, momentWarp);
+  goal.append(goalTake, goalAction, momentWarp, goalLeave);
   card.id = 'flightResult';
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', '飛行の結果');
@@ -1113,7 +1436,12 @@ export function mountFlightFlow(): void {
     const {offered, viewed} = memory(f);
     if (offered) viewed.add(offered);
   });
-  let goalRun: (() => void) | null = null;
+  /** Draws the card anew once what it waits for is known. */
+  let renew: (() => void) | null = null;
+  onReckoned(() => renew?.());
+  let goalRun: (() => void) | null = null,
+    offeredAim: Aim | null = null;
+  onAim(refreshInstruments);
   /** Why an offer could not begin, and until when (performance.now()) the line says so. */
   let refused: {text: string; until: number} | null = null;
   const begin = (panel: {begin(): string}, yes: string, no: string) => {
@@ -1145,11 +1473,17 @@ export function mountFlightFlow(): void {
             landing: '着陸アシスト',
             home: '自動で帰る',
             moon: '自動で着陸',
-            back: '戻って直す',
+            back: '戻って変える',
             stranded: document.body.classList.contains('touch') ? 'できること' : 'これからできること'
           }[action]
         : '';
-    if (goal.hidden !== !text) goal.hidden = !text;
+    if (goal.hidden !== !(text || label)) goal.hidden = !(text || label);
+    offeredAim = status ? null : (shown?.offer ?? null);
+    if (goalTake.hidden !== !offeredAim) goalTake.hidden = !offeredAim;
+    // What was taken can be left again, as what is offered can be put away.
+    const leave = !!text && !status && !state.practiceSession && (!!offeredAim || !!aim());
+    if (goalLeave.hidden !== !leave) goalLeave.hidden = !leave;
+    setTitle(goalLeave, offeredAim ? 'しまう（組立棟の「?」でまた出せます）' : 'この目標をやめる');
     setText(goalText, text);
     if (goal.classList.contains('done') !== !!shown?.done) goal.classList.toggle('done', !!shown?.done);
     if (goalAction.hidden !== !label) goalAction.hidden = !label;
@@ -1158,7 +1492,11 @@ export function mountFlightFlow(): void {
     // A press begins it: the pilot takes over at once, and the window with its numbers opens beside the flight.
     goalRun =
       action === 'ascent'
-        ? () => begin(flightPanels().orbitalPanel, '自動で軌道へ向かいます', '自動で軌道へは行けません')
+        ? () => {
+            // (Who asks for the way into an orbit is out for one.)
+            if (!forOrbit(aimOf()) && !satelliteById(state.flight?.orbit?.bodyId)) takeAim('orbit');
+            begin(flightPanels().orbitalPanel, '自動で軌道へ向かいます', '自動で軌道へは行けません');
+          }
         : action === 'landing'
           ? () =>
               begin(
@@ -1299,7 +1637,7 @@ export function mountFlightFlow(): void {
       return;
     }
     if (why?.id && last)
-      teach({id: why.id, text: why.text, label: '', parts: []}, new Set(last.design.parts.map(p => p.id)));
+      teach({id: why.id, text: why.text, parts: []}, new Set(last.design.parts.map(p => p.id)));
     requestRevert(revert);
   };
   /** Home is out of reach: every way on, none of them a loss. */
@@ -1307,10 +1645,10 @@ export function mountFlightFlow(): void {
     const f = state.flight;
     if (!f) return;
     askChoice(
-      'この機体は、母星へ帰る燃料がもうありません',
+      '残りの燃料は、母星へ帰る分より少なくなりました',
       [
         'このまま宇宙に残せます。飛びつづけて、あとから追跡施設で見たり、燃料を積んだ別の機体でむかえに行ったりできます。',
-        'つぎの機体は、タンクをもう1本。'
+        '帰ってきたいなら、つぎの機体にタンクをもう1本。'
       ],
       [
         {
@@ -1324,7 +1662,41 @@ export function mountFlightFlow(): void {
       ]
     );
   };
-  const showResult = (f: Flight, outcome: Outcome, lesson: Lesson | null) => {
+  /** The wishes, each with what would serve it and, where a press can do it, its button. */
+  const wishRows = (wishes: readonly Wish[], pick: (wish: Wish) => void): HTMLElement => {
+    const list = document.createElement('ul');
+    list.className = 'wishes';
+    for (const wish of wishes) {
+      const row = document.createElement('li'),
+        words = document.createElement('span'),
+        how = document.createElement('b');
+      words.textContent = wish.wish + ' → ';
+      how.textContent = wish.how;
+      words.append(how);
+      row.append(words);
+      if (wish.label) {
+        const b = document.createElement('button');
+        b.textContent = wish.label;
+        b.title = wish.aim
+          ? '次の飛行の目標にします'
+          : '組立棟に戻って変えます。作った機体の設計はそのまま残っています';
+        b.onclick = () => {
+          if (wish.aim) {
+            takeAim(wish.aim);
+            b.disabled = true;
+            b.textContent = '目標にしました';
+            return;
+          }
+          card.hidden = true;
+          pick(wish);
+        };
+        row.append(b);
+      }
+      list.append(row);
+    }
+    return list;
+  };
+  const showResult = (f: Flight, outcome: Outcome, pick: (wish: Wish) => void) => {
     const title = document.createElement('h2'),
       actions = document.createElement('div'),
       close = document.createElement('button');
@@ -1336,10 +1708,23 @@ export function mountFlightFlow(): void {
       p.textContent = line;
       card.append(p);
     }
-    if (lesson && outcome.kind !== 'crashed') {
-      const p = document.createElement('p');
-      p.textContent = lesson.text;
-      card.append(p);
+    if (outcome.figures.length) {
+      const figures = document.createElement('dl');
+      for (const [label, value, note] of outcome.figures) {
+        const cell = document.createElement('div'),
+          name = document.createElement('dt'),
+          figure = document.createElement('dd');
+        name.textContent = label;
+        figure.textContent = value;
+        cell.append(name, figure);
+        if (note) {
+          const beside = document.createElement('small');
+          beside.textContent = note;
+          cell.append(beside);
+        }
+        figures.append(cell);
+      }
+      card.append(figures);
     }
     const pictures = outcome.kind === 'crashed' && surveyRow(f);
     if (pictures) card.append(pictures);
@@ -1359,29 +1744,26 @@ export function mountFlightFlow(): void {
     const onward = outcome.kind !== 'crashed' && !!satelliteById(f.orbit?.bodyId);
     // Down whole at home: only recovered does the flight stand in the operations record as one that came back.
     const recover = outcome.kind !== 'crashed' && f.orbit?.bodyId === 'planet' && !state.practiceSession;
-    // What would help stands ready in the hall (first-build.ts): on the way there the craft itself is not lost.
-    if (lesson)
-      add(
-        lesson.label,
-        () =>
-          recover ? requestRecovery($('#toCenter', 'button')) : requestRevert(revert, lesson.id === 'torn'),
-        true
-      ).title = '組立棟に戻って直します。作った機体の設計はそのまま残っています';
+    // What serves a wish stands ready in the hall (first-build.ts): on the way there the craft itself is not lost.
+    if (outcome.wishes.length)
+      card.append(
+        wishRows(outcome.wishes, wish => {
+          pick(wish);
+          if (recover) requestRecovery($('#toCenter', 'button'));
+          else requestRevert(revert, wish.id === 'torn');
+        })
+      );
     if (recover)
-      add(RECOVER, () => requestRecovery($('#toCenter', 'button')), !lesson).title =
+      add(RECOVER, () => requestRecovery($('#toCenter', 'button')), true).title =
         '機体を引きとって組立棟へ。軌道や衛星からの帰還は、回収すると運用記録に残ります';
     if (onward) add('飛行をつづける', () => {}, true);
     else if (canRestart(f))
-      add(
-        'もう一度（' + launchSiteName(f.environment) + 'から）',
-        () => requestRestart(restart),
-        !recover && !lesson
-      );
+      add('もう一度（' + launchSiteName(f.environment) + 'から）', () => requestRestart(restart), !recover);
     if (canRevert()) add(REVERT, () => requestRevert(revert, true)).title = revert.title;
     add(
       canRevert() || recover ? KEEP : '組立棟へ',
       () => requestLeaveFlight($('#back', 'button')),
-      !onward && !recover && !lesson && !canRestart(f)
+      !onward && !recover && !canRestart(f)
     );
     add('宇宙センターへ', () => $('#toCenter', 'button').click());
     close.className = 'resultClose';
@@ -1412,6 +1794,7 @@ export function mountFlightFlow(): void {
     if (revert.hidden !== !canRevert()) revert.hidden = !canRevert();
     followMilestones(f, m);
     followSounding(f, m);
+    followPass(f, m);
     updateSurveyDock(f, hud, !card.hidden);
     // A flight that was saved and loaded brings its greatest height along.
     m.maxAltitude = Math.max(m.maxAltitude ?? f.maxAltitude, f.orbit?.bodyId === 'sun' ? 0 : altitude);
@@ -1419,6 +1802,12 @@ export function mountFlightFlow(): void {
     // A flight that begins in the air (a drop test) has flown once it has fallen as well.
     if (!f.landed && !f.telemetry.groundContact && Math.abs(altitude - m.startAltitude) > 15) m.flew = true;
     if (!f.landed && !f.telemetry.groundContact && altitude > 30) m.flyingAt = f.universalTime;
+    if (m.fastest !== null && f.orbit?.bodyId !== 'sun')
+      m.fastest = Math.max(m.fastest, recordOf(f).at(-1)?.speed ?? 0);
+    followTrack(f);
+    followLean(f, m);
+    followBreaks(f, m);
+    askJudgement(f, m);
     followRoll(f, m);
     followHeld(f, m);
     document.body.classList.toggle('no-orbit', noOrbit(f));
@@ -1471,52 +1860,105 @@ export function mountFlightFlow(): void {
         lost = broke ? null : firstFailure(f),
         cause =
           (f.crashed || failure) && f.orbit?.bodyId === 'planet'
-            ? causeOf(recordOf(f), f.failureEvents, m.craft ?? 'other', foreseen(m))
+            ? // (A rocket says what first went wrong in the air, however long it flew on.)
+              (m.craft === 'rocket' && m.loss?.cause) ||
+              causeOf(recordOf(f), f.failureEvents, m.craft ?? 'other', foreseen(m))
             : null,
-        outcome = flightOutcome({
-          crashed: f.crashed,
-          failure: failure
-            ? {
-                type: failure.type,
-                cause: failure.cause,
-                speed: failure.speed,
-                ...(failure.origin && {origin: rammedBy(f, failure.origin)})
-              }
-            : null,
-          lost: lost
-            ? {type: lost.type, cause: lost.cause, ...(lost.origin && {origin: rammedBy(f, lost.origin)})}
-            : null,
-          shed: shed && {type: shed.type, speed: shed.speed},
-          craft: m.craft,
-          told: cause && tellCause(cause, m.craft ?? 'other'),
-          struck: struckBy(failure, m.struck),
-          // A rover that stops after a bump has not "landed": only rockets, aircraft and what dived get that card.
-          settled:
-            rest?.recoverable && (m.craft !== 'other' || greatestDepth(f) > 0)
-              ? rest.reason.startsWith('着水')
-                ? 'water'
-                : 'land'
+        figures = figuresAtEnd(f, m, failure ?? (f.crashed ? null : broke)),
+        threw = !cause && wasThrown(f, m, !!failure || f.crashed),
+        shoots = shootsFar(f, m),
+        [firstLost] = f.failureEvents.filter(e => !e.origin),
+        told = (): Outcome | null =>
+          flightOutcome({
+            crashed: f.crashed,
+            failure: failure
+              ? {
+                  type: failure.type,
+                  cause: failure.cause,
+                  speed: failure.speed,
+                  ...(failure.origin && {origin: rammedBy(f, failure.origin)})
+                }
               : null,
-          flew: m.flew,
-          reached: m.reached ?? new Set(),
-          atSun: f.orbit?.bodyId === 'sun',
-          onMoon: satelliteById(f.orbit?.bodyId),
-          ...(m.sounding && m.sounding.stood > 0 && {worked: {...m.sounding, longest: m.longest ?? 0}}),
-          hotAir: !!f.orbit && hotGround(f.orbit.body) && altitude < f.orbit.body.atmosphereTop,
-          maxAltitude: m.maxAltitude ?? 0,
-          maxDepth: greatestDepth(f),
-          time: f.time,
-          chute: fleet(f).some(v => v.parts.some(p => spec(p).parachute)),
-          chuteUsed: m.chuteUsed,
-          ...(m.craft === 'aircraft' && f.environment === 'runway' && {next: goalAfter(doneGoals())}),
-          ...(rest?.recoverable && input.rocket
-            ? {place: placeText(touchedDown(f, landingHere(f).target))}
-            : {})
-        });
+            lost: lost
+              ? {type: lost.type, cause: lost.cause, ...(lost.origin && {origin: rammedBy(f, lost.origin)})}
+              : null,
+            shed: shed && {type: shed.type, speed: shed.speed},
+            craft: m.craft ?? 'other',
+            told: cause && tellCause(cause),
+            cause: cause && {kind: cause.kind, byHand: cause.kind === 'tumble' && !!cause.by},
+            ...changeable(m.loss?.cause.broke ?? failure),
+            ...figures,
+            ...(!m.orbited && {former: formerOf(m)}),
+            first: firstLost && {type: firstLost.type, cause: firstLost.cause},
+            ...(shoots && {
+              far: fartherWishes(m, figures.distance ?? 0),
+              past: pastBest(f, m, figures.distance),
+              shoots: formerOf(m).thrown >= AFTER_DISTANCE || aim() === 'far',
+              ...(cause?.kind === 'tumble' && {press: lastPress(recordOf(f), cause.at)})
+            }),
+            aim: aim(),
+            struck: struckBy(failure, m.struck),
+            // A rover that stops after a bump has not "landed": only rockets, aircraft and what dived get that card.
+            settled:
+              rest?.recoverable && (m.craft !== 'other' || greatestDepth(f) > 0)
+                ? rest.reason.startsWith('着水')
+                  ? 'water'
+                  : 'land'
+                : null,
+            flew: m.flew,
+            reached: m.reached ?? new Set(),
+            atSun: f.orbit?.bodyId === 'sun',
+            onMoon: satelliteById(f.orbit?.bodyId),
+            ...(m.sounding && m.sounding.stood > 0 && {worked: {...m.sounding, longest: m.longest ?? 0}}),
+            hotAir: !!f.orbit && hotGround(f.orbit.body) && altitude < f.orbit.body.atmosphereTop,
+            maxAltitude: m.maxAltitude ?? 0,
+            maxDepth: greatestDepth(f),
+            time: f.time,
+            chute: fleet(f).some(v => v.parts.some(p => spec(p).parachute)),
+            chuteUsed: m.chuteUsed,
+            ...(m.craft === 'aircraft' && f.environment === 'runway' && {next: goalAfter(doneGoals())}),
+            ...(rest?.recoverable && input.rocket
+              ? {place: placeText(touchedDown(f, landingHere(f).target))}
+              : {})
+          }),
+        outcome = told();
       if (outcome) {
         m.resultShown = true;
         m.endShown = outcome.kind === 'crashed';
-        showResult(f, outcome, learn(f, m, input, cause));
+        const former = formerOf(m);
+        if (threw && figures.distance !== undefined && figures.distance > (former.best.distance ?? 0))
+          reachedAim(['far']);
+        if (!state.practiceSession && m.flew && !m.orbited && f.orbit?.bodyId === 'planet')
+          keepFlight(
+            kindOfCraft(m),
+            {
+              distance: figures.distance,
+              height: m.maxAltitude ?? 0,
+              ...(outcome.kind === 'crashed' && {speed: figures.last})
+            },
+            // (One who shoots goes on shooting, though this one was lost.)
+            threw || shoots,
+            former,
+            localStorage
+          );
+        const about = flownBy(f, m, input, cause),
+          lesson = about && learnFrom(about.flown, about.of);
+        const show = (now: Outcome) =>
+          showResult(f, now, wish => {
+            if (!about || !wish.id) return;
+            const own = lesson?.id === wish.id ? lesson : lessonFrom(about.flown, wish.id, wish.parts);
+            teach(wish.id === 'far' ? {...own, parts: wish.parts ?? []} : own, about.of, true);
+          });
+        show(outcome);
+        // What would carry it farther may still be worked out: it comes to the card that stands.
+        renew = outcome.wishes.some(w => w.how === PENDING)
+          ? () => {
+              const now = card.hidden || state.flight !== f ? null : told();
+              if (now?.wishes.some(w => w.how === PENDING)) return;
+              renew = null;
+              if (now) show(now);
+            }
+          : null;
       }
     }
     // Flying on after a landing closes its card and lets the next landing show one.

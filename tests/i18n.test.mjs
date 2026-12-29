@@ -131,8 +131,8 @@ test('sentences of the hall put together from pieces read as English, with one a
       '7部品 × 3組 → ＋21部品': '7 parts × 3 sets → +21 parts',
       '押すと、いちばん下に、長さ 0.9 m のフィンを4枚': 'Press: Four 0.9 m fins at the bottom',
       '押すと、下のフィンを 1.50 倍に': 'Press: The lower fins 1.50 times as large',
-      '下のフィンを 1.50 倍に：なおしました（Ctrl+Z で戻せます）':
-        'The lower fins 1.50 times as large: done (Ctrl+Z undoes it)',
+      '下のフィンを 1.50 倍に：変えました（Ctrl+Z で戻せます）':
+        'The lower fins 1.50 times as large: changed (Ctrl+Z undoes it)',
       選んだ1部品: 'Selected: 1 part',
       '対称の数を 3 にしました · 31 → 38部品': 'Copies in the set: 3 · 31 → 38 parts',
       '削除 · 4部品': 'Delete · 4 parts',

@@ -54,10 +54,10 @@ test('without a main wing no margin reads as good', () => {
     left = next;
   }
   const v = verdict(left, 2.34);
-  assert.deepEqual(verdictText(v), {ok: false, text: '主翼が足りない'});
+  assert.deepEqual(verdictText(v), {ok: false, text: '主翼が小さい'});
   assert.deepEqual(verdictText({...v, margin: 0.2, slowest: WINGLESS + 1}), {
     ok: false,
-    text: '主翼が足りない'
+    text: '主翼が小さい'
   });
 });
 test('neutral and unstable say that they speak of fore and aft', () => {

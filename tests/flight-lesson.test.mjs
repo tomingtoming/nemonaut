@@ -47,7 +47,7 @@ test('too fast under the parachute: the figure is said, and the parachutes offer
     {...flown, maxAltitude: 145000, failure: {type: 'engine', cause: 'impact', speed: 9.2, part: 'e'}},
     null
   );
-  assert.deepEqual([lesson.id, lesson.text], ['hard', '着地の秒速 9 m は、速すぎました']);
+  assert.deepEqual([lesson.id, lesson.text], ['hard', '秒速 9 m で着地しました']);
   const parts = whole();
   assert.ok(!parts.some(p => spec(p).decoupler));
   assert.ok(touchdownSpeed(parts, PRIMARY) > HARD);
@@ -62,9 +62,9 @@ test('too fast under the parachute: the figure is said, and the parachutes offer
 test('short of space: told beside the flight before, and a longer tank takes it further', () => {
   assert.equal(
     lessonOf(flown, {maxAltitude: 145000, mass: 4680}).text,
-    '宇宙には届きませんでした（最高 61 km、前の飛行は 145 km）。前より 0.3 t 重い機体です'
+    '高度 61 km まで上がりました（その前は 145 km）。前より 0.3 t 重い機体です'
   );
-  assert.equal(lessonOf(flown, null).text, '宇宙には届きませんでした（最高 61 km）');
+  assert.equal(lessonOf(flown, null).text, '高度 61 km まで上がりました');
   assert.equal(lessonOf({...flown, maxAltitude: 145000}, null), null);
   assert.equal(lessonOf({...flown, rocket: false}, null), null);
   const parts = whole(),
@@ -74,7 +74,7 @@ test('short of space: told beside the flight before, and a longer tank takes it 
   assert.ok(stagePerformance(made, undefined, null)[0].seaTwr >= 1.25);
   assert.ok(dv(made) > dv(parts) || !dv(parts));
 });
-test('a fin that broke is made shorter and thicker, with its counterparts', () => {
+test('a rocket fin that broke is made larger and thicker, with its counterparts: shorter it would not hold the craft', () => {
   const parts = whole(),
     fin = parts.find(p => p.shape?.kind === 'wing'),
     lesson = lessonOf(
@@ -86,14 +86,14 @@ test('a fin that broke is made shorter and thicker, with its counterparts', () =
     now = made.filter(p => p.shape?.kind === 'wing');
   assert.equal(now.length, 4);
   for (const p of now) {
-    assert.ok(p.shape.span < fin.shape.span * 0.8);
+    assert.ok(p.shape.span > fin.shape.span * 1.2);
     assert.ok(p.shape.thick[0] > fin.shape.thick[0]);
   }
 });
 test('a lesson stands beside the craft it was about, once', () => {
   learnFrom({...flown, maxAltitude: 145000}, new Set(['a']));
   assert.equal(lessonFor([{id: 'a'}]), null);
-  assert.match(learnFrom(flown, new Set(['a', 'b'])).text, /前の飛行は 145 km/);
+  assert.match(learnFrom(flown, new Set(['a', 'b'])).text, /その前は 145 km/);
   assert.equal(lessonFor([{id: 'x'}]), null);
   assert.equal(lessonFor([{id: 'b'}]).id, 'short');
   forgetLesson();

@@ -12,6 +12,7 @@ import {
   turnTimeLeft
 } from './attitude-authority.js';
 import {spec} from './catalog.js';
+import {hangsFromChute} from './recovery.js';
 import type {Flight, FlightPart} from './core.js';
 import {noseOff} from './node-timing.js';
 import {formatDuration} from './orbit-plan.js';
@@ -436,11 +437,14 @@ export function attitudeWays(f: Flight, power = true): string[] {
 }
 /** The hint about an SAS that cannot hold the craft: why, and what helps. Null while the SAS does its work. */
 export function attitudeHelp(f: Flight, touch: boolean): (Prompt & {level: 'warn'}) | null {
+  // Under a parachute it hangs as it hangs: neither the SAS nor the battery matters.
+  if (hangsFromChute(f)) return null;
   const reading = attitudeReading(f);
   // Flown out of a full turn-over with four finless stacks and Surveyor: upright by the SAS at half thrust all
   // five were righted within 8 to 35 s, though the shortest and Surveyor were lost again later; at full thrust
   // four were; with the engine off all five fell to the ground.
-  if (reading?.losing)
+  // (Without thrust none of it can be done.)
+  if (reading?.losing && f.lastThrust > 0)
     return {
       key: '',
       text: touch

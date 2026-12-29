@@ -20,10 +20,18 @@ body.touch .backupList .choiceActions button{min-height:44px}
 #flightGoal.done{border-color:var(--ok);color:var(--ok)}
 #flightGoal button{padding:2px var(--s3);font-size:var(--t-sm);white-space:nowrap}
 #flightResult{position:fixed;left:50%;top:24%;transform:translateX(-50%);z-index:24;width:min(460px,92vw);padding:var(--s5);background:var(--surface-panel);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--shadow-dialog);pointer-events:auto}
-#flightResult[data-kind="crashed"]{border-color:var(--danger)}
 #flightResult[data-kind="landed"],#flightResult[data-kind="splashed"]{border-color:var(--ok)}
 #flightResult h2{margin:0 var(--s6) var(--s2) 0;font-size:var(--t-xl)}
 #flightResult p{margin:var(--s1) 0;font-size:var(--t-md);line-height:1.7;color:var(--text-2)}
+#flightResult dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:4px var(--s3);margin:var(--s2) 0;padding:var(--s2) 0;border-block:1px solid var(--line)}
+#flightResult dt{font-size:var(--t-xs);color:var(--text-3)}
+#flightResult dd{margin:0;font-size:var(--t-md);font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+#flightResult dl small{display:block;font-size:var(--t-xs);line-height:1.4;color:var(--accent-hi)}
+#flightResult .wishes{display:grid;gap:4px;margin:var(--s2) 0;padding:0;list-style:none}
+#flightResult .wishes li{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);font-size:var(--t-sm);line-height:1.5;color:var(--text-2)}
+#flightResult .wishes b{color:var(--text)}
+#flightResult .wishes button{flex:none;white-space:nowrap}
+#flightGoal .leave{padding:2px 8px;border-color:transparent;background:transparent}
 #flightResult .resultClose{position:absolute;top:var(--s2);right:var(--s2);width:36px;height:36px;padding:0;border-color:transparent;background:transparent;font-size:20px}
 .flightChecklist{list-style:none;margin:var(--s2) 0 0;padding:0;display:grid;gap:3px;font-size:var(--t-sm);line-height:1.5}
 /* Each row starts with its mark (✓ / !): a second line hangs under the words, not under the mark. */

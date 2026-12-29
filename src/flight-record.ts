@@ -95,6 +95,23 @@ export function noteMoment(f: Flight, {pull, side, auto}: {pull: number; side: n
 export const recordOf = (f: object): readonly Moment[] => records.get(f) ?? [];
 
 /** Whether a rocket has turned over in the air and does not come back, and since when it looks the other way (`Moment.at`). */
+/** A part has given way to the air: noted when it does, since the flight may go on for long after it. */
+export const brokeInAir = (record: readonly Moment[], event: FailureEvent): Cause => {
+  const hands = record.filter(m => m.at > event.time - 1.5 && m.at <= event.time),
+    most = (of: (m: Moment) => number) => Math.max(0, ...hands.map(of)),
+    speed = nearest(record, event.time)?.speed ?? event.speed;
+  return {
+    kind: 'load',
+    at: event.time,
+    speed,
+    broke: event,
+    ...(most(m => Math.max(Math.abs(m.side), Math.abs(m.pull))) > 0.4 && {by: 'roll' as const})
+  };
+};
+/** Whether it was turned by hand in the seconds before. */
+export const byHand = (record: readonly Moment[], at: number): boolean =>
+  record.filter(m => m.at > at - 5 && m.at <= at && (Math.abs(m.pull) > 0.5 || Math.abs(m.side) > 0.5))
+    .length > 10;
 export interface Overturn {
   over: boolean;
   since: number;
@@ -109,6 +126,9 @@ const LOST = {
   whirl: 2,
   /** A key belongs to what the craft does for so long (s) after it was let go. */
   hand: 1.5,
+  /** With a key held against it: so long (s), and so far off its way (degrees) for most of that. */
+  fought: 4,
+  round: 60,
   /** Its nose so far (degrees) over the horizon, a craft that is pushed upwards is climbing, however its way points. */
   nose: 20,
   back: 20,
@@ -135,15 +155,21 @@ export function followOverturn(record: readonly Moment[], was: Overturn | null):
     // (On its way to where the SAS wants it, it is asked to turn; one that whirls round is past that.)
     asked = now.strayed != null && (now.strayed < LOST.strayed || now.strayed < (before.strayed ?? 0)),
     spins = turn > LOST.whirl || (turn > LOST.turn && !asked),
+    // Hands that work against it do not hide it for long: upside down on its way down, or whirling round for seconds on end.
+    falls = now.nose < 0 && now.vertical < 0,
+    late = hands ? record.filter(m => m.at > now.at - LOST.fought) : [],
+    fought =
+      late.length > 0 &&
+      now.at - late[0].at > LOST.fought - 0.5 &&
+      late.some(m => m.nose < 0) &&
+      late.filter(m => m.off > LOST.round).length > late.length / 2,
     lost =
       !now.ground &&
       now.off > LOST.off &&
       now.pressure > LOST.pressure &&
       // (Falling home it hangs as it likes.)
       (now.vertical > 0 || now.thrust) &&
-      (spins || (strays && !climbing)) &&
-      // (Hands that work against it do not hide it once it flies backwards.)
-      (!hands || (now.off > 90 && now.nose < LOST.nose)),
+      (hands ? falls || fought : spins || (strays && !climbing)),
     well = (now.off < LOST.back && turn < LOST.turn) || (climbing && turn < LOST.calm),
     other = state.over ? well : lost;
   if (!other) return {over: state.over, since: now.at};
@@ -222,19 +248,17 @@ function swungRound(list: readonly Moment[]): Cause | null {
   const i = list.findIndex((m, k) => !m.ground && m.slip > 30 && (list[k - 1]?.slip ?? 0) > 25);
   return i < 0 ? null : {kind: 'swung', at: list[Math.max(0, i - 5)].at, speed: list[i].speed};
 }
+/** By the same rule as the hint in flight says it: a rocket that was leant and climbed has not tumbled. */
 function tumbled(list: readonly Moment[]): Cause | null {
-  const i = list.findIndex(
-    (m, k) =>
-      !m.ground &&
-      m.off > 45 &&
-      m.pressure > 800 &&
-      // (On its way up, or just past it: a craft that falls home turns as it likes.)
-      list.slice(Math.max(0, k - 80), k + 1).some(n => n.thrust && n.vertical > 20)
-  );
+  let state: Overturn | null = null;
+  const i = list.findIndex((_, k) => {
+    state = followOverturn(list.slice(Math.max(0, k - 60), k + 1), state);
+    return state.over;
+  });
   if (i < 0) return null;
-  // Turned by the pilot, for a second or more of the last four.
+  // Turned by the pilot, for a second or more of the last five.
   const hands = list
-    .slice(Math.max(0, i - 40), i)
+    .slice(Math.max(0, i - 50), i)
     .filter(m => Math.abs(m.pull) > 0.5 || Math.abs(m.side) > 0.5);
   return {
     kind: 'tumble',
@@ -243,6 +267,17 @@ function tumbled(list: readonly Moment[]): Cause | null {
     ...(hands.length > 10 && {by: 'pull' as const})
   };
 }
+/** The key that was let go last before a rocket turned over: how long it was held and how long before (s); null: it was left alone. */
+export function lastPress(record: readonly Moment[], at: number): {held: number; before: number} | null {
+  const pressed = (m: Moment) => Math.abs(m.pull) > 0.1 || Math.abs(m.side) > 0.1,
+    end = record.findLastIndex(m => m.at <= at && m.at > at - LET_GO && pressed(m));
+  if (end < 0) return null;
+  let begin = end;
+  while (begin > 0 && pressed(record[begin - 1])) begin--;
+  return {held: Math.max(0.1, record[end].at - record[begin].at + 0.1), before: at - record[end].at};
+}
+/** Seconds after a press in which a rocket turns over because of it. */
+const LET_GO = 8;
 function stalledFor(list: readonly Moment[]): Cause | null {
   for (let i = 0; i < list.length; i++) {
     let k = i;
@@ -320,99 +355,60 @@ export function causeOf(
   }
   return found.filter((c): c is Cause => !!c).sort((a, b) => a.at - b.at)[0] ?? null;
 }
-export interface Told {
-  /** What happened. */
-  what: string;
-  /** What helps the next time. */
-  help: string;
-}
-/** The cause in words, for the card at the end. */
-export function tellCause(c: Cause, craft: 'rocket' | 'aircraft' | 'other'): Told {
+/** The cause in words, for the card at the end: what the craft did, in order and with its figures. */
+export function tellCause(c: Cause): string {
   const speed = '（秒速 ' + Math.round(c.speed) + ' m）';
   switch (c.kind) {
     case 'over':
-      return {
-        what: c.alone
-          ? '手をはなしても機首がひとりでに上がりつづけ、宙返りして落ちました。'
-          : '機首を上げたら止まらずに上がりつづけ、宙返りして落ちました。',
-        help: '操縦のせいではありません。主翼をうしろへ動かすか、重い物を前へ移すと、おさまります。'
-      };
+      return c.alone
+        ? '手をはなしても機首がひとりでに上がりつづけ、宙返りして落ちました。'
+        : '機首を上げたら止まらずに上がりつづけ、宙返りして落ちました。';
     case 'swung':
-      return {
-        what: '尾が横に流れて、機体がぐるりと回り、落ちました。',
-        help: '操縦のせいではありません。垂直尾翼を大きくするか、うしろへ動かすと、まっすぐ飛びます。'
-      };
+      return '尾が横に流れて、機体がぐるりと回り、落ちました。';
     case 'tumble':
-      if (c.by)
-        return {
-          what: '上がっている途中で大きくかたむけて、転倒しました' + speed + '。',
-          help: '空気のこいうちは、まっすぐ上へ。かたむけるのは、高く上がってから少しずつ。'
-        };
-      return {
-        what: '上がっている途中で向きがくずれ、転倒しました' + speed + '。',
-        help: '下のほうのフィンを大きくするか、エンジンを弱くすると、まっすぐ上がります。'
-      };
+      return (
+        (c.by
+          ? '上がっている途中で大きくかたむけて、転倒しました'
+          : '上がっている途中で向きがくずれ、転倒しました') +
+        speed +
+        '。'
+      );
     case 'stall':
-      return {
-        what: '速さが足りないまま機首が上がり、翼が空気をつかめなくなって（失速）落ちました' + speed + '。',
-        help: '失速したら、Sをはなして機首を下げ、速さをとりもどします。'
-      };
-    case 'load': {
-      const part = c.broke ? spec(typeOnly(c.broke.type)).name : '翼';
-      return {
-        what:
-          (c.by === 'roll'
-            ? '速いまま大きくかたむけて'
-            : c.by === 'pull'
-              ? '速いまま機首を強く動かして'
-              : '速すぎて') +
-          '、空中で' +
-          part +
-          'が折れました' +
-          speed +
-          '。',
-        help:
-          craft === 'rocket'
-            ? '空気のこいうちは推力をしぼるか、折れた所を短く丈夫にしましょう。'
-            : 'Cで推力をしぼって遅くし、短く少しずつ押すと折れません。'
-      };
-    }
+      return '速さが落ちたまま機首が上がり、翼が空気をつかめなくなって（失速）落ちました' + speed + '。';
+    case 'load':
+      return (
+        (c.by === 'roll'
+          ? '速いまま大きくかたむけて'
+          : c.by === 'pull'
+            ? '速いまま機首を強く動かして'
+            : '速い風を受けて') +
+        '、空中で' +
+        (c.broke ? spec(typeOnly(c.broke.type)).name : '翼') +
+        'が折れました' +
+        speed +
+        '。'
+      );
     case 'fuel':
-      return {
-        what: '燃料がなくなって、エンジンが止まりました。',
-        help: 'タンクを長くするか、Cで推力をしぼると、長く飛べます。'
-      };
+      return '燃料がなくなって、エンジンが止まりました。';
     case 'hard':
-      return {
-        what: '秒速 ' + Math.round(c.speed) + ' m で下りて、地面に強く当たりました。',
-        help: '地面の近くで推力を少し残し、Sで機首を少し上げて、ゆっくり下ります。'
-      };
+      return '秒速 ' + Math.round(c.speed) + ' m で下りて、地面に当たりました。';
     case 'dive':
-      return {
-        what: '秒速 ' + Math.round(c.speed) + ' m で下がりながら、地面にぶつかりました。',
-        help: '下がりはじめたら、翼を水平にもどしてから、Sで機首を上げます。'
-      };
+      return '秒速 ' + Math.round(c.speed) + ' m で下がりながら、地面に当たりました。';
     case 'tipped':
-      return {
-        what: '地上で横に倒れて、こわれました' + speed + '。',
-        help:
-          craft === 'aircraft'
-            ? '主脚の間を広くすると、倒れにくくなります。'
-            : '曲がる前に遅くするか、車輪の間を広くすると、倒れにくくなります。'
-      };
+      return '地上で横に倒れました' + speed + '。';
   }
 }
-/** What of the hall's foresight (foresight.ts) speaks of it, and the button that leads there; null: nothing to change. */
+/** What of the hall's foresight (foresight.ts) speaks of it; null: nothing to change. */
 export const cureOf = (
   kind: CauseKind,
   byHand = false
-): {id: 'margin' | 'yaw' | 'tumbles' | 'narrow' | 'torn' | 'short'; label: string} | null =>
+): 'margin' | 'yaw' | 'tumbles' | 'narrow' | 'torn' | null =>
   ({
-    over: {id: 'margin' as const, label: '主翼をうしろへ動かす'},
-    swung: {id: 'yaw' as const, label: '垂直尾翼を大きくする'},
-    tumble: byHand ? null : {id: 'tumbles' as const, label: '転倒をなおす'},
-    load: {id: 'torn' as const, label: '翼を丈夫にする'},
-    tipped: {id: 'narrow' as const, label: '車輪を広くする'},
+    over: 'margin' as const,
+    swung: 'yaw' as const,
+    tumble: byHand ? null : ('tumbles' as const),
+    load: 'torn' as const,
+    tipped: 'narrow' as const,
     fuel: null,
     stall: null,
     hard: null,

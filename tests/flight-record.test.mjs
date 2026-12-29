@@ -50,9 +50,8 @@ test('a nose that goes up by itself is the reason, not the ground it falls on; t
   assert.equal(first.cause, 'impact');
   assert.equal(cause.kind, 'over');
   assert.equal(cause.alone, true);
-  const told = tellCause(cause, 'aircraft');
-  assert.match(told.what, /手をはなしても.*宙返り/);
-  assert.match(told.help, /主翼をうしろへ/);
+  const told = tellCause(cause);
+  assert.match(told, /手をはなしても.*宙返り/);
   const card = flightOutcome({
     crashed: true,
     failure: {type: first.type, cause: 'impact', speed: 12},
@@ -64,16 +63,18 @@ test('a nose that goes up by itself is the reason, not the ground it falls on; t
     time: 20,
     chute: false,
     chuteUsed: false,
+    design: true,
+    cause: {kind: cause.kind},
     told
   });
-  assert.ok(card.lines.includes(told.what) && card.lines.includes(told.help));
+  assert.ok(card.lines.includes(told) && card.wishes[0].how === '主翼をうしろへ');
   assert.ok(!card.lines.join().includes('十分に速くなってから'));
   const lesson = lessonOf(
     {
       rocket: false,
       flew: true,
       failure: {type: first.type, cause: 'impact', speed: 12, part: undefined},
-      cause: {kind: cause.kind, what: told.what},
+      cause: {kind: cause.kind, what: told},
       chuteUsed: false,
       maxAltitude: 20,
       mass: 4000
@@ -81,7 +82,7 @@ test('a nose that goes up by itself is the reason, not the ground it falls on; t
     null
   );
   assert.equal(lesson.id, 'margin');
-  assert.equal(lesson.label, cureOf('over').label);
+  assert.equal(card.wishes[0].id, cureOf('over'));
 });
 test('broken in the air at speed: the hard turn is told, not what the pieces hit', () => {
   const {cause, first} = endOf(plane(0.5), (f, t) => {
@@ -94,7 +95,7 @@ test('broken in the air at speed: the hard turn is told, not what the pieces hit
   assert.equal(cause.kind, 'load');
   assert.equal(cause.by, 'roll');
   assert.ok(cause.speed > 300);
-  assert.match(tellCause(cause, 'aircraft').what, /速いまま大きくかたむけて、空中で翼が折れました/);
+  assert.match(tellCause(cause), /速いまま大きくかたむけて、空中で翼が折れました/);
 });
 test('flown into the ground, let down too hard, and out of fuel are three things', () => {
   const dive = endOf(plane(0.5), (f, t) => (t < 25 ? climb(20)(f) : {pitch: 0.6})),
@@ -166,7 +167,7 @@ test('an engine without fuel says so on the runway; a fast aircraft is told how 
   assert.match(guidePrompt({...jet, turnTip: true}).text, /傾けて、S で引くと曲がる/);
   const fast = guidePrompt({...jet, turnTip: true, tooFast: 'turn'});
   assert.deepEqual([fast.key, fast.level], ['C', 'warn']);
-  assert.match(fast.text, /速すぎます/);
+  assert.match(fast.text, /翼が折れる速さ/);
 });
 test('the sea is one place: its distance only falls on the way there, and an arrow leads to it', () => {
   fly(plane(0.5), 'runway', f => {
@@ -215,7 +216,8 @@ const overturns = (parts, yaw, seconds) =>
       was = followOverturn(recordOf(f), was);
       if (was.over !== before) said.push({at: i / 120, over: was.over, off: now.off});
     }
-    return {said, most, altitude: f.orbit.altitude};
+    // (What the card would say of it, had it ended there.)
+    return {said, most, altitude: f.orbit.altitude, cause: causeOf(recordOf(f), [], 'rocket')?.kind};
   });
 const during = (t, from, to) => t > from && t < to;
 test('a rocket leant over by hand that climbs has not turned over, however slowly its way follows', () => {
@@ -227,6 +229,7 @@ test('a rocket leant over by hand that climbs has not turned over, however slowl
     // The second, with the longer tank: it hardly lifts itself, and flies far off its nose for a while.
     const heavy = overturns(stretched(1.6), t => (during(t, 5, 6) ? side : 0), 60);
     assert.deepEqual(heavy.said, []);
+    assert.deepEqual([light.cause, heavy.cause], [undefined, undefined]);
     assert.ok(heavy.most > 50 && heavy.altitude > 1000, heavy.most + '° ' + heavy.altitude + ' m');
   }
 });
@@ -234,11 +237,16 @@ test('one that the air turns over is told so, and stays told while it whirls', (
   const long = stretched(3),
     {id} = long.find(p => p.type === 'engine'),
     {parts} = exchange(long, id, {type: 'engineSeaLarge', shape: undefined});
-  for (const yaw of [() => 0, t => (during(t, 8, 8.6) ? 1 : 0)]) {
-    const {said} = overturns(parts, yaw, 30);
+  for (const [yaw, by] of [
+    [() => 0, 13],
+    [t => (during(t, 8, 8.6) ? 1 : 0), 13],
+    // A key held against it all the while does not hide it.
+    [t => (during(t, 8, 8.6) ? 1 : t > 9.5 ? -1 : 0), 18]
+  ]) {
+    const {said, cause} = overturns(parts, yaw, 30);
     assert.equal(said[0]?.over, true);
-    assert.ok(said[0].at < 13, String(said[0].at));
-    assert.equal(said.length, 1);
+    assert.ok(said[0].at < by, String(said[0].at));
+    assert.equal(cause, 'tumble');
   }
 });
 test('letting a stage go is no turning over, nor is a turn the SAS was asked for', () => {

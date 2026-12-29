@@ -81,12 +81,14 @@ export function wingLoads(samples: readonly WingSample[]) {
     } else rows.fill(0, j + 21, j + 32).fill(-1, j + 24, j + 25);
   }
   wasm.wing_batch();
+  // (The batch may have made the memory grow: what looked into it before then reads nothing.)
+  const out = new Float64Array(wasm.memory.buffer, ptr, samples.length * stride);
   return samples.map((_, i) => ({
-    force: new Vector3().fromArray(rows, i * stride),
-    alpha: rows[i * stride + 3],
-    cl: rows[i * stride + 4],
-    stalled: rows[i * stride + 5] !== 0,
+    force: new Vector3().fromArray(out, i * stride),
+    alpha: out[i * stride + 3],
+    cl: out[i * stride + 4],
+    stalled: out[i * stride + 5] !== 0,
     /** Angle (rad) the other surfaces' wakes turned the part's flow by. */
-    downwash: rows[i * stride + 6]
+    downwash: out[i * stride + 6]
   }));
 }

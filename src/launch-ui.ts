@@ -18,7 +18,8 @@ import {PRIMARY} from './bodies.js';
 import {blockerLabel, type LaunchSiteError} from './launch-clearance.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
-import {$, errorMessage, notify, showModal} from './ui-common.js';
+import {$, errorMessage, notify, offerInToast, showModal} from './ui-common.js';
+import {lessonFor} from './flight-lesson.js';
 import {currentFlight} from './current-flight.js';
 import {frame} from './scene.js';
 import {showParts} from './show-parts.js';
@@ -421,6 +422,12 @@ function tellLosses(lost: readonly string[], choose: boolean, otherwise = ''): v
     if (otherwise) notify(otherwise);
     return;
   }
+  // It was shot far off and hit: that it broke there is what was to be, and no frame is put round it unasked.
+  if (lessonFor(state.parts)?.id === 'far') {
+    notify('出発の前にもどりました。作った機体はそのままです');
+    offerInToast('さっきの飛行で壊れた所', () => showParts(here, {lost: true}));
+    return;
+  }
   // Where nearly all of it broke a frame round everything tells nothing: what went first does.
   const all = here.length > 3 && here.length > 0.5 * state.parts.length;
   if (choose || !state.selected) select(here[0]);
@@ -453,7 +460,7 @@ export function requestRevert(control: Element | null = null, show = false) {
   if (state.practiceSession || nothingLost || (f.time < LONG_FLIGHT && !whole)) go();
   else
     askChoice(
-      '組立棟に戻って、設計を直しますか？',
+      '組立棟に戻って、設計を変えますか？',
       [
         '作った機体の設計は、そのまま残ります。',
         '消えるのは、いま飛ばしたこの1機（' +
@@ -464,7 +471,7 @@ export function requestRevert(control: Element | null = null, show = false) {
       ],
       [
         ...(whole ? [{label: '機体を回収して戻る', primary: true, run: () => requestRecovery(control)}] : []),
-        {label: 'この飛行を無かったことにして直す', primary: !whole, run: go},
+        {label: '組立棟へ戻って変える', primary: !whole, run: go},
         {label: '飛行をつづける'}
       ]
     );

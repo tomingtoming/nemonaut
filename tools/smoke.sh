@@ -30,7 +30,7 @@ expect "part selected" "$(ev "()=>{const c=[...document.querySelectorAll('.partc
 "$P" -s=$S press Escape >/dev/null 2>&1
 # A new player starts with the rocket that comes home; the checks below place on top of it.
 expect "default craft" "$(ev "()=>document.getElementById('craftName').value")" 'Skylark'
-expect "orbit figure" "$(ev "()=>document.getElementById('orbitVerdict').textContent")" '✗'
+expect "orbit figure" "$(ev "()=>document.getElementById('orbitNeedValue').textContent")" '高度|Altitude|軌道|Orbit|発射台|pad'
 ev "()=>{document.getElementById('examples').click();document.querySelector('[data-example=\"first-rocket\"]').click();return 1}" >/dev/null; sleep 2
 count(){ ev "()=>document.getElementById('assemblyTreeCount').textContent"; }
 before=$(count)

@@ -2,6 +2,8 @@
 // what is missing, and for the goal line, which does not recommend what cannot be done. Pure.
 import {MOON, satelliteById, type Satellite, homeMoonById} from './bodies.js';
 import {named} from './body-names.js';
+import {spec} from './catalog.js';
+import type {Flight} from './core.js';
 import {PRIMARY, type OrbitState} from './celestial.js';
 import {burnStages} from './burn-estimate.js';
 import {orbitInclination} from './ascent-plane.js';
@@ -90,6 +92,21 @@ export function flyby(f: Parameters<typeof burnStages>[0], o: OrbitState): Flyby
     home: way && way.time !== null && way.orbit.energy < 0 ? way.periapsis : null
   };
 }
+/**
+ * What is lacking (m/s) to go into an orbit about this moon and home again, once `spent` is burnt to get there; null: it
+ * has that, or was not made to come home. Reckoned with the speed that the way home leaves with, which it comes with as well.
+ */
+export function returnShort(
+  f: Parameters<typeof burnStages>[0] & Pick<Flight, 'parts'>,
+  moon: Satellite,
+  spent: number
+): number | null {
+  if (!homeMoonById(moon.id) || !f.parts.some(p => spec(p).parachute)) return null;
+  const low = moon.radius + moon.guide.mend.aim,
+    turn = Math.sqrt(moon.guide.homeSpeed ** 2 + (2 * moon.mu) / low) - Math.sqrt(moon.mu / low),
+    lack = 2 * turn - (deltaVLeft(f) - spent);
+  return lack > 0 ? lack : null;
+}
 /** Metres a second for a sentence. */
 const dv = (n: number) => String(Math.round(n));
 /** What a burn of `need` m/s lacks, in one sentence; '' when the craft has it. */
@@ -119,7 +136,9 @@ export function returnMissing(
   lit: number
 ): string {
   const have = deltaVLeft(f),
-    least = need ?? homeNeed(o);
+    // (The least there is, as the flight tells it: one figure for one thing.)
+    sure = homeNeed(o),
+    least = sure !== null && have < sure ? sure : (need ?? sure);
   if (least !== null && have < least) return shortText(least, have, need ? '約' : '少なくとも') + REFUEL;
   if (need !== null && lit < need) return nextStageText(need, lit);
   const wait = homewardIn(o.normal, o.universalTime, satelliteById(o.bodyId) ?? MOON),

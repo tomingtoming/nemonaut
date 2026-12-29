@@ -50,6 +50,17 @@ export const MOON_CLIMB: ClimbProgramme = {
   thin: 0,
   ready: 120
 };
+/** The way of a shot: straight up until it can be laid over, then held at the one lean that was judged best (shot-judge.ts). */
+export const shotClimb = (lean: number, course = 90): ClimbProgramme => ({
+  turnFrom: 200,
+  lean: altitude => (altitude < 200 ? 0 : lean),
+  course,
+  floor: Infinity,
+  cut: Infinity,
+  keep: Infinity,
+  thin: 0,
+  ready: 0
+});
 /** What a guidance that works its way out in flight wants now (moon-climb-guide.ts), in the coach's words. */
 export interface Guided extends ClimbAim {
   /** Δv (m/s) left in the burn that runs or is waited for, and the seconds it still takes. */
@@ -224,7 +235,7 @@ function correction(
   if (i.thrusting && i.altitude < 10000 && i.tilt > 35 && verdict === 'over')
     return {
       key: lean,
-      text: 'かたむきすぎ！ 機首を空（ナビボールの青い側）へ' + now,
+      text: '目標より大きくかたむいています。機首を空（ナビボールの青い側）へ' + now,
       level: 'warn'
     };
   if (verdict === 'heading')
@@ -252,7 +263,7 @@ function correction(
       ? {key: lean, text: '空気に押されて寝ていく。SASだけでは止まらないので、起こしつづける' + now}
       : {
           key: lean,
-          text: (aim.phase === 'up' ? 'まっすぐ上へもどす' : '寝かせすぎ。機首を起こす') + now
+          text: (aim.phase === 'up' ? 'まっすぐ上へもどす' : '目標より寝ています。機首を起こす') + now
         };
   return {key: lean, text: courseName(aim.course) + 'へかたむける' + now};
 }
@@ -314,11 +325,9 @@ export function climbCoach(i: ClimbInput): GuidePrompt | null {
       return {
         key: '',
         text:
-          '燃料が足りず、軌道には届きません（必要 約' +
-          Math.round(i.insertionDv) +
-          '・残り ' +
-          Math.round(i.dvLeft) +
-          ' m/s）。最高点は ' +
+          'いまの燃料では、軌道まで あと ' +
+          Math.ceil(i.insertionDv - i.dvLeft) +
+          ' m/s。最高点は ' +
           km(i.apoapsis)
       };
     // The next stage waits for the burn at the top: with the throttle open Space would light it now.

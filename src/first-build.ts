@@ -14,9 +14,13 @@ import {airOffer, airPending, cureAir, straighten} from './craft-will.js';
 import {nameAsked, wantsName} from './after-flight.js';
 import {settle, type Settled} from './plane-ails.js';
 import {spec} from './catalog.js';
+import {reckoned} from './reckoning.js';
+import {betterWords} from './far-words.js';
 import {
+  betterOffer,
   foresee,
   GOING,
+  mayBe,
   missingSide,
   settledOffer,
   settles,
@@ -24,9 +28,11 @@ import {
   type Foresight,
   type Offer
 } from './foresight.js';
-import {forgetLesson, lessonFinding, lessonFor, type Lesson} from './flight-lesson.js';
+import {forgetLesson, lessonFinding, lessonFor, wasPressed, type Lesson} from './flight-lesson.js';
 import {lendToCopy} from './symmetry-field.js';
 import {partPicture, shapePicture} from './card-pictures.js';
+import {aim as aimOf, offerAgain} from './aims.js';
+import {afterDistance} from './flight-bests.js';
 import {builtFor, stoodFor, type Hall} from './craft-turn.js';
 import {KINDS, hallOf, kindOf, nextPart, opensBelow, type Kind, type NextPart} from './first-craft.js';
 import {showing} from './hall-light.js';
@@ -88,11 +94,13 @@ let will: 'on' | 'off' = 'on',
     settled: boolean;
   } | null = null,
   /** What the last flight has shown, and the craft it is said beside. */
-  taught: {lesson: Lesson; parts: readonly FlightPart[]; offer: Offer | null} | null = null,
+  taught: {lesson: Lesson; parts: readonly FlightPart[]; offer: Offer | null; wish: string} | null = null,
   /** When it was said that one can set out; 0: not yet, for this craft. */
   freeAt = 0;
 /** What was put away or turned down: it is not said again of this craft. */
-const away = new Set<string>();
+const away = new Set<string>(),
+  /** The parts of the guide that he does not want on it. */
+  turnedDown = new Set<string>();
 /** What was done to the craft on offer last; taken back, it was not wanted. */
 let done: {before: string; ids: string[]} | null = null,
   /** The search for the changes that settle most at once (plane-ails.ts), for one craft. */
@@ -133,10 +141,12 @@ const button = (label: string, run: () => void, name = ''): HTMLButtonElement =>
   };
   return b;
 };
-const closer = (run: () => void): HTMLButtonElement => {
-  const b = button('×', run, 'putAway');
-  b.title = 'しまう（「?」でまた出せます）';
-  b.setAttribute('aria-label', '案内をしまう');
+const closer = (run: () => void, word = ''): HTMLButtonElement => {
+  const title = word ? 'この部品は付けない（つぎへ）' : 'しまう（「?」でまた出せます）',
+    b = button(word || '×', run, 'putAway');
+  if (word) b.classList.add('word');
+  b.title = title;
+  b.setAttribute('aria-label', title);
   return b;
 };
 /** The first part, on the floor at once. */
@@ -304,9 +314,20 @@ function begun(parts: readonly FlightPart[]): Kind {
   const seems = kindOf(parts, state.bayMode);
   return seems === 'plane' && meant === 'car' && !parts.some(p => spec(p).wing) ? 'car' : seems;
 }
+function shooter(): boolean {
+  try {
+    return afterDistance(aimOf(), localStorage);
+  } catch {
+    return false;
+  }
+}
 function step(parts: readonly FlightPart[]): NextPart | null {
   const of = asked && kind ? kind : begun(parts);
-  if (next?.parts !== parts || next.kind !== of) next = {parts, kind: of, part: nextPart(of, parts)};
+  if (next?.parts !== parts || next.kind !== of) {
+    // (For one who shoots far nothing has to come home.)
+    if (of === 'rocket' && shooter()) turnedDown.add('chute');
+    next = {parts, kind: of, part: nextPart(of, parts, turnedDown)};
+  }
   return next.part;
 }
 const touch = (): boolean => document.body.classList.contains('touch');
@@ -389,6 +410,13 @@ function drawFirstBuild(parts: readonly FlightPart[]): void {
           (own && will !== 'off' ? sayingOf(parts, guiding, part) : null)),
     // Another craft came to the floor: it was not begun here.
     key = (holding ? '' : (told?.text ?? said?.key ?? '')) + '|' + (told?.label ?? '');
+  // Pressed on the card of the flight: it is done here, once the hall stands.
+  if (said?.lesson && said.offer && wasPressed(true)) {
+    const offer = said.fresh?.() ?? said.offer;
+    window.setTimeout(() => {
+      if (state.parts === parts && !state.flight) accept(offer);
+    }, 400);
+  }
   if (key !== seen) {
     seen = key;
     if (told && !holding) fillTold(told);
@@ -412,6 +440,8 @@ function drawFirstBuild(parts: readonly FlightPart[]): void {
 }
 function newCraft(): void {
   away.clear();
+  turnedDown.clear();
+  next = null;
   ahead = done = search = null;
   freeAt = 0;
 }
@@ -421,36 +451,52 @@ function lessonSaying(parts: readonly FlightPart[]): Saying | null {
   if (!lesson) return null;
   // One cause, one advice: a rocket that tumbles breaks its fins, and stouter ones would tumble with it.
   if (lesson.id === 'tumbles' || (lesson.id === 'torn' && findings().some(f => f.id === 'tumbles'))) {
-    if (airPending()) return null;
-    const air = airOffer();
+    // Judged by flying it, for one who shoots: fins that neither break nor let it turn over (shot-judge.ts).
+    const fins = reckoned(parts)?.better?.find(b => b.kind === 'fins');
+    if (!fins && airPending()) return null;
+    const air = fins ? null : airOffer();
     return {
-      key: 'lesson tumbled' + (air?.words ?? ''),
+      lesson: true,
+      key: 'lesson tumbled' + (fins ? betterWords(fins) : (air?.words ?? '')),
       lead: '',
       text: 'さっきの飛行：' + (lesson.id === 'tumbles' ? lesson.text : '途中で転倒して、翼が折れました'),
-      words: air ? [air.words] : [],
-      offer: air && {kind: 'call', ...air, what: 'fins'},
+      words: fins
+        ? [under('折れも転びもしないようにしたいなら', betterWords(fins))]
+        : air
+          ? [under('まっすぐ上げたいなら', air.words)]
+          : [],
+      offer: fins ? betterOffer(fins) : air && {kind: 'call', ...air, what: 'fins'},
       close: forgetLesson
     };
   }
-  const find = () => foresee(lessonFinding(lesson), kindOf(state.parts, state.bayMode), state.parts).offer;
-  if (taught?.lesson !== lesson) taught = {lesson, parts, offer: find()};
+  const look = () => foresee(lessonFinding(lesson), kindOf(state.parts, state.bayMode), state.parts),
+    find = () => look().offer;
+  if (taught?.lesson !== lesson) {
+    const {offer, wish} = look();
+    taught = {lesson, parts, offer, wish};
+  }
   if (taught.parts !== parts) {
     forgetLesson();
     return null;
   }
-  const {offer} = taught;
+  const {offer, wish} = taught;
   return {
+    lesson: true,
     key: 'lesson' + lesson.text,
     lead: '',
     text: 'さっきの飛行：' + lesson.text,
-    words: offer ? [offer.kind === 'part' ? offer.part.text : offer.words] : [],
+    words: offer ? [under(wish, offer.kind === 'part' ? offer.part.text : offer.words)] : [],
     offer,
     fresh: find,
     close: forgetLesson
   };
 }
+/** What would serve a wish, under it: whether he has it is the player's to say. */
+const under = (wish: string, help: string): string => (wish && help ? wish + ' → ' : '') + help;
 interface Saying {
   key: string;
+  /** It is what the last flight has taught. */
+  lesson?: true;
   lead: string;
   text: string;
   /** What may happen and what would help, one under the other. */
@@ -461,6 +507,7 @@ interface Saying {
   /** A second way on, beside the offer. */
   also?: {label: string; run: () => void};
   close: () => void;
+  closing?: string;
 }
 /** What the line says of a craft: a proposal, or that one can set out, with what the hall foresees; null: nothing. */
 function sayingOf(parts: readonly FlightPart[], guiding: boolean, part: NextPart | null): Saying | null {
@@ -500,7 +547,17 @@ function sayingOf(parts: readonly FlightPart[], guiding: boolean, part: NextPart
             }
           }
         }),
-        close
+        // (Looked up again at the press: the tank may have been drawn longer since, and its end lies elsewhere.)
+        fresh: () => {
+          const now = step(state.parts);
+          return now && {kind: 'part', part: now};
+        },
+        closing: 'いらない',
+        // (That one part is not wanted: the guide goes on with the next.)
+        close: () => {
+          turnedDown.add(part.id);
+          next = null;
+        }
       };
     }
     // There is all of it that a craft of its kind has: from here on it is the player's.
@@ -523,7 +580,8 @@ function sayingOf(parts: readonly FlightPart[], guiding: boolean, part: NextPart
     if (ahead?.parts !== parts || ahead.id !== id || id === 'tumbles') {
       const says = foresee(worst, of, parts),
         air = id === 'tumbles' ? airOffer() : null,
-        left = settled ? settled.left.length : ids.size - 1;
+        also = now.find(f => f.id !== id && !away.has(f.id ?? '')),
+        left = settled ? settled.left.length : Math.max(0, ids.size - (also ? 2 : 1));
       ahead = {
         found: worst,
         id,
@@ -531,7 +589,9 @@ function sayingOf(parts: readonly FlightPart[], guiding: boolean, part: NextPart
         left,
         settled: !!settled,
         says: {
-          text: says.text,
+          // (Two of what it may come to, the worst first; what is left of more is counted.)
+          text: [says.text, ...(also ? [mayBe(also)] : [])].join(' · '),
+          wish: settled ? 'まっすぐ飛ばしたいなら' : says.wish,
           offer: settled
             ? settledOffer(settled, parts)
             : air
@@ -548,7 +608,7 @@ function sayingOf(parts: readonly FlightPart[], guiding: boolean, part: NextPart
     // (What a cure would leave, or what there is beside this.)
     rest = said?.left
       ? said.settled
-        ? '（直しても、ほかに ' + said.left + ' つ）'
+        ? '（変えても、ほかに ' + said.left + ' つ）'
         : '（ほかに ' + said.left + ' つ）'
       : '',
     may = said ? GOING[of] + '：' + said.says.text : '';
@@ -556,7 +616,10 @@ function sayingOf(parts: readonly FlightPart[], guiding: boolean, part: NextPart
     key: ['ahead', free, said?.id, of, help, rest].join(),
     lead: '',
     text: free ? 'いつでも「出発」で試せます' : may,
-    words: [...(free && may ? [may] : []), ...(help || rest ? [help + rest] : [])],
+    words: [
+      ...(free && may ? [may] : []),
+      ...(help || rest ? [under(said?.says.wish ?? '', help) + rest] : [])
+    ],
     offer,
     // (The craft may have changed since it was worked out: what is offered for it is looked up again.)
     fresh: () => (!said || said.parts === state.parts ? offer : foresee(said.found, of, state.parts).offer),
@@ -590,7 +653,7 @@ function fillTold({text, label, run}: NonNullable<typeof told>): void {
     closer(() => (told = null))
   );
 }
-function fill({lead, text, words, offer, fresh, also, close}: Saying): void {
+function fill({lead, text, words, offer, fresh, also, close, closing}: Saying): void {
   const box = lineBox(),
     first = document.createElement('b'),
     main = document.createElement('span');
@@ -620,7 +683,7 @@ function fill({lead, text, words, offer, fresh, also, close}: Saying): void {
     ...(lead && state.parts.length <= FEW
       ? [button('はじめから', () => $('#newCraft', 'button').click())]
       : []),
-    closer(close)
+    closer(close, closing)
   );
 }
 /** A craft that has come home whole and has no name yet. */
@@ -678,7 +741,14 @@ export function mountFirstBuild(host: HTMLElement): void {
     // It begins anew at every visit.
   }
   const b = button('?', () => {
+    // (Called for while it is there: it is put away.)
+    if (will === 'on' && own && asked && line && !line.hidden && state.parts.length) {
+      asked = own = false;
+      remember('off');
+      return;
+    }
     if (will === 'off') remember('on');
+    offerAgain();
     own = asked = true;
     newCraft();
     kind = state.parts.length ? begun(state.parts) : null;
@@ -687,7 +757,7 @@ export function mountFirstBuild(host: HTMLElement): void {
   // (A floor cleared on purpose begins with the question.)
   $('#newCraft', 'button').addEventListener('click', () => (meant = null), true);
   b.id = 'firstCall';
-  b.title = 'なにから作るか、つぎに何を付けるかを、順に案内します';
+  b.title = 'なにから作るか、つぎに何を付けるかを、順に案内します。もう一度押すとしまいます';
   b.setAttribute('aria-label', '作り方の案内');
   host.append(b);
 }

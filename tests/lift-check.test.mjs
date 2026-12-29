@@ -40,6 +40,6 @@ test('the hint says why, and what helps', () => {
   assert.equal(guidePrompt(i), null);
   const heavy = guidePrompt({...i, tooHeavy: {share: 0.846, full: true}});
   assert.equal(heavy.level, 'warn');
-  assert.match(heavy.text, /0\.84 倍しか/);
+  assert.match(heavy.text, /0\.84 倍 · 上げたいなら/);
   assert.equal(guidePrompt({...i, tooHeavy: {share: 0.6, full: false}}).key, 'Z');
 });

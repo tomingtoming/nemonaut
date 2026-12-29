@@ -95,7 +95,9 @@ test('staged at 80 % thrust the lower stage crushes the upper one within seconds
       chuteUsed: true
     });
     assert.equal(home.kind, 'landed');
-    assert.ok(home.lines.some(l => /燃料タンクが爆発/.test(l)) && home.lines.some(l => /推力を0%/.test(l)));
+    assert.ok(
+      home.lines.some(l => /燃料タンクが爆発/.test(l)) && home.wishes.some(w => /推力を0%/.test(w.how))
+    );
   } finally {
     f.dispose();
   }

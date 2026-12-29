@@ -14,6 +14,7 @@ import {editSymmetrySetting} from './symmetry.js';
 import {craftSummary, showCraftSummary} from './craft-summary.js';
 import {PRIMARY} from './bodies.js';
 import {HARD} from './flight-lesson.js';
+import {height} from './flight-result.js';
 import {touchdownSpeed} from './heat-clock.js';
 import {findings, onFindings, tellFindings, type Finding} from './craft-findings.js';
 import {showGearStrip} from './gear-strip.js';
@@ -27,7 +28,7 @@ import {usesAxialControls} from './command-frame.js';
 import {hasPoweredWheel} from './vessel-controls.js';
 import {renderStagingPanel} from './staging-panel.js';
 import {powerTotals} from './power.js';
-import type {Flight} from './core.js';
+import type {Flight, FlightPart} from './core.js';
 import {powerReport, type PowerLine} from './power-report.js';
 import {PARTS, spec} from './catalog.js';
 import {partName} from './shape-names.js';
@@ -38,7 +39,13 @@ import * as T from 'three';
 import {usesTankPropellant, fuelNetworks, unfedEngines, stagePerformance} from './resources.js';
 import {TURN_LIMIT, weakestStage, type StageAuthority} from './attitude-authority.js';
 import {formatDuration} from './orbit-plan.js';
-import {orbitCapability} from './orbit-capability.js';
+import {onReckoned, reckon, reckoned, reckoning} from './reckoning.js';
+import {underEngine} from './foresight.js';
+import {limitWords, reachWords} from './far-words.js';
+import {orbitCapability, type OrbitCapability} from './orbit-capability.js';
+import {heightStraightUp} from './shot.js';
+import {aim, onAim, takeAim} from './aims.js';
+import {afterDistance} from './flight-bests.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
@@ -192,23 +199,25 @@ function* figuresInSteps(): Generator<void, void> {
     const orbit = orbitCapability(state.parts, $('#environment', 'select').value),
       cell = $('#orbitNeed', 'div'),
       spare = orbit ? Math.round(orbit.have - orbit.need) : 0;
-    setText($('#orbitNeedValue', 'b'), orbit ? orbit.need.toLocaleString() : '—');
-    setText(
-      $('#orbitVerdict', 'i'),
-      !orbit
-        ? ''
-        : orbit.verdict === 'enough'
-          ? '✓ 足りる'
-          : orbit.verdict === 'heavy'
-            ? '✗ 推力不足で離昇できない'
-            : orbit.verdict === 'drag'
-              ? '✗ 空気抵抗が大きすぎる'
-              : '✗ あと ' + Math.max(1, -spare).toLocaleString() + ' 足りない'
-    );
+    const goes = aim() === 'orbit' || aim() === 'moon',
+      // (One that could reach an orbit is a shot as well, for one who shoots.)
+      shoots = !goes && (orbit?.verdict === 'short' || (orbit?.verdict === 'enough' && shootsNow()));
+    if (shoots) reckon(state.parts);
+    const reach = orbitReach(state.parts, orbit, goes),
+      known = shoots ? reckoned(state.parts)?.verdict : null;
+    setText($('#orbitNeedValue', 'b'), reach.value);
+    setText($('#orbitVerdict', 'i'), reach.more);
     cell.dataset.verdict = orbit?.verdict ?? 'none';
-    orbitHelp(cell, orbit?.verdict === 'short' ? -spare : null);
+    orbitHelp(
+      cell,
+      goes && orbit?.verdict === 'short' ? -spare : null,
+      !!orbit && !goes && !shootsNow(),
+      known ? limitWords(known) : ''
+    );
     const about =
-      '発射台から高度80 kmの円軌道へ上がるのに使うΔvの目安。母星の重力・自転から求めた値に、重力と空気抵抗の損失（自動投入の実測）を足したもの。発射台以外から始める機体や、ロケット段の無い機体では「—」。';
+      'この機体がどこまで上がれるかの目安。高度は、まっすぐ上へ全部の段を使い切ったとき。遠くへは、いちばん届く角度までかたむけて、そのまま落としたときの道のり。軌道は、高度80 kmを回るまでに使うΔv（約 ' +
+      (orbit?.need ?? 0).toLocaleString() +
+      ' m/s、重力と空気抵抗の損失をふくむ）とくらべた値。';
     if (cell.title !== about) cell.title = about;
   }
   yield;
@@ -286,7 +295,7 @@ function* figuresInSteps(): Generator<void, void> {
         : winged
           ? area +
             (verdict.kind === 'aircraft' && wingless(verdict)
-              ? '主翼が足りない'
+              ? '主翼が小さい'
               : `前後の静安定余裕 ${((stability?.staticMargin ?? 0) * 100).toFixed(0)}% MAC`)
           : st.aero.area
             ? `翼面積 ${st.aero.area.toFixed(2)} m² · 縦向きの翼：水平飛行用の静安定余裕は対象外`
@@ -332,7 +341,7 @@ function* figuresInSteps(): Generator<void, void> {
     viewParts.some(p => spec(p).wing) &&
     viewParts.filter(p => spec(p).wheel || spec(p).landingLeg).length < 3
   )
-    check([false, '車輪が足りません：主脚を左右に、前脚を1つ付けます'], 73, [], 'wheels');
+    check([false, '車輪が3つより少なく、滑走路で立てません：主脚を左右に、前脚を1つ'], 73, [], 'wheels');
   yield;
   const networks = fuelNetworks(viewParts);
   const unfed = unfedEngines(viewParts, state.flight?.fuel);
@@ -348,6 +357,14 @@ function* figuresInSteps(): Generator<void, void> {
       unfed.map(p => p.id),
       'unfed'
     );
+  const doubled = state.flight ? [] : underEngine(viewParts);
+  if (doubled.length)
+    check(
+      [false, 'エンジンの下に、もう1つエンジンが付いています：上のエンジンの噴射がふさがります'],
+      86,
+      doubled.map(p => p.id),
+      'doubled'
+    );
   // (A car on the pad is not to rise.)
   if (
     (state.flight?.environment ?? $('#environment', 'select').value) === 'land' &&
@@ -357,7 +374,7 @@ function* figuresInSteps(): Generator<void, void> {
     check(
       [
         (plan[0]?.seaTwr || 0) > 1,
-        (plan[0]?.seaTwr || 0) > 1 ? 'まっすぐ上がれる力がある' : 'まっすぐ上がるには力が足りません'
+        (plan[0]?.seaTwr || 0) > 1 ? 'まっすぐ上がれる力がある' : '推力より重く、発射台から上がりません'
       ],
       80,
       engines.filter(p => p.stage === plan[0]?.stage).map(p => p.id),
@@ -401,7 +418,7 @@ function* figuresInSteps(): Generator<void, void> {
           String(early).padStart(2, '0') +
           '：パラシュートが点火・分離と同時に作動します · ' +
           (state.flight
-            ? '飛行 →「この飛行を無かったことにして直す」で、右下の段から「傘」をいちばんあとの段へ'
+            ? '飛行 →「組立棟へ戻って変える」で、右下の段から「傘」をいちばんあとの段へ'
             : '右下の段で「傘」を押して、いちばんあとの段へ')
       ],
       62,
@@ -417,7 +434,7 @@ function* figuresInSteps(): Generator<void, void> {
         safe,
         safe
           ? 'パラシュートで、秒速 ' + speed.toFixed(0) + ' m で降りる'
-          : 'パラシュートが足りません：秒速 ' + speed.toFixed(0) + ' m で降りて、着地でこわれます'
+          : '秒速 ' + speed.toFixed(0) + ' m で着地して、何かこわれそう · パラシュートを足すと遅くなります'
       ],
       54,
       viewParts.filter(p => spec(p).parachute).map(p => p.id),
@@ -590,15 +607,47 @@ function* figuresInSteps(): Generator<void, void> {
       letStage(moved.flatMap(f => f.engines));
       state.parts = parts;
       hooks.rebuild();
-      notify('段の順番をなおしました' + restageWords(moved));
+      notify('段の順番を変えました' + restageWords(moved));
     }
   });
 }
 /** The check of the weakest stage that coasts in space: how long a 90° turn takes, and what is missing. */
 /** The one line that says how the design stands; a press shows the parts it speaks of. */
+const shootsNow = (): boolean => {
+  try {
+    return afterDistance(aim(), localStorage);
+  } catch {
+    return false;
+  }
+};
+/** How far over the ground it carries, as it was judged by flying it; until then that it is being looked at. */
+function shotFar(parts: readonly FlightPart[]): string {
+  const now = reckoned(parts);
+  if (now) return now.verdict ? reachWords(now.verdict) : '';
+  return reckoning(parts) ? '遠くへ撃てば 計算中…' : '';
+}
+/** How far it goes: a height, or an orbit; and to one who is out for an orbit what is left to it. Told, not judged. */
+export function orbitReach(
+  parts: Parameters<typeof heightStraightUp>[0],
+  orbit: OrbitCapability | null,
+  goes: boolean
+): {value: string; more: string} {
+  if (!orbit) return {value: '—', more: ''};
+  if (orbit.verdict === 'enough') return {value: '軌道', more: goes ? '' : shotFar(parts)};
+  if (orbit.verdict === 'heavy') return {value: '発射台の上', more: '推力より重い'};
+  const left = Math.max(1, Math.round(orbit.need - orbit.have));
+  // (So much of it stands in the wind that no figure for it is worth much.)
+  if (orbit.verdict === 'drag') return {value: '空の途中', more: '風を受ける所が大きい'};
+  const up = heightStraightUp(parts);
+  return {
+    value: up === Infinity ? '宇宙のかなた' : '高度 ' + height(up),
+    more: goes ? '軌道まで あと ' + left.toLocaleString() + ' m/s' : shotFar(parts)
+  };
+}
 /** What stands beside the lack of Δv: the way to a longer tank, and why a stronger engine has made it larger. */
-let orbitWas: {lack: number; engines: string; mass: number; parts: unknown} | null = null;
-function orbitHelp(cell: HTMLElement, lack: number | null): void {
+let heavierNow = false,
+  orbitWas: {lack: number; engines: string; mass: number; parts: unknown} | null = null;
+function orbitHelp(cell: HTMLElement, lack: number | null, offered: boolean, limit: string): void {
   const {parts} = state,
     [tank] = parts
       .filter(p => p.shape?.kind === 'body' && !!spec(p).fuel)
@@ -619,9 +668,20 @@ function orbitHelp(cell: HTMLElement, lack: number | null): void {
     more.title = 'いちばん大きなタンクを選び、引いて伸ばす矢印を光らせます';
     why = document.createElement('small');
     why.id = 'orbitWhy';
-    cell.append(more, why);
+    const take = document.createElement('button');
+    take.type = 'button';
+    take.id = 'orbitTake';
+    take.textContent = '軌道をめざす';
+    take.title = '目標にして、軌道まであとどれだけかを数えます';
+    take.onclick = () => takeAim('orbit');
+    cell.append(more, take, why);
+    for (const on of [onAim, onReckoned])
+      on(() => {
+        if (!state.flight && !state.atCenter) updateInfoLater();
+      });
   }
   more.hidden = lack === null || !tank;
+  $('#orbitTake', 'button').hidden = !offered;
   more.onclick = () => {
     if (!tank) return;
     hooks.cancelPlacement();
@@ -637,10 +697,12 @@ function orbitHelp(cell: HTMLElement, lack: number | null): void {
       orbitWas.engines !== engines &&
       lack > orbitWas.lack + 50 &&
       mass > orbitWas.mass + 50;
-    why.textContent = heavier ? 'エンジンが重いぶん、遠くへ行けません' : '';
+    heavierNow = heavier;
     orbitWas = {lack: lack ?? 0, engines, mass, parts};
   }
-  why.hidden = lack === null || !why.textContent;
+  why.textContent =
+    limit || (lack !== null && heavierNow ? 'エンジンが重くなった分、軌道まで遠くなりました' : '');
+  why.hidden = !why.textContent;
 }
 function showVerdict() {
   const found = state.flight || !state.parts.length ? [] : findings(),

@@ -43,7 +43,15 @@ import {apsisPlan} from './orbit-plan.js';
 import {slowness} from './chain-flight.js';
 import {burnStages} from './burn-estimate.js';
 import {burnAcross} from './staged-burn.js';
-import {deltaVLeft, nextStageText, returnMissing, shortText, strandedBy} from './way-home.js';
+import {
+  deltaVLeft,
+  homeNeed,
+  nextStageText,
+  returnMissing,
+  returnShort,
+  shortText,
+  strandedBy
+} from './way-home.js';
 import {homewardAngle} from './homeward-window.js';
 import {followEncounter, moonEncounter, type MoonEncounter} from './moon-encounter.js';
 import {canControl} from './fleet.js';
@@ -73,6 +81,8 @@ export interface MoonStep {
   planned: boolean;
   /** Of 「母星へ帰る」 on a pass or after it: whether the burn is there, and what stands in its way. */
   state?: HomeBurnState;
+  /** It goes there, and lacks so much (m/s) for the way round the moon and home. */
+  lack?: number;
   /** Its plan is put after the last one instead of taking the place of the present one. */
   adds?: boolean;
 }
@@ -383,6 +393,11 @@ export function homeStep(f: Flight, o: OrbitState): MoonStep | null {
   );
 }
 const PASSED = '母星のいちばん近くまで、もう時間がありません。通り過ぎてから、もう一度作れます';
+/** The least that brings it home, as the goal line tells it, where even that is more than it has. */
+function leastHome(o: OrbitState, need: number, have: number): number {
+  const least = homeNeed(o);
+  return least !== null && have < least ? Math.min(least, need) : need;
+}
 /** What the cheapest burn home lacks: the craft, or only its lit stage. */
 function homeShort(f: Flight, o: OrbitState, need: number): string {
   const have = deltaVLeft(f),
@@ -397,7 +412,7 @@ function homeShort(f: Flight, o: OrbitState, need: number): string {
       Math.ceil(later.deltaV) +
       ' m/s：出てから、もう一度ここで作れます'
     );
-  if (have < need) return '母星へ帰るいちばん少ない噴射でも、' + shortText(need, have);
+  if (have < need) return '母星へ帰るいちばん少ない噴射でも、' + shortText(leastHome(o, need, have), have);
   try {
     return nextStageText(need, captureBurnEstimate(f, 10000).achievableDeltaV);
   } catch {
@@ -681,26 +696,31 @@ export function moonStep(f: Flight, o: OrbitState, wish: Satellite = MOON): Moon
   const dv = transferDeltaV(o, moon),
     off = planeOff(o, moon),
     tilt = orbitInclination(o.r, o.relativeVelocity) ?? 0;
-  return step(
-    'departure',
-    engineRefusal(f, Math.max(1, dv)),
-    // The least there is: from an ellipse the low point seldom looks the right way for the Moon.
-    'Δv 少なくとも約' +
-      Math.round(dv) +
-      ' m/s。先の2周から、いちばん少ないΔvの出発を探します' +
-      (o.eccentricity > 0.05
-        ? about('（楕円軌道なので、モナカの位置しだいで大きく増えます。円に近い軌道ほど確実です）')
-        : '') +
-      (moon.orbit.inclination
-        ? off > 1
-          ? about('（モナカの軌道面は、いまの軌道から ') +
-            off.toFixed(1) +
-            '° 傾いています。途中でもう一度、小さく噴いて移る行き方も探します）'
-          : ''
-        : tilt > 5
-          ? '（傾斜角 ' + tilt.toFixed(1) + '°：0°に近いほどΔvが減ります）'
-          : '')
-  );
+  const lack = returnShort(f, moon, dv),
+    made = step(
+      'departure',
+      engineRefusal(f, Math.max(1, dv)),
+      // The least there is: from an ellipse the low point seldom looks the right way for the Moon.
+      'Δv 少なくとも約' +
+        Math.round(dv) +
+        ' m/s。先の2周から、いちばん少ないΔvの出発を探します' +
+        (o.eccentricity > 0.05
+          ? about('（楕円軌道なので、モナカの位置しだいで大きく増えます。円に近い軌道ほど確実です）')
+          : '') +
+        (moon.orbit.inclination
+          ? off > 1
+            ? about('（モナカの軌道面は、いまの軌道から ') +
+              off.toFixed(1) +
+              '° 傾いています。途中でもう一度、小さく噴いて移る行き方も探します）'
+            : ''
+          : tilt > 5
+            ? '（傾斜角 ' + tilt.toFixed(1) + '°：0°に近いほどΔvが減ります）'
+            : '') +
+        (lack === null
+          ? ''
+          : '。行けます。回って帰るには、燃料があと 約 ' + Math.ceil(lack / 10) * 10 + ' m/s 要ります')
+    );
+  return lack === null ? made : {...made, lack: Math.ceil(lack / 10) * 10};
 }
 /** Why a search came to nothing, by what is missing: Δv against what the craft has, the orbit, or the moment. */
 export function stepFailure(

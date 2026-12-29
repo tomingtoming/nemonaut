@@ -74,7 +74,7 @@ test('the card and the goal name the greatest thing done, not the same line for 
   assert.equal(hop.title, '着陸成功！');
   assert.equal(trip.title, 'モナカから帰ってきました！');
   assert.match(trip.lines.join(' '), /モナカを回って、ぶじに帰ってきました！/);
-  assert.match(trip.lines.join(' '), /11,824 km · 飛行時間 17時間 43分 19秒/);
+  assert.match(trip.figures.join(' '), /11,824 km.*飛行時間,17時間 43分 19秒/);
   const there = flightOutcome({...base, reached: new Set(MILESTONES), onMoon: MOON});
   assert.equal(there.title, 'モナカに着陸しました！');
   assert.doesNotMatch(there.lines.join(' '), /帰ってきました/);
@@ -121,7 +121,7 @@ test('while a planned burn is waited for the hint says to wait, then to burn', (
 test('a nose the air pushes over is told so, one the pilot leaned is not', () => {
   const climb = {...flying, altitude: 6000, vertical: 230, thrusting: true, throttled: false, tilt: 26};
   assert.match(guidePrompt({...climb, pushedOff: 8}).text, /空気に押されて/);
-  assert.match(guidePrompt({...climb, pushedOff: 1}).text, /寝かせすぎ/);
+  assert.match(guidePrompt({...climb, pushedOff: 1}).text, /目標より寝ています/);
 });
 test('about the Moon the goal line always has something to say', () => {
   const away = {...flying, fromHome: false, moon: 'passing', reached: new Set(['moon-arrival'])};

@@ -392,7 +392,7 @@ export function renderStageStack(
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'stageRepair';
-      b.textContent = '⚠ 下の段を付けたまま点火 · 段 ' + String(fire.stage).padStart(2, '0') + ' になおす';
+      b.textContent = '⚠ 下の段を付けたまま点火 · 段 ' + String(fire.stage).padStart(2, '0') + ' に変える';
       b.title = '上のエンジンを、下の段を切り離すときに点火するようにします';
       b.onclick = onStageRepair;
       row.append(b);

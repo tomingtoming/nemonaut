@@ -10,6 +10,7 @@
 //  - a prompt above the flight console naming the next key while it matters (throttle up, ignite,
 //    release the brakes).
 // The timer writes text and classes only when they change and does nothing outside flight.
+import {hangsFromChute} from './recovery.js';
 import {revertButton} from './flight-menu.js';
 import {onInstrumentTick} from './instrument-tick.js';
 import {state} from './app-state.js';
@@ -85,6 +86,13 @@ const fuelTitle = (outer: number | null) =>
       ' で切り離す外側のタンクの燃料。エンジンはここから先に使います。0%で切り離せます（段の表の ' +
       String(outer).padStart(2, '0') +
       ' と同じ値）';
+/** Directions of the SAS that a hint names as its key. */
+const SAS_NAMED: Readonly<Record<string, string | undefined>> = {
+  逆行: 'retrograde',
+  順行: 'prograde',
+  SAS方向: 'retrograde',
+  天頂: 'radial'
+};
 export function mountUiChrome(body: HTMLElement = document.body): void {
   const html = document.documentElement,
     hud = document.getElementById('flightHud'),
@@ -224,7 +232,10 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   hud.append(prompt);
   // On a phone the parachute's own button is folded away with the systems: where the hint asks for it, it is the button.
   prompt.addEventListener('click', () => {
-    if (prompt.classList.contains('tap')) document.getElementById(armChutes.button)?.click();
+    if (!prompt.classList.contains('tap')) return;
+    const {press} = prompt.dataset;
+    if (press) document.querySelector<HTMLButtonElement>(`#sasDirections [data-mode=${press}]`)?.click();
+    else document.getElementById(armChutes.button)?.click();
   });
 
   const pause = document.getElementById('flightPause');
@@ -247,7 +258,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         thrust,
         braked: f.brake && f.parts.some(p => spec(p).wheel),
         touch: body.classList.contains('touch'),
-        car: !thrust && f.driveEnabled && hasPoweredWheel(f.parts),
+        car: !thrust && !f.afloat && f.driveEnabled && hasPoweredWheel(f.parts),
         driven: hasDriven(f),
         unfed: noneFed(f)
       }),
@@ -288,7 +299,10 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         promptKey.hidden = !next.key;
         promptText.textContent = next.text;
         prompt.classList.toggle('warn', 'level' in next && next.level === 'warn');
-        const tap = touch && next.key === CHUTE_KEY;
+        // (A key that is a button of the console is one here as well.)
+        const button = SAS_NAMED[next.key],
+          tap = (touch && next.key === CHUTE_KEY) || !!button;
+        prompt.dataset.press = button ?? '';
         prompt.classList.toggle('tap', tap);
         prompt.setAttribute('role', tap ? 'button' : 'status');
       }
@@ -309,9 +323,9 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       clock: said ? null : clock,
       entry: entryHeat(f),
       // Where the strip has room the electricity has its own cell beside the fuel.
-      battery: document.getElementById('powerCell')?.offsetWidth ? null : charge,
+      battery: hangsFromChute(f) || document.getElementById('powerCell')?.offsetWidth ? null : charge,
       drain:
-        charge?.draining && !f.landed && !f.telemetry.groundContact
+        charge?.draining && !hangsFromChute(f) && !f.landed && !f.telemetry.groundContact
           ? drainText(powerReport(f), f.telemetry.power?.generation ?? 0, touch)
           : '',
       wind: windTooStrong(

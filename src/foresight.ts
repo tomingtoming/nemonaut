@@ -8,7 +8,11 @@ import {neutralPoint} from './aero.js';
 import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
 import type {Finding} from './craft-findings.js';
 import {liftOffOf, waterlineOf, weightOf, yawHoldOf, type BodyForce, type Weight} from './craft-figures.js';
-import {choicesFor, exchange} from './craft-exchange.js';
+import {furtherUp, stouterFins, strongerEngine} from './farther.js';
+import {reckoned} from './reckoning.js';
+import type {Better} from './shot-judge.js';
+import {betterLabel, betterWords} from './far-words.js';
+import {exchange} from './craft-exchange.js';
 import {lateFires} from './craft-restage.js';
 import {landsWith} from './heat-clock.js';
 import {moreChutes, partOf, tankFor, type Kind, type NextPart} from './first-craft.js';
@@ -19,7 +23,6 @@ import {partRotation} from './part-frame.js';
 import {reshape} from './reshape.js';
 import {limitWing} from './shape-fit.js';
 import {repairStaging} from './stage-defaults.js';
-import {stagePerformance} from './resources.js';
 import {editSymmetryPose} from './symmetry-geometry.js';
 import {withSetMode} from './symmetry-number.js';
 import {likeThis, unlikeTwins} from './symmetry-twins.js';
@@ -39,6 +42,8 @@ export type Offer =
 export interface Foresight {
   /** What may happen: 「機首が上がりにくそう」. */
   text: string;
+  /** For whom it would matter: 「軽く上げたいなら」. It stands before the offer; whether he does is the player's to say. */
+  wish: string;
   offer: Offer | null;
 }
 /** How each kind of craft goes out. */
@@ -57,7 +62,7 @@ const SAID: Readonly<Record<string, string>> = {
   noseheavy: '前にのめりそう',
   narrow: '横に倒れやすそう',
   crooked: 'まっすぐ走らなさそう',
-  yaw: '機体が回ってしまいそう',
+  yaw: '機体がぐるりと回りそう',
   finAside: 'まっすぐ走らず、横へ曲がっていきそう',
   sides: '片側へ傾きそう',
   crab: '曲がらずに、横へ動きそう',
@@ -70,15 +75,48 @@ const SAID: Readonly<Record<string, string>> = {
   noengine: '動く力がなさそう',
   wheels: '滑走路で立っていられなさそう',
   unfed: 'エンジンに火がつきません（燃料がありません）',
+  doubled: 'エンジンの下に、もう1つエンジンが付いています',
   weak: '重くて上がれなさそう',
   cuts: '点火と同時に、切り離されそう',
   burns: '上の段が、早く点火しそう',
   chute: 'パラシュートが、早く開きそう',
   margin: '浮いたとたんに、機首が上がりつづけて宙返りしそう',
-  hard: '着地でこわれそう',
+  hard: '着地で何かこわれそう',
   // What a flight has shown (flight-lesson.ts).
-  short: '宇宙まで届かなさそう',
   torn: 'また折れそう'
+};
+const WISH: Readonly<Record<string, string>> = {
+  late: '軽く上げたいなら',
+  slow: '早く浮かせたいなら',
+  nolift: '浮かせたいなら',
+  scrapes: '尾をこすらずに上げたいなら',
+  tailheavy: '車輪で立たせたいなら',
+  noseheavy: '車輪で立たせたいなら',
+  narrow: '倒れにくくしたいなら',
+  crooked: 'まっすぐ走らせたいなら',
+  yaw: 'まっすぐ飛ばしたいなら',
+  finAside: 'まっすぐ飛ばしたいなら',
+  sides: 'まっすぐ飛ばしたいなら',
+  crab: '曲がれるようにしたいなら',
+  sinks: '浮かせたいなら',
+  capsizes: '立てて浮かべたいなら',
+  dry: '進ませたいなら',
+  fouled: '舵を守りたいなら',
+  rudderless: '曲がれるようにしたいなら',
+  tumbles: 'まっすぐ上げたいなら',
+  noengine: '動かしたいなら',
+  wheels: '車輪で立たせたいなら',
+  unfed: '火をつけたいなら',
+  doubled: '1つにしたいなら',
+  weak: '上げたいなら',
+  cuts: '順に使いたいなら',
+  burns: '順に使いたいなら',
+  chute: '帰りに開きたいなら',
+  margin: 'まっすぐ飛ばしたいなら',
+  hard: 'ゆっくり降ろしたいなら',
+  short: 'もっと高く上げたいなら',
+  far: 'もっと遠くへ当てたいなら',
+  torn: '折れないようにしたいなら'
 };
 interface Figures {
   weight: Weight;
@@ -160,6 +198,33 @@ const put = (kind: Kind, id: string, parts: Parts): Offer | null => {
   const part = partOf(kind, id, parts);
   return part && {kind: 'part', part};
 };
+/** An engine that hangs under another one. */
+export const underEngine = (parts: Parts): FlightPart[] =>
+  parts.filter(p => {
+    const over = spec(p).thrust && parts.find(q => q.id === p.parent);
+    return (
+      !!over &&
+      spec(p).thrustMedium === 'independent' &&
+      !!spec(over).thrust &&
+      spec(over).thrustMedium === 'independent' &&
+      over.p[1] > p.p[1] &&
+      Math.hypot(over.p[0] - p.p[0], over.p[2] - p.p[2]) < 0.05
+    );
+  });
+/** The lower of two engines in the place of the upper one, which the hand meant. */
+export function single(parts: Parts, under: FlightPart): FlightPart[] | null {
+  const over = parts.find(p => p.id === under.parent);
+  if (!over || parts.some(p => p.parent === under.id)) return null;
+  try {
+    return exchange(
+      parts.filter(p => p !== under),
+      over.id,
+      {type: under.type, shape: under.shape}
+    ).parts;
+  } catch {
+    return null;
+  }
+}
 /** The gear taken in the hand, to where it would stand well. */
 function gearElsewhere(parts: Parts, front: boolean): Offer | null {
   const {com} = weightOf(parts),
@@ -202,41 +267,6 @@ function wingsBack(parts: Parts): FlightPart[] | null {
       return null;
     }
   return null;
-}
-/** The smallest engine of its kind that lifts the craft off the pad. */
-function strongerEngine(parts: Parts): FlightPart[] | null {
-  const plan = stagePerformance(parts, undefined, null),
-    first = plan[0]?.stage,
-    old = parts.find(p => spec(p).thrustMedium === 'independent' && spec(p).thrust && p.stage === first);
-  if (!old) return null;
-  const choices = choicesFor(parts, old.id)
-    .filter(c => (spec(c).thrust ?? 0) > (spec(old).thrust ?? 0) && spec(c).thrustMedium === 'independent')
-    .sort((a, b) => Number(b.fits) - Number(a.fits) || (spec(a).thrust ?? 0) - (spec(b).thrust ?? 0));
-  for (const choice of choices)
-    try {
-      const made = exchange(parts, old.id, choice).parts;
-      if ((stagePerformance(made, undefined, null)[0]?.seaTwr ?? 0) > 1.2) return made;
-    } catch {
-      continue;
-    }
-  return null;
-}
-/** The longest tank longer, as far as the engine still lifts it well; a stronger engine where it does not. */
-function furtherUp(parts: Parts): FlightPart[] | null {
-  const [tank] = parts
-    .filter(p => p.shape?.kind === 'body' && !!spec(p).fuel)
-    .sort((a, b) => (spec(b).fuel ?? 0) - (spec(a).fuel ?? 0));
-  let last: FlightPart[] | null = null;
-  if (tank?.shape?.kind === 'body')
-    for (const times of [1.25, 1.5, 1.75])
-      try {
-        const made = reshape(parts, tank.id, {...tank.shape, length: tank.shape.length * times});
-        if ((stagePerformance(made, undefined, null)[0]?.seaTwr ?? 0) < 1.25) break;
-        last = made;
-      } catch {
-        break;
-      }
-  return last ?? strongerEngine(parts);
 }
 /** A wing that has broken: shorter and thicker. */
 function sturdier(parts: Parts, id: string): FlightPart[] | null {
@@ -376,24 +406,36 @@ function offerFor(id: string, kind: Kind, parts: Parts, [first]: readonly string
     case 'short':
       return {
         kind: 'change',
-        label: 'タンクを伸ばす',
+        label: '伸ばす',
         words: 'タンクを長く',
         make: () => furtherUp(parts)
       };
-    case 'torn':
-      return first && sturdier(parts, first)
+    case 'far': {
+      // (The one that was picked on the card, or the one that gives most.)
+      const all = reckoned(parts)?.better ?? [],
+        most = all.find(b => b.kind === first) ?? all[0];
+      return most ? betterOffer(most) : null;
+    }
+    case 'torn': {
+      // A rocket's are judged as it is flown: only shorter they would not hold it.
+      const fins = kind === 'rocket' ? reckoned(parts)?.better?.find(b => b.kind === 'fins') : null;
+      if (fins) return betterOffer(fins);
+      const make = () =>
+        kind === 'rocket' ? (stouterFins(parts)[0] ?? null) : first ? sturdier(parts, first) : null;
+      return make()
         ? {
             kind: 'change',
-            label: '丈夫にする',
-            words: '折れた翼を、短く厚く',
-            make: () => sturdier(parts, first)
+            label: '変える',
+            words: kind === 'rocket' ? 'フィンを大きく、厚く' : '折れた翼を、短く厚く',
+            make
           }
         : null;
+    }
     case 'cuts':
     case 'burns':
       return {
         kind: 'change',
-        label: '順番をなおす',
+        label: '順番を変える',
         words: '切り離しを、あとの段へ',
         make: () => repairStaging(lateFires(parts).parts)
       };
@@ -415,6 +457,18 @@ function offerFor(id: string, kind: Kind, parts: Parts, [first]: readonly string
     case 'unfed': {
       const engine = parts.find(p => p.id === first);
       return engine ? {kind: 'part', part: tankFor(engine, parts)} : null;
+    }
+    case 'doubled': {
+      const under = parts.find(p => p.id === first),
+        name = under && spec(under).name;
+      return under
+        ? {
+            kind: 'change',
+            label: '入れ替える',
+            words: '下の「' + name + '」だけに',
+            make: () => single(parts, under)
+          }
+        : null;
     }
     case 'noengine':
       return kind === 'car' ? null : put(kind, kind === 'ship' ? 'screw' : 'engine', parts);
@@ -445,6 +499,13 @@ function offerFor(id: string, kind: Kind, parts: Parts, [first]: readonly string
       return null;
   }
 }
+/** One press for a change that was judged. */
+export const betterOffer = (b: Better): Offer => ({
+  kind: 'change',
+  label: betterLabel(b),
+  words: betterWords(b),
+  make: () => b.parts
+});
 const DONE: Readonly<Record<Change, string>> = {
   back: '主翼をうしろへ',
   wing: '主翼を少し大きく',
@@ -468,7 +529,7 @@ export function settledOffer({parts, changes}: Settled, craft: Parts): Offer | n
   );
   return {
     kind: 'change',
-    label: said.length > 1 ? 'まとめて直す' : 'これでなおす',
+    label: said.length > 1 ? 'まとめて変える' : '変える',
     words:
       said
         .slice(0, NAMED)
@@ -482,7 +543,12 @@ export const settles = (found: readonly Finding[]): boolean =>
   found.some(({id}) => !!id && isPlaneAil(id) && id !== 'slow');
 /** Whether a finding speaks of what will happen on the way, and not of a detail. */
 export const tellsAhead = ({id, grave}: Finding): boolean => grave >= 40 && !!id && id in SAID;
+/** What may happen of it, with the figure where one is known. */
+export function mayBe({id = '', text}: Finding): string {
+  const speed = id === 'hard' && /秒速 (\d+) m/.exec(text);
+  return speed ? '秒速 ' + speed[1] + ' m で着地しそう' : (SAID[id] ?? text);
+}
 export function foresee(found: Finding, kind: Kind, parts: Parts): Foresight {
   const {id = ''} = found;
-  return {text: SAID[id] ?? found.text, offer: offerFor(id, kind, parts, found.parts ?? [])};
+  return {text: mayBe(found), wish: WISH[id] ?? '', offer: offerFor(id, kind, parts, found.parts ?? [])};
 }

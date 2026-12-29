@@ -151,8 +151,11 @@ test('the greatest depth of a dive is kept, saved, told, and refused where a fil
   };
   const outcome = flightOutcome(input);
   assert.equal(outcome.title, '浮上成功！');
-  assert.deepEqual(outcome.lines, ['最大深度 1,526 m · 飛行時間 25分46秒']);
-  assert.match(flightOutcome({...input, maxDepth: 0}).lines[0], /最高高度 0 m/);
+  assert.deepEqual(outcome.figures, [
+    ['最大深度', '1,526 m'],
+    ['飛行時間', '25分46秒']
+  ]);
+  assert.match(flightOutcome({...input, maxDepth: 0}).figures[0].join(' '), /最高高度 0 m/);
 });
 test('a rover drives and does not fly', () => {
   const f = settle('rover', 'land');

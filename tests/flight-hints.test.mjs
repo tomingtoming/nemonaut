@@ -201,7 +201,7 @@ test('the lean is always told against its target, and the target moves smoothly 
       const hint = guidePrompt({...climb, altitude, maxAltitude: altitude, tilt: lean});
       assert.match(hint.text, new RegExp(`目標 ${Math.round(aim)}° · いま ${lean}°`));
       // One verdict per difference: too steep an answer at one height is not praised a kilometre on.
-      if (lean > aim + 10) assert.match(hint.text, /すぎ/);
+      if (lean > aim + 10) assert.match(hint.text, /目標より/);
       if (Math.abs(lean - aim) <= 4) assert.match(hint.text, /よい傾き/);
     }
   }
@@ -319,7 +319,7 @@ test("the player's moment: nose under the horizon at 57 km, the highest point at
   const orbit = {...coast, orbited: true, periapsis: 71 * km, vertical: -3, thrusting: true};
   assert.equal(guidePrompt({...orbit, inserting: true}).key, 'X', 'in orbit: the first burn ends');
   assert.equal(guidePrompt(orbit), null, 'a later burn of the pilot is his own');
-  assert.match(guidePrompt({...coast, insertionDv: 950, dvLeft: 400}).text, /必要 約950・残り 400/);
+  assert.match(guidePrompt({...coast, insertionDv: 950, dvLeft: 400}).text, /軌道まで あと 550 m\/s/);
 });
 test('with a plan fixed the climb hands over to the plan, and its burn is coached to the end', () => {
   const plan = {
@@ -359,7 +359,7 @@ test('with a plan fixed the climb hands over to the plan, and its burn is coache
   assert.equal(guidePrompt({...burn, nodeOff: 20}).key, 'NODE');
   assert.match(
     guidePrompt({...burn, nodeOff: 175, nodeLeft: 9, nodeOver: 9, nodeTime: 0.7}).text,
-    /噴きすぎ/
+    /計画の分をこえました/
   );
   // About the Moon and in practice flights the same.
   assert.equal(guidePrompt({...burn, fromHome: false, nodeTime: 0.4}).key, 'X');
@@ -385,7 +385,7 @@ test('a capsule left over from an explosion is led home, not on to space', () =>
   };
   assert.match(flightGoal(left).text, /爆発からぬけ出しました.*ぶじに地上へ帰る/);
   assert.equal(flightGoal(left).action, 'home');
-  assert.match(guidePrompt(left).text, /最高点 15 km を過ぎたら、パラシュート/);
+  assert.match(guidePrompt(left).text, /最高点は 15 km · ゆっくり降ろすなら、そのあとパラシュート/);
   assert.equal(guidePrompt({...left, vertical: -20}).key, 'H');
   assert.equal(flightGoal({...left, vertical: -20}).text, '目標：ぶじに地上へ帰る');
   // Burnt out on a path that still leads to space, it goes on there.

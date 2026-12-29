@@ -3,6 +3,8 @@
 // nose is off). Every row keeps its place; a value that does not apply reads —. Also the head of the speed
 // readout and the marks on the SAS buttons. Refreshed with the other instruments (flight-hud.ts), and each
 // text is written only when it changed. No import-time side effects.
+import {fallAhead} from './fall-ahead.js';
+import {height} from './flight-result.js';
 import * as T from 'three';
 import {ascentBurn, autopilotStatus, burnFlying, burnTiming, type AscentBurn} from './autopilot-status.js';
 import {sasDirectionName} from './attitude-state.js';
@@ -231,21 +233,33 @@ export function chuteOut(f: Pick<Flight, 'chutes'>): 'open' | 'reefed' | '' {
   const states = [...f.chutes.values()].map(c => c.status);
   return states.includes('open') ? 'open' : states.includes('reefed') ? 'reefed' : '';
 }
+/** Nearer than this (m) to its start it falls back to where it came from. */
+const NEAR = 1000;
 /** Refreshes the rows. Returns where the plan must be burnt, for the navball. */
 export function updateFlightReadouts(f: Flight): T.Vector3 | null {
   if (!rows) return null;
   const o = f.orbit ?? bodyOrbitState(flightCenter(), f.vel, f.universalTime),
+    // Said once nothing pushes it any more, or it is on its way down: until then it changes by the second.
+    coasts = o.vertical < 0 || !((f.telemetry.engineForce?.lengthSq() ?? 0) > 1),
+    fall = coasts ? fallAhead(f) : null,
+    // (Over the pad there is nothing to tell of it.)
+    falls = fall && fall.distance > NEAR ? fall : null,
     orbit = orbitReadout(
       o,
       f.landed || !!f.telemetry.groundContact,
       chuteOut(f),
-      autopilotStatus()?.touchdownIn
+      autopilotStatus()?.touchdownIn ?? (falls?.sure ? falls.time : undefined)
     );
   setText(rows.apoapsis.value, orbit.apoapsis);
   setText(rows.toApoapsis.value, orbit.toApoapsis);
-  setText(rows.periapsis.value, orbit.periapsis);
+  // The lowest point under the ground is no place to come to: where it meets the ground is.
+  setText(rows.periapsis.label, falls ? '落ちる所' : 'Pe');
+  setText(rows.periapsis.value, falls ? height(falls.distance) + ' 先' : orbit.periapsis);
   setText(rows.toPeriapsis.label, orbit.toSurface ? '地表まで' : 'Pe まで');
-  setText(rows.toPeriapsis.value, orbit.toPeriapsis);
+  setText(
+    rows.toPeriapsis.value,
+    falls && !falls.sure ? formatDuration(falls.time) + '以上' : orbit.toPeriapsis
+  );
   setTitle(
     rows.toPeriapsis.row,
     orbit.toSurface
@@ -253,9 +267,9 @@ export function updateFlightReadouts(f: Flight): T.Vector3 | null {
       : '近点（最低点）に着くまでの時間'
   );
   const air = airBelow(o);
-  rows.periapsis.row.classList.toggle('below', o.periapsis < 0);
-  rows.periapsis.row.classList.toggle('warn', air === 'near');
-  rows.periapsis.row.classList.toggle('danger', air === 'inside');
+  rows.periapsis.row.classList.toggle('below', !falls && o.periapsis < 0);
+  rows.periapsis.row.classList.toggle('warn', !falls && air === 'near');
+  rows.periapsis.row.classList.toggle('danger', !falls && air === 'inside');
   setText(rows.inclination.value, orbit.inclination);
   setText(rows.period.value, orbit.period);
   setText(rows.eccentricity.value, orbit.eccentricity);

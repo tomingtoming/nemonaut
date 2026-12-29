@@ -16,7 +16,7 @@ import {revertRefusal} from './test-flight.js';
 import {$, showModal} from './ui-common.js';
 
 /** The words of the way back, for every place that offers it. */
-export const REVERT = 'この飛行を無かったことにして直す';
+export const REVERT = '組立棟へ戻って変える（届いた記録は残ります）';
 export const KEEP = '機体をここに残して戻る';
 export const RECOVER = '機体を回収して戻る';
 interface Way {

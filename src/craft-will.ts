@@ -30,10 +30,11 @@ import {crabWheels, heldStraight} from './wheel-steer.js';
 import {follow} from './follow-edit.js';
 import {climbing} from './aero-stability.js';
 import {tellFindings} from './craft-findings.js';
-import {finAside} from './foresight.js';
+import {finAside, single, underEngine} from './foresight.js';
 import {neutralPoint} from './aero.js';
 import {DRIFTS, GRAVE, LATE, ROUND, STEADY, stanceAil, takeOffAil} from './plane-ails.js';
-import {cureOf, withCure, type Cure} from './fin-cure.js';
+import {cureOf, thickened, withCure, type Cure} from './fin-cure.js';
+import {firstThatBears} from './reckoning.js';
 import type {FlightPart} from './core.js';
 import {showGearStrip} from './gear-strip.js';
 import {gearCure, gearCureWords} from './gear-cure.js';
@@ -113,7 +114,7 @@ function mount(): HTMLElement {
     ],
     [
       'air',
-      'まっすぐ上がるあいだ、空気が機体を倒す力と、舵とエンジンの首振りが支える力をくらべます。押すと、書いてあるとおりになおします。',
+      'まっすぐ上がるあいだ、空気が機体を倒す力と、舵とエンジンの首振りが支える力をくらべます。押すと、書いてあるとおりに変えます。',
       cureAir
     ],
     [
@@ -148,7 +149,7 @@ function mount(): HTMLElement {
     ],
     [
       'gear',
-      '折りたたんだ車輪と脚が、付いている翼や胴体の中におさまるか。少し足りないだけなら、上の面がなめらかにふくらみます。押すと、おさまらない脚を示します。',
+      '折りたたんだ車輪と脚が、付いている翼や胴体の中におさまるか。少しはみ出すだけなら、上の面がなめらかにふくらみます。押すと、おさまらない脚を示します。',
       () => {
         showParts(cramped);
         if (outside) notify(outside);
@@ -238,40 +239,54 @@ const craftKey = (parts: readonly FlightPart[]): string =>
 let wanted = '';
 /** One press on the advice for a rocket that would tumble does what it says. */
 export function cureAir(): void {
+  const [under] = underEngine(state.parts),
+    one = under && single(state.parts, under);
+  if (one) {
+    checkpoint();
+    state.parts = one;
+    hooks.rebuild();
+    notify('下のエンジンだけにしました（Ctrl+Z で戻せます）');
+    return;
+  }
   const craft = craftKey(state.parts);
   if (cured?.craft !== craft) {
     wanted = craft;
     seekCure(craft);
-    notify('なおし方を調べています。見つかりしだい、なおします');
+    notify('変え方を調べています。見つかりしだい、変えます');
     return;
   }
   const {cure} = cured,
     made = withCure(state.parts, cure);
   if (!made) {
     showParts(cured.parts);
-    notify('ひと押しではなおせません。上を軽く細くするか、下の段を軽くしてください');
+    notify(
+      'ひと押しで変えられる所はありませんでした。まっすぐ上げたいなら、上を軽く細くするか、下の段を軽く'
+    );
     return;
   }
   checkpoint();
   state.parts = made;
   hooks.rebuild();
-  notify(cureWords(cure) + '：なおしました（Ctrl+Z で戻せます）');
+  notify(cureWords(cure) + '：変えました（Ctrl+Z で戻せます）');
 }
 /** What the cure of a rocket that would tumble is, in the same words wherever it is spoken of. */
 const cureWords = (cure: Cure): string =>
   cure.kind === 'larger'
-    ? '下のフィンを ' + cure.times.toFixed(2) + ' 倍に'
+    ? '下のフィンを ' + cure.times.toFixed(2) + ' 倍に' + (cure.thick ? '、厚く' : '')
     : cure.kind === 'four'
-      ? 'いちばん下に、長さ ' + cure.span.toFixed(1) + ' m のフィンを4枚'
+      ? (cure.instead.length ? '下のフィンを、長さ ' : 'いちばん下に、長さ ') +
+        cure.span.toFixed(1) +
+        (cure.instead.length ? ' m の4枚と取り替える' : ' m のフィンを4枚') +
+        (cure.thick ? '（厚め）' : '')
       : cure.kind === 'weaker'
-        ? 'エンジンが強すぎるので、「' + partName({type: cure.type, shape: undefined}) + '」に'
+        ? 'エンジンを、弱い「' + partName({type: cure.type, shape: undefined}) + '」に'
         : '上を軽く細くするか、下の段を軽く';
 /** What helps the rocket on the bench, once it is known; null: not yet, or nothing that one press could do. */
 export function airOffer(): {words: string; label: string} | null {
   if (cured?.craft !== craftKey(state.parts) || cured.cure.kind === 'none') return null;
   return {
     words: cureWords(cured.cure),
-    label: cured.cure.kind === 'weaker' ? '入れ替える' : 'これでなおす'
+    label: cured.cure.kind === 'weaker' ? '入れ替える' : '変える'
   };
 }
 /** Whether that is still being looked for. */
@@ -482,8 +497,8 @@ function* work(): Generator<void, void> {
               '秒速 ' +
               Math.round(fast) +
               (down.some(p => spec(p).parachute)
-                ? ' m。パラシュートが足りません'
-                : ' m。パラシュートが必要です'),
+                ? ' m。パラシュートを足すと遅くなる'
+                : ' m。パラシュートで遅くなる'),
             bad: true,
             grave: 50
           }
@@ -495,17 +510,22 @@ function* work(): Generator<void, void> {
                 note: named('モナカの地上', OBORO),
                 bad: lasts < 120
               }
-            : {value: '降りる前に止まる', note: '電子機器が熱くなりすぎる', bad: true, grave: 50};
+            : {value: '降りる前に止まる', note: '電子機器が熱で止まる', bad: true, grave: 50};
   }
   if (tumbles) {
     air = {
       value: '転倒する',
-      note: cured?.craft === craft ? cured.note : 'なおし方を調べています…',
+      note: cured?.craft === craft ? cured.note : '変え方を調べています…',
       bad: true,
       id: 'tumbles',
       grave: 58
     };
-    if (cured?.craft !== craft) seekCure(craft);
+    const [under] = underEngine(parts);
+    // (No fin is the answer to that.)
+    if (under) {
+      air.note = 'エンジンの下に、もう1つエンジンが付いています · 押すと、下の1つだけに';
+      air.parts = [under.id];
+    } else if (cured?.craft !== craft) seekCure(craft);
     else air.parts = cured.parts;
   }
   if (winged) {
@@ -543,7 +563,7 @@ function* work(): Generator<void, void> {
         );
       if (hold !== null && hold < STEADY)
         yaw = {
-          value: hold < ROUND ? '回ってしまう' : '安定が弱い',
+          value: hold < ROUND ? 'ぐるりと回る' : '向きがふらつく',
           note: '垂直尾翼が小さい',
           bad: true,
           id: 'yaw',
@@ -578,7 +598,7 @@ function* work(): Generator<void, void> {
           : ail === 'margin' && powered
             ? {
                 value: '宙返りする',
-                note: '主翼が前すぎて、浮くと機首が上がりつづける',
+                note: '主翼が前にあり、浮くと機首が上がりつづける',
                 bad: true,
                 id: 'margin',
                 grave: GRAVE.margin
@@ -587,7 +607,10 @@ function* work(): Generator<void, void> {
               ? powered
                 ? {
                     value: 'できない',
-                    note: ail === 'scrapes' ? '脚が短く、機首を上げると尾をこする' : '翼か尾翼の力が足りない',
+                    note:
+                      ail === 'scrapes'
+                        ? '脚が短く、機首を上げると尾をこする'
+                        : '翼か尾翼の力より、機体が重い',
                     bad: true,
                     id: ail ?? 'nolift',
                     grave: GRAVE.nolift
@@ -603,7 +626,8 @@ function* work(): Generator<void, void> {
       if (runway && crooked)
         runway = {
           value: 'まっすぐ走れない',
-          note: '車輪が ' + (crooked / (Math.PI / 180)).toFixed(1) + '° 横を向いている · 押すと直す',
+          note:
+            '車輪が ' + (crooked / (Math.PI / 180)).toFixed(1) + '° 横を向いている · 押すとまっすぐにする',
           bad: true,
           id: 'crooked',
           grave: 66,
@@ -636,7 +660,7 @@ function* work(): Generator<void, void> {
     yield;
     const w = yield* afloatOf(parts, weight);
     yield;
-    if (w === 'sinks') water = {value: '沈む', note: '重すぎます', bad: true, id: 'sinks', grave: 78};
+    if (w === 'sinks') water = {value: '沈む', note: '水が支えるより重い', bad: true, id: 'sinks', grave: 78};
     else if (w) {
       floating = w;
       const over = w.heel > 0.6;
@@ -750,11 +774,22 @@ function seekCure(craft: string) {
         seeking = window.setTimeout(step, 30);
         return;
       }
-      const cure = next.value;
+      // It has to hold it and to bear being laid over as well: one that would break is made thicker, before it is offered.
+      const cures = next.value.kind === 'none' ? [] : [next.value, ...thickened(next.value)],
+        made = cures.map(cure => withCure(parts, cure)).filter(p => p !== null);
+      firstThatBears(made.length === cures.length ? made : made.slice(0, 1), first => {
+        if (state.parts !== parts && craftKey(state.parts) !== craft) return;
+        settle(cures[first < 0 ? cures.length - 1 : first] ?? next.value, first < 0 && cures.length > 0);
+      });
+    },
+    settle = (cure: Cure, weak: boolean) => {
       cured = {
         craft,
         cure,
-        note: (cure.kind === 'none' ? '' : '押すと、') + cureWords(cure),
+        note:
+          (cure.kind === 'none' ? '' : '押すと、') +
+          cureWords(cure) +
+          (weak ? ' · それでも、大きく寝かせると折れそう' : ''),
         parts:
           cure.kind === 'larger'
             ? cure.fins
