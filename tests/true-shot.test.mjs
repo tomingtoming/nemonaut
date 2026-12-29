@@ -88,10 +88,10 @@ test('where nothing better is known that is said, and nothing that would be wors
   const best = {lean: 45, throttle: 1, range: 486000},
     v = {full: best, limit: null, best};
   const [told, ...more] = farWishes(v, [], 480000, 44);
-  assert.match(told.how, /^この作りでの見積もり（約 486 km）まで飛びました。/);
+  assert.match(told.how, /^見積もり 約 486 kmに対し、約 480 kmでした。/);
   assert.deepEqual(more, []);
   // Of a flight that fell short, and of a craft nobody has a figure for, that is not said.
-  assert.doesNotMatch(farWishes(v, [], 158000, 56)[0].how, /まで飛びました/);
+  assert.doesNotMatch(farWishes(v, [], 158000, 56)[0].how, /見積もり/);
   assert.deepEqual(farWishes({full: null, limit: null, best: null}, [], 158000, 56), []);
   assert.deepEqual(farWishes(null, null, 1000, null), []);
   const list = farWishes(v, [{kind: 'tank', lean: 45, throttle: 1, range: 600000, parts: []}], 100000, 20);

@@ -212,7 +212,15 @@ export interface GuideInput {
   /** It was let fly to hit: nobody has to be told how it comes home. */
   shot?: boolean;
   /** For one who shoots: how it is held for the farthest that it bears (reckoning.ts), and what its throttle stands at. */
-  shotWay?: {lean: number; throttle: number; now: number; fast: boolean; stop?: number; steer?: Steer};
+  shotWay?: {
+    lean: number;
+    throttle: number;
+    now: number;
+    fast: boolean;
+    stop?: number;
+    steer?: Steer;
+    late?: number;
+  };
   /** He is after distance; and the engine is best shut now: how far (m) it comes then (Infinity: it would not come down any more). */
   shooter?: boolean;
   shutNow?: number | null;
@@ -530,7 +538,11 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
       key: i.touch ? '推力0' : 'X',
       text:
         i.shutNow < Infinity
-          ? 'いまエンジンを止める · ' + '約 ' + km(i.shutNow) + ' 先（噴きつづけると近くなる）'
+          ? 'いまエンジンを止める · 約 ' +
+            km(i.shutNow) +
+            (i.farBefore && i.shutNow < i.farBefore
+              ? ' 先（ここがいちばん遠い · 前は ' + km(i.farBefore) + '）'
+              : ' 先（噴きつづけると近くなる）')
           : 'いまエンジンを止める（これより噴くと、落ちてこない）'
     };
   if (i.thrusting && i.shotWay) return shotPrompt(i, i.shotWay);
@@ -577,7 +589,7 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
 /** The lean of a shot against the one that was judged best, counted from straight up as everywhere; and the thrust, where less is better. */
 function shotPrompt(
   i: GuideInput,
-  {lean, throttle, now, fast, stop, steer}: NonNullable<GuideInput['shotWay']>
+  {lean, throttle, now, fast, stop, steer, late}: NonNullable<GuideInput['shotWay']>
 ): GuidePrompt {
   const off = lean - i.tilt,
     angles = 'かたむき 目標 ' + lean + '° · いま ' + Math.round(i.tilt) + '°',
@@ -605,9 +617,16 @@ function shotPrompt(
     return {
       key: '',
       text:
-        steer.why === 'slow'
-          ? 'まっすぐ上へ · 秒速 ' + LAID_FROM + ' m になったら、かたむき 目標 ' + lean + '°' + push
-          : angles + RESTS[steer.why] + push
+        steer.why === 'high'
+          ? 'まっすぐ上へ · 高度 約 ' +
+            Math.round((late ?? 0) / 1000) +
+            ' km から、かたむき 目標 ' +
+            lean +
+            '°' +
+            push
+          : steer.why === 'slow'
+            ? 'まっすぐ上へ · 秒速 ' + LAID_FROM + ' m になったら、かたむき 目標 ' + lean + '°' + push
+            : angles + RESTS[steer.why] + push
     };
   }
   // (Laid over hard where the air is thick, a fin breaks: from there on it is left as it is.)
@@ -618,6 +637,7 @@ function shotPrompt(
 }
 /** Why no key is asked for. */
 const RESTS = {
+    high: '',
     there: ' · このまま',
     turning: ' · 動きがおさまるまで、さわらず待つ',
     held: ' · 空気に押されています。さわらず、このまま',
@@ -1048,7 +1068,10 @@ function farGoal(i: GuideInput): Goal | null {
   const up = i.started && !i.onGround,
     how =
       !up && i.shotWay && !i.touch
-        ? ' · かたむき ' +
+        ? (i.shotWay.late === undefined
+            ? ' · '
+            : ' · 高度 約 ' + Math.round(i.shotWay.late / 1000) + ' km から ') +
+          'かたむき ' +
           i.shotWay.lean +
           '°' +
           (i.shotWay.throttle < 1 ? '、推力 ' + Math.round(i.shotWay.throttle * 100) + '%' : '') +

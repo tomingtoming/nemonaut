@@ -8,7 +8,8 @@ import {launchIntoFleet} from './launch-fleet.js';
 import {inertialToFixed, surfaceAngularVelocity, surfaceRelativeVelocity} from './surface-frame.js';
 import {PLANET} from './planet.js';
 import {downrange, follow, trackFrom} from './downrange.js';
-import {airAreas, fallFrom, type AirAreas, type Hold} from './shot.js';
+import {LATE} from './shot-steer.js';
+import {airAreas, CAUGHT, fallFrom, type AirAreas, type Hold} from './shot.js';
 
 export interface Trial {
   /** How it was lost on the way up; null: it came through. */
@@ -22,6 +23,8 @@ export interface Trial {
   range: number;
   /** Where the engine is best shut, when that carries it farther than all its fuel does; null: burnt out is best. */
   stop: Stop | null;
+  /** Where it was laid over above the thick air (m); left out: it was low down. */
+  laid?: number;
 }
 export interface Stop {
   /** How far (m) it surely goes then, a moment sooner or later too; its height (m) and the seconds since the start. */
@@ -41,15 +44,17 @@ const FROM = 60,
   UP = 9000,
   /** Shut by hand, a second and a half sooner or later than told. */
   HAND = 1.5,
+  /** Laid over late it is nearly in orbit by then, and each second counts for more. */
+  HAND_LATE = 2.5,
   /** Below this height (m) nobody shuts the engine of a shot. */
   CUT_FROM = 8000,
   /** So much farther has it to carry than all the fuel does, to be told. */
   CUT_WORTH = 1.05;
 /** The moment to shut the engine that carries it farthest, though the hand is not quite on time. */
-function bestCut(cuts: readonly Stop[], burnt: number): Stop | null {
+function bestCut(cuts: readonly Stop[], burnt: number, hand: number): Stop | null {
   let best: Stop | null = null;
   for (const c of cuts) {
-    const near = cuts.filter(o => Math.abs(o.time - c.time) <= HAND),
+    const near = cuts.filter(o => Math.abs(o.time - c.time) <= hand),
       range = Math.min(...near.map(o => o.range));
     // (Neither the first nor the last of them: there nobody knows what a moment more does.)
     if (near[0] === c || near[near.length - 1] === c) continue;
@@ -58,7 +63,10 @@ function bestCut(cuts: readonly Stop[], burnt: number): Stop | null {
   return best && (burnt === Infinity || best.range > burnt * CUT_WORTH) ? best : null;
 }
 /** Flies it in steps of a second of the flight; the generator returns what came of it. */
-export function* fly(parts: readonly FlightPart[], {lean, throttle = 1}: Hold): Generator<void, Trial> {
+export function* fly(
+  parts: readonly FlightPart[],
+  {lean, throttle = 1, late = false}: Hold
+): Generator<void, Trial> {
   const f = launchIntoFleet(null, {parts: structuredClone([...parts]), environment: 'land', name: 'shot'});
   try {
     f.throttle = throttle;
@@ -68,7 +76,8 @@ export function* fly(parts: readonly FlightPart[], {lean, throttle = 1}: Hold): 
       last = Math.max(...parts.filter(p => spec(p).thrust).map(p => p.stage)),
       up = new T.Vector3(),
       nose = new T.Vector3();
-    let laid = false,
+    let begun: number | undefined,
+      laid = false,
       dry = 0;
     const lost = (how: 'breaks' | 'tumbles', speed: number, part?: string): Trial => ({
       lost: how,
@@ -82,7 +91,7 @@ export function* fly(parts: readonly FlightPart[], {lean, throttle = 1}: Hold): 
     /** Where it comes down with the engine shut now; Infinity: it does not, or not for hours. */
     const down = (): number => {
       const o = f.orbit;
-      if (!o || o.energy >= 0 || o.periapsis > 30000) return Infinity;
+      if (!o || o.energy >= 0 || o.periapsis > CAUGHT) return Infinity;
       let air = areas.get(f.parts);
       if (!air) {
         const thrust = new Map(f.parts.filter(p => spec(p).thrust).map(p => [p.id, 1]));
@@ -104,14 +113,17 @@ export function* fly(parts: readonly FlightPart[], {lean, throttle = 1}: Hold): 
           speed = way.length();
         nose.set(0, 1, 0).applyQuaternion(f.q);
         up.copy(f.orbit?.r ?? up.set(0, 1, 0)).normalize();
-        if (!laid && speed > FROM && nose.angleTo(up) * (180 / Math.PI) >= lean) laid = true;
-        f.step(STEP, !laid && speed > FROM ? {yaw: STICK} : {});
+        const density = f.telemetry.atmosphere?.density ?? 0,
+          pushes = (density * speed * speed) / 2,
+          due = late ? (f.orbit?.altitude ?? 0) > LATE.height && pushes < LATE.pressure : speed > FROM;
+        if (due && late) begun ??= f.orbit?.altitude;
+        if (!laid && due && nose.angleTo(up) * (180 / Math.PI) >= lean) laid = true;
+        f.step(STEP, !laid && due ? {yaw: STICK} : {});
         const broke = f.failureEvents.find(e => e.cause !== 'impact' && !e.origin);
         if (broke) return lost('breaks', broke.speed, broke.partId);
-        const density = f.telemetry.atmosphere?.density ?? 0;
         if (
           speed > LOOSE.speed &&
-          (density * speed * speed) / 2 > LOOSE.pressure &&
+          pushes > (late ? LATE.pressure * 1.5 : LOOSE.pressure) &&
           nose.angleTo(way) * (180 / Math.PI) > LOOSE.off
         )
           return lost('tumbles', speed);
@@ -136,7 +148,14 @@ export function* fly(parts: readonly FlightPart[], {lean, throttle = 1}: Hold): 
     const o = f.orbit;
     if (!o) return lost('tumbles', 0);
     const range = down();
-    return {lost: null, speed: o.speed, height: o.altitude, range, stop: bestCut(cuts, range)};
+    return {
+      lost: null,
+      speed: o.speed,
+      height: o.altitude,
+      range,
+      stop: bestCut(cuts, range, late ? HAND_LATE : HAND),
+      ...(begun !== undefined && {laid: begun})
+    };
   } finally {
     f.dispose();
   }

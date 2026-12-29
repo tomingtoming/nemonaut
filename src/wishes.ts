@@ -141,6 +141,8 @@ export function wishesFor(i: WishInput): Wish[] {
   }
   if (i.craft !== 'rocket' || !i.flew) return list.slice(0, MOST);
   const soft = () => {
+      // (He wants it to hit.)
+      if (i.shoots && !i.chute) return;
       if (i.settled || !i.broke || i.broke === 'thermal' || i.rammed || i.struck) return;
       if (!i.chute) change('ゆっくり降ろしたいなら', 'パラシュート', '付ける', 'hard');
       else if (!i.chuteUsed) say('ゆっくり降ろしたいなら', '落ちはじめたら、パラシュートを用意');

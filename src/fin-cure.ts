@@ -19,7 +19,15 @@ export type Cure =
   /** Its own fins this many times as large. */
   | {kind: 'larger'; times: number; fins: string[]; thick?: number}
   /** Four fins of this span (m) round this body, in the place of those that are on the rocket's middle there already. */
-  | {kind: 'four'; span: number; at: string; instead: string[]; thick?: number}
+  | {
+      kind: 'four';
+      span: number;
+      at: string;
+      instead: string[];
+      thick?: number;
+      /** The fins above them so many times as large as well: those of the next stage. */
+      rest?: {times: number; fins: string[]};
+    }
   /** An engine less strong in the place of its first one: no fin holds the craft at this pace. */
   | {kind: 'weaker'; engine: string; type: PartType}
   /** Nothing here would do. */
@@ -105,7 +113,11 @@ function weaker(
 const LIFTS = 1.2;
 /** The craft with a cure carried out; null where there is none to carry out. */
 export const withCure = (parts: readonly FlightPart[], cure: Cure): FlightPart[] | null => {
-  const made = carried(parts, cure);
+  const four = carried(parts, cure),
+    made =
+      four && cure.kind === 'four' && cure.rest
+        ? carried(four, {kind: 'larger', times: cure.rest.times, fins: cure.rest.fins})
+        : four;
   return made && 'thick' in cure && cure.thick ? thicker(made, cure.thick) : made;
 };
 /** The same cure with its fins so many times as thick, for a craft that would break them; the others have none. */
@@ -170,6 +182,28 @@ export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure
     instead = own.filter(p => !p.parent || !boosters.has(p.parent)).map(p => p.id),
     at = foot ? yield* least(SPANS, [], instead) : -1;
   if (at >= 0 && foot) return {kind: 'four', span: SPANS[at], at: foot.id, instead};
+  // Of two stages the fins of the upper one stand before the middle of the craft: larger alone they do not hold it, and four
+  // at the foot do not either while those stay as they are.
+  const all = parts.filter(p => p.shape?.kind === 'wing');
+  if (all.length > own.length) {
+    const more = own.length >= 2 ? yield* least(TIMES, all) : -1;
+    if (more >= 0) return {kind: 'larger', times: TIMES[more], fins: all.map(p => p.id)};
+    if (foot && !own.length)
+      for (const span of SPANS.slice(1, 5))
+        for (const times of [1.1, 1.25]) {
+          const cure: Cure = {
+              kind: 'four',
+              span,
+              at: foot.id,
+              instead: [],
+              rest: {times, fins: all.map(p => p.id)}
+            },
+            made = withCure(parts, cure),
+            climb = made && flyClimb(made);
+          if (climb && climb.worst.share <= DESIGN_LIMIT) return cure;
+          yield;
+        }
+  }
   const first = stagePerformance(parts, undefined, null)[0]?.stage,
     engine = parts.find(
       p =>

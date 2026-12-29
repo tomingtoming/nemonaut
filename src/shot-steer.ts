@@ -19,16 +19,21 @@ export interface SteerState {
   off: number;
   held: number;
   rate: number;
+  /** It is laid over above the thick air only (LATE), and how high (m) it is. */
+  late?: boolean;
+  height?: number;
   /** What the air does to it (aero-stability.ts); null: next to nothing. */
   grip: Pick<AirGrip, 'share' | 'air' | 'helm' | 'pressure'> | null;
 }
 export type Steer =
   /** `until`: the lean at which the key is let go (it turns on a little). */
   | {press: 'more' | 'less'; seconds: number; until: number; why?: undefined}
-  /** slow: not fast enough yet. turning: it has not come to rest. held: the SAS is at work against the air. air: a press would be too much in this air. there: it is where it is to be, or nearly. */
-  | {press: null; why: 'slow' | 'turning' | 'held' | 'air' | 'there'};
+  /** high: it goes straight up through the thick air first. slow: not fast enough yet. turning: it has not come to rest. held: the SAS is at work against the air. air: a press would be too much in this air. there: it is where it is to be, or nearly. */
+  | {press: null; why: 'high' | 'slow' | 'turning' | 'held' | 'air' | 'there'};
 /** The shot is judged with the nose laid over from this speed (m/s) on (shot-trial.ts). */
 export const LAID_FROM = 60;
+/** One that the thick air would turn over goes straight up through it, and is laid over above this height (m) where the air pushes less than this (Pa). */
+export const LATE = {height: 10000, pressure: 1500};
 const RAD = Math.PI / 180,
   /** So near is near enough (degrees): over the aim it falls back by itself. */
   UNDER = 4,
@@ -46,10 +51,38 @@ const RAD = Math.PI / 180,
   FELT = 1500,
   FIRM = -0.15,
   BREAKS = 20000,
-  /** How a full press turns it: settled after so many degrees for a second held. */
-  TURNS = 33;
+  /** In thin air: so far over the aim (degrees) it is asked to come back. */
+  OVER_HIGH = 7;
+/**
+ * How far (degrees) a press of so many seconds turns it until it has settled: the turn gathers way for a second or so, and
+ * runs on after the key is let go. As flown by the crafts of the tests, down in the air and above it, where less damps it.
+ */
+const PRESSED = [0, 0.3, 0.6, 1, 1.5, 2],
+  TURNED = {low: [0, 5, 15, 32, 55, 79], high: [0, 5, 16, 38, 80, 105]},
+  /** Nobody holds a key to the tenth: longer than this (s) is not asked for at once. */
+  LONG = 1.5,
+  /** The same above the thick air, where less stops the turn. */
+  LONG_HIGH = 1.2;
+/** The seconds for so many degrees, and where to let go for it to run on to them. */
+function pressFor(gap: number, turned: readonly number[], long: number): {seconds: number; share: number} {
+  const i = Math.max(
+      1,
+      turned.findIndex(d => d >= gap)
+    ),
+    end = gap > turned[turned.length - 1] ? turned.length - 1 : i,
+    share = Math.min(1, (gap - turned[end - 1]) / (turned[end] - turned[end - 1])),
+    seconds = PRESSED[end - 1] + share * (PRESSED[end] - PRESSED[end - 1]);
+  return {seconds: Math.min(long, Math.max(0.2, seconds)), share: 0.8};
+}
 export function shotSteer(s: SteerState): Steer {
   const gap = s.aim - s.lean;
+  if (s.late) {
+    if ((s.height ?? 0) < LATE.height || (s.grip?.pressure ?? 0) > LATE.pressure)
+      return {press: null, why: 'high'};
+    if (gap < UNDER && gap > -OVER_HIGH) return {press: null, why: 'there'};
+    // (The air is too thin there to take the nose along: only a turn that is still going on is waited for.)
+    return s.rate > CALM ? {press: null, why: 'turning'} : asked(s, TURNED.high, LONG_HIGH);
+  }
   if (s.speed < LAID_FROM) return {press: null, why: 'slow'};
   if (gap < (s.grip && s.grip.pressure > FELT ? UNDER_IN_AIR : UNDER) && gap > -OVER)
     return {press: null, why: 'there'};
@@ -60,15 +93,15 @@ export function shotSteer(s: SteerState): Steer {
   if (!firm && s.held > HELD) return {press: null, why: 'held'};
   if (!firm && s.grip && (s.grip.share > THICK || s.grip.pressure > HARD || s.off > WIDE))
     return {press: null, why: 'air'};
-  const seconds = Math.min(2, Math.max(0.2, Math.abs(gap) / TURNS));
-  return {
-    press: gap > 0 ? 'more' : 'less',
-    seconds,
-    until: Math.round(s.lean + (gap > 0 ? 1 : -1) * Math.max(Math.abs(gap) * 0.7, Math.abs(gap) - 8))
-  };
+  return asked(s, TURNED.low, LONG);
+}
+function asked({lean, aim}: SteerState, turned: readonly number[], long: number): Steer {
+  const gap = aim - lean,
+    {seconds, share} = pressFor(Math.abs(gap), turned, long);
+  return {press: gap > 0 ? 'more' : 'less', seconds, until: Math.round(lean + gap * share)};
 }
 /** The same for a craft in flight; its lean counted as the hints count it (flight-lean.ts). */
-export function steerOf(f: Flight, aim: number): Steer {
+export function steerOf(f: Flight, aim: number, late = false): Steer {
   const nose = new T.Vector3(0, 1, 0).applyQuaternion(f.q),
     way = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime);
   return shotSteer({
@@ -78,7 +111,9 @@ export function steerOf(f: Flight, aim: number): Steer {
     off: nose.angleTo(way) / RAD,
     held: f.sas && f.holdQ ? f.q.angleTo(f.holdQ) / RAD : 0,
     rate: f.omega.length() / RAD,
-    grip: flightGrip(f)
+    grip: flightGrip(f),
+    late,
+    height: f.orbit?.altitude ?? 0
   });
 }
 /** Laid over so far (degrees), a shot keeps the way it has taken; before that it is laid to the east. */
@@ -89,18 +124,24 @@ export function shotCourse(f: Flight): number {
 }
 /**
  * Whether the engine had better be shut: where it would come down (m), looked at once a second while it burns, does not
- * move away much faster any more, or has come back. A hand takes a second or two, and past the best it falls off steeply.
+ * move away much faster any more, or has come back, or is where it was reckoned to come (`reach`). A hand takes a second or two, and past the best it falls off steeply.
  */
-export function pastItsBest(falls: readonly number[]): boolean {
+export function pastItsBest(falls: readonly number[], reach = Infinity): boolean {
   const last = falls.at(-1) ?? 0,
     most = Math.max(0, ...falls);
   if (most < FAR) return false;
   if (last < most * 0.98) return true;
+  // (Near the speed of an orbit it moves away by a hundred kilometres a second: what is reached before the key is counted.)
+  if (last + (last - (falls.at(-2) ?? last)) * FOUND >= reach) return true;
   const gains = falls.slice(OVER_SECONDS).map((d, i) => d - falls[i]),
     now = gains.at(-1);
-  return now !== undefined && now < Math.max(...gains) * SLOWS;
+  return now !== undefined && now < Math.max(...gains) * (reach < Infinity ? SLOWS_NEAR : SLOWS);
 }
 /** So far (m) a shot has to carry by then; the seconds over which its gain is taken, and the share of the best gain at which it ends. */
 const FAR = 100000,
   OVER_SECONDS = 3,
-  SLOWS = 0.8;
+  SLOWS = 0.8,
+  /** The same where it is known how far it can come. */
+  SLOWS_NEAR = 0.3,
+  /** Seconds until a hand has found the key. */
+  FOUND = 1.5;

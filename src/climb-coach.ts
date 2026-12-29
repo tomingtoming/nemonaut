@@ -51,9 +51,9 @@ export const MOON_CLIMB: ClimbProgramme = {
   ready: 120
 };
 /** The way of a shot: straight up until it can be laid over, then held at the one lean that was judged best (shot-judge.ts). */
-export const shotClimb = (lean: number, course = 90): ClimbProgramme => ({
-  turnFrom: 200,
-  lean: altitude => (altitude < 200 ? 0 : lean),
+export const shotClimb = (lean: number, course = 90, from = 200): ClimbProgramme => ({
+  turnFrom: from,
+  lean: altitude => (altitude < from ? 0 : lean),
   course,
   floor: Infinity,
   cut: Infinity,

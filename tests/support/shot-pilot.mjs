@@ -1,6 +1,7 @@
 // A pilot who does what the hint over the console asks and nothing else, and looks up only every few seconds. The keys and
 // the moments are those of the game (shot-steer.ts, steer-key.ts); the flight is its physics.
 import {fly} from './hall-craft.mjs';
+import {spec} from '../../dist/catalog.js';
 import {bodyUp} from '../../dist/celestial.js';
 import {shotClimb} from '../../dist/climb-coach.js';
 import {beginTrack, fallAhead, followTrack} from '../../dist/fall-ahead.js';
@@ -17,7 +18,7 @@ export const dice = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483
  * `press`: how long he holds the key, given what is asked; `blind`: how long he then does not look (s). What came of it: how
  * far (m) it comes down, whether it ever turned over, and what he pressed.
  */
-export const shotBy = (parts, aim, {press, blind}, {throttle = 1} = {}) =>
+export const shotBy = (parts, aim, {press, blind}, {throttle = 1, late = false, told = Infinity} = {}) =>
   fly(parts, 'land', f => {
     f.throttle = throttle;
     f.stageNext();
@@ -31,24 +32,31 @@ export const shotBy = (parts, aim, {press, blind}, {throttle = 1} = {}) =>
       tumbled = false,
       second = 0,
       due = 0;
+    const last = Math.max(...parts.filter(p => spec(p).thrust).map(p => p.stage));
     const go = (seconds, input = {}) => {
       for (let t = 0; t < seconds - 1e-9 && !f.crashed && f.lastThrust > 0; t += STEP) {
         f.step(STEP, input);
+        // (The hint asks for the next stage once this one is dry; he finds the key within a second.)
+        if (!(f.lastThrust > 0) && !due && f.stage < last) {
+          for (let i = 0; i < 60; i++) f.step(STEP);
+          f.stageNext();
+          for (let i = 0; i < 30; i++) f.step(STEP);
+        }
         noteMoment(f, {pull: input.pitch ?? 0, side: input.yaw ?? 0, auto: false});
         over = followOverturn(recordOf(f), over);
         tumbled ||= over.over;
+        if (due && f.time >= due) f.throttle = 0;
         if (f.time < second) continue;
         second = f.time + 1;
         followTrack(f);
         if (f.orbit.altitude < 25000) continue;
         falls.push(fallAhead(f)?.distance ?? 0);
         // (A second and a half after the hint he has found the key.)
-        if (!due && f.omega.length() < 0.1 && pastItsBest(falls)) due = f.time + 1.5;
-        if (due && f.time >= due) f.throttle = 0;
+        if (!due && f.omega.length() < 0.1 && pastItsBest(falls, told)) due = f.time + 1.5;
       }
     };
     while (f.lastThrust > 0 && !f.crashed && f.time < 500) {
-      const steer = steerOf(f, aim),
+      const steer = steerOf(f, aim, late),
         {leanKey} = climbSteering(
           f,
           {

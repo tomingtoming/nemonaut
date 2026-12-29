@@ -6,7 +6,7 @@ import type {Flight} from './core.js';
 import {spec} from './catalog.js';
 import {downrange, follow, trackFrom, type Track} from './downrange.js';
 import {inertialToFixed, surfaceAngularVelocity} from './surface-frame.js';
-import {airAreas, fallFrom, type AirAreas} from './shot.js';
+import {airAreas, CAUGHT, fallFrom, type AirAreas} from './shot.js';
 import {PLANET} from './planet.js';
 
 export interface FallAhead {
@@ -67,7 +67,8 @@ export function fallAhead(f: Flight): FallAhead | null {
     track &&
     f.rocketAxes &&
     o?.bodyId === 'planet' &&
-    o.periapsis < 0 &&
+    // (So low in the air no path goes round again.)
+    o.periapsis < CAUGHT &&
     o.energy < 0 &&
     !f.landed &&
     !f.crashed &&

@@ -189,12 +189,16 @@ export function shotOf(parts: readonly FlightPart[]): Shot | null {
 }
 const fuelOf = (parts: readonly FlightPart[]): number =>
   [...createFuel(parts).values()].reduce((sum, kg) => sum + kg, 0);
+/** A path whose lowest point is under this (m) ends in the air (shot-trial.ts, fall-ahead.ts). */
+export const CAUGHT = 30000;
 /** How it is flown. */
 export interface Hold {
   /** Degrees from straight up at which the nose is held. */
   lean: number;
   /** Share of the full thrust; 1 when left out. */
   throttle?: number;
+  /** It goes straight up through the thick air, and is leant above it (shot-steer.ts LATE). */
+  late?: boolean;
   /** It goes straight up to this height (m) before it is leant; left out: as soon as it can be. */
   from?: number;
 }

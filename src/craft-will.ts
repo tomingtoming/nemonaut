@@ -277,6 +277,7 @@ const cureWords = (cure: Cure): string =>
       ? (cure.instead.length ? '下のフィンを、長さ ' : 'いちばん下に、長さ ') +
         cure.span.toFixed(1) +
         (cure.instead.length ? ' m の4枚と取り替える' : ' m のフィンを4枚') +
+        (cure.rest ? '、上の段のフィンを ' + cure.rest.times.toFixed(2) + ' 倍に' : '') +
         (cure.thick ? '（厚め）' : '')
       : cure.kind === 'weaker'
         ? 'エンジンを、弱い「' + partName({type: cure.type, shape: undefined}) + '」に'

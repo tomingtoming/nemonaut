@@ -16,7 +16,7 @@ const KEPT = 12,
   known = new Map<string, Reckoned>(),
   listeners: (() => void)[] = [];
 /** What a craft is to the air: its paint is nothing to it. */
-const keyOf = (parts: readonly FlightPart[]): string =>
+export const keyOf = (parts: readonly FlightPart[]): string =>
   JSON.stringify(parts.map(p => [p.type, p.shape, p.p, p.r, p.stage, p.parent, p.attachment]));
 export const onReckoned = (then: () => void): void => void listeners.push(then);
 export const reckoned = (parts: readonly FlightPart[]): Reckoned | null => known.get(keyOf(parts)) ?? null;

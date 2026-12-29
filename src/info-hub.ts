@@ -39,13 +39,13 @@ import * as T from 'three';
 import {usesTankPropellant, fuelNetworks, unfedEngines, stagePerformance} from './resources.js';
 import {TURN_LIMIT, weakestStage, type StageAuthority} from './attitude-authority.js';
 import {formatDuration} from './orbit-plan.js';
-import {onReckoned, reckon, reckoned, reckoning} from './reckoning.js';
+import {keyOf, onReckoned, reckon, reckoned, reckoning} from './reckoning.js';
 import {underEngine} from './foresight.js';
 import {limitWords, reachWords} from './far-words.js';
 import {orbitCapability, type OrbitCapability} from './orbit-capability.js';
 import {heightStraightUp} from './shot.js';
 import {aim, onAim, takeAim} from './aims.js';
-import {afterDistance} from './flight-bests.js';
+import {farthestOf, afterDistance} from './flight-bests.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
@@ -620,10 +620,17 @@ const shootsNow = (): boolean => {
     return false;
   }
 };
+const flownBy = (parts: readonly FlightPart[]): number => {
+  try {
+    return farthestOf(keyOf(parts), localStorage);
+  } catch {
+    return 0;
+  }
+};
 /** How far over the ground it carries, as it was judged by flying it; until then that it is being looked at. */
 function shotFar(parts: readonly FlightPart[]): string {
   const now = reckoned(parts);
-  if (now) return now.verdict ? reachWords(now.verdict) : '';
+  if (now) return now.verdict ? reachWords(now.verdict, flownBy(parts)) : '';
   return reckoning(parts) ? '遠くへ撃てば 計算中…' : '';
 }
 /** How far it goes: a height, or an orbit; and to one who is out for an orbit what is left to it. Told, not judged. */

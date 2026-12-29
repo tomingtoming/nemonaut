@@ -3,7 +3,7 @@
 // the same way. The point on a curve (shot.ts) only says where to begin. Seconds of work: a worker does it. Pure.
 import type {FlightPart} from './core.js';
 import {climbStability, DESIGN_LIMIT} from './aero-stability.js';
-import {longer, others, pointed, stouterFins, stronger} from './farther.js';
+import {longer, others, pointed, withStage, stouterFins, stronger} from './farther.js';
 import {bestShot, shoot, shotOf, survives, type Shot} from './shot.js';
 import {fly, type Trial} from './shot-trial.js';
 
@@ -15,6 +15,8 @@ export interface Way {
   range: number;
   /** The engine is shut on the way, about this high (m): all its fuel would carry it so high that it falls nearer, or round the planet. */
   stop?: number;
+  /** It goes straight up through the thick air and is laid over from about this height (m) on. */
+  late?: number;
 }
 export interface Verdict {
   /** The best at full thrust, and what becomes of it when it is laid lower; null: nothing does. */
@@ -27,12 +29,14 @@ export interface Verdict {
 }
 export interface Better extends Way {
   /** 'both': a stronger engine, and the longer tank that it lifts. 'nose': a pointed nose, the fins it asks for and a longer tank. */
-  kind: 'tank' | 'engine' | 'fins' | 'both' | 'nose';
+  kind: 'tank' | 'engine' | 'fins' | 'both' | 'nose' | 'stage';
   parts: FlightPart[];
 }
 /** What came of a flight: burnt out, or with the engine shut in time where that carries it farther. */
-const wayOf = (lean: number, throttle: number, {range, stop}: Trial): Way =>
-  stop ? {lean, throttle, range: stop.range, stop: stop.height} : {lean, throttle, range};
+const wayOf = (lean: number, throttle: number, {range, stop, laid}: Trial): Way => ({
+  ...(stop ? {lean, throttle, range: stop.range, stop: stop.height} : {lean, throttle, range}),
+  ...(laid !== undefined && {late: laid})
+});
 const LEANS = [15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75],
   /** What is tried besides full thrust. */
   LESS = [0.6, 0.45],
@@ -128,6 +132,24 @@ function surely(shot: Shot): Verdict | null {
   const way: Way = {lean: SMALL, throttle: 1, range: hit.range * 0.8};
   return {full: way, limit: null, best: way, rough: true};
 }
+/**
+ * Straight up through the thick air, and laid over above it: the way of a rocket with more than one stage, which the air
+ * down there would turn over or break, and which has the fuel for it.
+ */
+const HIGH_LEANS = [75, 80];
+function* lately(parts: readonly FlightPart[], first: (way: Way) => void): Generator<void, Way | null> {
+  let best: Way | null = null;
+  for (const lean of HIGH_LEANS) {
+    const t = yield* fly(parts, {lean, late: true});
+    if (t.lost) break;
+    const way = wayOf(lean, 1, t);
+    if (way.range === Infinity || way.range < (best?.range ?? 0)) break;
+    // (By hand it ends some degrees above the aim: half way to what that gives is what is told.)
+    best = best ? {...way, range: (way.range + best.range) / 2} : way;
+    first({...way, range: best.range * 0.9});
+  }
+  return best;
+}
 /** Whether it bears to be laid over by hand on its way up, neither broken nor turned over. */
 const LAID = 45;
 export function* bears(parts: readonly FlightPart[]): Generator<void, boolean> {
@@ -138,6 +160,16 @@ export function* judge(parts: readonly FlightPart[]): Generator<Verdict | null, 
   const shot = shotOf(parts);
   if (!shot) return null;
   let sure = surely(shot);
+  if (shot.stages.length > 1) {
+    const high = lately(parts, way => (sure = {full: way, limit: null, best: way, rough: true}));
+    let next = high.next();
+    while (!next.done) {
+      yield sure;
+      next = high.next();
+    }
+    if (next.value) return {full: next.value, limit: null, best: next.value};
+    sure = surely(shot);
+  }
   const work = at(parts, shot, 1, null, way => {
     if (way.range < Infinity) sure = {full: way, limit: null, best: way, rough: true};
   });
@@ -186,6 +218,11 @@ export function* improve(
         .sort((a, b) => (a.r === b.r ? 0 : b.r - a.r))
         .slice(0, 2)
         .map(({p}) => p);
+  // (One stage more is the last thing to try: it is the greatest change of all.)
+  function* nothingElse(): Generator<FlightPart[]> {
+    const made = found.length ? null : withStage(parts);
+    if (made) yield made;
+  }
   const candidates: [Better['kind'], Iterable<FlightPart[]>][] = [
     ['fins', limited ? stouterFins(parts) : []],
     ['tank', promising(longer(parts, [1.15, 1.25, 1.5, 1.75], 1.05))],
@@ -193,6 +230,7 @@ export function* improve(
     ['both', promising(stronger(parts).flatMap(p => longer(p, [1.5, 2, 2.5], 1.2)))],
     ['nose', pointed(parts)]
   ];
+  candidates.push(['stage', nothingElse()]);
   for (const [kind, tried] of candidates)
     for (const made of tried) {
       // (Done, the hall is not to say of it that it turns over.)

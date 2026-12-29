@@ -82,13 +82,13 @@ test('a rocket that could reach an orbit is told a distance all the same, and it
       limit: null,
       best: {lean: 60, throttle: 1, range: stop.range, stop: stop.height}
     }),
-    /かたむき 60°・途中で止める）$/
+    /かたむき 60°、途中で止める）$/
   );
 });
 test('after 158 km nobody is told that this was the best', () => {
   const wishes = farWishes(verdict, [], 158000, 55);
   assert.ok(wishes.length > 0);
-  for (const {how} of wishes) assert.doesNotMatch(how, /一番|まで飛びました/);
+  for (const {how} of wishes) assert.doesNotMatch(how, /一番|見積もり/);
   assert.match(wishes[0].how, /かたむけ.*約 1,\d+ km/);
 });
 const up = {

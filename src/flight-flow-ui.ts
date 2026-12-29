@@ -7,11 +7,19 @@
 import {canRevert, KEEP, RECOVER, REVERT, revertButton} from './flight-menu.js';
 import {learnFrom, lessonFrom, teach, type Flown, type Lesson} from './flight-lesson.js';
 import {beginTrack, comeSoFar, fallAhead, followTrack} from './fall-ahead.js';
-import {AFTER_DISTANCE, formerFlights, keepFlight, THROWN, type Former} from './flight-bests.js';
+import {
+  AFTER_DISTANCE,
+  farthestOf,
+  formerFlights,
+  keepFarthest,
+  keepFlight,
+  THROWN,
+  type Former
+} from './flight-bests.js';
 import {farWishes, kilometres, type FarWish} from './far-words.js';
-import {pastItsBest, shotCourse, steerOf} from './shot-steer.js';
+import {LATE, pastItsBest, shotCourse, steerOf} from './shot-steer.js';
 import {countLeanFrom, leanOf} from './flight-lean.js';
-import {onReckoned, reckon, reckoned} from './reckoning.js';
+import {keyOf, onReckoned, reckon, reckoned} from './reckoning.js';
 import {aim, forOrbit, isAway, onAim, putAway, reachedAim, takeAim, type Aim} from './aims.js';
 import type {Wish} from './wishes.js';
 import {
@@ -34,7 +42,7 @@ import {passAhead} from './moon-leaving.js';
 import * as T from 'three';
 import {orbitCapability} from './orbit-capability.js';
 import {spec, typeOnly} from './catalog.js';
-import type {Flight} from './core.js';
+import type {Flight, FlightPart} from './core.js';
 import {bodyUp, referenceBody} from './celestial.js';
 import {heldByWeight} from './lift-check.js';
 import {heatClock, hotGround} from './heat-clock.js';
@@ -230,8 +238,10 @@ interface Memory {
   byChute: {parts: Flight['parts']; states: string; can: boolean} | null;
   /** What such flights came to before this one, read once: this one is not among them, however often its card is shown. */
   former?: Former;
+  /** How far this very craft had come before (m). */
+  flown?: number;
   /** How far from straight up (degrees) it held its nose while it burnt, weighed by the time. */
-  leant?: {up: T.Vector3; sum: number; time: number; at: number};
+  leant?: {up: T.Vector3; sum: number; time: number; at: number; high: {sum: number; time: number}};
   /** While it burnt: how far (m) it would have come with the engine shut there and then, at the best moment, and how high that was. */
   most?: {distance: number; height: number};
   /** The same distances, a second apart. */
@@ -940,6 +950,8 @@ function bendTip(f: Flight): boolean {
     return false;
   }
 }
+/** Where the engine is shut (m): as far as was reckoned, or a little beyond the best before it, whichever is farther. */
+const reachOf = (m: Memory, way: Way): number => Math.max(way.range, (formerOf(m).best.distance ?? 0) * 1.01);
 /** What the goal line has to know of one who is after distance. */
 function shooting(f: Flight, m: Memory, wanted: Aim | null | undefined): Partial<GuideInput> {
   const way = shotWay(f, m, wanted);
@@ -954,8 +966,9 @@ function shooting(f: Flight, m: Memory, wanted: Aim | null | undefined): Partial
         lean: way.lean,
         throttle: way.throttle,
         now: f.throttle,
-        ...(way.stop !== undefined && {stop: way.range}),
-        steer: steerOf(f, way.lean),
+        ...(way.stop !== undefined && {stop: reachOf(m, way)}),
+        ...(way.late !== undefined && {late: way.late}),
+        steer: steerOf(f, way.lean, way.late !== undefined),
         fast: 0.5 * (f.telemetry.atmosphere?.density ?? 0) * (f.telemetry.surfaceSpeed ?? 0) ** 2 > HARD_AIR
       }
     }),
@@ -996,7 +1009,11 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
       ...(m.leaving && !f.landed && !f.telemetry.groundContact
         ? {programme: MOON_CLIMB, guided: moonClimb(f, thrusting)}
         : {}),
-      ...(best && {programme: shotClimb(best.lean, shotCourse(f)), reachesOrbit: true, uprightTo: undefined})
+      ...(best && {
+        programme: shotClimb(best.lean, shotCourse(f), best.late === undefined ? undefined : LATE.height),
+        reachesOrbit: true,
+        uprightTo: undefined
+      })
     };
   // (Counted from the straight up of its start only while it burns: far off the ground has turned away under it.)
   countLeanFrom(f, (best && thrusting && m.leant?.up) || null);
@@ -1268,22 +1285,36 @@ function askJudgement(f: Flight, m: Memory): void {
   m.judged = true;
   reckon(parts, {than: 0});
 }
+function flownBefore(parts: readonly FlightPart[]): number {
+  try {
+    return farthestOf(keyOf(parts), localStorage);
+  } catch {
+    return 0;
+  }
+}
 /** What would have carried it farther, most first, by the design it was; while that is worked out, that it is. */
 function fartherWishes(m: Memory, went: number): FarWish[] {
   const parts = state.lastLaunch?.design.parts,
     now = parts && reckoned(parts);
   if (!parts || !canRevert()) return [];
+  // (Read once: this flight is not among them, however often its card is shown.)
+  const flown = (m.flown ??= flownBefore(parts)),
+    leant = leantBy(m, now?.verdict?.best?.late !== undefined);
   if (!now?.verdict || now.verdict.rough || (!now.done && !now.better?.length))
     return [{how: PENDING, label: ''}];
   // (What is known already is told; more may come.)
   if (!now.done)
-    return [...farWishes(now.verdict, now.better, went, leantBy(m)).slice(0, 1), {how: PENDING, label: ''}];
-  return farWishes(now.verdict, now.better, went, leantBy(m));
+    return [...farWishes(now.verdict, now.better, went, leant, flown).slice(0, 1), {how: PENDING, label: ''}];
+  return farWishes(now.verdict, now.better, went, leant, flown);
 }
 const PENDING = '計算中…';
 /** How far from straight up it was held while it burnt (degrees). */
-const leantBy = (m: Memory): number | null =>
-  m.leant && m.leant.time > 3 ? m.leant.sum / m.leant.time : null;
+const leantBy = (m: Memory, late: boolean): number | null => {
+  const part = late ? m.leant?.high : m.leant;
+  return part && part.time > 3 ? part.sum / part.time : null;
+};
+/** Above this height (m) a shot that went straight up through the thick air has been laid over. */
+const LAID_HIGH = 32000;
 /** A part that has given way to the air is noted as it does. */
 function followBreaks(f: Flight, m: Memory): void {
   if (m.loss?.cause.kind === 'load' || f.landed || f.telemetry.groundContact) return;
@@ -1307,8 +1338,9 @@ function shutNow(f: Flight, m: Memory, way: Way | null): number | null {
     return null;
   const ahead = fallAhead(f)?.distance ?? null;
   return ahead === null ||
-    (f.omega.length() < SHUT_TURNS && pastItsBest(m.falls?.list ?? [])) ||
-    (way?.stop !== undefined && ahead >= way.range)
+    (f.omega.length() < SHUT_TURNS &&
+      pastItsBest(m.falls?.list ?? [], way?.stop === undefined ? undefined : reachOf(m, way))) ||
+    (way?.stop !== undefined && ahead >= reachOf(m, way))
     ? (ahead ?? Infinity)
     : null;
 }
@@ -1332,15 +1364,19 @@ function pastBest(f: Flight, m: Memory, went: number | undefined): string {
 function followLean(f: Flight, m: Memory): void {
   if (!f.rocketAxes || !f.orbit || f.orbit.bodyId !== 'planet') return;
   if (!m.leant) {
-    if (f.time < 5) m.leant = {up: bodyUp(f.pos, f.universalTime), sum: 0, time: 0, at: f.time};
+    if (f.time < 5)
+      m.leant = {up: bodyUp(f.pos, f.universalTime), sum: 0, time: 0, at: f.time, high: {sum: 0, time: 0}};
     return;
   }
   const passed = f.time - m.leant.at;
   m.leant.at = f.time;
   if (passed > 0 && passed < 30 && f.lastThrust > 0 && (f.telemetry.surfaceSpeed ?? 0) > 60) {
-    m.leant.sum +=
-      T.MathUtils.radToDeg(new T.Vector3(0, 1, 0).applyQuaternion(f.q).angleTo(m.leant.up)) * passed;
-    m.leant.time += passed;
+    const lean = T.MathUtils.radToDeg(new T.Vector3(0, 1, 0).applyQuaternion(f.q).angleTo(m.leant.up)),
+      parts = [m.leant, ...((f.orbit.altitude ?? 0) > LAID_HIGH ? [m.leant.high] : [])];
+    for (const part of parts) {
+      part.sum += lean * passed;
+      part.time += passed;
+    }
     const ahead = (f.orbit.altitude ?? 0) > SHUT_FROM ? fallAhead(f) : null,
       falls = (m.falls ??= {at: f.time, list: []});
     if (ahead && f.time - falls.at >= 1) {
@@ -1610,7 +1646,10 @@ export function mountFlightFlow(): void {
             landed: f.landed || !!f.telemetry.groundContact,
             ignitionIn: timing && !timing.onAlignment && !timing.partial ? timing.ignitionIn : null,
             orbited: memory(f).orbited,
-            powerless: memory(f).powerless && !firing(f),
+            // (One who shoots and has shut the engine waits for the fall, whatever is left in the tank.)
+            powerless:
+              (memory(f).powerless || (f.throttle === 0 && !(f.lastThrust > 0) && shootsFar(f, memory(f)))) &&
+              !firing(f),
             turn: turnSeconds(f),
             chute: falling
           });
@@ -1928,6 +1967,8 @@ export function mountFlightFlow(): void {
         const former = formerOf(m);
         if (threw && figures.distance !== undefined && figures.distance > (former.best.distance ?? 0))
           reachedAim(['far']);
+        if (threw && figures.distance !== undefined && state.lastLaunch && !state.practiceSession)
+          keepFarthest(keyOf(state.lastLaunch.design.parts), figures.distance, localStorage);
         if (!state.practiceSession && m.flew && !m.orbited && f.orbit?.bodyId === 'planet')
           keepFlight(
             kindOfCraft(m),
