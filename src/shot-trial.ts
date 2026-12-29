@@ -9,7 +9,7 @@ import {inertialToFixed, surfaceAngularVelocity, surfaceRelativeVelocity} from '
 import {PLANET} from './planet.js';
 import {downrange, follow, trackFrom} from './downrange.js';
 import {LATE} from './shot-steer.js';
-import {airAreas, CAUGHT, fallFrom, LET_GO, type AirAreas, type Hold} from './shot.js';
+import {airAreas, comesDown, fallFrom, LET_GO, type AirAreas, type Hold} from './shot.js';
 
 export interface Trial {
   /** How it was lost on the way up; null: it came through. */
@@ -27,6 +27,8 @@ export interface Trial {
   laid?: number;
   /** The lean (degrees, from the straight up of the start) at which it came to rest then: the nose runs on after the stick is let go. */
   held?: number;
+  /** Its least climb (m/s) after that with the engine burning: under nothing it sinks back into the air. */
+  climb?: number;
 }
 export interface Stop {
   /** How far (m) it surely goes then, a moment sooner or later too; its height (m) and the seconds since the start. */
@@ -49,7 +51,7 @@ const FROM = 60,
   /** Shut by hand, a second and a half sooner or later than told. */
   HAND = 1.5,
   /** Laid over late it is nearly in orbit by then, and each second counts for more. */
-  HAND_LATE = 2.5,
+  HAND_LATE = 3.5,
   /** Below this height (m) nobody shuts the engine of a shot. */
   CUT_FROM = 8000,
   /** So much farther has it to carry than all the fuel does, to be told. */
@@ -83,6 +85,7 @@ export function* fly(
       nose = new T.Vector3();
     let since = 0,
       held: number | undefined,
+      climb: number | undefined,
       begun: number | undefined,
       laid = false,
       dry = 0;
@@ -98,7 +101,7 @@ export function* fly(
     /** Where it comes down with the engine shut now; Infinity: it does not, or not for hours. */
     const down = (): number => {
       const o = f.orbit;
-      if (!o || o.energy >= 0 || o.periapsis > CAUGHT) return Infinity;
+      if (!o || !comesDown(o.energy, o.periapsis, o.altitude)) return Infinity;
       let air = areas.get(f.parts);
       if (!air) {
         const thrust = new Map(f.parts.filter(p => spec(p).thrust).map(p => [p.id, 1]));
@@ -150,6 +153,7 @@ export function* fly(
         since += 1;
         if (since === RESTS) held = nose.set(0, 1, 0).applyQuaternion(f.q).angleTo(first) * (180 / Math.PI);
       }
+      if (late && laid && f.lastThrust > 0) climb = Math.min(climb ?? Infinity, f.orbit?.vertical ?? 0);
       if (f.lastThrust > 0) {
         dry = f.time;
         if (laid && (f.orbit?.altitude ?? 0) > CUT_FROM)
@@ -174,7 +178,8 @@ export function* fly(
       range,
       stop: bestCut(cuts, range, late ? HAND_LATE : HAND),
       ...(begun !== undefined && {laid: begun}),
-      ...(held !== undefined && {held})
+      ...(held !== undefined && {held}),
+      ...(climb !== undefined && {climb})
     };
   } finally {
     f.dispose();

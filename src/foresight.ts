@@ -9,7 +9,8 @@ import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
 import type {Finding} from './craft-findings.js';
 import {liftOffOf, waterlineOf, weightOf, yawHoldOf, type BodyForce, type Weight} from './craft-figures.js';
 import {furtherUp, stouterFins, strongerEngine} from './farther.js';
-import {reckoned} from './reckoning.js';
+import {keyOf, reckoned} from './reckoning.js';
+import {recordOfCraft} from './flight-bests.js';
 import type {Better} from './shot-judge.js';
 import {betterLabel, betterWords} from './far-words.js';
 import {exchange} from './craft-exchange.js';
@@ -414,7 +415,7 @@ function offerFor(id: string, kind: Kind, parts: Parts, [first]: readonly string
       // (The one that was picked on the card, or the one that gives most.)
       const all = reckoned(parts)?.better ?? [],
         most = all.find(b => b.kind === first) ?? all[0];
-      return most ? betterOffer(most) : null;
+      return most ? betterOffer(most, flownBy(parts)) : null;
     }
     case 'torn': {
       // A rocket's are judged as it is flown: only shorter they would not hold it.
@@ -499,11 +500,21 @@ function offerFor(id: string, kind: Kind, parts: Parts, [first]: readonly string
       return null;
   }
 }
+/** What was told of a craft and how far it has come, for the offer to stand beside; as on the card of the flight. */
+function flownBy(parts: readonly FlightPart[]): {told: number; flown: number} | undefined {
+  const told = reckoned(parts)?.verdict?.best?.range;
+  try {
+    const flown = recordOfCraft(keyOf(parts), localStorage)?.far;
+    return told !== undefined && flown !== undefined ? {told, flown} : undefined;
+  } catch {
+    return undefined;
+  }
+}
 /** One press for a change that was judged. */
-export const betterOffer = (b: Better): Offer => ({
+export const betterOffer = (b: Better, than?: {told: number; flown: number}): Offer => ({
   kind: 'change',
   label: betterLabel(b),
-  words: betterWords(b),
+  words: betterWords(b, than),
   make: () => b.parts
 });
 const DONE: Readonly<Record<Change, string>> = {

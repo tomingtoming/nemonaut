@@ -191,6 +191,14 @@ const fuelOf = (parts: readonly FlightPart[]): number =>
   [...createFuel(parts).values()].reduce((sum, kg) => sum + kg, 0);
 /** A path whose lowest point is under this (m) ends in the air (shot-trial.ts, fall-ahead.ts). */
 export const CAUGHT = 34000;
+/** The same for certain nowhere above this (m). */
+export const CAUGHT_AT_LAST = 50000;
+/**
+ * Whether a path can be told to come down, and where. One that is still low in the air itself loses its height there before it
+ * is out: its lowest point is no word on it yet.
+ */
+export const comesDown = (energy: number, periapsis: number, height: number): boolean =>
+  energy < 0 && periapsis <= (height < CAUGHT_AT_LAST ? CAUGHT_AT_LAST : CAUGHT);
 /** How it is flown. */
 export interface Hold {
   /** Degrees from straight up at which the nose is held. */

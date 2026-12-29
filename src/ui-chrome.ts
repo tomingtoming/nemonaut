@@ -77,7 +77,9 @@ const plannedPeriapsis = (f: Flight): number | null =>
 const SPIN_FAST = 0.45,
   SPIN_SLOW = 0.25,
   /** Faster than this no hint asks for it. */
-  SPIN_WILD = 1.2;
+  SPIN_WILD = 1.2,
+  /** So long (ms) after a hint has asked for a key it is being pressed for that. */
+  ASKED = 4500;
 const fuelTitle = (outer: number | null) =>
   outer === null
     ? 'いま使っている段の燃料の残り（点火前は次に点火する段）'
@@ -239,7 +241,8 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   });
 
   const pause = document.getElementById('flightPause');
-  let spunAt = -Infinity;
+  let spunAt = -Infinity,
+    askedAt = -Infinity;
   setInterval(() => {
     const f = state.flight;
     if (!f || state.atCenter) {
@@ -264,18 +267,21 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       }),
       touch = body.classList.contains('touch'),
       precise = document.getElementById('precisionControl')?.getAttribute('aria-pressed') === 'true';
+    // A turn the coach asks for may be quick: its angles stay in sight, the warning comes for a real spin.
+    const guide = steerAdvice(f, flightGuidePrompt(f, touch)),
+      asked = !!guide && /^([WASD]|姿勢 .)$/.test(guide.key) && f.omega.length() < SPIN_WILD;
+    if (asked) askedAt = performance.now();
     // Turned hard by hand (a light upper stage answers several times faster than the full stack).
     if (
       f.rocketAxes &&
       !precise &&
       f.omega.length() > SPIN_FAST &&
       (keyAxis(keys, pitchKeys) || keyAxis(keys, yawKeys) || rollCommand(keys)) &&
-      !autopilotFlying()
+      !autopilotFlying() &&
+      // (Nor for the press that was asked for: the hint goes out under it.)
+      !(performance.now() - askedAt < ASKED && f.omega.length() < SPIN_WILD)
     )
       spunAt = performance.now();
-    // A turn the coach asks for may be quick: its angles stay in sight, the warning comes for a real spin.
-    const guide = steerAdvice(f, flightGuidePrompt(f, touch)),
-      asked = !!guide && /^([WASD]|姿勢 .)$/.test(guide.key) && f.omega.length() < SPIN_WILD;
     // After lift-off the flow owner's guide goes on (flight-guide.ts): the way up and the way home.
     const next =
       launch ??

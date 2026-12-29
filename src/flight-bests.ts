@@ -106,12 +106,17 @@ export function keepFarthest(
   }
 }
 /** What is reckoned of a craft, or how it was flown when that went clearly farther: the next aim is then that lean. */
-export function learned<W extends {lean: number; range: number}>(way: W, record: CraftRecord | null): W {
+export function learned<W extends {lean: number; range: number; flattest?: number}>(
+  way: W,
+  record: CraftRecord | null
+): W {
+  // (Never flatter than it climbs.)
+  const flat = Math.min(FLAT, way.flattest ?? FLAT);
   return record &&
     record.lean !== null &&
     record.far > way.range * CLEARLY &&
-    Math.abs(record.lean - way.lean) >= 2
-    ? {...way, lean: Math.min(FLAT, Math.round(record.lean))}
+    Math.abs(Math.min(flat, record.lean) - way.lean) >= 2
+    ? {...way, lean: Math.min(flat, Math.round(record.lean))}
     : way;
 }
 /** So much farther is no chance; and flatter than this (degrees) nobody is asked to lay it. */

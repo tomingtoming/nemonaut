@@ -25,7 +25,7 @@ import {flightGoal, guidePrompt} from '../dist/flight-guide.js';
 import {improve, judge} from '../dist/shot-judge.js';
 import {climbStability, DESIGN_LIMIT} from '../dist/aero-stability.js';
 import {spec} from '../dist/catalog.js';
-import {withStage} from '../dist/farther.js';
+import {longer, withStage} from '../dist/farther.js';
 import {isBest, keepFarthest, learned, recordOfCraft} from '../dist/flight-bests.js';
 import {cureOf, withCure} from '../dist/fin-cure.js';
 import {LOOKED, shotSteer, shutDue, steerOf} from '../dist/shot-steer.js';
@@ -156,7 +156,8 @@ test('the engine is shut at the peak that lies ahead, not where it only grows mo
   assert.equal(at(2180, 2189, 2185, 2172, 2146, 2050, 1831, 1233, 676, 2301), 'best');
   assert.equal(at(2700, 2720, null, null, null, null, null, null, null, null), 'last');
   assert.equal(at(null, null, null, null, null, null, null, null, null, null), null);
-  assert.equal(LOOKED.length, 10);
+  // n11-far, picture 190: low in the air it falls off first, where it would turn over, and then goes on to five times as far.
+  assert.equal(at(606, 616, 658, 261, 272, 285, 304, 328, 375, 449, 1200, 2400, 2800, 2100), null);
 });
 test('after a tumble the card says first what turned it over; one who shoots is not offered a parachute', () => {
   const record = [];
@@ -196,6 +197,8 @@ const TWO = {
   offered: withStage(pointedOne())
 };
 /** And the third stage that a fourth one (n10-far) put below that, before and after the fins of the middle one were made larger. */
+/** The two stages of n11-far with the longer tank of his eighth flight: at 88 degrees it sank with its engine burning. */
+const LONG = {'two, the tank longer': longer(TWO.offered, [1.15], 1.05)[0]};
 const THREE = {three: threeStages(), 'three as it was put together': threeStages({cure: false})};
 test('the rocket of two stages is his, and the one that is offered holds', () => {
   assert.ok(Math.abs(weightOf(TWO.his).mass - 8620) < 60, String(weightOf(TWO.his).mass));
@@ -208,7 +211,7 @@ test('the rocket of two stages is his, and the one that is offered holds', () =>
   assert.equal(withStage(third), null);
   assert.ok(Math.abs(weightOf(THREE.three).mass - 12010) < 20, String(weightOf(THREE.three).mass));
 });
-for (const [name, parts] of Object.entries({...TWO, ...THREE}))
+for (const [name, parts] of Object.entries({...TWO, ...LONG, ...THREE}))
   test(`more than one stage, ${name}: laid over above the thick air it is told a distance, and comes about so far`, () => {
     const {best} = done(judge(parts));
     assert.ok(best.late > 20000 && best.range > 2.1e6 && best.range < Infinity, JSON.stringify(best));
@@ -311,7 +314,7 @@ test('in flight the hint does not speak against the goal, and one of two stages 
   assert.deepEqual([high.key, high.text], ['', 'まっすぐ上へ · 高度 約 26 km から、かたむき 目標 80°']);
   assert.equal(say(due).key, 'D');
   const shut = say({press: null, why: 'there'}, {shutNow: 1754000}).text;
-  assert.match(shut, /約 1754 km 先（ここがいちばん遠い · 前は 2921 km）$/);
+  assert.match(shut, /約 1754 km 先（このあたりがいちばん遠い · 前は 2921 km）$/);
   assert.doesNotMatch(shut, /近くなる/);
   assert.match(say({press: null, why: 'there'}, {shutNow: 2960000}).text, /近くなる/);
 });
@@ -393,7 +396,7 @@ test('a lean that the hints let pass is no reason afterwards; at the end of what
   assert.doesNotMatch(only.how, /77|かたむける/);
   assert.match(
     only.how,
-    /^見積もり 約 2,700 kmに対し、約 2,372 kmでした。まだ計算していない手：星をひと回り/
+    /^見積もり 約 2,700 kmに対し、約 2,372 kmでした。これより遠くへ飛ばす変え方は、計算ではまだ見つかっていません$/
   );
   // With stages the figure is a careful one: flights go beyond it, and nothing says that this was the end.
   assert.doesNotMatch(farWishes(verdict, [], 2500000, 77)[0].how, /このあたりまで/);
@@ -574,4 +577,85 @@ test('above the thick air a press comes to rest at the aim, and none is asked fo
       assert.ok(most < aim + 4, `${rests} for ${aim}`);
       assert.ok(Math.abs(leanOf(f) - aim) < 5 && rests.length <= 4, `${rests} for ${aim}`);
     });
+});
+
+test('no lean is told at which it sinks with its engine burning; and a flight does not talk it into one', () => {
+  const [parts] = Object.values(LONG),
+    {best} = done(judge(parts));
+  assert.ok(best.lean <= 84 && best.flattest === 84, JSON.stringify(best));
+  assert.equal(learned(best, {far: best.range * 1.3, lean: 88}).lean, 84);
+  // Held at 88 all the same, as he held it (pictures 186 to 200): it sinks, and X is asked for at the end only.
+  const {came, tumbled} = shotBy(parts, 90, {press: ({seconds}) => seconds, blind: 3}, {late: true});
+  assert.equal(tumbled, false);
+  assert.ok(came > 2.4e6, String(came));
+});
+test('sinking while its engine burns, a shot keeps its hints and is not sent straight up again', () => {
+  const s = {
+    ...{lean: 88, aim: 88, speed: 1500, off: 12, held: 0, rate: 0, late: true, height: 36800},
+    grip: {share: 0, air: 0, helm: 1, pressure: 2100}
+  };
+  assert.equal(shotSteer(s).why, 'there');
+  assert.equal(shotSteer({...s, lean: 95}).why, 'air');
+  assert.equal(shotSteer({...s, lean: 3}).why, 'high');
+  const sinking = {
+    ...{rocket: true, aircraft: false, fromHome: true, started: true, onGround: false, crashed: false},
+    ...{
+      controllable: true,
+      piloted: false,
+      altitude: 36800,
+      vertical: -51,
+      speed: 1600,
+      thrusting: true,
+      tilt: 88
+    },
+    ...{
+      apoapsis: 37500,
+      periapsis: -200000,
+      nextStage: [],
+      chute: 'none',
+      planned: false,
+      maxAltitude: 37500
+    },
+    ...{touch: false, reachesOrbit: true, aim: 'far', shooter: true, engineReady: true, throttled: false},
+    shotWay: {lean: 88, throttle: 1, now: 1, fast: true, stop: 48000, late: 24000, steer: shotSteer(s)}
+  };
+  assert.match(guidePrompt(sinking).text, /このまま · 止めるときは知らせます$/);
+});
+test('under fine control a key is held for as long as it then takes', () => {
+  for (const parts of [flightOne(), pointedOne()])
+    fly(parts, 'land', f => {
+      f.throttle = 1;
+      f.stageNext();
+      while (!((f.telemetry.surfaceSpeed ?? 0) > 60)) f.step(1 / 60);
+      const {seconds, until} = steerOf(f, 30, false, true),
+        full = steerOf(f, 30).seconds;
+      assert.ok(seconds > full * 1.8, `${seconds} and ${full}`);
+      for (let t = 0; t < seconds - 1e-9; t += 1 / 120) f.step(1 / 120, {yaw: 0.25});
+      assert.ok(Math.abs(leanOf(f) - until) < 6, `${leanOf(f)} for ${until}`);
+    });
+});
+test('the card offers what the hall offers, and says where its figure is under what was flown', () => {
+  const best = {lean: 84, throttle: 1, range: 2391000, stop: 61000, late: 26000},
+    tank = {kind: 'tank', lean: 88, throttle: 1, range: 2671000, stop: 42000, late: 24000, parts: []},
+    [wish] = farWishes({full: best, limit: null, best}, [tank], 2064000, 84, 2731000);
+  assert.equal(wish.label, '伸ばす');
+  assert.equal(wish.how, betterWords(tank, {told: 2391000, flown: 2731000}));
+  assert.match(wish.how, /約 2,671 km · いまの形の見積もりは 約 2,391 km、飛んだ最高は 約 2,731 km）$/);
+  assert.doesNotMatch(betterWords(tank, {told: 2391000, flown: 2064000}), /見積もり/);
+});
+test('after it has hit, the highest point is that of the flight', () => {
+  const down = {
+    ...{rocket: true, aircraft: false, fromHome: true, started: true, onGround: false, crashed: false},
+    ...{controllable: true, piloted: false, altitude: 21, vertical: 3, speed: 40, thrusting: false, tilt: 80},
+    ...{apoapsis: 24, periapsis: -600000, nextStage: [], chute: 'none', planned: false, maxAltitude: 1083000},
+    ...{
+      touch: false,
+      reachesOrbit: true,
+      shooter: true,
+      engineReady: false,
+      powerless: true,
+      throttled: false
+    }
+  };
+  assert.match(guidePrompt(down).text, /最高点は 1083 km$/);
 });

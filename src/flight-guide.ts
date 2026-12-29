@@ -380,6 +380,8 @@ function promptFor(i: GuideInput): GuidePrompt | null {
   if (
     !i.orbited &&
     (i.vertical > -5 ||
+      // (A shot that sinks while its engine burns is still on its way.)
+      (i.thrusting && !!i.shotWay) ||
       (i.altitude >= SPACE_ALTITUDE &&
         i.vertical > -150 &&
         i.reachesOrbit !== false &&
@@ -570,7 +572,7 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
               ? ' 先（これより噴くと、落ちてこない）'
               : short ||
                 (i.farBefore && i.shutNow < i.farBefore
-                  ? ' 先（ここがいちばん遠い · 前は ' + km(i.farBefore) + '）'
+                  ? ' 先（このあたりがいちばん遠い · 前は ' + km(i.farBefore) + '）'
                   : ' 先（噴きつづけると近くなる）'))
     };
   }
@@ -591,9 +593,11 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
       ? {
           key: '',
           text:
-            '燃料を使いきりました。最高点は ' + km(i.apoapsis) + ' · ゆっくり降ろすなら、そのあとパラシュート'
+            '燃料を使いきりました。最高点は ' +
+            km(Math.max(i.apoapsis, i.maxAltitude)) +
+            ' · ゆっくり降ろすなら、そのあとパラシュート'
         }
-      : {key: '', text: '燃料を使いきりました。最高点は ' + km(i.apoapsis)};
+      : {key: '', text: '燃料を使いきりました。最高点は ' + km(Math.max(i.apoapsis, i.maxAltitude))};
   const {phase} = climbAim(climb);
   // In the middle of the burn into orbit there is nothing to wait for.
   if (phase === 'insert' && dry) return {key: stageKey, text: 'この段は燃料切れ · ' + stageOn(i)};

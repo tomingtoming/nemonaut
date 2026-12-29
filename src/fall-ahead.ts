@@ -7,7 +7,7 @@ import {burnStages} from './burn-estimate.js';
 import {spec} from './catalog.js';
 import {downrange, follow, trackFrom, type Track} from './downrange.js';
 import {inertialToFixed, surfaceAngularVelocity} from './surface-frame.js';
-import {airAreas, CAUGHT, fallFrom, LET_GO, type AirAreas} from './shot.js';
+import {airAreas, CAUGHT_AT_LAST, comesDown, fallFrom, LET_GO, type AirAreas} from './shot.js';
 import {PLANET} from './planet.js';
 
 export interface FallAhead {
@@ -99,8 +99,6 @@ function fallenFrom(
     sure: inTheAir(f)
   };
 }
-/** A path that dips lower than this (m) is caught by the air on its first way round, though nobody knows to a tenth where it ends. */
-const CAUGHT_AT_LAST = 50000;
 /** Whether a rocket that is up there does not come down any more by itself. */
 export function staysUp(f: Flight): boolean {
   const o = f.orbit;
@@ -161,7 +159,7 @@ export function fallsBurning(f: Flight, times: readonly number[]): (number | nul
       energy = velocity.lengthSq() / 2 - PLANET.mu / r,
       turn = at.clone().cross(velocity).lengthSq(),
       shape = Math.sqrt(Math.max(0, 1 + (2 * energy * turn) / PLANET.mu ** 2));
-    over = energy >= 0 || turn / PLANET.mu / (1 + shape) > PLANET.radius + CAUGHT;
+    over = !comesDown(energy, turn / PLANET.mu / (1 + shape) - PLANET.radius, r - PLANET.radius);
     return over
       ? null
       : (fallenFrom(f, track, {

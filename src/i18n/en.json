@@ -6440,7 +6440,6 @@
  "（計算）。遠くへ飛ばす形は、まだ見つかっていません": " (reckoned). No shape that goes far has been found yet",
  "見積もり ": "Reckoned: ",
  "に対し、": ", flown: ",
- " 先（ここがいちばん遠い · 前は ": " away (the farthest it gets here · before: ",
  "まっすぐ上へ · 高度 約 ": "Straight up · from about ",
  " km から、かたむき 目標 ": " km on lean it: target ",
  " · 高度 約 ": " · from about ",
@@ -6464,7 +6463,6 @@
  " より近い）": ")",
  "° 浅い）": "° too little)",
  "噴射中 · 燃えつきるまで待つ": "Burning · wait until it is out",
- "まだ計算していない手：星をひと回りさせてから落とす": "Not reckoned yet: once round the planet before it comes down",
  "モナカまで行きました。地面には当たっていません": "it went as far as Monaka and has not hit the ground",
  "母星に落ちてこない道すじに乗りました": "it is on a path that does not come down",
  "いちばん遠い所（約 ": "The farthest (about ",
@@ -6479,5 +6477,9 @@
  "地面で止まりました。早送りは、ここからまた使えます": "At rest on the ground. Fast time can be used again from here",
  " · 押す：約 ": " · press for about ",
  "燃料を使いきりました · このまま落ちるのを待つ · 約 ": "Out of fuel · wait until it comes down · about ",
- "いまエンジンを止める · もうすぐ、落ちてこない道すじに入ります": "Shut the engine now · very soon this path will not come down any more"
+ "いまエンジンを止める · もうすぐ、落ちてこない道すじに入ります": "Shut the engine now · very soon this path will not come down any more",
+ " · いまの形の見積もりは ": " · reckoned for the shape it has now: ",
+ "、飛んだ最高は ": ", flown at best: ",
+ "これより遠くへ飛ばす変え方は、計算ではまだ見つかっていません": "No change that carries it farther has been found by reckoning yet",
+ " 先（このあたりがいちばん遠い · 前は ": " away (about the farthest it gets · before: "
 }

@@ -28,8 +28,17 @@ const CHANGED: Readonly<Record<Better['kind'], string>> = {
   nose: 'とがった先端を付けて、タンクも長く',
   stage: '下に、もう1段（段間部・タンク・エンジン・フィン）'
 };
-export const betterWords = (b: Better): string =>
-  CHANGED[b.kind] + '（' + wayShort(b) + (b.stop === undefined ? ' で ' : 'と ') + kilometres(b.range) + '）';
+/** `than`: what was told of the craft as it is, and how far it has come; both are said where the figure is under that. */
+export const betterWords = (b: Better, than?: {told: number; flown: number}): string =>
+  CHANGED[b.kind] +
+  '（' +
+  wayShort(b) +
+  (b.stop === undefined ? ' で ' : 'と ') +
+  kilometres(b.range) +
+  (than && than.flown > b.range
+    ? ' · いまの形の見積もりは ' + kilometres(than.told) + '、飛んだ最高は ' + kilometres(than.flown)
+    : '') +
+  '）';
 export const betterLabel = ({kind}: Better): string =>
   ({tank: '伸ばす', engine: '入れ替える', fins: '変える', both: '変える', nose: '変える', stage: '足す'})[
     kind
@@ -65,6 +74,8 @@ export interface FarWish {
 }
 /** So much farther has it to carry, to be named. */
 const WORTH = 1.08,
+  /** The same of a change of the craft: whether it is worth it the judge has said (shot-judge.ts). */
+  SLIGHT = 1.04,
   /** Mean leans (degrees) under the aim that the hints let pass, down in the air and above it, and over it. */
   PASSED = {low: 16, high: 8, over: 10},
   /** So near to what was reckoned it is all that this shape gives. */
@@ -107,8 +118,14 @@ export function farWishes(
       range: best.range
     });
   for (const b of better ?? [])
-    if (b.range > most * WORTH)
-      list.push({how: betterWords(b), label: betterLabel(b), kind: b.kind, range: b.range});
+    // (Reckoned against reckoned: flights go beyond the figure of this shape and of the next alike.)
+    if (b.range > (best ? Math.min(best.range, most) : most) * SLIGHT)
+      list.push({
+        how: betterWords(b, best ? {told: best.range, flown: most} : undefined),
+        label: betterLabel(b),
+        kind: b.kind,
+        range: b.range
+      });
   list.sort((a, b) => b.range - a.range);
   if (list.length) return list.map(({range: _, ...wish}) => wish);
   if (!verdict) return [];
@@ -139,7 +156,7 @@ export function farWishes(
           : '') +
         (best.late === undefined
           ? 'まだ計算していない手：補助ロケットを横に付ける'
-          : 'まだ計算していない手：星をひと回りさせてから落とす'),
+          : 'これより遠くへ飛ばす変え方は、計算ではまだ見つかっていません'),
       label: ''
     }
   ];

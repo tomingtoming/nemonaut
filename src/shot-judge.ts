@@ -19,6 +19,8 @@ export interface Way {
   stop?: number;
   /** It goes straight up through the thick air and is laid over from about this height (m) on. */
   late?: number;
+  /** The flattest lean (degrees) at which it still climbs all the way; left out: as flat as was tried. */
+  flattest?: number;
 }
 export interface Verdict {
   /** The best at full thrust, and what becomes of it when it is laid lower; null: nothing does. */
@@ -61,6 +63,8 @@ const LEANS = [15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75],
   LESS = [0.6, 0.45],
   /** So much farther has the next to be, to be worth it. */
   MORE = 1.04,
+  /** The same of a change of the craft; one that gives less is named where there is no other. */
+  MUCH = 1.08,
   /** The share of a figure that is told where the shot at five degrees less is not known. */
   SHORT = 0.9,
   /** The same of the first figure of all. */
@@ -152,36 +156,53 @@ function surely(shot: Shot): Verdict | null {
  */
 const HIGH_LEANS = [80, 84, 88, 92],
   /** What the nose runs on after the stick is let go (degrees), before that is known of the craft. */
-  RUNS_ON = 5;
+  RUNS_ON = 5,
+  /** Less climb (m/s) than this, and a hand a little too flat lets it sink back into the air with its engine burning. */
+  CLIMBS = 40,
+  /** So far (degrees) beside the lean that was meant, it is another one. */
+  ASTRAY = 2,
+  EDGE_LATE = 0.6;
 function* lately(parts: readonly FlightPart[], first: (way: Way) => void): Generator<void, Way | null> {
   const flown: {lean: number; t: Trial}[] = [];
   let on = RUNS_ON;
   for (const lean of HIGH_LEANS) {
     // (Told is the lean at which it is held: the stick is let go a little before.)
-    const t = yield* fly(parts, {lean: lean - on, late: true});
-    if (t.held !== undefined) on += t.held - lean;
+    let t = yield* fly(parts, {lean: lean - on, late: true});
+    if (t.held !== undefined) {
+      const off = t.held - lean;
+      on += off;
+      // (The first tells how far it runs on: it is flown again where that was not known.)
+      if (!flown.length && Math.abs(off) > ASTRAY) t = yield* fly(parts, {lean: lean - on, late: true});
+    }
     if (t.lost) break;
     flown.push({lean, t});
     const way = wayOf(lean, 1, t);
     if (way.range === Infinity) break;
     if (flown.length === 1) first({...way, range: way.range * FIRST});
     // (Past the flat it only sinks back into the air.)
-    if (flown.length > 1 && way.range < wayOf(0, 1, flown[flown.length - 2].t).range * EDGE) break;
+    if (flown.length > 1 && way.range < wayOf(0, 1, flown[flown.length - 2].t).range * EDGE_LATE) break;
   }
-  const given = flown.map(({lean, t}) => wayOf(lean, 1, t)).filter(w => w.range < Infinity);
+  // (Where it sinks on the way it is not sent, however far that went.)
+  const sinks = flown.findIndex(({t}) => (t.climb ?? Infinity) < CLIMBS),
+    flattest = sinks > 0 ? flown[sinks - 1].lean : undefined,
+    given = flown.map(({lean, t}) => wayOf(lean, 1, t)).filter(w => w.range < Infinity);
   let best = -1;
   for (const [i, w] of given.entries())
     if (
       (best < 0 || w.range > given[best].range) &&
+      w.lean <= (flattest ?? Infinity) &&
       // (Nor at the edge of that: a hand may lay it a few degrees too far.)
       (i === given.length - 1
         ? w.lean < HIGH_LEANS[HIGH_LEANS.length - 1] && flown.length === HIGH_LEANS.length
-        : given[i + 1].range > w.range * EDGE)
+        : given[i + 1].range > w.range * EDGE_LATE)
     )
       best = i;
   if (best < 0) best = given.length > 1 ? given.length - 2 : given.length - 1;
   if (best < 0) return null;
-  return toldOf(given[best], best > 0 ? flown[best - 1].t : null);
+  return {
+    ...toldOf(given[best], best > 0 ? flown[best - 1].t : null),
+    ...(flattest !== undefined && {flattest})
+  };
 }
 /** Whether it bears to be laid over by hand on its way up, neither broken nor turned over. */
 const LAID = 45;
@@ -235,6 +256,8 @@ export function* improve(
   limited: boolean
 ): Generator<Better[], Better[]> {
   const found: Better[] = [];
+  /** Little, but more: told where nothing gives much. */
+  let slight: Better | null = null;
   if (!(now < Infinity)) return found;
   const reach = (p: FlightPart[]) => {
       const s = shotOf(p);
@@ -275,10 +298,15 @@ export function* improve(
         step = work.next();
       }
       const best = step.value?.best;
-      if (!best || !(best.range < Infinity) || !(best.range > now * 1.08)) continue;
-      found.push({kind, ...best, parts: made});
+      if (!best || !(best.range < Infinity)) continue;
+      const better: Better = {kind, ...best, parts: made};
+      if (!(best.range > now * MUCH)) {
+        if (best.range > (slight?.range ?? now * MORE)) slight = better;
+        continue;
+      }
+      found.push(better);
       found.sort((a, b) => b.range - a.range);
       break;
     }
-  return found;
+  return found.length || !slight ? found : [slight];
 }

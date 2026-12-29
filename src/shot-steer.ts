@@ -26,6 +26,8 @@ export interface SteerState {
   /** It is laid over above the thick air only (LATE), and how high (m) it is. */
   late?: boolean;
   height?: number;
+  /** Fine control is on: the keys do a quarter. */
+  fine?: boolean;
   /** How hard the controls turn it (degrees a second squared). */
   strength?: number;
   /** How much farther over it lies than the attitude that the SAS holds (degrees): the air leans on it. */
@@ -87,6 +89,9 @@ const FASTEST = 44,
   GATHERS = 62,
   /** Longer than this (s) is not asked for at once: it begins to roll, and nobody holds a key to the tenth. */
   LONG = 1.5,
+  /** The share of a key under fine control, and how long one is held then. */
+  FINE = 0.25,
+  LONG_FINE = 4,
   SHORT = 0.2,
   USUAL = 100;
 export function turnedBy(seconds: number, strength = USUAL): number {
@@ -96,8 +101,12 @@ export function turnedBy(seconds: number, strength = USUAL): number {
 export function shotSteer(s: SteerState): Steer {
   const gap = s.aim - s.lean;
   if (s.late) {
+    // (Laid over once, it is on its way, though the air may push harder again: nobody is sent back to straight up.)
     if ((s.height ?? 0) < LATE.height || (s.grip?.pressure ?? 0) > LATE.pressure)
-      return {press: null, why: 'high'};
+      return {
+        press: null,
+        why: s.lean > TAKEN ? (gap < UNDER && gap > -OVER_HIGH ? 'there' : 'air') : 'high'
+      };
     if (gap < UNDER && gap > -OVER_HIGH) return {press: null, why: 'there'};
     // (The air is too thin there to take the nose along: only a turn that is still going on is waited for.)
     if (s.rate > CALM) return {press: null, why: 'turning'};
@@ -119,7 +128,7 @@ export function shotSteer(s: SteerState): Steer {
   return asked({...s, aim: gap > SHY ? s.aim - SHY : s.aim});
 }
 /** So long a press as turns it there, and the lean at which it is let go for that. */
-function asked({lean, aim, strength, late, carried = 0}: SteerState): Pressed {
+function asked({lean, aim, strength, late, fine, carried = 0}: SteerState): Pressed {
   // (A key sets what the SAS holds to the attitude of that moment, and the air then leans on it anew by as much as before: a
   // touch back changes nothing, and a press onward goes so much farther.)
   const wanted = aim - lean - carried,
@@ -127,14 +136,16 @@ function asked({lean, aim, strength, late, carried = 0}: SteerState): Pressed {
       ? aim - lean
       : // (Never the other way than it has to go.)
         (Math.sign(aim - lean) * Math.max(0, wanted * Math.sign(aim - lean))) / RUNS_ON;
+  const long = fine ? LONG_FINE : LONG,
+    turns = (time: number) => turnedBy(time, strength) * (fine ? FINE : 1);
   let seconds = SHORT;
-  while (seconds < LONG && turnedBy(seconds, strength) < Math.abs(gap)) seconds += 0.05;
-  seconds = Math.round(Math.min(LONG, seconds) * 20) / 20;
-  const turn = Math.min(Math.abs(gap), turnedBy(seconds, strength));
+  while (seconds < long && turns(seconds) < Math.abs(gap)) seconds += 0.05;
+  seconds = Math.round(Math.min(long, seconds) * 20) / 20;
+  const turn = Math.min(Math.abs(gap), turns(seconds));
   return {
     press: aim > lean ? 'more' : 'less',
     seconds,
-    until: Math.round(lean + Math.sign(gap) * (seconds < LONG ? Math.abs(gap) : turn))
+    until: Math.round(lean + Math.sign(gap) * (seconds < long ? Math.abs(gap) : turn))
   };
 }
 /** How hard its controls turn a craft about its weaker axis across, now (degrees a second squared). */
@@ -159,7 +170,7 @@ function strengthOf(f: Flight): number {
   return Math.min(turn.x, turn.z) / RAD;
 }
 /** The same for a craft in flight; its lean counted as the hints count it (flight-lean.ts). */
-export function steerOf(f: Flight, aim: number, late = false): Steer {
+export function steerOf(f: Flight, aim: number, late = false, fine = false): Steer {
   const nose = new T.Vector3(0, 1, 0).applyQuaternion(f.q),
     way = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime);
   const up = leanUp(f),
@@ -177,6 +188,7 @@ export function steerOf(f: Flight, aim: number, late = false): Steer {
     rate: f.omega.length() / RAD,
     grip: flightGrip(f),
     late,
+    fine,
     height,
     strength: strengthOf(f)
   });
@@ -188,7 +200,7 @@ export function shotCourse(f: Flight): number {
   return leanOf(f) > TAKEN && heading !== null ? heading : 90;
 }
 /** The times (s) for which it is looked ahead what burning on would give, the second of them what a hand takes to find the key. */
-export const LOOKED = [0, 1.5, 3, 4.5, 6, 8, 10, 13, 16, 20];
+export const LOOKED = [0, 1.5, 3, 4.5, 6, 8, 10, 13, 16, 20, 26, 34, 44, 60];
 /**
  * Whether the engine is best shut now, from how far it would come if it burnt on for each of these times (fall-ahead.ts): nothing
  * later, before it falls off for good or does not come down any more, is farther than where the hand has found the key.
@@ -198,6 +210,8 @@ export function shutDue(ahead: readonly (number | null)[]): 'best' | 'last' | nu
   if (now == null) return null;
   // (A hand that is three seconds late still has to stop it in time.)
   if (by == null || later.slice(0, 2).includes(null)) return 'last';
+  // (Low in the air it may first fall off, where the air would turn it over, and then go on to several times as far.)
+  if (later.some(d => d !== null && d > by * FARTHER)) return null;
   let most = by;
   for (const d of later) {
     if (d === null || d < by * GONE_BY) break;
@@ -206,4 +220,5 @@ export function shutDue(ahead: readonly (number | null)[]): 'best' | 'last' | nu
   return most > by * WORTH_WAITING ? null : 'best';
 }
 const WORTH_WAITING = 1.004,
-  GONE_BY = 0.85;
+  GONE_BY = 0.85,
+  FARTHER = 1.5;

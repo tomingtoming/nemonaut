@@ -953,6 +953,9 @@ function firstShot(f: Flight, m: Memory, wanted: Aim | null | undefined): GuideI
     ? {lean: best.lean, range: best.range, ...(best.late !== undefined && {late: best.late})}
     : undefined;
 }
+/** The keys do a quarter of what they do. */
+const fineControl = (): boolean =>
+  document.getElementById('precisionControl')?.getAttribute('aria-pressed') === 'true';
 function shotWay(f: Flight, m: Memory, wanted: Aim | null | undefined): Way | null {
   const parts = state.lastLaunch?.design.parts;
   if (!parts || !f.rocketAxes || state.practiceSession || m.orbited || lostNow(m)) return null;
@@ -994,7 +997,7 @@ function shooting(f: Flight, m: Memory, wanted: Aim | null | undefined): Partial
         told: way.range,
         ...(way.stop !== undefined && {stop: way.stop}),
         ...(way.late !== undefined && {late: way.late}),
-        steer: steerOf(f, way.lean, way.late !== undefined),
+        steer: steerOf(f, way.lean, way.late !== undefined, fineControl()),
         fast: 0.5 * (f.telemetry.atmosphere?.density ?? 0) * (f.telemetry.surfaceSpeed ?? 0) ** 2 > HARD_AIR
       }
     }),
@@ -1044,7 +1047,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
   // (Counted from the straight up of its start only while it burns: far off the ground has turned away under it.)
   countLeanFrom(f, (best && thrusting && m.leant?.up) || null);
   const tilt = leanOf(f),
-    asked = best && thrusting ? steerOf(f, best.lean, best.late !== undefined).press : null,
+    asked = best && thrusting ? steerOf(f, best.lean, best.late !== undefined, fineControl()).press : null,
     steered = climbSteering(f, climb, touch, m.named),
     key = asked ? shotKey(f, asked === 'more', touch, m.named) : '',
     steering = key ? {...steered, leanKey: key} : steered,
