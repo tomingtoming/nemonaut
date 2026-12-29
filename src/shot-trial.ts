@@ -9,7 +9,7 @@ import {inertialToFixed, surfaceAngularVelocity, surfaceRelativeVelocity} from '
 import {PLANET} from './planet.js';
 import {downrange, follow, trackFrom} from './downrange.js';
 import {LATE} from './shot-steer.js';
-import {airAreas, CAUGHT, fallFrom, type AirAreas, type Hold} from './shot.js';
+import {airAreas, CAUGHT, fallFrom, LET_GO, type AirAreas, type Hold} from './shot.js';
 
 export interface Trial {
   /** How it was lost on the way up; null: it came through. */
@@ -25,6 +25,8 @@ export interface Trial {
   stop: Stop | null;
   /** Where it was laid over above the thick air (m); left out: it was low down. */
   laid?: number;
+  /** The lean (degrees, from the straight up of the start) at which it came to rest then: the nose runs on after the stick is let go. */
+  held?: number;
 }
 export interface Stop {
   /** How far (m) it surely goes then, a moment sooner or later too; its height (m) and the seconds since the start. */
@@ -39,6 +41,8 @@ const FROM = 60,
   STEP = 1 / 120,
   /** So far off its way (degrees), in air that pushes so hard (Pa) and so fast (m/s), it is out of control. */
   LOOSE = {off: 35, pressure: 1500, speed: 150},
+  /** Seconds until a nose that was laid over has come to rest. */
+  RESTS = 8,
   LONGEST = 900,
   /** What is up for longer than this (s) is no shot any more: the ground turns away under it, and nobody waits for it. */
   UP = 9000,
@@ -72,11 +76,14 @@ export function* fly(
     f.throttle = throttle;
     f.stageNext();
     f.step(STEP);
-    const start = trackFrom(inertialToFixed(f.pos, f.universalTime)),
+    const first = f.orbit?.r.clone().normalize() ?? new T.Vector3(0, 1, 0),
+      start = trackFrom(inertialToFixed(f.pos, f.universalTime)),
       last = Math.max(...parts.filter(p => spec(p).thrust).map(p => p.stage)),
       up = new T.Vector3(),
       nose = new T.Vector3();
-    let begun: number | undefined,
+    let since = 0,
+      held: number | undefined,
+      begun: number | undefined,
       laid = false,
       dry = 0;
     const lost = (how: 'breaks' | 'tumbles', speed: number, part?: string): Trial => ({
@@ -97,7 +104,15 @@ export function* fly(
         const thrust = new Map(f.parts.filter(p => spec(p).thrust).map(p => [p.id, 1]));
         areas.set(f.parts, (air = airAreas(f.parts, thrust)));
       }
-      const fall = fallFrom(o.r, o.relativeVelocity, f.stats.mass, air, surfaceAngularVelocity()),
+      const fall = fallFrom(
+          o.r,
+          o.relativeVelocity,
+          f.stats.mass,
+          air,
+          surfaceAngularVelocity(),
+          new T.Vector3(0, 1, 0).applyQuaternion(f.q),
+          LET_GO
+        ),
         end = fall?.way.at(-1);
       if (!fall || !end || end.time > UP) return Infinity;
       const on = {...start, start: start.start.clone(), normal: start.normal?.clone() ?? null},
@@ -131,6 +146,10 @@ export function* fly(
           return lost('tumbles', speed);
       }
       follow(start, inertialToFixed(f.pos, f.universalTime));
+      if (late && laid) {
+        since += 1;
+        if (since === RESTS) held = nose.set(0, 1, 0).applyQuaternion(f.q).angleTo(first) * (180 / Math.PI);
+      }
       if (f.lastThrust > 0) {
         dry = f.time;
         if (laid && (f.orbit?.altitude ?? 0) > CUT_FROM)
@@ -154,7 +173,8 @@ export function* fly(
       height: o.altitude,
       range,
       stop: bestCut(cuts, range, late ? HAND_LATE : HAND),
-      ...(begun !== undefined && {laid: begun})
+      ...(begun !== undefined && {laid: begun}),
+      ...(held !== undefined && {held})
     };
   } finally {
     f.dispose();

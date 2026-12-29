@@ -26,7 +26,17 @@ export interface Flown {
 }
 export interface Lesson {
   /** What it is about, as the hall's foresight has it (foresight.ts). */
-  id: 'hard' | 'torn' | 'short' | 'far' | 'margin' | 'yaw' | 'tumbles' | 'narrow' | Exclude<NoGo['id'], ''>;
+  id:
+    | 'hard'
+    | 'torn'
+    | 'short'
+    | 'far'
+    | 'margin'
+    | 'yaw'
+    | 'tumbles'
+    | 'narrow'
+    | 'gone'
+    | Exclude<NoGo['id'], ''>;
   /** What happened: 「秒速 9 m で着地しました」. */
   text: string;
   parts: readonly string[];

@@ -45,7 +45,7 @@ test('staged at 80 % thrust the lower stage crushes the upper one within seconds
   const f = climbing('crew-launcher', 60, 0.8);
   try {
     assert.equal(nextDropBurns(f), 'liquid');
-    assert.match(burningWarning(f, false), /まだ噴射中です。Xで/);
+    assert.match(burningWarning(f, false), /噴射中 · 燃えつきるまで待つ.*先にX/);
     const start = f.universalTime;
     f.stageNext();
     run(f, 4);

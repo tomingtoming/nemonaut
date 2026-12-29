@@ -76,6 +76,7 @@ export interface OutcomeInput {
   /** That he shoots is known from before. */
   shoots?: boolean;
   press?: WishInput['press'];
+  holds?: boolean;
   /** The greatest speed over the ground, and that at the end: as it broke up or came down. */
   fastest?: number;
   last?: number;
@@ -399,6 +400,7 @@ const asked = (i: OutcomeInput): Omit<WishInput, 'broke'> => ({
   far: i.far,
   shoots: !!i.shoots,
   ...(i.press !== undefined && {press: i.press}),
+  holds: !!i.holds,
   design: !!i.design,
   tank: !!i.tank
 });

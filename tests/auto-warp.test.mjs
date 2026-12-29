@@ -212,7 +212,7 @@ test('the way to a burn flown by hand steps up and down again and ends a minute 
   assert.deepEqual(seen, [1000, 100, 50, 10, 4, 2, 1]);
   assert.ok(left > APPROACH_LEAD && left < APPROACH_LEAD + 1.01, String(left));
 });
-test('「ここまで加速」 ends half a minute before its point, or at the moment it names itself', () => {
+test('「ここまで早送り」 ends half a minute before its point, or at the moment it names itself', () => {
   const ap = {event: '遠点 Ap まで', universalTime: 1000};
   assert.equal(pointPhase(ap, 100).coast, 870);
   assert.equal(pointPhase(ap, 100).eventIn, 900);
@@ -222,10 +222,10 @@ test('「ここまで加速」 ends half a minute before its point, or at the mo
 test('the line names an autopilot only where one flies: else the button the player pressed', () => {
   const said = phase => decideAutoWarp(autoWarpIdle(), input({phase, selected: 1})).status;
   assert.match(said(wait(5000)), /^自動運転が加速中 · 点火まで/);
-  assert.match(said(approachPhase(5000)), /^噴射前まで加速中 · 点火まで/);
+  assert.match(said(approachPhase(5000)), /^噴射前まで早送り中 · 点火まで/);
   assert.match(
     said(pointPhase({event: '遠点 Ap まで', universalTime: 1000}, 100)),
-    /^ここまで加速中 · 遠点 Ap まで/
+    /^ここまで早送り中 · 遠点 Ap まで/
   );
 });
 

@@ -445,15 +445,37 @@ function newCraft(): void {
   ahead = done = search = null;
   freeAt = 0;
 }
+let tumbledFor: {lesson: Lesson; parts: readonly FlightPart[]} | null = null;
 /** What the last flight has taught about this craft, until it is changed or put away. */
 function lessonSaying(parts: readonly FlightPart[]): Saying | null {
   const lesson = lessonFor(parts);
   if (!lesson) return null;
   // One cause, one advice: a rocket that tumbles breaks its fins, and stouter ones would tumble with it.
   if (lesson.id === 'tumbles' || (lesson.id === 'torn' && findings().some(f => f.id === 'tumbles'))) {
+    // (Whoever changes the craft himself meanwhile wants nothing done to it any more.)
+    if (tumbledFor?.lesson !== lesson) tumbledFor = {lesson, parts};
+    if (tumbledFor.parts !== parts) {
+      forgetLesson();
+      return null;
+    }
     // Judged by flying it, for one who shoots: fins that neither break nor let it turn over (shot-judge.ts).
     const fins = reckoned(parts)?.better?.find(b => b.kind === 'fins');
-    if (!fins && airPending()) return null;
+    // (Straight up it holds: nothing is being looked for.)
+    const holds = lookedAt(parts) && !findings().some(f => f.id === 'tumbles');
+    if (!fins && airPending())
+      return {
+        lesson: true,
+        key: 'lesson tumbled ' + (holds ? 'holds' : 'pending'),
+        lead: '',
+        text: 'さっきの飛行：' + lesson.text,
+        words: [
+          holds
+            ? 'まっすぐ上げれば、転倒しない形です（計算）'
+            : under('まっすぐ上げたいなら', '変え方を計算中…')
+        ],
+        offer: null,
+        close: forgetLesson
+      };
     const air = fins ? null : airOffer();
     return {
       lesson: true,

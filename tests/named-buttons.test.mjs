@@ -7,7 +7,7 @@ import {extract} from '../tools/i18n-extract.mjs';
 const en = JSON.parse(await readFile(new URL('../src/i18n/en.json', import.meta.url), 'utf8')),
   texts = [...(await extract()).keys()],
   labels = new Set(texts.map(t => t.trim()));
-/** Buttons whose words go on with a number: 「ここまで加速（60秒前で止まる）」. */
+/** Buttons whose words go on with a number: 「ここまで早送り（60秒前で止まる）」. */
 const opens = name => labels.has(name + '（');
 const named = texts.flatMap(text => [...text.matchAll(/「([^「」]+)」/g)].map(([, name]) => ({text, name})));
 test('every name in 「」 is the text of something the game shows', () => {

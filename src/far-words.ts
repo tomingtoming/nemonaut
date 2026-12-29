@@ -64,7 +64,14 @@ export interface FarWish {
   kind?: Better['kind'];
 }
 /** So much farther has it to carry, to be named. */
-const WORTH = 1.08;
+const WORTH = 1.08,
+  /** Mean leans (degrees) under the aim that the hints let pass, down in the air and above it, and over it. */
+  PASSED = {low: 16, high: 8, over: 10},
+  /** So near to what was reckoned it is all that this shape gives. */
+  REACHED = 0.9,
+  /** ... and flown so much farther than that, it was not. */
+  BEATEN = 1.1,
+  MISSED = 0.7;
 /**
  * What would have carried a shot farther, most first: flown as the craft bears it, or the craft changed. `went`: how far it
  * went (m); `leant`: how far from straight up it was held.
@@ -80,7 +87,15 @@ export function farWishes(
   const list: (FarWish & {range: number})[] = [],
     best = verdict?.best,
     most = Math.max(went, flown);
-  if (best && best.range < Infinity && best.range > most * WORTH)
+  // (The lean is named only where it was not what the hints had let pass: what they let pass is no reason.)
+  const astray =
+    !!best &&
+    leant !== null &&
+    (leant < best.lean - (best.late === undefined ? PASSED.low : PASSED.high) ||
+      leant > best.lean + PASSED.over ||
+      // (So far short of it something else went another way than was asked.)
+      went < best.range * MISSED);
+  if (best && best.range < Infinity && best.range > most * WORTH && (astray || leant === null))
     list.push({
       how:
         wayWords(best) +
@@ -118,7 +133,13 @@ export function farWishes(
         'に対し、' +
         kilometres(went) +
         (flown > went ? 'でした（この機体の最高は ' + kilometres(flown) + '）。' : 'でした。') +
-        'まだ計算していない手：補助ロケットを横に付ける',
+        // (With more stages than one the figure is a careful one, and flights go a fifth beyond it.)
+        (best.late === undefined && went > best.range * REACHED && most < best.range * BEATEN
+          ? 'この形で届くのは、このあたりまでです。'
+          : '') +
+        (best.late === undefined
+          ? 'まだ計算していない手：補助ロケットを横に付ける'
+          : 'まだ計算していない手：星をひと回りさせてから落とす'),
       label: ''
     }
   ];

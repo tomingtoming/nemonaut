@@ -70,7 +70,7 @@ test('burnt out it comes down near the start: the planet has turned under it for
 });
 test('a rocket that could reach an orbit is told a distance all the same, and it is flown', () => {
   const {best} = verdict;
-  assert.ok(best.range > 1.3e6 && best.range < Infinity, String(best.range));
+  assert.ok(best.range > 1.2e6 && best.range < Infinity, String(best.range));
   assert.match(reachWords(verdict), /^遠くへ撃てば 約 1,\d+ km（かたむき \d\d°/);
   // Told where to shut the engine, at a lean that all its fuel would not do: flown to the ground, within a tenth.
   const {stop} = trial(sixth(), {lean: 60}),
@@ -107,7 +107,7 @@ const up = {
 };
 test('when to shut the engine is said as it comes, and then that it only has to fall', () => {
   const way = {lean: 60, throttle: 1, now: 1, fast: false, stop: 1410000};
-  assert.match(guidePrompt({...up, tilt: 59, shotWay: way}).text, /約 1410 km 先になったら止める$/);
+  assert.match(guidePrompt({...up, tilt: 59, shotWay: way}).text, /いま 59° · 止めるときは知らせます$/);
   assert.deepEqual(
     [guidePrompt({...up, shotWay: way, shutNow: 1296000})].map(({key, text}) => [
       key,

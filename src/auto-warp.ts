@@ -152,7 +152,7 @@ export function launchPhase(left: number): AutoWarpPhase {
     hold: ''
   };
 }
-/** Seconds before the ignition at which 「噴射前まで加速」 ends. */
+/** Seconds before the ignition at which 「噴射前まで早送り」 ends. */
 export const APPROACH_LEAD = 60;
 /** The way to a burn the player flies by hand (KSP's "Warp to next maneuver"): nothing steers, so nothing holds it. */
 export function approachPhase(ignitionIn: number): AutoWarpPhase | null {
@@ -168,7 +168,7 @@ export function approachPhase(ignitionIn: number): AutoWarpPhase | null {
     hold: ''
   };
 }
-/** Seconds before a point of the orbit at which 「ここまで加速」 ends. */
+/** Seconds before a point of the orbit at which 「ここまで早送り」 ends. */
 export const POINT_LEAD = 30;
 /** A point of the orbit the player warps to (KSP's "Warp here"). */
 export interface WarpPoint {
@@ -319,7 +319,7 @@ export function decideAutoWarp(memory: AutoWarpMemory, input: AutoWarpInput): Au
   let status: string;
   // On the way to a point or to a burn flown by hand no autopilot flies: the button the player pressed is named.
   const own =
-    phase.key === 'approach' ? '噴射前まで加速中 · ' : phase.key === 'point' ? 'ここまで加速中 · ' : '';
+    phase.key === 'approach' ? '噴射前まで早送り中 · ' : phase.key === 'point' ? 'ここまで早送り中 · ' : '';
   if (level > 1) {
     status = (own || '自動運転が加速中 · ') + untilEvent(phase);
     // Why it is not faster although the wait is long enough for the rails.

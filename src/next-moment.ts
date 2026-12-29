@@ -40,11 +40,11 @@ export interface MomentInput {
   powerless?: boolean;
 }
 /** The button of the last quiet minutes, and of the other two: what the player asked for by these names. */
-export const AIR_WARP = '大気の手前まで加速',
-  CLOSEST_WARP = 'モナカのいちばん近くまで加速',
-  GROUND_WARP = '着地の手前まで加速',
-  SPHERE_WARP = 'モナカの重力圏まで加速',
-  BURN_WARP = '噴射前まで加速',
+export const AIR_WARP = '大気の手前まで早送り',
+  CLOSEST_WARP = 'モナカのいちばん近くまで早送り',
+  GROUND_WARP = '着地の手前まで早送り',
+  SPHERE_WARP = 'モナカの重力圏まで早送り',
+  BURN_WARP = '噴射前まで早送り',
   FALL_WARP = '落ち始めるまで早送り';
 /** Seconds before the touchdown at which the warp ends: about a hundred metres up, time to look down. */
 export const GROUND_LEAD = 15;
@@ -75,7 +75,7 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
     found: (Moment & {time: number})[] = [];
   if (i.ignitionIn !== null && i.ignitionIn > APPROACH_LEAD + 5)
     found.push({
-      ...{kind: 'burn', label: BURN_WARP, short: '噴射前まで加速', point: null, refusal: ''},
+      ...{kind: 'burn', label: BURN_WARP, short: '噴射前まで早送り', point: null, refusal: ''},
       time: i.ignitionIn
     });
   if (atMoon && !dips) {
@@ -83,7 +83,7 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
     if (low) {
       const hits = o.periapsis < MOON_CLEAR;
       found.push({
-        ...{kind: 'moon', label: named(CLOSEST_WARP, o.body), short: '最接近まで加速', time: low},
+        ...{kind: 'moon', label: named(CLOSEST_WARP, o.body), short: '最接近まで早送り', time: low},
         refusal: hits
           ? named(
               'このままだとモナカに当たります。先に軌道マップ（M）のマニューバで近点 Pe を1 km以上に上げてください',
@@ -112,7 +112,7 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
         ...{
           kind: 'sphere',
           label: namedPlace(SPHERE_WARP, met?.body),
-          short: '重力圏まで加速',
+          short: '重力圏まで早送り',
           time: enter - now,
           refusal: ''
         },
@@ -146,7 +146,7 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
     const lead = airLead(i.turn),
       time = home.from + down.wait;
     found.push({
-      ...{kind: 'air', label: AIR_WARP, short: '大気手前まで加速', time, refusal: ''},
+      ...{kind: 'air', label: AIR_WARP, short: '大気手前まで早送り', time, refusal: ''},
       point: {
         event: '大気まで',
         universalTime: now + time,
@@ -162,7 +162,7 @@ function ahead(i: MomentInput): (Moment & {time: number})[] {
         ...{
           kind: 'leave',
           label: edgeWords(o.body).warp,
-          short: '重力圏の外まで加速',
+          short: '重力圏の外まで早送り',
           time: leave.universalTime - now
         },
         ...{point: leave, refusal: ''}
@@ -181,7 +181,7 @@ export function nextMoment(i: MomentInput): Moment | null {
     );
     return left - GROUND_LEAD > 5 && Number.isFinite(left)
       ? {
-          ...{kind: 'ground', label: GROUND_WARP, short: '着地手前まで加速', refusal: ''},
+          ...{kind: 'ground', label: GROUND_WARP, short: '着地手前まで早送り', refusal: ''},
           point: {
             event: '着地まで',
             universalTime: o.universalTime + left,

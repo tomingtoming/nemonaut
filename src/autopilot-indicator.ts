@@ -161,7 +161,7 @@ export function mountAutopilotIndicator(root: Document, keys: ReadonlySet<string
           offer.text,
           offer.wait,
           '',
-          offer.early ? (warping ? '加速をやめる' : '噴射前まで加速') : TURN_LABEL
+          offer.early ? (warping ? '早送りをやめる' : '噴射前まで早送り') : TURN_LABEL
         ],
         offer.wait && !offer.early
           ? null

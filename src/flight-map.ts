@@ -912,8 +912,8 @@ export function mountFlightMap(
           ? plan.number
             ? 'その前に噴射の予定があります。マニューバ ' +
               plan.number +
-              ' を選び、「噴射前まで加速」を使ってください'
-            : 'その前に噴射の予定があります。マニューバの「噴射前まで加速」を使ってください'
+              ' を選び、「噴射前まで早送り」を使ってください'
+            : 'その前に噴射の予定があります。マニューバの「噴射前まで早送り」を使ってください'
           : time - now <= lead + 1
             ? 'まもなく着きます'
             : '';
@@ -924,7 +924,7 @@ export function mountFlightMap(
       warping = !!warpingToPoint();
     return (
       goal && {
-        label: warping ? '加速をやめる' : goal.label,
+        label: warping ? '早送りをやめる' : goal.label,
         refusal: warping ? '' : warpRefusal(goal.universalTime, 0),
         press: () => {
           warpToPoint(warping ? null : goal);
@@ -984,7 +984,7 @@ export function mountFlightMap(
       setText(placeName, place.name);
       setText(placeText, 'あと ' + untilText(place.epoch - now));
       placePass.hidden = placePlan.hidden = placeFocus.hidden = true;
-      setText(placeWarp, warping ? '加速をやめる' : 'ここまで加速（' + POINT_LEAD + '秒前で止まる）');
+      setText(placeWarp, warping ? '早送りをやめる' : 'ここまで早送り（' + POINT_LEAD + '秒前で止まる）');
     } else {
       const moon = placeMoon(),
         body = bodyById(place.id),
@@ -1032,7 +1032,7 @@ export function mountFlightMap(
         why = step.planned ? moonWay.words() : placeNote || step.refusal || refusal || step.note;
         placeWhy.classList.toggle('mapVesselRefusal', !step.planned && !!(placeNote || step.refusal));
       }
-      setText(placeWarp, warping ? '加速をやめる' : (moonGoal()?.label ?? named(MOON_WARP, moon)));
+      setText(placeWarp, warping ? '早送りをやめる' : (moonGoal()?.label ?? named(MOON_WARP, moon)));
     }
     if (place.kind === 'point') placeWhy.classList.add('mapVesselRefusal');
     setText(placeWhy, why);

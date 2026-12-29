@@ -34,7 +34,7 @@ export function burningWarning(f: BurningCraft, touch: boolean): string {
     ? 'まだ燃えています。燃え尽きてから切り離す'
     : burns
       ? touch
-        ? 'まだ噴射中です。推力0にしてから切り離す'
-        : 'まだ噴射中です。Xで止めてから切り離す'
+        ? '噴射中 · 燃えつきるまで待つ'
+        : '噴射中 · 燃えつきるまで待つ（すぐ切り離すなら、先にX）'
       : '';
 }

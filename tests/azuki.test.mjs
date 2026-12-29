@@ -162,7 +162,7 @@ test('On the way round the Sun the next planet is foreseen, there and back home'
     );
     assert.equal(
       nextMoment({orbit: o, landed: false, orbited: true, ignitionIn: null, chute: null, turn: 10}).label,
-      to === PRIMARY ? '母星の重力圏まで加速' : 'アズキの重力圏まで加速'
+      to === PRIMARY ? '母星の重力圏まで早送り' : 'アズキの重力圏まで早送り'
     );
   }
   // A path that misses is told by how near it comes.

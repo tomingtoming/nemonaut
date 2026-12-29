@@ -11,8 +11,10 @@ export interface Way {
   /** Degrees from straight up, and the share of the thrust. */
   lean: number;
   throttle: number;
-  /** Over the ground (m); Infinity: it does not come down. */
+  /** Over the ground (m), as it is told: one who does what is asked reaches it. Infinity: it does not come down. */
   range: number;
+  /** What it gives when all is hit just so (m). */
+  most?: number;
   /** The engine is shut on the way, about this high (m): all its fuel would carry it so high that it falls nearer, or round the planet. */
   stop?: number;
   /** It goes straight up through the thick air and is laid over from about this height (m) on. */
@@ -24,6 +26,8 @@ export interface Verdict {
   limit: {how: 'breaks' | 'tumbles'; lean: number; speed: number} | null;
   /** The best of all, with less thrust where that carries it farther. */
   best: Way | null;
+  /** How many stages burn one after the other. */
+  stages?: number;
   /** More is to come: it surely goes as far as this, and maybe much farther. */
   rough?: true;
 }
@@ -37,13 +41,32 @@ const wayOf = (lean: number, throttle: number, {range, stop, laid}: Trial): Way 
   ...(stop ? {lean, throttle, range: stop.range, stop: stop.height} : {lean, throttle, range}),
   ...(laid !== undefined && {late: laid})
 });
+/**
+ * What is told of a way: what it gives at five degrees less, for by hand it ends some degrees above the aim and the engine is
+ * shut a moment late. `before`: the shot at five degrees less; null: not flown, or lost.
+ */
+function toldOf(way: Way, before: Trial | null): Way {
+  const less = before && !before.lost ? wayOf(way.lean, way.throttle, before) : null;
+  if (!less || less.range === Infinity) return {...way, range: way.range * SHORT, most: way.range};
+  return {
+    ...way,
+    range: Math.min(way.range, less.range),
+    most: way.range,
+    // (Where all its fuel is too much five degrees beside it, the moment to shut the engine is looked out for as well.)
+    ...(way.stop === undefined && less.stop !== undefined && {stop: less.stop})
+  };
+}
 const LEANS = [15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75],
   /** What is tried besides full thrust. */
   LESS = [0.6, 0.45],
   /** So much farther has the next to be, to be worth it. */
   MORE = 1.04,
-  /** The share of a figure that has to be left five degrees beside it. */
-  NARROW = 0.8;
+  /** The share of a figure that is told where the shot at five degrees less is not known. */
+  SHORT = 0.9,
+  /** The same of the first figure of all. */
+  FIRST = 0.8,
+  /** So much of it has to be left where it is laid over five degrees farther. */
+  EDGE = 0.7;
 /** Flown at a share of the thrust: the best lean at which it still comes through five degrees lower, where a hand may lay it. */
 function* at(
   parts: readonly FlightPart[],
@@ -62,7 +85,7 @@ function* at(
         const [up, here] = [LEANS[i - 1], LEANS[i]].map(lean => shoot(shot, {lean, throttle}).range),
           way = wayOf(LEANS[i - 1], throttle, t);
         // (With the engine shut in time five degrees make some 15 %.)
-        first({...way, range: way.range * (t.stop ? 0.8 : Math.min(1, up / here)) * NARROW});
+        first({...way, range: way.range * (t.stop ? 0.8 : Math.min(1, up / here)) * FIRST});
       }
     }
     return t;
@@ -107,18 +130,9 @@ function* at(
     if (!(higher > now * MORE)) break;
     now = higher;
   }
-  const way = wayOf(LEANS[i], throttle, yield* go(i)),
-    // Where five degrees less, burnt out, fall far short, nobody hits it by hand: told as with the engine shut in time there.
-    up = i > 0 ? yield* go(i - 1) : null;
-  if (
-    up &&
-    !up.lost &&
-    up.stop &&
-    way.stop === undefined &&
-    !(up.range > way.range * NARROW && up.range < Infinity)
-  )
-    return {way: {...way, range: Math.min(way.range, up.stop.range), stop: up.stop.height}, limit};
-  return {way, limit};
+  // (Not at the edge of where it falls short: a hand that lays it five degrees too low would lose most of it.)
+  while (i > 1 && i + 1 < LEANS.length && far(yield* go(i + 1)) < far(yield* go(i)) * EDGE) i--;
+  return {way: toldOf(wayOf(LEANS[i], throttle, yield* go(i)), i > 0 ? yield* go(i - 1) : null), limit};
 }
 /**
  * What a small lean gives for certain, before anything is flown: by the reckoning, less what that does not know. Null where
@@ -136,19 +150,38 @@ function surely(shot: Shot): Verdict | null {
  * Straight up through the thick air, and laid over above it: the way of a rocket with more than one stage, which the air
  * down there would turn over or break, and which has the fuel for it.
  */
-const HIGH_LEANS = [75, 80];
+const HIGH_LEANS = [80, 84, 88, 92],
+  /** What the nose runs on after the stick is let go (degrees), before that is known of the craft. */
+  RUNS_ON = 5;
 function* lately(parts: readonly FlightPart[], first: (way: Way) => void): Generator<void, Way | null> {
-  let best: Way | null = null;
+  const flown: {lean: number; t: Trial}[] = [];
+  let on = RUNS_ON;
   for (const lean of HIGH_LEANS) {
-    const t = yield* fly(parts, {lean, late: true});
+    // (Told is the lean at which it is held: the stick is let go a little before.)
+    const t = yield* fly(parts, {lean: lean - on, late: true});
+    if (t.held !== undefined) on += t.held - lean;
     if (t.lost) break;
+    flown.push({lean, t});
     const way = wayOf(lean, 1, t);
-    if (way.range === Infinity || way.range < (best?.range ?? 0)) break;
-    // (By hand it ends some degrees above the aim: half way to what that gives is what is told.)
-    best = best ? {...way, range: (way.range + best.range) / 2} : way;
-    first({...way, range: best.range * 0.9});
+    if (way.range === Infinity) break;
+    if (flown.length === 1) first({...way, range: way.range * FIRST});
+    // (Past the flat it only sinks back into the air.)
+    if (flown.length > 1 && way.range < wayOf(0, 1, flown[flown.length - 2].t).range * EDGE) break;
   }
-  return best;
+  const given = flown.map(({lean, t}) => wayOf(lean, 1, t)).filter(w => w.range < Infinity);
+  let best = -1;
+  for (const [i, w] of given.entries())
+    if (
+      (best < 0 || w.range > given[best].range) &&
+      // (Nor at the edge of that: a hand may lay it a few degrees too far.)
+      (i === given.length - 1
+        ? w.lean < HIGH_LEANS[HIGH_LEANS.length - 1] && flown.length === HIGH_LEANS.length
+        : given[i + 1].range > w.range * EDGE)
+    )
+      best = i;
+  if (best < 0) best = given.length > 1 ? given.length - 2 : given.length - 1;
+  if (best < 0) return null;
+  return toldOf(given[best], best > 0 ? flown[best - 1].t : null);
 }
 /** Whether it bears to be laid over by hand on its way up, neither broken nor turned over. */
 const LAID = 45;
@@ -167,7 +200,7 @@ export function* judge(parts: readonly FlightPart[]): Generator<Verdict | null, 
       yield sure;
       next = high.next();
     }
-    if (next.value) return {full: next.value, limit: null, best: next.value};
+    if (next.value) return {full: next.value, limit: null, best: next.value, stages: shot.stages.length};
     sure = surely(shot);
   }
   const work = at(parts, shot, 1, null, way => {

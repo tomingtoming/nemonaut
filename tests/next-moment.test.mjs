@@ -29,7 +29,7 @@ test('on a pass the nearest point comes first, then the air of the planet or the
   const inward = falling(250),
     low = ask(inward);
   assert.equal(low.kind, 'moon');
-  assert.equal(low.label, 'モナカのいちばん近くまで加速');
+  assert.equal(low.label, 'モナカのいちばん近くまで早送り');
   assert.ok(Math.abs(low.point.universalTime - apsisPlan(inward).periapsis.time) < 1e-6);
   assert.match(low.point.reached, /高さ \d+\.\d km/);
   const after = ask(about(MOON, [0, 1.5e6, 0], [0, 400, 250]));

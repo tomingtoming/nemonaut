@@ -445,7 +445,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
       '同じ地点を次に通る時刻に移します。予定どおりの軌道になります'
     ),
     byHand = button('flyBurn', '自分で噴射', BY_HAND_TIP, 'primary'),
-    approach = button('warpToBurn', '噴射前まで加速', APPROACH_TIP),
+    approach = button('warpToBurn', '噴射前まで早送り', APPROACH_TIP),
     again = button(
       'replanManeuver',
       '今の軌道で計算し直す',
@@ -1586,7 +1586,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         BY_HAND_TIP
       );
       byHand.classList.toggle('primary', run.classList.contains('primary'));
-      setText(approach, warpingToBurn() === node ? '加速をやめる' : '噴射前まで加速');
+      setText(approach, warpingToBurn() === node ? '早送りをやめる' : '噴射前まで早送り');
       refuse(
         approach,
         done ||

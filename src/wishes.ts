@@ -47,6 +47,8 @@ export interface WishInput {
   shoots?: boolean;
   /** The key let go before it turned over (s held, s before); null: none was touched. */
   press?: {held: number; before: number} | null;
+  /** Straight up the design holds: there is nothing on it to change for that. */
+  holds?: boolean;
   /** The hall can change this design; and it has a tank to make longer. */
   design: boolean;
   tank: boolean;
@@ -90,6 +92,7 @@ export function wishesFor(i: WishInput): Wish[] {
             i.press.held.toFixed(1) +
             ' 秒押していました）'
         );
+      else if (i.holds) say('つぎは転ばせずに飛ばしたいなら', '寝かせたあとは、キーにさわらない');
       else change('つぎは転ばせずに飛ばしたいなら', '下のフィンかエンジンを変える', '変える', 'tumbles');
     for (const {how, label, kind} of far.slice(0, 2))
       if (label) change('もっと遠くへ当てたいなら', how, label, 'far', kind ? [kind] : []);

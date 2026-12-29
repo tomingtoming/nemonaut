@@ -190,7 +190,7 @@ export function shotOf(parts: readonly FlightPart[]): Shot | null {
 const fuelOf = (parts: readonly FlightPart[]): number =>
   [...createFuel(parts).values()].reduce((sum, kg) => sum + kg, 0);
 /** A path whose lowest point is under this (m) ends in the air (shot-trial.ts, fall-ahead.ts). */
-export const CAUGHT = 30000;
+export const CAUGHT = 34000;
 /** How it is flown. */
 export interface Hold {
   /** Degrees from straight up at which the nose is held. */
@@ -377,6 +377,12 @@ export function heightStraightUp(parts: readonly FlightPart[]): number {
   const shot = shotOf(parts);
   return shot ? shoot(shot, {lean: 0}).top : 0;
 }
+/**
+ * What the air takes to turn the nose out of the hold of the SAS (Pa), and the share of the drag of a craft that lies square to
+ * its way which one has that turns over and over: fitted to fourteen shots flown to the ground.
+ */
+export const LET_GO = 4000;
+const SIDE_ON = 0.6;
 /** Where a craft comes down that nobody flies any more: the ground below it on the way there, and at the end. */
 export interface Fall {
   /** Points of the way in the inertial frame about the planet's middle, with the seconds from now; the last is the hit. */
@@ -390,7 +396,9 @@ export function fallFrom(
   areas: AirAreas,
   spin: T.Vector3,
   /** Where its nose is held (the SAS does): it lies in the air by that, and glides on it. Null: nose first. */
-  nose: T.Vector3 | null = null
+  nose: T.Vector3 | null = null,
+  /** Air that pushes harder than this (Pa) takes the nose out of that hold: it goes on, turning over, side on for the most part. */
+  letGo = Infinity
 ): Fall | null {
   const p = at.clone(),
     v = velocity.clone(),
@@ -399,6 +407,7 @@ export function fallFrom(
     ahead = new T.Vector3(),
     side = new T.Vector3();
   let time = 0,
+    loose = false,
     kept = p.clone();
   while (time < LONGEST) {
     const r = p.length(),
@@ -412,23 +421,28 @@ export function fallFrom(
         mach = speed / air.soundSpeed,
         push = (((air.density * speed * speed) / 2 / mass) * step) / speed;
       ahead.copy(wind).divideScalar(speed);
-      // Nose and tail are alike to the air here: which of them is ahead changes little.
-      const along = nose ? nose.dot(ahead) : 1,
-        off = Math.acos(Math.min(1, Math.abs(along)));
-      side
-        .copy(nose ?? ahead)
-        .multiplyScalar(Math.sign(along) || 1)
-        .addScaledVector(ahead, -Math.abs(along));
-      if (off > 0.02 && side.lengthSq() > 1e-9) {
-        side.normalize();
-        const degrees = (off * 180) / Math.PI,
-          back = turnedAt(areas, 'along', mach, degrees),
-          lift = turnedAt(areas, 'across', mach, degrees),
-          drag = back * Math.cos(off) + lift * Math.sin(off),
-          up = lift * Math.cos(off) - back * Math.sin(off);
-        v.addScaledVector(wind, -Math.min(push * drag, 1));
-        v.addScaledVector(side, Math.max(-speed, Math.min(speed, push * up * speed)));
-      } else v.addScaledVector(wind, -Math.min(push * between(PROBES, areas.ahead, mach), 1));
+      if (nose && ((air.density * speed * speed) / 2 > letGo || loose)) {
+        loose = true;
+        v.addScaledVector(wind, -Math.min(push * SIDE_ON * turnedAt(areas, 'across', mach, 90), 1));
+      } else {
+        // Nose and tail are alike to the air here: which of them is ahead changes little.
+        const along = nose ? nose.dot(ahead) : 1,
+          off = Math.acos(Math.min(1, Math.abs(along)));
+        side
+          .copy(nose ?? ahead)
+          .multiplyScalar(Math.sign(along) || 1)
+          .addScaledVector(ahead, -Math.abs(along));
+        if (off > 0.02 && side.lengthSq() > 1e-9) {
+          side.normalize();
+          const degrees = (off * 180) / Math.PI,
+            back = turnedAt(areas, 'along', mach, degrees),
+            lift = turnedAt(areas, 'across', mach, degrees),
+            drag = back * Math.cos(off) + lift * Math.sin(off),
+            up = lift * Math.cos(off) - back * Math.sin(off);
+          v.addScaledVector(wind, -Math.min(push * drag, 1));
+          v.addScaledVector(side, Math.max(-speed, Math.min(speed, push * up * speed)));
+        } else v.addScaledVector(wind, -Math.min(push * between(PROBES, areas.ahead, mach), 1));
+      }
     }
     p.addScaledVector(v, step);
     time += step;

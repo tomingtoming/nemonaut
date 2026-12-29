@@ -3,7 +3,7 @@
 // control and targeting, the navigation readout with the navball, and the lunar transfer guide. app.ts calls
 // mountWarpGuard and wireFlightHud at their original places (each handler of wireFlightHud is the only one of
 // its element and event). Calls up into app.ts through app-hooks. No import-time side effects.
-import {leanOf} from './flight-lean.js';
+import {leanOf, leanTold} from './flight-lean.js';
 import {formatDuration} from './orbit-plan.js';
 import {chuteLetter, pushHelp, rcsState, spoilerLetter} from './rcs-keys.js';
 import {steeredDirection, steering} from './steered-attitude.js';
@@ -399,7 +399,7 @@ export function updateNavigation() {
   );
   // (Of a rocket the hall and the hints tell the lean, from straight up: it stands beside PITCH, which counts from the ground.)
   const heading = steadyHeading(fl, nav.heading, nav.pitch),
-    rocket = fl.rocketAxes && !fl.landed;
+    rocket = fl.rocketAxes && !fl.landed && leanTold(fl);
   setText(
     $('#navPitch', 'small'),
     (rocket ? 'PITCH ' + formatFixed(nav.pitch, 0) + '° · かたむき ' + Math.round(leanOf(fl)) + '°\n' : '') +

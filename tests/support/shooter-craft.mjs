@@ -2,7 +2,7 @@
 // stronger engine and longer tank of the card; a pointed nose on it, for which the hall made the fins larger; a longer tank.
 import * as T from 'three';
 import {spec} from '../../dist/catalog.js';
-import {pointed} from '../../dist/farther.js';
+import {pointed, withStage} from '../../dist/farther.js';
 import {nodePose} from '../../dist/attachment-nodes.js';
 import {nextPart} from '../../dist/first-craft.js';
 import {improve} from '../../dist/shot-judge.js';
@@ -52,4 +52,19 @@ export function staged({fins = true} = {}) {
   const tank = parts.filter(p => p.shape?.kind === 'body' && spec(p).fuel).sort((a, b) => a.p[1] - b.p[1])[0],
     at = new T.Vector3(...tank.p).add(new T.Vector3(spec(tank).size[0] / 2, 0.5 - spec(tank).size[1] / 2, 0));
   return putOn(parts, {...card('rocketFin'), copies: '4', at}, 'vab');
+}
+/** The fifth of a fourth newcomer (n10-far): under the rocket of two stages that the card had made, a ring, a tank and the medium engine once more, and the fins of the middle one larger. */
+export function threeStages({cure = true} = {}) {
+  let parts = withStage(pointedOne()).map(p => ({...p, stage: p.stage + 1}));
+  const foot = () =>
+    parts.reduce((low, p) => (lowEnd(p).y < lowEnd(low).y && !spec(p).wing ? p : low), parts[0]);
+  for (const next of [card('interstage'), card('tank'), {id: 'engine', type: 'engineSeaMedium', copies: 1}]) {
+    const before = new Set(parts.map(p => p.id));
+    parts = putOn(parts, {...next, at: lowEnd(foot())}, 'vab').map(p =>
+      before.has(p.id)
+        ? {...p, stage: parts.find(q => q.id === p.id).stage}
+        : {...p, stage: +(next.id === 'interstage')}
+    );
+  }
+  return cure ? cured(parts) : parts;
 }

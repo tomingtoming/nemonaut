@@ -109,10 +109,19 @@ export class StandingWarp {
   }
 }
 /** What a craft on the ground has to do before time may be sped up; '' off the ground. */
-export function standingRefusal(grounded: boolean, speed: number, wheels: boolean, touch: boolean): string {
+export function standingRefusal(
+  grounded: boolean,
+  speed: number,
+  wheels: boolean,
+  touch: boolean,
+  /** It has hit, as it was shot to. */
+  hit = false
+): string {
   if (!grounded) return '';
   return speed < 0.05
-    ? '着地しました。ここからまた上げられます'
+    ? hit
+      ? '当たりました'
+      : '地面で止まりました。早送りは、ここからまた使えます'
     : '地上では止まってから上げられます（いま ' +
         speed.toFixed(1) +
         ' m/s' +

@@ -120,6 +120,8 @@ const LOST = {
   /** So far off its way (degrees), in air that pushes so hard (Pa). */
   off: 35,
   pressure: 400,
+  /** While a key turns it only air that pushes so hard (Pa) can take it away. */
+  felt: 1500,
   /** So far from where the SAS wants it (degrees), and so fast a turn (rad/s): nobody has asked for it. */
   strayed: 20,
   turn: 0.35,
@@ -131,6 +133,8 @@ const LOST = {
   round: 60,
   /** Its nose so far (degrees) over the horizon, a craft that is pushed upwards is climbing, however its way points. */
   nose: 20,
+  /** Upside down (degrees over the horizon): laid flat above the thick air it swings a little under it. */
+  under: -15,
   back: 20,
   calm: 0.15,
   /** So long (s) before it is said, and before it is over. */
@@ -153,15 +157,17 @@ export function followOverturn(record: readonly Moment[], was: Overturn | null):
     strays =
       (now.strayed ?? 0) > LOST.strayed && (now.strayed ?? 0) > (before.strayed ?? 0) && now.off > before.off,
     // (On its way to where the SAS wants it, it is asked to turn; one that whirls round is past that.)
+    // (Laid over above the thick air it flies far off its way for a while, and the SAS holds it there.)
+    keeps = now.strayed != null && now.strayed < LOST.strayed && turn < LOST.calm,
     asked = now.strayed != null && (now.strayed < LOST.strayed || now.strayed < (before.strayed ?? 0)),
     spins = turn > LOST.whirl || (turn > LOST.turn && !asked),
     // Hands that work against it do not hide it for long: upside down on its way down, or whirling round for seconds on end.
-    falls = now.nose < 0 && now.vertical < 0,
+    falls = now.nose < LOST.under && now.vertical < 0,
     late = hands ? record.filter(m => m.at > now.at - LOST.fought) : [],
     fought =
       late.length > 0 &&
       now.at - late[0].at > LOST.fought - 0.5 &&
-      late.some(m => m.nose < 0) &&
+      late.some(m => m.nose < LOST.under) &&
       late.filter(m => m.off > LOST.round).length > late.length / 2,
     lost =
       !now.ground &&
@@ -169,8 +175,8 @@ export function followOverturn(record: readonly Moment[], was: Overturn | null):
       now.pressure > LOST.pressure &&
       // (Falling home it hangs as it likes.)
       (now.vertical > 0 || now.thrust) &&
-      (hands ? falls || fought : spins || (strays && !climbing)),
-    well = (now.off < LOST.back && turn < LOST.turn) || (climbing && turn < LOST.calm),
+      (hands ? now.pressure > LOST.felt && (falls || fought) : spins || (strays && !climbing)),
+    well = (now.off < LOST.back && turn < LOST.turn) || (climbing && turn < LOST.calm) || keeps,
     other = state.over ? well : lost;
   if (!other) return {over: state.over, since: now.at};
   return now.at - state.since > (state.over ? LOST.end : LOST.begin)

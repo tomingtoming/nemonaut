@@ -7,6 +7,7 @@ import {bodyUp, type OrbitState} from './celestial.js';
 import {burnStages, stagedBurnTime, type BurnStage} from './burn-estimate.js';
 import {apsisPlan} from './orbit-plan.js';
 import {usesTankPropellant} from './resources.js';
+import {leanUp} from './flight-lean.js';
 import {separationDue} from './stage-fuel.js';
 import {pitchKeys, yawKeys} from './flight-keyboard.js';
 import {climbAim, type ClimbState} from './climb-coach.js';
@@ -93,6 +94,30 @@ export function climbSteering(
     leanKey: name(leaning),
     headingKey: name(steerKey(f, lean(tilt)))
   };
+}
+/**
+ * The key that lays a shot over farther (`more`), or brings it back: in the plane it leans in, from the straight up its lean is
+ * counted from. Far off the ground's own up is another, and would name the key for the other way.
+ */
+export function shotKey(
+  f: SteeredCraft & Parameters<typeof leanUp>[0],
+  more: boolean,
+  touch: boolean,
+  named: NamedKeys = {lean: null, node: null}
+): string {
+  const up = leanUp(f),
+    nose = instrumentForward(f.rocketAxes, f.instrumentRotation).applyQuaternion(f.q),
+    out = nose.clone().addScaledVector(up, -nose.dot(up));
+  if (out.length() < Math.sin(T.MathUtils.degToRad(15))) return '';
+  // (A right angle on in that plane: over the horizon too it is the same way.)
+  const on = nose
+    .clone()
+    .cross(up)
+    .cross(nose)
+    .normalize()
+    .multiplyScalar(more ? -1 : 1);
+  named.lean = steerKey(f, nose.clone().addScaledVector(on, 0.3).normalize(), named.lean);
+  return named.lean ? steerKeyName(named.lean, touch) : '';
 }
 /** The key toward a planned burn. */
 export function nodeKey(

@@ -72,23 +72,33 @@ export function pointed(parts: Parts): FlightPart[][] {
     return [];
   }
 }
+/** So many stages it may have already. */
+const MOST_STAGES = 2;
 /** The engine of the new stage has to lift the whole craft so well. */
 const BOOSTS = 1.5;
 /**
- * Another stage below a rocket that has one: a ring round its engine, a tank and the smallest engine for the ground that
- * lifts it all, and the fins that then hold it. None where it has more than one, or its engine is no free end.
+ * Another stage below a rocket that has one or two: a ring round its engine, a tank and the smallest engine for the ground that
+ * lifts it all, and the fins that then hold it. None where it has more, or its engine is no free end.
  */
 export function withStage(parts: Parts): FlightPart[] | null {
   const engines = parts.filter(p => spec(p).thrust && spec(p).thrustMedium === 'independent'),
-    [engine] = engines,
+    // (The one at the foot; two side by side are another matter.)
+    [engine] = [...engines].sort((a, b) => a.p[1] - b.p[1]),
     ring = shapeCard('interstage')?.shape,
     tank = shapeCard('tank')?.shape;
-  if (engines.length !== 1 || !engine || ring?.kind !== 'shell' || tank?.kind !== 'body') return null;
+  if (
+    !engine ||
+    engines.length > MOST_STAGES ||
+    engines.some(e => Math.hypot(e.p[0], e.p[2]) > 0.05) ||
+    ring?.kind !== 'shell' ||
+    tank?.kind !== 'body'
+  )
+    return null;
   const used = occupiedNodes(parts),
     end = [0, 1].find(
       n => isStackEnd(engine, n) && nodeAvailable(used, engine.id, n) && nodePose(engine, n).normal.y < -0.7
     );
-  if (end === undefined || parts.some(p => spec(p).decoupler)) return null;
+  if (end === undefined) return null;
   const ground = choicesFor(parts, engine.id)
     .map(c => c.type)
     .concat(engine.type)

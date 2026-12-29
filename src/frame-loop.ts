@@ -11,6 +11,7 @@ import {
   standingRefusal,
   StandingWarp
 } from './warp-refusal.js';
+import {shootsNow} from './shoots-now.js';
 import {groundTurn, roadTurn} from './chase-view.js';
 import {behindView, viewRound} from './behind-view.js';
 import {BurnCourtesy} from './burn-courtesy.js';
@@ -256,7 +257,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
   let wish: {level: number; asked: number} | null = null;
   /** Why they refused. */
   let railsWhy = '';
-  /** The plan 「噴射前まで加速」 was on its way to at the last frame. */
+  /** The plan 「噴射前まで早送り」 was on its way to at the last frame. */
   let approaching: object | null = null;
   /** The warp line without its numbers, as last written. */
   let warpLineKind = '';
@@ -387,7 +388,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
               flown.landed || !!flown.telemetry.groundContact,
               flown.telemetry.surfaceSpeed ?? 0,
               flown.parts.some(p => spec(p).wheel),
-              document.body.classList.contains('touch')
+              document.body.classList.contains('touch'),
+              flown.rocketAxes && (flown.failureEvents.some(e => e.cause === 'impact') || shootsNow())
             ),
           physicalStop = () =>
             // The landing lights its braking burn itself: until then there is nothing to hand back for. Nor does a
@@ -474,7 +476,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
           hud.warp.value = String(autoWarp.warp);
           physicsClock.reset();
         }
-        // 「噴射前まで加速」 ended before the burn: that was the one stop.
+        // 「噴射前まで早送り」 ended before the burn: that was the one stop.
         if (approaching && !warpingToBurn()) courtesy.announce(flown, ignitionIn);
         approaching = warpingToBurn();
         // The warp another craft held up goes back to where it was.

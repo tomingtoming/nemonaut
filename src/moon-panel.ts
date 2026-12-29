@@ -48,7 +48,7 @@ export interface MoonWarp {
   refusal: string;
   press(): void;
 }
-export const MOON_WARP = 'モナカの重力圏まで加速';
+export const MOON_WARP = 'モナカの重力圏まで早送り';
 export interface MoonPanel {
   /** `burn`: the draft or the plan of the vessel that goes to the Moon, and what it is called. */
   update(

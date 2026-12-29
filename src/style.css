@@ -1508,7 +1508,7 @@ body:not(.touch).flying .navpanel{grid-template-columns:204px 30px 176px 176px 2
 body:not(.touch).flying #flightReadouts{grid-column:4;grid-row:1 / 4;align-self:center}
 body:not(.touch).flying #sasDirections{grid-column:5}
 /* Hints and toasts: a fixed place under the goal line, away from the console and the place above it. */
-body:not(.touch) #flightPrompt{bottom:auto;top:calc(var(--edge-t) + 142px)}
+body:not(.touch) #flightPrompt{bottom:auto;top:calc(var(--edge-t) + 142px + var(--chips-more,0px))}
 /* The 飛行 menu is a drop-down over everything: its list is a popover (top layer) while open (ui-chrome.ts),
    because the autopilot windows stand in a layer above the whole HUD. */
 body:not(.touch) #flightMenu .hudtop[popover]{position:fixed;inset:auto;top:calc(var(--bar-h) + var(--edge) + 42px);right:var(--edge-r);width:300px;height:auto;margin:0;color:var(--text)}

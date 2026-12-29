@@ -343,7 +343,7 @@ export function climbCoach(i: ClimbInput): GuidePrompt | null {
         text:
           '慣性飛行。つぎの点火は最高点で、あと ' +
           countdown(aim.ignitionIn) +
-          '。地図の Ap をおして「ここまで加速」'
+          '。地図の Ap をおして「ここまで早送り」'
       };
     if (i.altitude < way.thin)
       return {

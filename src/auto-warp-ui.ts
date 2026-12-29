@@ -25,9 +25,9 @@ let enabled: boolean | null = null,
   /** The status of this frame and the wait it was written for, to count on after the frame's steps. */
   status: string | null = null,
   waited: AutoWarpPhase | null = null,
-  /** The plan 「噴射前まで加速」 is on its way to. */
+  /** The plan 「噴射前まで早送り」 is on its way to. */
   approach: object | null = null,
-  /** The point of the orbit 「ここまで加速」 is on its way to. */
+  /** The point of the orbit 「ここまで早送り」 is on its way to. */
   point: WarpPoint | null = null;
 const boxes = new Map<HTMLInputElement, HTMLElement>();
 /** The setting: off until the player ticks it. */
@@ -115,7 +115,7 @@ export function warpToPoint(to: WarpPoint | null): void {
 /** The point the warp is on its way to, or null. */
 export const warpingToPoint = (): WarpPoint | null => point;
 /**
- * The wait of 「ここまで加速」 at universal time `now`; null when it does not run. It ends when the point is
+ * The wait of 「ここまで早送り」 at universal time `now`; null when it does not run. It ends when the point is
  * near, an autopilot has the vessel, or a planned burn comes first (`ignitionIn` seconds from now).
  */
 export function pointApproach(now: number, flown: boolean, ignitionIn: () => number): AutoWarpPhase | null {
@@ -124,7 +124,7 @@ export function pointApproach(now: number, flown: boolean, ignitionIn: () => num
     phase = flown ? null : pointPhase(point, now);
   if (!flown && burn > 0 && now + burn < point.universalTime) {
     point = null;
-    announceWarp('「ここまで加速」を終えました：先に噴射の予定があります');
+    announceWarp('「ここまで早送り」を終えました：先に噴射の予定があります');
     return null;
   }
   if (!phase) {
@@ -140,7 +140,7 @@ export function pointApproach(now: number, flown: boolean, ignitionIn: () => num
 /** The plan the warp is on its way to, or null. */
 export const warpingToBurn = (): object | null => approach;
 /**
- * The wait of 「噴射前まで加速」 for this plan, `ignitionIn` seconds before its ignition; null when it does not
+ * The wait of 「噴射前まで早送り」 for this plan, `ignitionIn` seconds before its ignition; null when it does not
  * run. It ends by itself when the lead is reached, the plan is gone or done, or an autopilot has the vessel.
  */
 export function burnApproach(

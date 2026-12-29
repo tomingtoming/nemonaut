@@ -41,11 +41,13 @@ import {TURN_LIMIT, weakestStage, type StageAuthority} from './attitude-authorit
 import {formatDuration} from './orbit-plan.js';
 import {keyOf, onReckoned, reckon, reckoned, reckoning} from './reckoning.js';
 import {underEngine} from './foresight.js';
-import {limitWords, reachWords} from './far-words.js';
+import {kilometres, limitWords, reachWords} from './far-words.js';
+import type {Verdict} from './shot-judge.js';
 import {orbitCapability, type OrbitCapability} from './orbit-capability.js';
 import {heightStraightUp} from './shot.js';
 import {aim, onAim, takeAim} from './aims.js';
-import {farthestOf, afterDistance} from './flight-bests.js';
+import {learned, recordOfCraft} from './flight-bests.js';
+import {shootsNow} from './shoots-now.js';
 import {state} from './app-state.js';
 import {hooks} from './app-hooks.js';
 import {$, errorMessage, notify} from './ui-common.js';
@@ -613,24 +615,42 @@ function* figuresInSteps(): Generator<void, void> {
 }
 /** The check of the weakest stage that coasts in space: how long a 90° turn takes, and what is missing. */
 /** The one line that says how the design stands; a press shows the parts it speaks of. */
-const shootsNow = (): boolean => {
+const flownBy = (parts: readonly FlightPart[]): ReturnType<typeof recordOfCraft> => {
   try {
-    return afterDistance(aim(), localStorage);
+    return recordOfCraft(keyOf(parts), localStorage);
   } catch {
-    return false;
+    return null;
   }
 };
-const flownBy = (parts: readonly FlightPart[]): number => {
-  try {
-    return farthestOf(keyOf(parts), localStorage);
-  } catch {
-    return 0;
+/** The figure of the craft as it stands, and of what it was before the last change. */
+let farNow: {key: string; range: number} | null = null,
+  farWas = 0;
+/** That a change has made it carry less far, which a longer tank may do as well: the figure before it. */
+function nearerThan(parts: readonly FlightPart[], {best, rough}: Verdict): string {
+  if (rough || !best || !(best.range < Infinity)) return '';
+  const key = keyOf(parts);
+  if (farNow?.key !== key) {
+    farWas = farNow?.range ?? 0;
+    farNow = {key, range: best.range};
   }
-};
+  return farWas > best.range * 1.005 ? ' · 変える前は ' + kilometres(farWas) : '';
+}
 /** How far over the ground it carries, as it was judged by flying it; until then that it is being looked at. */
 function shotFar(parts: readonly FlightPart[]): string {
   const now = reckoned(parts);
-  if (now) return now.verdict ? reachWords(now.verdict, flownBy(parts)) : '';
+  if (now)
+    return now.verdict
+      ? reachWords(
+          {
+            ...now.verdict,
+            best:
+              now.verdict.best && !now.verdict.rough
+                ? learned(now.verdict.best, flownBy(parts))
+                : now.verdict.best
+          },
+          flownBy(parts)?.far
+        ) + nearerThan(parts, now.verdict)
+      : '';
   return reckoning(parts) ? '遠くへ撃てば 計算中…' : '';
 }
 /** How far it goes: a height, or an orbit; and to one who is out for an orbit what is left to it. Told, not judged. */

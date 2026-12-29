@@ -220,10 +220,21 @@ export interface GuideInput {
     stop?: number;
     steer?: Steer;
     late?: number;
+    /** What was told of it (m). */
+    told?: number;
   };
   /** He is after distance; and the engine is best shut now: how far (m) it comes then (Infinity: it would not come down any more). */
+  /** A rocket without a parachute that has shot nowhere yet: how far it would go and how, told as what could be. */
+  farFirst?: {lean: number; range: number; late?: number};
   shooter?: boolean;
   shutNow?: number | null;
+  /** After that it does not come down any more; how far (m) the best was, that is behind it. */
+  shutLast?: boolean;
+  /** It is on the edge of not coming down: how far, nobody can say. */
+  shutEdge?: boolean;
+  shutPassed?: number;
+  /** Its engine is out, and it does not come down any more. */
+  gone?: boolean;
   /** Where the SAS is told to point the nose. */
   sas?: string;
   /** A craft on wheels has driven into the water and floats: nothing drives it there. */
@@ -533,18 +544,38 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
   // Spent boosters are dead weight, whatever the craft does meanwhile.
   if (i.dropDue && (i.thrusting || !i.throttled))
     return {key: stageKey, text: '空になったブースターを切り離す'};
-  if (i.thrusting && i.shutNow)
+  if (i.thrusting && i.shutNow) {
+    // (That it comes nearer than was told is said here and now, with the reason where that is known.)
+    const told = i.shotWay?.told,
+      under = i.shotWay ? Math.round(i.shotWay.lean - i.tilt) : 0,
+      short =
+        told && i.shutNow < told * 0.97
+          ? ' 先（見積もり ' +
+            km(told) +
+            (under > 3 ? ' より近い：かたむきが ' + under + '° 浅い）' : ' より近い）')
+          : '';
     return {
       key: i.touch ? '推力0' : 'X',
-      text:
-        i.shutNow < Infinity
-          ? 'いまエンジンを止める · 約 ' +
+      text: i.shutEdge
+        ? 'いまエンジンを止める · もうすぐ、落ちてこない道すじに入ります'
+        : i.shutPassed
+          ? 'いちばん遠い所（約 ' +
+            km(i.shutPassed) +
+            '）は過ぎました · いま止めると 約 ' +
             km(i.shutNow) +
-            (i.farBefore && i.shutNow < i.farBefore
-              ? ' 先（ここがいちばん遠い · 前は ' + km(i.farBefore) + '）'
-              : ' 先（噴きつづけると近くなる）')
-          : 'いまエンジンを止める（これより噴くと、落ちてこない）'
+            ' 先'
+          : 'いまエンジンを止める · 約 ' +
+            km(i.shutNow) +
+            (i.shutLast
+              ? ' 先（これより噴くと、落ちてこない）'
+              : short ||
+                (i.farBefore && i.shutNow < i.farBefore
+                  ? ' 先（ここがいちばん遠い · 前は ' + km(i.farBefore) + '）'
+                  : ' 先（噴きつづけると近くなる）'))
     };
+  }
+  // (There is no moment left to shut it: the line above says what way it is on.)
+  if (i.thrusting && i.gone && i.shooter) return null;
   if (i.thrusting && i.shotWay) return shotPrompt(i, i.shotWay);
   if (i.thrusting)
     return pending && i.altitude > PLAN_BURN && (i.ignitionIn ?? 0) < PLAN_NEAR
@@ -569,8 +600,13 @@ function climbPrompt(i: GuideInput, stageKey: string, dry: boolean): GuidePrompt
   if (phase === 'coast' || phase === 'light') return climbCoach(climb);
   // The throttle is closed on a stage that can still burn (after an autopilot's stop, a cut-off): the
   // next stage is not due yet.
-  if (i.throttled && i.engineReady && i.shooter && i.ahead && i.altitude > SHUT)
-    return {key: '', text: 'エンジンを止めました · このまま落ちるのを待つ'};
+  if (i.powerless && i.shooter && i.altitude > SHUT && i.ahead)
+    return {key: '', text: '燃料を使いきりました · このまま落ちるのを待つ · 約 ' + km(i.ahead) + ' 先'};
+  if (i.throttled && i.engineReady && i.shooter && i.altitude > SHUT)
+    return {
+      key: '',
+      text: 'エンジンを止めました · このまま落ちるのを待つ' + (i.ahead ? ' · 約 ' + km(i.ahead) + ' 先' : '')
+    };
   if (i.throttled && i.engineReady)
     return {
       key: i.touch ? '全推力' : 'Z',
@@ -598,7 +634,7 @@ function shotPrompt(
         ? ' · 推力 目標 ' + Math.round(throttle * 100) + '% · いま ' + Math.round(now * 100) + '%'
         : stop === undefined || Math.abs(off) > 4
           ? ''
-          : ' · 落ちる所が 約 ' + km(stop) + ' 先になったら止める';
+          : ' · 止めるときは知らせます';
   if (steer) {
     const key = i.leanKey ?? '';
     if (steer.press && steer.seconds > 0.5)
@@ -613,6 +649,9 @@ function shotPrompt(
           '° で離す）' +
           push
       };
+    // (Above the thick air a touch changes nothing: the air leans on it again. There the time is named.)
+    if (steer.press && late !== undefined && steer.seconds >= 0.3)
+      return {key, text: angles + ' · 押す：約 ' + steer.seconds.toFixed(1) + ' 秒' + push};
     if (steer.press) return {key, text: angles + ' · チョンと短く' + push};
     return {
       key: '',
@@ -1064,6 +1103,22 @@ export function flightGoal(i: GuideInput): Goal | null {
 }
 /** Farther than before, for one who shoots: offered after a few such flights, or taken. */
 function farGoal(i: GuideInput): Goal | null {
+  const first = i.farFirst;
+  if (!i.farBefore && first && (!i.aim || i.aim === 'far') && !i.passed?.('far'))
+    return {
+      text:
+        goalWord(i, 'far') +
+        '遠くへ撃つ · ' +
+        (first.late === undefined ? '' : '高度 約 ' + Math.round(first.late / 1000) + ' km から ') +
+        'かたむき ' +
+        first.lean +
+        '° で 約 ' +
+        km(first.range) +
+        (i.started && !i.onGround && i.ahead && !i.touch ? ' · このままなら 約 ' + km(i.ahead) + ' 先' : ''),
+      action: null,
+      done: false,
+      offer: 'far'
+    };
   if (!i.farBefore || (i.aim !== 'far' && (i.aim || i.passed?.('far')))) return null;
   const up = i.started && !i.onGround,
     how =
@@ -1116,6 +1171,19 @@ function padGoal(i: GuideInput): Goal {
 }
 function goalFor(i: GuideInput): Goal | null {
   const reached = i.reached ?? new Set<Milestone>();
+  // (One who shoots wanted it to hit: nothing up there is offered to him, least of all with dry tanks.)
+  if (i.gone && i.shooter && !i.crashed && i.moon !== 'landed')
+    return {
+      text: i.moon
+        ? 'モナカの近くまで来ました。母星の地面には、もう落ちてきません'
+        : i.apoapsis > MOON_WARD || !(i.apoapsis < Infinity)
+          ? 'もう落ちてきません：母星を離れる道すじです'
+          : i.powerless
+            ? 'もう落ちてきません：母星を回る道すじです'
+            : 'もう落ちてきません：母星を回る道すじです · 落とすなら、SAS「逆行」で少し噴く',
+      action: 'back',
+      done: false
+    };
   if (i.voyage && !i.crashed && i.rocket && !i.thrusting) return voyageGoal(i, i.voyage);
   if (i.moon && !i.crashed && i.rocket)
     return (i.moon !== 'falling' && strandedGoal(i, reached)) || moonGoal(i, reached);

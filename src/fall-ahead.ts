@@ -3,10 +3,11 @@
 // by the way it goes.
 import * as T from 'three';
 import type {Flight} from './core.js';
+import {burnStages} from './burn-estimate.js';
 import {spec} from './catalog.js';
 import {downrange, follow, trackFrom, type Track} from './downrange.js';
 import {inertialToFixed, surfaceAngularVelocity} from './surface-frame.js';
-import {airAreas, CAUGHT, fallFrom, type AirAreas} from './shot.js';
+import {airAreas, CAUGHT, fallFrom, LET_GO, type AirAreas} from './shot.js';
 import {PLANET} from './planet.js';
 
 export interface FallAhead {
@@ -51,53 +52,124 @@ const HELD = 300;
 const inTheAir = (f: Flight): boolean =>
   (f.orbit?.vertical ?? 0) < 0 &&
   ((f.telemetry.atmosphere?.density ?? 0) * (f.telemetry.surfaceSpeed ?? 0) ** 2) / 2 > HELD;
-/** Where the SAS holds the nose, once the air has hold of it; before that nobody knows how it will lie, and nose first is the best guess. */
+/** Where the SAS holds the nose: it keeps it there through the coast, and lets it go where the air pushes hard. */
 const heldNose = (f: Flight): T.Vector3 | null =>
-  f.sas && inTheAir(f) ? new T.Vector3(0, 1, 0).applyQuaternion(f.q) : null;
+  f.sas ? new T.Vector3(0, 1, 0).applyQuaternion(f.q) : null;
 const areas = new WeakMap<object, AirAreas>(),
   answers = new WeakMap<Flight, {at: number; found: FallAhead | null}>();
+const airOf = (f: Flight): AirAreas => {
+  let air = areas.get(f.parts);
+  if (!air)
+    areas.set(
+      f.parts,
+      (air = airAreas(f.parts, new Map(f.parts.filter(p => spec(p).thrust).map(p => [p.id, 1]))))
+    );
+  return air;
+};
+/** What is up for longer than this (s) comes down nobody knows where. */
+const LONG = 20000;
+/** Where it comes down from a place and a speed, `after` so many seconds; null: not at all, or not for hours. */
+function fallenFrom(
+  f: Flight,
+  track: Track,
+  {at, velocity, mass, after}: {at: T.Vector3; velocity: T.Vector3; mass: number; after: number}
+): FallAhead | null {
+  const o = f.orbit;
+  if (!o) return null;
+  const fall = fallFrom(
+      at,
+      velocity,
+      mass,
+      airOf(f),
+      surfaceAngularVelocity(),
+      heldNose(f),
+      inTheAir(f) ? Infinity : LET_GO
+    ),
+    end = fall?.way.at(-1);
+  if (!fall || !end || end.time > LONG) return null;
+  const on: Track = {...track, start: track.start.clone(), normal: track.normal?.clone() ?? null},
+    below = (p: {at: T.Vector3; time: number}) =>
+      inertialToFixed(o.center.clone().add(p.at), f.universalTime + after + p.time);
+  for (const p of fall.way) follow(on, below(p));
+  return {
+    distance: downrange(on, below(end), PLANET.radius),
+    beyond: Math.abs(on.turned) > Math.PI,
+    time: end.time,
+    speed: fall.speed,
+    sure: inTheAir(f)
+  };
+}
+/** A path that dips lower than this (m) is caught by the air on its first way round, though nobody knows to a tenth where it ends. */
+const CAUGHT_AT_LAST = 50000;
+/** Whether a rocket that is up there does not come down any more by itself. */
+export function staysUp(f: Flight): boolean {
+  const o = f.orbit;
+  return !!o && !f.landed && (o.bodyId !== 'planet' || o.energy >= 0 || o.periapsis >= CAUGHT_AT_LAST);
+}
 export function fallAhead(f: Flight): FallAhead | null {
   const o = f.orbit,
     last = answers.get(f);
   if (last && Math.abs(f.universalTime - last.at) < 1)
     return last.found && {...last.found, time: last.found.time - (f.universalTime - last.at)};
-  let found: FallAhead | null = null;
-  const track = tracks.get(f);
-  if (
-    track &&
-    f.rocketAxes &&
-    o?.bodyId === 'planet' &&
-    // (So low in the air no path goes round again.)
-    o.periapsis < CAUGHT &&
-    o.energy < 0 &&
-    !f.landed &&
-    !f.crashed &&
-    !f.telemetry.groundContact &&
-    // (Under a parachute the wind of the turning ground has it.)
-    ![...f.chutes.values()].some(c => c.status === 'open' || c.status === 'reefed')
-  ) {
-    let air = areas.get(f.parts);
-    if (!air)
-      areas.set(
-        f.parts,
-        (air = airAreas(f.parts, new Map(f.parts.filter(p => spec(p).thrust).map(p => [p.id, 1]))))
-      );
-    const fall = fallFrom(o.r, o.relativeVelocity, f.stats.mass, air, surfaceAngularVelocity(), heldNose(f)),
-      end = fall?.way.at(-1);
-    if (fall && end) {
-      const on: Track = {...track, start: track.start.clone(), normal: track.normal?.clone() ?? null},
-        below = (p: {at: T.Vector3; time: number}) =>
-          inertialToFixed(o.center.clone().add(p.at), f.universalTime + p.time);
-      for (const p of fall.way) follow(on, below(p));
-      found = {
-        distance: downrange(on, below(end), PLANET.radius),
-        beyond: Math.abs(on.turned) > Math.PI,
-        time: end.time,
-        speed: fall.speed,
-        sure: inTheAir(f)
-      };
-    }
-  }
+  const track = tracks.get(f),
+    found =
+      track &&
+      f.rocketAxes &&
+      o &&
+      !staysUp(f) &&
+      !f.landed &&
+      !f.crashed &&
+      !f.telemetry.groundContact &&
+      // (Under a parachute the wind of the turning ground has it.)
+      ![...f.chutes.values()].some(c => c.status === 'open' || c.status === 'reefed')
+        ? fallenFrom(f, track, {at: o.r, velocity: o.relativeVelocity, mass: f.stats.mass, after: 0})
+        : null;
   answers.set(f, {at: f.universalTime, found});
   return found;
 }
+/**
+ * How far it would come (m) if it burnt on as it does now for each of these times (s, rising) and were left alone then; null
+ * from where it would not come down any more, or the stage is dry. The nose stays as it is held, above the thick air.
+ */
+export function fallsBurning(f: Flight, times: readonly number[]): (number | null)[] {
+  const o = f.orbit,
+    track = tracks.get(f),
+    [stage] = burnStages(f);
+  if (!o || !track || !stage || o.bodyId !== 'planet') return times.map(() => null);
+  const nose = new T.Vector3(0, 1, 0).applyQuaternion(f.q),
+    push = stage.acceleration * f.throttle,
+    dry = (stage.exhaust / push) * (1 - Math.exp(-stage.dv / stage.exhaust)),
+    at = o.r.clone(),
+    velocity = o.relativeVelocity.clone();
+  let time = 0,
+    over = false;
+  return times.map(when => {
+    if (over) return null;
+    // (Burnt out it goes on from there.)
+    const until = Math.min(when, dry);
+    while (time < until - 1e-6) {
+      const step = Math.min(BURN_STEP, until - time),
+        r = at.length();
+      velocity
+        .addScaledVector(nose, (push / (1 - (push * time) / stage.exhaust)) * step)
+        .addScaledVector(at, (-PLANET.mu / r ** 3) * step);
+      at.addScaledVector(velocity, step);
+      time += step;
+    }
+    // (Lowest point and energy of the path it is on by then.)
+    const r = at.length(),
+      energy = velocity.lengthSq() / 2 - PLANET.mu / r,
+      turn = at.clone().cross(velocity).lengthSq(),
+      shape = Math.sqrt(Math.max(0, 1 + (2 * energy * turn) / PLANET.mu ** 2));
+    over = energy >= 0 || turn / PLANET.mu / (1 + shape) > PLANET.radius + CAUGHT;
+    return over
+      ? null
+      : (fallenFrom(f, track, {
+          at,
+          velocity,
+          mass: f.stats.mass * (1 - (push * time) / stage.exhaust),
+          after: time
+        })?.distance ?? null);
+  });
+}
+const BURN_STEP = 0.25;

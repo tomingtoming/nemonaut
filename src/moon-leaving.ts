@@ -111,13 +111,13 @@ export interface EdgeWords {
 export const edgeWords = (body: {readonly id: string}): EdgeWords =>
   body.id === PRIMARY.id
     ? {
-        warp: '母星の重力圏を出るまで加速',
+        warp: '母星の重力圏を出るまで早送り',
         event: '母星の重力圏を出るまで',
         reached: '母星の重力圏を出ました。ここからは太陽を回ります：1倍へ戻しました',
         beyond: '母星の重力圏を出たあと（太陽を回る）'
       }
     : {
-        warp: named('モナカの重力圏を出るまで加速', body),
+        warp: named('モナカの重力圏を出るまで早送り', body),
         event: named('モナカの重力圏を出るまで', body),
         reached: named('モナカの重力圏を出ました：1倍へ戻しました', body),
         beyond: named('モナカの重力圏を出たあと', body)

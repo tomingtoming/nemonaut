@@ -34,7 +34,8 @@ import {finAside, single, underEngine} from './foresight.js';
 import {neutralPoint} from './aero.js';
 import {DRIFTS, GRAVE, LATE, ROUND, STEADY, stanceAil, takeOffAil} from './plane-ails.js';
 import {cureOf, thickened, withCure, type Cure} from './fin-cure.js';
-import {firstThatBears} from './reckoning.js';
+import {firstThatBears, reckoned} from './reckoning.js';
+import {shootsNow} from './shoots-now.js';
 import type {FlightPart} from './core.js';
 import {showGearStrip} from './gear-strip.js';
 import {gearCure, gearCureWords} from './gear-cure.js';
@@ -448,6 +449,11 @@ function drawSurface() {
   surface.scale.set(size.x + 3, size.z + 3, 1);
   surface.visible = true;
 }
+/** For one who shoots: it was flown straight up through the thick air, and held (shot-judge.ts). What another climb would do to it is nothing to him. */
+const fliesStraight = (parts: readonly FlightPart[]): boolean => {
+  const verdict = shootsNow() ? reckoned(parts)?.verdict : null;
+  return !!verdict?.best && !verdict.rough && verdict.best.late !== undefined;
+};
 /** Works all of it out, in steps between which the hall is drawn (after-edit.ts). */
 function* work(): Generator<void, void> {
   const parts = state.parts,
@@ -462,7 +468,7 @@ function* work(): Generator<void, void> {
     winged = !rocket && parts.some(p => spec(p).wing && !spec(p).controlAxis),
     afloat = parts.some(p => spec(p).cat === '船舶') || $('#environment', 'select').value === 'water';
   const climb = rocket && $('#environment', 'select').value === 'land' ? yield* climbing(parts) : null,
-    tumbles = !!climb && !airCheck(parts, climb)[0];
+    tumbles = !!climb && !airCheck(parts, climb)[0] && !fliesStraight(parts);
   // How long it works on the hot planet: for a craft that is made for it, or one that starts there.
   const hot = parts.some(p => spec(p).vault) || $('#environment', 'select').value.startsWith(OBORO.id);
   const crab = crabWheels(parts);
