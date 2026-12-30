@@ -82,7 +82,9 @@ export function steeredDirection(f: Flight, s: Steering): {nose: T.Vector3; top:
     time = f.universalTime,
     up = bodyUp(com, time);
   if (s.mode === 'horizontal') {
-    const over = navigationVelocity(com, f.vel, time, 'surface');
+    // As the speed readout and the SAS have it: over the ground low down, of the orbit high up. (Far out the ground turns
+    // away faster than the craft moves: against that speed a burn would raise the lowest point, not lower it.)
+    const over = navigationVelocity(com, f.vel, time, f.navigationFrame);
     over.addScaledVector(up, -over.dot(up));
     return over.length() < STILL ? null : {nose: over.normalize().negate(), top: null};
   }

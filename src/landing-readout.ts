@@ -266,9 +266,27 @@ const LEAD = 30,
   /** A capsule is let go with its shield to the wind, and on rails its craft does not turn: the turn wants its time after
    * them (flown: with 45 s it comes down 400 to 700 m off, with this 30 m). */
   TURN_LEAD = 90;
+/** The fastest warp in a pass through thin air (air-capture-pilot.ts): the same steps of 1/120 s as at 1×, so the same pass. */
+export const THIN_WARP = 10;
 /** The wait automatic time warp may skip; null while the landing burns or steers. */
 export function landingWait(p: LandingPilot, f: Flight): AutoWarpPhase | null {
-  if (p.owner !== f || p.turning || (p instanceof AirCapture && p.stage === 'air')) return null;
+  if (p.owner !== f || p.turning) return null;
+  // Tail first through thin air, or turning for it: every step is flown, only more of them in a picture.
+  const thin = p instanceof AirCapture ? p.thinAir(f.universalTime) : null;
+  if (thin !== null && p instanceof AirCapture) {
+    const inside = p.stage === 'air';
+    return {
+      key: 'landing-air-' + p.stage + p.flown,
+      event: inside ? '大気を出るまで' : '大気に入るまで',
+      eventIn: thin,
+      coast: thin,
+      rails: inside ? '大気の中です' : '姿勢合わせ中',
+      physical: thin,
+      hold: '',
+      most: THIN_WARP
+    };
+  }
+  if (p instanceof AirCapture && p.stage === 'air') return null;
   const left = p.event - f.universalTime,
     settled = p.off < SETTLED_ANGLE && f.omega.length() < SETTLED_RATE,
     // Its attitude in the air follows the wind: that needs every step.
@@ -320,6 +338,7 @@ export function landingWait(p: LandingPilot, f: Flight): AutoWarpPhase | null {
 export function landingWarpRefusal(p: LandingPilot, f: Flight, level: number): string {
   if (p.owner !== f || level <= 4) return '';
   const wait = landingWait(p, f);
+  if (wait?.most && level > wait.most) return '大気ブレーキ中は ' + wait.most + '× までです';
   if (!wait) return '自動着陸の噴射中は4倍まで';
   return wait.coast > 0 || wait.eventIn === Infinity
     ? level > 50

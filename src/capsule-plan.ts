@@ -185,9 +185,14 @@ export function planEntry(
         ? '母星から離れる軌道です。先に周回軌道か、大気へ戻る軌道に入ってください'
         : named('モナカから離れています。先に周回軌道か、大気に入る道すじに乗ってください', body)
     };
-  if (low < heightsOf(body).sure || (energy >= 0 && low < body.atmosphereTop)) {
-    const forecast = forecastEntry(m, capsule);
-    if (!forecast) return {refusal: '大気で減速しきれず、着地点を計算できません'};
+  const falls =
+    low < heightsOf(body).sure || (energy >= 0 && low < body.atmosphereTop)
+      ? forecastEntry(m, capsule)
+      : null;
+  if (!falls && low < heightsOf(body).entry) return {refusal: '大気で減速しきれず、着地点を計算できません'};
+  // (Through the top of the air and out again: from far off a push of a metre a second leads it lower, below.)
+  if (falls) {
+    const forecast = falls;
     if (!unit) return {burn: null, unit: forecast.place, forecast};
     if (forecast.place.angleTo(unit) * body.radius < 1500) return {burn: null, unit, forecast};
     // On its way down: a burn can still move the place by some tens of kilometres.
@@ -208,13 +213,21 @@ export function planEntry(
   if (energy >= 0) {
     // Passing by, still on its way in: a small push toward the planet leads the path into the air.
     const at = fall(m, lead, body),
-      push = unit || at.r.dot(at.v) > 0 ? null : inwardPush(at, body),
+      push = at.r.dot(at.v) > 0 ? null : inwardPush(at, body),
       forecast =
         push && push.length() < most ? forecastEntry({...at, v: at.v.clone().add(push)}, capsule) : null;
-    if (push && forecast) return {burn: {time: at.t, deltaV: push}, unit: forecast.place, forecast};
+    if (!push || !forecast) return {refusal: '大気へ届かない軌道です。先に周回軌道に入ってください'};
+    if (!unit) return {burn: {time: at.t, deltaV: push}, unit: forecast.place, forecast};
+    const aimed = aimEntry(at, unit, capsule, push);
+    if (aimed && aimed.off < 3000 && aimed.deltaV.length() < most)
+      return {burn: {time: at.t, deltaV: aimed.deltaV}, unit, forecast: aimed.forecast};
     return {
-      refusal: '大気へ届かない軌道です。先に周回軌道に入ってください',
-      ...(unit && {elsewhere: true})
+      refusal:
+        '目標には届きません。この道すじから降りられるのは、目標から約 ' +
+        Math.round((forecast.place.angleTo(unit) * body.radius) / 1000).toLocaleString('en-US') +
+        ' km の所です',
+      elsewhere: true,
+      near: forecast.place
     };
   }
   const period = 2 * Math.PI * Math.sqrt((-body.mu / (2 * energy)) ** 3 / body.mu),

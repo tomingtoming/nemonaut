@@ -38,6 +38,7 @@ import {SHAPE_CARDS, type ShapeCard} from './shape-cards.js';
 import {completeShapes} from './reshape.js';
 import {cardWords, finds, inGroup, plain} from './part-search.js';
 import {asShown} from './i18n.js';
+import {endNews, HIDDEN_PARTS, hasKompeito, kompeitoNews, seenOnShelf, unseenOnShelf} from './kompeito.js';
 import {RETIRED, SHAPES_SHELF, formerNames, onShelves, searchText, shapesOnly} from './library-plan.js';
 import {isEditMode, setMode} from './workshop-select.js';
 import {playerName} from './player-name.js';
@@ -345,9 +346,21 @@ const BEGIN: Readonly<Record<string, {cards: readonly string[]; types: readonly 
   sph: {cards: ['deck', 'hull'], types: ['cockpitFighter', 'lightCabin']}
 };
 const begins = (): boolean => !state.parts.some(p => spec(p).control);
+const shelfKey = (): string =>
+  [state.bayMode, begins(), [...HIDDEN_PARTS].some(earned), ...justCome()].join();
 /** The first shelf comes and goes with the part that commands; what one looks at in the list stays where it is. */
 export function keepShelf(): void {
-  if (state.placing || shelfFor === state.bayMode + begins()) return;
+  if (state.placing) return;
+  if (unseenOnShelf(localStorage) && justCome().length && !state.flight && !state.atCenter) {
+    // What has come is shown, whatever was looked at before.
+    showGroup('すべて');
+    $('#search', 'input').value = '';
+    catalog();
+    $('#parts', 'div').scrollTo(0, 0);
+    seenOnShelf(localStorage);
+    return;
+  }
+  if (shelfFor === shelfKey()) return;
   const list = $('#parts', 'div'),
     {scrollTop, scrollHeight} = list;
   catalog();
@@ -384,6 +397,22 @@ function showGroup(name: string): void {
   state.category = name;
   $$('#categories button', 'button').forEach((x, i) => x.classList.toggle('active', CATEGORIES[i] === name));
 }
+/** Two parts stand on the shelf for whoever has fetched what they need (kompeito.ts); nothing here says so before. */
+function earned(type: string): boolean {
+  try {
+    return HIDDEN_PARTS.has(type) && hasKompeito(localStorage);
+  } catch {
+    return false;
+  }
+}
+/** Those that came with the last flight, for as long as they are news: they stand first, and marked. */
+function justCome(): string[] {
+  try {
+    return kompeitoNews(localStorage) ? [...HIDDEN_PARTS].filter(k => k in PARTS) : [];
+  } catch {
+    return [];
+  }
+}
 /** All tyres look alike: which of them turn by themselves is said under the picture. */
 const wheelWord = (d: (typeof PARTS)[PartType]): string =>
   d.poweredWheel ? '<small class="wheelWord">自分で回って走る</small>' : '';
@@ -395,7 +424,10 @@ export function catalog() {
     all = group === 'すべて',
     found = Object.entries(PARTS).filter(
       ([k, d]) =>
-        !d.hidden && !(lean && RETIRED.has(k)) && isPartType(k) && finds(searchText(k, asShown), word)
+        (!d.hidden || earned(k)) &&
+        !(lean && RETIRED.has(k)) &&
+        isPartType(k) &&
+        finds(searchText(k, asShown), word)
     ),
     shown = found.filter(([k, d]) => all || inGroup(k, d.cat, group)),
     foundCards = SHAPE_CARDS.filter(c =>
@@ -408,8 +440,9 @@ export function catalog() {
     // A search goes on in the other groups, after the chosen one.
     elsewhere = q && !all ? found.filter(e => !shown.includes(e)) : [],
     cardsElsewhere = q && !all ? foundCards.filter(c => !cards.includes(c)) : [];
+  const fresh = justCome();
   const card = ([k, d]: (typeof shown)[number]) =>
-      `<button class="partcard" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img loading="lazy" src="${partPicture(k)}" alt=""><strong>${d.name}</strong>${wheelWord(d)}</button>`,
+      `<button class="partcard${fresh.includes(k) ? ' justCome' : ''}" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img loading="lazy" src="${partPicture(k)}" alt=""><strong>${d.name}</strong>${wheelWord(d)}</button>`,
     heading = (text: string) => `<h3 class="partShelf">${text}</h3>`,
     list = $('#parts', 'div');
   list.innerHTML = lean
@@ -419,7 +452,7 @@ export function catalog() {
     : shown.map(card).join('');
   list.prepend(...cards.map(shapeCardButton));
   if (lean && cards.length) list.insertAdjacentHTML('afterbegin', heading(SHAPES_SHELF));
-  shelfFor = state.bayMode + begins();
+  shelfFor = shelfKey();
   if (lean && all && !q && begins()) {
     const {cards: first, types} = BEGIN[state.bayMode] ?? {cards: [], types: []},
       shelf = document.createElement('template');
@@ -432,6 +465,8 @@ export function catalog() {
       })
     );
   }
+  const come = all && !q ? shown.filter(([k]) => fresh.includes(k)) : [];
+  if (come.length) list.insertAdjacentHTML('afterbegin', heading('見慣れない部品') + come.map(card).join(''));
   if (elsewhere.length || cardsElsewhere.length) {
     list.insertAdjacentHTML('beforeend', heading('ほかの分類'));
     list.append(...cardsElsewhere.map(shapeCardButton));
@@ -441,6 +476,7 @@ export function catalog() {
     const take = () => {
       const type = dataValue(b, 'type');
       if (!isPartType(type)) throw Error('不明な部品です: ' + type);
+      if (HIDDEN_PARTS.has(type)) endNews(localStorage);
       beginPlacement(typeOnly(type));
     };
     b.onclick = take;

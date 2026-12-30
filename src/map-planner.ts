@@ -161,6 +161,8 @@ export interface MapPlanner {
   /** The orbit panel's circularise buttons: each makes the plan its text names. */
   circularize(at: 'apoapsis' | 'periapsis'): void;
   openCreator(open: boolean): void;
+  /** Opens the form at 「大気ブレーキ」. */
+  showAir(): void;
   /** The fixed plan is being changed by numbers in the fields (its draft replaces it), or no longer. */
   editing(on: boolean): void;
   /** Puts the kind and the values a plan was made with into the form, at the time it has. */
@@ -180,9 +182,6 @@ const APPROACH_TIP =
   '手動で噴射するとき：点火の60秒前まで時間を進め、1倍へ戻します。倍率の操作でいつでも止まります';
 const EDIT_TIP =
   '作ったときの種類と値で開きます（手で決めたマニューバはΔvと時刻）。地図では、噴射の印と色付きの丸をドラッグして変えられます';
-/** On a path that goes round nothing: the entries of the list that work there. */
-const ONLY_PASSING =
-  'この道すじは天体を回らないため、この種類では作れません。種類を「母星へ帰る」にすると帰る噴射を探します。自分で決めるときは「手動」、噴射地点は「今すぐ（向きがそろい次第）」です';
 export const PICK_POINT = '軌道上をクリックして噴射地点を指定してください';
 const OPERATIONS: readonly (readonly [
   PlannerOperation | 'manual' | 'moon' | 'home' | 'air',
@@ -782,11 +781,12 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     if (isMoon()) {
       failed = hooks.moon.make(
         !!hooks.base()?.chained,
-        isHome() ? 'return' : undefined,
+        isHome() ? (homeNow?.kind ?? 'return') : undefined,
         leaves ? goal() : undefined
       );
       if (failed) hooks.refresh();
-      else outcome(execute ? startBurnExecution(!!hooks.later()) : '');
+      else
+        outcome(execute && !(isHome() ? homeNow : moonNow)?.air ? startBurnExecution(!!hooks.later()) : '');
       return;
     }
     // The plan being flown gives way to the new one; one after it leaves it alone.
@@ -963,7 +963,10 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     homeNow = onward ? null : hooks.moon.home(chained);
     // Beside the next step while that is another one; else they are the same entry.
     const homeEntry = operation.querySelector<HTMLOptionElement>('option[value=home]');
-    if (homeEntry) homeEntry.hidden = homeEntry.disabled = !homeNow;
+    if (homeEntry) {
+      homeEntry.hidden = homeEntry.disabled = !homeNow;
+      if (homeNow) setText(homeEntry, homeNow.name);
+    }
     if (isHome() && !homeNow) setOperation('moon');
     const airEntry = operation.querySelector<HTMLOptionElement>('option[value=air]'),
       airy = !chained && !!hooks.air.look(gently());
@@ -1056,15 +1059,7 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
         element(document, '#planNormal', 'input').value = String(Number(normal.toFixed(4)));
         element(document, '#planRadial', 'input').value = String(Number(radial.toFixed(4)));
       } catch (error) {
-        refusal =
-          o.energy >= 0 &&
-          o.body.parent &&
-          moonNow?.kind !== 'departure' &&
-          (homeNow || moonNow?.kind === 'return')
-            ? ONLY_PASSING
-            : error instanceof Error
-              ? error.message
-              : String(error);
+        refusal = error instanceof Error ? error.message : String(error);
       }
     } else if (location.value === 'soon') {
       const [prograde = 0, normal = 0, radial = 0] = ['#planDeltaV', '#planNormal', '#planRadial'].map(id =>
@@ -1672,6 +1667,11 @@ export function mountMapPlanner(hooks: PlannerHooks): MapPlanner {
     },
     openCreator(open) {
       creator.open = open;
+    },
+    showAir() {
+      setOperation('air');
+      creator.open = true;
+      hooks.refresh();
     },
     reset() {
       operation.value = 'circularize';

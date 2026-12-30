@@ -111,6 +111,10 @@ export interface RocketLandingPanel {
   warpRefusal(level: number): string;
   /** Seconds that may pass on rails before the landing has to steer again. */
   warpBudget(f: Flight): number;
+  /** Of a capsule on its way down: that what is under it is let go before the air; '' otherwise. */
+  readonly sheds: string;
+  /** It goes tail first through thin air, or turns for it (landing-readout.ts THIN_WARP). */
+  readonly thinAir: boolean;
   release(): PilotRelease | null;
 }
 interface View {
@@ -375,6 +379,7 @@ export function mountRocketLanding(
       messageOf = f;
       message = [
         next.diverted ? '目標地点には届かないため、この先で降りられる場所へ向かいます' : '',
+        shedText(next),
         planned
           ? 'マニューバ ' + planned + '件を外しました（停止すると「外したマニューバを戻す」が出ます）'
           : ''
@@ -982,6 +987,13 @@ export function mountRocketLanding(
       const f = flying();
       return f && pilot ? landingWarpRefusal(pilot, f, level) : '';
     },
+    get sheds() {
+      return flying() && pilot ? shedText(pilot) : '';
+    },
+    get thinAir() {
+      const f = flying();
+      return !!f && pilot instanceof AirCapture && pilot.thinAir(f.universalTime) !== null;
+    },
     warpBudget: f => {
       if (flying() !== f || !pilot) return Infinity;
       return landingWait(pilot, f)?.coast ?? 0;
@@ -992,6 +1004,11 @@ export function mountRocketLanding(
     }
   };
 }
+/** Said before it happens: the engine and its fuel do not come down with the capsule. */
+const shedText = (p: LandingPilot): string =>
+  p instanceof CapsuleLanding && !p.separated
+    ? 'カプセルだけが降ります。エンジンの段は、大気の手前で自動で切り離します'
+    : '';
 /** The way up again. */
 export const TAKE_OFF =
   'モナカから上がるには「機器」→「自動投入」（手で飛ぶなら「機体」パネルの「モナカから再離陸・周回へ」）';

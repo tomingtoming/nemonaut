@@ -1,4 +1,5 @@
 import {randomId} from './random-id.js';
+import {usesGrains} from './light-drive.js';
 import {isPartType, spec, typeOnly, type Part, type PartType} from './catalog.js';
 type Vector3 = import('three').Vector3;
 export type FailureCause = 'impact' | 'thermal' | 'structural' | 'scrape';
@@ -6,8 +7,8 @@ const CAUSES: readonly string[] = ['impact', 'thermal', 'structural', 'scrape'];
 export type FailureEffect = 'fuel-burst' | 'fragments';
 /** Who did it, where that was not the ground, the air or the craft itself (stage-ram.ts). */
 export interface FailureOrigin {
-  /** A stage let go that ran into it, or the jet of an engine that burnt too near. */
-  by: 'stage' | 'plume';
+  /** A stage let go that ran into it, the jet of an engine that burnt too near, or a drive's light (light-burns.ts). */
+  by: 'stage' | 'plume' | 'light';
   /** By the explosion that followed. */
   blast?: boolean;
 }
@@ -34,6 +35,13 @@ export interface FailureRecorder {
   vel: Vector3;
 }
 
+/** Grains (kg) in tanks that heat or light has burnt open since they were last asked for: they go off (grain-blast.ts). */
+const burnt = new WeakMap<FailureRecorder, {partId: string; grains: number; at: Vector3}[]>();
+export function takeBurntGrains(f: FailureRecorder): {partId: string; grains: number; at: Vector3}[] {
+  const all = burnt.get(f) ?? [];
+  burnt.delete(f);
+  return all;
+}
 export const FAILURE_EVENT_LIMIT = 64;
 /** `part`: which one it was, where that is known better than by the name of its kind. */
 export function failureCaption(
@@ -74,7 +82,9 @@ export function recordFailure(
   f.failureEvents ??= [];
   if (f.failureEvents.some(e => e.partId === part.id)) return null;
   const d = spec(part),
-    fuel = spilt ? 0 : Math.max(0, f.fuel.get(part.id) || 0);
+    grains = usesGrains(part) && spec(part).fuel ? (f.fuel.get(part.id) ?? 0) : 0,
+    // (Grains that nobody lights only scatter.)
+    fuel = spilt || usesGrains(part) ? 0 : Math.max(0, f.fuel.get(part.id) || 0);
   const event: FailureEvent = {
     id: randomId(),
     partId: part.id,
@@ -89,6 +99,11 @@ export function recordFailure(
     effect: fuel > 0 && (d.fuel || d.monoprop) ? 'fuel-burst' : 'fragments',
     ...(origin && {origin})
   };
+  if (grains > 0 && cause === 'thermal')
+    burnt.set(f, [
+      ...(burnt.get(f) ?? []),
+      {partId: part.id, grains, at: position?.clone() ?? f.pos.clone()}
+    ]);
   f.failureEvents.push(event);
   if (f.failureEvents.length > FAILURE_EVENT_LIMIT) f.failureEvents.shift();
   return event;
@@ -133,7 +148,7 @@ function isFailureEventList(value: unknown): value is FailureEvent[] {
         e[k].some((n: unknown) => typeof n !== 'number' || !Number.isFinite(n) || Math.abs(n) > 1e12)
       )
         return false;
-    if (e.origin !== undefined && !['stage', 'plume'].includes(e.origin?.by)) return false;
+    if (e.origin !== undefined && !['stage', 'plume', 'light'].includes(e.origin?.by)) return false;
     // What a part with its own shape held is not in the record: only stock parts have a known limit.
     const d = spec(typeOnly(e.type)),
       most = d.shape ? Infinity : d.fuel || d.monoprop || 0;

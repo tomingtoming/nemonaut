@@ -12,6 +12,7 @@ import {element} from './dom.js';
 import * as T from 'three';
 import {createEnginePlume} from './engine-plume.js';
 import {releaseFlightEffects} from './flight-fx.js';
+import {releaseBand} from './kompeito-view.js';
 import {showBrakeState, updateFlightControls} from './flight-controls.js';
 import {WorldRuntime} from './world-runtime.js';
 import {selectVessel, canControl} from './fleet.js';
@@ -50,7 +51,7 @@ function continueFlight(next: Flight) {
   if (precise) $('#precisionControl', 'button').click();
 }
 export function startFlight(restored: Flight | null = null) {
-  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
+  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, lightPanel} = flightPanels(),
     {partWindows, designPartWindows} = partWindowPanels(),
     {scene, controls, bay, testWorld, craftRoot} = sceneCore(),
     {gizmo, comMarker, aeroMarker} = editorMarkers(),
@@ -59,6 +60,7 @@ export function startFlight(restored: Flight | null = null) {
   orbitalPanel.stop('');
   landingPanel.stop('');
   cruisePanel.stop('');
+  lightPanel.stop('');
   partWindows.clear();
   designPartWindows.clear();
   if (!state.parts.length) {
@@ -189,10 +191,11 @@ export function switchVessel(target: Flight) {
       next = selectVessel(currentFlight(), target),
       blueprint = state.parts;
     keys.clear();
-    const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels();
-    for (const panel of [maneuverPanel, orbitalPanel, landingPanel, cruisePanel])
+    const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, lightPanel} = flightPanels();
+    for (const panel of [maneuverPanel, orbitalPanel, landingPanel, cruisePanel, lightPanel])
       panel.stop('機体の切り替え');
     releaseFlightEffects();
+    releaseBand();
     state.flight = next;
     noteSince(
       state.lastLaunch,
@@ -219,7 +222,8 @@ export function switchVessel(target: Flight) {
   }
 }
 export function endFlight() {
-  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, flightPause, dockingWindow} = flightPanels(),
+  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, lightPanel, flightPause, dockingWindow} =
+      flightPanels(),
     {partWindows, designPartWindows} = partWindowPanels(),
     {scene, controls, ambient, sun, bay, testWorld, craftRoot} = sceneCore();
   maneuverPanel.stop('');
@@ -229,6 +233,7 @@ export function endFlight() {
   landingPanel.stop('');
   landingPanel.close();
   cruisePanel.stop('');
+  lightPanel.stop('');
   cruisePanel.close();
   dockingPilot.clear();
   // The next flight begins without news of this one's autopilots.
@@ -255,6 +260,7 @@ export function endFlight() {
   aeroMarker.visible = $('#aero', 'button').classList.contains('active');
   state.worldRuntime = null;
   releaseFlightEffects();
+  releaseBand();
   craftRoot.position.set(0, 0, 0);
   craftRoot.quaternion.identity();
   testWorld.visible = false;
@@ -308,6 +314,7 @@ export function refreshDockedFlight(next: Flight) {
   const blueprint = state.parts;
   keys.clear();
   releaseFlightEffects();
+  releaseBand();
   state.flight = next;
   state.parts = structuredClone(next.parts);
   hooks.rebuild();

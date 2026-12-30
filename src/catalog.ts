@@ -202,6 +202,8 @@ export type PartDefinition = {
   emissivity?: number;
   breakPressure?: number;
   collisionBoxes?: import('./cargo-geometry.js').CargoBox[];
+  /** Burns, or holds, the glowing grains (kompeito.ts): a supply apart from every other propellant. */
+  grains?: boolean;
   /** Left out of the workshop's catalogue (test articles); it loads, saves and flies like any other part. */
   hidden?: boolean;
   /**
@@ -2751,6 +2753,45 @@ const BASE_PARTS = {
     volume: 1.05,
     ballast: 1050,
     desc: '注排水で質量を変え、浮上・潜航を調整する。'
+  },
+  // Lane E: two parts that have to be earned (kompeito.ts): nobody is told of them before.
+  // Mass of the drive, by what it is made of: skirt, struts and drum for 500 kN 0.45 t, nineteen wheels of 0.4 m with their
+  // motors, lamps and wipers at 25 kg 0.48 t, a face of tungsten 5 mm thick against its own light 0.47 t, feed and cooling 0.3 t.
+  // It takes no electricity from the craft: its motors want some 20 kW, and a thousandth of a milligram of grains is worth
+  // 90 MJ, an hour of that. A layer of two grams to the square metre on the wheels, at half a turn a second, is the 1.7 g/s
+  // that it burns.
+  lightDrive: {
+    hidden: true,
+    grains: true,
+    stackDiameters: [2.5, null],
+    name: '光子ドライブ',
+    code: 'KD-500',
+    cat: '推進',
+    mass: 1700,
+    thrust: 500000,
+    thrustMedium: 'independent',
+    oxidizerSource: 'onboard',
+    // The speed of light over the 9.81 that the flow of all engines is reckoned with; the air takes nothing from it.
+    isp: 30559883,
+    ispSeaLevel: 30559883,
+    size: [2.5, 1.2, 2.5],
+    desc: '直径2.5 m。推力500 kN。コンペイトウの光を後ろへ放って進む。使うのは毎秒1.7 g。後ろに何も置かないこと。'
+  },
+  // A gram of grains gives 300 m/s to a tonne: 100 kg are sixteen hours of one drive, a crossing between two planets under
+  // thrust all the way. Racks for so little stand in so large a tank because the grains must lie a layer deep, each cooled
+  // and held off the next: forty racks and their cooling 0.6 t, shell and ends 0.4 t.
+  kompeitoTank: {
+    hidden: true,
+    grains: true,
+    stackDiameters: [2.5, 2.5],
+    shroudSupport: true,
+    name: 'コンペイトウタンク',
+    code: 'KT-100',
+    cat: '燃料',
+    mass: 1000,
+    fuel: 100,
+    size: [2.5, 1.5, 2.5],
+    desc: '直径2.5 m・コンペイトウ100 kg。窓の光の高さが残り。光子ドライブにだけ供給。'
   },
   // Test articles for the three opt-in behaviours (hidden from the catalogue; they borrow existing models).
   // The numbers are the proposal's standard column, not rulings.

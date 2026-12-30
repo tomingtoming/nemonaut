@@ -107,6 +107,27 @@ export function radiusPassTimes(
     n = Math.sqrt(body.mu / a ** 3);
   return {ascending: wrap(M - Mnow) / n, descending: wrap(-M - Mnow) / n};
 }
+/** Seconds until the path leaves its body's sphere of influence; Infinity when it stays in it (the Sun has none). */
+export function sphereExitTime(o: ApsisInput): number {
+  const body: BodyPhysics = o.body || PLANET,
+    edge = body.sphereOfInfluence,
+    e = o.eccentricity;
+  if (!edge || !(o.normal.lengthSq() > 0.5)) return Infinity;
+  if (o.energy < 0)
+    return body.radius + o.apoapsis < edge ? Infinity : (radiusPassTimes(o, edge)?.ascending ?? 0);
+  const cos = (o.p / edge - 1) / e;
+  if (!(e > 1.0000001) || !(Math.abs(cos) < 1)) return Infinity;
+  const a = body.mu / (2 * o.energy),
+    n = Math.sqrt(body.mu / a ** 3),
+    now = Math.asinh((o.radius * o.vertical) / (e * Math.sqrt(body.mu * a))),
+    // (Outward bound there: the angle is positive.)
+    out = 2 * Math.atanh(Math.sqrt((e - 1) / (e + 1)) * Math.tan(Math.acos(cos) / 2)),
+    mean = (H: number) => e * Math.sinh(H) - H;
+  return Math.max(0, (mean(out) - mean(now)) / n);
+}
+/** Said of a burn that would come after that. */
+export const AFTER_EXIT =
+  'その前に重力圏を出ます。もっと早い時刻か「できるだけ早く」にするか、出たあとの軌道で作ってください';
 /** Seconds until an orbit whose periapsis is under the ground reaches the surface; Infinity when it never does. */
 export function surfaceImpactTime(o: ApsisInput): number {
   if (!(o.periapsis < 0) || !(o.energy < 0)) return Infinity;

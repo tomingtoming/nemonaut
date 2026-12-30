@@ -1,5 +1,6 @@
 // Reads off the flight, and off the hall, what there is to hear: once a frame, against the frame before. Writes nothing
 // to either. The words for it (levels, files) are in sound-mix.ts. No DOM, no import-time side effects.
+import * as T from 'three';
 import type {Flight, FlightPart} from './core.js';
 import type {FailureRecord} from './failure-feedback.js';
 import type {EngineKind, Sounding} from './sound-files.js';
@@ -8,13 +9,16 @@ import {spec} from './catalog.js';
 import {fleet} from './fleet.js';
 import {referenceBody} from './celestial.js';
 import {tornOff} from './test-flight.js';
-import {overWater} from './surface-frame.js';
 import {SUBMERGED, waterDepth} from './dive-record.js';
 import {runwayApproach, RUNWAY} from './runway-navigation.js';
 import {isFolded} from './solar-wings.js';
 import {hasRetractableGear} from './landing-gear.js';
 import {entryGlow} from './entry-glow.js';
+import {blastsOf} from './grain-blast.js';
+import {blastArrives, blastLevel, intoAir, kilotons} from './grain-burst.js';
+import {fixedToInertial, inertialToFixed, overWater} from './surface-frame.js';
 import {
+  blastHits,
   burstHits,
   chuteHits,
   crashHits,
@@ -37,7 +41,7 @@ export function engineKind(p: Parameters<typeof spec>[0]): EngineKind | null {
   const d = spec(p);
   if (!d.thrust || d.thrustMedium === 'water') return null;
   if (d.thrustMedium === 'air') return d.screwBlades ? 'propeller' : 'jet';
-  return d.solidMotor ? 'solid' : 'liquid';
+  return d.grains ? 'light' : d.solidMotor ? 'solid' : 'liquid';
 }
 /** What of a craft can be heard at all: its files come first. */
 export function soundingOf(parts: readonly FlightPart[]): Sounding {
@@ -111,6 +115,7 @@ export class FlightEar {
       now = f.universalTime,
       fresh = f !== this.flight || now < this.time || now - this.time > 5,
       hits: Hit[] = [],
+      blasts: Hit[] = [],
       density = f.telemetry.atmosphere?.density ?? 0,
       home = referenceBody(f.pos, now),
       low = altitude < 60,
@@ -138,6 +143,7 @@ export class FlightEar {
         if (free.some(v => !tornOff(v.vesselName))) hits.push(...separationHits(this.turn++, density));
       }
       this.failed(f, failures, density, now, hits);
+      this.blasts(f, density, now, blasts);
       if (touching && now - this.touchedAt > FLOWN && now - this.crashedAt > 0.3) {
         const wheels = f.telemetry.wheelContacts?.length;
         // (Of a wreck a piece falls over, no craft comes down.)
@@ -169,7 +175,8 @@ export class FlightEar {
     if (!f.crashed) for (const r of f.telemetry.thermal?.parts.values() ?? []) flux = Math.max(flux, r.flux);
     const speed = density > 0 ? along(f) : 0;
     return {
-      hits: chorus(hits),
+      // (A blast is a blow and its roll: not one in a chorus.)
+      hits: [...chorus(hits), ...blasts],
       hearing: {
         density,
         speed,
@@ -221,6 +228,19 @@ export class FlightEar {
         burn.thrust = 0;
       }
     return found;
+  }
+  /** The blast of grains that went off in air, when it has come as far as the craft. */
+  private blasts(f: Flight, density: number, now: number, hits: Hit[]) {
+    for (const b of blastsOf(f)) {
+      const energy = intoAir(b);
+      if (!(energy > 0) || b.body.id !== referenceBody(f.pos, now).id) continue;
+      const at = inertialToFixed(new T.Vector3(b.at.x, b.at.y, b.at.z), b.time, b.body),
+        distance = fixedToInertial(at, now, b.body).distanceTo(f.pos),
+        there = b.time + blastArrives(distance);
+      // (A cloud's width away it is the end of the craft: that is heard at once.)
+      if (there > this.time && there <= now)
+        hits.push(...blastHits(blastLevel(kilotons(energy), distance), density));
+    }
   }
   private failed(f: Flight, failures: readonly FailureRecord[], density: number, now: number, hits: Hit[]) {
     for (const e of failures) {

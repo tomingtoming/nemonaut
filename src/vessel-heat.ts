@@ -26,6 +26,7 @@
 // take the capacity-weighted mean.
 import type {Shaped} from './shape.js';
 import {spec} from './catalog.js';
+import {LIGHT_WASTE, pushesWithLight} from './light-drive.js';
 import {THERMAL} from './thermal.js';
 import {sharedPhysics} from './physics.js';
 
@@ -86,8 +87,10 @@ export function engineWasteHeat(parts: readonly HeatPart[], thrust: ReadonlyMap<
   for (const p of parts) {
     const d = spec(p),
       force = thrust.get(p.id) || 0;
-    if (force > 0 && d.thrustMedium === 'independent' && d.isp)
-      power += VESSEL_HEAT.wasteHeatFraction * 0.5 * force * d.isp * VESSEL_HEAT.g0;
+    if (!(force > 0) || d.thrustMedium !== 'independent' || !d.isp) continue;
+    power += pushesWithLight(p)
+      ? LIGHT_WASTE * force
+      : VESSEL_HEAT.wasteHeatFraction * 0.5 * force * d.isp * VESSEL_HEAT.g0;
   }
   return power;
 }

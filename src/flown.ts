@@ -1,6 +1,6 @@
 // What a part has been through in flight: scorched by the air, sooty from its own engines, dusty from the ground,
 // salted by the sea. It stands at the head of the part's paint while the flight runs, `^scorch.x.y.z.behind.wide.soot.
-// dust.ground.salt.x.y.z.level^` in whole numbers, so that staging, docking and wrecks carry it along; saves hold it beside the
+// dust.ground.salt.x.y.z.level(.grains)^` in whole numbers, so that staging, docking and wrecks carry it along; saves hold it beside the
 // paint (paint-save.ts), and a craft that takes off from a hall is clean (craft-livery.ts frozenLivery). Pure.
 import {FLOWN} from './marks.js';
 
@@ -21,6 +21,8 @@ export interface Flown {
   /** Up, in the part's axes, when dust or salt last settled, and how high along it the water stood (m). */
   up: readonly [number, number, number];
   level: number;
+  /** Glowing grains that stick to it (kompeito-watch.ts), 0 to 9. */
+  grains: number;
 }
 export const CLEAN: Flown = {
   scorch: 0,
@@ -32,17 +34,18 @@ export const CLEAN: Flown = {
   wide: 1,
   ground: 'soil',
   up: [0, 0, 0],
-  level: 0
+  level: 0,
+  grains: 0
 };
 const STEPS = 15,
   CODE =
-    /^\^(\d{1,2})((?:\.-?\d){3})\.(-?\d{1,4})\.(\d{1,3})\.(\d{1,2})\.(\d{1,2})\.([0-2])\.(\d{1,2})((?:\.-?\d){3})\.(-?\d{1,5})\^/,
+    /^\^(\d{1,2})((?:\.-?\d){3})\.(-?\d{1,4})\.(\d{1,3})\.(\d{1,2})\.(\d{1,2})\.([0-2])\.(\d{1,2})((?:\.-?\d){3})\.(-?\d{1,5})(?:\.([1-9]))?\^/,
   whole = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * STEPS),
   way = (v: readonly number[]) => v.map(c => Math.round(Math.min(1, Math.max(-1, c)) * 9) || 0).join('.');
 /** The code of a history; '' for a clean part. */
 export function flownCode(f: Flown): string {
   const [scorch, soot, dust, salt] = [f.scorch, f.soot, f.dust, f.salt].map(whole);
-  if (!scorch && !soot && !dust && !salt) return '';
+  if (!scorch && !soot && !dust && !salt && !f.grains) return '';
   return `^${[
     scorch,
     way(f.wind),
@@ -53,7 +56,8 @@ export function flownCode(f: Flown): string {
     GROUNDS.indexOf(f.ground),
     salt,
     way(f.up),
-    Math.round(Math.min(999, Math.max(-999, f.level)) * 100)
+    Math.round(Math.min(999, Math.max(-999, f.level)) * 100),
+    ...(f.grains ? [f.grains] : [])
   ].join('.')}^`;
 }
 const direction = (text: string): [number, number, number] => {
@@ -77,7 +81,8 @@ export function readFlown(paint: string | undefined): Flown | null {
     wide: Math.min(12, Math.max(0.1, Number(m[4]) / 10)),
     ground: GROUNDS[Number(m[7])],
     up: direction(m[9]),
-    level: Number(m[10]) / 100
+    level: Number(m[10]) / 100,
+    grains: Number(m[11] ?? 0)
   };
 }
 /** The same paint with another history. */

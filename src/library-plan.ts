@@ -82,6 +82,7 @@ const SHELVES: readonly Shelf[] = [
     types: ['engineVacSmall', 'engineVacMedium', 'engineVacLarge', 'engineVacXL']
   },
   {name: '外付けタンク', cat: '燃料', types: ['tankSphere']},
+  {name: '光るつぶ', cat: '燃料', types: ['kompeitoTank']},
   {name: '固体ブースター', cat: '推進', types: ['srbSmall', 'srbMedium', 'srbLarge', 'escapeTower']},
   {
     name: JETS,
@@ -96,6 +97,7 @@ const SHELVES: readonly Shelf[] = [
       'airscrewLarge'
     ]
   },
+  {name: '光で進む', cat: '推進', types: ['lightDrive']},
   {name: '姿勢制御', cat: '推進', types: ['rcs']},
   {
     name: '分離',

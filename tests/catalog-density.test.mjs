@@ -34,6 +34,8 @@ test('propellant tanks retain dry and fueled envelope densities at actual load s
         if (fill === 1) inBand(mass / box, 850, 1100, type + ' full');
         continue;
       }
+      // Racks for a little that weighs next to nothing, not a tank of liquid (light-parts.test.mjs).
+      if (d.grains) continue;
       // A light-aircraft wing carries a little fuel in a wet wing: no tank band applies.
       if (d.wing && type.startsWith('light')) continue;
       if (fill === 0) inBand(mass / box, 10, 64, type + ' dry');

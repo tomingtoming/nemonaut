@@ -10,6 +10,7 @@
 import * as T from 'three';
 import {ADDED_LIGHT} from './glow-blend.js';
 import {fxNoiseTexture} from './fx-noise.js';
+import {FACE_RADIUS, airPath, airReach, beamGeometry, beamMaterial} from './light-beam.js';
 
 export interface EnginePlumeDefinition {
   size: readonly number[];
@@ -19,12 +20,14 @@ export interface EnginePlumeDefinition {
   isp?: number;
   ispSeaLevel?: number;
   solidMotor?: boolean;
+  /** Pushes with light (light-beam.ts). */
+  grains?: boolean;
   /** Exits of an engine with several chambers: [x, z, radius] in the part's frame. */
   nozzles?: readonly (readonly [number, number, number])[];
   /** Exits that stand anywhere and lean outwards: [x, y, z, radius, angle from the axis (rad)]. */
   cantedNozzles?: readonly (readonly [number, number, number, number, number])[];
 }
-export type PlumeKind = 'kerosene' | 'hydrogen' | 'solid' | 'jet' | 'rcs';
+export type PlumeKind = 'kerosene' | 'hydrogen' | 'solid' | 'jet' | 'rcs' | 'light';
 interface PlumeLook {
   core: readonly [number, number, number];
   mantle: readonly [number, number, number];
@@ -103,6 +106,18 @@ const LOOKS: Record<PlumeKind, PlumeLook> = {
     length: 6,
     light: [0.8, 0.9, 1],
     glow: 0.7
+  },
+  // No flame: drawn by light-beam.ts. What it casts on things about it is the red of its face.
+  light: {
+    core: [0, 0, 0],
+    mantle: [0, 0, 0],
+    outer: [0, 0, 0],
+    diamonds: 0,
+    shock: 0,
+    spread: 0,
+    length: 0,
+    light: [1, 0.05, 0.015],
+    glow: 0
   }
 };
 /** Seconds a solid motor's flame takes to die at burn-out. */
@@ -117,13 +132,16 @@ export const goesOutIn = (thrust: number): number =>
 export const afterBurn = (since: number, whole: number): number =>
   since < 0 || since >= whole ? 0 : (1 - since / whole) ** 2;
 /** The effect clock (s) as last given to setPlumeAmbient, unwrapped. */
-let clock = 0;
+let clock = 0,
+  /** How far (m) the air glares behind a drive that pushes with light. */
+  beamLength = 1;
 /** Sea-level pressure (Pa) the expansion is measured against. */
 const SEA_LEVEL_PRESSURE = 101325;
 const ambient = {
   uTime: {value: 0},
   uVacuum: {value: 0},
   uGain: {value: 1},
+  uAirPath: {value: 1e9},
   uGround: {value: new T.Vector4(0, 1, 0, 1e9)}
 };
 /** The ground under the plumes in scene coordinates (a point and the up direction), or none. */
@@ -164,6 +182,8 @@ export function setPlumeAmbient(
   clock = time;
   ambient.uTime.value = time % 512;
   ambient.uVacuum.value = plumeExpansion(pressure);
+  ambient.uAirPath.value = airPath(pressure);
+  beamLength = airReach(pressure);
   ground.present = !!groundPoint && !!up;
   if (groundPoint && up) {
     ground.point.copy(groundPoint);
@@ -376,7 +396,8 @@ function plumeGeometry(): T.BufferGeometry {
   return sharedGeometry;
 }
 export type PlumeMesh = T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
-const spareMaterials = new Set<T.ShaderMaterial>();
+const spareMaterials = new Set<T.ShaderMaterial>(),
+  spareBeams: T.ShaderMaterial[] = [];
 function plumeMaterial(kind: PlumeKind): T.ShaderMaterial {
   const look = LOOKS[kind];
   let material: T.ShaderMaterial | null = null;
@@ -429,7 +450,10 @@ function plumeMaterial(kind: PlumeKind): T.ShaderMaterial {
  * (m) at full power.
  */
 export function createPlume(kind: PlumeKind, radius: number, length: number): PlumeMesh {
-  const mesh = new T.Mesh(plumeGeometry(), plumeMaterial(kind));
+  const mesh =
+    kind === 'light'
+      ? new T.Mesh(beamGeometry(), spareBeams.pop() ?? beamMaterial(ambient, fxNoiseTexture()))
+      : new T.Mesh(plumeGeometry(), plumeMaterial(kind));
   mesh.scale.set(radius, length, radius);
   mesh.onBeforeRender = placeGround;
   mesh.userData.plume = kind;
@@ -462,7 +486,8 @@ export function isPlume(o: T.Object3D): o is PlumeMesh {
 }
 /** Returns a plume's material to the pool when its mesh leaves the scene. The geometry is shared. */
 export function releasePlume(mesh: PlumeMesh): void {
-  spareMaterials.add(mesh.material);
+  if (mesh.userData.plume === 'light') spareBeams.push(mesh.material);
+  else spareMaterials.add(mesh.material);
 }
 function gimbalPivotY(d: EnginePlumeDefinition): number {
   if (!d.gimbalPivot) throw Error('ジンバル支点が定義されていません');
@@ -470,6 +495,7 @@ function gimbalPivotY(d: EnginePlumeDefinition): number {
 }
 /** The look of an engine's exhaust: jets breathe air; engines that only work in vacuum burn hydrogen blue. */
 export function enginePlumeKind(d: EnginePlumeDefinition): PlumeKind {
+  if (d.grains) return 'light';
   if (d.thrustMedium === 'air') return 'jet';
   if (d.solidMotor) return 'solid';
   return d.isp && d.ispSeaLevel && d.ispSeaLevel < 0.5 * d.isp ? 'hydrogen' : 'kerosene';
@@ -483,7 +509,7 @@ export function setPlumeGain(gain: number): void {
 }
 export function plumeLight(mesh: T.Object3D): readonly [number, number, number] {
   const kind: unknown = mesh.userData.plume;
-  return kind === 'hydrogen' || kind === 'solid' || kind === 'jet' || kind === 'rcs'
+  return kind === 'hydrogen' || kind === 'solid' || kind === 'jet' || kind === 'rcs' || kind === 'light'
     ? LOOKS[kind].light
     : LOOKS.kerosene.light;
 }
@@ -521,6 +547,13 @@ function cantedPlume(
 // Keep the nozzle exit fixed while scaling the plume along its exhaust axis.
 export function createEnginePlume(definition: EnginePlumeDefinition, gimballed = false): PlumeMesh {
   if (definition.cantedNozzles) return cantedPlume(definition, definition.cantedNozzles);
+  if (definition.grains) {
+    const beam = createPlume('light', FACE_RADIUS, 1);
+    // (Just before the face, whose wheels it lights.)
+    beam.position.y = -definition.size[1] / 2 - 0.003;
+    beam.userData.nominalThrust = definition.thrust;
+    return beam;
+  }
   const diameter = definition.size[0] / 1.25,
     kind = enginePlumeKind(definition),
     [first, ...others] = definition.nozzles ?? [],
@@ -585,7 +618,10 @@ export function updateEnginePlume(mesh: PlumeMesh, thrust: number, crashed: bool
   }
   data.left = visible ? share : 0;
   mesh.visible = visible;
-  mesh.scale.y = (typeof length === 'number' ? length : 1) * (0.4 + 0.6 * power * share);
+  mesh.scale.y =
+    data.plume === 'light'
+      ? beamLength
+      : (typeof length === 'number' ? length : 1) * (0.4 + 0.6 * power * share);
   setPlumePower(mesh, power, share);
 }
 /** Seconds since a solid motor's plume burnt out, or null while it burns or before it was lit. */

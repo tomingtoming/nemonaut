@@ -7,6 +7,7 @@ import {DOCK_LIMITS} from './docking-limits.js';
 import {centerOfMass} from './center-of-mass.js';
 import {contactShapes, type ContactArgs} from './contact-shapes.js';
 import {blowBreaks, breakParts, explodes, pressParts, stepRams} from './stage-ram.js';
+import {stepBeams} from './light-burns.js';
 import {petalShroud} from './shroud-petals.js';
 import type {Flight, FlightPart} from './core.js';
 
@@ -384,5 +385,6 @@ export function resolveVesselCollisions(vessels: readonly Flight[], dt: number):
     }
   for (const k of pairs.keys()) if (!seen.has(k)) pairs.delete(k);
   stepRams(live, dt, shapes);
+  stepBeams(live, dt);
   return events;
 }

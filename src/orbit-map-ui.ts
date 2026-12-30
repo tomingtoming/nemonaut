@@ -39,6 +39,7 @@ import {vesselForecast} from './vessel-forecast.js';
 import {followEncounter} from './moon-encounter.js';
 import {
   acrossText,
+  ellipseStep,
   homeStep,
   moonStep,
   moonStepNode,
@@ -717,11 +718,14 @@ const moonDoor = {
       ? {...step, planned: true, refusal: ''}
       : step;
   },
-  /** The way home beside it, on a pass that also has another next step; null where there is none, or it is the next step. */
+  /**
+   * What there is beside it: the way home, on a pass that also has another next step, or the wide ellipse beside the
+   * circle; null where there is none, or it is the next step.
+   */
   home(chained = true): MoonStep | null {
     const f = state.flight;
     if (!f || this.step(chained)?.kind === 'return') return null;
-    return homeStep(f, orbitOf(f));
+    return ellipseStep(f, orbitOf(f)) ?? homeStep(f, orbitOf(f));
   },
   /** That it is planned already, and how it is burnt. */
   words: (): string => {
@@ -745,7 +749,12 @@ const moonDoor = {
     const f = state.flight;
     if (!f) return '飛行中の機体がありません';
     // Said before it leaves, not once it is there; going all the same is the player's to say.
-    const next = wanted && wanted !== 'departure' ? null : this.step(chained, goal);
+    const next = wanted && wanted !== 'departure' && wanted !== 'return' ? null : this.step(chained, goal);
+    if (next?.air && next.kind === (wanted ?? next.kind)) {
+      $('#mapPlanPanel', 'details').open = true;
+      mapPanels().planner.showAir();
+      return '';
+    }
     if (!sure && next?.kind === 'departure' && next.lack) {
       const revert = document.getElementById('revertFlight');
       askChoice(
@@ -766,7 +775,7 @@ const moonDoor = {
       o = orbitOf(f);
     try {
       let said = 'マニューバを作成しました。';
-      const later = chained && wanted !== 'return' ? laterMoonStep(f, o) : null;
+      const later = chained && wanted !== 'return' && wanted !== 'ellipse' ? laterMoonStep(f, o) : null;
       if (later && (!goal || later.moon === goal)) {
         const base = lastOrbit(f, o);
         if (!base) throw Error('前のマニューバが成り立たないため計算できません');

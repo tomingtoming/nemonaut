@@ -42,6 +42,7 @@ import {
 import {powerStep, type PowerPart, type PowerReading, type ChargeMap} from './power.js';
 import {THERMAL, type ThermalState, type ThermalMap} from './thermal.js';
 import {VACUUM, bodyAir} from './planet.js';
+import {pushesWithLight} from './light-drive.js';
 import {engineBurn} from './resources.js';
 import {centerOfMass} from './center-of-mass.js';
 
@@ -223,6 +224,8 @@ export function coastSurfaceMargin(v: CoastMarginVessel, powered = false): numbe
   const o = bodyOrbitState(center(v), v.vel, v.universalTime),
     fall = Math.max(0, -o.vertical);
   if ((hasAir(o.body) && !powered) || fall < 5) return 1000;
+  // Under light a craft goes past worlds at hundreds of km/s and brakes over millions of km: the margin is time, not way.
+  if (v.networks.groups.some(g => g.engines.some(pushesWithLight))) return 1000 + fall * 20;
   const thrust = [
       ...engineBurn(
         v.networks,

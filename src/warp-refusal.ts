@@ -55,6 +55,8 @@ export interface WarpInput {
   floor: number;
   /** Hanging under an open parachute, where stepping faster is as good as stepping slowly: the level asked for. */
   chute?: number | null;
+  /** On a pass through thin air that is flown by itself: every step is flown, however many there are in a picture. */
+  thin?: boolean;
   /** On the ground: what the craft has to do there first (standingRefusal), named instead of its altitude. */
   ground?: string;
   throttle: number;
@@ -81,7 +83,7 @@ export function warpRefusal(i: WarpInput): string {
       ' で 0% に。燃料が空でも同じです）'
     );
   if (i.keys) return KEYS;
-  if (!(i.altitude > i.floor))
+  if (!i.thin && !(i.altitude > i.floor))
     return (
       i.ground ||
       '高度 ' +

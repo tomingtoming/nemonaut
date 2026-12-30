@@ -102,6 +102,27 @@ export function heatOf(
   }
   return {share, part};
 }
+/** The parts' temperatures after so many seconds without air: each glows its heat away. */
+export function cooled(
+  parts: readonly FlightPart[],
+  states: ReadonlyMap<string, ThermalState>,
+  seconds: number
+): Map<string, ThermalState> {
+  const after = new Map(states);
+  for (const p of parts) {
+    const s = states.get(p.id),
+      d = spec(p),
+      [x, y, z] = d.size;
+    if (!s || s.temperature <= COLD) continue;
+    const glow = (d.emissivity || THERMAL.emissivity) * THERMAL.sigma * 2 * (x * y + y * z + z * x),
+      capacity = Math.max(1, d.mass) * (d.heatCapacity || THERMAL.heatCapacity),
+      temperature = Math.cbrt(1 / (1 / s.temperature ** 3 + (3 * glow * seconds) / capacity));
+    after.set(p.id, {...s, temperature: Math.max(COLD, temperature)});
+  }
+  return after;
+}
+/** K: colder is of no account. */
+const COLD = 288;
 /** Where a path of this energy and plane comes into the air, when its lowest point lies at `low`. */
 function entryAt(like: Motion, ahead: T.Vector3, low: number, body: Satellite): Motion {
   const {energy} = reachOf(like, body.mu),
@@ -159,11 +180,15 @@ export interface AirCapturePlan {
   /** Δv (m/s): of the engine beside the air, and of lifting the lowest point out of the air afterwards. */
   engine: number;
   lift: number;
+  /** Δv (m/s) of putting the lowest point where the first pass wants it, and right again between the passes. */
+  aims: number;
   /** Seconds from the first pass until that. */
   time: number;
   /** EC for all the turning, and the share of what the craft has until then. */
   charge: number;
   drain: number;
+  /** EC the craft has now. */
+  stored: number;
 }
 /** As thick as the air may turn out against the forecast, and how high the craft has to come out again then. */
 const THICKER = 1.35,
@@ -175,11 +200,11 @@ const THICKER = 1.35,
   HARD = 2600,
   /** The angle (rad) at which the craft can still be held in the wind of the pass. */
   STEADY = (5 * Math.PI) / 180,
-  MOST_PASSES = 12,
+  MOST_PASSES = 20,
   /** What a turn takes over the bare one: the nose settles and is held. */
   HELD = 1.15,
   /** Refused from this share of the electricity on: the count is of the most it takes (flown: two thirds of it). */
-  TOO_DEAR = 1.4;
+  TOO_DEAR = 1.2;
 /** The height (m) of the highest point in the end. */
 export const CAPTURE_HIGH = 300000;
 /** An orbit whose highest point (m) is no higher than this needs no further pass. */
@@ -212,7 +237,8 @@ export function planAirCapture(
     limit = windLimit(craft.hold) * (gently ? 0.75 : 1),
     goal = radius + CAPTURE_HIGH,
     now = reachOf(m, mu),
-    stay = gently ? Math.min(now.high, radius + 0.2 * body.sphereOfInfluence) : goal;
+    // (Bound already, however widely, it stays without the engine: one pass more costs nothing.)
+    stay = !gently ? goal : now.high < Infinity ? now.high : radius + 0.2 * body.sphereOfInfluence;
   if (now.high <= radius + LOW_ENOUGH)
     return {refusal: 'すでに低い軌道にいます。大気で減速する必要はありません'};
   let found: {low: number; pass: AirPass} | null = null,
@@ -288,7 +314,11 @@ export function planAirCapture(
   time += Math.PI * Math.sqrt(((after.low + after.high) / 2) ** 3 / mu);
   const over = Math.min(after.high, radius + body.guide.mend.aim),
     lift = speedAt(mu, after.high, over) - speedAt(mu, after.high, after.low),
-    need = engine + lift;
+    // Lowered at the highest point, or from where the craft is on its way in; then a little for each pass.
+    side = (r: number) =>
+      (r * Math.sqrt(2 * (now.energy + mu / r))) / (now.high === Infinity ? m.r.length() : now.high),
+    aims = Math.abs(side(Math.max(1, now.low)) - side(low)) + 0.3 * passes,
+    need = engine + lift + aims;
   if (craft.lit < need * 1.05 + 40)
     return {
       refusal:
@@ -300,7 +330,8 @@ export function planAirCapture(
     };
   // A burn on the way in and one between two passes, each with the turn back, the last one without; and the hold.
   const {turn = 0, charge: stored = Infinity, made = 0} = craft,
-    charge = turn * (HELD * (2 * passes + 1) + 0.3 * passes),
+    // (Between passes that need no burn the tail turns half as far as for one: flown, eleven took twelve quarters.)
+    charge = turn * HELD * (1.7 * Math.min(2, passes) + 0.95 * Math.max(0, passes - 2) + 1),
     drain = charge / Math.max(1, stored + made * time);
   if (drain > TOO_DEAR)
     return {
@@ -314,7 +345,7 @@ export function planAirCapture(
           : ' EC）。エンジンで減速してください')
     };
   return {
-    ...{low, goal, stay, passes, pressure, load, engine, lift, time, charge, drain},
+    ...{low, goal, stay, passes, pressure, load, engine, lift, aims, time, charge, drain, stored},
     margin: falls ? low - falls : low - radius - highestGround(body),
     heat: heat.share,
     hottest: heat.part
@@ -329,13 +360,18 @@ export const captureWords = (p: AirCapturePlan, body: Pick<Satellite, 'radius'>)
   '（それより ' +
   altitudeText(Math.floor(p.margin / 500) * 500) +
   ' 低いと落ちます）。Δv 約 ' +
-  Math.ceil(p.engine + p.lift) +
+  Math.ceil(p.engine + p.lift + p.aims) +
   ' m/s・風の力 最大 ' +
   (p.pressure / 1000).toFixed(1) +
   ' kPa・熱は限界の約 ' +
   Math.round(p.heat * 100) +
   // (The electricity only where it counts.)
   (p.drain > 0.3
-    ? '%・電力 多くて約 ' + Math.ceil(p.charge / 10) * 10 + ' EC・大気に入ってから約 '
+    ? '%・電力 多くて約 ' +
+      Math.ceil(p.charge / 10) * 10 +
+      ' EC（残り ' +
+      Math.round(p.stored) +
+      (p.drain > 0.8 ? '。足りなくなるかもしれません' : '') +
+      '）・大気に入ってから約 '
     : '%・大気に入ってから約 ') +
   untilText(Math.max(60, Math.round(p.time / 600) * 600));

@@ -102,6 +102,22 @@ export function wearOn(
 }
 /** The finer values behind the codes, and how much ablator a shield began with. */
 const fine = new WeakMap<FlightPart, {f: Flown; code: string; ablator: number}>();
+function historyOf(p: FlightPart) {
+  let known = fine.get(p);
+  if (!known) {
+    const f = readFlown(p.paint) ?? CLEAN;
+    fine.set(p, (known = {f, code: flownCode(f), ablator: spec(p).ablator ?? 0}));
+  }
+  return known;
+}
+/** Grains stick to a part: as many as this at least (kompeito-watch.ts). */
+export function stickGrains(p: FlightPart, grains: number): void {
+  const known = historyOf(p);
+  if (known.f.grains >= grains) return;
+  known.f = {...known.f, grains};
+  known.code = flownCode(known.f);
+  p.paint = paintFlown(p.paint, known.f);
+}
 const lastLook = new WeakMap<Flight, number>();
 /** Call once a frame; returns the parts whose history can be told from what it was (null: it is not time to look). */
 export function watchFlown(flight: Flight): FlightPart[] | null {
@@ -124,11 +140,7 @@ export function watchFlown(flight: Flight): FlightPart[] | null {
     changed: FlightPart[] = [];
   for (const [i, p] of flight.parts.entries()) {
     const thermal = flight.thermal.get(p.id);
-    let known = fine.get(p);
-    if (!known) {
-      const f = readFlown(p.paint) ?? CLEAN;
-      fine.set(p, (known = {f, code: flownCode(f), ablator: spec(p).ablator ?? 0}));
-    }
+    const known = historyOf(p);
     const heat = {
         flux: flight.telemetry.thermal?.parts.get(p.id)?.flux ?? 0,
         temperature: thermal?.temperature ?? 288,

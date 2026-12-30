@@ -9,8 +9,10 @@ import {saveFlight, loadFlight} from '../dist/flight-save.js';
 import {atmosphere} from '../dist/planet.js';
 import {bodyAltitude, referenceBody} from '../dist/celestial.js';
 // The eight liquid engines of the family, a sea-level and a vacuum engine per stack diameter
-// (solid motors also carry a sea-level Isp).
-const types = Object.keys(PARTS).filter(k => PARTS[k].ispSeaLevel && !PARTS[k].solidMotor);
+// (solid motors also carry a sea-level Isp; a drive that pushes with light is none of them: light-parts.test.mjs).
+const types = Object.keys(PARTS).filter(
+  k => PARTS[k].ispSeaLevel && !PARTS[k].solidMotor && !PARTS[k].grains
+);
 test('nine sized engines trade sea-level thrust for vacuum Isp without changing mass flow', () => {
   assert.equal(types.length, 9);
   for (const type of types) {

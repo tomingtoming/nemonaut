@@ -1,5 +1,6 @@
 // The pictures of the parts library, taken once by tools/part-pictures.mjs and shipped as files: a phone stood still for half a
 // minute's worth of links and read-backs to take them itself at every new version. Imported by that tool alone.
+import {HIDDEN_PARTS} from './kompeito.js';
 import * as T from 'three';
 import {assetBounds, assetModel} from './asset-loader.js';
 import {PARTS} from './catalog.js';
@@ -96,7 +97,7 @@ export async function takeParts(take: (type: string, sheet: HTMLCanvasElement) =
   card.imageSmoothingQuality = 'high';
   card.textBaseline = 'middle';
   for (const type of Object.keys(PARTS)) {
-    if (PARTS[type].hidden) continue;
+    if (PARTS[type].hidden && !HIDDEN_PARTS.has(type)) continue;
     const clone = assetModel(type).clone(true);
     // The well a leg folds into is let into a wing or a hull: alone it is a box that hides the leg.
     const well = clone.getObjectByName('GearBay');

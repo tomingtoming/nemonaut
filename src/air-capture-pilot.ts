@@ -6,6 +6,7 @@
 import * as T from 'three';
 import {
   LOW_ENOUGH,
+  cooled,
   lowestAhead,
   passThrough,
   planAirCapture,
@@ -38,13 +39,17 @@ const nearEnough = (plan: AirCapturePlan): number => Math.max(NEAR, NEAR_SHARE *
 const OUT = 15000;
 /** What the craft of this flight can bear, for the plan. */
 function planFor(f: Flight, m: Motion, body: Satellite, gently: boolean): AirCapturePlan {
+  // (What the last pass has heated cools until the next one.)
+  const {energy} = reachOf(m, body.mu),
+    rests =
+      energy < 0 && m.r.dot(m.v) > 0 ? Math.PI * Math.sqrt((-body.mu / (2 * energy)) ** 3 / body.mu) : 0;
   const craft = craftOf(f, body),
     plan = planAirCapture(
       m,
       body,
       {
         parts: f.parts,
-        thermal: f.thermal,
+        thermal: rests ? cooled(f.parts, f.thermal, rests) : f.thermal,
         drag: craft.drag,
         hold: craft.hold,
         lit: f.started ? (burnStages(f)[0]?.dv ?? 0) : 0,
@@ -67,6 +72,10 @@ export class AirCapture extends RocketLanding {
   /** The highest point (m over the ground) the orbit is expected to have after this pass; Infinity: it leaves. */
   expected = Infinity;
   burning = false;
+  /** Δv (m/s) the engine still has to add in this pass, as last looked at. */
+  private short = 0;
+  /** Universal time at which this pass is out of the air again, as last looked at; NaN: it comes down. */
+  leaves = NaN;
   private rescue = false;
   /** Pushed out of the air once, it does not turn its tail to the wind again on this pass. */
   turned = false;
@@ -133,9 +142,20 @@ export class AirCapture extends RocketLanding {
   /** Seconds until the lowest point of the path; NaN past it on a path that leaves. */
   private untilLow(m: Motion): number {
     const {mu} = this.body,
-      {low, high} = reachOf(m, mu),
-      way = velocityOver(m.r, lowestAhead(m, mu), low, mu, m.r.clone().cross(m.v));
-    return !way || (high === Infinity && m.r.dot(m.v) > 0) ? NaN : way.time;
+      {low, energy} = reachOf(m, mu),
+      climb = m.r.dot(m.v);
+    // (By the anomalies: exactly opposite the lowest point a way over it has no plane.)
+    if (energy >= 0) {
+      if (climb > 0) return NaN;
+      const way = velocityOver(m.r, lowestAhead(m, mu), low, mu, m.r.clone().cross(m.v));
+      return way ? way.time : NaN;
+    }
+    const a = -mu / (2 * energy),
+      e = 1 - low / a,
+      cos = e > 1e-9 ? (1 - m.r.length() / a) / e : 1,
+      E = Math.acos(Math.min(1, Math.max(-1, cos))),
+      since = (E - e * Math.sin(E)) * Math.sqrt(a ** 3 / mu);
+    return climb < 0 ? since : 2 * Math.PI * Math.sqrt(a ** 3 / mu) - since;
   }
   /** Lays the small burn that brings the lowest point to `low`, `now` or later; none where it lies there. */
   private lay(m: Motion, time: number, low: number, over: T.Vector3 | null = null): boolean {
@@ -226,6 +246,16 @@ export class AirCapture extends RocketLanding {
     if (this.phase === 'burn') return this.burn(f, m, g, axis, full);
     this.between(f, m, g, axis, plan);
   }
+  /** Seconds the craft goes on in the air, or until it is there with its tail turned to the wind; null: neither. */
+  thinAir(now: number): number | null {
+    if (this.manual || this.rescue || this.burning) return null;
+    if (this.stage === 'air') return Number.isFinite(this.leaves) ? Math.max(0, this.leaves - now) : null;
+    return this.stage === 'in' && this.phase === 'coast' && this.entry <= this.lead + 60
+      ? Math.max(0, this.entry)
+      : null;
+  }
+  /** Seconds until the air, as last looked at. */
+  private entry = Infinity;
   /** Out of the air with nothing to burn. */
   private between(f: Flight, m: Motion, g: Goal, axis: T.Vector3, plan: AirCapturePlan): void {
     const {body} = this,
@@ -237,7 +267,7 @@ export class AirCapture extends RocketLanding {
     }
     if (!Number.isFinite(left)) return this.stop('failed', '大気に入る道すじから外れました');
     const next = this.trimmed < TRIMS.length ? TRIMS[this.trimmed] : 0,
-      entry = left - this.fromEdge(m);
+      entry = (this.entry = left - this.fromEdge(m));
     if (this.trimmed < TRIMS.length && left <= next + 5) {
       // (More than one may be due where the way in begins near.)
       while (this.trimmed < TRIMS.length && left <= TRIMS[this.trimmed] + 5) this.trimmed++;
@@ -246,7 +276,9 @@ export class AirCapture extends RocketLanding {
         if (this.burns.length) return;
       }
     }
-    const trim = this.trimmed < TRIMS.length ? left - TRIMS[this.trimmed] : Infinity;
+    // (Nothing changes the path meanwhile: one that is right needs no other look, and no stop of the fast time for it.)
+    const off = Math.abs(reachOf(m, body.mu).low - plan.low) >= nearEnough(plan),
+      trim = off && this.trimmed < TRIMS.length ? left - TRIMS[this.trimmed] : Infinity;
     this.event = m.t + Math.min(trim, Math.max(0, entry - this.lead - 30));
     // Tail first in good time.
     if (entry < this.lead + 60) {
@@ -286,14 +318,21 @@ export class AirCapture extends RocketLanding {
       const {out} = passThrough(m, body, drag),
         high = out ? reachOf(out, mu).high : 0;
       this.expected = high - radius;
+      this.leaves = out ? out.t : NaN;
       // Too much: out again on the engine, before the ground is near.
       if (high < top + 4000) this.rescue = this.turned = true;
       else if (high > top + OUT) this.rescue = false;
-      const speed = m.v.length(),
-        r = m.r.length(),
-        most = Math.sqrt(Math.max(0, 2 * mu * (1 / r - 1 / (Math.max(r, wanted) + reachOf(m, mu).low)))),
-        need = Math.max(0, speed - most),
+      // What the air will have left over by the time the craft is out again.
+      const then = out && reachOf(out, mu),
+        need = then
+          ? Math.max(
+              0,
+              Math.sqrt(2 * (then.energy + mu / then.low)) -
+                Math.sqrt(2 * mu * (1 / then.low - 1 / (then.low + wanted)))
+            )
+          : 0,
         ahead = climbing ? 0 : this.untilLow(m);
+      this.short = need;
       // Half of the burn before the lowest point, where a push counts most.
       this.burning =
         !this.turned && this.helps(plan) && high > wanted && need > 0
@@ -303,7 +342,9 @@ export class AirCapture extends RocketLanding {
     const way = this.turned ? wind : wind.clone().negate();
     this.point(f, axis, early(way, m, body));
     if (this.rescue) f.throttle = this.off < 30 / DEG ? 1 : this.windy(f) ? 0.3 : 0.1;
-    else if (this.burning && this.off < 15 / DEG) f.throttle = 1;
+    else if (this.burning && this.off < 15 / DEG)
+      // (No more than is asked for until it is looked at again.)
+      f.throttle = Math.min(1, Math.max(0.05, this.short / 0.5 / Math.max(0.1, full)));
     else {
       const off = this.off * DEG;
       this.steadying = !this.manual && this.windy(f) && (off > 3 || (this.steadying && off > 1.5));
@@ -332,7 +373,7 @@ export class AirCapture extends RocketLanding {
     const half = Math.PI * Math.sqrt(((low + high) / 2) ** 3 / mu),
       // (A little past the highest point: exactly opposite the lowest one no plane is defined.)
       toHigh = this.untilLow(m) - 0.97 * half;
-    if (high > radius + LOW_ENOUGH && this.flown < 14) {
+    if (high > radius + LOW_ENOUGH && this.flown < 24) {
       this.stage = 'in';
       this.trimmed = 0;
       this.phase = 'coast';
@@ -349,14 +390,7 @@ export class AirCapture extends RocketLanding {
     }
     this.stage = 'lift';
     const over = Math.min(high - 500, radius + body.guide.mend.aim),
-      time = m.t + Math.max(20, toHigh),
-      at = fall(m, time - m.t, body),
-      // Not quite opposite: there the plane of the new orbit would hang on centimetres.
-      normal = m.r.clone().cross(m.v).normalize(),
-      ahead = at.r
-        .clone()
-        .normalize()
-        .applyAxisAngle(normal, 172 / DEG);
-    if (low >= over - 1000 || !this.lay(m, time, over, ahead)) this.phase = 'coast';
+      time = m.t + Math.max(20, toHigh);
+    if (low >= over - 1000 || !this.lay(m, time, over)) this.phase = 'coast';
   }
 }

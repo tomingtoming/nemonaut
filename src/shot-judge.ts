@@ -1,6 +1,7 @@
 // What a rocket that is shot can do, judged by flying it (shot-trial.ts): the lean it comes through and how far that carries
 // it, at full thrust and with less, what stops it from being laid lower; and what a change of the craft would give, judged
 // the same way. The point on a curve (shot.ts) only says where to begin. Seconds of work: a worker does it. Pure.
+import {carriesLight} from './kompeito.js';
 import type {FlightPart} from './core.js';
 import {climbStability, DESIGN_LIMIT} from './aero-stability.js';
 import {longer, others, pointed, withStage, stouterFins, stronger} from './farther.js';
@@ -211,6 +212,8 @@ export function* bears(parts: readonly FlightPart[]): Generator<void, boolean> {
 }
 /** What it can do as it stands; yields what is known so far. */
 export function* judge(parts: readonly FlightPart[]): Generator<Verdict | null, Verdict | null> {
+  // (One that pushes with light goes where it likes: there is nothing to tell of it.)
+  if (carriesLight(parts)) return null;
   const shot = shotOf(parts);
   if (!shot) return null;
   let sure = surely(shot);
@@ -258,7 +261,7 @@ export function* improve(
   const found: Better[] = [];
   /** Little, but more: told where nothing gives much. */
   let slight: Better | null = null;
-  if (!(now < Infinity)) return found;
+  if (!(now < Infinity) || carriesLight(parts)) return found;
   const reach = (p: FlightPart[]) => {
       const s = shotOf(p);
       return s ? (bestShot(s, {}, () => true)?.range ?? 0) : 0;

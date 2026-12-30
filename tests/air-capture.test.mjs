@@ -34,7 +34,7 @@ function flown(f, pilot) {
   let hot = 0;
   for (let i = 0; i < 120 * 6000 && pilot.owner; i++) {
     const wait = landingWait(pilot, f);
-    if (pilot.stage === 'air') assert.equal(wait, null, 'no warp in the air');
+    if (pilot.stage === 'air') assert.ok(!wait || (wait.rails && wait.most === 10), 'no rails in the air');
     if (warped(f, pilot)) continue;
     pilot.step(f, 1 / 120);
     if (!pilot.owner) break;

@@ -88,7 +88,10 @@ const near = (eye: number): number => Math.max(0.35, 1 / (1 + Math.max(0, eye - 
 /** How loud thrust (N) is: 1 at 300 kN. */
 export const thrustLevel = (thrust: number): number => clamp((thrust / 300e3) ** 0.35, 0, 1.4);
 
-const OF: Record<EngineKind, {name: SoundName; gain: number; rise: number; fall: number}> = {
+const OF: Record<
+  Exclude<EngineKind, 'light'>,
+  {name: SoundName; gain: number; rise: number; fall: number}
+> = {
   liquid: {name: 'engine-liquid', gain: 0.48, rise: 0.05, fall: 0.1},
   solid: {name: 'engine-solid', gain: 0.52, rise: 0.05, fall: 0.35},
   jet: {name: 'jet', gain: 0.5, rise: 0.9, fall: 0.7},
@@ -150,6 +153,32 @@ export function steadyMix(h: Hearing): Steady[] {
       rise: 0.1,
       fall: 0.22
     });
+  // A drive that pushes with light burns nothing: its wheels hum in the hull, low and even. What roars is the air in its way.
+  const beams = h.engines.filter(e => e.kind === 'light' && e.thrust > 1);
+  if (beams.length) {
+    const own = thrustLevel(beams.filter(e => e.own).reduce((n, e) => n + e.thrust, 0)),
+      outside = beams.reduce((n, e) => Math.hypot(n, thrustLevel(e.thrust) / (1 + e.distance / 70)), 0);
+    if (own && !inHull)
+      found.push({
+        name: 'engine-hull',
+        level: 0.3 * own,
+        rate: 0.56,
+        cut: 320,
+        sway: 0.02,
+        rise: 0.8,
+        fall: 1.1
+      });
+    if (air && !found.some(s => s.name === 'engine-solid'))
+      found.push({
+        name: 'engine-solid',
+        level: 0.62 * outside * air * eye,
+        rate: 1.18,
+        cut: OPEN,
+        sway: 0.5,
+        rise: 0.02,
+        fall: 0.12
+      });
+  }
   const pressure = 0.5 * h.density * h.speed ** 2;
   if (!h.under && (pressure > 40 || h.chute > 0)) {
     // Under a parachute the cloth and the lines rush in what wind there is.
@@ -267,6 +296,18 @@ export function crashHits(speed: number, density: number, own: boolean, distance
       rate: 1.12 - 0.22 * hard,
       cut
     }
+  ];
+}
+/** The blast of grains that went off, as it comes by: a blow, and the long roll after it. */
+export function blastHits(level: number, density: number): Hit[] {
+  const air = airShare(density);
+  if (level < 0.03 || air < 0.03) return [];
+  return [
+    {name: 'burst-large', level: level * air, rate: 0.62, cut: 400 + 9000 * level ** 2},
+    {name: 'burst-large', level: 0.8 * level ** 0.7 * air, rate: 0.34, cut: 500, delay: 0.12},
+    ...(level > 0.25
+      ? [{name: 'burst-large' as const, level: 0.45 * level * air, rate: 0.27, cut: 260, delay: 1.1}]
+      : [])
   ];
 }
 /** Something gives way in flight: a snap of metal with a groan under it. */

@@ -1,4 +1,8 @@
 import {updateWheelArrows} from './wheel-arrows.js';
+import {advanceLight, lightBlocker, lightBurns} from './light-cruise.js';
+import {followBlasts} from './blast-aftermath.js';
+import {turnover, TurnoverStop} from './light-turnover.js';
+import type {CoastOptions} from './coast-flight.js';
 import {updateSolarVisual} from './solar-wing-visual.js';
 import {startAtMoon} from './flight-environments.js';
 import {named} from './body-names.js';
@@ -59,6 +63,7 @@ import {syncPools} from './craft-batch.js';
 import {engineShrouds, syncEngineShrouds, drawnGimbal, type EngineShroudSpec} from './engine-shrouds.js';
 import {updateFlightEffects} from './flight-fx.js';
 import {showHistory} from './flown-show.js';
+import {drawBand, followBand} from './kompeito-ui.js';
 import {chuteName} from './recovery.js';
 import {
   constrainSurfaceCamera,
@@ -97,6 +102,7 @@ import {
   updateGearVisual,
   updateRCSVisual,
   updateScrewVisual,
+  updateLight,
   updateStrutVisual,
   updateWingSurfaces
 } from './part-visuals.js';
@@ -243,7 +249,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     shadowRadiusOfParts = 0;
   /** The stops before burns flown by hand that were made already. */
   const courtesy = new BurnCourtesy(),
-    airStop = new AirStop();
+    airStop = new AirStop(),
+    turnStop = new TurnoverStop();
   const realWarp = new RealWarp(),
     standing = new StandingWarp();
   /** The flight the last frame showed, and its time then. */
@@ -276,7 +283,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     metrics.frame(mode);
     const {pipeline, renderer, scene, viewport, camera, controls, ambient, sun, craftRoot} = sceneCore(),
       {highlight, partHover} = selectionOverlays(),
-      {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, flightPause, deliveryPanel} = flightPanels(),
+      {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, lightPanel, flightPause, deliveryPanel} =
+        flightPanels(),
       gameAudio = flightAudio();
     // A scene change loads and compiles for a while: the frame-time governors skip those frames.
     if (mode !== shownMode || shownFlight !== state.flight) {
@@ -358,7 +366,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
           maneuverWarp = Math.min(
             maneuverPanel.warpBudget(flown),
             landingPanel.warpBudget(flown),
-            orbitalPanel.launchBudget(flown)
+            orbitalPanel.launchBudget(flown),
+            lightPanel.warpBudget(flown)
           ),
           // A burn the automatic burn does not fly: fast time stops once before it (burn-courtesy.ts).
           handBudget = maneuverPanel.active ? Infinity : courtesy.budget(flown, ignitionIn),
@@ -376,6 +385,9 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
             goalPoint.universalTime - (goalPoint.lead ?? POINT_LEAD) < flown.universalTime + air.wait
               ? Infinity
               : airStop.budget(flown, air, lead),
+          // By hand under light: the last moment to turn over and brake.
+          turning = lightPanel.active ? null : turnover(flown),
+          turnBudget = turnStop.budget(flown, turning),
           // At rest on the ground time may pass at any speed: the craft is carried round with the ground.
           stands = standing.update(
             flown,
@@ -423,7 +435,9 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
                 hangsFromChute(flown) && flown.orbit && flown.orbit.altitude <= flown.orbit.body.atmosphereTop
                   ? level
                   : null,
-              throttle: flown.throttle,
+              thin: landingPanel.thinAir,
+              // (Light goes on burning on rails: light-cruise.ts.)
+              throttle: lightBurns(flown) ? 0 : flown.throttle,
               keys: keys.size > 0,
               crashed: flown.crashed,
               touch: document.body.classList.contains('touch')
@@ -434,7 +448,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
           passed = (plan: object) =>
             plan === flown.maneuver || plan === flown.transferGuide || courtesy.passed(plan),
           railsBlocker = () => {
-            const stop = coastBlocker(flown, {input, passed, alone});
+            const stop = (lightBurns(flown) ? lightBlocker : coastBlocker)(flown, {input, passed, alone});
             if (stop) return stop.vesselId === coastAnchor(flown) ? stop.reason : coastBlockerText(stop);
             const near = coastProximity(flown, alone);
             return near ? coastBlockerText(near) : '';
@@ -454,7 +468,10 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         const waitingFor = () =>
             waitForPower(
               flown,
-              maneuverPanel.autoWarp(flown) ?? orbitalPanel.autoWarp() ?? landingPanel.autoWarp()
+              maneuverPanel.autoWarp(flown) ??
+                orbitalPanel.autoWarp() ??
+                landingPanel.autoWarp() ??
+                lightPanel.autoWarp()
             ) ??
             burnApproach(flown.maneuver, autopilotFlying(), ignitionIn) ??
             pointApproach(flown.universalTime, autopilotFlying(), () =>
@@ -499,6 +516,12 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
             hud.warp.value = '1';
           }
           courtesy.announce(flown, ignitionIn);
+        } else if (turnBudget <= 0) {
+          if (wanted > 1) {
+            announceWarp('通常速度へ：まもなく折り返しです（もう一度上げられます）');
+            hud.warp.value = '1';
+          }
+          turnStop.announce(flown, turning);
         } else if (airBudget <= 0) {
           if (wanted > 1) {
             announceWarp('通常速度へ：まもなく大気に入ります（もう一度上げられます）');
@@ -510,7 +533,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         }
         // The warp the player sent there ended at the same place: that was the one stop.
         if (goalPoint && !warpingToPoint()) airStop.announce(flown, air, lead);
-        const selectedWarp = Number(hud.warp.value);
+        // (While its pilot turns the craft over, the warp the player has chosen waits.)
+        const selectedWarp = Math.min(Number(hud.warp.value), lightPanel.turning ? 50 : Infinity);
         // What the line under the warp says while nothing happens; a stop is news (warp-gate.ts).
         let warpState = '通常速度 · 1倍';
         try {
@@ -518,8 +542,22 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
             physicsClock.reset();
             const world = currentWorldRuntime();
             world.replace(state.flight);
-            const result = world.coast(
-              Math.max(0.000001, Math.min(dt * selectedWarp, maneuverWarp, handBudget, airBudget)),
+            const burning = lightBurns(flown),
+              carry = (seconds: number, options: CoastOptions) =>
+                burning
+                  ? advanceLight(
+                      flown,
+                      seconds,
+                      options,
+                      (s, o) => world.coast(s, o),
+                      s => world.step(s, {}, alone.kept)
+                    )
+                  : world.coast(seconds, options);
+            const result = carry(
+              Math.max(
+                0.000001,
+                Math.min(dt * selectedWarp, maneuverWarp, handBudget, airBudget, turnBudget)
+              ),
               {
                 input: keys.size > 0,
                 maxSteps: 64,
@@ -529,6 +567,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
                 alone
               }
             );
+            lightPanel.step(flown);
             if (result.ended?.length) {
               const told = letGo(flown, result.ended);
               forgetDebrisVisuals(flown);
@@ -563,6 +602,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
               maneuverPanel.step(currentFlight(), step, manual);
               orbitalPanel.step(currentFlight(), step, manual);
               landingPanel.step(currentFlight(), step, manual);
+              lightPanel.step(currentFlight());
               const autopilotCommands = cruisePanel.step(currentFlight(), step, manual);
               // A heading and pitch the SAS is kept on: set anew for where the craft is by now.
               const kept = steering(currentFlight());
@@ -637,6 +677,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
             notify('物理計算を続けられないため一時停止しました：' + errorMessage(error));
           }
         }
+        // (What grains that go off have taken, and the way back. Lane F.)
+        followBlasts(flown, now);
         // A countdown on the line steps with the other instruments, everything else at once.
         if (!flightPause.paused) {
           // Whatever the line has to say, the speed that is really reached stays on it.
@@ -679,6 +721,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         if (o?.userData.hinge) o.userData.hinge.rotation.x = state.flight.deflections.get(p.id) || 0;
         updateWingSurfaces(o, state.flight);
         updateFan(o, state.flight, p.id);
+        updateLight(o, state.flight, p);
         if (o?.userData.gimbal) {
           const g = drawnGimbal(o, state.flight.gimbals.get(p.id));
           setGimbal(o.userData.gimbal, g?.x || 0, g?.z || 0);
@@ -768,6 +811,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       }
       updateFlightEffects(state.flight);
       showHistory(state.flight);
+      followBand(state.flight, now);
       followDive(state.flight);
       // Under water the altimeter reads the depth, by its name.
       const depth = waterDepth(state.flight),
@@ -779,7 +823,13 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       setText(hud.altUnit, altitudeUnit);
       updateSpeed(state.flight, hud.speed, hud.navigationFrame, hud.navigationAuto);
       updateOrbitDetail();
-      setText(hud.vspeed, formatFixed(state.flight.orbit?.vertical || 0, 1));
+      setText(
+        hud.vspeed,
+        formatFixed(
+          state.flight.orbit?.vertical || 0,
+          Math.abs(state.flight.orbit?.vertical ?? 0) < 1e5 ? 1 : 0
+        )
+      );
       setText(hud.throttleVal, Math.round(state.flight.throttle * 100) + '%');
       const warning = burningWarning(state.flight, document.body.classList.contains('touch'));
       setText(hud.stageBurning, warning);
@@ -953,7 +1003,10 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         lightFlight(pipeline, scene, sun, ambient, camera, universalTime, controls.target);
     };
     frameParts.mark?.('world');
-    if (state.flight) settleWorld(state.flight.universalTime, true);
+    if (state.flight) {
+      settleWorld(state.flight.universalTime, true);
+      drawBand(state.flight, flightPause.paused || flightPause.held ? 0 : dt);
+    }
     if (!state.flight || !state.flightScenery) lightWorkshop(pipeline, scene);
     frameParts.mark?.('marks');
     if (highlight.visible) highlight.update();

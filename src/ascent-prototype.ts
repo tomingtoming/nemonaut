@@ -2,6 +2,8 @@
 // to 35 km, then an insertion on the apsides: burn until the apoapsis reaches the target, coast to
 // it, and circularise around it. Commands the same throttle, staging and attitude actuators as the
 // player.
+import {bodyAltitude} from './celestial.js';
+import {LIGHT_FROM, pushesWithLight} from './light-drive.js';
 import {ascentPlane, orbitInclination} from './ascent-plane.js';
 import {availableEngineForce} from './descent.js';
 import * as T from 'three';
@@ -248,6 +250,12 @@ export class AscentPrototype {
       if (dry) this.waiting = f.started ? 'stage' : 'ignition';
       return dry;
     }
+    // (The light of a drive that comes next would burn the craft down here: light-burns.ts.)
+    if (
+      f.parts.some(p => p.stage === f.stage + 1 && pushesWithLight(p)) &&
+      bodyAltitude(f.pos, f.universalTime) < LIGHT_FROM
+    )
+      return dry;
     this.dueSince ??= f.universalTime;
     if (
       f.started &&

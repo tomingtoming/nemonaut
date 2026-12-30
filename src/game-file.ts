@@ -31,6 +31,7 @@ import {
 import {worldFromFlight} from './world-save.js';
 import type {SavedFlight} from './flight-save.js';
 import {LANG_KEY, type Language} from './i18n.js';
+import {hasKompeito, KOMPEITO_KEY} from './kompeito.js';
 import {AUTO_WARP_KEY} from './auto-warp.js';
 import {AUDIO_KEY, audioSettings, type AudioSettings, type AudioSettingsInput} from './game-audio.js';
 
@@ -56,6 +57,8 @@ export interface GameFileContent {
   audio: AudioSettings | null;
   /** Automatic time warp (auto-warp-ui.ts); null in a file written before it was carried. */
   autoWarp: boolean | null;
+  /** What was brought home (kompeito.ts); it is never taken away by a file. */
+  kompeito: boolean;
 }
 export interface GameFileSummary {
   universalTime: number;
@@ -82,7 +85,12 @@ interface GameFileInput {
   game?: SavedGame | null;
   designs?: DesignLibraryInput | null;
   quickSave?: SavedFlight | null;
-  settings?: {language?: unknown; audio?: AudioSettingsInput | null; autoWarp?: unknown} | null;
+  settings?: {
+    language?: unknown;
+    audio?: AudioSettingsInput | null;
+    autoWarp?: unknown;
+    kompeito?: unknown;
+  } | null;
 }
 /** For JSON.parse: a "__proto__" key in the text is dropped, never assigned. */
 const plain = (key: string, value: unknown): unknown => (key === '__proto__' ? undefined : value);
@@ -131,7 +139,8 @@ export function writeGameFile(
     settings: {
       language: language === 'ja' || language === 'en' ? language : null,
       audio,
-      autoWarp: autoWarp === null ? null : autoWarp === '1'
+      autoWarp: autoWarp === null ? null : autoWarp === '1',
+      ...(hasKompeito(storage) && {kompeito: true})
     }
   });
 }
@@ -161,7 +170,8 @@ export function readGameFile(source: string): GameFileContent {
       quickSave: null,
       language: null,
       audio: null,
-      autoWarp: null
+      autoWarp: null,
+      kompeito: false
     };
   }
   if (data.format !== GAME_FILE_FORMAT) throw Error('Nemonautのゲームファイルではありません');
@@ -184,7 +194,8 @@ export function readGameFile(source: string): GameFileContent {
       data.quickSave === null || data.quickSave === undefined ? null : checkedQuickSave(data.quickSave),
     language: language === 'ja' || language === 'en' ? language : null,
     audio: isRecord(settings?.audio) ? audioSettings(settings.audio) : null,
-    autoWarp: typeof settings?.autoWarp === 'boolean' ? settings.autoWarp : null
+    autoWarp: typeof settings?.autoWarp === 'boolean' ? settings.autoWarp : null,
+    kompeito: settings?.kompeito === true
   };
 }
 function checkedGame(value: SavedGame | null | undefined): CenteredGame {
@@ -276,6 +287,7 @@ export function applyGameFile(
   if (content.language) next.push([LANG_KEY, content.language]);
   if (content.audio) next.push([AUDIO_KEY, JSON.stringify(content.audio)]);
   if (content.autoWarp !== null) next.push([AUTO_WARP_KEY, content.autoWarp ? '1' : '0']);
+  if (content.kompeito) next.push([KOMPEITO_KEY, '1']);
   const before = new Map<string, string | null>(
       [GAME_KEY, AUTOSAVE_KEY, ...next.map(([key]) => key)].map(key => [key, storage.getItem(key)])
     ),
@@ -423,7 +435,8 @@ export function restoreBackup(
       quickSave: null,
       language: null,
       audio: null,
-      autoWarp: null
+      autoWarp: null,
+      kompeito: false
     },
     {...options, consume: [backup.gameKey, backup.designsKey].filter(key => key !== null)}
   );

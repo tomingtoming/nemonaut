@@ -1,4 +1,5 @@
-import {partName} from './shape-names.js';
+import {askEarned, partName} from './shape-names.js';
+import {hasKompeito} from './kompeito.js';
 import {canRevert} from './flight-menu.js';
 import {placeOfPart} from './test-flight.js';
 import {wireMapShift} from './map-shift.js';
@@ -145,6 +146,7 @@ wireMapShift(orbitMapOpen, () => {
 });
 mountTouchFlight($('#flightHud', 'div'));
 mountVesselControls($('#flightHud', 'div'));
+askEarned(() => hasKompeito(localStorage));
 mountHandednessNotice($('#flightHud', 'div'));
 wireNumberFields(document, () => !!state.flight);
 wireHelp($('#help', 'button'), on => flightPanels().flightPause.hold(on));
@@ -292,6 +294,7 @@ mountOrbitMapPanels(() => {
   maneuverPanel.stop('スロットル操作');
   orbitalPanel.stop('スロットル操作');
   landingPanel.stop('スロットル操作');
+  lightPanel.stop('スロットル操作');
 });
 wireOrbitMapControls();
 
@@ -390,7 +393,7 @@ $('#load', 'button').onclick = () => {
   if (!state.flight) openLaunchLibrary('workshop');
 };
 
-const {maneuverPanel, orbitalPanel, landingPanel} = mountFlightPanels(thrustOverlay);
+const {maneuverPanel, orbitalPanel, landingPanel, lightPanel} = mountFlightPanels(thrustOverlay);
 // Chrome over the finished layout: glass tier, stats bar, status line, prompts (ui-chrome.ts).
 mountUiChrome();
 mountCraftNames();

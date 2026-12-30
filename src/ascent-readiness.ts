@@ -12,6 +12,7 @@ import {centerOfMass} from './center-of-mass.js';
 import {engineBurn, solidUnspent, stagePerformance} from './resources.js';
 import {partRotation} from './aero.js';
 import type {Flight} from './core.js';
+import {LIGHT_FROM, NOT_LOW, pushesWithLight} from './light-drive.js';
 
 /** Said before the start as well, by the window and by the goal on the pad. */
 export const BOOSTERS =
@@ -89,6 +90,8 @@ export function ignitionReadiness(
       engines.some(p => spec(p).thrustMedium === 'air' || spec(p).thrustMedium === 'water')
     )
       return 'ロケットエンジンの点火段が必要';
+    if (engines.some(pushesWithLight) && bodyAltitude(copy.pos, copy.universalTime) < LIGHT_FROM)
+      return NOT_LOW;
     const air = around(copy);
     const thrust = engineBurn(copy.networks, copy.fuel, copy.active, 1, air.density, 0.01, air.pressure);
     const force = new T.Vector3();

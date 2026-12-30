@@ -117,7 +117,8 @@ test('support capability preserves existing mounts and accepts new structural pa
     'capsuleRing',
     'decoupler',
     'transportFuselage',
-    'fuselageLarge'
+    'fuselageLarge',
+    'kompeitoTank'
   ];
   assert.deepEqual(Object.keys(PARTS).filter(fits).sort(), expected.sort());
   const truss = PARTS.truss,

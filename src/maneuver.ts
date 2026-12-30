@@ -1,6 +1,6 @@
 import {coastDrift} from './coast-orbit.js';
 import {bodyOrbitState, bodyState} from './celestial.js';
-import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
+import {AFTER_EXIT, apsisPlan, sphereExitTime, surfaceImpactTime} from './orbit-plan.js';
 type OrbitState = import('./celestial.js').OrbitState;
 type Vector3 = import('three').Vector3;
 export interface ManeuverComponents {
@@ -53,13 +53,12 @@ export function maneuverPreview(
     time = 0;
   if (custom) {
     time = location.universalTime - universalTime;
-    if (!Number.isFinite(time) || time < 0 || time > original.period * turns || original.energy >= 0)
+    if (!Number.isFinite(time) || time < 0 || !(time <= original.period * turns))
       throw Error('この時刻に将来の噴射を計画できません');
     // A path that ends in the ground can still be planned on, up to where it comes down.
     if (time >= surfaceImpactTime(original))
       throw Error('その地点は地表に落ちた後です。遠点か、それより手前の地点を選んでください');
-    if (body.sphereOfInfluence && body.radius + original.apoapsis >= body.sphereOfInfluence)
-      throw Error('重力圏を出る軌道の将来噴射は未対応です');
+    if (time >= sphereExitTime(original)) throw Error(AFTER_EXIT);
     const next = coastDrift(pos, vel, universalTime, time);
     burnPos = next.position;
     burnVel = next.velocity;
@@ -81,8 +80,7 @@ export function maneuverPreview(
         .clone()
         .normalize()
         .multiplyScalar(location === 'apoapsis' ? -1 : 1);
-    if (body.sphereOfInfluence && body.radius + original.apoapsis >= body.sphereOfInfluence)
-      throw Error('重力圏を出る軌道の将来噴射は未対応です');
+    if (point.time >= sphereExitTime(original)) throw Error(AFTER_EXIT);
     const future = bodyState(body, universalTime + point.time);
     burnPos = direction.clone().multiplyScalar(radius).add(future.position);
     burnVel = original.normal

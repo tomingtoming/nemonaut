@@ -27,6 +27,8 @@ export interface RecoveryResult {
   /** Label and value: what it reached and when (T+), then the figures of the flight. */
   steps: [string, string][];
   figures: [string, string][];
+  /** What else it has brought (kompeito-ui.ts). */
+  brought?: string | null;
 }
 const MOON_STEP = {arrival: 'モナカの重力圏', orbit: 'モナカを回る軌道', landing: 'モナカに着陸'} as const;
 function stepName(m: Milestone): string {

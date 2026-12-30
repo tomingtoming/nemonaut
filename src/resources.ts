@@ -1,6 +1,7 @@
 import type {Shaped} from './shape.js';
 import RAPIER, {sharedPhysics} from './physics.js';
 import {PARTS, spec, type Part} from './catalog.js';
+import {usesGrains} from './light-drive.js';
 await RAPIER.init();
 /** The part fields resource bookkeeping reads (a catalog Part satisfies it). */
 export interface ResourcePart extends Shaped {
@@ -185,10 +186,12 @@ export function fuelNetworks<P extends ResourcePart = Part>(parts: readonly P[])
       if (spec(root).decoupler) depth++;
       root = parent;
     }
-    let group = groups.get(root.id);
+    // (Glowing grains and ordinary propellant never mix: a supply each, along the same ways.)
+    const supply = usesGrains(p) ? root.id + '*' : root.id;
+    let group = groups.get(supply);
     if (!group) {
       group = {parts: [], tanks: [], engines: []};
-      groups.set(root.id, group);
+      groups.set(supply, group);
     }
     group.parts.push(p);
     if (spec(p).fuel && (p.fuelEnabled !== false || spec(p).solidMotor)) {

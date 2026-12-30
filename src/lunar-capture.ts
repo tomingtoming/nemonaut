@@ -2,7 +2,7 @@ import * as T from 'three';
 import {spec, type Part} from './catalog.js';
 import {SUN, clearHeight, hasAir, satelliteById} from './bodies.js';
 import {named} from './body-names.js';
-import {advanceCelestialOrbit, bodyOrbitState, circlesMoon} from './celestial.js';
+import {advanceCelestialOrbit, bodyOrbitState, circlesMoon, type OrbitState} from './celestial.js';
 import {apsisPlan} from './orbit-plan.js';
 import {coastDrift} from './coast-orbit.js';
 import {fuelNetworks, engineBurn, type EngineSet} from './resources.js';
@@ -128,10 +128,20 @@ function staysAfter(
   const o = bodyOrbitState(pos, vel, midTime + burn.duration / 2);
   return circlesMoon(o) && o.periapsis > clearHeight(o.body);
 }
+/** The braking (m/s) at the lowest point of a path that lets it reach no farther than `high` (m from the centre). */
+export function ellipseDeltaV(o: OrbitState, high: number): number {
+  const {mu, radius} = o.body,
+    low = radius + o.periapsis;
+  return Math.sqrt(2 * (o.energy + mu / low)) - Math.sqrt(2 * mu * (1 / low - 1 / (low + high)));
+}
+/** Of its sphere of influence: how far out the wide ellipse reaches. Far enough to cost little, near enough to stay. */
+export const WIDE = 0.5;
 /** `across`: the same burn through the stages after the lit one, where that does not hold it (staged-burn.ts). */
 export function lunarCapturePlan(
   vessel: LunarCaptureVessel,
-  across?: (deltaV: number) => {burn: CaptureBurnEstimate; why: string}
+  across?: (deltaV: number) => {burn: CaptureBurnEstimate; why: string},
+  /** Into an ellipse that reaches so far (m from the centre) instead of the circle at the lowest point. */
+  high?: number
 ): LunarCapturePlan {
   const time = vessel.universalTime,
     pos = centerOfMass(vessel),
@@ -155,7 +165,7 @@ export function lunarCapturePlan(
   if (!peri || peri.time === null || !Number.isFinite(peri.time) || peri.time <= 0)
     throw Error(about('モナカの近点を通過済み、または到達時刻を求められません'));
   if (peri.deltaV === null) throw Error('近点での減速量を求められません');
-  const deltaV = -peri.deltaV;
+  const deltaV = high === undefined ? -peri.deltaV : ellipseDeltaV(orbit, high);
   if (!(deltaV > 0.5)) throw Error('近点での減速量を求められません');
   const {burn, why} = across?.(deltaV) ?? {burn: captureBurnEstimate(vessel, deltaV), why: ''},
     midTime = time + peri.time,

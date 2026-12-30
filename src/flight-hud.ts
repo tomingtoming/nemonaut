@@ -3,6 +3,7 @@
 // control and targeting, the navigation readout with the navball, and the lunar transfer guide. app.ts calls
 // mountWarpGuard and wireFlightHud at their original places (each handler of wireFlightHud is the only one of
 // its element and event). Calls up into app.ts through app-hooks. No import-time side effects.
+import {fuelLeft} from './light-drive.js';
 import {leanOf, leanTold} from './flight-lean.js';
 import {formatDuration} from './orbit-plan.js';
 import {chuteLetter, pushHelp, rcsState, spoilerLetter} from './rcs-keys.js';
@@ -217,7 +218,7 @@ export function updateDebrisList() {
         ' km · 軌道速度 ' +
         (f.orbit?.speed ?? 0).toFixed(0) +
         ' m/s · 燃料 ' +
-        Math.round(f.fuelRatio * 100) +
+        Math.round(fuelLeft(f) * 100) +
         '% · 電力 ' +
         powerTotals(f.parts, f.charge).stored.toFixed(0) +
         ' EC' +
@@ -280,7 +281,7 @@ export function updateSpeed(f: Flight, value: HTMLElement, label: HTMLElement, a
   if (automatic && mode === 'target' && lastMode?.f === f && lastMode.mode !== 'target')
     notify('目標まで10 km以内：速度の表示を「目標相対」に切り替えました');
   lastMode = {f, mode};
-  setText(value, speed.toFixed(1));
+  setText(value, speed.toFixed(speed < 1e5 ? 1 : 0));
   setText(label, SPEED_LABELS[mode]);
   const touch = document.body.classList.contains('touch');
   setText(auto, automatic ? (touch ? '速度 自動' : '自動切替') : touch ? '速度 固定中' : '固定中');

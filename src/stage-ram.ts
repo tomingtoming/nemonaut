@@ -7,6 +7,7 @@ import * as T from 'three';
 import {partMass, partRotation} from './aero.js';
 import {spec} from './catalog.js';
 import type {Flight, FlightPart} from './core.js';
+import {pushesWithLight, usesGrains} from './light-drive.js';
 import {recordFailure, type FailureOrigin} from './failure-events.js';
 import {engineMaxThrust, vacuumIsp} from './resources.js';
 
@@ -53,7 +54,7 @@ const strength = (p: FlightPart): number => {
   return d.thrust ? 0.5 : 1;
 };
 const fuelIn = (v: Flight, p: FlightPart): number =>
-  spec(p).solidMotor || spec(p).fuel ? (v.fuel.get(p.id) ?? 0) : 0;
+  (spec(p).solidMotor || spec(p).fuel) && !usesGrains(p) ? (v.fuel.get(p.id) ?? 0) : 0;
 /** Whether a part that is torn open goes up. */
 export const explodes = (v: Flight, p: FlightPart): boolean => fuelIn(v, p) >= LEAST_FUEL;
 /** How a blow of this speed and energy ends for a part: null, it holds. */
@@ -138,12 +139,17 @@ export function breakParts(
   for (const {part, burst, spilt = !burst, speed, position} of broken) {
     const at = position ?? centreOf(v, part),
       fuel = fuelIn(v, part);
-    recordFailure(v, part, origin?.by === 'plume' && !origin.blast ? 'thermal' : 'impact', {
-      speed: speed ?? 0,
-      position: at,
-      spilt,
-      origin
-    });
+    recordFailure(
+      v,
+      part,
+      (origin?.by === 'plume' || origin?.by === 'light') && !origin.blast ? 'thermal' : 'impact',
+      {
+        speed: speed ?? 0,
+        position: at,
+        spilt,
+        origin
+      }
+    );
     if (burst) blasts.push({at: centreOf(v, part), fuel});
   }
   if (origin)
@@ -241,7 +247,7 @@ function burnFuses(vessels: readonly Flight[]): void {
   }
 }
 /** Heat (J/m²) that burns a part through: a tank's or a shroud's wall is thin, all else is frames and plates. */
-const burnsAt = (p: FlightPart): number =>
+export const burnsAt = (p: FlightPart): number =>
   BURNT * (spec(p).fuel || spec(p).shape?.kind === 'shell' ? 1 : 5) * strength(p) ** 2;
 /** Heat a wall has taken from a jet (J/m²), and when it was last told. */
 const heated = new WeakMap<FlightPart, {heat: number; at: number}>();
@@ -295,7 +301,8 @@ export function stepRams(
     for (const p of [...v.parts]) {
       const d = spec(p),
         thrust = v.engineThrust.get(p.id) ?? 0;
-      if (!(thrust > 0) || d.thrustMedium !== 'independent') continue;
+      // (What pushes with light burns further and otherwise: light-burns.ts.)
+      if (!(thrust > 0) || d.thrustMedium !== 'independent' || pushesWithLight(p)) continue;
       const turn = v.q.clone().multiply(partRotation(p)),
         along = new T.Vector3(0, -1, 0).applyQuaternion(turn),
         from = centreOf(v, p).addScaledVector(along, d.size[1] / 2);

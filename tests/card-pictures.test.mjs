@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {partPicture, shapePicture} from '../dist/card-pictures.js';
 import {PARTS} from '../dist/catalog.js';
+import {HIDDEN_PARTS} from '../dist/kompeito.js';
 import {SHAPE_CARDS} from '../dist/shape-cards.js';
 import {pictureKeys} from '../tools/part-picture-keys.mjs';
 
@@ -13,7 +14,7 @@ const dir = new URL('../src/assets/cards/', import.meta.url),
 test('the picture of each card is there, small, and none is left over', () => {
   const wanted = [
     ...Object.keys(PARTS)
-      .filter(type => !PARTS[type].hidden)
+      .filter(type => !PARTS[type].hidden || HIDDEN_PARTS.has(type))
       .map(partPicture),
     ...SHAPE_CARDS.map(c => shapePicture(c.id))
   ].map(path => path.replace('./assets/cards/', ''));

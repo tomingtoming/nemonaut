@@ -148,11 +148,15 @@ const HOT_AIR =
   '熱い空気の中では、電子機器は400 Kになると止まります。耐圧探査機は中を冷たくたもち、いちばん長くはたらきます。';
 /** What a stage that was let go did to the craft, in words (stage-ram.ts). */
 const rammed = (origin: FailureOrigin): string =>
-  origin.by === 'plume'
-    ? 'エンジンの炎が、離れなかった段の燃料タンクを焼きました。'
-    : origin.blast
-      ? '切り離した段が追突しました。燃料タンクが爆発して、巻き込まれました。'
-      : '切り離した段が追突しました。';
+  origin.by === 'light'
+    ? origin.blast
+      ? 'コンペイトウが爆発しました。'
+      : '光子ドライブの光に焼かれました。'
+    : origin.by === 'plume'
+      ? 'エンジンの炎が、離れなかった段の燃料タンクを焼きました。'
+      : origin.blast
+        ? '切り離した段が追突しました。燃料タンクが爆発して、巻き込まれました。'
+        : '切り離した段が追突しました。';
 /** What a probe has done on the ground of another planet until it stopped. */
 function workDone({moon, stood, report, longest}: NonNullable<OutcomeInput['worked']>): string[] {
   return [

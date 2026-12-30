@@ -102,7 +102,10 @@ import {stageFuelLevels} from '../dist/stage-fuel.js';
 test('Every thrust part burns and gauges fuel as its family did before thrustMedium existed', () => {
   // Solid motors are not part of the frozen families: they burn their own propellant at full throttle
   // (tests/solid-motor.test.mjs). An airscrew at rest is an air-breathing engine like the jets.
-  for (const [type, saved] of Object.entries(PARTS).filter(([, d]) => d.thrust > 0 && !d.solidMotor)) {
+  for (const [type, saved] of Object.entries(PARTS).filter(
+    // (Nor does a light drive burn what they burn: tests/light-parts.test.mjs.)
+    ([, d]) => d.thrust > 0 && !d.solidMotor && !d.grains
+  )) {
     // Frozen pre-migration families: the expected calculation must not read thrustMedium.
     const air = [
       'jet',

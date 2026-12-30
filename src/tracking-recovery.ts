@@ -1,6 +1,9 @@
 // Taking craft out of the parked world: recovery and clearing away with the question before, the undo after, and the
 // result of the flight. Asked for in the tracking station (station-screen.ts), at a departure and after a flight.
 // Calls up into app.ts through app-hooks. No import-time side effects.
+import {Vector3} from 'three';
+import {referenceBody} from './celestial.js';
+import {broughtHome} from './kompeito-ui.js';
 import {noteSince} from './test-flight.js';
 import {worldTrackingList, retireWorldVessels} from './world-operations.js';
 import {cleanupDone, cleanupQuestion, namesLine, type Cleanup} from './cleanup-choice.js';
@@ -116,8 +119,18 @@ export function retireAllParked(items: readonly {id: string; mode: RetireMode}[]
       'このあと別の機体を回収・片づけしたので、もう戻せません'
     );
   metrics.milestones(result.world.history.slice(world.history.length));
+  // (Only at home: a craft may be recovered from the Moon as well.)
+  const grains = items
+    .map((item, i) =>
+      item.mode === 'recover' && result.removed[i].bodyId === 'planet'
+        ? broughtHome(before.vessels.find(v => v.vesselId === item.id)?.parts ?? [])
+        : null
+    )
+    .find(line => line);
   const message =
-    said ?? result.removed[0].name + (items[0].mode === 'recover' ? ' を回収しました' : ' を片づけました');
+    grains ??
+    said ??
+    result.removed[0].name + (items[0].mode === 'recover' ? ' を回収しました' : ' を片づけました');
   state.recoveryUndo = {before, after: JSON.stringify(state.parkedWorld), message};
   return message;
 }
@@ -129,7 +142,9 @@ export function recoveredFlight(id: string): RecoveryResult | null {
     vessel = world?.vessels.find(v => v.vesselId === id);
   if (!world || !vessel) return null;
   try {
-    return recoveryResult(vessel, world.universalTime, world.history, localStorage);
+    const result = recoveryResult(vessel, world.universalTime, world.history, localStorage),
+      grains = referenceBody(new Vector3(...vessel.pos), world.universalTime).id === 'planet';
+    return result && {...result, brought: grains ? broughtHome(vessel.parts) : null};
   } catch {
     // The result is a word of thanks: whatever is wrong with it must not hold up the recovery.
     return null;
@@ -161,12 +176,16 @@ export function showRecovery(result: RecoveryResult): void {
   title.textContent = result.name;
   deed.className = 'recoveryDeed';
   deed.textContent = result.deed;
+  const brought = document.createElement('p');
+  brought.className = 'broughtHome';
+  brought.textContent = result.brought ?? '';
+  brought.hidden = !result.brought;
   actions.className = 'choiceActions';
   close.className = 'primary';
   close.textContent = 'とじる';
   close.onclick = () => $('#modal', 'dialog').close();
   actions.append(close);
-  body.append(band, title, deed, table(result.steps), table(result.figures), actions);
+  body.append(band, title, deed, brought, table(result.steps), table(result.figures), actions);
   // The name comes first: on a low screen the button lies under it.
   close.focus({preventScroll: true});
 }

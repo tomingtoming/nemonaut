@@ -31,7 +31,7 @@ const DIRECTIONS: readonly (readonly [mode: SteeredMode, label: string, title: s
   [
     'horizontal',
     '水平逆行',
-    '地面に対する横の動きを打ち消す向き（MechJebのHVEL−）。横に0.3 m/s未満なら今の向き'
+    '横の動きを打ち消す向き。低い所では地面に対して、高い所では軌道の速度で（速度の表示と同じ）。横に0.3 m/s未満なら今の向き'
   ],
   ['relativePrograde', '相対順行', '目標に対する速度の向き（RVEL＋）。減らす向きはSASの「相対逆行」'],
   ['antitarget', '反目標', '目標から離れる向き（TGT−）']

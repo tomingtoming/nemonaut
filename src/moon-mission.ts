@@ -24,7 +24,14 @@ import {
   setsOut
 } from './planet-mission.js';
 import {named} from './body-names.js';
-import {captureBurnEstimate, captureNode, lunarCapturePlan, type LunarCapturePlan} from './lunar-capture.js';
+import {
+  WIDE,
+  captureBurnEstimate,
+  captureNode,
+  ellipseDeltaV,
+  lunarCapturePlan,
+  type LunarCapturePlan
+} from './lunar-capture.js';
 import {lunarDepartureNode, lunarDeparturePlan, type LunarDeparturePlan} from './lunar-departure.js';
 import {
   homePeriapsis,
@@ -37,6 +44,8 @@ import {
 } from './lunar-return.js';
 import {followHome, homeWindow, moonOfPath, searchHome, type HomeBurn} from './home-pass.js';
 import {soonLead} from './maneuver-operations.js';
+import {forecastEntry} from './capsule-forecast.js';
+import {returnStages} from './return-stages.js';
 import {createManeuverNode, maneuverUntouched} from './maneuver-node.js';
 import {plannedOrbit} from './plan-forecast.js';
 import {apsisPlan} from './orbit-plan.js';
@@ -63,7 +72,8 @@ import type {Flight} from './core.js';
 import type {ManeuverNodeRecord} from './maneuver-node.js';
 
 /** 'correction': on the way there, the small burn that puts the pass right (moon-correction.ts). */
-export type MoonStepKind = 'departure' | 'correction' | 'capture' | 'return';
+/** 'ellipse': the cheap way to stay at a planet with air, wide and to be brought down by that (air-capture.ts). */
+export type MoonStepKind = 'departure' | 'correction' | 'capture' | 'ellipse' | 'return';
 export interface MoonStep {
   kind: MoonStepKind;
   /** The moon it is about. */
@@ -83,6 +93,8 @@ export interface MoonStep {
   state?: HomeBurnState;
   /** It goes there, and lacks so much (m/s) for the way round the moon and home. */
   lack?: number;
+  /** What brings it on is the braking by air, which is flown and not planned: the press opens its form. */
+  air?: boolean;
   /** Its plan is put after the last one instead of taking the place of the present one. */
   adds?: boolean;
 }
@@ -95,6 +107,7 @@ const NAMES: Record<MoonStepKind, readonly [string, string]> = {
   departure: ['モナカへ移る', 'モナカへ行くマニューバを作る'],
   correction: ['モナカへの道すじを直す', 'モナカへの道すじを直すマニューバを作る'],
   capture: ['モナカを回る軌道に入る', 'モナカを回るマニューバを作る'],
+  ellipse: ['モナカを回る細長い軌道に入る', '少ないΔvで細長い軌道に入る'],
   return: ['母星へ帰る', '母星へ帰るマニューバを作る']
 };
 /** The Δv (m/s) that raises the orbit from its lowest point to the moon's distance: the least a departure takes. */
@@ -133,6 +146,28 @@ const HOME_LOW = 10000,
   HOME_HIGH = 60000;
 const comesHome = (periapsis: number | null): boolean =>
   periapsis !== null && periapsis >= HOME_LOW && periapsis <= HOME_HIGH;
+/**
+ * The same of a path that falls in from round the Sun: too fast to be held by the top of the air, it would leave again.
+ * Told by the same fall as the automatic landing's (capsule-plan.ts), so that the two say the same.
+ */
+function staysHome(f: Flight, o: OrbitState): boolean {
+  if (!comesHome(o.periapsis)) return false;
+  const key = [o.p.toFixed(0), o.eccentricity.toFixed(5), f.parts.length].join();
+  if (fallen?.key !== key) {
+    const stages = returnStages(f, PRIMARY);
+    fallen = {
+      key,
+      stays:
+        typeof stages === 'string'
+          ? o.periapsis <= HOME_SURE
+          : forecastEntry({r: o.r, v: o.relativeVelocity, t: o.universalTime}, stages.capsule) !== null
+    };
+  }
+  return fallen.stays;
+}
+let fallen: {key: string; stays: boolean} | null = null;
+/** Of a craft that is not brought down under a parachute: low enough at the speed of any arrival. */
+const HOME_SURE = 40000;
 /** From the turn of a half circle and its settling to the start of a burn (s). */
 const homeLead = (f: Flight): number => soonLead(Math.PI, 0, slowness(f)) + 30;
 /** About the planet, on a path that comes down from the distance of a moon: too high up for the plans from an orbit. */
@@ -192,7 +227,11 @@ function homePlanned(f: Flight): boolean {
   if (node.returnPlan || setsOut(node, PRIMARY)) return true;
   if (node.capture || node.departure || node.rendezvous || !maneuverUntouched(node)) return false;
   const after = plannedOrbit(node);
-  return after.bodyId === PRIMARY.id && after.energy < 0 && fromAfar(after) && comesHome(after.periapsis);
+  return (
+    after.bodyId === PRIMARY.id &&
+    comesHome(after.periapsis) &&
+    (after.energy < 0 ? fromAfar(after) : after.periapsis <= HOME_SURE)
+  );
 }
 /** 「母星へ帰る」 from a path about the Sun, or from one that leaves another planet for it. */
 function wayFromSun(
@@ -361,7 +400,7 @@ export function homeStep(f: Flight, o: OrbitState): MoonStep | null {
     const enter = followEncounter(o)?.enter;
     if (enter != null && enter - o.universalTime < (apsisPlan(o).periapsis?.time ?? 0)) return null;
   }
-  if (comesHome(home))
+  if (at || o.energy < 0 ? comesHome(home) : home !== null && staysHome(f, o))
     return step(
       'home',
       '母星へ帰る道すじに乗っています' +
@@ -544,6 +583,33 @@ function backStep(
     planned: !!f.maneuver && setsOut(f.maneuver, planet)
   };
 }
+/**
+ * Beside the circle: a wide ellipse at a planet whose air can bring it down afterwards. Null where there is nothing to
+ * choose: about a moon, past the lowest point, or while the way there hits the air.
+ */
+export function ellipseStep(f: Flight, o: OrbitState): MoonStep | null {
+  const at = satelliteById(o.bodyId);
+  if (!at || at.parent !== SUN.id || !hasAir(at) || f.landed || !(o.energy >= 0)) return null;
+  if (o.vertical >= 0 || o.periapsis < clearHeight(at)) return null;
+  const need = ellipseDeltaV(o, WIDE * at.sphereOfInfluence),
+    round = captureNeed(o);
+  if (!(need > 0.5) || round === null) return null;
+  return {
+    kind: 'ellipse',
+    moon: at,
+    name: named(NAMES.ellipse[0], at),
+    action: named(NAMES.ellipse[1], at),
+    refusal: canControl(f) ? engineRefusal(f, need, true) : 'この機体は操縦できません',
+    note:
+      'Δv 約 ' +
+      Math.ceil(need) +
+      ' m/s（まるい軌道なら 約 ' +
+      Math.round(round) +
+      ' m/s）。そのあと「大気ブレーキ」で低くできます',
+    arrival: null,
+    planned: !!f.maneuver?.capture && !f.maneuver.complete
+  };
+}
 /** What comes next on the way to a moon and back, from orbit `o`; `goal`: where a departure is to go. */
 export function moonStep(f: Flight, o: OrbitState, wish: Satellite = MOON): MoonStep {
   const goal = nextStop(o, wish),
@@ -575,7 +641,7 @@ export function moonStep(f: Flight, o: OrbitState, wish: Satellite = MOON): Moon
               : corrects(node, moon)
             : kind === 'return' && moon.parent === SUN.id
               ? setsOut(node, PRIMARY)
-              : !!node[kind === 'return' ? 'returnPlan' : kind])
+              : !!node[kind === 'return' ? 'returnPlan' : 'capture'])
     });
   if (at) {
     const closed = circlesMoon(o),
@@ -596,7 +662,19 @@ export function moonStep(f: Flight, o: OrbitState, wish: Satellite = MOON): Moon
       return o.periapsis < clearHeight(moon)
         ? step('return', tooLow)
         : o.radius > FAR_OUT * moon.radius || o.body.radius + o.apoapsis > FAR_OUT * moon.radius
-          ? step('return', '遠点が高すぎます。もっと低い、まるい軌道から出てください')
+          ? hasAir(moon) && canControl(f)
+            ? {
+                ...step(
+                  'return',
+                  '',
+                  '母星へは、もっと低い、まるい軌道から出ます。大気ブレーキなら、少ないΔvで遠点（今 ' +
+                    altitudeText(o.apoapsis) +
+                    '）を下げられます'
+                ),
+                action: '大気ブレーキで遠点を下げる',
+                air: true
+              }
+            : step('return', '遠点が高すぎます。もっと低い、まるい軌道から出てください')
           : windowStep(f, o, PRIMARY, 'return', step);
     if (closed)
       return step(
@@ -786,6 +864,12 @@ export function moonStepNode(
       return planetDepartureNode(f, o, PRIMARY, homeLead(f));
     if (kind === 'correction') return correctionNode(f, o, goal);
     if (kind === 'capture') return captureNode((plan = lunarCapturePlan(f, dv => burnAcross(f, dv))), f);
+    if (kind === 'ellipse') {
+      const at = satelliteById(o.bodyId);
+      if (!at) throw Error('惑星の重力圏へ入ってから計画してください');
+      plan = lunarCapturePlan(f, dv => burnAcross(f, dv), WIDE * at.sphereOfInfluence);
+      return captureNode(plan, f);
+    }
     if (kind === 'return') {
       if (!satelliteById(o.bodyId)) return comeDownNode(f, o);
       const search = {

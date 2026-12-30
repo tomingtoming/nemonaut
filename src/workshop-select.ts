@@ -1,6 +1,7 @@
 import {partName} from './shape-names.js';
 import * as T from 'three';
 import {poseSolarWing} from './solar-wing-visual.js';
+import {showGrains} from './light-parts.js';
 import {isFolded} from './solar-wings.js';
 import {equipmentSwitches, isEquipmentKey} from './part-settings.js';
 // Workshop selection and inspector: selecting a part, the edit
@@ -184,6 +185,7 @@ export function applySetting(
         const o = objects.get(p.id);
         if (o) syncCargoVisual(o, p, spec(p));
       }
+    if (key === 'fuelLoad') for (const p of state.parts) showGrains(objects.get(p.id), p.fuelLoad ?? 1);
     if (key === 'solarOpen')
       for (const p of state.parts) {
         const wing: unknown = objects.get(p.id)?.userData.solarWing;

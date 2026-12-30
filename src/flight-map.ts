@@ -1,4 +1,5 @@
 import {craftStop, nextStop, OWN} from './map-round.js';
+import {chooseWorld} from './light-goal.js';
 import {setTargetMoon, targetMoon, targetMoonOrbit} from './moon-target.js';
 import {
   BODIES,
@@ -392,6 +393,7 @@ export function mountFlightMap(
       yaw = view.yaw;
       pitch = view.pitch;
     }
+    if (!passing) chooseWorld(key);
     // A world is a place to go to: its card says how.
     const moon = satelliteById(key);
     openPlace(moon && {kind: 'body', id: moon.id}, passing);
@@ -850,6 +852,7 @@ export function mountFlightMap(
       choices = [];
     }
     if (!passing) matchPlane();
+    if (!passing && to?.kind === 'body') chooseWorld(to.id);
     draw();
   };
   placePlan.onclick = () => {
@@ -859,7 +862,7 @@ export function mountFlightMap(
     draw();
   };
   placeHome.onclick = () => {
-    homeNote = moonWay.make(true, 'return');
+    homeNote = moonWay.make(true, moonWay.home()?.kind ?? 'return');
     draw();
   };
   placeFocus.onclick = () => {
@@ -872,9 +875,12 @@ export function mountFlightMap(
   const moonGoal = (): (WarpPoint & {label: string}) | null => {
     const leaving = getFlight()?.landed ? null : leavingWarp(orbitNow());
     if (leaving) return {label: edgeWords(orbitNow().body).warp, ...leaving};
-    const step = moonWay.step(),
+    const next = moonWay.step(),
+      // (On the way home round the Sun the next edge is that of home.)
+      home = next?.arrival == null ? moonWay.home() : null,
+      step = home?.arrival == null ? next : home,
       arrival = step?.arrival,
-      about = (text: string) => named(text, step?.moon);
+      about = (text: string) => namedPlace(text, step === home ? PRIMARY : step?.moon);
     return arrival == null
       ? null
       : {

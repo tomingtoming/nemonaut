@@ -5,7 +5,7 @@
 // has (maneuver.ts previews it and maneuver-node.ts fixes it). Pure: no DOM, no flight state.
 import {coastDrift} from './coast-orbit.js';
 import {bodyOrbitState, type OrbitState} from './celestial.js';
-import {apsisPlan, radiusPassTimes, surfaceImpactTime} from './orbit-plan.js';
+import {AFTER_EXIT, apsisPlan, radiusPassTimes, sphereExitTime, surfaceImpactTime} from './orbit-plan.js';
 import type {ManeuverComponents, ManeuverLocation} from './maneuver.js';
 import {ascentPlane} from './ascent-plane.js';
 import {orbitalBasis} from './orbital-basis.js';
@@ -177,14 +177,14 @@ export function leastLead(angle: number, burnSeconds: number, slowness = 5): num
 /** The schedule an operation starts with on this orbit (MechJeb's defaults; never "now"). */
 export function defaultSchedule(operation: PlannerOperation, o: OrbitState): PlannerSchedule {
   const plan = apsisPlan(o),
-    impact = surfaceImpactTime(o),
+    impact = Math.min(surfaceImpactTime(o), sphereExitTime(o)),
     reachable = (time: number | null | undefined) =>
       typeof time === 'number' && Number.isFinite(time) && time < impact;
   if (operation === 'plane') return 'cheaper';
   if (operation === 'inclination')
     return planeCrossings(o, NORTH)?.nodes.some(n => n.epoch !== null) ? 'cheaper' : 'soon';
   if (operation === 'apoapsis')
-    return o.periapsis >= 0 && reachable(plan.periapsis?.time) && plan.kind === 'ellipse'
+    return o.periapsis >= 0 && reachable(plan.periapsis?.time) && plan.kind !== 'circular'
       ? 'periapsis'
       : 'soon';
   return plan.kind === 'ellipse' && reachable(plan.apoapsis?.time) ? 'apoapsis' : 'soon';
@@ -199,17 +199,20 @@ export function scheduleAvailability(
 ): Record<PlannerSchedule, string> {
   const plan = apsisPlan(o),
     impact = surfaceImpactTime(o),
+    exit = sphereExitTime(o),
     apsis = (key: 'apoapsis' | 'periapsis') =>
       plan.kind === 'circular'
         ? 'ほぼ円軌道のため遠点・近点が定まりません'
-        : plan.kind !== 'ellipse'
+        : plan.kind !== 'ellipse' && !(key === 'periapsis' && plan.kind === 'escape' && plan.periapsis?.time)
           ? 'この軌道には次の遠点・近点がありません'
           : key === 'periapsis' && o.periapsis < 0
             ? '近点は地表の下にあります'
             : !(typeof plan[key]?.time === 'number' && (plan[key]?.time ?? Infinity) < impact) ||
                 (o.periapsis < 0 && plan[key]?.time === 0)
               ? '地表に落ちた後になります'
-              : '',
+              : (plan[key]?.time ?? Infinity) >= exit
+                ? AFTER_EXIT
+                : '',
     nodes = nodeTimes(o, reference),
     crossing = (found: readonly unknown[]) =>
       found.length
@@ -327,21 +330,20 @@ export function plannerPlan(o: OrbitState, request: PlannerRequest): PlannerPlan
     refusal = scheduleAvailability(o, (request.operation === 'plane' && request.targetNormal) || NORTH)[
       request.schedule
     ];
-  if (o.energy >= 0)
-    throw Error(
-      '脱出軌道では予約できません。操作を「手動」、噴射地点を「今すぐ（向きがそろい次第）」にしてください'
-    );
   if (turning) {
     // Without a target there is nothing to have nodes with: planePlan asks for one.
     if (refusal && !(request.operation === 'plane' && !request.targetNormal))
       throw Error(refusal + (refusal === EQUATORIAL ? '。噴射時刻を「できるだけ早く」にしてください' : ''));
     return planePlan(o, request, lead);
   }
+  if (refusal === AFTER_EXIT) throw Error(refusal);
   if (refusal)
     throw Error(
       refusal +
         '。噴射時刻を' +
-        (request.schedule === 'apoapsis' || o.periapsis >= 0 ? '「できるだけ早く」' : '「次の遠点」') +
+        (request.schedule === 'apoapsis' || o.periapsis >= 0 || o.energy >= 0
+          ? '「できるだけ早く」'
+          : '「次の遠点」') +
         'にしてください'
     );
   // Where and how fast the craft is at the burn: radius, speed, and the flight path angle's sine and cosine.
@@ -382,6 +384,7 @@ export function plannerPlan(o: OrbitState, request: PlannerRequest): PlannerPlan
       time = next;
     } else time = lead;
     if (time >= surfaceImpactTime(o)) throw Error('噴射の前に地表へ落ちます。すぐに手動で噴射してください');
+    if (time >= sphereExitTime(o)) throw Error(AFTER_EXIT);
     const there = coasted(o, time);
     location = {universalTime: now + time};
     radius = there.radius;

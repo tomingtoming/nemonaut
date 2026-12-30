@@ -189,6 +189,7 @@ body[data-transit]{cursor:progress}
 /* The world fills the window; the top bar, the palette, the inspector and the tools float over it. */
 body>main{position:fixed;inset:0;display:block;height:100dvh}
 #viewport{position:absolute;inset:0;overflow:hidden;background:#1a242c}
+#lightVeil{position:absolute;inset:0;background:#fdfcf8;opacity:0;visibility:hidden;pointer-events:none}
 #scene{width:100%;height:100%;display:block;outline:none}
 body>header{position:fixed;inset:0 0 auto 0;z-index:8;height:var(--bar-h);display:flex;align-items:center;gap:var(--s3);padding:0 var(--edge-r) 0 var(--edge-l);background:linear-gradient(#080e12f2,#080e12cc);border-bottom:1px solid var(--line)}
 body.flying>header{background:none;border:0;pointer-events:none}
@@ -2495,6 +2496,8 @@ body:is(.flying,.at-center) :is(#firstChoice,#firstLine,#firstMark,#partRow){dis
 #firstMark::before{content:'';position:absolute;inset:0;border:3px solid #ffd257;border-radius:50%;box-shadow:0 0 0 2px #0008,0 0 14px #ffd25788;animation:firstMark 1.3s ease-in-out infinite}
 #firstMark::after{content:attr(data-say);position:absolute;left:42px;top:50%;transform:translateY(-50%);white-space:nowrap;color:#ffd257;font-weight:700;font-size:var(--t-sm);text-shadow:0 0 4px #000,0 0 4px #000}
 @keyframes firstMark{50%{transform:scale(1.35);opacity:.55}}
+.partcard.justCome{border-color:#ff9fc0;box-shadow:0 0 0 1px #ff9fc055,0 0 14px #ff7fae66}
+.broughtHome{margin:8px 0;padding:8px 10px;border-left:2px solid #ff9fc0;background:#ff9fc014;color:#ffd9e6}
 .partcard.nextPart{border-color:#ffd257;box-shadow:0 0 0 2px #ffd25766}
 #buildSteps>#firstCall{padding:5px 10px;background:transparent;border-color:transparent;color:var(--accent-hi);font-weight:700}
 #partRow{position:absolute;left:0;top:0;z-index:3;display:flex;gap:2px;padding:3px;background:var(--surface-panel);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--shadow-panel);white-space:nowrap}

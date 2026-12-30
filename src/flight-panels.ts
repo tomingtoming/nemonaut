@@ -8,6 +8,7 @@ import {mountManeuverPanel} from './maneuver-panel.js';
 import {mountOrbitalAscent} from './orbital-ascent-panel.js';
 import {mountRocketLanding} from './rocket-landing-panel.js';
 import {mountCruisePanel} from './cruise-panel.js';
+import {mountLightPanel} from './light-panel.js';
 import {mountRunwayPanel} from './runway-panel.js';
 import {mountFlightPause} from './flight-pause.js';
 import {mountDockingWindow} from './docking-window.js';
@@ -63,6 +64,7 @@ export type FlightPanels = {
   orbitalPanel: ReturnType<typeof mountOrbitalAscent>;
   landingPanel: ReturnType<typeof mountRocketLanding>;
   cruisePanel: ReturnType<typeof mountCruisePanel>;
+  lightPanel: ReturnType<typeof mountLightPanel>;
   flightPause: ReturnType<typeof mountFlightPause>;
   dockingWindow: ReturnType<typeof mountDockingWindow>;
   ascentPanel: ReturnType<typeof mountAscentPanel>;
@@ -107,9 +109,10 @@ function toNormalSpeed(why: string): void {
  * orbital ascent stop, held keys are dropped, and time returns to normal speed.
  */
 export function beforePartOperation(): void {
-  const {maneuverPanel, orbitalPanel, landingPanel} = flightPanels();
+  const {maneuverPanel, orbitalPanel, landingPanel, lightPanel} = flightPanels();
   maneuverPanel.stop('部品操作');
   landingPanel.stop('部品操作');
+  lightPanel.stop('部品操作');
   orbitalPanel.stop('部品操作');
   keys.clear();
   toNormalSpeed('通常速度へ：部品操作');
@@ -226,6 +229,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
         orbitalPanel.stop(OTHER_PILOT);
         landingPanel.stop(OTHER_PILOT);
         cruisePanel.stop(OTHER_PILOT);
+        lightPanel.stop(OTHER_PILOT);
         keys.clear();
         toNormalSpeed('通常速度へ：自動噴射を開始');
       }
@@ -247,6 +251,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
         maneuverPanel.stop(OTHER_PILOT);
         landingPanel.stop(OTHER_PILOT);
         cruisePanel.stop(OTHER_PILOT);
+        lightPanel.stop(OTHER_PILOT);
         keys.clear();
         toNormalSpeed('通常速度へ：自動投入を開始');
       }
@@ -267,6 +272,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
         maneuverPanel.stop(OTHER_PILOT);
         orbitalPanel.stop(OTHER_PILOT);
         cruisePanel.stop(OTHER_PILOT);
+        lightPanel.stop(OTHER_PILOT);
         keys.clear();
         toNormalSpeed('通常速度へ：自動着陸を開始');
       }
@@ -279,7 +285,20 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
       maneuverPanel.stop(OTHER_PILOT);
       orbitalPanel.stop(OTHER_PILOT);
       landingPanel.stop(OTHER_PILOT);
+      lightPanel.stop(OTHER_PILOT);
       toNormalSpeed('通常速度へ：自動操縦を開始');
+    }
+  });
+  const lightPanel = mountLightPanel(document, () => (state.atCenter ? null : state.flight), {
+    sync: () => {
+      if (state.flight) hooks.syncFlightControls();
+    },
+    claim: () => {
+      maneuverPanel.stop(OTHER_PILOT);
+      orbitalPanel.stop(OTHER_PILOT);
+      landingPanel.stop(OTHER_PILOT);
+      cruisePanel.stop(OTHER_PILOT);
+      keys.clear();
     }
   });
   const flightPause = mountFlightPause(document, {
@@ -394,6 +413,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     orbitalPanel,
     landingPanel,
     cruisePanel,
+    lightPanel,
     flightPause,
     dockingWindow,
     ascentPanel,

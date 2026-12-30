@@ -21,7 +21,8 @@ export const HERO_PATTERN = {
   bayX: 10,
   bayZ: 11,
   lit: 12,
-  cabin: 13
+  cabin: 13,
+  grain: 14
 } as const;
 
 type Finish = readonly [
@@ -119,7 +120,9 @@ export const HERO_FINISHES: readonly Finish[] = [
   ['hair', [0.024, 0.017, 0.013], 0, 0.6, 0, 0, 0],
   ['shirt', [0.62, 0.64, 0.67], 0, 0.88, 0, HERO_PATTERN.cabin, 0],
   ['navy', [0.02, 0.028, 0.06], 0, 0.88, 0, HERO_PATTERN.cabin, 0],
-  ['overall', [0.4, 0.115, 0.022], 0, 0.88, 0, HERO_PATTERN.cabin, 0]
+  ['overall', [0.4, 0.115, 0.022], 0, 0.88, 0, HERO_PATTERN.cabin, 0],
+  // Grains that glow by themselves.
+  ['grain', [0.9, 0.012, 0.004], 0, 0.42, 0, HERO_PATTERN.grain, 0]
 ];
 
 /** The tables as uniform arrays: (colour, metalness) and (roughness, brushing, pattern, grime) per finish. */
@@ -196,6 +199,15 @@ export const HERO_PATTERN_FRAGMENT = /* glsl */ `
     vec2 turn = vec2(dot(dFdx(pp.xz), vec2(-pp.z, pp.x)), dot(dFdy(pp.xz), vec2(-pp.z, pp.x))) / max(radius * radius, 1e-5);
     slope += width * 0.1 * cos(phase) * side * count * 0.5 * turn * show;
     roughnessFactor += 0.1 * (1.0 - show);
+  } else if (partDetail.z > 13.5) {
+    // Grains side by side, each with its own light, deep red. (On a wreck its colour is taken down, and the light with it.)
+    vec2 q = flatUv / vec2(0.0085, 0.0074);
+    q.x += 0.5 * mod(floor(q.y), 2.0);
+    vec3 lot = fract(sin(vec3(dot(floor(q), vec2(12.9898, 78.233)), dot(floor(q), vec2(39.346, 11.135)), dot(floor(q), vec2(73.156, 52.235)))) * 43758.5453);
+    float off = length(fract(q) - 0.5 - 0.22 * (lot.xy - 0.5)), wide = 0.3 + 0.16 * lot.z, show = clamp(0.005 / px - 0.5, 0.0, 1.0),
+      each = (1.0 - smoothstep(0.35 * wide, wide, off)) * (0.25 + 1.5 * lot.z * lot.z), pile = 0.35 + 1.3 * cloud.g;
+    totalEmissiveRadiance += vHeroSurface.rgb * diffuse * 1.35 * mix(0.42, each, show) * pile * (1.0 - 0.8 * vPartTone.y);
+    diffuseColor.rgb *= vec3(0.22, 0.6, 0.6);
   } else if (partDetail.z > 12.5) {
     // Pilot and seat, in the light of the instruments: nothing by day, at night all there is to see of them.
     totalEmissiveRadiance += min(vHeroSurface.rgb, 0.35) * vec3(0.12, 0.19, 0.14);

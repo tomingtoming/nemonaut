@@ -7,6 +7,7 @@ import {makeSurfaceHinge} from './surface-hinge.js';
 import {fitSpoilers, trackFlap, updateWingVisual} from './wing-spoilers.js';
 import {flapSetting} from './aero.js';
 import {fitTurbofan} from './turbofan-visuals.js';
+import {fitLightParts, updateLightParts} from './light-parts.js';
 import {disposeFlex} from './engine-flex.js';
 import {fitActuators} from './actuators.js';
 import {wearHistoryOf} from './flown-show.js';
@@ -762,6 +763,7 @@ export function makePartVisual(
     upward = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y >= 0;
   fitSpoilers(o, visual, p, upward);
   fitTurbofan(o, visual);
+  if (spec(p).grains) fitLightParts(o, visual, state.flight ? 1 : (p.fuelLoad ?? 1));
   // Lane C.
   if (craft) {
     dressPart(visual, p, craft);
@@ -878,6 +880,18 @@ function alongHinge(hinge: T.Group, visual: T.Object3D, axis: number[]): T.Objec
   visual.position.applyQuaternion(frame.quaternion.clone().invert());
   frame.add(hinge);
   return frame;
+}
+/** The wheels of a drive that pushes with light and the grains in its tank, as the flight `f` stands. */
+export function updateLight(o: T.Object3D | undefined, f: Flight, p: FlightPart) {
+  const d = spec(p);
+  if (!o || !d.grains) return;
+  const whole = !f.crashed && !f.thermal.get(p.id)?.failed;
+  updateLightParts(
+    o,
+    f.universalTime,
+    whole ? (f.engineThrust.get(p.id) ?? 0) / (d.thrust || 1) : 0,
+    whole ? (f.fuel.get(p.id) ?? 0) / (d.fuel || 1) : 0
+  );
 }
 /** Spoiler panels and the flaps' Fowler travel as the flight `f` stands (wing-spoilers.ts). */
 export function updateWingSurfaces(o: T.Object3D | undefined, f: Pick<Flight, 'spoilers' | 'flapPosition'>) {

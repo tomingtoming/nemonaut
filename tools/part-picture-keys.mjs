@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {PARTS} from '../dist/catalog.js';
+import {HIDDEN_PARTS} from '../dist/kompeito.js';
 import {hasTwoLevels, partModelUrl} from '../dist/hero-parts.js';
 import {SHAPE_CARDS} from '../dist/shape-cards.js';
 import {buildSkin} from '../dist/shape-mesh.js';
@@ -16,7 +17,7 @@ const short = (...values) => {
 /** @returns {Record<string, string>} by the name of the file, without its ending. */
 export function pictureKeys() {
   const keys = {},
-    shown = Object.entries(PARTS).filter(([, d]) => !d.hidden),
+    shown = Object.entries(PARTS).filter(([type, d]) => !d.hidden || HIDDEN_PARTS.has(type)),
     // (The parts of a category share a scale.)
     sizes = Map.groupBy(Object.entries(PARTS), ([, d]) => d.cat);
   for (const [type, d] of shown) {

@@ -1,6 +1,7 @@
 // Esc in flight: the flight stands still and the ways on lie in the middle of the screen, as in KSP. The way back to the
 // hall comes with the world as it was before the departure (launch-ui.ts requestRevert). No import-time side effects.
 import {state} from './app-state.js';
+import {backWay} from './blast-aftermath.js';
 import {flightPanels} from './flight-panels.js';
 import {
   canRestart,
@@ -65,6 +66,8 @@ function ways(): Way[] {
     run: () => requestRestart(),
     refused
   });
+  const undo = backWay();
+  if (undo) list.push({id: 'menuBeforeBlast', ...undo});
   if (!practice)
     list.push({
       id: 'menuKeep',

@@ -98,7 +98,7 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
     make.blur();
   };
   home.onclick = () => {
-    homeFailed = door.make(true, 'return');
+    homeFailed = door.make(true, door.home()?.kind ?? 'return');
     home.blur();
   };
   fast.onclick = () => {

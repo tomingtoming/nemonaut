@@ -1,6 +1,7 @@
 // Can this design reach orbit from the launch pad? A rule of thumb for the workshop, from the home planet's
 // own figures: the speed change of an ascent without losses, plus what gravity and the air take from a
 // real one. No scene, no DOM; needs the loaded physics engine for the drag of the body.
+import {carriesLight} from './kompeito.js';
 import {PLANET} from './planet.js';
 import {PRIMARY_ROTATION_RATE} from './surface-frame.js';
 import {spec} from './catalog.js';
@@ -62,7 +63,7 @@ export interface OrbitCapability {
  * pad, or has no control part or no rocket stage.
  */
 export function orbitCapability(parts: readonly FlightPart[], environment: string): OrbitCapability | null {
-  if (environment !== 'land' || !parts.some(p => spec(p).control)) return null;
+  if (environment !== 'land' || !parts.some(p => spec(p).control) || carriesLight(parts)) return null;
   const stages = stagePerformance(parts, undefined, null, {rocketOnly: true});
   if (!stages.length) return null;
   const need = orbitDeltaV(),

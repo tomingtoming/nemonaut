@@ -1,5 +1,6 @@
 // What a shaped part is called: a tank, a nose, a rudder, read from its shape. Every other part has its
 // catalogue name.
+import {HIDDEN_PARTS} from './kompeito.js';
 import {spec} from './catalog.js';
 import type {CoverForm, CutRole, Shaped, ShellForm} from './shape.js';
 
@@ -21,7 +22,13 @@ export const COVER_NAMES: Readonly<Record<CoverForm, string>> = {
   duct: '配線ダクト',
   strake: 'ストレーキ'
 };
+let earned = (): boolean => true;
+/** Whether the player has earned the parts nobody is told of: a craft of someone else's may have them (kompeito.ts). */
+export function askEarned(test: () => boolean): void {
+  earned = test;
+}
 export function partName(part: Shaped): string {
+  if (HIDDEN_PARTS.has(part.type) && !earned()) return '見たことのない部品';
   const d = spec(part),
     {shape} = d;
   if (!shape) return d.name;

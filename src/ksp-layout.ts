@@ -113,6 +113,10 @@ export function flightStageFigures(
     stages
   };
 }
+/** From this Δv (m/s) on it is told in km/s: seven digits have no room. */
+const FAR = 1e6,
+  deltaVText = (dv: number): string =>
+    Math.round(dv < FAR ? dv : dv / 1000).toLocaleString('en-US') + (dv < FAR ? ' m/s' : ' km/s');
 function showFlightFigures(
   parts: readonly StackPart[],
   flight: StackFlight,
@@ -122,17 +126,17 @@ function showFlightFigures(
   for (const [stage, {figures}] of gauges) {
     if (!figures) continue;
     const p = stages.get(stage);
-    setText(
-      figures.deltaV,
-      'Δv ' + (p?.dv == null ? '—' : Math.round(p.dv).toLocaleString('en-US')) + ' m/s'
-    );
+    setText(figures.deltaV, 'Δv ' + (p?.dv == null ? '— m/s' : deltaVText(p.dv)));
     setText(
       figures.thrust,
-      'TWR ' + (p ? p.twr.toFixed(2) : '—') + ' · ' + (p?.time == null ? '—' : formatDuration(p.time))
+      'TWR ' +
+        (p ? p.twr.toFixed(2) : '—') +
+        ' · ' +
+        (p?.time == null ? '—' : p.time < 36000 ? formatDuration(p.time) : Math.floor(p.time / 3600) + '時間')
     );
   }
   const sum = document.getElementById('stageTotal');
-  if (sum) setText(sum, total === null ? '—' : Math.round(total).toLocaleString('en-US') + ' m/s');
+  if (sum) setText(sum, total === null ? '—' : deltaVText(total));
 }
 function chuteWord(flight: StackFlight, id: string): string {
   const status = flight.chutes.get(id)?.status;
@@ -376,7 +380,7 @@ export function renderStageStack(
         '設定した搭載燃料で順番に燃焼・分離した参考値。重力・空気抵抗の損失は含みません。Δvは真空、TWRは母星地表重力9.81 m/s²基準。地＝海面推力、空＝真空推力。';
       const dv = rockets.get(slot.stage);
       for (const text of [
-        ...(dv === undefined ? [] : ['Δv ' + Math.round(dv) + ' m/s']),
+        ...(dv === undefined ? [] : ['Δv ' + (dv < FAR ? Math.round(dv) + ' m/s' : deltaVText(dv))]),
         Math.abs(perf.seaTwr - perf.twr) > 0.01
           ? 'TWR 地' + perf.seaTwr.toFixed(2) + ' / 空' + perf.twr.toFixed(2)
           : 'TWR ' + perf.twr.toFixed(2)

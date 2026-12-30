@@ -25,6 +25,7 @@ import {flightPrompt, flightAlerts} from './flight-prompt.js';
 import {heatClock, hotGround} from './heat-clock.js';
 import {soundingAlert} from './sounding-text.js';
 import {hasPoweredWheel} from './vessel-controls.js';
+import {fuelLeft} from './light-drive.js';
 import {flightGuidePrompt, hasDriven, noneFed} from './flight-flow-ui.js';
 import {mountPhoneUi} from './phone-ui.js';
 import {mountFlightReadouts, autopilotFlying} from './flight-readouts.js';
@@ -324,7 +325,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       landed: f.landed,
       crashed: f.crashed,
       thrust,
-      fuelRatio: f.fuelRatio,
+      fuelRatio: fuelLeft(f),
       heat: said ? 'ok' : (f.heat?.state ?? 'ok'),
       clock: said ? null : clock,
       entry: entryHeat(f),

@@ -4,7 +4,7 @@
 // nothing. Also the door to the automatic burn for callers outside its window (the map panel).
 import {formatDuration} from './orbit-plan.js';
 export interface AutopilotStatus {
-  id: 'ascent' | 'burn' | 'turn' | 'landing' | 'cruise' | 'docking';
+  id: 'ascent' | 'burn' | 'turn' | 'landing' | 'cruise' | 'docking' | 'light';
   /** As the player knows it, e.g. '自動投入'. */
   name: string;
   /** What it is doing now, e.g. '重力ターン'. */

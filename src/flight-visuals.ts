@@ -28,6 +28,7 @@ import {
   updateStrutVisual,
   updateRCSVisual,
   updateScrewVisual,
+  updateLight,
   updateWingSurfaces,
   skinSurroundings
 } from './part-visuals.js';
@@ -122,6 +123,7 @@ export function updateDebrisVisuals(root: Flight, now: number) {
       if (o.userData.hinge) o.userData.hinge.rotation.x = f.deflections.get(id) || 0;
       updateWingSurfaces(o, f);
       updateFan(o, f, id);
+      if (cp) updateLight(o, f, cp);
       if (o.userData.gimbal) {
         const g = drawnGimbal(o, f.gimbals.get(id));
         setGimbal(o.userData.gimbal, g?.x || 0, g?.z || 0);

@@ -102,7 +102,9 @@ const TWO_LEVELS: ReadonlySet<string> = new Set([
   'rungs',
   'rungsShort',
   'whipAntenna',
-  'cameraMast'
+  'cameraMast',
+  'lightDrive',
+  'kompeitoTank'
 ]);
 export const hasTwoLevels = (model: string): boolean => TWO_LEVELS.has(model);
 /** Path of the model a part starts with: the light level where there is one. */

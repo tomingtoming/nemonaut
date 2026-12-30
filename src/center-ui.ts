@@ -30,6 +30,7 @@ import {keys} from './flight-shared.js';
 import {flightPanels, partWindowPanels} from './flight-panels.js';
 import {endFlight} from './flight-lifecycle.js';
 import {parkFlight, persistWorkspace} from './workspace-ui.js';
+import {offerBack} from './blast-aftermath.js';
 import {restoreFlight} from './quick-save.js';
 import {finishPractice} from './launch-ui.js';
 import {transit} from './transition-veil.js';
@@ -96,6 +97,7 @@ function refreshHistory() {
 export function refreshCenter() {
   flightPanels().deliveryPanel.update();
   refreshHistory();
+  offerBack();
   $('#centerTime', 'p').textContent = formatUniversalTime(state.universalTime) + ' · 共通時刻は停止中';
   let designCount = 0,
     libraryError = false;

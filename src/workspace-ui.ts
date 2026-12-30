@@ -42,7 +42,7 @@ export function flightRecord() {
   const recorded = currentFlight();
   // Saves resume no autopilot: they are recorded as stopped, with the
   // vessel's own settings, and named so the restore can say they did not resume.
-  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel} = flightPanels(),
+  const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, lightPanel} = flightPanels(),
     meta: SavedFlightMeta = {
       name: recorded.vesselName || state.activeFlightName || $('#craftName', 'input').value,
       worldHistory: state.parkedWorld?.history ?? []
@@ -54,6 +54,7 @@ export function flightRecord() {
         orbitalPanel.release(),
         landingPanel.release(),
         cruisePanel.release(),
+        lightPanel.release(),
         dockingPilot.release()
       ],
       () => saveFlight(recorded, meta)
@@ -67,6 +68,7 @@ export function parkFlight() {
     state.parkedWorld = worldFromFlight(flightRecord());
   }
   flightPanels().cruisePanel.stop('');
+  flightPanels().lightPanel.stop('');
   dockingPilot.stop('cancelled');
   keys.clear();
   physicsClock.reset();

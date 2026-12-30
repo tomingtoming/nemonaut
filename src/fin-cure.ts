@@ -214,7 +214,8 @@ export function* cureOf(parts: readonly FlightPart[]): Generator<undefined, Cure
       const {isp = 0, ispSeaLevel = 0} = spec(typeOnly(type));
       return ispSeaLevel > 0.7 * isp;
     };
-  if (engine)
+  // (Lane E: what pushes with light is no weaker or stronger than another: nothing is offered for it.)
+  if (engine && !spec(engine).grains)
     for (const {type} of choicesFor(parts, engine.id)
       .filter(c => thrust(c.type) < thrust(engine.type))
       // (One made for space burns badly down here: those come last.)

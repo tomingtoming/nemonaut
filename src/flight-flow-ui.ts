@@ -4,7 +4,12 @@
 // menu. The texts and decisions come from flight-guide.ts and flight-result.ts; this module samples the
 // flight four times a second and owns the three elements (#flightGoal, #flightResult, #restartFlight).
 // Plain structure from existing classes: the look belongs to the stylesheets.
+import {carriesLight} from './kompeito.js';
+import {homeLine} from './kompeito-ui.js';
 import {canRevert, KEEP, RECOVER, REVERT, revertButton} from './flight-menu.js';
+import {untilText} from './map-rows.js';
+import {turnover, turnoverWords} from './light-turnover.js';
+import {fuelLeft} from './light-drive.js';
 import {learnFrom, lessonFrom, teach, type Flown, type Lesson} from './flight-lesson.js';
 import {beginTrack, comeSoFar, fallAhead, fallsBurning, followTrack, staysUp} from './fall-ahead.js';
 import {
@@ -169,6 +174,8 @@ const doneGoals = (): Set<FirstGoal> => {
 };
 /** What this module remembers about one flight (a vessel switch or a restored save starts afresh). */
 interface Memory {
+  /** The craft carries or carried a drive that pushes with light: its flight counts beside the others. */
+  byLight?: boolean;
   startAltitude: number;
   /** Universal time at which the craft was last seen flying clear of the ground. */
   flyingAt?: number;
@@ -367,7 +374,7 @@ function followSounding(f: Flight, m: Memory): void {
     if (f.crashed && last && last.stood > 0 && m.longest === undefined) {
       try {
         m.longest = longestWork(last.moon.id, localStorage);
-        if (!state.practiceSession) keepWork(last.moon.id, last.stood, localStorage);
+        if (!state.practiceSession && !m.byLight) keepWork(last.moon.id, last.stood, localStorage);
       } catch {
         m.longest = 0;
       }
@@ -399,8 +406,8 @@ function followMilestones(f: Flight, m: Memory): void {
       place: f.landed ? placeUnder(f)?.id : undefined
     }).filter(k => !reached.has(k) && !m.given?.has(k));
   // A practice flight that begins in orbit has not earned it; any other was simply first seen there.
-  if (first && state.practiceSession) {
-    m.given = new Set(fresh);
+  if ((first && state.practiceSession) || byLight(f, m)) {
+    m.given = new Set([...(m.given ?? []), ...fresh]);
     return;
   }
   for (const k of fresh) {
@@ -462,6 +469,8 @@ function moonPath(f: Flight): GuideInput['moon'] {
     ? 'orbit'
     : 'passing';
 }
+/** Whether this flight is one of light, also after its drive is gone: it earns none of the ordinary milestones and bests. */
+const byLight = (f: Flight, m: Memory): boolean => (m.byLight ||= carriesLight(f.parts));
 /** The nose is within 25 degrees of the way back along the orbit. */
 const facesBack = (f: Flight): boolean =>
   !!f.orbit &&
@@ -564,7 +573,8 @@ function voyage(f: Flight, m: Memory): GuideInput['voyage'] {
     to = !bound ? null : bound.body.id === PRIMARY.id ? 'home' : satelliteById(bound.body.id);
   let found: GuideInput['voyage'] = null;
   if (underWay || to) {
-    const good = !!bound && goodArrival(bound),
+    // (Under light nobody waits for a window: its own button goes there. Lane F.)
+    const good = (!!bound && goodArrival(bound)) || carriesLight(f.parts),
       step = !underWay || good ? null : to === 'home' ? homeStep(f, o) : moonStep(f, o, to ?? AZUKI);
     found = {
       to,
@@ -753,6 +763,7 @@ function followGoals(f: Flight, m: Memory): Pick<GuideInput, 'first' | 'car'> {
   const kind = goalKind(f);
   if (
     !kind ||
+    byLight(f, memory(f)) ||
     state.practiceSession ||
     f.orbit?.bodyId !== 'planet' ||
     !['land', 'runway'].includes(f.environment)
@@ -1054,7 +1065,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     correcting = (m.correcting = judge(climbAim(climb), tilt, steering.heading, m.correcting) !== 'good');
   const powerless = !thrusting && !engineReady && !figures.stageAbove && !solidUnspent(f);
   // Nothing is left to burn anywhere: an open throttle is no thrust, and holds the fast time up for nothing.
-  if (powerless && f.started && f.throttle > 0 && f.fuelRatio < 0.0005 && f.parts.some(p => spec(p).thrust)) {
+  if (powerless && f.started && f.throttle > 0 && fuelLeft(f) < 0.0005 && f.parts.some(p => spec(p).thrust)) {
     f.throttle = 0;
     updateFlightControls(document, f);
   }
@@ -1181,6 +1192,9 @@ function atRest(f: Flight, m: Memory) {
 /** The hint for the prompt above the console once the craft has left the ground (ui-chrome.ts shows it). */
 export function flightGuidePrompt(f: Flight, touch: boolean): GuidePrompt | null {
   followRoll(f, memory(f));
+  // (By hand under light, towards a world: when to turn over. Lane F.)
+  const runs = flightPanels().lightPanel.active ? null : turnoverWords(turnover(f), untilText);
+  if (runs) return {key: '', text: runs, level: 'warn', first: true};
   const prompt = guidePrompt(guideInput(f, touch));
   memory(f).offered = prompt?.sight ?? null;
   return prompt;
@@ -1507,7 +1521,9 @@ export function mountFlightFlow(): void {
   momentWarp.id = 'nextMoment';
   goal.append(goalText);
   mountRunwaySign(goal, hud);
-  goal.append(goalTake, goalAction, momentWarp, goalLeave);
+  // (A trip to another world, for a craft that carries the light drive. Lane F.)
+  const {lightPanel} = flightPanels();
+  goal.append(goalTake, goalAction, lightPanel.button, momentWarp, goalLeave);
   card.id = 'flightResult';
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', '飛行の結果');
@@ -1558,7 +1574,11 @@ export function mountFlightFlow(): void {
     goalAction.blur();
     refused = why ? {text: no + '：' + why, until: performance.now() + 12000} : null;
     notify(
-      refused ? refused.text : yes + '。操縦キーを押すと、いつでも自分の操縦にもどります',
+      refused
+        ? refused.text
+        : yes +
+            (landingPanel.sheds && '。' + landingPanel.sheds) +
+            '。操縦キーを押すと、いつでも自分の操縦にもどります',
       refused ? 'warn' : undefined
     );
     refreshInstruments();
@@ -1824,6 +1844,13 @@ export function mountFlightFlow(): void {
       p.textContent = line;
       card.append(p);
     }
+    const brought = outcome.kind === 'crashed' ? null : homeLine(f);
+    if (brought) {
+      const p = document.createElement('p');
+      p.className = 'broughtHome';
+      p.textContent = brought;
+      card.append(p);
+    }
     if (outcome.figures.length) {
       const figures = document.createElement('dl');
       for (const [label, value, note] of outcome.figures) {
@@ -1936,7 +1963,7 @@ export function mountFlightFlow(): void {
       endMoonClimb(f);
     }
     const input = guideInput(f, touch),
-      status = flightPanels().cruisePanel.progress();
+      status = flightPanels().cruisePanel.progress() ?? lightPanel.progress();
     if (!m.craft || !f.failureEvents?.length)
       m.craft = input.rocket ? 'rocket' : input.aircraft ? 'aircraft' : 'other';
     // Round the Moon, and the engine out: from here on the map has the word.
@@ -1956,6 +1983,7 @@ export function mountFlightFlow(): void {
       place
     );
     showMoment(f);
+    if (lightPanel.update(f) && goal.hidden) goal.hidden = false;
     layGoal();
     // The result card: a moment after the break-up, or once the craft has been at rest for two seconds.
     const now = performance.now();
@@ -2048,15 +2076,26 @@ export function mountFlightFlow(): void {
         m.resultShown = true;
         m.endShown = outcome.kind === 'crashed';
         const former = formerOf(m);
-        if (threw && figures.distance !== undefined && figures.distance > (former.best.distance ?? 0))
+        if (
+          threw &&
+          !m.byLight &&
+          figures.distance !== undefined &&
+          figures.distance > (former.best.distance ?? 0)
+        )
           reachedAim(['far']);
-        if (threw && figures.distance !== undefined && state.lastLaunch && !state.practiceSession)
+        if (
+          threw &&
+          !m.byLight &&
+          figures.distance !== undefined &&
+          state.lastLaunch &&
+          !state.practiceSession
+        )
           keepFarthest(
             keyOf(state.lastLaunch.design.parts),
             {far: figures.distance, lean: leantBy(m, m.lateShot ?? false)},
             localStorage
           );
-        if (!state.practiceSession && m.flew && !m.orbited && f.orbit?.bodyId === 'planet')
+        if (!state.practiceSession && !m.byLight && m.flew && !m.orbited && f.orbit?.bodyId === 'planet')
           keepFlight(
             kindOfCraft(m),
             {

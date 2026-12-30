@@ -20,6 +20,9 @@ import {SUNLIGHT} from './sunlight.js';
 import {spec, typeOnly} from './catalog.js';
 import {BurstPieces, Shock, burstPuffs, fireLight, type Burst} from './burst-fx.js';
 import type {FailureEvent} from './failure-events.js';
+import {BurstShow} from './burst-show.js';
+import {blastsOf} from './grain-blast.js';
+import {GrainScatter} from './grain-scatter.js';
 import {readLivery} from './livery-plan.js';
 import {fleet} from './fleet.js';
 import type {RenderTier} from './render-quality.js';
@@ -74,6 +77,9 @@ interface Effects {
   sheath: ReentrySheath;
   pieces: BurstPieces;
   shock: Shock;
+  /** Grains that went off, and grains that only flew apart. */
+  bursts: BurstShow;
+  scatter: GrainScatter;
   /** Light of the burning engines, or of the newest explosion when that is brighter. */
   lamp: T.PointLight;
   /** The explosion's light as computed; not in the scene (every point light costs each lit pixel). */
@@ -101,10 +107,12 @@ function create(): Effects {
     sheath = new ReentrySheath(),
     pieces = new BurstPieces(tier),
     shock = new Shock(),
+    bursts = new BurstShow(tier, document.getElementById('viewport')),
+    scatter = new GrainScatter(tier),
     lamp = new T.PointLight('#ffffff', 0, 0, 2),
     flash = new T.PointLight('#ffd9a0', 0, 0, 2);
-  scene.add(particles.mesh, sheath.mesh, pieces.group, shock.mesh, lamp);
-  return {tier, particles, sheath, pieces, shock, lamp, flash};
+  scene.add(particles.mesh, sheath.mesh, pieces.group, shock.mesh, bursts.group, scatter.points, lamp);
+  return {tier, particles, sheath, pieces, shock, bursts, scatter, lamp, flash};
 }
 
 const spawn = particleSpawn(),
@@ -146,6 +154,8 @@ const smokeOf = (mesh: T.Object3D) => {
   const kind: unknown = mesh.userData.plume;
   return (typeof kind === 'string' ? SMOKE[kind] : undefined) ?? SMOKE.kerosene;
 };
+/** The light of air in the beam of a light drive. */
+const BURNING_AIR = [1, 0.88, 0.94] as const;
 const random = (from: number, to: number) => from + (to - from) * Math.random();
 
 /** Every engine plume of the flight, burning or not. */
@@ -343,6 +353,8 @@ function emitSmoke(
   }
 }
 
+/** The sun on a cloud that may stand far from the craft. */
+const burstSun = new T.Color();
 const partColors = new Map<string, readonly T.Color[]>(),
   METAL = new T.Color('#a9adb0');
 /** What the skin of a part is painted in, and bare metal. */
@@ -384,6 +396,9 @@ function showBursts(fx: Effects, flight: Flight, fresh: FailureEvent[], place: B
     burstPuffs(fx.particles, fx.tier, burst);
     fx.pieces.add(burst, place.gravity);
     fx.shock.fire(burst);
+    // (Burnt open, its grains are gone in a flash; knocked open they fly.)
+    if (spec(typeOnly(e.type))?.grains && spec(typeOnly(e.type)).fuel && e.cause !== 'thermal')
+      fx.scatter.open(at, local.fromArray(e.velocity));
     if (burst.fuel > 0) crowd.push(clock);
   }
 }
@@ -431,7 +446,8 @@ export function updateFlightEffects(flight: Flight): void {
     step = lastTime === null ? 0 : time - lastTime,
     dt = Math.min(0.1, Math.max(0, step)),
     // A warped or rewound clock: let the cloud age, emit nothing.
-    steady = step > 0 && step < 0.25;
+    steady = step > 0 && step < 0.25,
+    before = lastTime;
   fx.lamp.visible = true;
   updateWake(flight, sceneCore().scene, camera.position);
   lastTime = time;
@@ -486,17 +502,22 @@ export function updateFlightEffects(flight: Flight): void {
   for (const mesh of plumes) {
     const weight = thrust > 0 ? plumeThrust(mesh) / thrust : 0,
       jet = mesh.userData.plume === 'jet',
-      light = plumeLight(mesh);
+      // Light leaves no smoke and stirs nothing by itself. The air in its way burns white; without air a face glows red.
+      beam = mesh.userData.plume === 'light',
+      burning = beam ? 1 - plumeExpansion(pressure) : 0,
+      light = burning > 0.02 ? BURNING_AIR : plumeLight(mesh);
     mesh.updateWorldMatrix(true, false);
     nozzle.setFromMatrixPosition(mesh.matrixWorld);
     axis.setFromMatrixColumn(mesh.matrixWorld, 1).normalize().negate();
     // A jet's flame is inside its pipe: its light stays at the nozzle.
-    lampAt.addScaledVector(nozzle, weight).addScaledVector(axis, weight * mesh.scale.y * (jet ? 0.03 : 0.18));
-    dim += weight * (jet ? 0.3 : mesh.userData.plume === 'solid' ? 1.5 : 1);
+    lampAt
+      .addScaledVector(nozzle, weight)
+      .addScaledVector(axis, weight * (beam ? 4 : mesh.scale.y * (jet ? 0.03 : 0.18)));
+    dim += weight * (beam ? 0.03 + 3 * burning : jet ? 0.3 : mesh.userData.plume === 'solid' ? 1.5 : 1);
     lampColor.r += light[0] * weight;
     lampColor.g += light[1] * weight;
     lampColor.b += light[2] * weight;
-    if (steady && weight > 0 && ground && thick < 0.004 && axis.dot(up) < -0.5)
+    if (steady && !beam && weight > 0 && ground && thick < 0.004 && axis.dot(up) < -0.5)
       sweptDust(particles, fx.tier, {
         dt: dt * weight,
         up,
@@ -508,7 +529,7 @@ export function updateFlightEffects(flight: Flight): void {
         light: 0.2 + 0.8 * T.MathUtils.smoothstep(up.dot(SUNLIGHT), -0.02, 0.1)
       });
     // (A jet leaves no smoke to see: its near-clear haze was paid for in every frame and showed in none.)
-    if (steady && thick > 0.004 && !jet)
+    if (steady && thick > 0.004 && !jet && !beam)
       emitSmoke(fx, mesh, dt, weight, thick, nozzle.dot(up) - centre.dot(up) - level, speed);
   }
   // A spent solid motor smoulders: thin smoke drifts from the casing for a few seconds.
@@ -556,7 +577,14 @@ export function updateFlightEffects(flight: Flight): void {
     for (const event of vessel.failureEvents ?? []) {
       const envelope = failureEnvelope(event, time);
       if (!envelope.alive) continue;
-      const glare = event.effect === 'fuel-burst' ? fireLight(event.fuel, envelope.age) : 0;
+      // (A craft that lights a light drive in the air is gone before one has seen it burn: what is seen is the flash.)
+      const byLight = event.origin?.by === 'light' && thick > 0.0005,
+        glare =
+          event.effect === 'fuel-burst'
+            ? fireLight(event.fuel, envelope.age)
+            : byLight
+              ? 9000 * Math.exp(-4 * envelope.age)
+              : 0;
       if (glare > brightest) {
         brightest = glare;
         // (It stays behind with the fire, which the air stops.)
@@ -585,9 +613,15 @@ export function updateFlightEffects(flight: Flight): void {
   if (step > 1 || step < 0) {
     fx.pieces.clear();
     fx.shock.clear();
+    fx.scatter.clear();
   }
   fx.pieces.update(dt, air, steady && thick > 0.01 ? particles : null);
   fx.shock.update(dt, air);
+  fx.scatter.update(dt, {
+    ...{up, air, thick, gain},
+    pull: body.mu / Math.max(1, height + body.radius) ** 2,
+    pixels: pipeline.renderer.domElement.height / (2 * Math.tan((camera.fov * Math.PI) / 360))
+  });
   flash.intensity = brightest;
 
   // Re-entry: the sheath and sparks follow the highest heat flux on the vessel; parts glow by temperature.
@@ -697,6 +731,16 @@ export function updateFlightEffects(flight: Flight): void {
       lamp.intensity = flash.intensity;
     }
   }
+  const burst = fx.bursts.update({
+    ...{bursts: blastsOf(flight), time, last: before, craft: flight.pos, body, camera, gain},
+    sun: burstSun.copy(sun.color).multiplyScalar(sun.intensity * (pipeline.hdr ? 0.62 : 0.31)),
+    now: performance.now() / 1000
+  });
+  if (burst && burst.intensity > lamp.intensity) {
+    lamp.position.copy(burst.position);
+    lamp.color.setRGB(1, 1, 1);
+    lamp.intensity = burst.intensity;
+  }
   craftGlow
     .copy(lamp.color)
     .multiplyScalar(Math.min(1.1, lamp.intensity / 1600))
@@ -738,6 +782,8 @@ export function releaseFlightEffects(): void {
   effects.sheath.hide();
   effects.pieces.clear();
   effects.shock.clear();
+  effects.bursts.clear();
+  effects.scatter.clear();
   effects.lamp.intensity = 0;
   effects.flash.intensity = 0;
   // (Out of the hall: another number of lights is another program for everything in it.)

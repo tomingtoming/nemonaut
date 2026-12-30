@@ -11,6 +11,7 @@ import {keplerDrift} from './coast-orbit.js';
 import type {Flight} from './core.js';
 import {canControl, crewed, fleet} from './fleet.js';
 import {endOf, fallOf, type Fall} from './left-alone.js';
+import type {LostCraft} from './grain-blast.js';
 import {formatDuration} from './orbit-plan.js';
 import {playerName} from './player-name.js';
 import {overWater} from './surface-frame.js';
@@ -65,15 +66,21 @@ export function letGo(flown: Flight, ended: readonly LeftEnd[]): string {
     );
   return lines.join('。');
 }
-function record(v: Flight, craft: boolean): void {
+/** What grains that went off have taken (grain-blast.ts). */
+export const recordLost = (v: LostCraft): void => record(v, v.craft);
+function record(v: Pick<Flight, 'vesselId' | 'vesselName' | 'time' | 'parts'>, craft: boolean): void {
   const world = state.parkedWorld;
   if (state.practiceSession || !world || (!craft && world.history.length > ROOM)) return;
-  world.history = appendHistory({history: world.history, universalTime: v.universalTime}, 'terminate', {
-    vesselId: v.vesselId,
-    vesselName: (v.vesselName ?? '').slice(0, 80),
-    state: {time: v.time},
-    parts: v.parts
-  });
+  world.history = appendHistory(
+    {history: world.history, universalTime: Math.max(state.flight?.universalTime ?? 0, world.universalTime)},
+    'terminate',
+    {
+      vesselId: v.vesselId,
+      vesselName: (v.vesselName ?? '').slice(0, 80),
+      state: {time: v.time},
+      parts: v.parts
+    }
+  );
 }
 /** What was separated from it stays with the flown craft. */
 function remove(flown: Flight, gone: Flight): void {
