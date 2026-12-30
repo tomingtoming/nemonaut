@@ -213,7 +213,7 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}, wayAsk
     state.parts = structuredClone(next.parts);
     $('#craftName', 'input').value = next.vesselName;
     $('#environment', 'select').value = next.environment;
-    hooks.rebuild();
+    hooks.rebuild(true);
     startFlight(next);
     metrics.launch(design.parts, design.environment, practice);
     state.activeFlightName = next.vesselName;

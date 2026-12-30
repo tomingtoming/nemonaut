@@ -4849,7 +4849,9 @@
  "光る粒を持ち帰りました。組立棟の棚に、見慣れない部品が増えています": "You brought the glowing grains home. There are unfamiliar parts on the assembly building's shelf",
  "何か光るものが、機体にくっついています": "Something glowing is sticking to the craft",
  "見慣れない部品": "Unfamiliar parts",
- "光る粒がいくつか、そばを流れていきました": "A few glowing grains drifted past",
+ "光る粒がいくつか、そばを流れていきます": "A few glowing grains are drifting past",
+ "光で進むらしい": "Moves by light?",
+ "中に光る粒": "Glowing grains",
  "垂直尾翼が小さい": "Tail fin too small",
  "まっすぐ走れない": "Will not roll straight",
  "車輪が ": "Wheels point ",
@@ -6553,9 +6555,9 @@
  "これより遠くへ飛ばす変え方は、計算ではまだ見つかっていません": "No change that carries it farther has been found by reckoning yet",
  " 先（このあたりがいちばん遠い · 前は ": " away (about the farthest it gets · before: ",
  "光子ドライブ": "Light drive",
- "直径2.5 m。推力500 kN。コンペイトウの光を後ろへ放って進む。使うのは毎秒1.7 g。後ろに何も置かないこと。": "2.5 m across. Thrust 500 kN. Moves by letting the light of Kompeito out behind it. Uses 1.7 g a second. Put nothing behind it.",
+ "光る粒を入れると、後ろの面が光って進む。なぜ進むのかは、まだよく分からない。直径2.5 m・推力500 kN。使う粒は毎秒1.7 gだけ。後ろに何も置かないこと。": "Given glowing grains, its rear face lights up and it moves. Why it moves nobody quite knows yet. 2.5 m across, thrust 500 kN. Uses only 1.7 g of grains a second. Put nothing behind it.",
  "コンペイトウタンク": "Kompeito tank",
- "直径2.5 m・コンペイトウ100 kg。窓の光の高さが残り。光子ドライブにだけ供給。": "2.5 m across, 100 kg of Kompeito. The height of the glow in the windows is what is left. Feeds light drives only.",
+ "持ち帰ったのと同じ光る粒が、窓の向こうに詰まっている。どうやって増えたのかは、分からない。直径2.5 m・粒100 kg。窓の光の高さが残り。光子ドライブにだけ供給。": "Packed behind its windows are glowing grains like those brought home. How they came to be so many nobody knows. 2.5 m across, 100 kg of grains. The height of the glow in the windows is what is left. Feeds light drives only.",
  "光るつぶ": "Glowing grains",
  "光で進む": "Moved by light"
 }

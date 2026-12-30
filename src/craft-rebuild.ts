@@ -48,7 +48,7 @@ const madeFrom = new WeakMap<T.Object3D, Recipe>(),
 export const spoil = (o: T.Object3D | undefined): void => void (o && madeFrom.delete(o));
 /** For every part all that its object depends on, but for its fittings (dress.ts) and its place in the row. */
 function recipes(parts: readonly FlightPart[], craft: Dresser | null, beside: boolean): Map<string, Recipe> {
-  const around = surroundAll(parts, beside),
+  const around = surroundAll(parts, beside, craft),
     // (When it fires says nothing of how it looks.)
     own = new Map(parts.map(p => [p.id, JSON.stringify([{...p, stage: 0}, around.get(p.id)])])),
     legs = gearFamilies(parts),
@@ -172,12 +172,15 @@ export function adoptCraft(root: T.Object3D, known: ReadonlyMap<string, T.Object
     objects.set(id, o);
   }
 }
-/** Brings the objects of the craft (state.parts) up to date under craftRoot. */
-export function rebuildCraft() {
+/**
+ * Brings the objects of the craft (state.parts) up to date under craftRoot. `flies`: it is one in flight, or about to be: it wears
+ * what it took off in; else it is the design on the stand, laid out as it is.
+ */
+export function rebuildCraft(flies: boolean) {
   const {craftRoot} = sceneCore(),
     {gizmo} = editorMarkers();
   gizmo.detach();
   // Lane C.
-  renewCraft(craftRoot, objects, state.parts, workshopDresser(state.parts, !state.flight), !!state.flight);
+  renewCraft(craftRoot, objects, state.parts, workshopDresser(state.parts, !flies), flies);
   drawInPools(craftRoot);
 }

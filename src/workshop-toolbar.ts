@@ -413,9 +413,13 @@ function justCome(): string[] {
     return [];
   }
 }
-/** All tyres look alike: which of them turn by themselves is said under the picture. */
+/** All tyres look alike: which of them turn by themselves is said under the picture; so is what nobody has seen before. */
 const wheelWord = (d: (typeof PARTS)[PartType]): string =>
-  d.poweredWheel ? '<small class="wheelWord">自分で回って走る</small>' : '';
+  d.poweredWheel
+    ? '<small class="wheelWord">自分で回って走る</small>'
+    : d.grains
+      ? `<small class="wheelWord">${d.thrust ? '光で進むらしい' : '中に光る粒'}</small>`
+      : '';
 export function catalog() {
   const word = $('#search', 'input').value.trim(),
     q = plain(word),

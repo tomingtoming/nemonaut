@@ -44,7 +44,7 @@ function stepName(m: Milestone): string {
 /** The launch pad (surface-point.ts counts from it). */
 const PAD: SurfacePoint = {body: 'planet', latitude: 0, longitude: 0};
 /** Records that are deeds of their own. */
-const DEEDS = new Set(['delivery', 'survey', 'precision-landing']);
+const DEEDS = new Set(['delivery', 'survey', 'precision-landing', 'glow']);
 type Recovered = Pick<
   WorldVessel,
   'vesselId' | 'vesselName' | 'parts' | 'pos' | 'state' | 'environment' | 'maxDepth'

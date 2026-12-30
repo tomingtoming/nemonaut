@@ -26,6 +26,8 @@ const types = new Set<string>([
   'moon-landing',
   'delivery',
   'survey',
+  // Something glowing stuck to the craft (kompeito-ui.ts).
+  'glow',
   ...flightChallengeTypes
 ]);
 export interface HistoryOrbit {
@@ -178,6 +180,7 @@ export function validateHistory(value: unknown = [], time: number): WorldHistory
           'moon-landing',
           'delivery',
           'survey',
+          'glow',
           ...flightChallengeTypes
         ].includes(event.type) ||
         !Array.isArray(event.partIds) ||
@@ -385,6 +388,7 @@ export function appendHistory(
     Object.assign(event, survey);
     event.partIds = vessel.parts.map(p => p.id);
   }
+  if (type === 'glow') event.partIds = vessel.parts.map(p => p.id);
   if (type === 'recover') {
     event.partIds = vessel.parts.map(p => p.id);
     event.bodyId = bodyId;

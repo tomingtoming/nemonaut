@@ -76,8 +76,6 @@ export function placeInBand(r: T.Vector3, frame: T.Matrix4): Place {
   };
 }
 export interface Pass {
-  /** How deep it has been in the thread: 0 not at all, 1 through its middle. */
-  deep: number;
   /** The nearest it came to the middle line, in half widths there; and what it is now. */
   near: number;
   now: number;
@@ -100,5 +98,5 @@ export function passOf(r: T.Vector3, v: T.Vector3, time: number, seconds: number
     if (!back) now = near;
     back += Math.max((off - half) / fastest, half / (8 * fastest), 0.5);
   }
-  return {deep: Math.max(0, 1 - near), near, now};
+  return {near, now};
 }

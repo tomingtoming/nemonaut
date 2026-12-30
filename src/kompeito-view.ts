@@ -103,8 +103,8 @@ varying float vShine;
 void main() {
   // From the eye, in the world's axes: numbers a float can hold.
   vec3 p = axes * position + origin, t = axes * vec3(way, 0.);
-  // (The grains stand densest about its middle: that is what one sees of it.)
-  float far_ = max(length(p), 1.), half_ = .55 * across.y, wide = max(half_, 1.4 * far_ * pixel);
+  // (As wide as grains stick to a craft: kompeito-watch.ts.)
+  float far_ = max(length(p), 1.), half_ = .95 * across.y, wide = max(half_, 1.4 * far_ * pixel);
   vec3 side = cross(t, p / far_);
   float seen = length(side);
   side /= max(seen, 1e-4);
@@ -112,7 +112,7 @@ void main() {
   // The nearer the denser, up to its edge; within there are only grains (swarmPoints).
   float at_ = far_ / across.y;
   vShine = (half_ / wide) * min(1.6, sqrt(1.2e5 / half_)) * (1. + 1.6 * (1. - smoothstep(2., 24., at_)))
-    * smoothstep(.75, 2.2, at_) * smoothstep(.03, .3, seen) * min(1. / max(seen, .25), 1.8);
+    * smoothstep(.5, 1.5, at_) * smoothstep(.03, .3, seen) * min(1. / max(seen, .25), 1.8);
   vAcross = vec3(across.x, across.z, half_ / wide);
   vec3 q = p + side * across.x * wide;
   // Farther than the camera draws: nearer on the same line of sight.
@@ -127,7 +127,7 @@ void main() {
 uniform float gain, clock;
 varying vec3 vAcross;
 varying float vShine;
-float strand(float v, float u, float at, float turns) { float d = v - .5 * sin(turns * u + at) * (.6 + .4 * sin(3.1 * turns * u + 2. * at)); return exp(-90. * d * d); }
+float strand(float v, float u, float at, float turns) { float d = v - .72 * sin(turns * u + at) * (.6 + .4 * sin(3.1 * turns * u + 2. * at)); return exp(-90. * d * d); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.55); }
 // Clumps, each of its own size and light: one behind the other along a hair, a drift of them where it is wide.
 float clumps(vec2 p) {
@@ -139,7 +139,7 @@ float clumps(vec2 p) {
 void main() {
   #include <logdepthbuf_fragment>
   float v = vAcross.x, u = vAcross.y, near = smoothstep(.2, 1., vAcross.z),
-    core = exp(-5.5 * v * v) - .0041,
+    core = exp(-4.5 * v * v * v * v) - .0111,
     strands = strand(v, u, 0., 23.) + .8 * strand(v, u, 2.1, 31.) + .7 * strand(v, u, 4.4, 17.) + .6 * strand(v, u, 5.3, 41.);
   // No line of one light, however far off: clumps a few pixels wide, which wander along it toward the planet.
   vec2 often = vec2(log2(1. / (13. * max(fwidth(u), 1e-7))), max(log2(2. / (13. * max(fwidth(v), 1e-5))), 0.)),
@@ -152,7 +152,7 @@ void main() {
   // It loses itself over the clouds and toward the Sun.
   float ends = smoothstep(0., .07, u) * (1. - smoothstep(.62, 1., u));
   vec3 tint = mix(vec3(1., .36, .62), vec3(1., .72, .86), min(1., lumps));
-  gl_FragColor = vec4(tint * gain * vShine * ends * core * mix(1., .28 + 1.1 * strands, near) * mix(1.9 + 3.6 * lumps, .26 + 3.4 * lumps, near), 1.);
+  gl_FragColor = vec4(tint * gain * vShine * ends * core * mix(1., .28 + 1.1 * strands, near) * mix(3.2 + 4.5 * lumps, .26 + 3.4 * lumps, near), 1.);
 }`
     )
   );
@@ -207,7 +207,7 @@ function swarmPoints(count: number): View['swarm'] {
     kind = new Float32Array(2 * count).map(() => Math.random());
   for (let i = 0; i < count; i++) {
     const turn = 2 * Math.PI * Math.random(),
-      out = 0.42 * Math.sqrt(-2 * Math.log(1 - 0.94 * Math.random()));
+      out = 0.46 * Math.sqrt(-2 * Math.log(1 - 0.94 * Math.random()));
     place.set([out * Math.cos(turn), out * Math.sin(turn), Math.random()], 3 * i);
   }
   const geometry = new T.BufferGeometry();

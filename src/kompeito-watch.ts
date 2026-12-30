@@ -13,40 +13,39 @@ import {recoveryStatus} from './vessel-recovery.js';
 /** Whether any of these parts carries grains. */
 export const hasGrains = (parts: readonly {readonly paint?: string}[]): boolean =>
   parts.some(p => (readFlown(p.paint)?.grains ?? 0) > 0);
-/** So near (in half widths) a craft flies through the last thin grains, and so far off the next pass is another one. */
-const BESIDE = 3.5,
+/**
+ * In half widths: within the first grains stick to a craft (there it is in the midst of what one sees), within the second it
+ * flies through the last thin ones, and beyond the third the next pass is another one.
+ */
+const TOUCH = 0.8,
+  BESIDE = 3.5,
   AWAY = 7;
-const looked = new WeakMap<Flight, {time: number; near: number; told: boolean}>();
+const looked = new WeakMap<Flight, {time: number; told: boolean}>();
 /**
  * Call once a frame, however much time has gone by in it: 'stuck' when grains stick to a craft that had none, 'beside' when it
- * has gone past the thread without touching it, once for each pass.
+ * comes near the thread without touching it yet, once for each pass.
  */
 export function passBand(f: Flight): 'stuck' | 'beside' | null {
   const time = f.universalTime,
-    last = looked.get(f) ?? {time, near: Infinity, told: false};
-  if (time < last.time) Object.assign(last, {near: Infinity, told: false});
+    last = looked.get(f) ?? {time, told: false};
+  if (time < last.time) last.told = false;
   const seconds = Math.max(0, time - last.time);
   last.time = time;
   looked.set(f, last);
   if (f.crashed || f.orbit?.bodyId !== OBORO.id) return null;
   const at = bodyState(OBORO, time),
-    {deep, near, now} = passOf(
-      centerOfMass(f).sub(at.position),
-      f.vel.clone().sub(at.velocity),
-      time,
-      seconds
-    );
-  last.near = Math.min(last.near, near);
+    {near, now} = passOf(centerOfMass(f).sub(at.position), f.vel.clone().sub(at.velocity), time, seconds);
+  const deep = 1 - near / TOUCH;
   if (deep > 0) {
     last.told = true;
     const first = !hasGrains(f.parts);
     for (const p of f.parts) stickGrains(p, 1 + Math.floor(8 * Math.min(1, deep)));
     return first ? 'stuck' : null;
   }
-  // Told when it is on its way out again: before that it may still go in.
-  const beside = !last.told && last.near < BESIDE && now > 1.15 * last.near && !hasGrains(f.parts);
+  // Told as soon as the first ones drift past: waiting for the way out it said nothing to one who then steered in.
+  const beside = !last.told && near < BESIDE && !hasGrains(f.parts);
   if (beside) last.told = true;
-  if (now > AWAY) Object.assign(last, {near: Infinity, told: false});
+  if (now > AWAY) last.told = false;
   return beside ? 'beside' : null;
 }
 /** Grains have come home: a part that carries them rests on home's ground, or on its sea. */

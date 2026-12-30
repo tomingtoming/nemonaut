@@ -166,11 +166,11 @@ async function measure(view: View, frames: RollingSamples): Promise<CourseRow> {
     costs = await pictureCosts(view.at === 'hall');
   return {...row, ...costs, build};
 }
-function show(parts: typeof state.parts, name: string) {
+function show(parts: typeof state.parts, name: string, flies = false) {
   state.selected = null;
   state.parts = parts;
   $('#craftName', 'input').value = name;
-  hooks.rebuild();
+  hooks.rebuild(flies);
 }
 function enterHall({craft}: View) {
   if (state.flight) hooks.endFlight();
@@ -191,7 +191,7 @@ function takeOff({craft, at}: View) {
     flight.gearDeployed = false;
     flight.throttle = 0.6;
   }
-  show(structuredClone(flight.parts), 'NEMONAUT');
+  show(structuredClone(flight.parts), 'NEMONAUT', true);
   hooks.startFlight(flight);
   if (at === 'climb' || at === 'air') {
     hooks.stage();

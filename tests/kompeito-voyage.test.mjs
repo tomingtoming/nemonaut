@@ -79,7 +79,7 @@ function wayThrough(o) {
         if (half < 0) continue;
         const long = 0.98 * 2 * Math.PI * Math.sqrt(half ** 3 / OBORO.mu),
           end = keplerDrift(position, v, OBORO.mu, long);
-        if (passOf(end.position, end.velocity, start + wait + long, long).deep > 0.2)
+        if (passOf(end.position, end.velocity, start + wait + long, long).near < 0.7)
           best = {cost, wait, impulse, long};
       }
   }

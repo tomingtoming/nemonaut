@@ -28,7 +28,8 @@ export type AppHooks = {
   openTracking: (focusId?: string | null) => void;
   persistWorkspace: (options?: {background?: boolean}) => boolean;
   launchAdditional: (design: PracticeDesign & {bay?: string}) => void;
-  rebuild: () => void;
+  /** `flies`: what is in state.parts is a craft in flight, also while state.flight is not there yet (craft-rebuild.ts). */
+  rebuild: (flies?: boolean) => void;
   /** The same in pieces, for the end of a pull whose picture is right already: the caller runs one a time. */
   settle: () => Iterator<void>;
   select: (id: string | null) => void;

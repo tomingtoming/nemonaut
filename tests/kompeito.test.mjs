@@ -2,6 +2,7 @@
 // parts they stick to, and that they count only once they are home.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import * as T from 'three';
 import '../dist/examples.js';
 import {OBORO, PRIMARY, SUN} from '../dist/bodies.js';
@@ -10,6 +11,7 @@ import {bodyOrbitState, bodyState} from '../dist/celestial.js';
 import {centerOfMass} from '../dist/center-of-mass.js';
 import {keplerDrift} from '../dist/coast-orbit.js';
 import {Flight} from '../dist/core.js';
+import {historyActionLabel} from '../dist/departure-mode.js';
 import {dockVessels} from '../dist/docking.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
 import {CLEAN, flownCode, neverFlown, paintFlown, readFlown} from '../dist/flown.js';
@@ -31,7 +33,9 @@ import {gameRecord} from '../dist/game-save.js';
 import {writeStoredGame} from '../dist/game-storage.js';
 import {readSave, saveText} from '../dist/paint-save.js';
 import {askEarned, partName} from '../dist/shape-names.js';
+import {appendHistory, validateHistory} from '../dist/world-history.js';
 import {worldFromFlight} from '../dist/world-save.js';
+import {recoveryResult} from '../dist/recovery-result.js';
 
 const DAY = 21600;
 /** A point of the middle line at a height (m), against the middle of the planet. */
@@ -72,19 +76,19 @@ test('However fast time runs nobody jumps over it, and beside it nothing is foun
       [2, 1700],
       [1, 3400]
     ]) {
-      let deep = 0;
+      let near = Infinity;
       for (let i = 1; i <= frames; i++) {
         const after = i * long - (frames * long) / 2 + 31,
           {position, velocity} = through(height, time, speed, after);
-        deep = Math.max(deep, passOf(position, velocity, time + after, long).deep);
+        near = Math.min(near, passOf(position, velocity, time + after, long).near);
       }
-      assert.ok(deep > 0.5, `${height} m, ${frames} frames of ${long} s: ${deep}`);
+      assert.ok(near < 0.5, `${height} m, ${frames} frames of ${long} s: ${near}`);
     }
   // The same path a while later, and one the other way round the planet.
   const late = through(4e6, time, 1100, 5000);
-  assert.equal(passOf(late.position, late.velocity, time + 5000, 1000).deep, 0);
+  assert.ok(passOf(late.position, late.velocity, time + 5000, 1000).near > 7);
   const r = onLine(4e6, time).negate();
-  assert.equal(passOf(r, new T.Vector3(1, 2, 3).setLength(500), time, 600).deep, 0);
+  assert.ok(passOf(r, new T.Vector3(1, 2, 3).setLength(500), time, 600).near > 7);
 });
 /** A craft about Oboro in the middle of the thread, `after` seconds past it. */
 const visitor = (after = 40, height = 4e6) => {
@@ -148,7 +152,7 @@ test('The code of a history with grains is read again; one without them is what 
   assert.equal(readFlown(flownCode(dusty)).grains, 0);
   assert.equal(flownCode(dusty).split('.').length, flownCode({...dusty, grains: 7}).split('.').length - 1);
 });
-test('Who flies past beside it is told so once, on the way out, however fast time runs; far off nothing is said', () => {
+test('Who flies past beside it is told so once, as soon as it comes near, however fast time runs; far off nothing is said', () => {
   const past = (aside, frames, long) => {
     const f = new Flight(preset('crew-ship'), 'orbit'),
       time = 300 * DAY,
@@ -192,13 +196,38 @@ test('Who flies past beside it is told so once, on the way out, however fast tim
       ['beside'],
       `${frames} frames`
     );
-    assert.ok(said[0][1] > 0 && !stuck);
+    assert.ok(!stuck && said[0][1] <= 0, 'on the way in: one may still steer');
     assert.deepEqual(past(9, frames, long).said, []);
     assert.deepEqual(
       past(0.2, frames, long).said.map(([news]) => news),
-      ['stuck']
+      frames > 2 ? ['beside', 'stuck'] : ['stuck'],
+      'and then it is told what sticks'
     );
+    // What counts is what one sees: in the midst of it, not at its last grains.
+    assert.ok(past(0.7, frames, long).stuck && !past(0.95, frames, long).stuck);
   }
+});
+test('What stuck stands in the operations record in the same words, and in what the craft brought home', () => {
+  const vessel = {
+      vesselId: 'a',
+      vesselName: 'Meridian',
+      environment: 'land',
+      state: {time: 0},
+      parts: [{id: 'p'}, {id: 'q'}]
+    },
+    begun = appendHistory({history: [], universalTime: 5}, 'launch', vessel),
+    history = appendHistory({history: begun, universalTime: 900}, 'glow', {...vessel, state: {time: 895}}),
+    [, glow] = validateHistory(JSON.parse(JSON.stringify(history)), 1000),
+    words = '何か光るものが、機体にくっついています';
+  assert.equal(historyActionLabel(glow), words);
+  assert.ok(readFileSync(new URL('../src/kompeito-ui.ts', import.meta.url), 'utf8').includes(`'${words}'`));
+  const result = recoveryResult(
+    {...vessel, pos: [0, 0, 0], state: {time: 990, maxAltitude: 1e5}, maxDepth: 0},
+    995,
+    history,
+    {getItem: () => null}
+  );
+  assert.ok(result.steps.some(([label]) => label === words));
 });
 test('Elsewhere nothing sticks', () => {
   const f = visitor(3000);

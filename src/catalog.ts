@@ -2775,7 +2775,7 @@ const BASE_PARTS = {
     isp: 30559883,
     ispSeaLevel: 30559883,
     size: [2.5, 1.2, 2.5],
-    desc: '直径2.5 m。推力500 kN。コンペイトウの光を後ろへ放って進む。使うのは毎秒1.7 g。後ろに何も置かないこと。'
+    desc: '光る粒を入れると、後ろの面が光って進む。なぜ進むのかは、まだよく分からない。直径2.5 m・推力500 kN。使う粒は毎秒1.7 gだけ。後ろに何も置かないこと。'
   },
   // A gram of grains gives 300 m/s to a tonne: 100 kg are sixteen hours of one drive, a crossing between two planets under
   // thrust all the way. Racks for so little stand in so large a tank because the grains must lie a layer deep, each cooled
@@ -2791,7 +2791,7 @@ const BASE_PARTS = {
     mass: 1000,
     fuel: 100,
     size: [2.5, 1.5, 2.5],
-    desc: '直径2.5 m・コンペイトウ100 kg。窓の光の高さが残り。光子ドライブにだけ供給。'
+    desc: '持ち帰ったのと同じ光る粒が、窓の向こうに詰まっている。どうやって増えたのかは、分からない。直径2.5 m・粒100 kg。窓の光の高さが残り。光子ドライブにだけ供給。'
   },
   // Test articles for the three opt-in behaviours (hidden from the catalogue; they borrow existing models).
   // The numbers are the proposal's standard column, not rulings.

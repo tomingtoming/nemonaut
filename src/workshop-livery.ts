@@ -10,7 +10,7 @@ import {lettered} from './livery-schemes.js';
 import {$} from './ui-common.js';
 import {state} from './app-state.js';
 import {LiveryLook, prepareLettering} from './livery-look.js';
-import {craftDresser, fittedIn, fittings, refit, restyle, type Dresser} from './dress.js';
+import {craftDresser, fittedIn, fittings, flyingDresser, refit, restyle, type Dresser} from './dress.js';
 import {mainRenderQuality, objects} from './scene.js';
 import {spec, type Part} from './catalog.js';
 
@@ -157,7 +157,7 @@ export const designDresser = (parts: readonly Part[], name: string): Dresser =>
   craftDresser(parts, craftDress(parts, true, name), mainRenderQuality().tier);
 /** The dresser of a vessel in flight. */
 export function flightDresser(parts: readonly Part[]): Dresser | null {
-  return parts.length ? craftDresser(parts, craftDress(parts, false), mainRenderQuality().tier) : null;
+  return parts.length ? flyingDresser(parts, mainRenderQuality().tier, all => craftDress(all, false)) : null;
 }
 /** Shows a livery on the workshop's craft without changing the design (a slider on the move). */
 export function previewLivery(livery: Livery) {

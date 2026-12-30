@@ -198,13 +198,13 @@ buildWorkshopBay();
 const {gizmo} = createEditorMarkers();
 state.parts = beginnerRocket();
 createWorkshopOverlays();
-function rebuild() {
+function rebuild(flies = !!state.flight) {
   dropSettling();
   settleShapes();
   // A rebuild in the middle of a gizmo drag (Ctrl+Z or Delete with the button held) replaces the dragged
   // object and the design: the drag is dropped, so that its release does not commit the copy taken when it began.
   state.saveDrag = null;
-  rebuildCraft();
+  rebuildCraft(flies);
   followCraft();
 }
 /** What stands round the craft, after its objects were made anew. */
@@ -237,7 +237,7 @@ function* settle() {
   yield;
   // The pulled meshes give way to the new ones within one frame.
   dropSettling();
-  rebuildCraft();
+  rebuildCraft(!!state.flight);
   yield;
   followCraft();
 }

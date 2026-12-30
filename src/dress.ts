@@ -5,6 +5,7 @@
 // over a mesh (divisor 1): the geometry behind them stays shared by all equal parts.
 import {drawnBody} from './skin-tail.js';
 import * as T from 'three';
+import {builtOf, type Built} from './as-built.js';
 import {spec, type Part} from './catalog.js';
 import {liveryCode, readLivery, FAMILY, type Family, type Livery, type LiveryFrame} from './livery-plan.js';
 import {paintMatrix, partFamily} from './livery-frame.js';
@@ -135,6 +136,43 @@ export interface Dresser {
   details: CraftDetails;
   /** Lane D: they are those from before an edit: new ones are being laid out, and what stands keeps what it wears. */
   asBefore: boolean;
+  /** In flight: the craft each part was built into, with its own dresser, whatever is left of it now (as-built.ts). */
+  built?: ReadonlyMap<string, {craft: Dresser; from: Built}>;
+}
+/** Who dresses a part: the craft it left the hall in, where that is known. */
+const dresserOf = (p: Pick<Part, 'id'>, craft: Dresser): Dresser => craft.built?.get(p.id)?.craft ?? craft;
+const builtDressers = new WeakMap<Built, {tier: RenderTier; dresser: Dresser}>();
+/** The dresser of a whole craft as it left the hall. */
+function builtDresser(
+  from: Built,
+  tier: RenderTier,
+  dressOf: (parts: readonly Part[]) => CraftDress
+): Dresser {
+  let known = builtDressers.get(from);
+  if (known?.tier !== tier) {
+    // (Laid out from the whole craft, not from what was drawn of it last.)
+    for (const p of from.parts) carried.delete(p.id);
+    builtDressers.set(from, (known = {tier, dresser: craftDresser(from.parts, dressOf(from.parts), tier)}));
+  }
+  return known.dresser;
+}
+/** The dresser of vessels in flight: every part as in the craft it was built into; the rest by what stands. */
+export function flyingDresser(
+  parts: readonly Part[],
+  tier: RenderTier,
+  dressOf: (parts: readonly Part[]) => CraftDress
+): Dresser {
+  const built = new Map(
+      parts.flatMap(p => {
+        const from = builtOf(p.id);
+        return from ? [[p.id, {craft: builtDresser(from, tier, dressOf), from}] as const] : [];
+      })
+    ),
+    [first] = built.values();
+  return {
+    ...(first && built.size === parts.length ? first.craft : craftDresser(parts, dressOf(parts), tier)),
+    built
+  };
 }
 const SOOT_REACH = 1.6;
 export function craftDresser(
@@ -262,6 +300,7 @@ function inOneColour(toPaint: T.Matrix4): T.Matrix4 {
 }
 /** Dresses `visual`, the fresh model of `p` in its own axes, before anything in it is hung on a hinge. */
 export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = visual) {
+  craft = dresserOf(p, craft);
   const {livery, frame} = craft.dress.of(p),
     look = craft.look && livery === craft.dress.livery ? craft.look : liveryLook(livery, frame),
     d = spec(p),
@@ -350,6 +389,7 @@ const lookIds = new WeakMap<LiveryLook, number>();
 let looksSeen = 0;
 /** Lane D: all that dressing a part depends on beside the part itself and its fittings, to tell whether it must be dressed anew. */
 export function dressCode(p: Part, craft: Dresser): string {
+  craft = dresserOf(p, craft);
   const {livery, frame} = craft.dress.of(p),
     look = craft.look && livery === craft.dress.livery ? craft.look : liveryLook(livery, frame),
     toPaint = paintMatrix(frame).multiply(paintPlace(p));
@@ -375,6 +415,7 @@ export const liftedOff = (p: Part, craft: Dresser): number =>
   craft.lifted?.id === p.id ? craft.lifted.index : -1;
 /** Lane D: what the fittings of a part are made of beside its own shape, to tell whether they are still the ones it has. */
 export function fittings(p: Part, craft: Dresser): string {
+  craft = dresserOf(p, craft);
   const {shape} = spec(p);
   return JSON.stringify([
     craft.details.get(p.id) ?? [],
@@ -474,6 +515,7 @@ export function hideMark(root: T.Object3D, p: Pick<Part, 'id'>) {
 }
 /** Dresses the cover that hides an engine between two stages: it stands in the engine's own axes. */
 export function dressCover(cover: T.Object3D, engine: Part, craft: Dresser) {
+  craft = dresserOf(engine, craft);
   const {livery, frame} = craft.dress.of(engine),
     look = craft.look && livery === craft.dress.livery ? craft.look : liveryLook(livery, frame);
   cover.updateMatrix();

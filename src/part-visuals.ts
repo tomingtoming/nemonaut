@@ -295,11 +295,22 @@ export const forgetSkin = (id: string): boolean => drawnWith.delete(id);
 export function surroundAll(
   parts: readonly FlightPart[],
   /** Another craft stands meanwhile and keeps its own (craft-ahead.ts). */
-  beside = false
+  beside = false,
+  craft: Dresser | null = null
 ): ReadonlyMap<string, SkinSurroundings> {
   if (!beside) drawnWith.clear();
-  for (const p of parts) if (p.shape) drawnWith.set(p.id, skinSurroundings(p, parts));
+  for (const p of parts) if (p.shape) drawnWith.set(p.id, builtSurroundings(p, parts, craft));
   return drawnWith;
+}
+/** What the skin of a part runs on into; in flight as in the craft it was built into, gone parts and all (as-built.ts). */
+function builtSurroundings(
+  p: FlightPart,
+  parts: readonly FlightPart[],
+  craft: Dresser | null
+): SkinSurroundings {
+  const from = craft?.built?.get(p.id)?.from,
+    then = from?.byId.get(p.id);
+  return from && then ? skinSurroundings(then, from.parts) : skinSurroundings(p, parts);
 }
 /** What stands against a part and shows in its skin (shape-mesh.ts). */
 export function skinSurroundings(p: FlightPart, parts: readonly FlightPart[]): SkinSurroundings {
@@ -753,7 +764,7 @@ export function makePartVisual(
   parts: readonly FlightPart[] = [],
   craft: Dresser | null = null
 ) {
-  const around = drawnWith.get(p.id) ?? skinSurroundings(p, parts);
+  const around = drawnWith.get(p.id) ?? builtSurroundings(p, parts, craft);
   if (p.shape) drawnWith.set(p.id, around);
   const o = new T.Group();
   o.userData.partId = p.id;

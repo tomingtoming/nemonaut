@@ -24,6 +24,7 @@ import {restoreSeparationCounters} from './separation-name.js';
 export const PHYSICS_MODEL = 'rotating-primary-v1';
 import {validUniversalTime, setUniversalTime} from './universal-time.js';
 import {fleet} from './fleet.js';
+import {restoreBuilts, savedBuilts, type SavedBuilt} from './as-built.js';
 import {setDown} from './set-down.js';
 import {createThermal, type ThermalState} from './thermal.js';
 import {resolveTargets, type DockingPortPair} from './relative-navigation.js';
@@ -134,6 +135,8 @@ export interface SavedFlight {
   gimbals: [string, number[]][];
   wheelMotion: [string, WheelMotion & {travel?: number}][];
   chutes: [string, import('./recovery.js').ParachuteState][];
+  /** The craft that its vessels were built as, where a part of one is gone (as-built.ts); absent in older saves. */
+  built?: SavedBuilt[];
   detached?: SavedFlight[];
   meta?: SavedFlightMeta;
 }
@@ -147,6 +150,11 @@ export interface FlightLoadOptions {
   depth?: number;
   budget?: FlightLoadBudget;
 }
+/** What a save tells of craft as they were built, wherever in it that stands. */
+const builtsIn = (value: SavedFlight): unknown[] => [
+  ...(Array.isArray(value.built) ? value.built : []),
+  ...(value.detached ?? []).flatMap(builtsIn)
+];
 /** The ground each vessel of a save stood on, by its id. */
 function groundsOf(value: SavedFlight, out = new Map<string, string>()): Map<string, string> {
   if (value.vesselId !== undefined && value.ground !== undefined) out.set(value.vesselId, value.ground);
@@ -196,6 +204,11 @@ function entries<V, R>(
 const standingOn = (f: Flight): string =>
   f.landed ? groundPrint(referenceBody(f.pos, f.universalTime).id) : '';
 export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
+  const built = savedBuilts(fleet(f).map(v => v.parts)),
+    saved = saveVessel(f, meta);
+  return built.length ? {...saved, built} : saved;
+}
+function saveVessel(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
   const chain = savedChain(f),
     steeredAttitude = savedSteering(f);
   const state: SavedFlightState = {
@@ -272,7 +285,7 @@ export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
       return motion ? [[p.id, {...motion, travel: suspensionTravel(p.type)}]] : [];
     }),
     chutes: [...f.chutes],
-    detached: f.detached.map(child => saveFlight(child)),
+    detached: f.detached.map(child => saveVessel(child)),
     meta
   });
 }
@@ -610,6 +623,11 @@ export function loadFlight(
       for (const v of all) v.orbit = bodyOrbitState(centerOfMass(v), v.vel, time);
       for (const v of all) updateNavigationFrame(v);
       resolveTargets(f, {strict: true});
+      restoreBuilts(
+        builtsIn(value),
+        all.map(v => v.parts),
+        text => validateCraft({version: 1, parts: JSON.parse(text)})
+      );
     }
   } catch (error) {
     f.dispose();

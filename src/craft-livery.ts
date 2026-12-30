@@ -1,5 +1,6 @@
 // What the parts of a craft wear: its livery, measured and laid out on it as it stands, or frozen as it took off.
 // Pure (vector maths of three.js only).
+import {rememberBuilt} from './as-built.js';
 import {marksOf, overLivery} from './marks.js';
 import type {Part} from './catalog.js';
 import {USUAL_WEAR, lettersOf, liveryCode, readLivery, type Livery, type LiveryFrame} from './livery-plan.js';
@@ -157,7 +158,10 @@ export function craftDress(
     letters = lettersOf(craftName),
     named = (l: Livery): Livery => lettered(l, letters),
     livery = builtLivery(named(common?.livery ?? unpainted(parts)), parts),
-    own = (!measured && parts.map(p => readLivery(p.paint)?.frame).find(f => f)) || layOut(parts, livery);
+    // (The craft's own before that of a ship within it, whose paint comes first where it was built first.)
+    own =
+      (!measured && (common?.frame ?? parts.map(p => readLivery(p.paint)?.frame).find(f => f))) ||
+      layOut(parts, livery);
   return {
     livery,
     frame: own,
@@ -171,15 +175,17 @@ export function craftDress(
     }
   };
 }
-/** The parts of a craft that takes off: every one carries its livery and the frame, whatever becomes of it. */
+/** The parts of a craft that takes off: every one carries its livery and the frame, whatever becomes of it, and the whole is remembered (as-built.ts). */
 export function frozenLivery<P extends Part>(parts: readonly P[], craftName: string): P[] {
   if (!parts.length) return [];
   const dress = craftDress(parts, true, craftName);
-  return parts.map(p => {
+  const frozen = parts.map(p => {
     const {livery, frame} = dress.of(p);
     return {
       ...p,
       paint: overLivery(liveryCode(livery, readLivery(p.paint)?.own ?? false, frame), p.paint)
     };
   });
+  rememberBuilt(frozen);
+  return frozen;
 }

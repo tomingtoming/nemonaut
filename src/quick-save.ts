@@ -90,7 +90,7 @@ export function restoreFlight(data: SavedFlight) {
     $('#craftName', 'input').value =
       typeof data.meta?.name === 'string' ? data.meta.name.slice(0, 80) : 'Restored flight';
     $('#environment', 'select').value = restored.environment;
-    hooks.rebuild();
+    hooks.rebuild(true);
     startFlight(restored);
     if (precise) $('#precisionControl', 'button').click();
     const restoredFlight = currentFlight();

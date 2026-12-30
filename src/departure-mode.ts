@@ -29,7 +29,11 @@ const environments: Readonly<Record<string, readonly [DepartureMode, string]>> =
   'moon-orbit': ['practice', 'モナカの20 km円軌道'],
   transfer: ['practice', 'モナカ遷移用の母星80 km軌道']
 };
-const ACTION_LABELS: Readonly<Record<string, string | undefined>> = {recover: '回収', terminate: '片づけた'};
+const ACTION_LABELS: Readonly<Record<string, string | undefined>> = {
+  recover: '回収',
+  terminate: '片づけた',
+  glow: '何か光るものが、機体にくっついています'
+};
 export function departureMode(environment: string): {mode: DepartureMode; label: string} {
   if (!Object.hasOwn(environments, environment)) throw Error('出発環境が不正です');
   const [mode, label] = environments[environment];
