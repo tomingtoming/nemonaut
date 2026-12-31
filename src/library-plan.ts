@@ -1,7 +1,7 @@
 // The parts library once parts of any shape take the place of the stock bodies and wings: which stock part leaves the
 // list and what stands in for it, the order of what stays, and the words it is all found by. One switch. A part that
 // has left the list still exists: craft that use it load, fly and can be edited.
-import {CATEGORIES, PARTS, type PartType} from './catalog.js';
+import {PARTS, type PartType} from './catalog.js';
 import {wordsOf} from './part-search.js';
 
 /** THE SWITCH. On: the stock bodies, wings and control surfaces are no longer offered (`RETIRED`). */
@@ -62,209 +62,320 @@ export const RETIRED: ReadonlyMap<string, string> = new Map(
 export const formerNames = (card: string): string =>
   (REPLACED[card] ?? []).map(type => `${PARTS[type].name} ${PARTS[type].code}`).join(' ');
 
+/** One heading of the list. A shelf nobody may see a part of is not there: neither its heading nor its filter. */
 interface Shelf {
   /** Its heading in the list. */
   name: string;
-  cat: string;
+  /** Its filter under the button, where the button already says the rest. */
+  short?: string;
+  /** Cards of any shape (shape-cards.ts), before the stock parts. */
+  cards?: readonly string[];
   types: readonly PartType[];
 }
-const JETS = 'ジェットとプロペラ';
-/** What stays, as one looks for it: by what it is for, small before large. */
-const SHELVES: readonly Shelf[] = [
+export interface ShelfButton {
+  id: string;
+  name: string;
+  /** What fits under its sign. */
+  short: string;
+  shelves: readonly Shelf[];
+}
+/** The button for everything. */
+export const ALL = 'すべて';
+/** The whole shelf by what one wants to do. Every part and card stands here exactly once (tests/library-plan.test.mjs). */
+export const BUTTONS: readonly ShelfButton[] = [
   {
-    name: '海面用ロケットエンジン',
-    cat: '推進',
-    types: ['engineSeaSmall', 'engine', 'engineSeaMedium', 'engineSeaLarge', 'engineSeaXL', 'engineCluster']
-  },
-  {
-    name: '真空用ロケットエンジン',
-    cat: '推進',
-    types: ['engineVacSmall', 'engineVacMedium', 'engineVacLarge', 'engineVacXL']
-  },
-  {name: '外付けタンク', cat: '燃料', types: ['tankSphere']},
-  {name: '光るつぶ', cat: '燃料', types: ['kompeitoTank']},
-  {name: '光るつぶで発電', cat: '装備', types: ['kompeitoGenerator']},
-  {name: '固体ブースター', cat: '推進', types: ['srbSmall', 'srbMedium', 'srbLarge', 'escapeTower']},
-  {
-    name: JETS,
-    cat: '推進',
-    types: [
-      'jet',
-      'jetAfterburner',
-      'transportJet',
-      'jetLarge',
-      'airscrewSmall',
-      'airscrewPod',
-      'airscrewLarge'
+    id: 'crew',
+    name: '操縦',
+    short: '操縦',
+    shelves: [
+      {name: 'カプセル', types: ['capsule', 'capsuleEarly', 'capsuleWide']},
+      {
+        name: '操縦席',
+        cards: ['deck'],
+        types: ['cockpitFighter', 'cockpit', 'lightCabin', 'transportCockpit', 'cockpitLarge', 'marineCabin']
+      },
+      {name: '無人', types: ['probe', 'probeDeep']}
     ]
   },
-  {name: '光で進む', cat: '推進', types: ['lightDrive']},
-  {name: '分かれて回る船', cat: '構造', types: ['winchRing']},
-  {name: '推力フレーム', cat: '構造', types: ['thrustFrameThree', 'thrustFrameFour']},
   {
+    id: 'body',
+    name: '胴体・タンク',
+    short: '胴体',
+    shelves: [
+      {name: 'タンク', cards: ['tank'], types: ['tankSphere', 'kompeitoTank']},
+      {name: '胴体', cards: ['fuselage', 'lightTail', 'bay'], types: []},
+      {name: '先端とつなぎ', cards: ['nose', 'tail', 'adapter'], types: []},
+      {name: '段と荷物の覆い', short: '覆い', cards: ['interstage', 'skirt', 'fairing'], types: []},
+      {name: 'カバーと飾り', cards: ['spine', 'strake', 'duct', 'blister'], types: []}
+    ]
+  },
+  {
+    id: 'rocket',
+    name: 'ロケット',
+    short: 'ロケット',
+    shelves: [
+      {
+        name: '海面用ロケットエンジン',
+        short: '海面用',
+        types: [
+          'engineSeaSmall',
+          'engine',
+          'engineSeaMedium',
+          'engineSeaLarge',
+          'engineSeaXL',
+          'engineCluster'
+        ]
+      },
+      {
+        name: '真空用ロケットエンジン',
+        short: '真空用',
+        types: ['engineVacSmall', 'engineVacMedium', 'engineVacLarge', 'engineVacXL']
+      },
+      {name: '固体ブースター', short: '固体', types: ['srbSmall', 'srbMedium', 'srbLarge', 'escapeTower']},
+      {name: '推力フレーム', types: ['thrustFrameThree', 'thrustFrameFour']},
+      {name: '光で進む', types: ['lightDrive']}
+    ]
+  },
+  {
+    id: 'jet',
+    name: 'ジェット・プロペラ',
+    short: 'ジェット',
+    shelves: [
+      {
+        name: 'ジェット',
+        cards: ['trunk'],
+        types: ['jet', 'jetAfterburner', 'transportJet', 'jetLarge']
+      },
+      {name: 'プロペラ', types: ['airscrewSmall', 'airscrewPod', 'airscrewLarge']},
+      {
+        name: 'エンジンパイロン',
+        short: 'パイロン',
+        types: ['pylonSweptSmall', 'pylonSwept', 'pylonFaired', 'enginePylon']
+      }
+    ]
+  },
+  {
+    id: 'turn',
     name: '姿勢制御',
-    cat: '推進',
-    types: ['reactionWheelSmall', 'reactionWheel', 'reactionWheelLarge', 'rcs']
+    short: '姿勢',
+    shelves: [{name: '姿勢制御', types: ['reactionWheelSmall', 'reactionWheel', 'reactionWheelLarge', 'rcs']}]
   },
   {
-    name: '分離',
-    cat: '構造',
-    types: [
-      'decouplerSmall',
-      'decoupler',
-      'decouplerLarge',
-      'decouplerXL',
-      'decouplerXXL',
-      'radialDecoupler',
-      'radialDecouplerPush',
-      'boosterBrace'
+    id: 'split',
+    name: '分離・結合',
+    short: '分離',
+    shelves: [
+      {
+        name: '分離',
+        types: [
+          'decouplerSmall',
+          'decoupler',
+          'decouplerLarge',
+          'decouplerXL',
+          'decouplerXXL',
+          'capsuleRing',
+          'radialDecoupler',
+          'radialDecouplerPush',
+          'boosterBrace'
+        ]
+      },
+      {name: 'ドッキング', types: ['dockingPortSmall', 'dockingPort']},
+      {name: '分かれて回る船', types: ['winchRing']}
     ]
   },
   {
-    name: '再突入とドッキング',
-    cat: '構造',
-    types: ['heatShieldSmall', 'heatShield', 'heatShieldLarge', 'dockingPortSmall', 'dockingPort']
-  },
-  {name: '着陸脚', cat: '構造', types: ['landerLegSmall', 'landerLeg', 'landingLeg']},
-  {
-    name: 'エンジンパイロン',
-    cat: '構造',
-    types: ['pylonSweptSmall', 'pylonSwept', 'pylonFaired', 'enginePylon']
-  },
-  {
-    name: '支柱と骨組み',
-    cat: '構造',
-    types: ['boom1', 'boom2', 'boom4', 'girder', 'truss', 'deckPanel', 'marineFrame']
-  },
-  {
-    name: '飛行機の引き込み脚',
-    cat: '走行',
-    types: [
-      'gearMainLight',
-      'gearNoseLight',
-      'gearMainTwin',
-      'gearMainTwinBody',
-      'gearNoseTwin',
-      'gearBogie',
-      'gearBogieBody',
-      'gearNoseHeavy'
-    ]
-  },
-  {name: '出したままの車輪', cat: '走行', types: ['lightMaingear', 'lightNosegear', 'maingear', 'nosegear']},
-  {name: '探査車の車輪', cat: '走行', types: ['wheel', 'roverWheel']},
-  {name: '帰還', cat: '装備', types: ['parachute', 'capsuleNose']},
-  {
-    name: '電源と放熱',
-    cat: '装備',
-    types: [
-      'battery',
-      'powerUnit',
-      'solarDeck',
-      'solar',
-      'solarLarge',
-      'solarArray',
-      'radiator',
-      'radiatorLarge'
+    id: 'land',
+    name: '着陸・帰還',
+    short: '着陸',
+    shelves: [
+      {name: '着陸脚', types: ['landerLegSmall', 'landerLeg', 'landingLeg']},
+      {name: 'パラシュート', types: ['parachute', 'capsuleNose']},
+      {name: '熱シールド', types: ['heatShieldSmall', 'heatShield', 'heatShieldLarge']}
     ]
   },
   {
-    name: 'アンテナ',
-    cat: '装備',
-    types: ['whipAntenna', 'bladeAntenna', 'dishPost', 'dishSmall', 'dishLarge', 'satDome']
-  },
-  {
-    name: '灯火',
-    cat: '装備',
-    types: ['navLightRed', 'navLightGreen', 'navLightWhite', 'strobe', 'floodlight', 'searchlight']
-  },
-  {
-    name: '探査と作業',
-    cat: '装備',
-    types: ['cameraMast', 'armFolded', 'ladder', 'porch', 'rungs', 'rungsShort']
-  },
-  {
-    name: '船体と浮き',
-    cat: '船舶',
-    types: [
-      'floatSmall',
-      'pontoon',
-      'hullBow',
-      'hullMid',
-      'hullStern',
-      'hullLarge',
-      'keel',
-      'ballast',
-      'ballastLarge'
+    id: 'wing',
+    name: '翼',
+    short: '翼',
+    shelves: [
+      {name: '主翼', cards: ['wing', 'delta', 'lightWing'], types: []},
+      {name: '尾翼', cards: ['tailplane', 'fin', 'canard'], types: []},
+      {name: 'フィン', cards: ['rocketFin', 'movingFin'], types: []}
     ]
   },
   {
-    name: 'スクリューと舵',
-    cat: '船舶',
-    types: ['propeller', 'screwLarge', 'screwShrouded', 'propellerLarge', 'rudderSpade', 'sternPlane']
+    id: 'wheel',
+    name: '車輪',
+    short: '車輪',
+    shelves: [
+      {
+        name: '飛行機の引き込み脚',
+        short: '引き込み脚',
+        types: [
+          'gearMainLight',
+          'gearNoseLight',
+          'gearMainTwin',
+          'gearMainTwinBody',
+          'gearNoseTwin',
+          'gearBogie',
+          'gearBogieBody',
+          'gearNoseHeavy'
+        ]
+      },
+      {
+        name: '出したままの車輪',
+        short: '出したまま',
+        types: ['lightMaingear', 'lightNosegear', 'maingear', 'nosegear', 'maingearLarge', 'nosegearLarge']
+      },
+      {name: '探査車の車輪', short: '探査車', types: ['wheel', 'roverWheel']}
+    ]
   },
   {
-    name: '潜水艦',
-    cat: '船舶',
-    types: ['pressureHull', 'bowResearch', 'bowSonar', 'sternSub', 'sail', 'sailLarge']
+    id: 'power',
+    name: '電気・熱',
+    short: '電気',
+    shelves: [
+      {name: '電源', types: ['battery', 'powerUnit', 'kompeitoGenerator']},
+      {name: 'ソーラーパネル', short: 'ソーラー', types: ['solarDeck', 'solar', 'solarLarge', 'solarArray']},
+      {name: '放熱', types: ['radiator', 'radiatorLarge']}
+    ]
   },
   {
-    name: '甲板の上',
-    cat: '船舶',
-    types: [
-      'wheelhouse',
-      'deckhouse',
-      'shipMast',
-      'funnel',
-      'railing',
-      'bollard',
-      'windlass',
-      'anchorPocket',
-      'deckCrane',
-      'rescueBoat'
+    id: 'radio',
+    name: '通信・灯火',
+    short: '通信',
+    shelves: [
+      {
+        name: 'アンテナ',
+        types: ['whipAntenna', 'bladeAntenna', 'dishPost', 'dishSmall', 'dishLarge', 'satDome']
+      },
+      {
+        name: '灯火',
+        types: ['navLightRed', 'navLightGreen', 'navLightWhite', 'strobe', 'floodlight', 'searchlight']
+      },
+      {name: 'カメラとアーム', types: ['cameraMast', 'armFolded']},
+      {name: 'はしごと足場', types: ['ladder', 'porch', 'rungs', 'rungsShort']}
+    ]
+  },
+  {
+    id: 'frame',
+    name: '骨組み',
+    short: '骨組み',
+    shelves: [
+      {
+        name: '支柱と骨組み',
+        types: ['boom1', 'boom2', 'boom4', 'girder', 'truss', 'deckPanel', 'marineFrame']
+      }
+    ]
+  },
+  {
+    id: 'ship',
+    name: '船・潜水艦',
+    short: '船',
+    shelves: [
+      {
+        name: '船体と浮き',
+        cards: ['hull'],
+        types: [
+          'floatSmall',
+          'pontoon',
+          'hullBow',
+          'hullMid',
+          'hullStern',
+          'hullLarge',
+          'keel',
+          'ballast',
+          'ballastLarge'
+        ]
+      },
+      {
+        name: 'スクリューと舵',
+        types: ['propeller', 'screwLarge', 'screwShrouded', 'propellerLarge', 'rudderSpade', 'sternPlane']
+      },
+      {
+        name: '潜水艦',
+        cards: ['dive'],
+        types: ['pressureHull', 'bowResearch', 'bowSonar', 'sternSub', 'sail', 'sailLarge']
+      },
+      {
+        name: '甲板の上',
+        types: [
+          'wheelhouse',
+          'deckhouse',
+          'shipMast',
+          'funnel',
+          'railing',
+          'bollard',
+          'windlass',
+          'anchorPocket',
+          'deckCrane',
+          'rescueBoat'
+        ]
+      }
     ]
   }
 ];
-const SHELF_OF: ReadonlyMap<string, string> = new Map(
-  SHELVES.flatMap(({name, types}) => types.map(type => [type, name] as const))
-);
+/** The order of the buttons, and of the whole list, in either hall. */
+const ORDER: Readonly<Record<'vab' | 'sph', string>> = {
+  vab: 'crew body rocket split turn land power radio wing frame wheel jet ship',
+  sph: 'crew body wing jet wheel power radio turn land frame split rocket ship'
+};
+export function buttonsFor(aircraft: boolean): ShelfButton[] {
+  const order = ORDER[aircraft ? 'sph' : 'vab'].split(' ');
+  return BUTTONS.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+}
+interface Place {
+  button: string;
+  shelf: string;
+}
+const TYPE_PLACES = new Map<string, Place>(),
+  CARD_PLACES = new Map<string, Place>();
+for (const {name: button, shelves} of BUTTONS)
+  for (const {name: shelf, types, cards} of shelves) {
+    for (const type of types) TYPE_PLACES.set(type, {button, shelf});
+    for (const card of cards ?? []) CARD_PLACES.set(card, {button, shelf});
+  }
+export const placeOfCard = (card: string): Place | null => CARD_PLACES.get(card) ?? null;
+/** Where a stock part stands; one that has left the list, where its card does. */
+export const placeOf = (type: string): Place | null =>
+  TYPE_PLACES.get(type) ?? placeOfCard(RETIRED.get(type) ?? '');
+/** Whether something that stands there is under this button, and under this heading where one is chosen. */
+export const under = (place: Place | null, button: string, shelf: string | null): boolean =>
+  button === ALL || (place?.button === button && (shelf === null || place.shelf === shelf));
 /** What a stock part is found by: its name and shelf, in Japanese and as shown, its code and everyday words. */
 export function searchText(type: PartType, asShown: (text: string) => string = text => text): string {
   const {name, code} = PARTS[type],
-    own = `${name} ${SHELF_OF.get(type) ?? ''}`;
+    place = TYPE_PLACES.get(type),
+    own = `${name} ${place?.shelf ?? ''} ${place?.button ?? ''}`;
   return `${own} ${asShown(own)} ${code} ${type} ${wordsOf(type)}`;
 }
-/** The heading over the cards of any shape. */
-export const SHAPES_SHELF = '形を変えられる部品';
-/** Heading of parts that no shelf names yet: new ones show without being entered here. */
-const REST = 'そのほか';
 export interface Row<Entry> {
-  /** Null: the parts need no heading (their group is short). */
-  heading: string | null;
+  button: string;
+  heading: string;
+  /** What its filter says. */
+  short: string;
+  cards: string[];
   entries: Entry[];
 }
-/** The stock parts that are offered, on their shelves in order; `entries` are those that match group and search. */
-export function onShelves<Entry extends readonly [type: string, part: {cat: string}]>(
+/** What is offered, under its headings in order; a heading with nothing under it is left out. */
+export function onShelves<Entry extends readonly [type: string, part: object]>(
   entries: readonly Entry[],
+  cards: readonly string[] = [],
   /** In the hall of the aircraft what they fly with comes first. */
   aircraft = false
 ): Row<Entry>[] {
-  const left = new Map(entries.filter(([type]) => !RETIRED.has(type)).map(e => [e[0], e])),
-    rows: Row<Entry>[] = [];
-  const cats = [...new Set([...CATEGORIES, ...entries.map(([, part]) => part.cat)])];
-  for (const cat of cats) {
-    const shelves = SHELVES.filter(s => s.cat === cat);
-    if (aircraft) shelves.sort((a, b) => Number(b.name === JETS) - Number(a.name === JETS));
-    for (const {name, types} of shelves) {
-      const found = types.flatMap(type => {
-        const entry = left.get(type);
-        left.delete(type);
-        return entry ? [entry] : [];
-      });
-      if (found.length) rows.push({heading: name, entries: found});
-    }
-    const rest = [...left.values()].filter(([, part]) => part.cat === cat);
-    for (const [type] of rest) left.delete(type);
-    if (rest.length) rows.push({heading: shelves.length ? cat + '：' + REST : cat, entries: rest});
-  }
-  return rows;
+  const stock = new Map(entries.map(e => [e[0], e]));
+  return buttonsFor(aircraft).flatMap(({name: button, shelves}) =>
+    shelves.flatMap(({name: heading, short = heading, types, cards: shapes = []}) => {
+      const row = {
+        ...{button, heading, short},
+        cards: shapes.filter(card => cards.includes(card)),
+        entries: types.flatMap(type => {
+          const entry = stock.get(type);
+          return entry ? [entry] : [];
+        })
+      };
+      return row.cards.length || row.entries.length ? [row] : [];
+    })
+  );
 }

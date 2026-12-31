@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {PARTS, CATEGORIES} from '../dist/catalog.js';
+import {PARTS} from '../dist/catalog.js';
 import {makeTranslator} from '../dist/i18n.js';
-import {RETIRED, searchText} from '../dist/library-plan.js';
+import {BUTTONS, RETIRED, searchText} from '../dist/library-plan.js';
 import {cardWords, finds} from '../dist/part-search.js';
 import {SHAPE_CARDS} from '../dist/shape-cards.js';
 
@@ -42,7 +42,7 @@ test('the words an English player tried and found nothing with', () => {
 });
 
 test('no group is chosen by the words on its button, which are another language in English', () => {
-  assert.ok(CATEGORIES.every(c => translate(c) !== c));
+  assert.ok(BUTTONS.every(b => translate(b.name) !== b.name && translate(b.short) !== b.short));
   const toolbar = readFileSync(new URL('../src/workshop-toolbar.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(toolbar, /state\.category = [^;]*(textContent|innerText)/);
 });

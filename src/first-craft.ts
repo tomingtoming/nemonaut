@@ -25,7 +25,6 @@ export interface NextPart {
   type: PartType;
   shape: PartShape | undefined;
   /** The group of the library it is in. */
-  cat: string;
   /** What it is and where it goes, for somebody who has never built one. */
   text: string;
   /** How many stand round the craft at once. */
@@ -396,7 +395,6 @@ function made(rule: Rule, parts: Parts): NextPart {
               tip: shape.shape.tip * times
             })
           : shape?.shape,
-    cat: shape?.cat ?? spec(typeOnly(type)).cat,
     text,
     copies,
     at: spot?.at ?? null,

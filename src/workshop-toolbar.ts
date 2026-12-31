@@ -8,7 +8,7 @@ import {forgetStart, mountStartPlace} from './start-place.js';
 import {examples, exampleGroups} from './examples.js';
 import {mountWorkshopSymmetry, type WorkshopSymmetry} from './workshop-symmetry.js';
 import {updateDepartureButton} from './departure-mode.js';
-import {PARTS, CATEGORIES, preset, spec, typeOnly, type PartType} from './catalog.js';
+import {PARTS, preset, spec, typeOnly, type PartType} from './catalog.js';
 import {loadCraft, saveCraft, type SavedCraftInput} from './craft-save.js';
 import {readSave, saveText} from './paint-save.js';
 import {metrics, exampleId} from './metrics.js';
@@ -36,10 +36,23 @@ import {mountShowView} from './show-view.js';
 import {mountBuildSteps} from './build-steps.js';
 import {SHAPE_CARDS, type ShapeCard} from './shape-cards.js';
 import {completeShapes} from './reshape.js';
-import {cardWords, finds, inGroup, plain} from './part-search.js';
+import {cardWords, finds, plain} from './part-search.js';
 import {asShown} from './i18n.js';
 import {endNews, HIDDEN_PARTS, hasKompeito, kompeitoNews, seenOnShelf, unseenOnShelf} from './kompeito.js';
-import {RETIRED, SHAPES_SHELF, formerNames, onShelves, searchText, shapesOnly} from './library-plan.js';
+import {
+  ALL,
+  BUTTONS,
+  RETIRED,
+  buttonsFor,
+  formerNames,
+  onShelves,
+  placeOf,
+  placeOfCard,
+  searchText,
+  shapesOnly,
+  under
+} from './library-plan.js';
+import {shelfSign} from './shelf-signs.js';
 import {isEditMode, setMode} from './workshop-select.js';
 import {playerName} from './player-name.js';
 const exampleTable: Record<string, string[]> = examples;
@@ -336,6 +349,10 @@ function shapeCardButton(card: ShapeCard): HTMLButtonElement {
 }
 /** The group and search the list was last drawn for. */
 let shownCategory = '',
+  /** The heading the list is narrowed to under its button; null: all of them. */
+  narrowed: string | null = null,
+  /** The hall whose order the buttons stand in. */
+  buttonsOf = '',
   /** The card of the part that comes next, and whether the group was opened for one (first-build.ts). */
   nextCard: string | null = null,
   opened = false,
@@ -354,7 +371,7 @@ export function keepShelf(): void {
   if (state.placing) return;
   if (unseenOnShelf(localStorage) && justCome().length && !state.flight && !state.atCenter) {
     // What has come is shown, whatever was looked at before.
-    showGroup('すべて');
+    showGroup(ALL);
     $('#search', 'input').value = '';
     catalog();
     $('#parts', 'div').scrollTo(0, 0);
@@ -367,12 +384,13 @@ export function keepShelf(): void {
   catalog();
   if (scrollTop) list.scrollTop = scrollTop + list.scrollHeight - scrollHeight;
 }
-/** Marks the part that comes next, and opens its group where the player has asked to be led; null: none is meant. */
-export function openShelf(card: string | null, group: string | null): void {
+/** Marks the part (or card) that comes next, and opens its button where the player has asked to be led; null: none is meant. */
+export function openShelf(card: string | null, lead: boolean): void {
+  const group = lead && card ? ((placeOfCard(card) ?? placeOf(card))?.button ?? ALL) : null;
   nextCard = card;
-  const to = group ?? (opened ? 'すべて' : null);
+  const to = group ?? (opened ? ALL : null);
   opened = group !== null;
-  if (to && !$('#search', 'input').value && state.category !== to) {
+  if (to && !$('#search', 'input').value && (state.category !== to || narrowed)) {
     showGroup(to);
     catalog();
   }
@@ -396,7 +414,85 @@ function markNext(show: boolean): void {
 }
 function showGroup(name: string): void {
   state.category = name;
-  $$('#categories button', 'button').forEach((x, i) => x.classList.toggle('active', CATEGORIES[i] === name));
+  narrowed = null;
+  markGroup();
+}
+function markGroup(): void {
+  for (const b of $$('#categories [data-shelf]', 'button')) {
+    const on = b.dataset.shelf === state.category;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+/** The buttons in the order of the hall. */
+function drawButtons(): void {
+  if (buttonsOf === state.bayMode) return;
+  buttonsOf = state.bayMode;
+  // (On a phone the filters stand among the buttons.)
+  $('#parts', 'div').before($('#shelfFilters', 'div'));
+  $('#categories', 'div').replaceChildren(
+    ...[{id: 'all', name: ALL, short: ALL}, ...buttonsFor(state.bayMode === 'sph')].map(
+      ({id, name, short}) => {
+        const b = document.createElement('button'),
+          word = document.createElement('span');
+        b.type = 'button';
+        // Never by the words on it: in English they are not the group's name.
+        b.dataset.shelf = name;
+        b.title = name;
+        b.setAttribute('aria-label', name);
+        b.innerHTML = shelfSign(id);
+        word.textContent = short;
+        b.append(word);
+        b.onclick = () => {
+          aimSymmetry(null);
+          showGroup(name);
+          opened = false;
+          // One wants to see the group, not what was looked for before.
+          $('#search', 'input').value = '';
+          catalog();
+        };
+        return b;
+      }
+    )
+  );
+  markGroup();
+}
+/** The headings under the pressed button as small filters; none where there is only one. */
+function drawFilters(rows: readonly {heading: string; short: string}[]): void {
+  const box = $('#shelfFilters', 'div'),
+    touch = document.body.classList.contains('touch');
+  box.hidden = state.category === ALL || rows.length < 2;
+  // On a phone they stand in the strip of buttons, behind the one that is pressed: a second row would cost the cards.
+  if (touch)
+    $$('#categories [data-shelf]', 'button')
+      .find(b => b.classList.contains('active'))
+      ?.after(box);
+  else $('#parts', 'div').before(box);
+  box.replaceChildren(
+    ...rows.map(({heading, short}) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.heading = heading;
+      b.textContent = short;
+      b.setAttribute('aria-pressed', String(narrowed === heading));
+      b.onclick = () => {
+        narrowed = narrowed === heading ? null : heading;
+        catalog();
+        $$('#shelfFilters button', 'button')
+          .find(o => o.dataset.heading === heading)
+          ?.focus({preventScroll: true});
+      };
+      return b;
+    })
+  );
+}
+/** On a phone the pressed button comes to the left edge, so that its filters are in sight. */
+function pressedIntoSight(): void {
+  if (!document.body.classList.contains('touch')) return;
+  const strip = $('#categories', 'div'),
+    pressed = strip.querySelector('.active');
+  if (pressed)
+    strip.scrollLeft += pressed.getBoundingClientRect().left - strip.getBoundingClientRect().left - 34;
 }
 /** Three parts stand on the shelf for whoever has fetched what they need (kompeito.ts); nothing here says so before. */
 function earned(type: string): boolean {
@@ -422,26 +518,36 @@ const wheelWord = (d: (typeof PARTS)[PartType]): string =>
       ? `<small class="wheelWord">${d.thrust ? '光で進むらしい' : d.generator ? '電気ができるらしい' : '中に光る粒'}</small>`
       : '';
 export function catalog() {
+  // A name that is no button, from before they were named anew, shows everything.
+  if (state.category !== ALL && !BUTTONS.some(b => b.name === state.category)) showGroup(ALL);
   const word = $('#search', 'input').value.trim(),
     q = plain(word),
     lean = shapesOnly(),
     group = state.category,
-    all = group === 'すべて',
-    found = Object.entries(PARTS).filter(
-      ([k, d]) =>
-        (!d.hidden || earned(k)) &&
-        !(lean && RETIRED.has(k)) &&
-        isPartType(k) &&
-        finds(searchText(k, asShown), word)
+    all = group === ALL,
+    aircraft = state.bayMode === 'sph',
+    offered = Object.entries(PARTS).filter(
+      ([k, d]) => (!d.hidden || earned(k)) && !(lean && RETIRED.has(k)) && isPartType(k)
     ),
-    shown = found.filter(([k, d]) => all || inGroup(k, d.cat, group)),
+    headings = all
+      ? []
+      : onShelves(
+          offered,
+          SHAPE_CARDS.map(c => c.id),
+          aircraft
+        ).filter(row => row.button === group);
+  if (!headings.some(row => row.heading === narrowed)) narrowed = null;
+  drawButtons();
+  drawFilters(headings);
+  const found = offered.filter(([k]) => isPartType(k) && finds(searchText(k, asShown), word)),
+    shown = found.filter(([k]) => under(placeOf(k), group, narrowed)),
     foundCards = SHAPE_CARDS.filter(c =>
       finds(
         `${c.name} ${asShown(c.name)} ${c.words} ${c.id} ${cardWords(c.id)} ${lean ? formerNames(c.id) : ''}`,
         word
       )
     ),
-    cards = foundCards.filter(c => all || c.cat === group),
+    cards = foundCards.filter(c => under(placeOfCard(c.id), group, narrowed)),
     // A search goes on in the other groups, after the chosen one.
     elsewhere = q && !all ? found.filter(e => !shown.includes(e)) : [],
     cardsElsewhere = q && !all ? foundCards.filter(c => !cards.includes(c)) : [];
@@ -450,13 +556,21 @@ export function catalog() {
       `<button class="partcard${fresh.includes(k) ? ' justCome' : ''}" data-type="${k}" title="${d.desc}"><span class="partcode">${d.code}</span><em>+</em><img loading="lazy" src="${partPicture(k)}" alt=""><strong>${d.name}</strong>${wheelWord(d)}</button>`,
     heading = (text: string) => `<h3 class="partShelf">${text}</h3>`,
     list = $('#parts', 'div');
-  list.innerHTML = lean
-    ? onShelves(shown, state.bayMode === 'sph')
-        .map(row => (row.heading ? heading(row.heading) : '') + row.entries.map(card).join(''))
-        .join('')
-    : shown.map(card).join('');
-  list.prepend(...cards.map(shapeCardButton));
-  if (lean && cards.length) list.insertAdjacentHTML('afterbegin', heading(SHAPES_SHELF));
+  if (lean) {
+    list.replaceChildren();
+    for (const row of onShelves(
+      shown,
+      cards.map(c => c.id),
+      aircraft
+    )) {
+      list.insertAdjacentHTML('beforeend', heading(row.heading));
+      list.append(...cards.filter(c => row.cards.includes(c.id)).map(shapeCardButton));
+      list.insertAdjacentHTML('beforeend', row.entries.map(card).join(''));
+    }
+  } else {
+    list.innerHTML = shown.map(card).join('');
+    list.prepend(...cards.map(shapeCardButton));
+  }
   shelfFor = shelfKey();
   if (lean && all && !q && begins()) {
     const {cards: first, types} = BEGIN[state.bayMode] ?? {cards: [], types: []},
@@ -492,8 +606,10 @@ export function catalog() {
     shown.length + cards.length + elsewhere.length + cardsElsewhere.length
   );
   // Another group of parts is read from its start (a phone's list runs sideways).
-  if (shownCategory !== state.category + q) $('#parts', 'div').scrollTo(0, 0);
-  shownCategory = state.category + q;
+  const now = [state.category, narrowed, q].join('|');
+  if (shownCategory !== now) $('#parts', 'div').scrollTo(0, 0);
+  if (shownCategory.split('|')[0] !== state.category) pressedIntoSight();
+  shownCategory = now;
   if (!found.length && !foundCards.length) nothingFound(word);
   markNext(false);
 }
@@ -505,7 +621,7 @@ function nothingFound(word: string): void {
   why.textContent = '検索「' + word + '」に合う部品はありません';
   clear.type = 'button';
   clear.className = 'noParts';
-  clear.textContent = '検索をやめて「' + state.category + '」を全部見る';
+  clear.textContent = '検索をやめて「' + (narrowed ?? state.category) + '」を全部見る';
   clear.onclick = () => {
     $('#search', 'input').value = '';
     catalog();
@@ -513,21 +629,6 @@ function nothingFound(word: string): void {
   $('#parts', 'div').replaceChildren(why, clear);
 }
 export function wireCatalog() {
-  $('#categories', 'div').innerHTML = CATEGORIES.map(
-    c => `<button ${c === state.category ? 'class="active"' : ''}>${c}</button>`
-  ).join('');
-  // Never by the words on it: in English they are not the group's name.
-  $$('#categories button', 'button').forEach(
-    (b, i) =>
-      (b.onclick = () => {
-        aimSymmetry(null);
-        showGroup(CATEGORIES[i]);
-        opened = false;
-        // One wants to see the group, not what was looked for before.
-        $('#search', 'input').value = '';
-        catalog();
-      })
-  );
   const wipe = document.createElement('button');
   wipe.type = 'button';
   wipe.id = 'searchClear';

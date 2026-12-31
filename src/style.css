@@ -224,13 +224,24 @@ body.library-closed #library,body.inspector-closed #inspector,.flying #library{d
 .search{display:flex;align-items:center;gap:var(--s2);margin:var(--s2) var(--s3);color:var(--text-3);background:var(--surface-sunken);border:1px solid var(--line);border-radius:var(--r-md);padding:0 10px;font-size:var(--t-lg)}
 .search:focus-within{border-color:var(--accent-line)}
 .search input{border:0;width:100%;background:transparent;padding:8px 0;font-size:var(--t-sm);outline:none}
-#categories{display:flex;flex-wrap:wrap;gap:var(--s1);padding:var(--s1) var(--s3) var(--s3)}
-#categories button{font-size:var(--t-xs);font-weight:600;padding:5px 11px;border-radius:var(--r-pill);border-color:var(--line);background:transparent;color:var(--text-2)}
-#categories button.active{color:var(--accent-ink);background:var(--accent);border-color:transparent}
-#parts{padding:2px var(--s3) var(--s3);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2);align-content:start;overflow-y:auto;overflow-x:hidden;min-height:0;flex:1}
+/* The buttons stand in a narrow column beside the cards, which keep the whole height; on a phone they are a strip. */
+#shelves{flex:1;min-height:0;display:flex}
+#shelfList{flex:1;min-width:0;display:flex;flex-direction:column}
+#categories{flex:none;width:54px;display:flex;flex-direction:column;gap:1px;padding:0 0 var(--s2) 4px;overflow-y:auto;scrollbar-width:none}
+#categories>button{flex:1 0 34px;max-height:46px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:1px 0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--text-2);font-size:var(--t-xs);font-weight:600;line-height:1.1;letter-spacing:-.04em;white-space:nowrap}
+#categories svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+#categories>button:hover{background:#ffffff12;color:var(--text)}
+#categories>button.active{color:var(--accent-ink);background:var(--accent)}
+#shelfFilters{flex:none;display:flex;flex-wrap:wrap;gap:4px;padding:0 var(--s2) var(--s2)}
+#shelfFilters[hidden]{display:none}
+#shelfFilters button{padding:3px 8px;border-radius:var(--r-pill);border-color:var(--line);background:transparent;color:var(--text-2);font-size:var(--t-xs);font-weight:600;white-space:nowrap}
+#shelfFilters button[aria-pressed=true]{border-color:var(--accent);background:#ffffff1c;color:var(--text)}
+#parts{padding:2px var(--s2) var(--s3);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2);align-content:start;overflow-y:auto;overflow-x:hidden;min-height:0;flex:1}
 /* Headings between the groups of a library of shapes (library-plan.ts); a phone's sideways list has none. */
 .partShelf{grid-column:1/-1;margin:var(--s3) 0 0;font-size:var(--t-xs);font-weight:600;letter-spacing:.04em;color:var(--text-3)}
 .partShelf:first-child{margin-top:0}
+/* A card that says more is taller: rows of a full list do not shrink to the least height. */
+body:not(.touch) #parts{grid-auto-rows:max-content}
 body.touch:not([data-tray=high]) .partShelf{display:none}
 body.touch[data-tray=high] #library #parts:has(.partShelf){grid-auto-rows:auto}
 body.touch[data-tray=high] #library #parts:has(.partShelf) .partcard{height:92px}
@@ -994,9 +1005,18 @@ body:not(.touch) .centerSidebar #centerLanguage{position:absolute;top:calc(var(-
   #toolbar kbd,#toolbar .keyhint,header nav button span{display:none}
   body:not(.touch) #toolbar button{padding:6px 5px}body:not(.touch) #toolbar label{gap:3px;margin:0}
   .partcard img{height:72px}
+  /* Beside the column of buttons a card is too narrow for mass and thrust in one line. */
+  body:not(.touch) .partcard{padding:var(--s2) 5px}
+  body:not(.touch) .partcard img{height:62px}
+  body:not(.touch) .partcard .partspec{white-space:normal;text-wrap:balance}
 }
 @media(max-width:1040px){
   :root{--lib-w:232px;--insp-w:250px}
+  /* Too narrow for a column beside two cards: the buttons stand in rows over them. */
+  body:not(.touch) #shelves{flex-direction:column}
+  body:not(.touch) #shelfList{min-height:0}
+  body:not(.touch) #categories{width:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:2px;padding:0 var(--s2) var(--s2);overflow:visible}
+  body:not(.touch) #categories>button{height:36px;letter-spacing:-.08em}
   .craftFiles #examples{display:none}
   #toolbar button span{display:none}
   .flying .navpanel{grid-template-columns:176px 28px 152px 186px;gap:6px var(--s2)}
@@ -1036,7 +1056,7 @@ body.touch #toolbar button,body.touch #mapThrottle button{min-width:44px}
 body.touch .navSpeed #navigationFrame,body.touch .navSpeed #navigationAuto{min-height:44px}
 body.touch .navSpeed #navigationAuto{min-width:44px}
 body.touch #sasDirections button{min-height:44px}
-body.touch #categories button,body.touch .mapToolbar button,body.touch #debrisList button,body.touch #trackPrimary{min-height:44px;min-width:44px}
+body.touch #categories button,body.touch #shelfFilters button,body.touch .mapToolbar button,body.touch #debrisList button,body.touch #trackPrimary{min-height:44px;min-width:44px}
 body.touch input[type=checkbox]{width:22px;height:22px;margin:0 6px 0 0;flex:none}
 body.touch label:has(>input[type=checkbox]){display:inline-flex;align-items:center;min-height:44px}
 body.touch #touchFlight button{height:44px;min-width:52px}
@@ -1237,13 +1257,12 @@ body.touch #library .panelhead{display:none}
 body.touch.library-closed:not(.flying):not(.at-center) #library{display:flex}
 /* Categories on a phone: one segmented bar. The nine Japanese names fit a 390-px screen whole; longer
    (English) names scroll sideways. No fade: nothing is half shown unless there is more to scroll to. */
-body.touch #categories{flex-wrap:nowrap;gap:0;overflow-x:auto;padding:2px 8px 6px;flex:none;scrollbar-width:none}
+body.touch :is(#shelves,#shelfList){display:contents}
+body.touch #categories{width:auto;flex-direction:row;gap:0;overflow:auto hidden;padding:2px 8px 6px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 24px),#0004);mask-image:linear-gradient(90deg,#000 calc(100% - 24px),#0004)}
 body.touch #categories::-webkit-scrollbar,body.touch #parts::-webkit-scrollbar{display:none}
-body.touch #categories button{flex:1 0 auto;min-width:40px;font-size:13px;padding:5px 5px;border-radius:0;margin-left:-1px;white-space:nowrap}
-body.touch #categories button:first-child{margin-left:0;border-radius:var(--r-md) 0 0 var(--r-md)}
-body.touch #categories button:last-child{border-radius:0 var(--r-md) var(--r-md) 0}
-body.touch #categories button.active{position:relative}
-html[lang=en] body.touch #categories button{padding:5px 10px}
+body.touch #categories>button{flex:1 0 auto;min-width:50px;max-height:none;padding:2px 3px}
+body.touch #shelfFilters{flex-wrap:nowrap;padding:0 6px 0 4px;margin-right:4px;border-right:1px solid var(--line)}
+body.touch #shelfFilters button{padding:3px 10px;font-size:13px}
 body.touch #library .search{margin:4px 8px}
 body.touch:not(.flying) #toolbar{gap:0;padding:2px;justify-content:space-around;white-space:nowrap}
 body.touch #toolbar>button{flex:1 1 0;min-width:52px;min-height:48px;display:grid;justify-items:center;align-content:center;gap:1px;padding:2px 4px;font-size:18px;line-height:1.1}
@@ -1298,12 +1317,6 @@ body.touch #toolbarMore>select{max-width:none}
   html[lang=en] body.touch:not(.flying)>header button{padding-left:8px;padding-right:8px}
   body.touch #trayHandle{display:none}
   body.touch #library{top:calc(var(--bar-h) + 4px);bottom:4px;left:var(--edge-l)}
-  /* The narrow column cannot hold nine categories in a row: two rows of the bar, and lower cards so two
-     rows of parts still fit under them. */
-  body.touch #categories{flex-wrap:wrap;row-gap:4px;overflow:visible}
-  body.touch #categories button{flex:1 0 18%}
-  body.touch #categories button:nth-child(5){border-radius:0 var(--r-md) var(--r-md) 0}
-  body.touch #categories button:nth-child(6){margin-left:0;border-radius:var(--r-md) 0 0 var(--r-md)}
   body.touch #library #parts{padding:2px 6px 8px;gap:6px}
   body.touch #library .partcard{min-height:88px;padding:4px 3px}
   body.touch #library .partcard img{height:42px}
@@ -2361,7 +2374,7 @@ body.touch.flying .navSpeed span{margin-left:3px;font-size:12px}
   body.touch #flightBar .altimeter span{font-size:11px}
   body.touch #flightBar .altimeter>div{padding:0 3px}
 }
-body.touch #flightGoal button{min-height:44px}
+body.touch #flightGoal button{min-height:44px;min-width:44px}
 .touch .ascentWindow label{min-height:44px}
 body.touch #inspector .metrics span{white-space:normal}
 body.touch .apSetting{min-height:44px}
@@ -2424,12 +2437,6 @@ body.touch #selection input:is([type=number],[type=text]){min-height:44px}
   html[lang=en] body.touch #flightGoal{max-width:min(420px,calc(100vw - 164px - var(--edge-l)))}
   body.touch #flightResult{top:calc(var(--bar-h) + 4px)}
   body.touch.flying .navSwitches #touchSasToggle{font-size:11px}
-}
-@media (orientation:landscape) and (max-height:500px){
-  /* The English names run in one row that scrolls, as upright: the column is too narrow for them. */
-  html[lang=en] body.touch #categories{flex-wrap:nowrap;overflow-x:auto}
-  html[lang=en] body.touch #categories button{flex:0 0 auto}
-  html[lang=en] body.touch #categories button:nth-child(n){border-radius:0;margin-left:-1px}
 }
 html[lang=en] body.touch :is(.paintScope,.paintReach) button{white-space:normal;line-height:1.15;font-size:12px}
 

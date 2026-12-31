@@ -54,13 +54,16 @@ test('nobody is told of them: not in the catalogue, not as an exchange, not in a
 });
 test('on the shelf, once earned, each kind has a heading of its own', () => {
   const rows = onShelves([...HIDDEN_PARTS].map(type => [type, PARTS[type]]));
-  assert.deepEqual(rows.map(r => r.heading).sort(), [
-    '光で進む',
-    '光るつぶ',
-    '光るつぶで発電',
-    '分かれて回る船',
-    '推力フレーム'
-  ]);
+  assert.deepEqual(
+    rows.map(r => r.button + ' / ' + r.heading),
+    [
+      '胴体・タンク / タンク',
+      'ロケット / 推力フレーム',
+      'ロケット / 光で進む',
+      '分離・結合 / 分かれて回る船',
+      '電気・熱 / 電源'
+    ]
+  );
 });
 test('no flame: a glow at the face, and air that glares as far as it takes the light', () => {
   assert.equal(enginePlumeKind(drive), 'light');

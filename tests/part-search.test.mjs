@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PARTS} from '../dist/catalog.js';
-import {cardWords, finds, inGroup, wordsOf} from '../dist/part-search.js';
+import {cardWords, finds, wordsOf} from '../dist/part-search.js';
 import {SHAPE_CARDS} from '../dist/shape-cards.js';
 
 const search = word => [
@@ -30,9 +30,4 @@ test('a part is found by the everyday word for it', () => {
   ])
     assert.ok(search(word).includes(part), word + ' → ' + part);
   assert.deepEqual(search('ぬりかべ'), []);
-});
-test('the screw of a ship is among the ships too', () => {
-  assert.ok(inGroup('propeller', PARTS.propeller.cat, '船舶'));
-  assert.ok(inGroup('propeller', PARTS.propeller.cat, '推進'));
-  assert.ok(!inGroup('jet', PARTS.jet.cat, '船舶'));
 });

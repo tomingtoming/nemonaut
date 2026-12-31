@@ -169,13 +169,6 @@ const CARDS: Readonly<Record<string, string>> = {
   trunk: '吸気口 ダクト',
   bay: '扉 ドア'
 };
-/** Where else a part is looked for, beside its own group. */
-const ALSO_IN = new Map<string, string>([
-  ['propeller', '推進'],
-  ['propellerLarge', '推進'],
-  ['screwLarge', '推進'],
-  ['screwShrouded', '推進']
-]);
 const words = new Map<string, string>();
 for (const [text, parts] of EVERYDAY)
   for (const type of parts) words.set(type, (words.get(type) ?? '') + ' ' + text);
@@ -194,5 +187,3 @@ export function finds(text: string, asked: string): boolean {
     .split(/\s+/)
     .every(word => all.includes(word));
 }
-export const inGroup = (type: string, cat: string, group: string): boolean =>
-  cat === group || ALSO_IN.get(type) === group;

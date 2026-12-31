@@ -430,10 +430,10 @@ function drawFirstBuild(parts: readonly FlightPart[]): void {
     if (!line.hidden && touch()) intoRoom(line);
   }
   // The library follows only one who has asked to be led.
-  const wants = part && !told ? (asked ? part.cat : '') + '|' + part.card : '';
+  const wants = part && !told ? (asked ? 'lead' : '') + '|' + part.card : '';
   if (wants !== shelf) {
     shelf = wants;
-    openShelf(part && wants ? part.card : null, asked && part ? part.cat : null);
+    openShelf(part && wants ? part.card : null, asked && !!part);
   }
   followHand(part);
   pointAt(guiding ? part : null);
