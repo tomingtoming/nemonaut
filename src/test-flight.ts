@@ -1,5 +1,6 @@
 // A test flight and the way back from it, as in KSP: whether the world can still be put back to what it was before the
 // departure, which craft of the world belong to a departure of this visit, and what a flight has cost the design. Pure.
+import {partsOf} from './gone.js';
 import type {SavedWorld, WorldVessel} from './world-save.js';
 import type {PracticeDesign} from './practice-session.js';
 import type {FlightPart} from './core.js';
@@ -25,7 +26,7 @@ interface Vessel {
   detached?: readonly Vessel[];
 }
 const holds = (v: Vessel, ids: ReadonlySet<string>): boolean =>
-  v.parts.some(p => ids.has(p.id)) || !!v.detached?.some(d => holds(d, ids));
+  partsOf(v).some(p => ids.has(p.id)) || !!v.detached?.some(d => holds(d, ids));
 /** Whether the flight is that departure, or a piece of it is there. */
 export const isTheTest = (f: Vessel | null | undefined, last: Pick<LastLaunch, 'partIds'> | null): boolean =>
   !!f && !!last && holds(f, last.partIds);

@@ -1,3 +1,4 @@
+import {partedText} from './tether.js';
 import * as T from 'three';
 import {holdAttitude} from './attitude-hold.js';
 import {spec} from './catalog.js';
@@ -113,6 +114,7 @@ export class DockingAutopilot {
       ports = f?.dockingPorts;
     if (!f || !canControl(f) || !target || target.crashed || !fleet(f).includes(target) || !ports)
       throw Error('操作可能な機体と、目標機のポートを選択してください');
+    if (partedText(f) || partedText(target)) throw Error('綱で分かれた機体とは結合できません');
     if (f.throttle !== 0) throw Error('主エンジンを停止してください');
     if (!fuelAvailable(f)) throw Error('供給可能なRCS推進剤が必要です');
     const own = bodyOrbitState(centerOfMass(f), f.vel, f.universalTime),

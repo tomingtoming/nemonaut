@@ -40,6 +40,7 @@ import {
   type CoastStepLimitOptions
 } from './coast-orbit.js';
 import {powerStep, type PowerPart, type PowerReading, type ChargeMap} from './power.js';
+import {generate, tellGenerator, type GeneratorReading} from './grain-power.js';
 import {THERMAL, type ThermalState, type ThermalMap} from './thermal.js';
 import {VACUUM, bodyAir} from './planet.js';
 import {pushesWithLight} from './light-drive.js';
@@ -110,6 +111,8 @@ interface FrozenCoastUpdate extends FrozenSurfaceState {
 interface LiveCoastUpdate {
   kind: 'live';
   heat: VesselHeatReading;
+  /** What its generators made, where it has any. */
+  made: GeneratorReading | null;
   v: CoastVessel;
   parked: boolean | undefined;
   air: {density: number; pressure: number; temperature: number};
@@ -736,7 +739,11 @@ export function advanceWorldCoast(
       // Light, charge and warmth at the middle of the step, or of each quarter of a long one.
       const looks = dt > 5 ? 4 : 1,
         span = dt / looks;
-      let power: PowerReading | undefined, heat: VesselHeatReading | undefined;
+      let power: PowerReading | undefined,
+        heat: VesselHeatReading | undefined,
+        made: GeneratorReading | null = null;
+      const failed = (id: string) => !!thermal.get(id)?.failed,
+        generates = v.parts.some(p => spec(p).generator);
       for (let k = 0; k < looks; k++) {
         const after = (k + 0.5) * span,
           mid = drift(after),
@@ -767,20 +774,27 @@ export function advanceWorldCoast(
         );
         // The heat loop over the same span: no engines in a coast; sunlight and the power drawn as sampled.
         // Equipment does not fail inside a coast step; the flight's own steps decide that.
-        heat = vesselHeatStep(v.parts, heat?.temperature ?? v.loopTemperature, span, {
-          thrust: new Map(),
-          consumption: power.consumption,
-          eclipse: power.eclipse,
-          density: air.density,
-          airTemperature: air.temperature,
-          failed: id => !!thermal.get(id)?.failed
-        });
+        const inside = heat?.temperature ?? v.loopTemperature,
+          around = {
+            thrust: new Map<string, number>(),
+            consumption: power.consumption,
+            eclipse: power.eclipse,
+            density: air.density,
+            airTemperature: air.temperature,
+            failed
+          };
+        heat = vesselHeatStep(v.parts, inside, span, around);
+        if (!generates) continue;
+        const beside = heat.engines + heat.sunlight + heat.electrical;
+        made = generate({parts: v.parts, charge}, span, inside, beside, air, failed);
+        if (made) heat = vesselHeatStep(v.parts, inside, span, {...around, waste: made.waste});
       }
       if (!power || !heat) throw Error('時間加速の要求が不正です');
       stepVaults(v.parts, thermal, dt);
       heat.state = vaultState(v.parts, thermal) ?? heat.state;
       return {
         heat,
+        made,
         kind: 'live',
         v,
         parked,
@@ -844,6 +858,7 @@ export function advanceWorldCoast(
         atmosphere: u.air,
         engine: 'Kepler coast'
       };
+      tellGenerator(v, u.made, u.charge);
     }
     if (ended.length)
       vessels = all.filter(v => !ended.some(e => e.vesselId === v.vesselId && e.fall.end === 'broken'));

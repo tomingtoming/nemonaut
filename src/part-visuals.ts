@@ -7,7 +7,10 @@ import {makeSurfaceHinge} from './surface-hinge.js';
 import {fitSpoilers, trackFlap, updateWingVisual} from './wing-spoilers.js';
 import {flapSetting} from './aero.js';
 import {fitTurbofan} from './turbofan-visuals.js';
+import {generatorOf} from './grain-power.js';
 import {fitLightParts, updateLightParts} from './light-parts.js';
+import {fitWheel, updateWheel} from './reaction-wheels.js';
+import {fitWinch} from './winch-show.js';
 import {disposeFlex} from './engine-flex.js';
 import {fitActuators} from './actuators.js';
 import {wearHistoryOf} from './flown-show.js';
@@ -774,7 +777,9 @@ export function makePartVisual(
     upward = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y >= 0;
   fitSpoilers(o, visual, p, upward);
   fitTurbofan(o, visual);
-  if (spec(p).grains) fitLightParts(o, visual, state.flight ? 1 : (p.fuelLoad ?? 1));
+  if (spec(p).reactionTorque) fitWheel(o, visual);
+  if (spec(p).grains) fitLightParts(o, visual, state.flight ? 1 : (p.fuelLoad ?? 1), !!spec(p).generator);
+  if (spec(p).winch) fitWinch(o, visual);
   // Lane C.
   if (craft) {
     dressPart(visual, p, craft);
@@ -892,16 +897,19 @@ function alongHinge(hinge: T.Group, visual: T.Object3D, axis: number[]): T.Objec
   frame.add(hinge);
   return frame;
 }
-/** The wheels of a drive that pushes with light and the grains in its tank, as the flight `f` stands. */
+/** What turns or glows inside a part: its reaction wheel; the wheels of a drive that pushes with light and the grains in its tank, as the flight `f` stands. */
 export function updateLight(o: T.Object3D | undefined, f: Flight, p: FlightPart) {
   const d = spec(p);
+  if (d.reactionTorque) updateWheel(o, f, p);
   if (!o || !d.grains) return;
-  const whole = !f.crashed && !f.thermal.get(p.id)?.failed;
+  const whole = !f.crashed && !f.thermal.get(p.id)?.failed,
+    made = d.generator ? generatorOf(f) : null;
   updateLightParts(
     o,
     f.universalTime,
     whole ? (f.engineThrust.get(p.id) ?? 0) / (d.thrust || 1) : 0,
-    whole ? (f.fuel.get(p.id) ?? 0) / (d.fuel || 1) : 0
+    whole ? (f.fuel.get(p.id) ?? 0) / (d.fuel || 1) : 0,
+    whole && made ? made.rate / made.rated : 0
   );
 }
 /** Spoiler panels and the flaps' Fowler travel as the flight `f` stands (wing-spoilers.ts). */

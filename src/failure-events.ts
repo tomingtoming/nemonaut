@@ -1,4 +1,5 @@
 import {randomId} from './random-id.js';
+import {grainsOf} from './grain-power.js';
 import {usesGrains} from './light-drive.js';
 import {isPartType, spec, typeOnly, type Part, type PartType} from './catalog.js';
 type Vector3 = import('three').Vector3;
@@ -37,6 +38,7 @@ export interface FailureRecorder {
 
 /** Grains (kg) in tanks that heat or light has burnt open since they were last asked for: they go off (grain-blast.ts). */
 const burnt = new WeakMap<FailureRecorder, {partId: string; grains: number; at: Vector3}[]>();
+export const hasBurntGrains = (f: FailureRecorder): boolean => !!burnt.get(f)?.length;
 export function takeBurntGrains(f: FailureRecorder): {partId: string; grains: number; at: Vector3}[] {
   const all = burnt.get(f) ?? [];
   burnt.delete(f);
@@ -82,7 +84,7 @@ export function recordFailure(
   f.failureEvents ??= [];
   if (f.failureEvents.some(e => e.partId === part.id)) return null;
   const d = spec(part),
-    grains = usesGrains(part) && spec(part).fuel ? (f.fuel.get(part.id) ?? 0) : 0,
+    grains = grainsOf(part, f.fuel.get(part.id)),
     // (Grains that nobody lights only scatter.)
     fuel = spilt || usesGrains(part) ? 0 : Math.max(0, f.fuel.get(part.id) || 0);
   const event: FailureEvent = {

@@ -1,7 +1,9 @@
-"""The drive that pushes with light, and the tank for the glowing grains it burns. An own design:
+"""The drive that pushes with light, the tank for the glowing grains it burns, and a generator that lives on a pinch of them. An own design:
   lightDrive     nineteen small wheels behind one flat face. A grain settles on the rim of a wheel, is carried past a lamp, lets go
                  of its light out of the back, and what is left is wiped off before the wheel comes round again.
   kompeitoTank   grains lie a layer deep on racks; ten narrow windows show how high they stand.
+  kompeitoGenerator  a pinch of grains in a thick pot. Six small windows; between them, in turn, the flanges at which its coolant
+                 leaves and comes back, and the boxes from which the current is taken. src/light-parts.ts lights the windows.
 Run with  blender --background --python assets-source/generate_hero_light.py
 Nodes: Wheel0 ... Wheel18 turn about their own Y; Grains (tank) has its origin at the foot of the windows and is drawn as high as
 the tank is full. The places of the wheels are those of src/light-beam.ts.
@@ -186,4 +188,64 @@ def kompeito_tank(ident='kompeitoTank', level=0):
     return p
 
 
-build_all({'lightDrive': light_drive, 'kompeitoTank': kompeito_tank})
+def kompeito_generator(ident='kompeitoGenerator', level=0):
+    p = Hero(ident, (1.25, .8, 1.25), None, level)
+    R, W, H = .625, .535, .4
+    n = 72 if p.fine else 32
+    # Ends as the hull's.
+    for s in (1, -1):
+        prof = [(s * .285, W), (s * .30, R - .008, .006), (s * .315, R, .003), (s * (H - .003), R), (s * H, R - .003)]
+        p.lathe(prof if s > 0 else prof[::-1], 'skin', n, (False, False))
+        face = [(s * H, R - .003), (s * H, 0)]
+        p.lathe(face if s > 0 else face[::-1], 'interior', n, (False, False))
+        if p.fine:
+            p.bolts(.585, s * .30, 36, 'steel', .008, up=-s)
+        # The ring mains of the coolant: hot above, cool below.
+        p.torus(W + .028, .026, s * .225, 'copper' if s > 0 else 'gloss', n, 12 if p.fine else 6)
+    # The pot, thick, in two halves drawn together.
+    p.lathe([(-.285, W), (-.17, W), (-.155, W + .012, .004), (.155, W + .012, .004), (.17, W), (.285, W)], 'titanium', n, (False, False))
+    # Six windows on bosses. Must agree with PANES in src/light-parts.ts.
+    wide, tall = .085, .20
+    p.origins['Grains'] = (0, -tall / 2, 0)
+    for a in angles(6):
+        with p.at(polar(a, 0, 0)):
+            p.box((0, 0, .562), (wide + .075, tall + .075, .05), 'steel', .010)
+            p.box((0, 0, .5865), (wide + .012, tall + .012, .004), 'void', 0)
+            with p.node('Grains'), p.tone(soot=.72):
+                rows = 5 if p.fine else 1
+                verts = [(x, -tall / 2 + tall * j / rows, .590 + (.0015 if x == 0 else 0)) for j in range(rows + 1) for x in (-wide / 2, 0, wide / 2)]
+                p.add(verts, [(3 * j + c, 3 * j + c + 1, 3 * j + c + 4, 3 * j + c + 3) for j in range(rows) for c in (0, 1)], 'grain')
+            for s in (-1, 1):
+                p.box((s * (wide / 2 + .011), 0, .594), (.022, tall + .044, .018), 'aluminium', .004)
+                p.box((0, s * (tall / 2 + .011), .594), (wide, .022, .018), 'aluminium', .004)
+            for y in (-tall / 6, tall / 6):
+                p.box((0, y, .5975), (wide, .006, .005), 'steel', 0)
+            if p.fine:
+                for sx in (-1, 1):
+                    for sy in (-1, 0, 1):
+                        p.bolt(move(sx * (wide / 2 + .0115), sy * (tall / 2), .603) @ turn('X', math.pi / 2), .0045)
+    for i, a in enumerate(angles(6, math.pi / 6)):
+        with p.at(polar(a, 0, 0)):
+            if i % 2 == 0:
+                # Out and back: a line from each main to a block with a flange that a radiator's line would be bolted to, blind as it comes.
+                for sx, main, m in ((-.062, .225, 'copper'), (.062, -.225, 'gloss')):
+                    p.pipe([(sx, main, W + .03), (sx, main * .18, W + .03)], .022, m, 14 if p.fine else 8, 0, ('weld', 'weld'))
+                    p.box((sx, main * .18, .560), (.098, .098, .062), 'cast', .010)
+                    at = move(sx, main * .18, .590) @ turn('X', math.pi / 2)
+                    p.lathe([(0, 0), (0, .050, .002), (.011, .050, .002), (.011, 0)], 'steel', 24 if p.fine else 10, (False, False), at)
+                    p.lathe([(.0125, .046), (.0125, .050), (.022, .048, .003), (.022, 0)], 'aluminium', 24 if p.fine else 10, (False, False), at)
+                    if p.fine:
+                        p.bolts(.040, .022, 6, 'steel', .006, at=at)
+            else:
+                # Where the current is taken off: a finned box, its cables up and down.
+                p.box((0, 0, .566), (.18, .20, .06), 'anodBlack', .006)
+                p.box((0, .062, .5975), (.12, .034, .003), 'yellow', 0)
+                for j in range(5 if p.fine else 0):
+                    p.box((0, -.078 + .022 * j, .600), (.16, .006, .014), 'anodBlack', .001)
+                for sx in (-.05, 0, .05):
+                    for s in (-1, 1) if p.fine else (1,):
+                        p.pipe([(sx, s * .095, .572), (sx, s * .20, .590), (sx, s * .292, .580)], .009, 'cable', 8 if p.fine else 5, None, ('gland', 'gland'))
+    return p
+
+
+build_all({'lightDrive': light_drive, 'kompeitoTank': kompeito_tank, 'kompeitoGenerator': kompeito_generator})

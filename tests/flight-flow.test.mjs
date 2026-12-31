@@ -190,6 +190,24 @@ test('a part lost on the Moon does not make the landing at home a break-up', () 
     home.lines.join(' / ')
   );
 });
+test('the card of a voyage tells how far from home it was, not a height over the last world', () => {
+  const told = voyage =>
+      Object.fromEntries(
+        flightOutcome({
+          ...{crashed: false, failure: null, lost: null, settled: 'water', flew: true, time: 2.4e7},
+          ...{reached: new Set(['space', 'orbit', 'azuki-orbit']), chute: true, chuteUsed: true},
+          ...{maxAltitude: 83559000, fastest: 3420, ...(voyage && {voyage})}
+        }).figures.map(([label, ...rest]) => [label, rest])
+      ),
+    far = told({farthest: 2.003e10, bySun: 10239});
+  assert.deepEqual(far['母星からいちばん遠く'], ['20,030,000 km']);
+  assert.equal('最高高度' in far, false);
+  assert.deepEqual(far['最大の速さ'], ['3,420 m/s', '太陽のまわりで 10,239 m/s']);
+  // Loaded on the way: nobody saw how far it was, and no figure stands for that.
+  const loaded = told({farthest: null, bySun: 0});
+  assert.equal('母星からいちばん遠く' in loaded || '最高高度' in loaded, false);
+  assert.ok('最高高度' in told(null));
+});
 test('a refused warp gives the one reason that applies', () => {
   const free = {
     docking: false,

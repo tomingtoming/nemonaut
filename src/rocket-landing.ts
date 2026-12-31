@@ -5,6 +5,7 @@
 // the same laws flown ahead in lander-forecast.ts. It commands what the player commands: throttle, staging,
 // gear and the attitude the SAS holds. While the player holds an attitude key the core steers by it; the
 // throttle goes on and the attitude is taken back afterwards (see `manual` in step()).
+import {partedText} from './tether.js';
 import {pushesWithLight} from './light-drive.js';
 import * as T from 'three';
 import {spec} from './catalog.js';
@@ -283,6 +284,7 @@ const NO_LIGHT =
   '光子ドライブの光は地面から返って機体を焼きます。切り離してから、ほかのエンジンで降りてください';
 export function landingCraftRefusal(f: Flight): string {
   if (!canControl(f)) return '操縦できる機体が必要です';
+  if (partedText(f)) return partedText(f);
   if (!f.rocketAxes) return '縦に着陸するロケットだけが対象です（航空機は滑走路の自動着陸）';
   if (f.landed || f.telemetry.groundContact) return 'すでに地上にいます';
   if (f.parts.some(pushesWithLight)) return NO_LIGHT;

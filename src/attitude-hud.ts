@@ -26,6 +26,7 @@ import {relativeState} from './relative-navigation.js';
 import type {SpeedMode} from './speed-frame.js';
 import {sasTurnTips} from './sas-turn-tips.js';
 import {steering as steeringOf} from './steered-attitude.js';
+import {worldReading} from './world-target.js';
 import {playerName} from './player-name.js';
 interface View {
   cell: HTMLElement;
@@ -86,7 +87,7 @@ export function mountAttitudeHud(): void {
     [, rate] = row('回転速度', '機体が回っている速さ（毎秒の角度）'),
     [target, distance] = row(
       '目標',
-      '目標にした機体と、そこまでの直線距離。目標は軌道マップの機体から選びます'
+      '目標にした機体か天体と、そこまでの直線距離（天体は地表まで）。目標は軌道マップで選びます'
     );
   const [, command] = row(
     '指令',
@@ -168,12 +169,17 @@ export function updateAttitudeHud(f: Flight, shown: SpeedMode): AttitudeReading 
   setText(view.state, kept && !guided ? steeredStateText(f, reading) : sasStateText(reading, guided));
   setText(view.command, kept ? steeringShort(kept) : '—');
   setText(view.rate, reading.rate.toFixed(1) + '°/s');
-  const relative = relativeState(f, f.navigationTarget);
+  const relative = relativeState(f, f.navigationTarget),
+    world = relative ? null : worldReading(f);
   setText(
     view.target,
-    relative ? '目標 ' + (playerName(f.navigationTarget?.vesselName) || '名称未設定') : '目標'
+    relative
+      ? '目標 ' + (playerName(f.navigationTarget?.vesselName) || '名称未設定')
+      : world
+        ? '目標 ' + world.world.name
+        : '目標'
   );
-  setText(view.distance, relative ? formatDistance(relative.distance) : '—');
+  setText(view.distance, relative || world ? formatDistance((relative ?? world)?.distance ?? 0) : '—');
   // Pushed by the air it still holds: green within a few degrees, amber when it is losing.
   view.state.className =
     failing || reading.losing || (reading.pushed && (reading.error ?? 0) > 15 && !autopilotStatus())

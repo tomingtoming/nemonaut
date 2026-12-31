@@ -256,6 +256,7 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
     place(q('#touchSasToggle'), on(q('.navSwitches') ?? bar));
     // The orbit and plan rows leave the console for a block of their own at the left of the view.
     place(q('#flightReadouts'), on(hud));
+    place(q('#gauges'), touch ? q('#flightReadouts') : null);
     place(q('#openOrbitMap'), on(bar));
     place(q('.universalClock'), on(flightStatus));
     place(warpLabel, on(flightStatus));

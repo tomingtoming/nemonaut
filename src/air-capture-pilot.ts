@@ -3,6 +3,7 @@
 // lowest one is lifted out of the air. Turning, fine burns and holding the tail to the wind are the landing's own
 // (rocket-landing.ts). What the air really does is looked at all the way through: too much of it, and the engine
 // carries the craft out again.
+import {partedText} from './tether.js';
 import * as T from 'three';
 import {
   LOW_ENOUGH,
@@ -53,7 +54,8 @@ function planFor(f: Flight, m: Motion, body: Satellite, gently: boolean): AirCap
         drag: craft.drag,
         hold: craft.hold,
         lit: f.started ? (burnStages(f)[0]?.dv ?? 0) : 0,
-        turn: turnNeed(f, 90)?.charge ?? 0,
+        // Not coasting: the turns of a pass are partly made in the air.
+        turn: turnNeed(f, 90, false)?.charge ?? 0,
         charge: powerTotals(f.parts, f.charge).stored,
         made: f.telemetry.power?.generation ?? 0
       },
@@ -84,6 +86,7 @@ export class AirCapture extends RocketLanding {
   /** The capture from where the craft is, without touching it; throws why there is none. */
   static look(f: Flight, gently: boolean): {plan: AirCapturePlan; body: Satellite} {
     if (!canControl(f)) throw Error('この機体は操縦できません');
+    if (partedText(f)) throw Error(partedText(f));
     if (solidBurning(f)) throw Error(SOLID_BURNING);
     const body = satelliteById(referenceBody(f.pos, f.universalTime).id);
     if (!body || !sinks(body))

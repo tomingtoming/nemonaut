@@ -14,8 +14,10 @@ import {canControl} from './fleet.js';
 import {attitudeTarget, compassFrame, compassHeading, navigationVelocity} from './navigation.js';
 import {bodyAir} from './planet.js';
 import {relativeState} from './relative-navigation.js';
+import {worldReading, worldTarget} from './world-target.js';
 
-export type SteeredMode = 'surface' | 'horizontal' | 'antitarget' | 'relativePrograde';
+/** 'towards': to a world that is the target; to a craft the core has a mode of its own. */
+export type SteeredMode = 'surface' | 'horizontal' | 'antitarget' | 'relativePrograde' | 'towards';
 export interface Steering {
   mode: SteeredMode;
   /** Compass heading, 0 ≤ h < 360, and pitch over the horizon, −90…90 (degrees); for 'surface'. */
@@ -53,8 +55,12 @@ export function steeringOf(s: Steering): Steering {
 export function steeringRefusal(f: Flight, mode: SteeredMode): string {
   if (!canControl(f)) return '操縦可能な機体が必要です';
   if (mode !== 'surface' && inAirAsAircraft(f)) return AIRCRAFT;
-  if ((mode === 'antitarget' || mode === 'relativePrograde') && !f.navigationTarget)
-    return '目標がありません。軌道マップで機体を選んで「目標にする」を押してください';
+  if (
+    (mode === 'antitarget' && !f.navigationTarget && !worldTarget(f)) ||
+    (mode === 'relativePrograde' && !f.navigationTarget) ||
+    (mode === 'towards' && !worldTarget(f))
+  )
+    return '目標がありません。軌道マップで機体か天体を選んで「目標にする」を押してください';
   return '';
 }
 /** An aircraft (a rover, a boat) in the air: it steers with its surfaces and turns by banking. */
@@ -88,6 +94,8 @@ export function steeredDirection(f: Flight, s: Steering): {nose: T.Vector3; top:
     over.addScaledVector(up, -over.dot(up));
     return over.length() < STILL ? null : {nose: over.normalize().negate(), top: null};
   }
+  const world = s.mode === 'towards' || s.mode === 'antitarget' ? worldReading(f) : null;
+  if (world) return {nose: s.mode === 'towards' ? world.direction : world.direction.negate(), top: null};
   if (s.mode === 'antitarget' || s.mode === 'relativePrograde') {
     const r = relativeState(f, f.navigationTarget),
       to = s.mode === 'antitarget' ? r?.direction : r?.braking;
@@ -240,7 +248,7 @@ export function steeringError(f: Flight): number | null {
     .applyQuaternion(new T.Quaternion().setFromUnitVectors(nose, to.nose));
   return Math.hypot(off, top.angleTo(to.top)) / RAD;
 }
-const MODES: readonly string[] = ['surface', 'horizontal', 'antitarget', 'relativePrograde'];
+const MODES: readonly string[] = ['surface', 'horizontal', 'antitarget', 'relativePrograde', 'towards'];
 /** For the flight record; undefined while the SAS is not steered this way. */
 export function savedSteering(f: Pick<Flight, 'sas' | 'sasMode'>): Steering | undefined {
   const s = steered.get(f);

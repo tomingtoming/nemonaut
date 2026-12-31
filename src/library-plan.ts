@@ -83,6 +83,7 @@ const SHELVES: readonly Shelf[] = [
   },
   {name: '外付けタンク', cat: '燃料', types: ['tankSphere']},
   {name: '光るつぶ', cat: '燃料', types: ['kompeitoTank']},
+  {name: '光るつぶで発電', cat: '装備', types: ['kompeitoGenerator']},
   {name: '固体ブースター', cat: '推進', types: ['srbSmall', 'srbMedium', 'srbLarge', 'escapeTower']},
   {
     name: JETS,
@@ -98,7 +99,13 @@ const SHELVES: readonly Shelf[] = [
     ]
   },
   {name: '光で進む', cat: '推進', types: ['lightDrive']},
-  {name: '姿勢制御', cat: '推進', types: ['rcs']},
+  {name: '分かれて回る船', cat: '構造', types: ['winchRing']},
+  {name: '推力フレーム', cat: '構造', types: ['thrustFrameThree', 'thrustFrameFour']},
+  {
+    name: '姿勢制御',
+    cat: '推進',
+    types: ['reactionWheelSmall', 'reactionWheel', 'reactionWheelLarge', 'rcs']
+  },
   {
     name: '分離',
     cat: '構造',

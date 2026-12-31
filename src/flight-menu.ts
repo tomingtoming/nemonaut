@@ -13,6 +13,7 @@ import {
 } from './launch-ui.js';
 import {leftBehind} from './let-go.js';
 import {formatDuration} from './orbit-plan.js';
+import {isGone} from './gone.js';
 import {revertRefusal} from './test-flight.js';
 import {$, showModal} from './ui-common.js';
 
@@ -71,15 +72,22 @@ function ways(): Way[] {
   if (!practice)
     list.push({
       id: 'menuKeep',
-      label: KEEP,
-      about: '機体はいまの場所に残り、追跡施設から続けられます',
+      label: f && isGone(f) ? '組立棟へ' : KEEP,
+      about:
+        f && isGone(f)
+          ? '機体はもうありません。時間はもどしません'
+          : '機体はいまの場所に残り、追跡施設から続けられます',
       // (That a craft is lost without its pilot is asked first, as from the flight's own menu.)
       run: () => (f && leftBehind(f)?.urgent ? $('#back', 'button').click() : requestLeaveFlight())
     });
   list.push({
     id: 'menuCenter',
     label: '宇宙センターへ',
-    about: practice ? '練習はここで終わります' : '機体はいまの場所に残ります',
+    about: practice
+      ? '練習はここで終わります'
+      : f && isGone(f)
+        ? '機体はもうありません。時間はもどしません'
+        : '機体はいまの場所に残ります',
     run: () => $('#toCenter', 'button').click()
   });
   return list;

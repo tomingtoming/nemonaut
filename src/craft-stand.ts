@@ -2,7 +2,7 @@
 // body, or a cradle of two or three frames under whatever lies. Worked out from the parts, not from their drawings, and
 // given as plain beams in the craft's axes (workshop-bay.ts draws them). Pure.
 import * as T from 'three';
-import {spec, type Part} from './catalog.js';
+import {spec, type Part, type PartDefinition} from './catalog.js';
 import {partPointToVessel, partRotation} from './part-frame.js';
 import {bodySkin} from './shape-skin.js';
 import {OPENING_VIEW} from './workshop-camera.js';
@@ -55,6 +55,10 @@ const holds = (p: Part): boolean => {
 };
 const wayUp = (p: Part) => new T.Vector3(0, 1, 0).applyQuaternion(partRotation(p));
 
+/** A frame that carries several stacks under one: neither a wall to press on nor round. */
+const spreads = ({size, stackDiameters}: PartDefinition): boolean =>
+  Math.min(size[0], size[2]) > 1.3 * Math.max(...(stackDiameters ?? []).map(v => v ?? 0));
+
 // ── What a stand must not touch ──────────────────────────────────────────────────────────────────
 /** A part as the search sees it: a round one that stands upright as a cylinder, any other as its box. */
 interface Solid {
@@ -77,7 +81,7 @@ function solidsOf(parts: readonly Part[]): Solid[] {
       width =
         shape?.kind === 'body' || (shape?.kind === 'shell' && shape.form !== 'fairing')
           ? Math.max(d.size[0], d.size[2])
-          : d.stackDiameters && !shape
+          : d.stackDiameters && !shape && !spreads(d)
             ? Math.max(d.stackDiameters[0] ?? 0, d.stackDiameters[1] ?? 0, Math.min(d.size[0], d.size[2]))
             : null;
     // (A square body reaches farther out at its corners than a round one.)
@@ -186,7 +190,7 @@ function columnsOf(parts: readonly Part[]): Column[] {
       };
     } else {
       // Stock tanks and rings: straight ones, whose wall is where the catalogue says.
-      if (top === null || bottom === null || top !== bottom || d.heatShield) continue;
+      if (top === null || bottom === null || top !== bottom || d.heatShield || spreads(d)) continue;
       radius = () => (top / 2) * SKIN_RATIO;
     }
     if (Math.min(d.size[0], d.size[2]) < 0.5) continue;

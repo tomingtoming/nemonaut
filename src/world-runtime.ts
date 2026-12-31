@@ -5,6 +5,7 @@ import type {Flight, FlightInput} from './core.js';
 import type {CoastOptions, CoastResult} from './coast-flight.js';
 import {resolveWorldTargets} from './relative-navigation.js';
 import {advanceWorldPhysics} from './world-physics.js';
+import {feel} from './felt.js';
 import {advanceWorldCoast} from './coast-flight.js';
 
 // Flight trees remain an adapter for staging/docking and existing saves. Only
@@ -47,6 +48,7 @@ export class WorldRuntime {
       kept && root ? this.sleepers(root, vessels, kept) : undefined
     );
     if (!root) throw Error('操縦中の機体が見つかりません');
+    feel(root);
     this.replace(root);
   }
   private sleepers(root: Flight, vessels: readonly Flight[], kept: ReadonlySet<object>): ReadonlySet<object> {

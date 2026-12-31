@@ -12,12 +12,14 @@ import {navDirections} from './navigation.js';
 import {formatDuration} from './orbit-plan.js';
 import {powerTotals} from './power.js';
 import {relativeState} from './relative-navigation.js';
+import {worldReading} from './world-target.js';
 /** Where the SAS points the nose in `mode`; null for a direction this moment does not have. */
 function direction(f: Flight, mode: string): T.Vector3 | null {
   if (mode === 'relativePrograde')
     return relativeState(f, f.navigationTarget)?.braking?.clone().negate() ?? null;
   if (mode === 'maneuver') return f.maneuver ? maneuverDirection(f.maneuver) : null;
-  if (mode === 'target') return relativeState(f, f.navigationTarget)?.direction ?? null;
+  if (mode === 'target')
+    return relativeState(f, f.navigationTarget)?.direction ?? worldReading(f)?.direction ?? null;
   if (mode === 'relativeRetrograde') return relativeState(f, f.navigationTarget)?.braking ?? null;
   const all = navDirections(centerOfMass(f), f.vel, f.universalTime, f.navigationFrame);
   for (const [name, way] of Object.entries(all)) if (name === mode && way instanceof T.Vector3) return way;

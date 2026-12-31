@@ -31,8 +31,11 @@ import {resolveTargets, type DockingPortPair} from './relative-navigation.js';
 import {createCharge} from './power.js';
 import {validateManeuverNode, type ManeuverNodeRecord} from './maneuver-node.js';
 import {restoreChain, savedChain, type SavedChain} from './maneuver-chain.js';
+import {homeParts, restoreTether, savedTether, type SavedTether} from './tether.js';
+import {restoreWorld, worldTarget} from './world-target.js';
 import {restoreSteering, savedSteering, type Steering} from './steered-attitude.js';
 import * as T from 'three';
+import {isGone, lastWay, vanish, wholeOf} from './gone.js';
 import {validateTransferGuide, type TransferGuide} from './lunar-transfer.js';
 import {Flight, statistics, validateCraft, type FlightPart, type WheelMotion} from './core.js';
 import {suspensionTravel} from './landing-gear.js';
@@ -81,6 +84,8 @@ export interface SavedFlight {
   separationCount?: number;
   failureEvents?: FailureEvent[];
   failureDynamics?: boolean;
+  /** Nothing is left of it; its parts are recorded as they were (gone.ts). Older builds find it broken. */
+  gone?: boolean;
   parts: FlightPart[];
   environment: string;
   pos: import('three').Vector3Tuple;
@@ -91,6 +96,8 @@ export interface SavedFlight {
   sasMode: string;
   /** The heading and pitch, or the like, the SAS is kept on (absent in older saves; their readers hold `holdQ`). */
   steeredAttitude?: Steering;
+  /** Parted at its winch ring (tether.ts); its parts are recorded as they stand closed. Older builds pass over it. */
+  tether?: SavedTether;
   navigationFrame?: NavigationFrame;
   navigationAuto?: boolean;
   orbitalAscentSettings?: Parameters<typeof orbitalAscentSettings>[0] | null;
@@ -101,6 +108,8 @@ export interface SavedFlight {
   moonAscent?: LunarLaunchSettings;
   cruiseSettings?: Parameters<typeof cruiseSettings>[0];
   targetPartId?: string | null;
+  /** The world that is the target in place of a craft (world-target.ts); absent: none. Older builds pass over it. */
+  targetWorld?: string;
   dockingPorts?: DockingPortPair | null;
   portTranslationEnabled?: boolean;
   maneuver?: ManeuverNodeRecord | null;
@@ -210,7 +219,10 @@ export function saveFlight(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
 }
 function saveVessel(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
   const chain = savedChain(f),
-    steeredAttitude = savedSteering(f);
+    steeredAttitude = savedSteering(f),
+    tether = savedTether(f),
+    // (Of one that is gone, what it was: gone.ts.)
+    whole = wholeOf(f);
   const state: SavedFlightState = {
     started: f.started,
     crashed: f.crashed,
@@ -239,15 +251,17 @@ function saveVessel(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
     separationCount: f.separationCount,
     failureEvents: f.failureEvents ?? [],
     failureDynamics: f.failureDynamics === true,
-    parts: structuredClone(f.parts),
+    parts: structuredClone(isGone(f) ? whole.parts : homeParts(f)),
+    ...(isGone(f) ? {gone: true} : {}),
     environment: f.environment,
     pos: f.pos.toArray(),
-    vel: f.vel.toArray(),
+    vel: lastWay(f).toArray(),
     q: f.q.toArray(),
     omega: f.omega.toArray(),
     holdQ: f.holdQ?.toArray() || null,
     sasMode: f.sasMode,
     ...(steeredAttitude ? {steeredAttitude} : {}),
+    ...(tether ? {tether} : {}),
     navigationFrame: f.navigationFrame ?? 'orbit',
     navigationAuto: f.navigationAuto !== false,
     orbitalAscentSettings: f.orbitalAscentSettings ? orbitalAscentSettings(f.orbitalAscentSettings) : null,
@@ -256,6 +270,7 @@ function saveVessel(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
     ...(askedLunarLaunch(f) ? {moonAscent: askedLunarLaunch(f) ?? undefined} : {}),
     cruiseSettings: f.cruiseSettings ? cruiseSettings(f.cruiseSettings) : null,
     targetPartId: f.targetPartId,
+    ...(worldTarget(f) && !f.targetPartId ? {targetWorld: worldTarget(f)?.id} : {}),
     dockingPorts: f.dockingPorts,
     portTranslationEnabled: f.portTranslationEnabled,
     maneuver: f.maneuver || null,
@@ -272,19 +287,19 @@ function saveVessel(f: Flight, meta: SavedFlightMeta = {}): SavedFlight {
     stabilizer: f.stabilizer,
     stabilizerTarget: f.stabilizerTarget,
     rcsEnabled: f.rcsEnabled,
-    fuel: [...f.fuel],
-    charge: [...f.charge],
-    observations: [...f.observations],
-    thermal: [...f.thermal],
+    fuel: [...whole.fuel],
+    charge: [...whole.charge],
+    observations: [...whole.observations],
+    thermal: [...whole.thermal],
     loopTemperature: f.loopTemperature,
-    active: [...f.active],
-    deflections: [...f.deflections],
-    gimbals: [...f.gimbals].map(([k, v]) => [k, v.toArray()]),
-    wheelMotion: f.parts.flatMap((p): SavedFlight['wheelMotion'] => {
-      const motion = f.wheelMotion.get(p.id);
+    active: [...whole.active],
+    deflections: [...whole.deflections],
+    gimbals: [...whole.gimbals].map(([k, v]) => [k, v.toArray()]),
+    wheelMotion: whole.parts.flatMap((p): SavedFlight['wheelMotion'] => {
+      const motion = whole.wheelMotion.get(p.id);
       return motion ? [[p.id, {...motion, travel: suspensionTravel(p.type)}]] : [];
     }),
-    chutes: [...f.chutes],
+    chutes: [...whole.chutes],
     detached: f.detached.map(child => saveVessel(child)),
     meta
   });
@@ -527,6 +542,7 @@ export function loadFlight(
   check(value.ground === undefined || (typeof value.ground === 'string' && value.ground.length <= 20));
   check(value.failureDynamics === undefined || typeof value.failureDynamics === 'boolean');
   check(!value.failureDynamics || value.state.crashed);
+  check(value.gone === undefined || (value.gone === true && value.state.crashed));
   const failureEvents = validateFailureEvents(value.failureEvents);
   const ascent = value.orbitalAscentSettings ? orbitalAscentSettings(value.orbitalAscentSettings) : null;
   const arrivalEnd = runwayEnd(value.runwayEnd);
@@ -558,6 +574,7 @@ export function loadFlight(
   f.dockingPorts = value.dockingPorts ? structuredClone(value.dockingPorts) : null;
   f.portTranslationEnabled = value.portTranslationEnabled ?? false;
   f.targetPartId = value.targetPartId ?? null;
+  if (!f.targetPartId) restoreWorld(f, value.targetWorld);
   f.rcsEnabled = value.rcsEnabled ?? false;
   f.maneuver = maneuver;
   restoreChain(f, value.maneuverChain);
@@ -603,8 +620,10 @@ export function loadFlight(
   f.gimbals = gimbals;
   f.wheelMotion = wheelMotion;
   f.chutes = chutes;
+  restoreTether(f, value.tether);
   f.buildColliders();
   f.stats = statistics(f.parts, f.fuel, f.ballast, f.thermal, f.gearDeployed);
+  if (value.gone) vanish(f, true);
   f.orbit = bodyOrbitState(centerOfMass(f), f.vel, f.universalTime);
   try {
     for (const child of children) f.detached.push(loadFlight(child, {depth: depth + 1, budget}));

@@ -4,13 +4,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {Flight} from '../dist/core.js';
+import '../dist/sample-craft.js';
 import {preset} from '../dist/catalog.js';
 import {AscentPrototype} from '../dist/ascent-prototype.js';
 import {createManeuverNode} from '../dist/maneuver-node.js';
 import {maneuverPreview} from '../dist/maneuver.js';
 import {ManeuverSession} from '../dist/maneuver-session.js';
 import {loadFlight, saveFlight} from '../dist/flight-save.js';
-import {WEAK_FROM, WEAK_FULL, heavyCommand, weakness} from '../dist/sas-gain.js';
+import {
+  COAST_FROM,
+  COAST_FULL,
+  STRONG_FROM,
+  WEAK_FROM,
+  WEAK_FULL,
+  controlAcceleration,
+  heavyCommand,
+  topRate,
+  weakness
+} from '../dist/sas-gain.js';
 const DEG = 180 / Math.PI,
   DT = 1 / 60;
 const rate = f => f.omega.length() * DEG,
@@ -27,10 +38,17 @@ function step(f, seconds, input = {}, each = () => {}) {
   }
 }
 test('strong axes and axes without torque keep the plain command, and the share grows without a jump', () => {
-  assert.equal(weakness(0), 0);
-  assert.equal(weakness(WEAK_FROM), 0);
-  assert.equal(weakness(WEAK_FULL), 1);
-  assert.ok(Math.abs(weakness((WEAK_FROM + WEAK_FULL) / 2) - 0.5) < 1e-9);
+  assert.equal(weakness(0, false), 0);
+  assert.equal(weakness(WEAK_FROM, false), 0);
+  assert.equal(weakness(WEAK_FULL, false), 1);
+  assert.ok(Math.abs(weakness((WEAK_FROM + WEAK_FULL) / 2, false) - 0.5) < 1e-9);
+  assert.equal(topRate(WEAK_FROM, false), Infinity);
+  // Coasting it goes on further up, and leaves the heaviest as they are.
+  assert.equal(weakness(0, true), 0);
+  assert.equal(weakness(WEAK_FULL, true), 1);
+  assert.equal(topRate(WEAK_FULL, true), Infinity);
+  assert.ok(weakness(WEAK_FROM, true) === weakness(COAST_FULL, true) && weakness(WEAK_FROM, true) > 0.5);
+  for (const alpha of [COAST_FROM, STRONG_FROM]) assert.equal(weakness(alpha, true), 0);
   // Far away it asks for full torque towards the target; too fast for the way left, it brakes.
   const alpha = 0.01;
   assert.ok(heavyCommand(1, 0, alpha, DT) > 1);
@@ -49,6 +67,48 @@ test('a heavy stack turns 90° without passing its target, and rests there', () 
     assert.ok(error(f) < 0.1 && rate(f) < 0.01, `${error(f)}° ${rate(f)}°/s`);
   } finally {
     f.dispose();
+  }
+});
+test('coasting, a craft of 20 to 100°/s² turns without a swing; with its engine burning it keeps the plain command', () => {
+  for (const [kind, seconds] of [
+    ['first-rocket', 9],
+    ['moon-lander', 9],
+    ['orbiter', 8],
+    ['crew-ship', 7]
+  ]) {
+    const f = new Flight(preset(kind), 'orbit');
+    try {
+      f.step(DT, {});
+      const from = f.q.clone();
+      f.holdQ = from
+        .clone()
+        .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), Math.PI / 2));
+      let peak = 0;
+      step(f, seconds, {}, () => (peak = Math.max(peak, pitched(from, f))));
+      assert.ok(peak < 91, `${kind} overshoots to ${peak}`);
+      assert.ok(error(f) < 1 && rate(f) < 0.1, `${kind}: ${error(f)}° ${rate(f)}°/s`);
+    } finally {
+      f.dispose();
+    }
+  }
+  const state = {
+    parts: [],
+    com: new T.Vector3(),
+    wheels: 1,
+    thrusters: [],
+    shrouded: new Set(),
+    principal: new T.Vector3(1, 1, 1),
+    frame: new T.Quaternion()
+  };
+  const between = (WEAK_FROM + COAST_FULL) / 2;
+  for (const [thrust, dynamicPressure, coasting] of [
+    [[], 0, true],
+    [[['engine', 0]], 0, true],
+    [[['engine', 5000]], 0, false],
+    [[], 200, false]
+  ]) {
+    controlAcceleration({...state, thrust: new Map(thrust), dynamicPressure});
+    assert.equal(weakness(between) > 0, coasting, JSON.stringify({thrust, dynamicPressure}));
   }
 });
 test('let go of the key, a heavy craft in space stops where it is instead of swinging back', () => {

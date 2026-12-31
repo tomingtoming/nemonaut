@@ -2,7 +2,7 @@
 // be made now, and the plan itself. The searches are those of planet-transfer.ts; the burn into an orbit there,
 // the landing and the take-off are the moons' own (moon-mission.ts asks here for what lies round the Sun). No DOM.
 import * as T from 'three';
-import {AZUKI, PRIMARY, SUN, satelliteById, type OrbitingBody} from './bodies.js';
+import {AZUKI, PRIMARY, SUN, satelliteById, type OrbitingBody, type Satellite} from './bodies.js';
 import {advanceCelestialOrbit, type OrbitState} from './celestial.js';
 import {captureBurnEstimate} from './lunar-capture.js';
 import {coastDrift} from './coast-orbit.js';
@@ -62,6 +62,45 @@ export const followWindow = remembered<TransferWindow | null>((o, goal, lead) =>
     until: found ? Math.max(o.universalTime + 60, found.departure - lead) : o.universalTime + 600
   };
 });
+/** The way back from a planet for one who comes there at `time`: how long it waits, how much it burns, how long it takes. */
+export interface ReturnTrip {
+  wait: number;
+  burn: number;
+  takes: number;
+}
+let returns: {key: string; found: ReturnTrip | null}[] = [];
+const underWork = new Set<string>();
+/** One of them is asked for and not there yet. */
+export const returnAwaited = (): boolean => underWork.size > 0;
+/**
+ * The same from a low circle, remembered. The search takes a moment: the first question only begins it, and is answered
+ * with undefined until it is through.
+ */
+export function followReturn(
+  from: Satellite,
+  time: number,
+  normal: T.Vector3
+): ReturnTrip | null | undefined {
+  const key = [from.id, Math.round(time / 43200), ...normal.toArray().map(v => v.toFixed(2))].join(),
+    kept = returns.find(k => k.key === key);
+  if (kept) return kept.found;
+  if (!underWork.has(key)) {
+    underWork.add(key);
+    setTimeout(() => {
+      underWork.delete(key);
+      returns = [{key, found: returnTrip(from, time, normal.clone())}, ...returns].slice(0, 6);
+    });
+  }
+  return undefined;
+}
+/**
+ * `normal`: of the orbit the craft is in, there or still at home: the turn out of it is part of the burn. Without it the
+ * figure comes out up to a fifth too low; with that of the orbit at home it was never too low.
+ */
+export function returnTrip(from: Satellite, time: number, normal: T.Vector3): ReturnTrip | null {
+  const found = nextWindow(from, PRIMARY, time, from.radius + from.guide.mend.aim, normal);
+  return found && {wait: found.departure - time, burn: found.burn, takes: found.arrival - found.departure};
+}
 /** The burn from a path about the Sun to a planet. */
 export const followFromSun = remembered<TransferBurn | null>((o, goal, lead) => {
   const found = searchFromSun(o, goal, lead);

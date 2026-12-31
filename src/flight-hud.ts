@@ -15,11 +15,17 @@ import {transit} from './transition-veil.js';
 import {instrumentForward} from './command-frame.js';
 import {updateSasDirections} from './ksp-layout.js';
 import {frameTrackedVessel} from './camera-up.js';
-import {setTarget, resolveTargets, relativeState} from './relative-navigation.js';
+import {resolveTargets, relativeState} from './relative-navigation.js';
+import {targetCraft} from './target-choice.js';
+import {worldReading, type WorldReading} from './world-target.js';
+import {passAhead} from './moon-leaving.js';
+import {farText} from './target-way.js';
+import {untilText, altitudeText} from './map-rows.js';
 import {powerTotals} from './power.js';
 import {canControl} from './fleet.js';
 import {updateFlightReadouts, autopilotFlying, markTargetFrame} from './flight-readouts.js';
 import {updateAttitudeHud} from './attitude-hud.js';
+import {isGone} from './gone.js';
 import {speedMode, speedFrameAutomatic, ballFrame, SPEED_LABELS, type SpeedMode} from './speed-frame.js';
 import {formatDistance, formatFixed} from './orbit-readout.js';
 import {NAVBALL_LEGEND} from './navball-markers.js';
@@ -198,10 +204,7 @@ export function updateDebrisList() {
       };
       take.onclick = () => void transit('操縦する機体を切り替えています…', () => hooks.switchVessel(f), take);
       target.onclick = () => {
-        const live = currentFlight();
-        setTarget(live, live, f);
-        updateNavigation();
-        updateDebrisList();
+        targetCraft(f);
       };
       row.append(name.element, text, track, take, target);
       return {vessel: f, row, name, text, track, take, target};
@@ -238,11 +241,7 @@ export function wireFlightHud() {
     frame();
   };
   $('#clearTarget', 'button').onclick = () => {
-    if (state.flight) {
-      setTarget(state.flight, state.flight, null);
-      updateNavigation();
-      updateDebrisList();
-    }
+    targetCraft(null);
   };
   $('#warp', 'select').addEventListener('change', () => {
     physicsClock.reset();
@@ -281,7 +280,8 @@ export function updateSpeed(f: Flight, value: HTMLElement, label: HTMLElement, a
   if (automatic && mode === 'target' && lastMode?.f === f && lastMode.mode !== 'target')
     notify('目標まで10 km以内：速度の表示を「目標相対」に切り替えました');
   lastMode = {f, mode};
-  setText(value, speed.toFixed(speed < 1e5 ? 1 : 0));
+  // (Of a craft that is gone nothing moves any more: gone.ts.)
+  setText(value, isGone(f) ? '—' : speed.toFixed(speed < 1e5 ? 1 : 0));
   setText(label, SPEED_LABELS[mode]);
   const touch = document.body.classList.contains('touch');
   setText(auto, automatic ? (touch ? '速度 自動' : '自動切替') : touch ? '速度 固定中' : '固定中');
@@ -297,6 +297,29 @@ function approachAdvice({distance, speed}: {distance: number; speed: number}, la
       ? 'SAS「相対逆行」で整列後、RCSを入れて「前へ」で噴射'
       : 'SAS「相対逆行」で整列後、RCSを入れて（R）H で噴射'
     : 'SAS「相対逆行」で整列後、主エンジンで減速';
+}
+/** m/s, or km/s where the figure gets long. */
+const paceText = (speed: number): string =>
+  speed < 1e4
+    ? speed.toFixed(speed < 100 ? 1 : 0) + ' m/s'
+    : (speed / 1000).toFixed(speed < 1e5 ? 1 : 0) + ' km/s';
+/** Under the distance to a world: the speed against it, and the next pass of it where the path has one. */
+function worldDetail(f: Flight, {world, speed}: WorldReading): string {
+  const pass = f.landed || !f.orbit || f.orbit.bodyId === world.id ? null : passAhead(f.orbit),
+    own = f.orbit?.bodyId === world.id && !f.landed ? f.orbit : null;
+  return (
+    '相対速度 ' +
+    paceText(speed) +
+    (own
+      ? ' · 近点 ' + altitudeText(own.periapsis)
+      : pass?.body.id === world.id && pass.time > f.universalTime + 5
+        ? ' · 最接近 ' +
+          (pass.altitude < 0 ? '地面に当たる' : altitudeText(pass.altitude)) +
+          '（あと ' +
+          untilText(pass.time - f.universalTime) +
+          '）'
+        : '')
+  );
 }
 let braking: HTMLElement | null = null;
 /** Beside the speed, while the craft rolls against its brake: that it does, and what lets go of it. */
@@ -325,14 +348,20 @@ export function updateNavigation() {
   const fl = currentFlight(),
     resolved = fl.navigationTarget,
     rcs = rcsState(fl),
-    relative = relativeState(fl, resolved);
+    relative = relativeState(fl, resolved),
+    world = relative ? null : worldReading(fl);
   // Refreshed four times a second: each text is written only when it changed (setText), so an unchanged
   // HUD costs no layout and, in English, no translation pass.
   setText(
     $('#targetInfo', 'b'),
     relative
       ? '目標まで ' + formatDistance(relative.distance) + ' · 相対速度 ' + relative.speed.toFixed(1) + ' m/s'
-      : '目標未指定'
+      : world
+        ? farText(world) +
+          ' · ' +
+          (world.closing >= 0 ? '近づく ' : '遠ざかる ') +
+          paceText(Math.abs(world.closing))
+        : '目標未指定'
   );
   const detail = relative
     ? (relative.closing >= 0 ? '接近 ' : '離脱 ') +
@@ -356,7 +385,9 @@ export function updateNavigation() {
           '° · ' +
           approachAdvice(relative, resolved?.landed === true)
         : '速度差 0.01 m/s以下 · 噴射を停止')
-    : '';
+    : world
+      ? worldDetail(fl, world)
+      : '';
   setText(
     $('#targetDetail', 'small'),
     relative && fl.portTranslationEnabled ? 'ポート基準の並進中 · 右のポート誘導で接近' : detail
@@ -373,7 +404,8 @@ export function updateNavigation() {
       'スポイラー：格納 → 待機（接地・推力0で自動展開）→ 展開（スピードブレーキ）'
   );
   showBraking(fl);
-  if ($('#clearTarget', 'button').hidden !== !relative) $('#clearTarget', 'button').hidden = !relative;
+  const none = !relative && !world;
+  if ($('#clearTarget', 'button').hidden !== none) $('#clearTarget', 'button').hidden = none;
   const maneuver = updateFlightReadouts(fl),
     mode = shownSpeedMode(fl);
   const kept = steering(fl);
@@ -387,7 +419,7 @@ export function updateNavigation() {
     ballFrame(fl, mode),
     {
       maneuver,
-      target: relative?.direction,
+      target: relative?.direction ?? world?.direction,
       command: kept && fl.sas ? steeredDirection(fl, kept)?.nose : null,
       hold:
         !kept && fl.sas && fl.sasMode === 'hold' && fl.holdQ && fl.rocketAxes && !fl.landed
@@ -403,10 +435,14 @@ export function updateNavigation() {
     rocket = fl.rocketAxes && !fl.landed && leanTold(fl);
   setText(
     $('#navPitch', 'small'),
-    (rocket ? 'PITCH ' + formatFixed(nav.pitch, 0) + '° · かたむき ' + Math.round(leanOf(fl)) + '°\n' : '') +
-      'HDG ' +
-      (heading === null ? '—' : String(Math.round(heading) % 360).padStart(3, '0') + '°') +
-      (rocket ? '' : ' · PITCH ' + formatFixed(nav.pitch, 0) + '°')
+    isGone(fl)
+      ? 'HDG — · PITCH —'
+      : (rocket
+          ? 'PITCH ' + formatFixed(nav.pitch, 0) + '° · かたむき ' + Math.round(leanOf(fl)) + '°\n'
+          : '') +
+          'HDG ' +
+          (heading === null ? '—' : String(Math.round(heading) % 360).padStart(3, '0') + '°') +
+          (rocket ? '' : ' · PITCH ' + formatFixed(nav.pitch, 0) + '°')
   );
   if ($('#sasMode', 'select').value !== fl.sasMode) $('#sasMode', 'select').value = fl.sasMode;
   updateSasDirections(fl);

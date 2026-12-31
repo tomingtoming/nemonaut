@@ -118,10 +118,15 @@ export function catalogContractErrors(parts) {
       )
         fail('stackDiameters');
       // Nodes 0 and 1 are the two ends: the standard ones, or declared anywhere on the axis (a ring whose lip
-      // reaches round what stands on it).
+      // reaches round what stands on it). A frame that carries several stacks has as many feet instead, evenly about it.
+      const feet = part.attachmentNodes?.slice(1) ?? [],
+        frame =
+          feet.length > 2 &&
+          feet.every(n => n[4] === -1 && n[1] === feet[0][1]) &&
+          [0, 2].every(axis => Math.abs(feet.reduce((sum, n) => sum + n[axis], 0)) < 1e-9);
       if (
         part.attachmentNodes &&
-        [0, 1].some(i => {
+        (frame ? [0] : [0, 1]).some(i => {
           const n = part.attachmentNodes[i];
           return !n || n[0] || n[2] || n[3] || n[5] || Math.sign(n[4]) !== (i ? -1 : 1);
         })
@@ -182,7 +187,8 @@ export function catalogContractErrors(parts) {
     // --- Opt-in behaviours and placement hints added with the visual overhaul.
     const node = value => Array.isArray(value) && value.length === 6 && value.every(Number.isFinite);
     const unit = v => Math.abs(Math.hypot(...v) - 1) < 1e-6;
-    if (part.hidden !== undefined && typeof part.hidden !== 'boolean') fail('hidden');
+    if (part.hidden !== undefined && typeof part.hidden !== 'boolean' && part.hidden !== 'earned')
+      fail('hidden');
     if (part.solidMotor !== undefined) {
       if (part.solidMotor !== true) fail('solidMotor');
       if (!(part.thrust > 0) || !(part.fuel > 0)) fail('solidMotor requires thrust and fuel');

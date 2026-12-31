@@ -1,5 +1,7 @@
 import {bayShelters} from './bay-shelter.js';
+import {stepTethers} from './tether.js';
 import {stepGrainBlasts} from './grain-blast.js';
+import {stepGenerators} from './grain-power.js';
 import {resolveVesselCollisions} from './vessel-collision.js';
 // The scheduler owns the epoch and reads every target at the same step boundary.
 // It accepts a flat fleet; neither its order nor its selected vessel owns time.
@@ -56,6 +58,8 @@ export function advanceWorldPhysics(
   }
   // Vessels step in separate worlds; contacts between them are resolved afterwards.
   resolveVesselCollisions(asleep?.size ? vessels.filter(v => !asleep.has(v)) : vessels, dt);
+  stepGenerators(vessels, dt);
   stepGrainBlasts(vessels, activeVesselId);
+  stepTethers(vessels, activeVesselId, dt);
   return endTime;
 }

@@ -1,5 +1,6 @@
 // Automatic ascent lifecycle: admission, the vessel's attitude held when it is given back, and the stop conditions
 // (vessel change, loss of control, 20 minutes outside the coasts without reaching the target orbit).
+import {partedText} from './tether.js';
 import {AscentPrototype, type AscentTarget} from './ascent-prototype.js';
 import {LunarLaunchPilot} from './lunar-launch-pilot.js';
 import {onMoon, planLunarLaunch} from './lunar-launch.js';
@@ -42,6 +43,7 @@ export class AscentSession {
   /** `plane`: the normal of the orbital plane to steer into, a target's; else one of the inclination asked for. */
   start(f: Flight, settings?: AscentTarget, plane: T.Vector3 | null = null): void {
     if (this.owner) throw Error('Stop the current ascent first');
+    if (partedText(f)) throw Error(partedText(f));
     const moon = onMoon(f);
     if (moon) {
       // Another target there (lunar-launch-settings.ts): `settings` is the one for home.

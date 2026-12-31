@@ -64,8 +64,10 @@ export function forgetBefore(storage: Store): void {
   }
 }
 /** Whether something is still missing among the craft that are there now: any way back may have brought it already. */
-export const stillLost = (before: Pick<Before, 'ids'>, there: readonly {vesselId: string}[]): boolean =>
-  before.ids.some(id => !there.some(v => v.vesselId === id));
+export const stillLost = (
+  before: Pick<Before, 'ids'>,
+  there: readonly {vesselId?: string; crashed?: boolean; state?: {crashed: boolean}}[]
+): boolean => before.ids.some(id => !there.some(v => v.vesselId === id && !v.crashed && !v.state?.crashed));
 /** What was lost, by name: two or three of them, and the number of the rest. */
 export function lostWords({lost, others}: Pick<Before, 'lost' | 'others'>): string {
   const named = lost.slice(0, 3),

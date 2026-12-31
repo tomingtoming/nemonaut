@@ -12,12 +12,14 @@ import {acceptsFlightKey} from './flight-keyboard.js';
 import {canControl} from './fleet.js';
 import {setPlansAside} from './landing-plans.js';
 import {pushesWithLight} from './light-drive.js';
-import {goalWorld, wayTo} from './light-goal.js';
-import {LightPilot, type LightPhase, type LightTrip} from './light-pilot.js';
+import {wayTo} from './light-goal.js';
+import {worldTarget} from './world-target.js';
+import {lightLabel, type LightWay} from './target-way.js';
+import {LightPilot, NOT_LIT, OTHERS_LIT, type LightPhase, type LightTrip} from './light-pilot.js';
 import {isControlTarget, preserveManualControlEdit} from './manual-control-edit.js';
 import {untilText} from './map-rows.js';
 import {takeoverControl, takeoverKey} from './pilot-takeover.js';
-import type {OrbitingBody} from './bodies.js';
+import {PRIMARY, type OrbitingBody} from './bodies.js';
 import type {PilotRelease} from './pilot-release.js';
 import {errorMessage, notify} from './ui-common.js';
 import {setText} from './dom.js';
@@ -25,6 +27,8 @@ import {setText} from './dom.js';
 const NAME = '光子ドライブの自動飛行';
 /** No faster by itself: a trip is seen going by. By hand all levels are open. */
 const FASTEST = 1000;
+/** How long (ms) a trip that was looked over stands. */
+const LOOKED = 1000;
 const PHASES: Record<LightPhase, readonly [doing: string, then: string]> = {
   waiting: ['道が開くのを待っています', '点火まで'],
   aiming: ['向きを合わせています', '点火まで'],
@@ -38,8 +42,15 @@ export interface LightPanel {
   progress(): string | null;
   /** The button for the goal line. */
   readonly button: HTMLButtonElement;
-  /** With the other instruments; whether the button shows. */
-  update(f: Flight): boolean;
+  /**
+   * With the other instruments; whether the button shows. `to`: where the way to the target or home leads (target-way.ts);
+   * undefined: the target itself, where the line has another matter.
+   */
+  update(f: Flight, to?: OrbitingBody | null): boolean;
+  /** About how long a trip there would take, or why it cannot begin. */
+  look(f: Flight, to: OrbitingBody): LightWay;
+  /** As the button: the question before it leaves. */
+  ask(to: OrbitingBody): void;
   step(f: Flight): void;
   stop(reason?: string): void;
   readonly active: boolean;
@@ -61,7 +72,7 @@ export function mountLightPanel(
   button.hidden = true;
   const flying = (): Flight | null => (pilot.owner && pilot.owner === current() ? pilot.owner : null),
     where = (f: Flight): OrbitingBody | null => {
-      const goal = goalWorld();
+      const goal = worldTarget(f);
       return goal && f.orbit && f.parts.some(pushesWithLight) && canControl(f) && !f.crashed
         ? wayTo(goal, f.orbit.bodyId)
         : null;
@@ -101,11 +112,30 @@ export function mountLightPanel(
       pilot.stop(reason);
       if (reason && f === current()) ended(f, goal, reason, false);
     };
+  /** Where the button goes now. */
+  let bound: OrbitingBody | null = null,
+    known: {f: Flight; to: OrbitingBody; stage: number; at: number; way: LightWay} | null = null;
   button.onclick = () => {
-    const f = current(),
-      to = f && where(f);
     button.blur();
-    if (!f || !to) return;
+    if (bound) ask(bound);
+  };
+  const look = (f: Flight, to: OrbitingBody): LightWay => {
+    const now = performance.now();
+    if (known?.f === f && known.to === to && known.stage === f.stage && now - known.at < LOOKED)
+      return known.way;
+    let way: LightWay;
+    try {
+      way = {to, takes: new LightPilot().glance(f, to), why: '', stage: null};
+    } catch (e) {
+      const why = errorMessage(e);
+      way = {to, takes: null, why, stage: why === NOT_LIT ? 'light' : why === OTHERS_LIT ? 'drop' : null};
+    }
+    known = {f, to, stage: f.stage, at: now, way};
+    return way;
+  };
+  const ask = (to: OrbitingBody) => {
+    const f = current();
+    if (!f) return;
     let trip: LightTrip;
     try {
       trip = new LightPilot().look(f, to);
@@ -114,7 +144,7 @@ export function mountLightPanel(
       return;
     }
     askChoice(
-      to.name + 'まで、光子ドライブで',
+      to.id === PRIMARY.id ? 'ラムネへ、光子ドライブで帰る' : to.name + 'まで、光子ドライブで',
       [
         '着くまで ' + untilText(trip.takes) + '（点火まで ' + untilText(trip.wait) + '）',
         '最高速度 ' +
@@ -188,6 +218,8 @@ export function mountLightPanel(
   );
   return {
     button,
+    look,
+    ask,
     progress() {
       const f = flying(),
         {goal} = pilot;
@@ -202,11 +234,12 @@ export function mountLightPanel(
         ' km/s'
       );
     },
-    update(f) {
+    update(f, asked) {
       if (pilot.owner && pilot.owner !== current()) pilot.stop();
-      const to = pilot.owner ? null : where(f);
+      const to = pilot.owner ? null : asked === undefined ? where(f) : asked;
+      bound = to;
       if (button.hidden !== !to) button.hidden = !to;
-      if (to) setText(button, to.name + 'へ光子ドライブで');
+      if (to) setText(button, lightLabel(to));
       return !!to;
     },
     step(f) {

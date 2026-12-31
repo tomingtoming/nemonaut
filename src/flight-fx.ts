@@ -575,6 +575,8 @@ export function updateFlightEffects(flight: Flight): void {
   const fresh: FailureEvent[] = [];
   for (const vessel of fleet(flight))
     for (const event of vessel.failureEvents ?? []) {
+      // (Of what is vapour there are no pieces to be seen.)
+      if (blastsOf(flight).some(b => b.vapour.has(event.partId))) continue;
       const envelope = failureEnvelope(event, time);
       if (!envelope.alive) continue;
       // (A craft that lights a light drive in the air is gone before one has seen it burn: what is seen is the flash.)

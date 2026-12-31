@@ -80,8 +80,8 @@ test('the turning time told is the one flown, and the limit parts the craft that
         flown = still ? (flown ?? i / 60) : null;
       }
       assert.equal(flown !== null, holds, `${name} after ${TURN_LIMIT} s: ${flown}`);
-      // Between the two commands (10 to 20°/s²) the time told is up to a third too long.
-      const margin = weakest > 10 ? 0.35 : 0.1;
+      // Above 10°/s² the time told is rougher.
+      const margin = weakest > 10 ? 0.25 : 0.1;
       if (holds) assert.ok(Math.abs(flown - told) < told * margin, `${name}: ${flown} s against ${told} s`);
     } finally {
       f.dispose();

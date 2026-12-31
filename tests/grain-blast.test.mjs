@@ -19,9 +19,12 @@ import {
   grainEnergy,
   isLost,
   reaches,
+  vapourAt,
   wallBears
 } from '../dist/grain-blast.js';
-import {flightFromWorld, worldFromFlight} from '../dist/world-save.js';
+import {isGone} from '../dist/gone.js';
+import {WorldRuntime} from '../dist/world-runtime.js';
+import {flightFromWorld, validateWorld, worldFromFlight} from '../dist/world-save.js';
 
 const CENTRE = new T.Vector3(0, -PRIMARY.radius, 0);
 /** A craft at rest against the others at a height over home, `angle` (rad) round it from straight up. */
@@ -90,8 +93,11 @@ test('It takes the craft near it, whole, and leaves what is far, or in the shado
   ]);
   const left = fleet(f).map(v => v.vesselName);
   assert.ok(
-    left.includes('far') && left.includes('behind') && !left.includes('near') && !left.includes('piece')
+    left.includes('far') && left.includes('behind') && left.includes('near') && left.includes('piece')
   );
+  // At 20 km it is broken, one wreck, and not gone; the ship that carried the grains is.
+  assert.ok(near.crashed && near.failureDynamics && near.parts.length === 4 && wreck.crashed);
+  assert.ok(blast.lost.every(l => !l.gone) && blast.gone?.gone && !f.parts.length);
   assert.equal(far.navigationTarget, null);
   // It goes off once, and the world goes on.
   for (let i = 0; i < 30; i++) f.step(1 / 120, {});
@@ -159,7 +165,8 @@ test('A beam that burns a tank of grains sets it off', () => {
 });
 test('Going back brings back every craft: a station of several parts, on its orbit and on the ground', () => {
   const f = at(lightShip(), 3e5, 0, 'ship'),
-    g = at(station(), 3e5, 0.01, 'station'),
+    // (1 km off: nothing is left of it.)
+    g = at(station(), 3e5, 0.001, 'station'),
     looks = new LooksBack(),
     memory = new Map(),
     storage = {
@@ -194,6 +201,7 @@ test('Going back brings back every craft: a station of several parts, on its orb
   assert.ok(!JSON.stringify(after).includes('"station"'));
   const kept = readBefore(storage);
   assert.ok(stillLost(kept, fleet(f)));
+  assert.ok(stillLost(kept, [{vesselId: g.vesselId, crashed: true}]));
   assert.equal(stillLost(kept, [g, f]), false);
   assert.equal(lostWords(kept), '「station」、切り離した部品 ×2');
   assert.equal(lostWords({lost: ['a', 'b', 'c', 'd'], others: 0}), '「a」「b」「c」 ほか1機');
@@ -211,4 +219,96 @@ test('Going back brings back every craft: a station of several parts, on its orb
   memory.set([...memory.keys()][0] ?? 'x', '{');
   assert.equal(readBefore(storage), null);
   f.dispose();
+});
+/** A pod on a boom, and so many kg of grains at the other end of it, `long` m from the pod. */
+function onBoom(kg, long = 20) {
+  const pod = part('capsule', [0, 0, 0]),
+    boom = part('tank', [0, -2, 0], [0, 0, 0], pod.id),
+    tank = part('kompeitoTank', [0, -long, 0], [0, 0, 0], boom.id),
+    f = at([pod, boom, tank], 3e5);
+  f.fuel.set(tank.id, kg);
+  heat(f);
+  f.step(1 / 120, {});
+  return {f, pod, blast: blastsOf(f)[0]};
+}
+test('Vapour, pieces, or scorched and whole: by the grains and the way to them', () => {
+  const pod = part('capsule'),
+    mass = 620,
+    gone = vapourAt(pod, mass);
+  // 14 MJ for each kg, taken by a quarter of its skin.
+  assert.ok(gone > 60 * wallBears(pod) && Math.abs(gone / 1.2e10 - 1) < 0.02);
+  for (const [kg, left, crashed] of [
+    [100, 0, true],
+    [1e-3, 0, true],
+    [5e-4, 1, true],
+    [1e-4, 1, true],
+    [2e-6, 1, false]
+  ]) {
+    const {f, pod: seat, blast} = onBoom(kg),
+      mine = fleet(f).flatMap(v => v.parts);
+    assert.equal(mine.filter(p => p.id === seat.id).length, left, kg + ' kg');
+    assert.equal(f.crashed, crashed, kg + ' kg');
+    assert.equal(!!blast.gone, left === 0);
+    if (left) assert.equal(f.parts[0].id, seat.id);
+    else if (kg > 1) assert.equal(mine.length, 0);
+    // The tank itself is a tank burnt open: in pieces only where there is next to nothing in it.
+    for (let i = 0; i < 60; i++) f.step(1 / 120, {});
+    for (const v of fleet(f)) assert.ok([...v.pos, ...v.vel, ...v.stats.com].every(Number.isFinite));
+    f.dispose();
+  }
+});
+test('Pieces that already fly are gone as well, and what broke off in the same step', () => {
+  const f = at(lightShip(), 3e5),
+    wreck = at([part('tankLarge')], 3e5);
+  wreck.pos.copy(f.pos).add(new T.Vector3(40, 0, 0));
+  wreck.crashed = wreck.failureDynamics = true;
+  f.detached = [wreck];
+  // As the air or a beam does it: the craft comes apart first.
+  heat(f);
+  f.fractureParts([tankOf(f).id]);
+  f.step(1 / 120, {});
+  assert.deepEqual(
+    fleet(f).map(v => v.parts.length),
+    [0]
+  );
+  assert.ok(blastsOf(f)[0].lost.every(l => l.gone));
+  f.dispose();
+});
+test('A flight without its craft stands still, goes on, and is saved and loaded; the world has it no longer', () => {
+  const f = at(lightShip(), 3e5, 0, 'ship'),
+    far = at(station(), 3e5, 1, 'far'),
+    names = f.parts.map(p => p.id),
+    before = f.pos.clone();
+  f.detached = [far];
+  heat(f);
+  f.step(1 / 120, {});
+  assert.ok(isGone(f) && f.crashed && !f.parts.length && f.pos.distanceTo(before) < 60);
+  const height = f.pos.distanceTo(CENTRE);
+  for (let i = 0; i < 600; i++) f.step(1 / 120, {pitch: 1, throttle: 1});
+  new WorldRuntime(f).coast(600);
+  assert.ok(Math.abs(f.pos.distanceTo(CENTRE) - height) < 1);
+  assert.ok(Object.values(f.stats).every(v => typeof v !== 'number' || Number.isFinite(v)));
+  const record = JSON.parse(JSON.stringify(saveFlight(f)));
+  // (An older build passes over the mark, and has a broken craft with all its parts.)
+  assert.deepEqual(
+    record.parts.map(p => p.id),
+    names
+  );
+  assert.ok(record.gone && record.state.crashed);
+  const back = loadFlight(record);
+  assert.ok(isGone(back) && !back.parts.length && back.pos.distanceTo(f.pos) < 1e-6);
+  back.step(1 / 120, {});
+  assert.ok(isGone(loadFlight(saveFlight(back))));
+  const world = worldFromFlight(record);
+  assert.deepEqual(
+    world.vessels.map(v => v.vesselName),
+    ['far']
+  );
+  assert.equal(world.activeVesselId, null);
+  assert.equal(validateWorld(JSON.parse(JSON.stringify(world))).vessels.length, 1);
+  f.detached = [];
+  assert.equal(worldFromFlight(saveFlight(f)).vessels.length, 0);
+  assert.throws(() => loadFlight({...record, state: {...record.state, crashed: false}}));
+  f.dispose();
+  back.dispose();
 });

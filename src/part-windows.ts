@@ -1,3 +1,4 @@
+import {generatorOf} from './grain-power.js';
 import {partName} from './shape-names.js';
 import {selectReference} from './command-frame.js';
 import {referenceSelect} from './reference-select.js';
@@ -284,6 +285,16 @@ export function mountPartWindows(
       if (d.fuel || d.monoprop)
         values.push('推進剤 ' + (f.fuel.get(id) || 0).toFixed(1) + ' / ' + (d.fuel || d.monoprop) + ' kg');
       if (d.battery) values.push('電力 ' + (f.charge.get(id) || 0).toFixed(1) + ' / ' + d.battery + ' EC');
+      const made = d.generator ? generatorOf(f) : null;
+      if (d.generator)
+        values.push(
+          '発電 ' +
+            (((made?.rate ?? 0) * d.generator) / (made?.rated ?? 1)).toFixed(1) +
+            ' / ' +
+            d.generator +
+            ' EC/s' +
+            (made?.hot ? '\n機体が熱くなりすぎないよう弱めています。ラジエーターで増やせます' : '')
+        );
       if (d.thrust) values.push('推力 ' + ((f.engineThrust.get(id) || 0) / 1000).toFixed(1) + ' kN');
       const heat = f.thermal.get(id);
       if (heat) values.push('温度 ' + heat.temperature.toFixed(0) + ' K');

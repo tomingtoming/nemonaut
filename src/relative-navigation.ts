@@ -5,6 +5,7 @@ import {centerOfMass, type MassCenteredVessel} from './center-of-mass.js';
 export {centerOfMass as centerOfVessel} from './center-of-mass.js';
 import {spec} from './catalog.js';
 import {fleet} from './fleet.js';
+import {keepWorld} from './world-target.js';
 export interface NavigationPart extends AeroPart, MassPart {
   id: string;
   dockPartner?: string;
@@ -78,6 +79,8 @@ export function setTarget(
   }
   v.targetPartId = target ? (target.parts.find(p => spec(p).control) || target.parts[0]).id : null;
   v.navigationTarget = target || null;
+  // (One target: a craft takes the place of a world, and clearing it clears either.)
+  keepWorld(v, null);
   if (!target && TARGET_MODES.includes(v.sasMode)) {
     v.sasMode = 'hold';
     v.holdQ = v.q.clone();

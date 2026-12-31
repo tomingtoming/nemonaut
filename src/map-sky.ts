@@ -64,6 +64,8 @@ const PLACES_FROM = 70,
   PLACE_COLOR = '#e3c3ab';
 /** The part of an orbit that runs through the air. */
 export const AIR_COLOR = '#ff5d4d';
+/** What is the target, a craft or a world. */
+export const TARGET_COLOR = '#ee95e8';
 /** From this extent (m) on the map shows the Sun and the planets' orbits: nearer, its disc is only in the way. */
 export const SOLAR = 1e9;
 /** An open orbit is drawn out to here (m), where its body has no edge of its own. */
@@ -302,7 +304,9 @@ export class MapSky {
   drawBodies(
     images: BodyImages,
     legend: LegendLine[] = [],
-    ready: (b: CelestialBody) => boolean = () => true
+    ready: (b: CelestialBody) => boolean = () => true,
+    /** The one that is the target. */
+    aimed: {readonly id: string} | null = null
   ): void {
     const {ctx, project, want, focusHits} = this,
       {w, h, scale, yaw, pitch, time} = this.view;
@@ -349,8 +353,24 @@ export class MapSky {
           ]);
       }
       // Seen from so far that a moon stands in its planet, the planet's name is enough.
-      if ((satelliteById(b.id)?.orbitRadius ?? Infinity) * scale > 12)
-        want('body:' + b.id, x, y + Math.max(2, r) + 4, b.name, '#bdc8d5', 0, 1);
+      const target = b.id === aimed?.id;
+      if (target) {
+        ctx.strokeStyle = TARGET_COLOR;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(7, r + 4), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (target || (satelliteById(b.id)?.orbitRadius ?? Infinity) * scale > 12)
+        want(
+          'body:' + b.id,
+          x,
+          y + Math.max(2, r) + (target ? 9 : 4),
+          (target ? '◎ ' : '') + b.name,
+          target ? TARGET_COLOR : '#bdc8d5',
+          0,
+          1
+        );
       // The named places on the side one sees, once the ball is large enough to have room for them.
       if (hasPlaces(b.id) && r > PLACES_FROM) {
         const middle = project(pos)[2];

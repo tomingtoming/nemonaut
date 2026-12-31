@@ -15,6 +15,7 @@ import {partName} from './shape-names.js';
 import {autopilotStatus} from './autopilot-status.js';
 import {steeringName} from './attitude-state.js';
 import {steering} from './steered-attitude.js';
+import {worldTarget} from './world-target.js';
 import {maneuverOverdue} from './maneuver-node.js';
 import {chuteName, type ParachuteState} from './recovery.js';
 import {element, closest, setText, setTitle, signatureChanged} from './dom.js';
@@ -539,7 +540,8 @@ export function updateSasDirections(f: SasDirectionFlight): void {
   const pilot = autopilotStatus();
   const aircraft =
     f.rocketAxes === false && (f.orbit?.altitude ?? 0) < (f.orbit?.body.atmosphereTop ?? 70000);
-  const kept = pilot ? null : steering(f);
+  const kept = pilot ? null : steering(f),
+    world = worldTarget(f);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#sasDirections [data-mode]')) {
     const m = b.dataset.mode;
     // An aircraft keeps the three that work in the air (and whichever is on); the rest come back above the atmosphere.
@@ -550,14 +552,15 @@ export function updateSasDirections(f: SasDirectionFlight): void {
         ? !f.maneuver || (f.maneuver.complete && f.sasMode !== m)
         : m === 'dock'
           ? !f.dockingPorts
-          : m === 'target' || m === 'relativeRetrograde'
-            ? !f.navigationTarget
-            : false;
+          : m === 'target'
+            ? !f.navigationTarget && !world
+            : m === 'relativeRetrograde'
+              ? !f.navigationTarget
+              : false;
+    const steers = m === 'target' && world ? 'towards' : b.dataset.steers;
     b.setAttribute(
       'aria-pressed',
-      String(
-        !pilot && f.sas && (kept ? kept.mode === b.dataset.steers : f.sasMode === m && !b.dataset.steers)
-      )
+      String(!pilot && f.sas && (kept ? kept.mode === steers : f.sasMode === m && !steers))
     );
     if (m === 'maneuver') {
       // A plan whose time has passed is not one to burn: the button says so instead of just lighting up.
@@ -574,18 +577,20 @@ export function updateSasDirections(f: SasDirectionFlight): void {
   }
   const auto = document.getElementById('sasAuto');
   if (auto instanceof HTMLButtonElement) {
+    // (To a world the button 「目標」 of the grid stands for it.)
+    const own = kept?.mode === 'towards' ? null : kept;
     sasLabel(
       auto,
       pilot
         ? pilot.manual
           ? '手動'
           : '自動'
-        : kept && kept.mode !== 'surface'
-          ? steeringName(kept)
+        : own && own.mode !== 'surface'
+          ? steeringName(own)
           : '方位仰角'
     );
     auto.classList.toggle('on', !!pilot && !pilot.manual);
-    auto.setAttribute('aria-pressed', String(!!kept));
+    auto.setAttribute('aria-pressed', String(!!own));
     setTitle(
       auto,
       pilot

@@ -5,6 +5,7 @@ import * as T from 'three';
 import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {observationDemand, OBSERVATION_POWER} from './observation.js';
+import {generatorOf} from './grain-power.js';
 import {isFolded, panelNormal} from './solar-wings.js';
 import {sunStrength, sunward} from './celestial.js';
 export interface PowerLine {
@@ -20,6 +21,8 @@ export interface PowerReport {
   sources: PowerLine[];
   /** none: no panel aboard; folded: all wings folded; shadow: behind a planet or the Moon; edge: the panels face away from the sun. */
   sun: 'none' | 'folded' | 'shadow' | 'edge' | 'lit';
+  /** A generator aboard, and whether it holds back so as not to overheat the craft. */
+  generator?: 'hot' | 'full';
 }
 /** Below this share of their best the panels are said to look away from the sun. */
 const EDGE = 0.25;
@@ -31,6 +34,9 @@ function add(lines: PowerLine[], name: string, rate: number, most: number): void
     line.most += most;
   } else lines.push({name, count: 1, rate, most});
 }
+/** A wheel of its own is called by its name, one inside another part by that part's. */
+const WHEELS = /^リアクションホイール|のホイール$/,
+  wheelName = (name: string): string => (WHEELS.test(name) ? name : name + 'のホイール');
 export function powerReport(
   f: Pick<
     Flight,
@@ -55,12 +61,20 @@ export function powerReport(
     all = Math.hypot(1, 1, 1),
     sun = sunward(f.pos, f.universalTime).multiplyScalar(sunStrength(f.pos, f.universalTime));
   let folded = false;
+  const generator = generatorOf(f);
   for (const p of f.parts) {
     const d = spec(p);
     if (d.reactionTorque && f.reactionEnabled && p.reactionEnabled !== false) {
       const full = d.reactionTorque / 1000;
-      add(uses, d.name + 'のホイール', full * asked * covered, full * all);
+      add(uses, wheelName(d.name), full * asked * covered, full * all);
     }
+    if (d.generator)
+      add(
+        sources,
+        d.name,
+        generator && !f.thermal.get(p.id)?.failed ? (generator.rate * d.generator) / generator.rated : 0,
+        d.generator
+      );
     if (d.solarPower && isFolded(p)) folded = true;
     else if (d.solarPower) {
       const normal = panelNormal(p, f.q, sun);
@@ -71,6 +85,8 @@ export function powerReport(
   }
   const most = sources.reduce((s, l) => s + l.most, 0),
     made = sources.reduce((s, l) => s + l.rate, 0);
+  // (One that makes it itself need not look for the sun.)
+  if (generator) return {uses, sources, sun: 'lit', generator: generator.hot ? 'hot' : 'full'};
   return {
     uses,
     sources,
@@ -86,21 +102,24 @@ export function powerReport(
   };
 }
 /** What uses the charge and why no more comes in, in one short line. */
-export function drainText({uses, sun}: PowerReport, generation: number, touch: boolean): string {
+export function drainText({uses, sun, generator}: PowerReport, generation: number, touch: boolean): string {
   const most = [...uses].sort((a, b) => b.rate - a.rate)[0],
-    wheels = !most || most.name.endsWith('のホイール'),
+    wheels = !most || WHEELS.test(most.name),
     user = wheels
       ? touch
         ? 'ホイールが消費'
         : '姿勢を保つホイールが使用'
       : most.name + (touch ? '' : 'が使用'),
     made = generation < 0.005 ? '発電なし' : '発電 ' + generation.toFixed(2) + '/s',
-    why = {
-      none: 'パネル未装備',
-      folded: '太陽翼をたたんだまま',
-      shadow: '日陰',
-      edge: touch ? '横向き' : 'パネルが太陽を向いていない',
-      lit: '使う量に足りない'
-    }[sun];
+    why =
+      generator === 'hot'
+        ? '熱くなりすぎないよう発電機が弱めている'
+        : {
+            none: 'パネル未装備',
+            folded: '太陽翼をたたんだまま',
+            shadow: '日陰',
+            edge: touch ? '横向き' : 'パネルが太陽を向いていない',
+            lit: '使う量に足りない'
+          }[sun];
   return '電力：' + user + ' · ' + made + '（' + why + '）';
 }

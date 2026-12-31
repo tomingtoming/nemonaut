@@ -75,7 +75,8 @@ function aftermath(f: Flight, blasts: readonly GrainBlast[]): void {
     names = lost.filter(l => l.craft).map(l => playerName(l.vesselName) || '名称未設定の機体');
   if (state.trackedDebris && !fleet(f).includes(state.trackedDebris)) state.trackedDebris = null;
   forgetDebrisVisuals(f);
-  for (const l of lost) recordLost(l);
+  // (What is only broken stays in the world, and in its list.)
+  for (const l of [...lost, ...blasts.flatMap(b => b.gone ?? [])]) if (l.gone) recordLost(l);
   if (!lost.length || !record) return;
   const before: Before = {
     record,

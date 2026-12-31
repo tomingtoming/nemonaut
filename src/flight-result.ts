@@ -68,6 +68,8 @@ export interface OutcomeInput {
   distance?: number;
   /** It came down beyond the far side of the planet: the distance is that of the way it flew. */
   beyond?: boolean;
+  /** It was at another world or between them: how far from home (m; null: not known) and how fast against the Sun (m/s). */
+  voyage?: {farthest: number | null; bySun: number};
   /** What the player's flights with such a craft came to before (flight-bests.ts). */
   former?: Former | null;
   far?: WishInput['far'];
@@ -80,6 +82,8 @@ export interface OutcomeInput {
   /** The greatest speed over the ground, and that at the end: as it broke up or came down. */
   fastest?: number;
   last?: number;
+  /** The most weight that was felt on board (g). */
+  felt?: number | undefined;
   /** It came down on water. */
   onWater?: boolean;
   /** Whether the hall can change this design, whether that has a tank to make longer, and the wing of it that broke. */
@@ -150,7 +154,7 @@ const HOT_AIR =
 const rammed = (origin: FailureOrigin): string =>
   origin.by === 'light'
     ? origin.blast
-      ? 'コンペイトウが爆発しました。'
+      ? '近くの機体は、部品ひとつ残さず消えます。遠くにいるほど、こわれずにすみます。'
       : '光子ドライブの光に焼かれました。'
     : origin.by === 'plume'
       ? 'エンジンの炎が、離れなかった段の燃料タンクを焼きました。'
@@ -202,7 +206,9 @@ function figuresOf(i: OutcomeInput): Outcome['figures'] {
     };
   if (dived) list.push(['最大深度', depthText(i.maxDepth ?? 0)]);
   // A submarine that never left the water has no height to tell.
-  if (!dived || i.maxAltitude >= 10)
+  if (i.voyage) {
+    if (i.voyage.farthest) list.push(['母星からいちばん遠く', height(i.voyage.farthest)]);
+  } else if (!dived || i.maxAltitude >= 10)
     list.push([
       '最高高度',
       height(i.maxAltitude),
@@ -217,16 +223,25 @@ function figuresOf(i: OutcomeInput): Outcome['figures'] {
         ? beside('distance', i.distance, 'これまでで一番遠い', reach)
         : ''
     ]);
-  if (i.fastest !== undefined) list.push(['最大の速さ', speedText(i.fastest)]);
+  if (i.fastest !== undefined)
+    list.push([
+      '最大の速さ',
+      speedText(i.fastest),
+      i.voyage?.bySun ? '太陽のまわりで ' + speedText(i.voyage.bySun) : ''
+    ]);
   if (i.last !== undefined)
     list.push([
       '最後の速さ',
       speedText(i.last),
       i.crashed || i.failure ? beside('speed', i.last, 'これまでで一番速い', speedText) : ''
     ]);
+  if (i.felt !== undefined) list.push(['感じたGの最大', i.felt.toFixed(1) + ' G']);
   list.push(['飛行時間', duration(i.time)]);
   const broke = i.failure ?? i.lost;
-  if (i.first && !broke?.origin) list.push([BROKE, spec(typeOnly(i.first.type)).name + BY[i.first.cause]]);
+  // (With grains that go off everything breaks at once.)
+  if (broke?.origin?.by === 'light' && broke.origin.blast) list.push([BROKE, 'コンペイトウタンク']);
+  else if (i.first && !broke?.origin)
+    list.push([BROKE, spec(typeOnly(i.first.type)).name + BY[i.first.cause]]);
   else if (broke)
     list.push([
       BROKE,
@@ -240,6 +255,8 @@ const BROKE = 'はじめにこわれた所';
 /** What the break-up looks like from outside: no word of whether it was meant. */
 function wreckTitle(i: OutcomeInput, struck: boolean): string {
   if (i.cause?.kind === 'tipped') return '横に倒れました';
+  if (i.failure?.origin?.by === 'light')
+    return i.failure.origin.blast ? 'コンペイトウが爆発しました' : '光に焼かれました';
   if (i.failure?.origin) return '切り離した段が当たりました';
   if (struck) return 'ほかの機体に当たりました';
   switch (i.failure?.cause) {
@@ -337,7 +354,7 @@ export function flightOutcome(i: OutcomeInput): Outcome | null {
       ],
       figures,
       wishes:
-        i.failure?.cause === 'thermal' && i.hotAir
+        (i.failure?.cause === 'thermal' && i.hotAir) || i.failure?.origin?.by === 'light'
           ? []
           : wishesFor({...asked(i), struck, broke: i.failure?.cause ?? null})
     };

@@ -323,7 +323,8 @@ const signed = (v: number): string => (Math.round(v) ? (v < 0 ? '−' : '+') : '
 const STEERED: Record<Exclude<Steering['mode'], 'surface'>, string> = {
   horizontal: '水平逆行',
   antitarget: '反目標',
-  relativePrograde: '相対順行'
+  relativePrograde: '相対順行',
+  towards: '目標'
 };
 /**
  * The state of an SAS kept on such a direction: like any other's, but a key only interrupts it, and in the

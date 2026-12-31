@@ -1,6 +1,7 @@
 // The craft of shapes make themselves known to catalog.ts preset().
 import './sample-craft.js';
 import './practice-craft.js';
+import './light-ship.js';
 export const examples = {
   'heavy-lifter': [
     'Condor / 44',
@@ -134,11 +135,24 @@ export const examples = {
   rcs: ['Attitude Lab / 11', 'RCSの使い方', 'ホイールなし · RでRCS · H/N・J/L・K/Iで動く', 'orbit'],
   twin: ['Gemini / 10', '2機を操る', 'Spaceで2機に分かれる · 操縦を切り替える', 'orbit'],
   recovery: ['Recovery / 09', 'パラシュート降下', '高度1 kmから · Hでパラシュート', 'drop'],
-  'cargo-lab': ['Cargo Lab / 36', '貨物を出す', '軌道の輸送船 · 貨物の扉を開く → Spaceで衛星を放つ', 'orbit']
+  'cargo-lab': ['Cargo Lab / 36', '貨物を出す', '軌道の輸送船 · 貨物の扉を開く → Spaceで衛星を放つ', 'orbit'],
+  'light-ship': [
+    'Tern / 57',
+    '光で進む船',
+    'ウインチリングで2つに分かれ、ケーブルでつながって回る · 回ると船内に重さができます。ほかの得はありません',
+    'orbit'
+  ]
 };
 /** The craft a new player starts with (beginner-craft.ts). */
 export const BEGINNER_EXAMPLE = 'first-rocket';
-export const exampleGroups = [
+export interface ExampleGroup {
+  id: string;
+  label: string;
+  keys: readonly string[];
+  /** Shown only to those who have earned its parts (kompeito.ts). */
+  earned?: true;
+}
+export const exampleGroups: readonly ExampleGroup[] = [
   {
     id: 'rocket',
     label: 'ロケット',
@@ -180,5 +194,6 @@ export const exampleGroups = [
       'crew-return',
       'oboro-probe'
     ]
-  }
+  },
+  {id: 'light', label: '光で進む', keys: ['light-ship'], earned: true}
 ];

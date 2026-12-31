@@ -39,7 +39,8 @@ export class PracticeSession {
   saveFlight(record: import('./flight-save.js').SavedFlight): void {
     const world = worldFromFlight(record),
       homeIds = new Set(this.#home.world.vessels.map(v => v.vesselId));
-    if (!world.vessels.length || world.vessels.some(v => homeIds.has(v.vesselId)))
+    // (Of a craft that is gone there is none in its world.)
+    if ((!world.vessels.length && !record.gone) || world.vessels.some(v => homeIds.has(v.vesselId)))
       throw Error('通常世界の機体を練習保存には含められません');
     this.#quick = structuredClone(record);
   }

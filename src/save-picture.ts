@@ -8,6 +8,8 @@ export function savePicture(sheet: HTMLCanvasElement, name: string): void {
   const viewport = $('#viewport', 'section');
   viewport.classList.add('photoFlash');
   setTimeout(() => viewport.classList.remove('photoFlash'), 220);
+  // (A busy page is given its file seconds later: that the press did something is said now.)
+  notify('写真をとりました');
   sheet.toBlob(image => {
     if (!image) {
       notify('写真を作れませんでした');

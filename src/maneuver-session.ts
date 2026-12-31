@@ -7,6 +7,7 @@
 // it is, and shortly before the ignition a weak burn turns it (thrust-turn.ts). The node takes that push off
 // its remaining Δv as a vector, so the burn that follows at once makes up for it and the orbit is the planned
 // one (tests/thrust-turn.test.mjs). That turn alone is `turnOnly`: the player's button for a hand-flown burn.
+import {partedText} from './tether.js';
 import {solidBurning, SOLID_BURNING} from './resources.js';
 import * as T from 'three';
 import {transferBurnTiming} from './timed-rendezvous.js';
@@ -170,6 +171,7 @@ export class ManeuverSession {
   start(f: Flight | null | undefined, settings: ManeuverSettings = {}, turnOnly = false): void {
     if (this.owner) throw Error('実行中の噴射を停止してください');
     if (!f || !canControl(f)) throw Error('操縦可能な機体が必要です');
+    if (partedText(f)) throw Error(partedText(f));
     if (f.throttle !== 0) throw Error('スロットルを0にしてください');
     const orbit = bodyOrbitState(centerOfMass(f), f.vel, f.universalTime);
     if (orbit.altitude < Math.max(1000, orbit.body.atmosphereTop ?? 0))

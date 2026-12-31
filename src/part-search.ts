@@ -117,6 +117,10 @@ const EVERYDAY: readonly (readonly [words: string, parts: readonly PartType[]])[
     ['propeller', 'propellerLarge', 'screwLarge', 'screwShrouded']
   ],
   ['姿勢制御 スラスター 噴射 thruster', ['rcs']],
+  [
+    '姿勢 しせい 姿勢制御 ホイール 向き 回す SAS ジャイロ reaction wheel gyro torque attitude',
+    ['reactionWheelSmall', 'reactionWheel', 'reactionWheelLarge']
+  ],
   ['耐熱 遮熱 再突入 reentry', ['heatShield', 'heatShieldSmall', 'heatShieldLarge']],
   ['固体燃料 補助 ブースター booster', ['srbSmall', 'srbMedium', 'srbLarge']],
   ['ジェットエンジン 飛行機 aircraft', ['jet', 'jetAfterburner', 'transportJet', 'jetLarge']],

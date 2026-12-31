@@ -44,7 +44,7 @@ document.querySelector('#orbitOverlay').hidden = true;
 
 const {mountFlightMap} = await import('../dist/flight-map.js'),
   {mapRound, OWN, craftStop} = await import('../dist/map-round.js'),
-  {targetMoon, setTargetMoon} = await import('../dist/moon-target.js'),
+  {keepWorld, worldTarget} = await import('../dist/world-target.js'),
   {warpingToPoint} = await import('../dist/auto-warp-ui.js'),
   {bodyOrbitState, bodyState} = await import('../dist/celestial.js'),
   {BODIES, ICE_MOON, MOON, SUN} = await import('../dist/bodies.js');
@@ -83,6 +83,7 @@ function map(vessels) {
         return '';
       };
   made.length = 0;
+  const worlds = [];
   const flight = {vesselName: '自機', vesselId: 'own', landed: true, universalTime: 0},
     m = mountFlightMap(
       fake('canvas'),
@@ -91,14 +92,26 @@ function map(vessels) {
       asks('switch'),
       Object.fromEntries(['change', 'leaveDraft', 'select', 'draftOn', 'fromPresent'].map(k => [k, asks(k)])),
       {step: () => null, home: () => null, make: asks('make'), words: () => ''},
-      asks('rename')
+      asks('rename'),
+      world => {
+        worlds.push(world?.id ?? null);
+        keepWorld(flight, world);
+      }
     ),
     choice = made.find(e => e.className === 'mapBodyChoice');
   m.update(orbitAt(BODIES.find(b => b.id === 'planet')), null, vessels);
-  return {m, calls, choice, flight, before: JSON.stringify(flight), fields: made.filter(e => e !== choice)};
+  return {
+    m,
+    worlds,
+    calls,
+    choice,
+    flight,
+    before: JSON.stringify(flight),
+    fields: made.filter(e => e !== choice)
+  };
 }
 const settings = ({calls, flight, fields}) => ({
-  plane: targetMoon()?.id ?? null,
+  plane: worldTarget(flight)?.id ?? null,
   warp: !!warpingToPoint(),
   flight: JSON.stringify(flight),
   asked: [...calls],
@@ -115,7 +128,7 @@ for (const [name, vessels] of Object.entries(VESSELS))
     test(`a whole round changes nothing of the plan: ${name}, plane of ${plane?.id ?? 'none'}`, () => {
       const page = map(vessels),
         stops = mapRound('planet', vessels, null).length;
-      setTargetMoon(plane);
+      keepWorld(page.flight, plane);
       const before = settings(page);
       assert.ok(before.fields.length > 3);
       for (const step of [1, -1])
@@ -132,21 +145,25 @@ test('the round of that test holds every body and both craft', () => {
   for (const b of BODIES) assert.ok(names.has(b.name), b.name);
   assert.ok(round.includes(OWN) && round.includes(craftStop('a')) && round.includes(SUN.id));
 });
-test('choosing a moon still makes its plane the one to match, also after Tab has passed it', () => {
-  const {m, choice} = map(VESSELS['no target']);
-  setTargetMoon(null);
+test('a card that is open chooses nothing; its button makes the world the target, and clears it', () => {
+  const {m, choice, flight, worlds} = map(VESSELS['no target']),
+    aim = made[made.findLastIndex(e => e.tag === 'button' && e.textContent === 'ここを中心に表示') - 1];
+  assert.equal(aim.tag, 'button');
   m.goRound(1);
   choice.value = ICE_MOON.id;
   choice.onchange();
-  assert.equal(targetMoon()?.id, ICE_MOON.id);
-  m.goRound(1);
-  assert.equal(targetMoon()?.id, ICE_MOON.id);
-  // The button on the card that Tab has opened is a choice again.
-  setTargetMoon(null);
+  assert.deepEqual(worlds, []);
+  aim.onclick();
+  assert.deepEqual(worlds, [ICE_MOON.id]);
+  assert.equal(worldTarget(flight).id, ICE_MOON.id);
+  // Tab goes on and leaves it where it is; a plan made from another card does too.
+  while (m.goRound(1) !== MOON.name);
+  made
+    .filter(e => e.tag === 'button' && e.className === 'primary' && e.onclick)
+    .at(-1)
+    .onclick();
+  assert.equal(worldTarget(flight).id, ICE_MOON.id);
   while (m.goRound(1) !== ICE_MOON.name);
-  assert.equal(targetMoon(), null);
-  const plan = made.filter(e => e.tag === 'button' && e.className === 'primary' && e.onclick).at(-1);
-  plan.onclick();
-  assert.equal(targetMoon()?.id, ICE_MOON.id);
-  setTargetMoon(null);
+  aim.onclick();
+  assert.deepEqual(worlds, [ICE_MOON.id, null]);
 });

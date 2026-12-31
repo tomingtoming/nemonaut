@@ -58,7 +58,8 @@ export function thrustTurn(f: Flight, angle: number, within = TURN_LONGEST): Thr
     if (tooWeak(strength * throttle)) continue;
     // A short turn lasts a little longer than the estimate: it creeps in until the rate is gone.
     // A craft that tumbles is stopped first.
-    const seconds = turnTimeLeft(angle, 0, strength * throttle) * 1.05 + 4 + rate / (strength * throttle);
+    const seconds =
+      turnTimeLeft(angle, 0, strength * throttle, false) * 1.05 + 4 + rate / (strength * throttle);
     found = {throttle, seconds, deltaV: push * throttle * seconds};
     if (seconds <= within) break;
   }

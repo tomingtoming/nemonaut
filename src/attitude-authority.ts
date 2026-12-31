@@ -3,21 +3,20 @@
 // (attitude-state.ts) read the same figures. Pure: no DOM, no state.
 //
 // What the SAS does with a craft follows from one figure, its angular acceleration at full torque α. A strong
-// one gets the plain command (core.ts): it swings about the target once or twice and stops. One that is heavy
-// for its wheels gets gains of its own (sas-gain.ts): it speeds up, brakes in time and stops without a swing,
-// so its time grows only with 1/√α. The times here were flown: a 90° turn about the weakest axis, to rest
+// one gets the plain command (core.ts) and stops. One that is heavy for its wheels gets gains of its own
+// (sas-gain.ts): it speeds up, brakes in time and stops without a swing, so its time grows only with 1/√α. The times here were flown: a 90° turn about the weakest axis, to rest
 // within 1°, in every rocket among the examples and its upper stage, with full, half and a tenth of the fuel
 // (tests/attitude-authority.test.mjs).
 import * as T from 'three';
 import {partCenter, partMass, partRotation} from './aero.js';
 import {cargoCollisionBoxes, hasCargoBay} from './cargo-geometry.js';
-import {PARTS, spec, type Part} from './catalog.js';
+import {PARTS, isPartType, spec, type Part, type PartDefinition, type PartType} from './catalog.js';
 import {stageThrustDiagnostics} from './design-diagnostics.js';
 import {shroudedEngines} from './engine-shrouds.js';
 import {orbitDeltaV} from './orbit-capability.js';
 import {mixRCS, rcsThrusters} from './rcs.js';
 import {createFuel, fuelNetworks, stageDrain, stagePerformance, type FuelMap} from './resources.js';
-import {weakness} from './sas-gain.js';
+import {STRONG_FROM, topRate, weakness} from './sas-gain.js';
 const DEG = 180 / Math.PI;
 /**
  * The longest time (s) a 90° turn may take before the craft counts as too weak to steer itself. Flown on their
@@ -156,23 +155,28 @@ export function angularAcceleration(a: AttitudeAuthority): T.Vector3 {
   return new T.Vector3(about(0), about(1), about(2));
 }
 /**
- * Seconds the SAS takes to turn a craft of this angular acceleration (°/s²) by 90° and bring it to rest. Up to
- * 10°/s² it is within 5% of the turns flown; from 20°/s², where the plain command swings, within 15%; between
- * the two, where both commands are mixed, up to a third too long.
+ * Seconds the SAS takes to turn a coasting craft of this angular acceleration (°/s²) by 90° and bring it to
+ * rest: within 5% of the turns flown up to 10°/s², within a quarter above. Not `coasting`, on the thrust of an
+ * engine, the plain command swings from 20°/s² on.
  */
-export function turnTime(acceleration: number): number {
+export function turnTime(acceleration: number, coasting = true): number {
   if (!(acceleration > 0)) return Infinity;
-  const heavy = weakness(acceleration / DEG),
-    braked = 25 / Math.sqrt(acceleration) + 2.3,
-    swung = Math.max(5, 530 / acceleration);
-  return 1 / (heavy / braked + (1 - heavy) / swung);
+  const braked = 25 / Math.sqrt(acceleration) + 2.3;
+  if (!coasting) {
+    const heavy = weakness(acceleration / DEG, false);
+    return 1 / (heavy / braked + (1 - heavy) / Math.max(5, 530 / acceleration));
+  }
+  if (acceleration >= STRONG_FROM * DEG) return braked;
+  // From 10°/s² on both commands are mixed and the turn is quicker; from some 60°/s² its rate is bounded.
+  const mixed = braked * (1 - 0.15 * T.MathUtils.clamp((acceleration - 10) / 3, 0, 1));
+  return acceleration > 10 ? Math.max(4.8, mixed) : braked;
 }
 /**
  * Seconds until a turn with `angle` degrees to go comes to rest, at `closing` °/s towards its end now, for a
  * craft of this angular acceleration (°/s²). The same turn as turnTime: full torque up to the rate that half
  * of it can still stop (sas-gain.ts), then the brake.
  */
-export function turnTimeLeft(angle: number, closing: number, acceleration: number): number {
+export function turnTimeLeft(angle: number, closing: number, acceleration: number, coasting = true): number {
   if (!(acceleration > 0)) return Infinity;
   const peak = Math.sqrt((2 * acceleration * angle + closing * closing) / 3),
     moving = (to: number, from: number) =>
@@ -180,7 +184,8 @@ export function turnTimeLeft(angle: number, closing: number, acceleration: numbe
     settle = 2.3;
   return (
     (moving(angle, closing) + settle) *
-    (turnTime(acceleration) / ((3 * Math.sqrt((2 * acceleration * 90) / 3)) / acceleration + settle))
+    (turnTime(acceleration, coasting) /
+      ((3 * Math.sqrt((2 * acceleration * 90) / 3)) / acceleration + settle))
   );
 }
 /**
@@ -188,10 +193,16 @@ export function turnTimeLeft(angle: number, closing: number, acceleration: numbe
  * Trident, Luna Expedition, Pioneer Heavy, Surveyor and Tug Launcher over 30°, 90° and 170°: within a third,
  * mostly within a tenth, and rather too much than too little (tests/autopilot-power.test.mjs).
  */
-export function turnCharge(angle: number, acceleration: number, torque: number): number {
+export function turnCharge(angle: number, acceleration: number, torque: number, coasting = true): number {
   if (!(angle > 0)) return 0;
-  const share = 0.57 * (angle / 90) ** 0.15 * (0.55 + 0.45 * weakness(acceleration / DEG));
-  return (torque / 1000) * turnTimeLeft(angle, 0, acceleration) * share;
+  const alpha = acceleration / DEG,
+    heavy = weakness(alpha, coasting),
+    share = 0.57 * (angle / 90) ** 0.15 * (0.55 + 0.45 * heavy),
+    free = turnTimeLeft(angle, 0, acceleration, coasting) * share;
+  if (!coasting) return (torque / 1000) * free;
+  // Up to the greatest rate and back again, at full torque; a tenth more for the approach.
+  const bounded = Math.min(free, 2.2 * (topRate(alpha, true) / alpha));
+  return (torque / 1000) * (free + (bounded - free) * Math.min(1, heavy / 0.8));
 }
 export const tooWeak = (acceleration: number): boolean => turnTime(acceleration) > TURN_LIMIT;
 
@@ -201,6 +212,36 @@ export interface StageAuthority {
   /** Seconds for a 90° turn of the slowest axis on the wheels alone, and with RCS as well (null: no RCS). */
   turn: number;
   turnRcs: number | null;
+  /** The same without the reaction wheels that are parts of their own; null: it carries none that is switched on. */
+  without: number | null;
+  /** For one that is too slow with all it has: the least wheel as wide as its hull that helps it, and the time with it. */
+  helps: {type: PartType; turn: number} | null;
+}
+/** Whether it turns the craft and does nothing else: a reaction wheel that is a part of its own. */
+const isWheelPart = (d: Pick<PartDefinition, 'reactionTorque' | 'control' | 'hidden'>): boolean =>
+  !!d.reactionTorque && !d.control && !d.hidden;
+/** The reaction wheels one can add, the small one first. */
+export const WHEEL_PARTS: readonly PartType[] = Object.keys(PARTS)
+  .filter(isPartType)
+  .filter(type => isWheelPart(PARTS[type]))
+  .sort((a, b) => PARTS[a].size[0] - PARTS[b].size[0]);
+/** The wheel that would make a stage turn in time, or the strongest that fits it where none does; null: none fits, or helps. */
+function wheelFor(parts: readonly Part[], fuel: FuelMap, now: number): StageAuthority['helps'] {
+  const a = attitudeAuthority(parts, {fuel, rcs: true}),
+    // As wide as the widest thing it has: a wheel fits between two of those, and a narrower one beside them.
+    wide = Math.max(
+      ...parts.map(p => (p.shape?.kind === 'body' || spec(p).stackDiameters ? spec(p).size[0] : 0))
+    );
+  let best: StageAuthority['helps'] = null;
+  for (const type of WHEEL_PARTS) {
+    const d = PARTS[type];
+    if (d.size[0] > wide + 0.05) break;
+    const c = angularAcceleration({...a, wheels: a.wheels + (d.reactionTorque ?? 0)}),
+      turn = turnTime(Math.min(c.x, c.y, c.z));
+    if (turn < now * 0.8) best = {type, turn};
+    if (best && turn <= TURN_LIMIT) break;
+  }
+  return best;
 }
 /**
  * The weakest configuration that coasts in space, or null when none does: every stage as it stands once its
@@ -220,17 +261,25 @@ export function weakestStage(parts: readonly Part[], fromPad: boolean): StageAut
         .flatMap(g => stageDrain(g, retained, fuel, s.stage));
     for (const tank of drained) fuel.set(tank.id, (fuel.get(tank.id) ?? 0) * 0.1);
     if (gained.reduce((sum, p) => sum + (p.stage <= s.stage ? p.dv : 0), 0) >= need) {
-      const turn = (rcs: boolean) => {
-          const a = angularAcceleration(attitudeAuthority(retained, {fuel, rcs}));
+      const turn = (rcs: boolean, of = retained) => {
+          const a = angularAcceleration(attitudeAuthority(of, {fuel, rcs}));
           return turnTime(Math.min(a.x, a.y, a.z));
         },
-        now = turn(false);
+        now = turn(false),
+        most = retained.some(p => spec(p).rcsThrust) ? turn(true) : null;
       if (!weakest || now > weakest.turn)
         weakest = {
           stage: s.stage,
           mass: retained.reduce((sum, p) => sum + partMass(p, fuel), 0),
           turn: now,
-          turnRcs: retained.some(p => spec(p).rcsThrust) ? turn(true) : null
+          turnRcs: most,
+          without: retained.some(p => isWheelPart(spec(p)) && p.reactionEnabled !== false)
+            ? turn(
+                false,
+                retained.map(p => (isWheelPart(spec(p)) ? {...p, reactionEnabled: false} : p))
+              )
+            : null,
+          helps: Math.min(now, most ?? Infinity) > TURN_LIMIT ? wheelFor(retained, fuel, most ?? now) : null
         };
     }
     for (const tank of drained) fuel.set(tank.id, 0);

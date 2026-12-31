@@ -2,7 +2,9 @@
 // restored flight, syncing the flight controls, switching the controlled vessel, ending the flight, staging,
 // and replacing the flight after docking (kept separate from switchVessel: it does not select the vessel
 // through the fleet and does not notify). Calls up into app.ts through app-hooks. No import-time side effects.
+import {partedText} from './tether.js';
 import {playerName} from './player-name.js';
+import {isGone} from './gone.js';
 import {noteSince} from './test-flight.js';
 import {closeAttitudeWindow} from './attitude-window.js';
 import {startAtMoon} from './flight-environments.js';
@@ -63,7 +65,9 @@ export function startFlight(restored: Flight | null = null) {
   lightPanel.stop('');
   partWindows.clear();
   designPartWindows.clear();
-  if (!state.parts.length) {
+  // (A flight may be gone on with, of whose craft nothing is left: gone.ts.)
+  const gone = restored instanceof Flight && isGone(restored);
+  if (!state.parts.length && !gone) {
     notify('まず機体を組み立ててください');
     return;
   }
@@ -71,7 +75,7 @@ export function startFlight(restored: Flight | null = null) {
     notify('試験には操縦する部品が必要です');
     return;
   }
-  if (state.parts.filter(p => !p.parent).length !== 1) {
+  if (state.parts.filter(p => !p.parent).length !== 1 && !gone) {
     notify('独立した部品を接続してから試験してください');
     return;
   }
@@ -281,6 +285,11 @@ export function endFlight() {
 }
 export function stage() {
   if (!state.flight || !canControl(state.flight)) return;
+  const parted = partedText(state.flight);
+  if (parted) {
+    notify(parted, 'warn');
+    return;
+  }
   // A press with nothing left to stage changes nothing, so it gets a notice instead of the staging sound and toast.
   if (!stagePressRuns(state.flight.parts, state.flight.stage)) {
     state.flight.stageNext({keepBrake: true});

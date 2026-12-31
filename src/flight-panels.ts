@@ -9,6 +9,7 @@ import {mountOrbitalAscent} from './orbital-ascent-panel.js';
 import {mountRocketLanding} from './rocket-landing-panel.js';
 import {mountCruisePanel} from './cruise-panel.js';
 import {mountLightPanel} from './light-panel.js';
+import {mountTetherPanel} from './tether-panel.js';
 import {mountRunwayPanel} from './runway-panel.js';
 import {mountFlightPause} from './flight-pause.js';
 import {mountDockingWindow} from './docking-window.js';
@@ -65,6 +66,7 @@ export type FlightPanels = {
   landingPanel: ReturnType<typeof mountRocketLanding>;
   cruisePanel: ReturnType<typeof mountCruisePanel>;
   lightPanel: ReturnType<typeof mountLightPanel>;
+  tetherPanel: ReturnType<typeof mountTetherPanel>;
   flightPause: ReturnType<typeof mountFlightPause>;
   dockingWindow: ReturnType<typeof mountDockingWindow>;
   ascentPanel: ReturnType<typeof mountAscentPanel>;
@@ -301,6 +303,19 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
       keys.clear();
     }
   });
+  const tetherPanel = mountTetherPanel(document, () => (state.atCenter ? null : state.flight), {
+    sync: () => {
+      if (state.flight) hooks.syncFlightControls();
+    },
+    claim: () => {
+      maneuverPanel.stop(OTHER_PILOT);
+      orbitalPanel.stop(OTHER_PILOT);
+      landingPanel.stop(OTHER_PILOT);
+      cruisePanel.stop(OTHER_PILOT);
+      lightPanel.stop(OTHER_PILOT);
+      keys.clear();
+    }
+  });
   const flightPause = mountFlightPause(document, {
     keys,
     clock: physicsClock,
@@ -414,6 +429,7 @@ export function mountFlightPanels(thrustOverlay: ThrustOverlay): FlightPanels {
     landingPanel,
     cruisePanel,
     lightPanel,
+    tetherPanel,
     flightPause,
     dockingWindow,
     ascentPanel,

@@ -15,6 +15,7 @@ import {isFolded} from './solar-wings.js';
 import {hasRetractableGear} from './landing-gear.js';
 import {entryGlow} from './entry-glow.js';
 import {blastsOf} from './grain-blast.js';
+import {generatorOf} from './grain-power.js';
 import {blastArrives, blastLevel, intoAir, kilotons} from './grain-burst.js';
 import {fixedToInertial, inertialToFixed, overWater} from './surface-frame.js';
 import {
@@ -172,6 +173,7 @@ export class FlightEar {
     this.parts = f.parts.length;
     this.time = now;
     let flux = 0;
+    const made = generatorOf(f);
     if (!f.crashed) for (const r of f.telemetry.thermal?.parts.values() ?? []) flux = Math.max(flux, r.flux);
     const speed = density > 0 ? along(f) : 0;
     return {
@@ -193,6 +195,7 @@ export class FlightEar {
         sailing: wet && depth <= SUBMERGED ? along(f) : null,
         under: depth > SUBMERGED,
         pad: touching && !f.started && f.environment === 'land' && home.id === 'planet' && along(f) < 1,
+        ...(made && !f.crashed && {generator: made.rate / made.rated}),
         eye,
         warp
       }

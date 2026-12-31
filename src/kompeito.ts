@@ -1,9 +1,16 @@
-// What a craft that has been to the band of glowing grains and back is worth: two parts that push with light. Whether they
-// have been earned is kept beside the game, for good. Pure; storage is passed in.
+// What a craft that has been to the band of glowing grains and back is worth: parts that push with light, make electricity
+// or belong to such a ship. Whether they have been earned is kept beside the game, for good. Pure; storage is passed in.
 import {storageKey} from './app-id.js';
+import {PARTS} from './catalog.js';
 
 /** Parts that nobody is told of before they are earned. */
-export const HIDDEN_PARTS: ReadonlySet<string> = new Set(['lightDrive', 'kompeitoTank']);
+export const HIDDEN_PARTS: ReadonlySet<string> = new Set(
+  Object.entries(PARTS).flatMap(([type, {hidden}]) => (hidden === 'earned' ? [type] : []))
+);
+/** (A generator lives on grains as well, but pushes nothing.) */
+const GRAINS: ReadonlySet<string> = new Set(
+  Object.entries(PARTS).flatMap(([type, {grains, generator}]) => (grains && !generator ? [type] : []))
+);
 export const KOMPEITO_KEY = storageKey('kompeito');
 /** 'new': the hall has not been seen since; 'shelf': it has, and the parts are marked there; '1': nothing new any more. */
 type Kept = 'new' | 'shelf' | '1' | null;
@@ -42,4 +49,4 @@ export function endNews(storage: Pick<Storage, 'getItem' | 'setItem'>, flight = 
 }
 /** Whether any of these parts pushes with light or feeds what does: such a craft is reckoned apart from the others. */
 export const carriesLight = (parts: readonly {readonly type: string}[]): boolean =>
-  parts.some(p => HIDDEN_PARTS.has(p.type));
+  parts.some(p => GRAINS.has(p.type));

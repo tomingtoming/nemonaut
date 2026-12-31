@@ -34,17 +34,17 @@ test('what leaves the drive leaves at the speed of light, and a tank lasts a cro
   const box = tank.size[0] * tank.size[1] * tank.size[2];
   assert.ok(tank.mass / box > 90 && tank.mass / box < 125, `${tank.mass / box} kg/m³`);
   assert.ok(tank.fuel <= 0.1 * tank.mass);
-  for (const [type, d] of Object.entries(PARTS)) assert.equal(!!d.grains, HIDDEN_PARTS.has(type), type);
+  for (const [type, d] of Object.entries(PARTS)) assert.ok(!d.grains || HIDDEN_PARTS.has(type), type);
 });
 test('nobody is told of them: not in the catalogue, not as an exchange, not in a hint', async () => {
-  for (const type of HIDDEN_PARTS) assert.equal(PARTS[type].hidden, true, type);
+  for (const type of HIDDEN_PARTS) assert.equal(PARTS[type].hidden, 'earned', type);
   const c = new CraftBuilder('vab'),
     pod = c.root('capsuleWide', [0, 9, 0]),
     engine = c.join(pod, 'engineVacLarge');
   assert.ok(choicesFor(c.done(), engine.id).every(({type}) => !HIDDEN_PARTS.has(type)));
   // The words stand where the parts are named and nowhere that a player is taught or guided.
   for (const [text, where] of await extract())
-    if (/コンペイトウ|光子/.test(text))
+    if (/コンペイトウ|光子|つぶ発電/.test(text))
       for (const file of where)
         assert.doesNotMatch(
           file,
@@ -52,9 +52,15 @@ test('nobody is told of them: not in the catalogue, not as an exchange, not in a
           `${file}: ${text}`
         );
 });
-test('on the shelf, once earned, each has a heading of its own', () => {
+test('on the shelf, once earned, each kind has a heading of its own', () => {
   const rows = onShelves([...HIDDEN_PARTS].map(type => [type, PARTS[type]]));
-  assert.deepEqual(rows.map(r => r.heading).sort(), ['光で進む', '光るつぶ']);
+  assert.deepEqual(rows.map(r => r.heading).sort(), [
+    '光で進む',
+    '光るつぶ',
+    '光るつぶで発電',
+    '分かれて回る船',
+    '推力フレーム'
+  ]);
 });
 test('no flame: a glow at the face, and air that glares as far as it takes the light', () => {
   assert.equal(enginePlumeKind(drive), 'light');
@@ -88,7 +94,12 @@ test('nineteen wheels stand where the light is drawn, at both levels', () => {
       assert.ok(Math.abs(r - Math.round(r)) < 1e-3 && Math.abs(q - Math.round(q)) < 1e-3, `${x} ${z}`);
     }
   }
-  for (const file of ['kompeitoTank.glb', 'kompeitoTank.lod1.glb'])
+  for (const file of [
+    'kompeitoTank.glb',
+    'kompeitoTank.lod1.glb',
+    'kompeitoGenerator.glb',
+    'kompeitoGenerator.lod1.glb'
+  ])
     assert.ok(nodesOf(file).some(n => n.name === 'Grains'));
 });
 test('the wheels turn while it burns and run down; the grains stand as high as the tank is full', () => {

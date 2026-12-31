@@ -111,7 +111,7 @@ export function airGrip(parts: readonly FlightPart[], body: BodyAerodynamics, s:
     [new T.Vector3(1, 0, 0), 'z']
   ] as const) {
     const {moment, push} = off(parts, body, s, side),
-      weak = weakness(alpha[axis]),
+      weak = weakness(alpha[axis], false),
       helm = alpha[axis] * inertia[axis],
       share = moment / Math.max(1, (PLAIN + (HEAVY - PLAIN) * weak) * helm);
     if (!worst || share > worst.share)

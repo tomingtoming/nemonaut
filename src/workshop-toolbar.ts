@@ -153,6 +153,7 @@ export function openExamples(first?: string, intro = '') {
     showModal(
       '<h2>見本機</h2><p class="exampleIntro"></p><nav class="exampleGroups" aria-label="見本機の種類">' +
         exampleGroups
+          .filter(g => !g.earned || hasKompeito(localStorage))
           .map(
             g => `<button data-example-group="${g.id}" aria-pressed="${g.id === group}">${g.label}</button>`
           )
@@ -397,7 +398,7 @@ function showGroup(name: string): void {
   state.category = name;
   $$('#categories button', 'button').forEach((x, i) => x.classList.toggle('active', CATEGORIES[i] === name));
 }
-/** Two parts stand on the shelf for whoever has fetched what they need (kompeito.ts); nothing here says so before. */
+/** Three parts stand on the shelf for whoever has fetched what they need (kompeito.ts); nothing here says so before. */
 function earned(type: string): boolean {
   try {
     return HIDDEN_PARTS.has(type) && hasKompeito(localStorage);
@@ -418,7 +419,7 @@ const wheelWord = (d: (typeof PARTS)[PartType]): string =>
   d.poweredWheel
     ? '<small class="wheelWord">自分で回って走る</small>'
     : d.grains
-      ? `<small class="wheelWord">${d.thrust ? '光で進むらしい' : '中に光る粒'}</small>`
+      ? `<small class="wheelWord">${d.thrust ? '光で進むらしい' : d.generator ? '電気ができるらしい' : '中に光る粒'}</small>`
       : '';
 export function catalog() {
   const word = $('#search', 'input').value.trim(),

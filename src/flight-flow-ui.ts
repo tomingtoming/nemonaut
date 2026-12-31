@@ -9,8 +9,9 @@ import {homeLine} from './kompeito-ui.js';
 import {canRevert, KEEP, RECOVER, REVERT, revertButton} from './flight-menu.js';
 import {untilText} from './map-rows.js';
 import {turnover, turnoverWords} from './light-turnover.js';
-import {fuelLeft} from './light-drive.js';
+import {fuelLeft, pushesWithLight} from './light-drive.js';
 import {learnFrom, lessonFrom, teach, type Flown, type Lesson} from './flight-lesson.js';
+import {mostFelt} from './felt.js';
 import {beginTrack, comeSoFar, fallAhead, fallsBurning, followTrack, staysUp} from './fall-ahead.js';
 import {
   AFTER_DISTANCE,
@@ -42,14 +43,18 @@ import {
 import {tornOff} from './test-flight.js';
 import {pushesAhead, rcsState} from './rcs-keys.js';
 import type {FailureOrigin} from './failure-events.js';
-import {AZUKI, MOON, PRIMARY, SUN_FIRE, moonsOf, satelliteById, type Satellite} from './bodies.js';
+import {AZUKI, MOON, PRIMARY, SUN, SUN_FIRE, moonsOf, satelliteById, type Satellite} from './bodies.js';
 import {boundFor, goodArrival, planetById} from './planet-mission.js';
 import {passAhead} from './moon-leaving.js';
 import * as T from 'three';
-import {orbitCapability} from './orbit-capability.js';
+import {orbitCapability, type OrbitCapability} from './orbit-capability.js';
+import {askWay, beginStep, noteOffer, putWayAside, restOffer, targetLeads, targetWay} from './target-line.js';
+import {lightTo, type Offer, type Way as TargetWay} from './target-way.js';
+import {worldTarget} from './world-target.js';
 import {spec, typeOnly} from './catalog.js';
 import type {Flight, FlightPart} from './core.js';
-import {bodyUp, referenceBody} from './celestial.js';
+import {bodyState, bodyUp, referenceBody} from './celestial.js';
+import {centerOfMass} from './center-of-mass.js';
 import {heldByWeight} from './lift-check.js';
 import {heatClock, hotGround} from './heat-clock.js';
 import {keepWork, longestWork, SOUNDING, soundingReport, type SoundingReport} from './sounding.js';
@@ -62,6 +67,8 @@ import {availableEngineForce} from './descent.js';
 import {solidUnspent, unfedEngines} from './resources.js';
 import {suborbitalReason} from './ascent-readiness.js';
 import {canControl, fleet} from './fleet.js';
+import {isGone} from './gone.js';
+import {blastsOf} from './grain-blast.js';
 import {VESSEL_COLLISION} from './vessel-collision.js';
 import {obstacleText, runwayObstacle} from './runway-sight.js';
 import {mountRunwaySign, showRunwaySign} from './runway-sign.js';
@@ -195,6 +202,9 @@ interface Memory {
   longest?: number;
   /** The greatest speed over the ground (m/s): null where it was first seen under way. */
   fastest: number | null;
+  /** The same against the Sun, on the way between the planets; and the greatest height over home (m), wherever it was. */
+  bySun: number;
+  farthest: number | null;
   /** The burn at the top of the climb runs (climb-coach.ts). */
   inserting: boolean;
   /** The nose is on its way back to where the climb wants it. */
@@ -304,6 +314,8 @@ function memory(f: Flight): Memory {
       startAltitude: f.orbit?.altitude ?? 0,
       maxAltitude: null,
       fastest: f.time < 5 ? 0 : null,
+      bySun: 0,
+      farthest: f.time < 5 ? 0 : null,
       orbited: false,
       inserting: false,
       leaving: false,
@@ -491,15 +503,15 @@ function chuteState(f: Flight): GuideInput['chute'] {
   return 'stowed';
 }
 /** Whether the craft can reach orbit as it was when first seen; asked once per flight. */
-const orbitAnswers = new WeakMap<Flight, boolean>();
-function orbitReach(f: Flight): boolean {
+const orbitAnswers = new WeakMap<Flight, OrbitCapability | null>();
+function orbitAnswer(f: Flight): OrbitCapability | null {
   let answer = orbitAnswers.get(f);
-  if (answer === undefined) {
-    const orbit = orbitCapability(f.parts, f.environment);
-    answer = !orbit || orbit.verdict === 'enough';
-    orbitAnswers.set(f, answer);
-  }
+  if (answer === undefined) orbitAnswers.set(f, (answer = orbitCapability(f.parts, f.environment)));
   return answer;
+}
+function orbitReach(f: Flight): boolean {
+  const answer = orbitAnswer(f);
+  return !answer || answer.verdict === 'enough';
 }
 /**
  * Whether the automatic ascent could take over in flight, by what is quick to tell (once a second); its
@@ -1208,6 +1220,17 @@ function firstFailure(f: Flight) {
 /** What a stage that was let go did in all: it may have begun with a crumpled wall and ended with an explosion. */
 const rammedBy = (f: Flight, origin: FailureOrigin): FailureOrigin =>
   f.failureEvents.some(e => e.origin?.blast) ? {...origin, blast: true} : origin;
+/** The craft went with grains that went off: told so, whatever broke first. */
+function exploded(f: Flight) {
+  const blast = blastsOf(f).find(b => b.flown),
+    parts = blast?.gone?.parts ?? f.parts;
+  return blast && parts.length
+    ? {
+        ...{type: parts[0].type, cause: 'thermal' as const, speed: 0},
+        origin: {by: 'light' as const, blast: true}
+      }
+    : null;
+}
 /** What broke this long (s) before the craft last flew was behind it: it flew on without the part. */
 const FLEW_ON = 30;
 /** The failure that ended the flight, or marred this landing; not one the craft flew on after. */
@@ -1225,12 +1248,34 @@ const landedWithout = (f: Flight, m: Memory): boolean =>
       .every(e => e.cause === 'impact' && !e.origin && !!spec(typeOnly(e.type)).heatShield));
 const flewOn = (failed: number, flying: number | undefined): boolean =>
   flying !== undefined && flying - failed > FLEW_ON;
+/** A proposal as the line shows it: what an autopilot does has the buttons it always had. */
+const goalOfWay = ({text, offer}: TargetWay): Goal => ({
+  text,
+  action:
+    !offer || offer.act === 'light'
+      ? null
+      : offer.act === 'ascent' || offer.act === 'home'
+        ? offer.act
+        : offer.act === 'land'
+          ? 'moon'
+          : 'step',
+  ...(offer && {label: offer.label}),
+  done: false
+});
 /** Under this width (px) the goal and its button have one line only with the shorter words. */
 const NARROW = 1400;
 const MOMENT_TIP =
   '時間を進め、手前で1倍へ戻します。もう一度押すか、時間倍率を変えると止まります。操縦キーを押している間は1倍です';
 /** What the player is out for; undefined on a practice, which has a goal of its own. */
-const aimOf = (): Aim | null | undefined => (state.practiceSession ? undefined : aim());
+const aimOf = (): Aim | null | undefined =>
+  state.practiceSession
+    ? undefined
+    : // (Whoever goes to a world wants the orbit on the way there, and is shown the way into it.)
+      targetLeads(state.flight) && satelliteById(worldTarget(state.flight)?.id)
+      ? 'moon'
+      : targetLeads(state.flight) && state.flight?.navigationTarget
+        ? 'orbit'
+        : aim();
 const firing = (f: Flight): boolean => (f.telemetry.engineForce?.lengthSq() ?? 0) > 1;
 /** How a craft hangs under its parachutes: null while none carries it. */
 function chuteFall(f: Flight): {open: boolean; falling: number} | null {
@@ -1481,10 +1526,17 @@ function figuresAtEnd(f: Flight, m: Memory, failure: {cause: string; speed: numb
     // (What came down and rolls or lies there has its last speed in the air behind it.)
     end = failure ? record.findLast(k => k.at <= failure.time) : (record.findLast(k => !k.ground) ?? null);
   return {
-    ...comeSoFar(f),
+    // (Once round the planet the ground it has passed says nothing any more.)
+    ...(!m.orbited && comeSoFar(f)),
+    // (Out of home's gravity, or at another world.)
+    ...([...(m.reached ?? [])].some(k => atMoon(k)) || (m.farthest ?? 0) > PRIMARY.sphereOfInfluence
+      ? {voyage: {farthest: m.farthest, bySun: m.bySun}}
+      : {}),
     ...(m.fastest !== null && {
       fastest: Math.max(m.fastest, failure?.cause === 'impact' ? failure.speed : 0)
     }),
+    // (Of a flight that was seen from its start.)
+    ...(m.fastest !== null && {felt: mostFelt(f) ?? undefined}),
     ...(failure?.cause === 'impact' ? {last: failure.speed} : end ? {last: end.speed} : {}),
     onWater: home && overWater(f.pos, f.universalTime)
   };
@@ -1498,6 +1550,7 @@ export function mountFlightFlow(): void {
     goalTake = document.createElement('button'),
     goalLeave = document.createElement('button'),
     momentWarp = document.createElement('button'),
+    more = document.createElement('button'),
     card = document.createElement('section'),
     restart = document.createElement('button');
   goal.id = 'flightGoal';
@@ -1513,7 +1566,21 @@ export function mountFlightFlow(): void {
     if (offeredAim) takeAim(offeredAim);
     goalTake.blur();
   };
+  // The target's: what else one could do, and where else one could go.
+  let way: TargetWay | null = null;
+  more.className = 'more';
+  more.hidden = true;
+  more.onclick = () => {
+    more.blur();
+    if (state.flight) askWay(state.flight, way, follow);
+  };
   goalLeave.onclick = () => {
+    if (way && state.flight) {
+      putWayAside(state.flight, way);
+      goalLeave.blur();
+      refreshInstruments();
+      return;
+    }
     const now = offeredAim ?? aim();
     if (now) putAway(now);
     goalLeave.blur();
@@ -1522,8 +1589,8 @@ export function mountFlightFlow(): void {
   goal.append(goalText);
   mountRunwaySign(goal, hud);
   // (A trip to another world, for a craft that carries the light drive. Lane F.)
-  const {lightPanel} = flightPanels();
-  goal.append(goalTake, goalAction, lightPanel.button, momentWarp, goalLeave);
+  const {lightPanel, tetherPanel} = flightPanels();
+  goal.append(goalTake, goalAction, lightPanel.button, more, ...tetherPanel.buttons, momentWarp, goalLeave);
   card.id = 'flightResult';
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-label', '飛行の結果');
@@ -1583,7 +1650,28 @@ export function mountFlightFlow(): void {
     );
     refreshInstruments();
   };
-  goalAction.onclick = () => goalRun?.();
+  goalAction.onclick = () => {
+    if (state.flight && way?.offer) noteOffer(state.flight, way.key);
+    goalRun?.();
+  };
+  /** What a press begins of the target's proposals. */
+  const follow = (offer: Offer) => {
+    const f = state.flight;
+    if (!f) return;
+    const {orbitalPanel, landingPanel} = flightPanels();
+    if (way) noteOffer(f, way.key);
+    if (offer.act === 'ascent') begin(orbitalPanel, '自動で軌道へ向かいます', '自動で軌道へは行けません');
+    else if (offer.act === 'land') begin(landingPanel, '自動で着陸します', '自動では着陸できません');
+    else if (offer.act === 'home') begin(landingPanel, '自動で帰ります', '自動では帰れません');
+    else if (offer.act === 'light') lightPanel.ask(lightTo(offer));
+    else {
+      const why = beginStep(f, offer);
+      if (why && way) restOffer(f, way.key, 12000);
+      refused = why ? {text: why, until: performance.now() + 12000} : null;
+      if (why) notify(why, 'warn');
+      refreshInstruments();
+    }
+  };
   const showGoal = (shown: Goal | null, status: string | null) => {
     const text = status ?? shown?.text ?? '',
       offered = document.getElementById('autopilotBar'),
@@ -1595,6 +1683,7 @@ export function mountFlightFlow(): void {
           : (shown?.action ?? null),
       label = action
         ? {
+            step: shown?.label ?? '',
             ascent: '自動で軌道へ',
             landing: '着陸アシスト',
             home: '自動で帰る',
@@ -1607,9 +1696,16 @@ export function mountFlightFlow(): void {
     offeredAim = status ? null : (shown?.offer ?? null);
     if (goalTake.hidden !== !offeredAim) goalTake.hidden = !offeredAim;
     // What was taken can be left again, as what is offered can be put away.
-    const leave = !!text && !status && !state.practiceSession && (!!offeredAim || !!aim());
+    const leave = !!text && !status && !state.practiceSession && (!!way || !!offeredAim || !!aim());
     if (goalLeave.hidden !== !leave) goalLeave.hidden = !leave;
-    setTitle(goalLeave, offeredAim ? 'しまう（組立棟の「?」でまた出せます）' : 'この目標をやめる');
+    setTitle(
+      goalLeave,
+      way?.offer
+        ? 'この提案をしまう（▾ でまた出せます）'
+        : offeredAim
+          ? 'しまう（組立棟の「?」でまた出せます）'
+          : 'この目標をやめる'
+    );
     setText(goalText, text);
     if (goal.classList.contains('done') !== !!shown?.done) goal.classList.toggle('done', !!shown?.done);
     if (goalAction.hidden !== !label) goalAction.hidden = !label;
@@ -1637,11 +1733,13 @@ export function mountFlightFlow(): void {
                   action === 'home' ? '自動で帰ります' : '自動で着陸します',
                   action === 'home' ? '自動では帰れません' : '自動では着陸できません'
                 )
-            : action === 'stranded'
-              ? askStranded
-              : action === 'back'
-                ? goBack
-                : null;
+            : action === 'step'
+              ? () => way?.offer && follow(way.offer)
+              : action === 'stranded'
+                ? askStranded
+                : action === 'back'
+                  ? goBack
+                  : null;
   };
   /** The moment the button offers, and the one its warp is on the way to. */
   let offered: Moment | null = null,
@@ -1761,6 +1859,25 @@ export function mountFlightFlow(): void {
     setTitle(momentWarp, going ? '1倍へ戻します' : shown.refusal || MOMENT_TIP);
     const off = String(!going && !!shown.refusal);
     if (momentWarp.getAttribute('aria-disabled') !== off) momentWarp.setAttribute('aria-disabled', off);
+    if (goal.hidden) goal.hidden = false;
+  }
+  /** The arrow of the target; and for a craft with the light drive the way to choose one. */
+  function showMore(f: Flight, {onGround, piloted}: GuideInput): void {
+    const choose =
+        !way &&
+        !worldTarget(f) &&
+        !f.navigationTarget &&
+        !onGround &&
+        !piloted &&
+        f.parts.some(pushesWithLight) &&
+        f.rocketAxes &&
+        !f.crashed &&
+        (f.orbit?.altitude ?? 0) > SPACE_ALTITUDE,
+      shows = !!way || choose;
+    if (more.hidden !== !shows) more.hidden = !shows;
+    if (!shows) return;
+    setText(more, choose ? '行き先を選ぶ ▾' : '▾');
+    setTitle(more, choose ? 'どの天体へ行くかを選びます' : 'ほかにできることと、行き先');
     if (goal.hidden) goal.hidden = false;
   }
   /** To the hall, where the craft stands beside what would help it. */
@@ -1904,7 +2021,7 @@ export function mountFlightFlow(): void {
       add('もう一度（' + launchSiteName(f.environment) + 'から）', () => requestRestart(restart), !recover);
     if (canRevert()) add(REVERT, () => requestRevert(revert, true)).title = revert.title;
     add(
-      canRevert() || recover ? KEEP : '組立棟へ',
+      (canRevert() || recover) && !isGone(f) ? KEEP : '組立棟へ',
       () => requestLeaveFlight($('#back', 'button')),
       !onward && !recover && !canRestart(f)
     );
@@ -1945,8 +2062,20 @@ export function mountFlightFlow(): void {
     // A flight that begins in the air (a drop test) has flown once it has fallen as well.
     if (!f.landed && !f.telemetry.groundContact && Math.abs(altitude - m.startAltitude) > 15) m.flew = true;
     if (!f.landed && !f.telemetry.groundContact && altitude > 30) m.flyingAt = f.universalTime;
-    if (m.fastest !== null && f.orbit?.bodyId !== 'sun')
-      m.fastest = Math.max(m.fastest, recordOf(f).at(-1)?.speed ?? 0);
+    if (m.farthest !== null)
+      m.farthest = Math.max(
+        m.farthest,
+        centerOfMass(f).distanceTo(bodyState(PRIMARY, f.universalTime).position) - PRIMARY.radius
+      );
+    if (f.orbit?.bodyId === SUN.id) m.bySun = Math.max(m.bySun, f.orbit.speed);
+    // (High up the ground turns away faster than any craft flies: there the speed of the orbit counts, as on the instruments.)
+    else if (m.fastest !== null && f.orbit)
+      m.fastest = Math.max(
+        m.fastest,
+        altitude < Math.max(10000, f.orbit.body.atmosphereTop)
+          ? (recordOf(f).at(-1)?.speed ?? 0)
+          : f.orbit.speed
+      );
     followTrack(f);
     followLean(f, m);
     followBreaks(f, m);
@@ -1963,7 +2092,7 @@ export function mountFlightFlow(): void {
       endMoonClimb(f);
     }
     const input = guideInput(f, touch),
-      status = flightPanels().cruisePanel.progress() ?? lightPanel.progress();
+      status = flightPanels().cruisePanel.progress() ?? lightPanel.progress() ?? tetherPanel.progress();
     if (!m.craft || !f.failureEvents?.length)
       m.craft = input.rocket ? 'rocket' : input.aircraft ? 'aircraft' : 'other';
     // Round the Moon, and the engine out: from here on the map has the word.
@@ -1972,7 +2101,14 @@ export function mountFlightFlow(): void {
       endMoonClimb(f);
     }
     m.inserting = insertionRuns(input) && (m.inserting || !m.orbited);
-    const shownGoal = flightGoal(input);
+    way =
+      status || state.practiceSession
+        ? null
+        : targetWay(f, {guide: input, reach: orbitAnswer(f), light: lightPanel.look});
+    // (Out of fuel for the way home: what is still possible stands before a proposal that has no button.)
+    const own = flightGoal(input);
+    if (own?.action === 'stranded' && !way?.offer) way = null;
+    const shownGoal = way ? goalOfWay(way) : own;
     if (refused && (performance.now() > refused.until || status)) refused = null;
     showGoal(refused && shownGoal ? {...shownGoal, text: refused.text, done: false} : shownGoal, status);
     const kind = goalKind(f),
@@ -1983,7 +2119,10 @@ export function mountFlightFlow(): void {
       place
     );
     showMoment(f);
-    if (lightPanel.update(f) && goal.hidden) goal.hidden = false;
+    if (lightPanel.update(f, way?.offer?.act === 'light' ? lightTo(way.offer) : null) && goal.hidden)
+      goal.hidden = false;
+    showMore(f, input);
+    if (tetherPanel.update(f) && goal.hidden) goal.hidden = false;
     layGoal();
     // The result card: a moment after the break-up, or once the craft has been at rest for two seconds.
     const now = performance.now();
@@ -2005,8 +2144,9 @@ export function mountFlightFlow(): void {
         shed = broke && landedWithout(f, m) ? broke : null,
         failure = shed ? null : broke,
         lost = broke ? null : firstFailure(f),
+        burst = f.crashed ? exploded(f) : null,
         cause =
-          (f.crashed || failure) && f.orbit?.bodyId === 'planet'
+          !burst && (f.crashed || failure) && f.orbit?.bodyId === 'planet'
             ? // (A rocket says what first went wrong in the air, however long it flew on.)
               (m.craft === 'rocket' && m.loss?.cause) ||
               causeOf(recordOf(f), f.failureEvents, m.craft ?? 'other', foreseen(m))
@@ -2018,14 +2158,16 @@ export function mountFlightFlow(): void {
         told = (): Outcome | null =>
           flightOutcome({
             crashed: f.crashed,
-            failure: failure
-              ? {
-                  type: failure.type,
-                  cause: failure.cause,
-                  speed: failure.speed,
-                  ...(failure.origin && {origin: rammedBy(f, failure.origin)})
-                }
-              : null,
+            failure: burst
+              ? burst
+              : failure
+                ? {
+                    type: failure.type,
+                    cause: failure.cause,
+                    speed: failure.speed,
+                    ...(failure.origin && {origin: rammedBy(f, failure.origin)})
+                  }
+                : null,
             lost: lost
               ? {type: lost.type, cause: lost.cause, ...(lost.origin && {origin: rammedBy(f, lost.origin)})}
               : null,

@@ -1,5 +1,8 @@
 import {updateWheelArrows} from './wheel-arrows.js';
+import {updateGauges} from './gauges-ui.js';
 import {advanceLight, lightBlocker, lightBurns} from './light-cruise.js';
+import {setTetherGrain} from './tether.js';
+import {TetherView, updateTether} from './tether-panel.js';
 import {followBlasts} from './blast-aftermath.js';
 import {turnover, TurnoverStop} from './light-turnover.js';
 import type {CoastOptions} from './coast-flight.js';
@@ -127,6 +130,7 @@ import {updateReferences} from './reference-picture.js';
 import {fadeRest} from './outline-fade.js';
 import {updateShapeHandles} from './shape-handles.js';
 import {dockingPilot} from './docking-ui.js';
+import {isGone} from './gone.js';
 import {updateOrbit, updateOrbitDetail, orbitMapOpen, moveOrbitMapByKeys} from './orbit-map-ui.js';
 import {keys, physicsClock, gameAudio as flightAudio} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
@@ -250,7 +254,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
   /** The stops before burns flown by hand that were made already. */
   const courtesy = new BurnCourtesy(),
     airStop = new AirStop(),
-    turnStop = new TurnoverStop();
+    turnStop = new TurnoverStop(),
+    tetherView = new TetherView();
   const realWarp = new RealWarp(),
     standing = new StandingWarp();
   /** The flight the last frame showed, and its time then. */
@@ -283,8 +288,16 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
     metrics.frame(mode);
     const {pipeline, renderer, scene, viewport, camera, controls, ambient, sun, craftRoot} = sceneCore(),
       {highlight, partHover} = selectionOverlays(),
-      {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, lightPanel, flightPause, deliveryPanel} =
-        flightPanels(),
+      {
+        maneuverPanel,
+        orbitalPanel,
+        landingPanel,
+        cruisePanel,
+        lightPanel,
+        tetherPanel,
+        flightPause,
+        deliveryPanel
+      } = flightPanels(),
       gameAudio = flightAudio();
     // A scene change loads and compiles for a while: the frame-time governors skip those frames.
     if (mode !== shownMode || shownFlight !== state.flight) {
@@ -335,7 +348,8 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
               chuteGone = true;
           }
         }
-    if (chuteGone) notify('パラシュートを失いました', 'warn');
+    // (Where nothing is left nobody asks for a parachute.)
+    if (chuteGone && state.flight && !isGone(state.flight)) notify('パラシュートを失いました', 'warn');
     // The heat loop warns once when it crosses the warning level and once when it passes the limit.
     const heatState = state.flight?.heat?.state ?? 'ok';
     if (heatState !== shownHeat) {
@@ -359,6 +373,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
           state.flight.throttle = Math.min(1, state.flight.throttle + dt * 0.35);
         if (throttleDown.codes.some(code => keys.has(code)))
           state.flight.throttle = Math.max(0, state.flight.throttle - dt * 0.35);
+        tetherPanel.hold(state.flight);
         hud.throttle.value = String(state.flight.throttle * 100);
         const flown = state.flight,
           input = keys.size > 0,
@@ -416,6 +431,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
             burnWarpRefusal(maneuverPanel.burnWait(currentFlight()), 2, maneuverPanel.burnReady),
           // The one reason this fast level is refused now, '' when it is allowed (warp-refusal.ts).
           refusal = (level = 10) =>
+            tetherPanel.warpRefusal(flown, level) ||
             warpRefusal({
               docking: dockingPilot.active,
               burn: burnWarpRefusal(maneuverPanel.burnWait(flown), 10, maneuverPanel.burnReady),
@@ -596,6 +612,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
                   if (v.parts.some(p => p.id === result.blocker?.vesselId)) courtesy.pass(v);
             }
           } else {
+            setTetherGrain(0.05 * selectedWarp);
             physicsClock.advance(dt, selectedWarp, step => {
               // Attitude keys held: every autopilot yields the attitude to the player (pilot-takeover.ts).
               const manual = attitudeHeld(keys);
@@ -710,6 +727,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
         if (o.visible) markWreckVisual(o, state.flight);
       }
       const {flight} = state;
+      updateTether(flight, objects);
       for (const p of flight.parts) {
         const o = objects.get(p.id);
         updateRCSVisual(o, state.flight);
@@ -785,6 +803,10 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       camera.position.add(delta);
       controls.target.add(delta);
       flightFocus.copy(focus);
+      // (A ship that parts on cables grows: the view stands off with it.)
+      const grown = tetherView.step(state.flight, camera.position.distanceTo(controls.target));
+      if (grown !== 1 && !state.trackedDebris)
+        camera.position.sub(controls.target).multiplyScalar(grown).add(controls.target);
       {
         const time = state.flight.universalTime,
           body = referenceBody(flightFocus, time);
@@ -822,13 +844,16 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       setText(hud.alt, altitude);
       setText(hud.altUnit, altitudeUnit);
       updateSpeed(state.flight, hud.speed, hud.navigationFrame, hud.navigationAuto);
+      if (!flightPause.paused) updateGauges(state.flight, now, Number(hud.warp.value) > 50);
       updateOrbitDetail();
       setText(
         hud.vspeed,
-        formatFixed(
-          state.flight.orbit?.vertical || 0,
-          Math.abs(state.flight.orbit?.vertical ?? 0) < 1e5 ? 1 : 0
-        )
+        isGone(state.flight)
+          ? '—'
+          : formatFixed(
+              state.flight.orbit?.vertical || 0,
+              Math.abs(state.flight.orbit?.vertical ?? 0) < 1e5 ? 1 : 0
+            )
       );
       setText(hud.throttleVal, Math.round(state.flight.throttle * 100) + '%');
       const warning = burningWarning(state.flight, document.body.classList.contains('touch'));

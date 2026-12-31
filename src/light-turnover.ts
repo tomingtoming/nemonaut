@@ -5,7 +5,7 @@ import {bodyState} from './celestial.js';
 import {centerOfMass} from './center-of-mass.js';
 import {turnSeconds} from './chain-flight.js';
 import type {Flight} from './core.js';
-import {goalWorld} from './light-goal.js';
+import {worldTarget} from './world-target.js';
 import {pushesWithLight} from './light-drive.js';
 import {engineMaxThrust} from './resources.js';
 
@@ -30,7 +30,7 @@ export function turnover(f: Flight): Turnover | null {
   const at = centerOfMass(f),
     most = thrust / f.stats.mass,
     turn = Math.max(30, turnSeconds(f)),
-    goal = goalWorld();
+    goal = worldTarget(f);
   let found: Turnover | null = null,
     nearest = Infinity;
   for (const body of worlds) {

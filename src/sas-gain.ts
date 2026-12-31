@@ -6,10 +6,18 @@
 // Below WEAK_FROM the command is therefore taken from a cascade:
 //   wanted rate v(θ) = k·θ near the target, √(2·m·α·(θ − θ₀/2)) further out (what a share m of the torque
 //   can still stop), θ₀ = m·α/k²;   command = (4k/α)·(v − ω), critically damped,   k = 1.5·√α.
-// Between WEAK_FULL and WEAK_FROM the two commands are mixed; above, the plain one stands untouched, so
-// light craft fly as they always did. core.ts decides where it applies (not on the ground, not to an
+// Between WEAK_FULL and WEAK_FROM the two commands are mixed; above, in the air and on the thrust of an engine,
+// the plain one stands untouched, so light craft climb and burn as they always did. core.ts decides where it applies (not on the ground, not to an
 // aircraft in the air) and what the attitude to hold is; what it does for a craft is told by
 // attitude-authority.ts.
+// A craft that coasts (no air, no engine burning) needs the plain command's stiffness against nothing, and the
+// plain command swings up to some 100°/s²: at 20°/s² four times, 24 s for a turn of 90°. There the cascade
+// goes on up to COAST_FROM, never quite alone, and turns no faster than `topRate`: what a turn costs the
+// batteries is twice the angular momentum it passes through, whatever the torque, so a stronger wheel is
+// quicker without costing much more.
+// A craft far too light for its wheels has the opposite trouble: the plain damping of 1.5·α overshoots within one step of the
+// physics once α is some 80 rad/s², and the craft shivers for good (a probe core alone: 51 to 92 rad/s², flown: it never came
+// to rest). The cascade is bounded by the step (`slope`), so from STRONG_FROM on it takes over again.
 import * as T from 'three';
 import {aeroPoint, controlDeflection, partCenter, partRotation} from './aero.js';
 import {spec} from './catalog.js';
@@ -19,6 +27,16 @@ const DEG = Math.PI / 180;
 /** Angular acceleration at full torque (rad/s²): from WEAK_FROM up the plain command alone, from WEAK_FULL down the cascade alone. */
 export const WEAK_FROM = 20 * DEG,
   WEAK_FULL = 10 * DEG;
+/**
+ * The same for a craft that coasts. COAST_SHARE of the cascade up to COAST_FULL is the mixture the bounds above
+ * give at 12°/s²; it turns quicker than either command alone, and does not pass its target.
+ */
+export const COAST_FROM = 150 * DEG,
+  COAST_FULL = 80 * DEG;
+const COAST_SHARE = 0.8;
+/** Where the plain command begins to shiver, and from where on the cascade stands alone (flown at 60 steps a second: the lone capsule rests at 42 rad/s², the probe core does not at 92). */
+export const STRONG_FROM = 3000 * DEG,
+  STRONG_FULL = 4000 * DEG;
 /** Share of the torque the approach plans to brake with; the rest is margin for what the estimate misses. */
 const BRAKING = 0.5,
   STIFFNESS = 1.5;
@@ -44,8 +62,14 @@ export interface AuthorityState {
   /** From the principal axes to the vessel's. */
   frame: T.Quaternion;
 }
+/**
+ * Whether the craft controlAcceleration was last asked about coasts. core.ts asks it at the head of every step
+ * of a craft, before the two functions below that go by it; whoever asks them for another craft says so.
+ */
+let coasts = false;
 /** Angular acceleration (rad/s²) about the vessel's axes with every actuator that works now at full travel. */
 export function controlAcceleration(s: AuthorityState): T.Vector3 {
+  coasts = s.dynamicPressure <= 1 && ![...s.thrust.values()].some(force => force > 0);
   const torque = new T.Vector3().setScalar(s.wheels);
   for (const t of s.thrusters) {
     const c = t.position.clone().sub(s.com).cross(t.direction).multiplyScalar(t.thrust);
@@ -90,16 +114,41 @@ export function controlAcceleration(s: AuthorityState): T.Vector3 {
   }
   return out;
 }
-/** Share of the cascade in the command: 0 above WEAK_FROM, 1 below WEAK_FULL. 0 without any torque: nothing moves that axis. */
-export const weakness = (alpha: number): number =>
-  alpha > 0 ? T.MathUtils.clamp((WEAK_FROM - alpha) / (WEAK_FROM - WEAK_FULL), 0, 1) : 0;
+/**
+ * Share of the cascade in the command: 0 from WEAK_FROM (COAST_FROM) to STRONG_FROM, 1 below WEAK_FULL and above
+ * STRONG_FULL. 0 without any torque: nothing moves that axis.
+ */
+export function weakness(alpha: number, coasting = coasts): number {
+  if (!(alpha > 0)) return 0;
+  const far = coasting ? Math.min(COAST_SHARE, (COAST_FROM - alpha) / (COAST_FROM - COAST_FULL)) : 0;
+  return T.MathUtils.clamp(
+    Math.max(
+      (WEAK_FROM - alpha) / (WEAK_FROM - WEAK_FULL),
+      far,
+      (alpha - STRONG_FROM) / (STRONG_FULL - STRONG_FROM)
+    ),
+    0,
+    1
+  );
+}
+/**
+ * The fastest a coasting craft turns (rad/s): 25°/s from WEAK_FROM on. Below WEAK_FULL there is no bound; the
+ * 43°/s it begins with there is what half a turn reaches at 10°/s² by itself.
+ */
+export const topRate = (alpha: number, coasting = coasts): number =>
+  coasting && alpha > WEAK_FULL && alpha < STRONG_FROM
+    ? (25 + 18 * T.MathUtils.clamp((WEAK_FROM - alpha) / (WEAK_FROM - WEAK_FULL), 0, 1)) * DEG
+    : Infinity;
 const slope = (alpha: number, dt: number) => Math.min(STIFFNESS * Math.sqrt(alpha), 0.05 / dt);
 /** The cascade's command about one axis: angle to go (rad), rate (rad/s), acceleration at full torque (rad/s²). */
 export function heavyCommand(angle: number, rate: number, alpha: number, dt: number): number {
   const k = slope(alpha, dt),
     linear = (BRAKING * alpha) / (k * k),
     to = Math.abs(angle),
-    wanted = to < linear ? k * to : Math.sqrt(2 * BRAKING * alpha * (to - linear / 2));
+    wanted = Math.min(
+      topRate(alpha),
+      to < linear ? k * to : Math.sqrt(2 * BRAKING * alpha * (to - linear / 2))
+    );
   return ((4 * k) / alpha) * (Math.sign(angle) * wanted - rate);
 }
 /** Rate (rad/s) at which a turn counts as stopped after the stick is let go, and the attitude is taken. */

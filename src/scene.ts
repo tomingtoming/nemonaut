@@ -417,6 +417,8 @@ export function frame() {
     const object = objects.get(p.id);
     if (object) bounds.expandByObject(object);
   }
+  // (Of a craft that is gone the place is looked at: gone.ts.)
+  if (!state.flight.parts.length) bounds.setFromCenterAndSize(state.flight.pos, new T.Vector3(12, 12, 12));
   if (bounds.isEmpty()) return;
   const fit = workshopFrame(bounds, camera.fov, camera.aspect);
   if (!fit) return;

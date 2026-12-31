@@ -25,12 +25,14 @@ import {flightPrompt, flightAlerts} from './flight-prompt.js';
 import {heatClock, hotGround} from './heat-clock.js';
 import {soundingAlert} from './sounding-text.js';
 import {hasPoweredWheel} from './vessel-controls.js';
+import {generatorOf} from './grain-power.js';
 import {fuelLeft} from './light-drive.js';
 import {flightGuidePrompt, hasDriven, noneFed} from './flight-flow-ui.js';
 import {mountPhoneUi} from './phone-ui.js';
 import {mountFlightReadouts, autopilotFlying} from './flight-readouts.js';
 import {burningStageFuel} from './stage-fuel.js';
 import {spinWarning} from './flight-prompt.js';
+import {mountGauges} from './gauges-ui.js';
 import {keys} from './flight-shared.js';
 import {mountAttitudeHud} from './attitude-hud.js';
 import {attitudeHelp, attitudeReading, steeringName} from './attitude-state.js';
@@ -220,6 +222,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   fuelGauge.append(fuelFill);
   fuelCell.append(fuelValue, fuelUnit, fuelGauge);
   hud.querySelector('.hudreadings.altimeter')?.append(fuelCell);
+  mountGauges();
 
   mountAttitudeHud();
   mountAttitudeWindow();
@@ -335,6 +338,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
         charge?.draining && !hangsFromChute(f) && !f.landed && !f.telemetry.groundContact
           ? drainText(powerReport(f), f.telemetry.power?.generation ?? 0, touch)
           : '',
+      heldBack: !!charge && charge.stored < 0.95 * charge.capacity && !!generatorOf(f)?.hot,
       wind: windTooStrong(
         f.parts,
         0.5 * (f.telemetry.atmosphere?.density ?? 0) * (f.telemetry.surfaceSpeed ?? 0) ** 2
@@ -471,6 +475,12 @@ function mountPartSpecs(): void {
       if (d.thrust) {
         short.push(+(d.thrust / 1000).toFixed(1) + ' kN');
         long.push('推力 ' + +(d.thrust / 1000).toFixed(1) + ' kN');
+      }
+      if (d.reactionTorque) {
+        const torque = +(d.reactionTorque / 1000).toFixed(1) + ' kN·m';
+        // (In a capsule it is one thing of many: told on asking.)
+        if (!d.control) short.push(torque);
+        long.push('向きを変える力 ' + torque);
       }
       const line = document.createElement('small');
       line.className = 'partspec';

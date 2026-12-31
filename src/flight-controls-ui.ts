@@ -14,6 +14,7 @@ import {$, blurActive, notify} from './ui-common.js';
 import {stage} from './flight-lifecycle.js';
 import {shownSpeedMode, targetDistance, updateNavigation, updateTransferGuide} from './flight-hud.js';
 import {endSteering, steer} from './steered-attitude.js';
+import {worldTarget} from './world-target.js';
 import {setGear} from './landing-gear.js';
 import {SHUT_IN, wingsShutIn} from './enclosed.js';
 import {setSolarWings, wingsState} from './solar-wings.js';
@@ -46,6 +47,7 @@ export function wireFlightControls() {
     const sasMode = $('#sasMode', 'select');
     if (!state.flight) return;
     endSteering(state.flight);
+    const world = sasMode.value === 'target' && worldTarget(state.flight);
     state.flight.sasMode =
       (sasMode.value === 'maneuver' && !state.flight.maneuver) ||
       (TARGET_MODES.includes(sasMode.value) && !state.flight.navigationTarget) ||
@@ -54,6 +56,8 @@ export function wireFlightControls() {
         : sasMode.value;
     state.flight.holdQ = state.flight.q.clone();
     state.flight.sas = true;
+    // (The core turns to a craft; to a world the loop beside it does: steered-attitude.ts.)
+    if (world) steer(state.flight, {mode: 'towards', heading: 0, pitch: 0, roll: null});
     // Beside the ball's prograde of the speed against the target the button means that one.
     if (
       sasMode.value === 'prograde' &&

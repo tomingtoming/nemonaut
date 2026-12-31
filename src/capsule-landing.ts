@@ -2,6 +2,7 @@
 // air in it (capsule-plan.ts), a small correction, the service stage left behind, heat shield first through
 // the air, and down under the parachute, which opens by its own safe conditions (recovery.ts). It commands
 // what the player commands. An attitude key overrides it while it is held.
+import {partedText} from './tether.js';
 import * as T from 'three';
 import {returnStages, type ReturnStages} from './return-stages.js';
 import {holdAttitude} from './attitude-hold.js';
@@ -79,6 +80,7 @@ export class CapsuleLanding {
   /** The way home from here, planned and flown ahead without touching the craft; throws why there is none. */
   static plan(f: Flight, settings: LandingSettings, fallback = false): PlannedEntry {
     if (!canControl(f)) throw Error('操縦できる機体が必要です');
+    if (partedText(f)) throw Error(partedText(f));
     if (f.landed || f.telemetry.groundContact) throw Error('すでに地上にいます');
     if (solidBurning(f)) throw Error(SOLID_BURNING);
     const body = referenceBody(f.pos, f.universalTime);

@@ -65,6 +65,8 @@ export interface Hearing {
   under: boolean;
   /** On the pad before the start. */
   pad: boolean;
+  /** The share of its power that a generator aboard gives (grain-power.ts). */
+  generator?: number;
   /** From the eye to the craft (m). */
   eye: number;
   /** Times faster than the world. */
@@ -179,6 +181,17 @@ export function steadyMix(h: Hearing): Steady[] {
         fall: 0.12
       });
   }
+  // A generator hums in the hull, higher than those wheels and higher still the more it gives; any engine drowns it.
+  if (h.generator && h.generator > 0.01 && !inHull && !beams.length)
+    found.push({
+      name: 'engine-hull',
+      level: 0.05 + 0.13 * Math.sqrt(h.generator),
+      rate: 0.8 + 0.5 * h.generator,
+      cut: 260 + 500 * h.generator,
+      sway: 0.01,
+      rise: 0.6,
+      fall: 1.2
+    });
   const pressure = 0.5 * h.density * h.speed ** 2;
   if (!h.under && (pressure > 40 || h.chute > 0)) {
     // Under a parachute the cloth and the lines rush in what wind there is.

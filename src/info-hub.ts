@@ -16,6 +16,7 @@ import {PRIMARY} from './bodies.js';
 import {HARD} from './flight-lesson.js';
 import {height} from './flight-result.js';
 import {touchdownSpeed} from './heat-clock.js';
+import {inTheWay, isWinchRing} from './winch-ring.js';
 import {findings, onFindings, tellFindings, type Finding} from './craft-findings.js';
 import {showGearStrip} from './gear-strip.js';
 import {showParts} from './show-parts.js';
@@ -443,6 +444,16 @@ function* figuresInSteps(): Generator<void, void> {
       'hard'
     );
   }
+  // A ship that parts on cables: what would meet them (winch-ring.ts).
+  const ring = state.flight ? undefined : state.parts.find(isWinchRing),
+    caught = ring ? inTheWay(state.parts, ring) : [];
+  if (caught.length)
+    check(
+      [false, 'ウインチリングで分かれて回るとき、ケーブルに当たる部品があります · 位置をずらすか、小さく'],
+      45,
+      caught,
+      'cables'
+    );
   // Whether the air turns it over on the way up (aero-stability.ts).
   if (climb && $('#environment', 'select').value === 'land') check(airCheck(state.parts, climb), 0);
   // Whether the nose comes back by itself when a gust lifts it: the air must take hold behind the mass.
@@ -747,9 +758,15 @@ function showVerdict() {
   // (The button itself bears no mark: one may try any craft at any time.)
   launch.title = worst && worst.grave >= 50 ? craftSummary(found).text : '';
 }
-function attitudeCheck({stage, mass, turn, turnRcs}: StageAuthority): [boolean, string] {
+function attitudeCheck({stage, mass, turn, turnRcs, without, helps}: StageAuthority): [boolean, string] {
   const time = (s: number) => (s < 3600 ? formatDuration(s) : '1時間以上');
-  if (turn <= TURN_LIMIT) return [true, 'SASで向きを変えて止まれる · 90°に ' + time(turn)];
+  if (turn <= TURN_LIMIT)
+    return [
+      true,
+      'SASで向きを変えて止まれる · 90°に ' +
+        time(turn) +
+        (without === null ? '' : '（リアクションホイールなしなら ' + time(without) + '）')
+    ];
   if (turnRcs !== null && turnRcs <= TURN_LIMIT)
     return [true, 'RCSを入れれば向きを変えて止まれる · 90°に ' + time(turnRcs)];
   return [
@@ -760,7 +777,13 @@ function attitudeCheck({stage, mass, turn, turnRcs}: StageAuthority): [boolean, 
       (mass / 1000).toFixed(1) +
       ' t · 90°に ' +
       time(turnRcs ?? turn) +
-      '） · ホイールかRCSを追加'
+      '） · ' +
+      (helps
+        ? '「' +
+          partName({type: helps.type, shape: undefined}) +
+          '」かRCSを足す。ホイールなら 90°に ' +
+          time(helps.turn)
+        : 'ホイールかRCSを追加')
   ];
 }
 /** How slowly its wings carry the craft, and whether both sides do alike. */

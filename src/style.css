@@ -610,7 +610,7 @@ body.at-center #parts{display:none}
 .fuelGauge i{display:block;height:100%;background:var(--ok);transform-origin:0 50%;transition:transform 240ms linear}
 .fuelCell.low strong{color:var(--warn)}.fuelCell.low .fuelGauge i{background:var(--warn)}
 .altimeter span{font-size:var(--t-sm);color:var(--text-2)}
-#flightStatusBar{position:absolute;top:calc(var(--edge-t) + 76px);left:50%;transform:translateX(-50%);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:max-content;max-width:min(76vw,860px);font-size:var(--t-xs);pointer-events:none}
+#flightStatusBar{position:absolute;top:calc(var(--edge-t) + 76px + var(--strip,0px));left:50%;transform:translateX(-50%);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;width:max-content;max-width:min(76vw,860px);font-size:var(--t-xs);pointer-events:none}
 #flightStatus{padding:3px 12px;border-radius:var(--r-pill);color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;font-variant-numeric:tabular-nums}
 #flightStatusBar.danger #flightStatus{border-color:var(--danger);background:#3a1512e6;color:#ffd9d4;font-weight:600}
 #practiceNotice{color:var(--warn);border:1px solid var(--warn);border-radius:var(--r-pill);padding:3px 10px;background:#2b2411e6;pointer-events:auto;white-space:nowrap}
@@ -618,7 +618,7 @@ body.at-center #parts{display:none}
 #flightAlerts span{padding:3px 12px;border-radius:var(--r-pill);font-weight:700;letter-spacing:.04em;white-space:nowrap;background:#2b2411e6;border:1px solid var(--warn);color:var(--warn)}
 #flightAlerts span.danger{border-color:var(--danger);color:#ffd9d4;background:#3a1512e6;animation:alertPulse 1.2s ease-in-out infinite}
 @keyframes alertPulse{50%{border-color:#ff6a5c66}}
-#trackingFocus{position:absolute;top:calc(var(--edge-t) + 110px);left:50%;transform:translateX(-50%);width:min(460px,calc(100vw - 32px));display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:8px 12px;pointer-events:auto;font-size:var(--t-sm)}
+#trackingFocus{position:absolute;top:calc(var(--edge-t) + 110px + var(--strip,0px));left:50%;transform:translateX(-50%);width:min(460px,calc(100vw - 32px));display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:8px 12px;pointer-events:auto;font-size:var(--t-sm)}
 #trackingName,#trackingControl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #trackingName{align-self:center;color:var(--accent-hi)}
 #trackingControl{grid-column:1/-1;font-size:var(--t-xs);color:var(--text-2)}
@@ -1440,6 +1440,8 @@ body.touch #toolbarMore>select{max-width:none}
 /* ── Lane A: autopilot indicator and windows ─────────────────────────────────────────────────── */
 #autopilotBar{position:fixed;z-index:1002;left:50%;bottom:232px;transform:translateX(-50%);box-sizing:border-box;width:min(560px,calc(100vw - 16px));display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s3);align-items:center;padding:6px 8px 6px 14px;background:var(--surface-panel);border:1px solid var(--accent);border-radius:var(--r-lg);box-shadow:var(--shadow-panel);color:var(--text);font-size:var(--t-sm);font-variant-numeric:tabular-nums;pointer-events:auto}
 #autopilotBar[hidden]{display:none}
+/* How an autopilot ended is no matter over the card of the flight, whose last button it would cover. */
+body:has(#flightResult:not([hidden])) #autopilotBar:not([data-kind=flying],[data-kind=warned],[data-kind=manual]){display:none}
 #autopilotBar p{grid-column:1;margin:0;display:flex;gap:var(--s3);align-items:baseline;min-height:1.4em;line-height:1.4;white-space:nowrap;overflow:hidden}
 #autopilotBar p>*{overflow:hidden;text-overflow:ellipsis}
 #autopilotBar b{flex:none;color:var(--accent-hi);font-weight:700}
@@ -1509,7 +1511,7 @@ body:not(.touch).flying .navpanel{grid-template-columns:204px 30px 176px 176px 2
 body:not(.touch).flying #flightReadouts{grid-column:4;grid-row:1 / 4;align-self:center}
 body:not(.touch).flying #sasDirections{grid-column:5}
 /* Hints and toasts: a fixed place under the goal line, away from the console and the place above it. */
-body:not(.touch) #flightPrompt{bottom:auto;top:calc(var(--edge-t) + 142px + var(--chips-more,0px))}
+body:not(.touch) #flightPrompt{bottom:auto;top:calc(var(--edge-t) + 142px + var(--strip,0px) + var(--chips-more,0px))}
 /* The 飛行 menu is a drop-down over everything: its list is a popover (top layer) while open (ui-chrome.ts),
    because the autopilot windows stand in a layer above the whole HUD. */
 body:not(.touch) #flightMenu .hudtop[popover]{position:fixed;inset:auto;top:calc(var(--bar-h) + var(--edge) + 42px);right:var(--edge-r);width:300px;height:auto;margin:0;color:var(--text)}
@@ -2434,7 +2436,7 @@ html[lang=en] body.touch :is(.paintScope,.paintReach) button{white-space:normal;
 /* ── The same on a desktop ── */
 .flying #inspector .metrics span{white-space:normal}
 html[lang=en] body:not(.touch).flying .stageStackIcons{grid-template-columns:repeat(auto-fill,minmax(42px,1fr))}
-body:not(.touch) #groundHint{bottom:auto;top:calc(var(--edge-t) + 124px)}
+body:not(.touch) #groundHint{bottom:auto;top:calc(var(--edge-t) + 124px + var(--strip,0px))}
 @media(min-width:1101px) and (max-width:1400px){body:not(.touch):not(.flying):not(.library-closed) .viewactions{max-width:calc(100vw - var(--lib-w) - 660px)}}
 html[lang=en] body:not(.touch):not(.flying) .stageStackIcons{grid-template-columns:repeat(auto-fill,minmax(42px,1fr))}
 @media(max-width:1800px){
@@ -2550,3 +2552,44 @@ body.no-orbit:not(.touch):not(.orbit-wanted) #sasDirections [data-mode]:is([data
 /* With a part in the hand, and on a low screen, the room is the craft's. */
 #viewport:has(#placement:not([hidden])) :is(#orbitMore,#orbitTake,#orbitWhy),body.touch #orbitWhy{display:none}
 @media (max-height:500px){body.touch :is(#orbitMore,#orbitTake){display:none}}
+/* ── Weight on board and air (gauges-ui.ts) ── */
+.gaugeCell{position:relative}
+.gaugeCell[hidden]{display:none!important}
+.gaugeCell .fuelGauge{position:relative}
+.gaugeCell .fuelGauge>b{position:absolute;inset:0;pointer-events:none}
+.gaugeCell .fuelGauge>b::before{content:'';position:absolute;left:-1px;top:0;bottom:0;width:3px;background:#fff}
+.gaugeCell .fuelGauge>i{transition:none}
+#weightCell .fuelGauge>i{background:var(--accent)}
+#weightCell.hangs .fuelGauge>i{background:#c39bff}
+#airCell .fuelGauge>i{background:#7dbfff}
+/* Cells beside altitude and climb where they have room; under them as a strip where not; on a phone rows by the orbit's. */
+.altimeter>#gauges{display:contents}
+.altimeter>:is(.fuelCell,#powerCell){order:2}
+.altimeter .gaugeCell{order:1;display:grid;grid-template-columns:auto auto;justify-content:center;align-items:baseline;column-gap:5px;min-width:136px;box-sizing:border-box;padding:0 var(--s2);border-left:1px solid var(--line)}
+body:not(.touch) .altimeter>.fuelCell small{white-space:nowrap}
+.altimeter .gaugeCell strong{font-size:var(--t-2xl)}
+.altimeter .gaugeCell small{letter-spacing:.02em;white-space:nowrap}
+@media(max-width:1679px){
+  body:not(.touch){--strip:24px}
+  body:not(.touch) .hudreadings.altimeter{flex-wrap:wrap;width:max-content}
+  body:not(.touch) .altimeter>#gauges{order:3;flex:1 0 100%;contain:inline-size;display:flex;gap:18px;min-width:0;border:0;border-top:1px solid var(--line);margin-top:3px;padding:3px 10px 1px}
+  body:not(.touch) .altimeter .gaugeCell{flex:1 1 0;display:flex;align-items:center;justify-content:start;gap:5px;min-width:0;padding:0;border:0;white-space:nowrap}
+  body:not(.touch) .altimeter .gaugeCell small{color:var(--text-2)}
+  body:not(.touch) .altimeter .gaugeCell strong{font-size:var(--t-md);line-height:1.2}
+  body:not(.touch) .altimeter .gaugeCell .fuelGauge{flex:1 1 24px;min-width:24px;height:5px;margin:0}
+}
+body.touch #gauges{min-width:146px;box-sizing:border-box;padding:3px 7px 5px;display:grid;gap:3px;background:var(--surface-hud);border:1px solid var(--line);border-radius:var(--r-md)}
+body.touch .gaugeCell{display:grid;grid-template-columns:1fr auto auto;align-items:baseline;column-gap:3px;white-space:nowrap}
+body.touch .gaugeCell :is(small,span){font-size:13px;color:var(--text-2)}
+body.touch .gaugeCell strong{font:600 14px/16px var(--font-num);font-variant-numeric:tabular-nums;color:var(--text)}
+body.touch .gaugeCell .fuelGauge{grid-column:1 / -1;margin:1px 0 0}
+/* The scale: tenfold steps of the air, and one g. */
+.gaugeCell .fuelGauge::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,#0000 0 calc(20% - 1px),#0b1115 calc(20% - 1px) 20%)}
+#weightCell .fuelGauge::after{background:linear-gradient(90deg,#0000 calc(10% - 1px),#ffffff80 calc(10% - 1px) calc(10% + 1px),#0000 calc(10% + 1px))}
+/* (A ship has none of the two: no empty strip, no empty box.) */
+#gauges:not(:has(.gaugeCell:not([hidden]))){display:none!important}
+/* The autopilot's bar comes up to them there: side by side they stand above it. */
+@media(orientation:landscape){
+  body.touch #flightReadouts{align-items:flex-start}
+  body.touch:has(#autopilotBar:not([hidden],.onMap)) #gauges{grid-template-columns:118px 124px;gap:0 14px;padding:2px 7px 5px}
+}

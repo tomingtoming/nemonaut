@@ -512,7 +512,7 @@ function fromSunNode(f: Flight, o: OrbitState, goal: OrbitingBody): ManeuverNode
   return smallBurn(f, o, burn);
 }
 /** The Δv (m/s) that turns this pass into a circle at its lowest point; null once that is behind. */
-function captureNeed(o: OrbitState): number | null {
+export function captureNeed(o: OrbitState): number | null {
   const low = apsisPlan(o).periapsis;
   return low?.time && low.deltaV !== null ? -low.deltaV : null;
 }
@@ -582,6 +582,25 @@ function backStep(
     action: about(NAMES.departure[1]),
     planned: !!f.maneuver && setsOut(f.maneuver, planet)
   };
+}
+/** The Δv (m/s) of that ellipse. */
+export const ellipseNeed = (o: OrbitState): number =>
+  ellipseDeltaV(o, WIDE * (o.body.sphereOfInfluence ?? Infinity));
+/** From the orbit round a planet to another one: when it leaves, what it burns, what staying there takes, when it is there. */
+export function tripOut(
+  f: Flight,
+  o: OrbitState,
+  goal: Satellite
+): {leaves: number; burn: number; stay: number; arrives: number} | null {
+  const window = followWindow(o, goal, homeLead(f));
+  return (
+    window && {
+      leaves: window.departure,
+      burn: window.burn,
+      stay: window.cost - window.burn,
+      arrives: window.arrival
+    }
+  );
 }
 /**
  * Beside the circle: a wide ellipse at a planet whose air can bring it down afterwards. Null where there is nothing to

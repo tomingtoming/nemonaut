@@ -36,7 +36,7 @@ export function deliveryTelemetry(
   const distance = deliveryDistance(center, v.universalTime, site),
     speed = surfaceRelativeVelocity(center, v.vel, v.universalTime).length();
   const probe = v.parts.find(p => spec(p).surfaceObservation === true),
-    solar = v.parts.some(p => (spec(p).solarPower ?? 0) > 0);
+    solar = v.parts.some(p => (spec(p).solarPower ?? spec(p).generator ?? 0) > 0);
   const sources = surfaceOrigins(
     v.parts.map(p => p.id),
     launchOrigins(history)

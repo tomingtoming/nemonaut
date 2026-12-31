@@ -33,7 +33,7 @@ export function planeLaunch(f: Flight): PlaneLaunch | string {
   const {navigationTarget: target} = f;
   if (!onPad(f)) return '';
   const own = bodyOrbitState(centerOfMass(f), f.vel, f.universalTime),
-    moon = target ? null : targetMoonOrbit(own),
+    moon = target ? null : targetMoonOrbit(f, own),
     orbit = target ? bodyOrbitState(centerOfMass(target), target.vel, f.universalTime) : moon;
   if (!orbit) return '';
   const guide = launchPlaneGuide(own, orbit);

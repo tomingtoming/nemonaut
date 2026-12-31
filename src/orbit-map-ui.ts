@@ -3,7 +3,9 @@
 // inputs and the fixed maneuver node. app.ts calls the mount and wire functions at their original places.
 // Calls up into app.ts through app-hooks. No import-time side effects.
 import {askChoice} from './choice-dialog.js';
-import {targetMoon, targetMoonOrbit} from './moon-target.js';
+import {targetMoonOrbit} from './moon-target.js';
+import {moonTarget} from './world-target.js';
+import {targetCraft, targetWorld} from './target-choice.js';
 import {AZUKI, MOON, PRIMARY, SUN, homeMoonById, satelliteById, type Satellite} from './bodies.js';
 import {passAhead} from './moon-leaving.js';
 import {named, namedPlace} from './body-names.js';
@@ -72,7 +74,6 @@ import {mountChainPanel, planKind, type ChainRow} from './chain-panel.js';
 import {mountMapTimeStrip} from './map-time-strip.js';
 import {mountMapOrbitPanel} from './map-orbit-panel.js';
 import {fleet} from './fleet.js';
-import {setTarget} from './relative-navigation.js';
 import {apsisPlan, surfaceImpactTime} from './orbit-plan.js';
 import {maneuverPreview, type ManeuverComponents, type ManeuverPreview} from './maneuver.js';
 import {mountMoonPanel} from './moon-panel.js';
@@ -129,22 +130,22 @@ export function updateOrbit() {
   // Body and situation only: the heights and times are the rows beside the navball (flight-readouts.ts).
   $('#orbitInfo', 'b').textContent =
     o.body.name +
-    ' · ' +
+    // (The dot belongs to the last three, or their first words are taken for those of a hint in English.)
     (fl.landed || fl.telemetry.groundContact
-      ? '地上'
+      ? ' · 地上'
       : inWater(fl)
         ? inWater(fl) === 'under'
-          ? '水中'
-          : '水上'
+          ? ' · 水中'
+          : ' · 水上'
         : o.stable
-          ? '周回軌道'
+          ? ' · 周回軌道'
           : o.energy >= 0
-            ? '脱出軌道'
+            ? ' · 脱出軌道'
             : o.periapsis < 0
               ? o.bodyId === SUN.id
-                ? 'このままだと太陽に落ちる道すじ'
-                : 'このままだと地表へもどる道すじ'
-              : 'このままだと大気へもどる道すじ');
+                ? ' · このままだと太陽に落ちる道すじ'
+                : ' · このままだと地表へもどる道すじ'
+              : ' · このままだと大気へもどる道すじ');
   showOrbitDetail(o);
   if (!$('#orbitOverlay', 'section').hidden) updateOrbitPlan(o);
   const sky = scene.background;
@@ -177,9 +178,7 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
       if (!state.flight) return;
       const target = id ? fleet(state.flight).find(v => v.vesselId === id) : null;
       if (id && !target) return;
-      setTarget(state.flight, state.flight, target);
-      hooks.updateNavigation();
-      hooks.updateDebrisList();
+      targetCraft(target ?? null);
       updateOrbit();
     },
     () => state.flight,
@@ -204,6 +203,10 @@ export function mountOrbitMapPanels(stopPilots: () => void) {
     moonDoor,
     (id, name) => {
       renameInFlight(id, name);
+      if (state.flight) updateOrbit();
+    },
+    world => {
+      targetWorld(world);
       if (state.flight) updateOrbit();
     }
   );
@@ -698,11 +701,13 @@ function moonAhead(f: Flight, o: OrbitState): Satellite {
     to = pending(f) ? f.maneuver?.departure : undefined;
   return (
     (met?.enter != null ? satelliteById(met.body.id) : null) ??
-    (to ? (satelliteById(to.body) ?? MOON) : (targetMoon() ?? MOON))
+    (to ? (satelliteById(to.body) ?? MOON) : (moonTarget(f) ?? MOON))
   );
 }
 /** The way to a moon and back, for the map's card of the moon, its panel and the planner. */
 const moonDoor = {
+  /** The world that is the target, where it is one to land on. */
+  aimed: (): Satellite | null => moonTarget(state.flight),
   /** `chained` false: only the step from the orbit being flown, in the place of what is planned. */
   step: (chained = true, goal?: Satellite): MoonStep | null => {
     const f = state.flight;
@@ -842,6 +847,8 @@ function laterMoonStep(f: Flight, o: OrbitState): MoonStep | null {
   };
 }
 export type MoonDoor = typeof moonDoor;
+/** The same for the goal line of the flight (target-line.ts): this step from the orbit that is flown; '' or why not. */
+export const planOnWay = (kind: MoonStepKind, goal?: Satellite): string => moonDoor.make(false, kind, goal);
 const orbitOf = orbitNow;
 /** The vessel's plan as the map draws it, with what its handles change. */
 function planOnMap(f: Flight, node: ManeuverNodeRecord, o: OrbitState, ahead: PlanForecast): MapBurn {
@@ -1390,7 +1397,7 @@ function updateOrbitPlan(o: import('./celestial.js').OrbitState) {
   mapStopAssist.update();
   const node = fl.maneuver,
     others = mapVessels(fl),
-    target = others.find(v => v.target && !v.stopped)?.orbit ?? targetMoonOrbit(o);
+    target = others.find(v => v.target && !v.stopped)?.orbit ?? targetMoonOrbit(fl, o);
   const ahead = node ? vesselForecast(fl, node, o) : null,
     chain = chainOf(fl);
   followFlight(fl, node && ahead && !node.complete ? ahead.orbit : null);

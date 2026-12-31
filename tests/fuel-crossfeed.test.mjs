@@ -263,6 +263,8 @@ test('With crossfeed absent or off every example keeps its supplies, burn and st
   for (const id of Object.keys(examples))
     for (const mode of ['as built', 'absent', 'off']) {
       const parts = preset(id);
+      // (The reference is from before there were grains, a supply of their own: light-drive.test.mjs.)
+      if (parts.some(p => spec(p).grains)) continue;
       if (mode !== 'as built')
         for (const p of parts)
           if (spec(p).decoupler) {

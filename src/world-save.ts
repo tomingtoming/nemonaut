@@ -1,6 +1,7 @@
 import {saveKind, isSaveKind} from './app-id.js';
 import {validateHistory} from './world-history.js';
 import {loadFlight, saveFlight, type SavedFlight, type SavedFlightMeta} from './flight-save.js';
+import {isGone} from './gone.js';
 import {validUniversalTime} from './universal-time.js';
 
 /** A world vessel always carries the world's universalTime (validateWorld checks it). */
@@ -115,13 +116,14 @@ export function worldFromFlight(
       savedMeta = normalized.meta;
     if (!savedMeta) throw Error('飛行保存の表示情報がありません');
     const {worldHistory, ...flightMeta} = savedMeta,
-      vessels = flatten(normalized);
+      // (Of one that is gone nothing is in the world: gone.ts.)
+      vessels = flatten(normalized).filter(v => !v.gone);
     markValidated(vessels);
     return {
       kind: saveKind('world'),
       version: 1,
       universalTime: root.universalTime,
-      activeVesselId: root.vesselId,
+      activeVesselId: isGone(root) ? null : root.vesselId,
       vessels,
       history: validateHistory(history, root.universalTime),
       flightMeta

@@ -27,7 +27,8 @@ import {ManeuverSession} from '../dist/maneuver-session.js';
 import {goodPass, searchCorrection} from '../dist/moon-correction.js';
 import {moonEncounter} from '../dist/moon-encounter.js';
 import {moonStep, moonStepNode} from '../dist/moon-mission.js';
-import {setTargetMoon, targetMoonOrbit} from '../dist/moon-target.js';
+import {targetMoonOrbit} from '../dist/moon-target.js';
+import {keepWorld} from '../dist/world-target.js';
 import {center} from '../dist/planet.js';
 import {RocketLanding} from '../dist/rocket-landing.js';
 import {explorationProgress} from '../dist/center-facilities.js';
@@ -114,15 +115,14 @@ test('its plane is a target: the launch waits for it, and an orbit is turned int
   try {
     f.step(1 / 120);
     assert.equal(planeLaunch(f), '');
-    setTargetMoon(MOON);
+    keepWorld(f, MOON);
     assert.equal(planeLaunch(f), '', 'the Moon goes round over the equator');
-    setTargetMoon(ICE_MOON);
+    keepWorld(f, ICE_MOON);
     const found = planeLaunch(f);
     assert.equal(found.target, ICE_MOON.name);
     assert.ok(Math.abs(found.inclination - 8) < 1e-6 && found.wait < 21600);
-    assert.ok(targetMoonOrbit(f.orbit).normal.distanceTo(satelliteOrbit(ICE_MOON, 9).normal) < 1e-9);
+    assert.ok(targetMoonOrbit(f, f.orbit).normal.distanceTo(satelliteOrbit(ICE_MOON, 9).normal) < 1e-9);
   } finally {
-    setTargetMoon(null);
     f.dispose();
   }
 });

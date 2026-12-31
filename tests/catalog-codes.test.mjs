@@ -16,7 +16,8 @@ test('model numbers use the same catalog quantity throughout each variant family
   const families = [
     [['FT', 'AF'], part => part.fuel], // kg
     [['RE', 'SL', 'VX', 'TJ', 'TF', 'MP', 'AP', 'AN', 'SR'], part => part.thrust / 1000], // kN
-    [['AD', 'DC', 'CN', 'CR'], part => Math.max(...part.stackDiameters) * 100], // larger mating diameter, cm
+    [['AD', 'DC', 'CN', 'CR', 'WR'], part => Math.max(...part.stackDiameters) * 100], // larger mating diameter, cm
+    [['FK'], part => part.attachmentNodes.length - 1], // stacks a frame carries
     [['NA'], part => Math.min(...part.stackDiameters) * 100], // nacelle adapter: engine diameter, cm
     [['SW', 'RF', 'ST', 'TP', 'EL', 'FP', 'FR', 'AL', 'RD', 'WI', 'TW', 'TS', 'TE'], part => part.size[0]], // span, m
     [['NG', 'MG', 'RW', 'NL', 'ML', 'MB'], part => (part.leg?.tyre ? 2 * part.leg.tyre : part.size[1])], // wheel diameter, m
@@ -40,6 +41,7 @@ test('model numbers use the same catalog quantity throughout each variant family
           id => PARTS[id] === part
         ) + 1
     ], // lamps in order
+    [['MW'], part => part.reactionTorque / 1000], // torque of a reaction wheel, kN·m
     [['LL'], part => part.size[1] * 10] // landing leg height, dm
   ];
   const quantities = new Map(

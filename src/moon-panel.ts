@@ -5,7 +5,6 @@ import {setText} from './dom.js';
 import {MOON, PRIMARY, SUN, satelliteById, type Satellite} from './bodies.js';
 import {named, namedPlace} from './body-names.js';
 import {bodyState, type OrbitState} from './celestial.js';
-import {targetMoon} from './moon-target.js';
 import {passAhead} from './moon-leaving.js';
 import type {MoonEncounter} from './moon-encounter.js';
 import {altitudeText, mapRows, untilText} from './map-rows.js';
@@ -109,7 +108,7 @@ export function mountMoonPanel(after: HTMLElement, door: MoonDoor): MoonPanel {
     update(o, burn, name, warp) {
       // Closed it only names its moon.
       if (!panel.open) {
-        const moon = satelliteById(o.bodyId) ?? satelliteById(passAhead(o)?.body.id) ?? targetMoon() ?? MOON;
+        const moon = satelliteById(o.bodyId) ?? satelliteById(passAhead(o)?.body.id) ?? door.aimed() ?? MOON;
         setText(summary, named('モナカへの接近', moon));
         titled = null;
         return;

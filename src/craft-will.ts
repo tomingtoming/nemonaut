@@ -47,6 +47,7 @@ import {OBORO} from './bodies.js';
 import {VESSEL_COLLISION} from './vessel-collision.js';
 import {named} from './body-names.js';
 import {groundTime, landsWith, touchdownSpeed} from './heat-clock.js';
+import {lastingPower, ratedPower} from './grain-power.js';
 import {formatDuration} from './orbit-plan.js';
 import {freeView} from './workshop-free-view.js';
 import {state} from './app-state.js';
@@ -58,7 +59,8 @@ const PAUSE = 220,
   STRONG = 400,
   /** No ship goes faster than this (m/s). */
   SHIP = 30;
-type Line = 'strength' | 'air' | 'runway' | 'wheels' | 'sides' | 'yaw' | 'gear' | 'water' | 'rudder' | 'heat';
+type Line =
+  'strength' | 'air' | 'runway' | 'wheels' | 'sides' | 'yaw' | 'gear' | 'water' | 'rudder' | 'heat' | 'made';
 interface Told {
   value: string;
   note: string;
@@ -79,7 +81,8 @@ const NAMES: Readonly<Record<Line, string>> = {
   gear: '脚をしまう所',
   water: '喫水',
   rudder: '舵',
-  heat: '熱い地上'
+  heat: '熱い地上',
+  made: '発電機'
 };
 const STANDS: Readonly<Record<string, readonly [value: string, note: string] | undefined>> = {
   tailheavy: ['尻もちをつく', '主脚をうしろへ動かす'],
@@ -173,6 +176,11 @@ function mount(): HTMLElement {
       'heat',
       '熱い空気の惑星オボロに降りたあと、電子機器が熱で止まるまでの時間。切り離す段をのぞいた、降りる部分で計算します。長い旅で冷えて着くと、もっと長くなります。押すと、その部分を示します。',
       () => showParts(landsWith(state.parts).map(p => p.id))
+    ],
+    [
+      'made',
+      'この機体で、発電機がずっと出しつづけられる電力。発電すると熱が出るので、機体の表面とラジエーターが宇宙へ逃がせるぶんまでしか出しません。日なたで、作った電力をぜんぶ使うとして計算します。押すと、発電機を示します。',
+      () => showParts(state.parts.filter(p => spec(p).generator).map(p => p.id))
     ]
   ] as const) {
     const button = document.createElement('button');
@@ -471,8 +479,19 @@ function* work(): Generator<void, void> {
     tumbles = !!climb && !airCheck(parts, climb)[0] && !fliesStraight(parts);
   // How long it works on the hot planet: for a craft that is made for it, or one that starts there.
   const hot = parts.some(p => spec(p).vault) || $('#environment', 'select').value.startsWith(OBORO.id);
-  const crab = crabWheels(parts);
-  host.hidden = !parts.length || (!winged && !afloat && !tumbles && !hot && !crab.length);
+  const crab = crabWheels(parts),
+    lands = landsWith(parts),
+    // Of what is dropped on the way nothing cools it.
+    lasting = lastingPower(ratedPower(lands) ? lands : parts),
+    made: Told | null =
+      lasting && lasting.rate < lasting.rated - 0.5
+        ? {
+            value: Math.round(lasting.rate) + ' EC/s まで',
+            note: '熱を逃がしきれない · ラジエーターを足すと増える',
+            bad: false
+          }
+        : null;
+  host.hidden = !parts.length || (!winged && !afloat && !tumbles && !hot && !crab.length && !made);
   if (host.hidden) {
     tellFindings('will', [], parts);
     floating = null;
@@ -751,6 +770,7 @@ function* work(): Generator<void, void> {
   tell('water', water, edited);
   tell('rudder', steering, edited);
   tell('heat', heat, edited);
+  tell('made', made, edited);
   if (edited) {
     clearTimeout(forget);
     forget = window.setTimeout(() => {

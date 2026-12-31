@@ -6,6 +6,15 @@ import {SKIN_RATIO, bodyTarget, mountPose} from './surface-mount.js';
 import type {PartShape, Shaped} from './shape.js';
 import {SHAPED_PARTS, bodyNodes, isShapedType, shapedSpec, type ShapedType} from './shape-spec.js';
 export {SKIN_RATIO};
+/** What a winch ring can do: metres of cable, how many there are, the pull (N) that breaks them all, and its own jets. */
+export interface Winch {
+  cable: number;
+  cables: number;
+  breaks: number;
+  /** N of one jet, of which a pair stands at each end of the cables, and their impulse (s). They burn the ring's `monoprop`. */
+  thrust: number;
+  isp: number;
+}
 /** Catalog entry: base parts below, large variants (large-parts.ts) and the cargo bay (cargo-parts.ts) are installed at load. */
 export type PartDefinition = {
   name: string;
@@ -46,6 +55,8 @@ export type PartDefinition = {
   /** A pressure-proof, insulated body with a cold store: what is in it has a temperature of its own (vault.ts). */
   vault?: import('./vault.js').Vault;
   docking?: boolean;
+  /** A ring at which a ship parts on cables and turns (winch-ring.ts, tether.ts). */
+  winch?: Winch;
   dockFace?: number;
   monoprop?: number;
   rcsThrust?: number;
@@ -204,8 +215,11 @@ export type PartDefinition = {
   collisionBoxes?: import('./cargo-geometry.js').CargoBox[];
   /** Burns, or holds, the glowing grains (kompeito.ts): a supply apart from every other propellant. */
   grains?: boolean;
+  /** EC/s that it makes from grains at most (grain-power.ts). */
+  generator?: number;
   /** Left out of the workshop's catalogue (test articles); it loads, saves and flies like any other part. */
-  hidden?: boolean;
+  /** Not on the shelf; 'earned': there once it has been earned (kompeito.ts), and nothing speaks of it before. */
+  hidden?: boolean | 'earned';
   /**
    * Solid rocket motor: a part that has both `fuel` (kg of propellant) and `thrust` (N, vacuum) and burns
    * only its own propellant. It is a supply of its own (never joined to a parent's or a child's tanks: no
@@ -321,6 +335,15 @@ export interface Part {
   actionGroups?: Record<string, number[]>;
 }
 // The literal table keeps its keys for PartType; PARTS is its string-keyed view (the same object).
+/** The nodes of a frame that carries `count` stacks of 2.5 m under one: its head, then its feet (generate_hero_hull.py). */
+const thrustFeet = (count: 3 | 4): AttachmentNode[] => [
+  [0, 0.6, 0, 0, 1, 0],
+  ...Array.from({length: count}, (_, i): AttachmentNode => {
+    const a = (count === 3 ? Math.PI / 2 : Math.PI / 4) + (2 * Math.PI * i) / count,
+      out = 1.265 / Math.sin(Math.PI / count);
+    return [out * Math.cos(a), -0.6, out * Math.sin(a), 0, -1, 0];
+  })
+];
 const BASE_PARTS = {
   tankSmall: {
     stackDiameters: [0.625, 0.625],
@@ -933,6 +956,41 @@ const BASE_PARTS = {
     reactionTorque: 1200,
     battery: 200,
     desc: '小型無人機のための軽量制御ユニット。'
+  },
+  // Reaction wheels of their own (lane D). What a kilogram gives: the capsule turns with 7 kN·m, and of its 620 kg wheels can
+  // hardly be more than a sixth, 15 kg for each kN·m; the probe core gives 1.2 out of 90 kg with all its electronics. A wheel
+  // that is swung on a gimbal, the strongest there is, gives its spin times the rate of the swing: those of the ISS, 4.76
+  // kN·m·s in 272 kg, would give 4.8 kN·m at one radian a second, 57 kg for each. So these are as light as the capsule has
+  // them and four times lighter than any that flies; the small one carries more casing for its size.
+  reactionWheelSmall: {
+    stackDiameters: [0.625, 0.625],
+    name: 'リアクションホイール 0.625 m',
+    code: 'MW-2',
+    cat: '推進',
+    mass: 40,
+    size: [0.625, 0.2, 0.625],
+    reactionTorque: 2000,
+    desc: '直径0.625 m。電気で回り、機体の向きを変えて保つ。力 2 kN·m。小さな探査機や着陸船に。どこに付けても効き目は同じ。'
+  },
+  reactionWheel: {
+    stackDiameters: [1.25, 1.25],
+    name: 'リアクションホイール 1.25 m',
+    code: 'MW-8',
+    cat: '推進',
+    mass: 120,
+    size: [1.25, 0.3, 1.25],
+    reactionTorque: 8000,
+    desc: '直径1.25 m。電気で回り、機体の向きを変えて保つ。力 8 kN·m（コマンドポッドは 7）。どこに付けても効き目は同じ。'
+  },
+  reactionWheelLarge: {
+    stackDiameters: [2.5, 2.5],
+    name: 'リアクションホイール 2.5 m',
+    code: 'MW-30',
+    cat: '推進',
+    mass: 400,
+    size: [2.5, 0.5, 2.5],
+    reactionTorque: 30000,
+    desc: '直径2.5 m。電気で回り、機体の向きを変えて保つ。力 30 kN·m。重い宇宙船に。全力では毎秒30 ECを使う。どこに付けても効き目は同じ。'
   },
   probeDeep: {
     // A ball between two short collars, after the landers that stood on Venus: a titanium shell, a hand's breadth of
@@ -2761,7 +2819,7 @@ const BASE_PARTS = {
   // 90 MJ, an hour of that. A layer of two grams to the square metre on the wheels, at half a turn a second, is the 1.7 g/s
   // that it burns.
   lightDrive: {
-    hidden: true,
+    hidden: 'earned',
     grains: true,
     stackDiameters: [2.5, null],
     name: '光子ドライブ',
@@ -2781,7 +2839,7 @@ const BASE_PARTS = {
   // thrust all the way. Racks for so little stand in so large a tank because the grains must lie a layer deep, each cooled
   // and held off the next: forty racks and their cooling 0.6 t, shell and ends 0.4 t.
   kompeitoTank: {
-    hidden: true,
+    hidden: 'earned',
     grains: true,
     stackDiameters: [2.5, 2.5],
     shroudSupport: true,
@@ -2792,6 +2850,64 @@ const BASE_PARTS = {
     fuel: 100,
     size: [2.5, 1.5, 2.5],
     desc: '持ち帰ったのと同じ光る粒が、窓の向こうに詰まっている。どうやって増えたのかは、分からない。直径2.5 m・粒100 kg。窓の光の高さが残り。光子ドライブにだけ供給。'
+  },
+  // Half of its mass is the shield and the cooling: 100 kW of heat pass through 1.25 m of it. What it makes and what it leaves
+  // behind: grain-power.ts.
+  kompeitoGenerator: {
+    hidden: 'earned',
+    grains: true,
+    stackDiameters: [1.25, 1.25],
+    shroudSupport: true,
+    name: 'つぶ発電機',
+    code: 'KG-50',
+    cat: '装備',
+    mass: 400,
+    generator: 50,
+    size: [1.25, 0.8, 1.25],
+    desc: '光る粒を、ほんの少しだけ閉じこめた箱。なぜか電気が出てくる。直径1.25 m・最大50 EC/s。日陰でも雲の下でも、機体が使うぶんだけ発電する。粒は入れなくてよい。たくさん発電すると熱くなり、ラジエーターが足りないと弱まる。'
+  },
+  // The ship that parts in two (winch-ring.ts has the places of its cables and hinge). Its mass, by what it is made of: two
+  // flanges and a waist for 1.5 MN 0.45 t, a yoke 0.15 t, trunnions with motors and locks 0.12 t, three winches with 100 m of
+  // cable each 0.3 t, thirteen tanks and two pairs of jets 0.18 t.
+  winchRing: {
+    hidden: 'earned',
+    stackDiameters: [3.75, 3.75],
+    shroudSupport: true,
+    name: 'ウインチリング 3.75 m',
+    code: 'WR-375',
+    cat: '構造',
+    mass: 1200,
+    monoprop: 400,
+    winch: {cable: 100, cables: 3, breaks: 250000, thrust: 1000, isp: 290},
+    size: [3.75, 1, 3.75],
+    // The yoke stands out all round but for one side, where the crew part swings through.
+    drawn: {size: [4.68, 1, 4.2], center: [0, 0, -0.225]},
+    desc: '直径3.75 m。宇宙で機体を2つに分け、3本のケーブルでつないだまま回して重さを作る。+Y側に乗員部。乗員部は半回転し、床が外を向く。ケーブル100 m、回転用の推進剤400 kg。'
+  },
+  thrustFrameThree: {
+    hidden: 'earned',
+    stackDiameters: [2.5, 2.5],
+    shroudSupport: true,
+    name: '推力フレーム 2.5 m → 3本',
+    code: 'FK-3',
+    cat: '構造',
+    mass: 380,
+    size: [5.03, 1.2, 5.42],
+    drawn: {size: [5.03, 1.2, 4.692], center: [0, 0, 0.365]},
+    attachmentNodes: thrustFeet(3),
+    desc: '直径2.5 mの下に、2.5 mのタンクやエンジンを3本ならべる骨組み。燃料は通過。'
+  },
+  thrustFrameFour: {
+    hidden: 'earned',
+    stackDiameters: [3.75, 2.5],
+    shroudSupport: true,
+    name: '推力フレーム 3.75 m → 4本',
+    code: 'FK-4',
+    cat: '構造',
+    mass: 560,
+    size: [5.03, 1.2, 5.03],
+    attachmentNodes: thrustFeet(4),
+    desc: '直径3.75 mの下に、2.5 mのタンクやエンジンを4本ならべる骨組み。燃料は通過。'
   },
   // Test articles for the three opt-in behaviours (hidden from the catalogue; they borrow existing models).
   // The numbers are the proposal's standard column, not rulings.

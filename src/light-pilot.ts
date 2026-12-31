@@ -1,6 +1,7 @@
 // Flies a passage under light: waits for a clear way out, turns to it, pushes, turns over, brakes, and shuts the drive in
 // an orbit beside the goal. It commands what a player commands (attitude hold and throttle), and says how long the time may
 // run: nobody can meet by hand the second at which a craft of 500 km/s has to turn over.
+import {partedText} from './tether.js';
 import * as T from 'three';
 import {SUN, SUN_FIRE, type OrbitingBody} from './bodies.js';
 import {spec} from './catalog.js';
@@ -64,6 +65,13 @@ export interface LightTrip {
   /** Grains (kg) it burns. */
   grains: number;
 }
+/** Why it does not leave, where a stage is all that stands in the way. */
+export const NOT_LIT = '光子ドライブに点火してください',
+  OTHERS_LIT = 'ほかのエンジンも点いています。先に切り離してください';
+const grainsOf = (f: Flight): number =>
+  f.parts.reduce((sum, p) => sum + (usesGrains(p) && spec(p).fuel ? (f.fuel.get(p.id) ?? 0) : 0), 0);
+const tooFew = (needs: number, has: number): string =>
+  'コンペイトウが足りません（' + needs.toFixed(0) + ' kg 要ります。残り ' + has.toFixed(0) + ' kg）';
 const inTheWay = (o: Flight): string =>
   '光の先に「' + (o.vesselName || '名称未設定') + '」がいます。離れてから';
 export class LightPilot {
@@ -89,31 +97,51 @@ export class LightPilot {
   private meets(f: Flight, way: T.Vector3): Flight | null {
     return lightMeets(f, fleet(f), 1, [beamAlong(centerOfMass(f), way, this.share * this.thrust)]);
   }
-  /** Looks the trip over and changes nothing of the craft; throws why it cannot be flown. */
-  look(f: Flight, goal: OrbitingBody, accel = PLEASANT): LightTrip {
+  /** What stands in the way of any trip, told without a search; throws it. Sets what the craft can do. */
+  private able(f: Flight, accel: number): void {
+    if (partedText(f)) throw Error(partedText(f));
     const lit = f.parts.filter(p => f.active.has(p.id) && spec(p).thrust);
     this.thrust = lit.filter(pushesWithLight).reduce((sum, p) => sum + engineMaxThrust(p), 0);
-    if (!this.thrust) throw Error('光子ドライブに点火してください');
+    if (!this.thrust) throw Error(NOT_LIT);
     if (
       lit.some(
         p => !pushesWithLight(p) && f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) ?? 0) > 0)
       )
     )
-      throw Error('ほかのエンジンも点いています。先に切り離してください');
+      throw Error(OTHERS_LIT);
     this.push = Math.min(accel, this.thrust / f.stats.mass);
-    this.goal = goal;
     const here = stateOf(f),
       home = referenceBody(here.position, here.time),
-      open = home.id === 'sun',
-      {periapsis} = bodyOrbitState(here.position, here.velocity, here.time),
-      height = (s: LightState) => s.position.distanceTo(bodyState(home, s.time).position),
-      round = open ? 0 : Math.min(7200, 2 * Math.PI * Math.sqrt(height(here) ** 3 / home.mu));
-    if (!open && (f.landed || periapsis < Math.max(1000, home.atmosphereTop)))
+      {periapsis} = bodyOrbitState(here.position, here.velocity, here.time);
+    if (home.id !== 'sun' && (f.landed || periapsis < Math.max(1000, home.atmosphereTop)))
       throw Error(
         home.atmosphereTop > 0
           ? 'まだ空気に近すぎます。近点を ' + home.atmosphereTop / 1000 + ' km より上げてから'
           : '先に、地面に当たらない軌道へ上がってください'
       );
+  }
+  /**
+   * About how long a trip takes (s): half of the straight way faster and faster, half slower and slower. For the line that
+   * offers it; `look` searches the way itself, which can take a second. Throws what stands in the way.
+   */
+  glance(f: Flight, goal: OrbitingBody, accel = PLEASANT): number {
+    this.able(f, accel);
+    const far = bodyState(goal, f.universalTime).position.distanceTo(centerOfMass(f)),
+      takes = 2 * Math.sqrt(far / this.push),
+      burns = f.stats.mass * (1 - Math.exp((-this.push * takes) / LIGHT)),
+      grains = grainsOf(f);
+    if (burns > grains) throw Error(tooFew(burns, grains));
+    return takes + 2 * TURNING;
+  }
+  /** Looks the trip over and changes nothing of the craft; throws why it cannot be flown. */
+  look(f: Flight, goal: OrbitingBody, accel = PLEASANT): LightTrip {
+    this.able(f, accel);
+    this.goal = goal;
+    const here = stateOf(f),
+      home = referenceBody(here.position, here.time),
+      open = home.id === 'sun',
+      height = (s: LightState) => s.position.distanceTo(bodyState(home, s.time).position),
+      round = open ? 0 : Math.min(7200, 2 * Math.PI * Math.sqrt(height(here) ** 3 / home.mu));
     // From a low orbit the way out is clear for a part of each round only: the first moment at which it is.
     for (let wait = 0; wait <= round; wait += LOOKS) {
       const from = flyAhead(here, null, 0, wait + TURNING),
@@ -126,19 +154,9 @@ export class LightPilot {
       if (!open && leastDistance(from, plan.first, this.push, home) < floor) continue;
       // Nor may its light fall on the ground or into the air.
       if (lightFalls(beamAlong(from.position, plan.first.way, this.push * f.stats.mass), from.time)) continue;
-      const grains = f.parts.reduce(
-        (sum, p) => sum + (usesGrains(p) && spec(p).fuel ? (f.fuel.get(p.id) ?? 0) : 0),
-        0
-      );
-      const burns = f.stats.mass * (1 - Math.exp(-plan.deltaV / LIGHT));
-      if (burns > grains)
-        throw Error(
-          'コンペイトウが足りません（' +
-            burns.toFixed(0) +
-            ' kg 要ります。残り ' +
-            grains.toFixed(0) +
-            ' kg）'
-        );
+      const grains = grainsOf(f),
+        burns = f.stats.mass * (1 - Math.exp(-plan.deltaV / LIGHT));
+      if (burns > grains) throw Error(tooFew(burns, grains));
       this.share = Math.min(1, (this.push * f.stats.mass) / this.thrust);
       // (What flies along with it now is still beside it some minutes later.)
       const near = wait < 300 ? this.meets(f, plan.first.way) : null;

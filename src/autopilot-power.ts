@@ -22,14 +22,19 @@ const TRICKLE = 0.05,
   /** What holding the nose until the end of the burn may take, as seconds of the wheels at full torque. */
   HOLD_SECONDS = 2;
 /** What the turn to an attitude `angle` degrees away costs: EC and seconds; null when it needs no wheels, or they do not manage it. */
-export function turnNeed(f: Flight, angle: number): {charge: number; seconds: number} | null {
-  const need = wheelNeed(f, angle);
+export function turnNeed(
+  f: Flight,
+  angle: number,
+  coasting = true
+): {charge: number; seconds: number} | null {
+  const need = wheelNeed(f, angle, coasting);
   return need?.managed ? need : null;
 }
 /** The same with whether charged wheels manage it at all; null when something else turns the craft, or it has no wheels. */
 function wheelNeed(
   f: Flight,
-  angle: number
+  angle: number,
+  coasting = true
 ): {charge: number; seconds: number; managed: boolean; full: number} | null {
   if (!f.reactionEnabled) return null;
   const by = (wheels: number) => {
@@ -43,8 +48,8 @@ function wheelNeed(
     );
   if (!torque || !tooWeak(by(0))) return null;
   return {
-    charge: turnCharge(angle, acceleration, torque),
-    seconds: turnTimeLeft(angle, 0, acceleration),
+    charge: turnCharge(angle, acceleration, torque, coasting),
+    seconds: turnTimeLeft(angle, 0, acceleration, coasting),
     managed: !tooWeak(acceleration),
     full: torque / 1000
   };

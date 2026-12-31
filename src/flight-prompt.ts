@@ -76,6 +76,8 @@ export interface AlertInput {
   battery?: {empty: boolean; low: boolean; stored: number; capacity: number} | null;
   /** Why the charge falls (power-report.ts), '' while it lasts. */
   drain?: string;
+  /** The generator holds back so as not to overheat the craft (grain-power.ts). */
+  heldBack?: boolean;
   /** Wings beyond their stall angle, on a vessel flown as an aircraft and off the ground. */
   stalled: boolean;
   /** Played by touch: the stick, not a key. */
@@ -143,6 +145,14 @@ export function flightAlerts(i: AlertInput): Alert[] {
         (why ? '電力 ' : '電力 残り ') + Math.round((i.battery.stored / i.battery.capacity) * 100) + '%' + why
     });
   if (i.drain && !(i.battery?.empty || i.battery?.low)) alerts.push({level: 'warn', text: i.drain});
+  // (Where the charge falls that line says it.)
+  if (i.heldBack && !i.drain)
+    alerts.push({
+      level: 'info',
+      text: '発電機が熱い · 弱めています',
+      title:
+        '機体が熱くなりすぎないよう、発電機が自分で発電を減らしています。ラジエーターを増やすと、もっと発電できます'
+    });
   // (The clock says it better.)
   if (i.heat === 'warning' && !i.clock) alerts.push({level: 'warn', text: '機内温度 上昇'});
   return alerts;

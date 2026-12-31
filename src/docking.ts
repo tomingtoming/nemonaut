@@ -1,3 +1,4 @@
+import {partedText} from './tether.js';
 import {mergedHeat} from './vessel-heat.js';
 import {portPose} from './port-navigation.js';
 export {portPose} from './port-navigation.js';
@@ -12,6 +13,7 @@ import {fuelNetworks} from './resources.js';
 import {bodyOrbitState} from './celestial.js';
 import {copyPartState} from './fracture.js';
 import {inertiaAbout} from './vessel-inertia.js';
+import {keepWorld, worldTarget} from './world-target.js';
 export {inertiaAbout} from './vessel-inertia.js';
 import {DOCK_LIMITS} from './docking-limits.js';
 export {DOCK_LIMITS} from './docking-limits.js';
@@ -41,6 +43,7 @@ export function dockingStatus(a: Flight, aId: string, b: Flight, bId: string): D
   const invalid = (reason: string) => ({ready: false, reason});
   if (a === b) return invalid('同じ機体です');
   if (a.crashed || b.crashed) return invalid('損傷した機体です');
+  if (partedText(a) || partedText(b)) return invalid('綱で分かれた機体とは結合できません');
   if (a.ballast !== b.ballast && [...a.parts, ...b.parts].some(p => spec(p).ballast))
     return invalid('結合前に両機のバラスト設定を合わせてください');
   const pa = portPose(a, aId),
@@ -134,6 +137,7 @@ function rebuilt(source: Flight, parts: FlightPart[], sources: readonly Flight[]
   out.throttle = 0;
   out.maneuver = null;
   out.targetPartId = source.targetPartId;
+  if (!out.targetPartId) keepWorld(out, worldTarget(source));
   // A later separation must not reuse a name an earlier one already took.
   out.separationCount = Math.max(...sources.map(v => v.separationCount));
   out.orbitalAscentSettings = source.orbitalAscentSettings;
@@ -233,6 +237,7 @@ export function undockVessel(root: Flight, portId: string): Flight {
   const port = root.parts.find(p => p.id === portId),
     partner = root.parts.find(p => p.id === port?.dockPartner);
   if (!port || !partner || partner.dockPartner !== port.id) throw Error('結合済みポートを選んでください');
+  if (partedText(root)) throw Error(partedText(root));
   const childPort = port.parent === partner.id ? port : partner.parent === port.id ? partner : null;
   if (!childPort) throw Error('ポート間の接続が不正です');
   const ids = descendants(root.parts, childPort.id),

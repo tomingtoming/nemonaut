@@ -81,6 +81,9 @@ export function radiatorRadiation(
       : sum;
   }, 0);
 }
+/** W of sunlight that the hull takes up. */
+export const sunHeat = (parts: readonly HeatPart[]): number =>
+  (VESSEL_HEAT.absorptivity * VESSEL_HEAT.solarConstant * hullRadiation(parts).area) / 4;
 /** W of waste heat from the rocket engines, given the thrust (N) each part delivers. */
 export function engineWasteHeat(parts: readonly HeatPart[], thrust: ReadonlyMap<string, number>): number {
   let power = 0;
@@ -99,6 +102,8 @@ export interface VesselHeatInput {
   thrust: ReadonlyMap<string, number>;
   /** EC/s consumed on board. */
   consumption: number;
+  /** W left behind by a generator (grain-power.ts). */
+  waste?: number;
   eclipse: boolean;
   /** kg/m³ and K of the air around the vessel (density 0 in vacuum). */
   density: number;
@@ -133,7 +138,7 @@ export function vesselHeatStep(
     ambient = inAir ? input.airTemperature : 3,
     engines = engineWasteHeat(parts, input.thrust),
     sunlight = input.eclipse ? 0 : (VESSEL_HEAT.absorptivity * VESSEL_HEAT.solarConstant * hull.area) / 4,
-    electrical = Math.max(0, input.consumption) * VESSEL_HEAT.ecWatt,
+    electrical = Math.max(0, input.consumption) * VESSEL_HEAT.ecWatt + (input.waste ?? 0),
     next = wasm.vessel_heat_step(
       temperature,
       vesselHeatCapacity(parts),

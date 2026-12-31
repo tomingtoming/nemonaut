@@ -823,7 +823,9 @@ export interface Goal {
    * assist in the air, the automatic return of a craft with a parachute, the automatic landing on the Moon, and
    * what is still possible for a craft that cannot get home; and the way back to the hall for one that does not go.
    */
-  action: 'ascent' | 'landing' | 'home' | 'moon' | 'stranded' | 'back' | null;
+  action: 'ascent' | 'landing' | 'home' | 'moon' | 'stranded' | 'back' | 'step' | null;
+  /** For 'step', the planner's next step to the target (target-line.ts): what its button says. */
+  label?: string;
   /** The goal is reached. */
   done: boolean;
   /** It is only an offer, of this: a press takes it, and then it is a goal (aims.ts). */

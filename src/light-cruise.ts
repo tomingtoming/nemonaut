@@ -47,7 +47,7 @@ export const lightBurns = (f: Flight): boolean => {
   );
 };
 /** The thrust (N, world), the mass burnt a second (kg/s) and how long the grains last (s) with the drives as they stand. */
-function push(f: Flight): {force: T.Vector3; flow: number; lasts: number} {
+export function lightPush(f: Flight): {force: T.Vector3; flow: number; lasts: number} {
   const fuel = new Map(f.fuel),
     before = [...fuel.values()].reduce((a, b) => a + b, 0),
     span = 1,
@@ -105,7 +105,7 @@ export function advanceLight(
     steps = 0,
     last: CoastResult | null = null;
   while (advanced < requested && steps < maxSteps) {
-    const {force, flow, lasts} = push(f),
+    const {force, flow, lasts} = lightPush(f),
       dt = Math.min(requested - advanced, lightStep(f), lasts),
       mass = f.stats.mass,
       /** Δv of `seconds` of thrust from `after` seconds on (m/s), the mass going down. */
