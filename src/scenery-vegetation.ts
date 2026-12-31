@@ -8,6 +8,7 @@ import {FOLIAGE_KINDS, FOLIAGE_SPAN, FOLIAGE_VIEWS, foliageAtlas} from './foliag
 import {contentTier} from './render-quality.js';
 import {noiseTextures} from './sky-noise.js';
 import {siteGroundGLSL, sitePavedAt} from './site-ground.js';
+import {scorchUniforms, turfScorchGLSL} from './scorch-ground.js';
 import {meadowGLSL} from './surface-shaders.js';
 import {terrainView} from './terrain-view.js';
 
@@ -656,6 +657,8 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, options.uniforms, {
         grassEye: eye,
+        scorchCount: scorchUniforms.scorchCount,
+        scorchSite: scorchUniforms.scorchSite,
         // One program for all layers: their measures are uniforms.
         turfField: {value: new T.Vector4(layer.radius, layer.full, ...layer.height)},
         turfTuft: {value: new T.Vector2(layer.spread, layer.width)},
@@ -683,6 +686,7 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
         varying vec3 vGrassSun, vGrassSky;
         ${options.pars ?? ''}
         ${siteGroundGLSL}
+        ${turfScorchGLSL}
         ${meadowGLSL}
         float grassHeight(vec2 p) { return ${options.heightGlsl}; }
         float grassMask(vec2 p) { return ${options.maskGlsl}; }\n` +
@@ -704,7 +708,8 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
           float n7 = textureLod(noiseA, (det * .64 + vec3(.7, .2, .9)) * .125, 0.).x;
           float pave = sitePaved(root);
           float mown = 1. - smoothstep(16., 48., pave + (n6 - .5) * 16.);
-          float grow = step(tuft.z, keep) * grassMask(root) * tvMacro.x * smoothstep(.6, 2.6 + 2. * n7, pave) *
+          vec2 scorched = scorchCount > 0 ? turfScorch(root) : vec2(1., 0.);
+          float grow = step(tuft.z, keep) * scorched.x * grassMask(root) * tvMacro.x * smoothstep(.6, 2.6 + 2. * n7, pave) *
             (1. - smoothstep(.6, .66, meadowWear(n5, n6, n7, mown) - .1 * tuft.w));
           float lush = clamp(n6 * 1.3 - .15 + .5 * (tuft.w - .5), 0., 1.);
           float tall = mix(turfField.z, turfField.w, lush) * blade.z * mix(1., .45, mown) * grow * mix(1., 1.35, wide - 1.);
@@ -725,6 +730,7 @@ export function grassField(context: SceneryContext, options: GrassOptions) {
           float hue = fract(blade.w + tuft.w * 7.31), dry = step(.9 - .2 * (1. - lush), hue);
           albedo *= mix(vec3(.66 + .3 * hue, 1.1, .55 + .45 * fract(hue * 7.3)), vec3(1.5, 1.25, .75), dry) *
             mix(.5, 1.5, pow(t, .8));
+          albedo = mix(albedo, vec3(.23, .16, .07) * (.4 + .9 * t), .85 * scorched.y);
           float mus = tvSunDir.y;
           // Level-ground light as the terrain takes it, plus the sun through the blades when it is ahead.
           vec3 toBlade = normalize(vec3(off.x, -grassEye.y + ground, off.y));

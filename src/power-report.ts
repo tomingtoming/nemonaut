@@ -4,8 +4,10 @@
 import * as T from 'three';
 import {spec} from './catalog.js';
 import type {Flight} from './core.js';
-import {observationDemand, OBSERVATION_POWER} from './observation.js';
+import {instrumentDemand, OBSERVATION_POWER} from './observation.js';
+import {drawsOf} from './electric-motor.js';
 import {generatorOf} from './grain-power.js';
+import {partName} from './shape-names.js';
 import {isFolded, panelNormal} from './solar-wings.js';
 import {sunStrength, sunward} from './celestial.js';
 export interface PowerLine {
@@ -49,6 +51,7 @@ export function powerReport(
     | 'observations'
     | 'thermal'
     | 'crashed'
+    | 'engineThrust'
   >
 ): PowerReport {
   const uses: PowerLine[] = [],
@@ -68,6 +71,7 @@ export function powerReport(
       const full = d.reactionTorque / 1000;
       add(uses, wheelName(d.name), full * asked * covered, full * all);
     }
+    if (d.motor) add(uses, d.name, (drawsOf(f.engineThrust)?.get(p.id) ?? 0) * covered, d.motor);
     if (d.generator)
       add(
         sources,
@@ -78,9 +82,14 @@ export function powerReport(
     if (d.solarPower && isFolded(p)) folded = true;
     else if (d.solarPower) {
       const normal = panelNormal(p, f.q, sun);
-      add(sources, d.name, power?.eclipse ? 0 : d.solarPower * Math.max(0, normal.dot(sun)), d.solarPower);
+      add(
+        sources,
+        partName(p),
+        power?.eclipse ? 0 : d.solarPower * Math.max(0, normal.dot(sun)),
+        d.solarPower
+      );
     }
-    if (observationDemand(f, new Map([...f.observations].filter(([id]) => id === p.id))) > 0)
+    if (instrumentDemand(f, new Map([...f.observations].filter(([id]) => id === p.id))) > 0)
       add(uses, d.name, OBSERVATION_POWER * covered, OBSERVATION_POWER);
   }
   const most = sources.reduce((s, l) => s + l.most, 0),

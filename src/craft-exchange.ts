@@ -26,7 +26,8 @@ export function kindOf(p: Shaped): string | null {
   if (p.shape?.kind === 'body') return stretch(p.shape) ? 'body' : null;
   if (d.decoupler)
     return d.thrust || d.volume ? null : isSeat(p) ? 'side-separator' : ends ? 'separator' : null;
-  if (d.thrust) return d.solidMotor ? 'solid' : d.thrustMedium === 'independent' ? 'rocket' : 'jet';
+  if (d.thrust)
+    return d.solidMotor ? 'solid' : d.motor ? 'motor' : d.thrustMedium === 'independent' ? 'rocket' : 'jet';
   if (d.heatShield) return 'shield';
   if (d.docking) return 'port';
   if (d.parachute) return 'chute';

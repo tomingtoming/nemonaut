@@ -157,7 +157,8 @@ export class CloudDome {
       fast = rush.length();
     rush.multiplyScalar(1 / Math.max(1, fast)).applyQuaternion(back);
     u.cloudRush.value.set(rush.x, rush.y, rush.z, Math.min(1.6, fast / 120));
-    // The two lamps of a probe made for this place: they burn from the foot of the cloud down, as long as it measures.
+    // The two lamps of a probe made for this place: they burn from the foot of the cloud down, as long as it measures, and
+    // light the ground: one that lies in the body of an aircraft, its lamps to the sky, keeps them dark.
     const lit = high < CLOUD.foot + 1500 && soundingOf(f) ? f.parts.find(p => spec(p).vault) : undefined;
     for (const [i, side] of [-1, 1].entries()) {
       const lamp = u.cloudLamp.value[i],
@@ -173,7 +174,7 @@ export class CloudDome {
         .add(f.pos)
         .sub(eye)
         .addScaledVector(way, LAMP_OUT);
-      lamp.set(at.x, at.y, at.z, LAMP);
+      lamp.set(at.x, at.y, at.z, LAMP * T.MathUtils.smoothstep(-way.dot(up), 0.1, 0.5));
       beam.set(way.x, way.y, way.z, LAMP_HALF);
     }
   }

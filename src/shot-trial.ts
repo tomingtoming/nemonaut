@@ -41,6 +41,8 @@ const FROM = 60,
   STICK = 0.5,
   /** The game's own step (s). */
   STEP = 1 / 120,
+  /** Laid over above the thick air it flies calmly for minutes: half as many steps tell the same within a few hundredths. */
+  STEP_LATE = 1 / 60,
   /** So far off its way (degrees), in air that pushes so hard (Pa) and so fast (m/s), it is out of control. */
   LOOSE = {off: 35, pressure: 1500, speed: 150},
   /** Seconds until a nose that was laid over has come to rest. */
@@ -73,11 +75,12 @@ export function* fly(
   parts: readonly FlightPart[],
   {lean, throttle = 1, late = false}: Hold
 ): Generator<void, Trial> {
+  const step = late ? STEP_LATE : STEP;
   const f = launchIntoFleet(null, {parts: structuredClone([...parts]), environment: 'land', name: 'shot'});
   try {
     f.throttle = throttle;
     f.stageNext();
-    f.step(STEP);
+    f.step(step);
     const first = f.orbit?.r.clone().normalize() ?? new T.Vector3(0, 1, 0),
       start = trackFrom(inertialToFixed(f.pos, f.universalTime)),
       last = Math.max(...parts.filter(p => spec(p).thrust).map(p => p.stage)),
@@ -126,7 +129,7 @@ export function* fly(
     };
     const cuts: Stop[] = [];
     while (f.time < LONGEST) {
-      for (let t = 0; t < 1; t += STEP) {
+      for (let t = 0; t < 1; t += step) {
         const way = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime),
           speed = way.length();
         nose.set(0, 1, 0).applyQuaternion(f.q);
@@ -136,7 +139,7 @@ export function* fly(
           due = late ? (f.orbit?.altitude ?? 0) > LATE.height && pushes < LATE.pressure : speed > FROM;
         if (due && late) begun ??= f.orbit?.altitude;
         if (!laid && due && nose.angleTo(up) * (180 / Math.PI) >= lean) laid = true;
-        f.step(STEP, !laid && due ? {yaw: STICK} : {});
+        f.step(step, !laid && due ? {yaw: STICK} : {});
         const broke = f.failureEvents.find(e => e.cause !== 'impact' && !e.origin);
         if (broke) return lost('breaks', broke.speed, broke.partId);
         if (
@@ -162,7 +165,7 @@ export function* fly(
         // Let go with the engine shut, and on with the next.
         f.throttle = 0;
         f.stageNext();
-        for (let t = 0; t < 1; t += STEP) f.step(STEP);
+        for (let t = 0; t < 1; t += step) f.step(step);
         f.throttle = throttle;
         dry = f.time;
       } else if (f.time - dry > 1) break;

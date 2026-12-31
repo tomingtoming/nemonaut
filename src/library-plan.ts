@@ -147,6 +147,7 @@ export const BUTTONS: readonly ShelfButton[] = [
         types: ['jet', 'jetAfterburner', 'transportJet', 'jetLarge']
       },
       {name: 'プロペラ', types: ['airscrewSmall', 'airscrewPod', 'airscrewLarge']},
+      {name: '電動プロペラ', types: ['airscrewElectric', 'airscrewElectricLarge']},
       {
         name: 'エンジンパイロン',
         short: 'パイロン',
@@ -198,7 +199,7 @@ export const BUTTONS: readonly ShelfButton[] = [
     name: '翼',
     short: '翼',
     shelves: [
-      {name: '主翼', cards: ['wing', 'delta', 'lightWing'], types: []},
+      {name: '主翼', cards: ['wing', 'delta', 'lightWing', 'solarWing'], types: []},
       {name: '尾翼', cards: ['tailplane', 'fin', 'canard'], types: []},
       {name: 'フィン', cards: ['rocketFin', 'movingFin'], types: []}
     ]

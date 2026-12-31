@@ -8,6 +8,9 @@ import {
   cruiseAuthority,
   hasCruiseHardware,
   cruisePropulsion,
+  minimumCruiseSpeed,
+  slowestCruise,
+  SLOWEST,
   thrustSignature,
   type CruiseSettings,
   type CruisePrevious
@@ -23,6 +26,8 @@ import {LandingSession, landingReadiness} from './landing-session.js';
 import {LandingPlanClient} from './landing-plan-client.js';
 import {ReturnSession} from './return-session.js';
 import {approachSpeedLimit, quickerEnd, returnReadiness} from './runway-return-pilot.js';
+import {isElectric} from './electric-motor.js';
+import {usesTankPropellant} from './resources.js';
 import {returnChecklist} from './return-checklist.js';
 import {runwayApproach, runwayThreshold} from './runway-navigation.js';
 import {compassHeading} from './navigation.js';
@@ -240,6 +245,12 @@ export function mountCruisePanel(
     } else if (pending) message = stopText(reason);
     if (!reason) message = '待機';
   };
+  /** Nothing but electricity drives it: slow, and with little to climb on. */
+  const electric = (f: CruisePanelFlight): boolean =>
+    f.parts.some(p => isElectric(p)) && f.parts.every(p => !usesTankPropellant(p));
+  /** What a take-off asks for: 90 m/s, or of a craft that electricity pulls a quarter more than it needs at that height. */
+  const groundSpeed = (f: CruisePanelFlight): number =>
+    electric(f) ? Math.min(90, Math.max(SLOWEST, 1.25 * minimumCruiseSpeed(f, 600))) : 90;
   function defaults(f: CruisePanelFlight): CruiseSettings {
     const heading = compassHeading(new T.Vector3(0, 0, 1).applyQuaternion(f.q), f.pos, f.universalTime) ?? 90;
     if (f.cruiseSettings) return f.cruiseSettings;
@@ -247,12 +258,14 @@ export function mountCruisePanel(
     const value = {
       speed: Math.round(
         Math.max(
-          ground ? 90 : 40,
+          ground ? groundSpeed(f) : slowestCruise(f),
           Math.min(350, surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length())
         )
       ),
       altitude: ground
-        ? 600
+        ? electric(f)
+          ? 300
+          : 600
         : Math.round(Math.max(300, Math.min(15000, bodyAltitude(f.pos, f.universalTime)))),
       heading: Math.round(heading) % 360,
       mode: 'altitude',
@@ -283,7 +296,9 @@ export function mountCruisePanel(
       if (returnReadiness(f, RETURN_SPEED, runwaySelection.end)) {
         // Too high, too far, on the way up or leaning over: it flies level towards the runway until it can.
         const speed = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length();
-        if (speed < 40) return '遅すぎます（' + Math.round(speed) + ' m/s）。機首を下げて40 m/s以上に';
+        const least = slowestCruise(f);
+        if (speed < least)
+          return '遅すぎます（' + Math.round(speed) + ' m/s）。機首を下げて' + least + ' m/s以上に';
         claim();
         stop();
         owner = f;
@@ -326,7 +341,7 @@ export function mountCruisePanel(
     const settings = defaults(f),
       inputs: Record<string, HTMLInputElement> = {};
     for (const [key, label, min, max, step] of [
-      ['speed', '対気速度 m/s', 40, 350, 1],
+      ['speed', '対気速度 m/s', SLOWEST, 350, 1],
       ['altitude', '高度 m', 300, 15000, 10],
       ['vertical', '昇降率 m/s', -10, 10, 0.5],
       ['heading', '針路 °', 0, 359, 1]

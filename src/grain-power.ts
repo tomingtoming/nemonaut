@@ -86,8 +86,7 @@ export function generate(
   const {parts, charge} = craft,
     rated = ratedPower(parts, failed);
   if (!rated || !(dt > 0)) return null;
-  const command = parts.filter(p => spec(p).control),
-    hold = command.length && command.every(p => spec(p).vault) ? HOLD_SHELTERED : HOLD,
+  const hold = holdOf(parts),
     {loss, slope} = shed(parts, hold, air, failed),
     capacity = vesselHeatCapacity(parts),
     share = -Math.expm1((-slope * dt) / capacity),
@@ -150,13 +149,23 @@ export function stepGenerators(vessels: readonly Flight[], dt: number): void {
 function addWaste(heat: VesselHeatReading, waste: number): void {
   heat.electrical += waste;
 }
+/** How warm the generators let the inside get (K): as hot as an insulated body bears where nothing else commands. */
+function holdOf(parts: readonly AnyPart[]): number {
+  const command = parts.filter(p => spec(p).control);
+  return command.length && command.every(p => spec(p).vault) ? HOLD_SHELTERED : HOLD;
+}
 /**
- * What the generators of a design give for good (EC/s) where nothing but its hull and radiators cools it: in space, in the
- * sun, all of it used aboard. Null without a generator.
+ * What the generators of a design give for good (EC/s) with its hull and radiators in such air, in the sun; as it stands in
+ * space. `kept`: the share of the electricity that ends as heat aboard. Null without a generator.
  */
-export function lastingPower(parts: readonly AnyPart[]): {rate: number; rated: number} | null {
+export function lastingPower(
+  parts: readonly AnyPart[],
+  air: Around = {density: 0, temperature: 3},
+  kept = 1
+): {rate: number; rated: number} | null {
   const rated = ratedPower(parts);
   if (!rated) return null;
-  const {loss} = shed(parts, HOLD, {density: 0, temperature: 3});
-  return {rated, rate: Math.max(0, Math.min(rated, (loss - sunHeat(parts)) / (WASTE + VESSEL_HEAT.ecWatt)))};
+  const {loss} = shed(parts, holdOf(parts), air),
+    rate = (loss - sunHeat(parts)) / (WASTE + kept * VESSEL_HEAT.ecWatt);
+  return {rated, rate: Math.max(0, Math.min(rated, rate))};
 }

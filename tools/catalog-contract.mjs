@@ -43,7 +43,9 @@ export function catalogContractErrors(parts) {
     } else if (part.thrustMedium !== undefined) fail('thrustMedium requires thrust');
     // Supported engine models. Additional combinations need a force and consumption model first.
     if (part.thrust > 0) {
-      const source = {independent: 'onboard', air: 'atmosphere', water: 'none'}[part.thrustMedium];
+      const source = part.motor
+        ? 'none'
+        : {independent: 'onboard', air: 'atmosphere', water: 'none'}[part.thrustMedium];
       if (!source || source !== part.oxidizerSource) fail('oxidizerSource');
     } else if (part.oxidizerSource !== undefined) fail('oxidizerSource requires thrust');
     if (part.bodyDragShape !== undefined && part.bodyDragShape !== 'disc-y') fail('bodyDragShape');
@@ -217,6 +219,10 @@ export function catalogContractErrors(parts) {
     if (part.thrustLapseSpeed !== undefined) {
       if (!(Number.isFinite(part.thrustLapseSpeed) && part.thrustLapseSpeed > 0)) fail('thrustLapseSpeed');
       if (part.thrustMedium !== 'air') fail('thrustLapseSpeed requires an air-breathing engine');
+    }
+    if (part.motor !== undefined || part.disc !== undefined) {
+      if (!(part.motor > 0) || !(part.disc > 0) || !(part.screwTipSpeed > 0)) fail('motor');
+      if (part.thrustMedium !== 'air' || part.fuel || part.isp) fail('motor turns a propeller in air');
     }
     if (part.screwTipSpeed !== undefined) {
       if (!(Number.isFinite(part.screwTipSpeed) && part.screwTipSpeed > 0)) fail('screwTipSpeed');

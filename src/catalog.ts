@@ -247,6 +247,12 @@ export type PartDefinition = {
    * Absent: no change with Mach.
    */
   thrustMachCurve?: readonly (readonly [number, number])[];
+  /**
+   * EC/s that a propeller turned by electricity draws at most, and the diameter (m) of its disc (electric-motor.ts; it takes
+   * no fuel and no oxygen: `oxidizerSource: 'none'`). `thrust` is then what it pulls standing still in home's air.
+   */
+  motor?: number;
+  disc?: number;
   /** Blade-tip speed in m/s of a `screwBlades` rotor at full thrust, for the on-screen spin only; default 12. */
   screwTipSpeed?: number;
   /**
@@ -1238,6 +1244,52 @@ const BASE_PARTS = {
     dragBox: {size: [3.75, 4.2, 3.75]},
     axialDrag: [0.12, 0.4],
     desc: '大型の空気プロペラ。静止推力60 kN。速度が上がると推力が下がります。'
+  },
+  // Driven by electricity (electric-motor.ts). 85 kW, as much as a light aircraft's piston engine; motor and
+  // electronics 35 kg, hub and blades 30 or 75 kg.
+  airscrewElectric: {
+    stackDiameters: [null, 0.625],
+    screwBlades: 'carbon',
+    screwPivot: [0, 0, 0],
+    screwTipSpeed: 200,
+    name: '電動プロペラ 2 m',
+    code: 'EP-2',
+    cat: '推進',
+    mass: 65,
+    motor: 100,
+    disc: 2,
+    thrust: 3015,
+    thrustMedium: 'air',
+    oxidizerSource: 'none',
+    surfaceMount: [0, 0, -0.3125, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    surfaceEmbed: 0.1,
+    size: [2, 0.8, 2],
+    dragBox: {size: [0.625, 0.8, 0.625]},
+    axialDrag: [0.12, 0.4],
+    desc: '電気で回るプロペラ。燃料も酸素もいらないので、空気さえあれば他の星でも飛べる。静止推力3.0 kN・最大100 EC/s。'
+  },
+  airscrewElectricLarge: {
+    stackDiameters: [null, 0.625],
+    screwBlades: 'carbon',
+    screwPivot: [0, 0, 0],
+    screwTipSpeed: 170,
+    name: '電動プロペラ 4 m',
+    code: 'EP-4',
+    cat: '推進',
+    mass: 110,
+    motor: 100,
+    disc: 4,
+    thrust: 4785,
+    thrustMedium: 'air',
+    oxidizerSource: 'none',
+    surfaceMount: [0, 0, -0.3125, 0, 0, -1],
+    surfaceUp: [0, 1, 0],
+    surfaceEmbed: 0.1,
+    size: [4, 0.8, 4],
+    dragBox: {size: [0.625, 0.8, 0.625]},
+    axialDrag: [0.12, 0.4],
+    desc: '大きな羽根がゆっくり回る電動プロペラ。同じ電気でも、おそいほどよく引く。アズキのうすい空気向け。静止推力4.8 kN・最大100 EC/s。羽根の先が地面に当たらない高さに。'
   },
   srbSmall: {
     stackDiameters: [0.625, null],

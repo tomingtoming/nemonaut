@@ -52,6 +52,7 @@ export function partName(part: Shaped): string {
   if (shape.section === 'wedge') return shape.moves ? '動くフィン' : 'ロケットのフィン';
   if (shape.moves === 'all') return '動く翼';
   if (roles.includes('rudder')) return '垂直尾翼';
+  if (shape.film && !roles.includes('elevator')) return '太陽電池の翼';
   if (roles.includes('elevator') && roles.includes('aileron')) return 'デルタ翼';
   if (roles.includes('aileron') || roles.includes('flap') || roles.includes('flaperon'))
     return shape.light ? '軽飛行機の主翼' : '主翼';

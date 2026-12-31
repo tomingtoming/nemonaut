@@ -43,10 +43,13 @@ import {gearRoom} from './gear-room.js';
 import {skinSurroundings} from './part-visuals.js';
 import {tailRoom} from './gear-zone.js';
 import {showParts} from './show-parts.js';
-import {OBORO} from './bodies.js';
+import {OBORO, PRIMARY} from './bodies.js';
 import {VESSEL_COLLISION} from './vessel-collision.js';
 import {named} from './body-names.js';
 import {groundTime, landsWith, touchdownSpeed} from './heat-clock.js';
+import {isElectric} from './electric-motor.js';
+import {staysUpInSteps} from './electric-range.js';
+import {startAtMoon} from './flight-environments.js';
 import {lastingPower, ratedPower} from './grain-power.js';
 import {formatDuration} from './orbit-plan.js';
 import {freeView} from './workshop-free-view.js';
@@ -60,7 +63,18 @@ const PAUSE = 220,
   /** No ship goes faster than this (m/s). */
   SHIP = 30;
 type Line =
-  'strength' | 'air' | 'runway' | 'wheels' | 'sides' | 'yaw' | 'gear' | 'water' | 'rudder' | 'heat' | 'made';
+  | 'strength'
+  | 'air'
+  | 'runway'
+  | 'wheels'
+  | 'sides'
+  | 'yaw'
+  | 'gear'
+  | 'water'
+  | 'rudder'
+  | 'heat'
+  | 'made'
+  | 'stays';
 interface Told {
   value: string;
   note: string;
@@ -82,7 +96,8 @@ const NAMES: Readonly<Record<Line, string>> = {
   water: '喫水',
   rudder: '舵',
   heat: '熱い地上',
-  made: '発電機'
+  made: '発電機',
+  stays: '電気で飛べる時間'
 };
 const STANDS: Readonly<Record<string, readonly [value: string, note: string] | undefined>> = {
   tailheavy: ['尻もちをつく', '主脚をうしろへ動かす'],
@@ -181,6 +196,11 @@ function mount(): HTMLElement {
       'made',
       'この機体で、発電機がずっと出しつづけられる電力。発電すると熱が出るので、機体の表面とラジエーターが宇宙へ逃がせるぶんまでしか出しません。日なたで、作った電力をぜんぶ使うとして計算します。押すと、発電機を示します。',
       () => showParts(state.parts.filter(p => spec(p).generator).map(p => p.id))
+    ],
+    [
+      'stays',
+      'いちばん電気を使わない速さで、地上近くをまっすぐ飛びつづけたときの目安。バッテリーは残り1割まで使い、太陽電池は半分の発電とします。離陸と上昇は電気をずっと多く使うので、そのぶん短くなります。押すと、電動プロペラを示します。',
+      () => showParts(state.parts.filter(isElectric).map(p => p.id))
     ]
   ] as const) {
     const button = document.createElement('button');
@@ -462,6 +482,11 @@ const fliesStraight = (parts: readonly FlightPart[]): boolean => {
   const verdict = shootsNow() ? reckoned(parts)?.verdict : null;
   return !!verdict?.best && !verdict.rough && verdict.best.late !== undefined;
 };
+/** Seconds as one says them: to the ten, from three minutes on to the half minute. */
+const tidy = (seconds: number): number => {
+  const step = seconds < 180 ? 10 : 30;
+  return Math.round(seconds / step) * step;
+};
 /** Works all of it out, in steps between which the hall is drawn (after-edit.ts). */
 function* work(): Generator<void, void> {
   const parts = state.parts,
@@ -505,6 +530,7 @@ function* work(): Generator<void, void> {
   let strength: Told | null = null,
     air: Told | null = null,
     runway: Told | null = null,
+    stays: Told | null = null,
     yaw: Told | null = null,
     sides: Told | null = null,
     stowage: Told | null = null,
@@ -673,6 +699,37 @@ function* work(): Generator<void, void> {
             parts: gear()
           };
       }
+      if (parts.some(isElectric)) {
+        yield;
+        const at = startAtMoon($('#environment', 'select').value),
+          world = at?.place === 'surface' ? at.moon : PRIMARY,
+          up = yield* staysUpInSteps(parts, weight, body, world);
+        const byDay = up?.sunFrom != null && up.sunFrom > 0;
+        stays = up && {
+          value: byDay
+            ? '日中ずっと'
+            : up.seconds === null
+              ? 'ずっと'
+              : '約 ' + formatDuration(Math.max(10, tidy(up.seconds))),
+          note: byDay
+            ? '太陽が ' +
+              Math.ceil(up.sunFrom ?? 0) +
+              '° より上のとき · 使う ' +
+              up.draw.toFixed(0) +
+              ' / 作る ' +
+              up.noon.toFixed(0) +
+              ' EC/s'
+            : '秒速 ' +
+              Math.round(up.speed) +
+              ' m · 使う ' +
+              up.draw.toFixed(0) +
+              ' / 作る ' +
+              up.made.toFixed(0) +
+              ' EC/s' +
+              (world === PRIMARY ? '' : ' · ' + named('モナカの地上', world)),
+          bad: !byDay && up.seconds !== null && up.seconds < 60
+        };
+      }
     } finally {
       body.dispose();
     }
@@ -770,7 +827,8 @@ function* work(): Generator<void, void> {
   tell('water', water, edited);
   tell('rudder', steering, edited);
   tell('heat', heat, edited);
-  tell('made', made, edited);
+  tell('made', winged && parts.some(isElectric) ? null : made, edited);
+  tell('stays', stays, edited);
   if (edited) {
     clearTimeout(forget);
     forget = window.setTimeout(() => {

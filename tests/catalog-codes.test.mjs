@@ -17,6 +17,7 @@ test('model numbers use the same catalog quantity throughout each variant family
     [['FT', 'AF'], part => part.fuel], // kg
     [['RE', 'SL', 'VX', 'TJ', 'TF', 'MP', 'AP', 'AN', 'SR'], part => part.thrust / 1000], // kN
     [['AD', 'DC', 'CN', 'CR', 'WR'], part => Math.max(...part.stackDiameters) * 100], // larger mating diameter, cm
+    [['EP'], part => part.disc], // propeller disc, m
     [['FK'], part => part.attachmentNodes.length - 1], // stacks a frame carries
     [['NA'], part => Math.min(...part.stackDiameters) * 100], // nacelle adapter: engine diameter, cm
     [['SW', 'RF', 'ST', 'TP', 'EL', 'FP', 'FR', 'AL', 'RD', 'WI', 'TW', 'TS', 'TE'], part => part.size[0]], // span, m

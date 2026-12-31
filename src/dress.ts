@@ -15,6 +15,7 @@ import {BUILD, BUILDS, liveryLook, onLookDropped, LiveryLook} from './livery-loo
 import {liveryScheme} from './livery-schemes.js';
 import {PartMaterial} from './part-materials.js';
 import {LiveryPartMaterial, liveryVariant} from './livery-part-material.js';
+import {filmOf} from './film-wing.js';
 import {partRotation} from './part-frame.js';
 import {stuffIn} from './skin-stuff.js';
 import {SkinMaterial, type SkinDetail} from './skin-material.js';
@@ -188,7 +189,7 @@ export function craftDresser(
     soot: Dresser['soot'] = [];
   for (const p of parts) {
     const d = spec(p);
-    if ((!d.thrust || d.thrustMedium === 'water' || d.thrustLapseSpeed) && !d.rcsThrust) continue;
+    if ((!d.thrust || d.thrustMedium === 'water' || d.thrustLapseSpeed || d.motor) && !d.rcsThrust) continue;
     // An escape tower lights as it leaves (lane E).
     if (d.decoupler) continue;
     const place = paintPlace(p),
@@ -312,7 +313,7 @@ export function dressPart(visual: T.Object3D, p: Part, craft: Dresser, whole = v
   // (Lane B: on low nothing but the windows a ship's deck house looks ahead through.)
   const low = craft.tier === 'low',
     list = (craft.details.get(p.id) ?? []).filter(e => !low || (e.end && e.zone === DETAIL.window));
-  if ((d.shape?.kind === 'body' || d.shape?.kind === 'wing') && (!low || list.length)) {
+  if ((d.shape?.kind === 'body' || d.shape?.kind === 'wing') && !filmOf(d.shape) && (!low || list.length)) {
     const key =
       JSON.stringify(d.shape) +
       craft.tier +

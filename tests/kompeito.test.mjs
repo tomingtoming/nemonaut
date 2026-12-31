@@ -31,6 +31,7 @@ import {grainsHome, hasGrains, passBand} from '../dist/kompeito-watch.js';
 import {applyGameFile, readGameFile, writeGameFile} from '../dist/game-file.js';
 import {gameRecord} from '../dist/game-save.js';
 import {writeStoredGame} from '../dist/game-storage.js';
+import {overCloud, SEEN_FROM} from '../dist/kompeito-view.js';
 import {readSave, saveText} from '../dist/paint-save.js';
 import {askEarned, partName} from '../dist/shape-names.js';
 import {appendHistory, validateHistory} from '../dist/world-history.js';
@@ -306,4 +307,11 @@ test('What was earned is kept for good, and until then a part of someone else’
   assert.equal(partName({type}), '見たことのない部品');
   assert.notEqual(partName({type: 'probe'}), '見たことのない部品');
   askEarned(() => true);
+});
+test('it is not seen through the cloud of Oboro, nor from home', () => {
+  for (const height of [0, 403, 20000, 34000, 38000]) assert.equal(overCloud(height), 0, `${height} m`);
+  assert.equal(overCloud(80000), 1);
+  // Whenever the two come nearest to each other.
+  for (let time = 0; time < 40 * 365 * DAY; time += 30 * DAY)
+    assert.ok(bodyState(OBORO, time).position.distanceTo(bodyState(PRIMARY, time).position) > 5 * SEEN_FROM);
 });

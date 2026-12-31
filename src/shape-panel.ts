@@ -984,7 +984,7 @@ export function mountShapePanel(
         () => now().fillet,
         v => set(s => ({...s, fillet: v}))
       );
-      if (lying || first.fill)
+      if ((lying || first.fill) && !first.film)
         row(
           element,
           '翼の中の燃料',
@@ -993,10 +993,30 @@ export function mountShapePanel(
           () => (now().fill ?? 0) * 100,
           v => set(s => ({...s, fill: v / 100}))
         );
-      made(first.light, light => {
-        const {light: _, ...rest} = now();
-        applyShape(wingId, {...rest, ...(light && {light})}, options());
-      });
+      choice(
+        element,
+        '造り',
+        [
+          ['normal', '標準'],
+          ['light', '軽飛行機'],
+          ...(first.section ? [] : ([['film', '膜と太陽電池']] as const))
+        ] as const,
+        first.film ? 'film' : first.light ? 'light' : 'normal',
+        as => {
+          const {light: _light, film: _film, fill, ...rest} = now();
+          applyShape(
+            wingId,
+            {
+              ...rest,
+              // (Film holds no fuel.)
+              ...(as !== 'film' && fill !== undefined && {fill}),
+              ...(as === 'light' && {light: true as const}),
+              ...(as === 'film' && {film: true as const})
+            },
+            options()
+          );
+        }
+      );
       choice(
         element,
         '先の形',

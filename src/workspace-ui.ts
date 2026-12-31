@@ -36,6 +36,7 @@ import {updateExploration} from './exploration-ui.js';
 import {setBay} from './workshop-toolbar.js';
 import {keys, physicsClock} from './flight-shared.js';
 import {flightPanels} from './flight-panels.js';
+import {savedScars} from './scorch.js';
 import {dockingPilot} from './docking-ui.js';
 export function flightRecord() {
   updateExploration();
@@ -45,7 +46,8 @@ export function flightRecord() {
   const {maneuverPanel, orbitalPanel, landingPanel, cruisePanel, lightPanel} = flightPanels(),
     meta: SavedFlightMeta = {
       name: recorded.vesselName || state.activeFlightName || $('#craftName', 'input').value,
-      worldHistory: state.parkedWorld?.history ?? []
+      worldHistory: state.parkedWorld?.history ?? [],
+      ...savedScars(recorded)
     },
     {record, stopped} = recordWithoutPilots(
       recorded,

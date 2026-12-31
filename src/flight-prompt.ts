@@ -78,6 +78,10 @@ export interface AlertInput {
   drain?: string;
   /** The generator holds back so as not to overheat the craft (grain-power.ts). */
   heldBack?: boolean;
+  /** The electric propellers get less than they are told to take (electric-motor.ts). */
+  starved?: boolean;
+  /** … and most of what they get is being made at this moment. */
+  sunFed?: boolean;
   /** Wings beyond their stall angle, on a vessel flown as an aircraft and off the ground. */
   stalled: boolean;
   /** Played by touch: the stick, not a key. */
@@ -145,8 +149,25 @@ export function flightAlerts(i: AlertInput): Alert[] {
         (why ? '電力 ' : '電力 残り ') + Math.round((i.battery.stored / i.battery.capacity) * 100) + '%' + why
     });
   if (i.drain && !(i.battery?.empty || i.battery?.low)) alerts.push({level: 'warn', text: i.drain});
+  if (i.starved && i.sunFed)
+    alerts.push({
+      level: 'info',
+      text: 'いま作る電気だけで飛んでいます',
+      title:
+        'バッテリーは残り1割で、これは姿勢を保つために残します。プロペラは、太陽電池などがいま作る電気だけで回っています。スロットルを下げるとたまります'
+    });
+  else if (i.starved)
+    alerts.push({
+      level: 'warn',
+      text: i.heldBack
+        ? '発電機の熱が限界 · プロペラが弱まっています'
+        : '電気が足りない · プロペラが弱まっています',
+      title: i.heldBack
+        ? '発電機は、機体が熱くなりすぎないところまでしか発電しません。プロペラはその電気で回っています。ラジエーターを増やすか、すずしい高い所へ'
+        : 'プロペラは、いま作っている電気と、バッテリーの残り1割より上のぶんで回ります。1割は姿勢を保つために残します。スロットルを下げるとたまります'
+    });
   // (Where the charge falls that line says it.)
-  if (i.heldBack && !i.drain)
+  if (i.heldBack && !i.drain && !i.starved)
     alerts.push({
       level: 'info',
       text: '発電機が熱い · 弱めています',

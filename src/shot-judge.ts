@@ -156,17 +156,22 @@ function surely(shot: Shot): Verdict | null {
  * down there would turn over or break, and which has the fuel for it.
  */
 const HIGH_LEANS = [80, 84, 88, 92],
-  /** What the nose runs on after the stick is let go (degrees), before that is known of the craft. */
-  RUNS_ON = 5,
+  /** What the nose runs on after the stick is let go (degrees), before that is known of the craft: with two stages, with more. */
+  RUNS_ON = [5, 8.5],
   /** Less climb (m/s) than this, and a hand a little too flat lets it sink back into the air with its engine burning. */
   CLIMBS = 40,
   /** So far (degrees) beside the lean that was meant, it is another one. */
   ASTRAY = 2,
-  EDGE_LATE = 0.6;
-function* lately(parts: readonly FlightPart[], first: (way: Way) => void): Generator<void, Way | null> {
+  EDGE_LATE = 0.5;
+function* lately(
+  parts: readonly FlightPart[],
+  stages: number,
+  first: (way: Way) => void
+): Generator<void, Way | null> {
   const flown: {lean: number; t: Trial}[] = [];
-  let on = RUNS_ON;
-  for (const lean of HIGH_LEANS) {
+  let on = RUNS_ON[stages > 2 ? 1 : 0];
+  /** Flies one of them; whether a flatter one is worth a look. */
+  function* look(lean: number): Generator<void, boolean> {
     // (Told is the lean at which it is held: the stick is let go a little before.)
     let t = yield* fly(parts, {lean: lean - on, late: true});
     if (t.held !== undefined) {
@@ -175,14 +180,28 @@ function* lately(parts: readonly FlightPart[], first: (way: Way) => void): Gener
       // (The first tells how far it runs on: it is flown again where that was not known.)
       if (!flown.length && Math.abs(off) > ASTRAY) t = yield* fly(parts, {lean: lean - on, late: true});
     }
-    if (t.lost) break;
+    if (t.lost) return false;
     flown.push({lean, t});
+    flown.sort((a, b) => a.lean - b.lean);
     const way = wayOf(lean, 1, t);
-    if (way.range === Infinity) break;
+    if (way.range === Infinity) return false;
     if (flown.length === 1) first({...way, range: way.range * FIRST});
     // (Past the flat it only sinks back into the air.)
-    if (flown.length > 1 && way.range < wayOf(0, 1, flown[flown.length - 2].t).range * EDGE_LATE) break;
+    const before = flown[flown.findIndex(f => f.lean === lean) - 1];
+    return !before || way.range >= wayOf(0, 1, before.t).range * EDGE_LATE;
   }
+  // From the second on as flat as it gives more; the first of them only where the choice falls beside it: each is a flight.
+  const [upright, ...flatter] = HIGH_LEANS;
+  for (const lean of flatter) if (!(yield* look(lean))) break;
+  let told = choose(flown);
+  if (!told || told.lean <= flatter[0]) {
+    yield* look(upright);
+    told = choose(flown);
+  }
+  return told;
+}
+/** The best of the leans that were flown, and what is told of it. */
+function choose(flown: readonly {lean: number; t: Trial}[]): Way | null {
   // (Where it sinks on the way it is not sent, however far that went.)
   const sinks = flown.findIndex(({t}) => (t.climb ?? Infinity) < CLIMBS),
     flattest = sinks > 0 ? flown[sinks - 1].lean : undefined,
@@ -194,7 +213,7 @@ function* lately(parts: readonly FlightPart[], first: (way: Way) => void): Gener
       w.lean <= (flattest ?? Infinity) &&
       // (Nor at the edge of that: a hand may lay it a few degrees too far.)
       (i === given.length - 1
-        ? w.lean < HIGH_LEANS[HIGH_LEANS.length - 1] && flown.length === HIGH_LEANS.length
+        ? w.lean === HIGH_LEANS[HIGH_LEANS.length - 2] && flown[flown.length - 1].lean > w.lean
         : given[i + 1].range > w.range * EDGE_LATE)
     )
       best = i;
@@ -218,7 +237,11 @@ export function* judge(parts: readonly FlightPart[]): Generator<Verdict | null, 
   if (!shot) return null;
   let sure = surely(shot);
   if (shot.stages.length > 1) {
-    const high = lately(parts, way => (sure = {full: way, limit: null, best: way, rough: true}));
+    const high = lately(
+      parts,
+      shot.stages.length,
+      way => (sure = {full: way, limit: null, best: way, rough: true})
+    );
     let next = high.next();
     while (!next.done) {
       yield sure;

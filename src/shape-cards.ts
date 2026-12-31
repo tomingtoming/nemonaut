@@ -371,6 +371,20 @@ export const SHAPE_CARDS: readonly ShapeCard[] = [
       {thick: [0.13, 0.12], camber: 0.02, light: true}
     ),
     words: 'light aircraft wing セスナ 軽飛行機'
+  },
+  {
+    id: 'solarWing',
+    type: 'shapedWing',
+    name: '太陽電池の翼',
+    cat: '空力',
+    desc: 'うすい膜を骨に張り、上の面に太陽電池を並べた、とても軽い翼。1 m²で約2 kg、日が真上なら1 m²あたり0.29 EC/sを発電。とても弱く、秒速26 mを超えて強く引き起こすと折れます。',
+    shape: wing(12, 2.2, 1.3, 1.5, [['aileron', 0.6, 0.96, 0.2]], {
+      thick: [0.14, 0.12],
+      camber: 0.03,
+      film: true
+    }),
+    look: {light: 2.2},
+    words: 'solar wing glider 太陽電池 ソーラー グライダー 膜'
   }
 ];
 export const shapeCard = (id: string): ShapeCard | undefined => SHAPE_CARDS.find(c => c.id === id);

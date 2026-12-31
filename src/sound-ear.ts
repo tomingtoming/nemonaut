@@ -41,6 +41,7 @@ import {
 export function engineKind(p: Parameters<typeof spec>[0]): EngineKind | null {
   const d = spec(p);
   if (!d.thrust || d.thrustMedium === 'water') return null;
+  if (d.motor) return 'electric';
   if (d.thrustMedium === 'air') return d.screwBlades ? 'propeller' : 'jet';
   return d.grains ? 'light' : d.solidMotor ? 'solid' : 'liquid';
 }

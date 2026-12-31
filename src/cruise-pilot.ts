@@ -16,6 +16,8 @@ import {
   type EngineSet
 } from './resources.js';
 import {centerOfMass} from './center-of-mass.js';
+import {isElectric, RESERVE} from './electric-motor.js';
+import {powerTotals} from './power.js';
 const clamp = T.MathUtils.clamp,
   rad = Math.PI / 180;
 export type CruiseSettingsInput = {
@@ -48,7 +50,8 @@ export interface CruiseFlight {
   crashed?: boolean;
   rocketAxes?: boolean;
   started?: boolean;
-  telemetry: {contacts?: number};
+  telemetry: {contacts?: number; power?: {generation: number}};
+  charge: ReadonlyMap<string, number>;
   fuel: ReadonlyMap<string, number>;
   active: EngineSet;
   vesselId: string;
@@ -74,6 +77,8 @@ export interface CruiseTelemetry {
   liftAngle: number;
   liftMargin: number;
 }
+/** The slowest flight (m/s) it is meant for. */
+export const SLOWEST = 11;
 export function cruiseSettings(value: Partial<CruiseSettingsInput> | null | undefined): CruiseSettings {
   if (!value) throw Error('巡航目標の範囲を確認してください');
   const {speed, altitude, heading} = value;
@@ -85,7 +90,7 @@ export function cruiseSettings(value: Partial<CruiseSettingsInput> | null | unde
     !Number.isFinite(speed) ||
     !Number.isFinite(altitude) ||
     !Number.isFinite(heading) ||
-    speed < 40 ||
+    speed < SLOWEST ||
     speed > 350 ||
     altitude < 300 ||
     altitude > 15000 ||
@@ -111,6 +116,9 @@ export function minimumCruiseSpeed(
       (density * area * 4.5 * (12 * rad) * Math.cos(20 * rad))
   );
 }
+/** The speed (m/s) from which it may take over: 40, or less for a craft whose wing carries it well below that. */
+export const slowestCruise = (f: Pick<CruiseFlight, 'pos' | 'universalTime' | 'stats'>): number =>
+  Math.round(clamp(minimumCruiseSpeed(f, bodyAltitude(f.pos, f.universalTime)), SLOWEST, 40));
 export function cruiseTargetReadiness(
   f: Pick<CruiseFlight, 'pos' | 'universalTime' | 'stats'>,
   target: {speed: number; altitude: number; mode?: string; heading?: number | null; vertical?: number}
@@ -156,8 +164,9 @@ export function cruiseReadiness(f: CruiseFlight, floor = 300): string | null {
     vertical = v.dot(up),
     pitch = Math.asin(clamp(forward.dot(up), -1, 1)) / rad;
   // What is wrong, how much, and what to do about it.
-  if (v.length() < 40)
-    return `遅すぎます（${Math.round(v.length())} m/s）。40 m/s 以上に加速してから、もう一度押してください`;
+  const least = slowestCruise(f);
+  if (v.length() < least)
+    return `遅すぎます（${Math.round(v.length())} m/s）。${least} m/s 以上に加速してから、もう一度押してください`;
   if (vertical > 15)
     return `上昇が速すぎます（毎秒 ${Math.round(vertical)} m）。機首を水平近くまで下げ、毎秒 15 m 以内になったら、もう一度押してください`;
   if (vertical < -15)
@@ -178,19 +187,28 @@ export function thrustSignature(f: Pick<CruiseFlight, 'parts' | 'active'>): stri
     .sort()
     .join(',');
 }
+/** Whether there is electricity for its propellers: something in store over what is kept back, or something that makes it. */
+function hasPower(f: CruiseFlight): boolean {
+  const {stored, capacity} = powerTotals(f.parts, f.charge);
+  return stored > RESERVE * capacity || (f.telemetry.power?.generation ?? 0) > 1;
+}
 export function cruisePropulsion(f: CruiseFlight): string | null {
   let thrust = 0,
     forward = 0;
+  let unpowered = false;
   for (const group of fuelNetworks(f.parts).groups) {
-    if (!group.tanks.some(t => (f.fuel.get(t.id) || 0) > 0)) continue;
-    for (const p of group.engines) {
+    const fed = group.tanks.some(t => (f.fuel.get(t.id) || 0) > 0),
+      motors = group.parts.filter(p => isElectric(p) && f.active.has(p.id)),
+      powered = motors.length > 0 && hasPower(f);
+    unpowered ||= motors.length > 0 && !powered;
+    for (const p of [...(fed ? group.engines : []), ...(powered ? motors : [])]) {
       if (spec(p).thrustMedium !== 'air' || !f.active.has(p.id)) continue;
       const force = engineMaxThrust(p);
       thrust += force;
       forward += force * new T.Vector3(0, 1, 0).applyQuaternion(partRotation(p)).z;
     }
   }
-  if (!thrust) return '点火済みの航空エンジンと燃料供給が必要';
+  if (!thrust) return unpowered ? '電動プロペラに電気が足りません' : '点火済みの航空エンジンと燃料供給が必要';
   if (forward <= thrust * 1e-8) return '機体の前方へ推力を出すエンジン配置が必要';
   return null;
 }
@@ -275,10 +293,14 @@ export class CruisePilot {
       speed = v.length(),
       vertical = v.dot(up);
     const height = bodyAltitude(center, f.universalTime),
-      desiredVertical =
+      wanted =
         this.target.mode === 'vertical'
           ? this.target.vertical
-          : clamp((this.target.altitude - height) * 0.08, -5, 5);
+          : clamp((this.target.altitude - height) * 0.08, -5, 5),
+      // What electricity pulls is slow, and has less and less to spare toward evening: it keeps its speed and gives up
+      // height for it.
+      slow = f.parts.some(isElectric) ? 1.31 * minimumCruiseSpeed(f, height) : 0,
+      desiredVertical = slow ? Math.min(wanted, 0.5 * (speed - 0.88 * slow)) : wanted;
     try {
       cruiseSettings(this.target);
     } catch {
@@ -300,7 +322,8 @@ export class CruisePilot {
       return;
     }
     const headingError = ((this.target.heading - currentHeading + 540) % 360) - 180;
-    const bank = clamp(headingError * 0.7, -20, 20) * rad;
+    // (The slower it flies, the faster a bank turns it.)
+    const bank = clamp(headingError * 0.7 * (slow ? Math.min(1, speed / 90) : 1), -20, 20) * rad;
     // Feed forward the lift needed to carry current mass. This uses the game's
     // pre-stall lift slope and projected wing area, not a per-preset trim angle.
     // It is an estimate: tail trim, drag and thrust moments still need feedback.
@@ -314,7 +337,8 @@ export class CruisePilot {
     const gravity = bodyGravity(center, f.universalTime).length();
     const liftAngle = (f.stats.mass * gravity) / (liftSlope * Math.cos(bank));
     this.pitchBias = clamp(this.pitchBias + error * 0.04 * elapsed, -6, 6);
-    const pitch = clamp(liftAngle / rad + this.pitchBias + error * 0.4, -10, 18) * rad;
+    const highest = slow ? clamp(12 - (slow - speed) * 1.5, 0, 12) : 18,
+      pitch = clamp(liftAngle / rad + this.pitchBias + error * 0.4, -10, highest) * rad;
     // Bound yaw demand to let a banked aircraft turn instead of commanding a snap yaw.
     const heading = (currentHeading + clamp(headingError, -5, 5)) * rad;
     const forward = frame.north
@@ -328,7 +352,9 @@ export class CruisePilot {
       .setFromRotationMatrix(new T.Matrix4().makeBasis(right, top, forward))
       .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), bank));
     const speedError = this.target.speed - speed;
-    this.powerBias = clamp(this.powerBias + speedError * 0.005 * elapsed, 0, 1);
+    // (What has climbed on all it had would run away on that once it is level.)
+    const eases = slow && speedError < 0 ? 0.03 : 0.005;
+    this.powerBias = clamp(this.powerBias + speedError * eases * elapsed, 0, 1);
     f.throttle = clamp(this.powerBias + speedError * 0.025, 0, 1);
     f.sas = true;
     f.sasMode = 'hold';

@@ -162,6 +162,11 @@ export interface WingPanel {
   camber: number;
   /** Built as a light aircraft's: thin skins on light ribs. It weighs a third and bears a seventh. */
   light?: true;
+  /**
+   * Built as a solar aircraft's: film over light ribs, thin solar cells on the upper side. It weighs a tenth, breaks in any
+   * hard turn, and makes electricity. Not with `light`.
+   */
+  film?: true;
   /** 'wedge': flat faces with a sharp edge ahead and behind, as rockets' fins have; an aerofoil when absent. */
   section?: 'wedge';
   /** Which way the upper side looks: 1 the part's +Z, -1 its -Z (the mirrored half of a pair). */
@@ -313,7 +318,7 @@ const SECTION_KEYS = ['w', 'h', 'n'],
   ],
   BAY_KEYS = ['from', 'to', 'half'],
   SHELL_KEYS = ['kind', 'form', 'length', 'front', 'rear', 'inset', 'nose', 'hatch'],
-  PANEL_KEYS = ['span', 'root', 'tip', 'sweep', 'thick', 'camber', 'hand', 'section', 'light'],
+  PANEL_KEYS = ['span', 'root', 'tip', 'sweep', 'thick', 'camber', 'hand', 'section', 'light', 'film'],
   WING_KEYS = ['kind', ...PANEL_KEYS, 'tipStyle', 'fillet', 'cuts', 'moves', 'spoilers', 'fill', 'look'],
   COVER_KEYS = ['kind', 'form', 'length', 'width', 'height', 'front', 'rear'],
   COVER_FORMS: readonly unknown[] = ['spine', 'blister', 'duct', 'strake'],
@@ -506,6 +511,7 @@ class Checker {
     if (v.hand !== 1 && v.hand !== -1) this.fail('翼の向き');
     if (v.section !== undefined && v.section !== 'wedge') this.fail('翼の断面');
     if (v.light !== undefined && v.light !== true) this.fail('造り');
+    if (v.film !== undefined && (v.film !== true || v.light || v.section)) this.fail('造り');
   }
   cut(v: Record<string, unknown>) {
     const {cut} = SHAPE_LIMITS;
@@ -632,7 +638,8 @@ export const panelOf = ({
   camber,
   hand,
   section,
-  light
+  light,
+  film
 }: WingPanel): WingPanel => ({
   span: mm(span),
   root: mm(root),
@@ -642,7 +649,8 @@ export const panelOf = ({
   camber: fine(camber),
   hand,
   ...(section && {section}),
-  ...(light && {light})
+  ...(light && {light}),
+  ...(film && {film})
 });
 /**
  * The canonical form: millimetres and 1e-5, keys in a fixed order, what says nothing left out (no shift, a full

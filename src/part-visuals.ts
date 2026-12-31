@@ -7,7 +7,9 @@ import {makeSurfaceHinge} from './surface-hinge.js';
 import {fitSpoilers, trackFlap, updateWingVisual} from './wing-spoilers.js';
 import {flapSetting} from './aero.js';
 import {fitTurbofan} from './turbofan-visuals.js';
+import {drawsOf} from './electric-motor.js';
 import {generatorOf} from './grain-power.js';
+import {filmMaterial, filmOf, measureFilm} from './film-wing.js';
 import {fitLightParts, updateLightParts} from './light-parts.js';
 import {fitWheel, updateWheel} from './reaction-wheels.js';
 import {fitWinch} from './winch-show.js';
@@ -174,9 +176,15 @@ function assembled(shape: PartShape, around: SkinSurroundings, lod: SkinLod): T.
       continue;
     }
     // Lane E: tuned by its name as the canopy of any cockpit (part-materials.ts).
-    const material =
-        role === 'glass' ? new T.MeshStandardMaterial({name: 'Canopy glass'}) : liveryMaterial(role),
+    const film = filmOf(shape),
+      material =
+        role === 'glass'
+          ? new T.MeshStandardMaterial({name: 'Canopy glass'})
+          : film && role !== 'fillet'
+            ? filmMaterial(film.hand)
+            : liveryMaterial(role),
       known = meshes.get(material.name);
+    if (film && role !== 'fillet') measureFilm(geometry, shape);
     if (known) known.geometries.push(geometry);
     else meshes.set(material.name, {material, geometries: [geometry]});
     if (pivot && axis) own.userData.hinge = {pivot: pivot.toArray(), axis: axis.toArray()};
@@ -930,7 +938,15 @@ export function updateScrewVisual(o: T.Object3D | undefined, f: Flight, p: Fligh
     full = engineMaxThrust(p),
     // An airscrew's thrust falls with airspeed while its engine keeps turning: its rotor follows the
     // throttle whenever it delivers anything; a water screw follows the thrust it gives.
-    thrust = spec(p).thrustLapseSpeed ? (delivered > 0 ? full * f.throttle : 0) : delivered,
+    // One that electricity turns goes as fast as what it draws lets it: the third root of that.
+    motor = spec(p).motor,
+    thrust = motor
+      ? full * Math.cbrt(f.crashed ? 0 : (drawsOf(f.engineThrust)?.get(p.id) ?? 0) / motor)
+      : spec(p).thrustLapseSpeed
+        ? delivered > 0
+          ? full * f.throttle
+          : 0
+        : delivered,
     next = screwSpinStep(
       speed,
       screwSpinTarget(thrust, full, spec(p).size[0] / 2, spec(p).screwTipSpeed),

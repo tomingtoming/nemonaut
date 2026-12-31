@@ -525,7 +525,7 @@ body.touch #selection{scroll-margin-top:104px}
 .partPose{display:grid;gap:6px;margin:var(--s2) 0;padding-top:var(--s2);border-top:1px solid var(--line);font-size:var(--t-xs)}.partPose>b{font-weight:600;color:var(--text-2)}
 .posePlaces{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.posePlaces label{display:grid;gap:2px}.posePlaces span,.poseTurn span{color:var(--text-3)}.posePlaces input{width:100%;padding:6px 4px;font:var(--t-sm) var(--font-num)}
 .poseTurn{display:grid;grid-template-columns:minmax(0,1fr) repeat(4,38px);gap:3px;align-items:center}.poseTurn button{padding:4px 0;font:var(--t-xs) var(--font-num)}.poseKeys{color:var(--text-3)}
-body.touch .poseTurn{grid-template-columns:minmax(0,1fr) repeat(4,42px)}
+body.touch .poseTurn{grid-template-columns:minmax(0,1fr) repeat(4,44px)}
 body.touch .poseKeys{display:none}body.touch .poseTurn button{min-height:44px}
 body:not(.flying) #stageDock:not(:has(.stageStackRow)){display:none}
 #buildSteps{position:absolute;z-index:3;bottom:calc(var(--edge-b) + 52px);left:calc(var(--edge-l) + var(--lib-w) + var(--s2));display:flex;gap:2px;padding:3px;background:var(--surface-panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-panel)}body.library-closed #buildSteps{left:var(--edge-l)}
@@ -794,7 +794,7 @@ body.touch #flightResult{box-sizing:border-box;max-height:calc(100dvh - var(--ba
 @media (orientation:landscape) and (max-height:500px){
   body.touch #flightResult{width:min(740px,calc(100vw - 24px));padding:var(--s3) var(--s4)}
   body.touch #flightResult p{margin:0;line-height:1.5}
-  body.touch #flightResult dl{display:flex;justify-content:space-between;gap:12px;margin:4px 0;padding:4px 0}
+  body.touch #flightResult dl{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;margin:4px 0;padding:4px 0}
   body.touch #flightResult dt{white-space:nowrap}
   body.touch #flightResult dd{font-size:var(--t-sm)}
   body.touch #flightResult .wishes{gap:2px;margin:4px 0}
@@ -803,13 +803,13 @@ body.touch #flightResult{box-sizing:border-box;max-height:calc(100dvh - var(--ba
 @media(prefers-reduced-motion:reduce){body #flightResult{animation:none}}
 /* The flow owner's goal line (#flightGoal) on a phone: under the status chips at the left, clear of the
    stage box, and out of the way of an open sheet. */
-body.touch #flightGoal{top:calc(var(--bar-h) + 44px);left:var(--edge-l);right:auto;transform:none;max-width:calc(100vw - 164px - var(--edge-l));padding:4px 10px;font-size:13px;line-height:1.35;flex-wrap:wrap;border-radius:var(--r-md)}
+body.touch #flightGoal{top:calc(var(--bar-h) + 44px + var(--chips-more,0px));left:var(--edge-l);right:auto;transform:none;max-width:calc(100vw - 164px - var(--edge-l));padding:4px 10px;font-size:13px;line-height:1.35;flex-wrap:wrap;border-radius:var(--r-md)}
 /* Landscape: a narrow block at the top left (the words, the button under them), off the pad and the craft. */
 @media (orientation:landscape){body.touch #flightGoal{max-width:min(266px,calc(100vw - 164px - var(--edge-l)))}}
 /* An offer or a goal that was taken has a cross: in its corner upright, and lying down all of it in one row. */
 @media (orientation:portrait){
   body.touch #flightGoal:has(.leave:not([hidden]))>span:first-child{padding-right:36px}
-  body.touch #flightGoal .leave{position:absolute;top:0;right:0;min-width:44px;min-height:40px}
+  body.touch #flightGoal .leave{position:absolute;top:0;right:0;min-width:44px;min-height:44px}
 }
 @media (orientation:landscape){
   html body.touch #flightGoal:has(.leave:not([hidden])){max-width:calc(100vw - 164px - var(--edge-l));flex-wrap:nowrap}
@@ -2600,3 +2600,64 @@ body.touch .gaugeCell .fuelGauge{grid-column:1 / -1;margin:1px 0 0}
   body.touch #flightReadouts{align-items:flex-start}
   body.touch:has(#autopilotBar:not([hidden],.onMap)) #gauges{grid-template-columns:118px 124px;gap:0 14px;padding:2px 7px 5px}
 }
+/* ── On a phone (u15) ── */
+/* No words, no gap before the first button. */
+#flightGoal>span:first-child:empty{display:none}
+@media (orientation:portrait){
+  /* With a cross in the corner the words have a row of their own, and the buttons the next. */
+  body.touch #flightGoal:has(.leave:not([hidden]))>span:first-child{flex:1 0 100%;box-sizing:border-box;min-height:36px}
+  body.touch #flightGoal:has(>#tetherGo:not([hidden]))>button{padding-inline:7px}
+  body.touch #flightGoal>#tetherMore{order:1}
+  body.touch #flightGoal>#tetherGo{order:2}
+}
+@media (orientation:landscape){
+  /* The ship that parts has three buttons: in one row, or the figures under them lie on the stick. */
+  html body.touch #flightGoal:has(:is(#tetherGo,#tetherMore):not([hidden])){max-width:calc(100vw - 164px - var(--edge-l));flex-wrap:nowrap}
+}
+/* A low screen: the answers to a long question stand before its details, or nobody sees that there are any. */
+@media (max-height: 500px) {
+  #modalBody:has(>.choiceActions):has(>p:nth-of-type(4)) {
+    display: flex;
+    flex-direction: column;
+  }
+  #modalBody:has(>.choiceActions):has(>p:nth-of-type(4))>p:nth-of-type(n+2) {
+    order: 2;
+  }
+  #modalBody:has(>.choiceActions):has(>p:nth-of-type(4))>.choiceActions {
+    order: 1;
+    margin-top: var(--s2);
+  }
+}
+body.touch #library .partcard:has(.wheelWord) strong{-webkit-line-clamp:1}
+body.touch .choiceActions button{min-height:44px}
+body.touch :is(#orbitMore,#orbitTake){min-height:44px}
+body.touch:not(.flying) .stagePerformance span{white-space:normal}
+/* On a low desktop screen the list of keys comes down to the console: the word about the brake stands beside it. */
+@media(max-width:1500px){body:not(.touch) #brakeNote{left:150px;width:max-content}}
+@media (orientation:portrait){
+  /* The step and its arrow share a row, the step's words in two lines if need be. */
+  body.touch #flightGoal:has(>.more.bare:not([hidden]))>button:not(.more,.leave,.take){flex:1 1 96px;min-width:0}
+  body.touch #flightGoal>.more.bare{flex:none;padding:2px 8px}
+}
+@media (max-height:500px){
+  #modal{padding-block:var(--s3)}
+  #modalBody p{margin-block:var(--s1)}
+  #modalBody>.choiceActions{margin-top:var(--s2);gap:6px}
+}
+/* (With its sign the word runs out of the button.) */
+html[lang=en] body.touch #flightSystems:not([open])>summary::before{display:none}
+html[lang=en] body.touch:not(.flying) .stageStackIcons small{font-size:11px;letter-spacing:-.03em}
+/* The smallest: what the autopilot's bar or the keys of the RCS need of the screen, the two gauges and the line leave to them. */
+@media (orientation:landscape) and (max-height:385px){
+  body.touch:has(#autopilotBar:not([hidden],.onMap)) #gauges{display:none}
+  html body.touch.flying:has(.touchRcs:not([hidden])) #flightGoal:not([hidden]){left:calc(var(--edge-l) + 156px);max-width:calc(100vw - 320px - var(--edge-l))}
+}
+@media (orientation:portrait) and (max-height:760px){
+  body.touch.flying:has(:is(.touchRcs:not([hidden]),#autopilotBar:not([hidden],.onMap))) #gauges{display:none}
+}
+/* The directions of the SAS are as wide as the smallest screen: the stages come back when they close. */
+@media (orientation:portrait) and (max-width:400px){body.touch.flying:has(.navpanel.touchSasOpen) #stageDock{visibility:hidden}}
+/* Held sideways the stages begin at the height of the chips: those stop before them, in a second row if need be. */
+@media (orientation:landscape){body.touch.flying #flightStatusBar{max-width:calc(100vw - 156px - var(--edge-l) - var(--edge-r))}}
+@media (orientation:landscape){body.touch #library .partcard:has(.wheelWord) img{height:28px}}
+@media (orientation:landscape) and (max-width:800px){html[lang=en] body.touch .mapElements{column-gap:8px;font-size:11.5px;letter-spacing:-.02em}html[lang=en] body.touch .mapElements :is(small,b,dt,dd,span){font-size:inherit}}

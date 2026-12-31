@@ -47,7 +47,14 @@ function standsOnEnd(parts: readonly Commander[], catalog: PartCatalog): boolean
   const core = parts.find(p => definition(p, catalog)?.commandFrame === 'legacy-auto');
   return !has(d => d.wing) && !!core && inStack(core, parts, catalog);
 }
+/**
+ * An aircraft that electricity pulls: mostly one that a probe or a pod made for rockets commands, on a world without oxygen,
+ * and with a rocket for its take-off at times. It flies level all the same.
+ */
+const isElectricAircraft = (parts: readonly Commander[], catalog: PartCatalog): boolean =>
+  parts.some(p => definition(p, catalog)?.motor) && parts.some(p => definition(p, catalog)?.wing);
 export function usesAxialControls(parts: readonly Commander[], catalog: PartCatalog): boolean {
+  if (isElectricAircraft(parts, catalog)) return false;
   const definitions = parts.flatMap(p => definition(p, catalog) ?? []);
   // Preserve the existing priority when several command parts share a vessel.
   return (
@@ -91,7 +98,12 @@ export function instrumentRotation(parts: Part[], axial: boolean, catalog: PartC
   if (!primary) return rotation;
   rotation.setFromEuler(new Euler(...primary.r));
   const frame = definition(primary, catalog)?.commandFrame;
-  if (frame === 'forward') {
+  // (Such an aircraft carries its probe lying in its body as a rule, as a cockpit would.)
+  const lies =
+    frame !== 'forward' &&
+    isElectricAircraft(parts, catalog) &&
+    Math.abs(new Vector3(0, 1, 0).applyQuaternion(rotation).y) < 0.7;
+  if (frame === 'forward' || lies) {
     // The standard cockpit mounting has local +Y toward the nose and local -X to starboard.
     rotation.multiply(new Quaternion().setFromEuler(new Euler(Math.PI / 2, Math.PI, 0)).invert());
     if (axial) rotation.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2));

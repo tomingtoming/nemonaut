@@ -33,6 +33,7 @@ const load = name => import(pathToFileURL(path.join(dist, name + '.js')).href);
 /** One saved game: `crafts` depart one after the other, the last one is flown; `then` works on the flight. */
 async function world(crafts, then) {
   await load('sample-craft');
+  await load('light-ship');
   const {preset} = await load('catalog'),
     {launchWorld} = await load('world-operations'),
     {worldFromFlight, flightFromWorld} = await load('world-save'),
@@ -81,6 +82,7 @@ const WORLDS = {
       }
     ),
   jet: () => world([['sport-jet', 'スポーツ機', 'runway']]),
+  electric: () => world([['electric-plane', '電動機', 'runway']]),
   air: () => world([['transport', '大型輸送機', 'drop']]),
   rover: () => world([['scout-rover', '探検車', 'land']], f => steps(f, 5)),
   ship: () => world([['research-ship', '調査船', 'water']], f => steps(f, 5)),
@@ -114,6 +116,18 @@ const WORLDS = {
         f.stageNext();
         f.throttle = 0;
         steps(f, 10);
+      }
+    ),
+  // A craft that parts at its winch ring, high over home, with another one near it.
+  tether: () =>
+    world(
+      [
+        ['space-tug', '軌道タグ', 'orbit'],
+        ['light-ship', '光で進む船 1号', 'orbit']
+      ],
+      f => {
+        f.throttle = 0;
+        steps(f, 2);
       }
     ),
   // A few seconds before the ground.
@@ -180,6 +194,28 @@ const noCard = async h => {
   if (await h.page.evaluate(() => !!document.querySelector('.mapVesselCard:not([hidden])')))
     await h.page.keyboard.press('Escape');
 };
+/** One of the buttons over the parts library, with its filters. */
+const shelf = name => ({
+  ...hall(
+    h => h.press(`#categories [data-shelf="${name}"]`),
+    h => h.press('#categories button')
+  )
+});
+/** A world as the target of the flight. */
+const bound = (id, run = () => {}, undo) =>
+  flying(
+    'orbit',
+    async h => {
+      await h.page.evaluate(async id => {
+        const {targetWorld} = await import('./target-choice.js'),
+          {orbitingById} = await import('./bodies.js');
+        targetWorld(orbitingById(id));
+      }, id);
+      await h.wait(2500);
+      await run(h);
+    },
+    undo
+  );
 const panel = i =>
   mapped(async h => {
     await noCard(h);
@@ -382,6 +418,7 @@ const STATES = {
       h => h.press('#returnCamera')
     ),
     runway: flying('jet'),
+    electric: flying('electric'),
     gearInAir: flying('air'),
     returnWindow: flying(
       'air',
@@ -397,6 +434,60 @@ const STATES = {
       h => h.press('#openDocking'),
       h => h.closeWindows()
     ),
+    boundMoon: bound('moon'),
+    boundPlanet: bound('oboro'),
+    wayList: bound(
+      'azuki',
+      h =>
+        h.page.evaluate(() =>
+          [...document.querySelectorAll('#flightGoal button')].find(b => b.textContent.includes('▾')).click()
+        ),
+      h => h.page.keyboard.press('Escape')
+    ),
+    tetherWhole: flying('tether', h => h.wait(1500)),
+    tetherList: flying(
+      'tether',
+      h => h.press('#tetherMore'),
+      h => h.page.keyboard.press('Escape')
+    ),
+    tetherTurning: flying('tether', async h => {
+      await h.press('#tetherGo');
+      await h.wait(500);
+      await h.page.evaluate(async () => {
+        const {state} = await import('./app-state.js'),
+          {tetherReading} = await import('./tether.js');
+        for (let i = 0; i < 60 * 900 && tetherReading(state.flight)?.phase !== 'steady'; i++) {
+          state.worldRuntime.step(1 / 60, {});
+          if (i % 3000 === 0) await new Promise(done => setTimeout(done, 30));
+        }
+      });
+      await h.wait(1500);
+    }),
+    // The grains of the flown craft go off: nothing is left of it, nor of the other one.
+    blast: flying('tether', async h => {
+      await h.page.evaluate(async () => {
+        const {state} = await import('./app-state.js'),
+          {recordFailure} = await import('./failure-events.js'),
+          f = state.flight,
+          tank = f.parts.find(p => p.type === 'kompeitoTank');
+        recordFailure(f, tank, 'thermal', {position: f.pos.clone()});
+      });
+      await h.page.waitForFunction(
+        () =>
+          !!document.querySelector('#modal[open]') ||
+          document.getElementById('flightResult')?.hidden === false,
+        null,
+        {timeout: 60000}
+      );
+      await h.wait(900);
+    }),
+    blastResult: flying('tether', async h => {
+      await h.page.keyboard.press('Escape');
+      await h.page.waitForFunction(() => document.getElementById('flightResult')?.hidden === false, null, {
+        timeout: 60000
+      });
+      await h.wait(700);
+    }),
     result: flying('falling', async h => {
       await h.page.waitForFunction(() => document.getElementById('flightResult')?.hidden === false, null, {
         timeout: 90000
@@ -465,6 +556,10 @@ const STATES = {
   workshop: {
     hall: hall(),
     hallMessage: hall(say),
+    shelfBody: shelf('胴体・タンク'),
+    shelfRocket: shelf('ロケット'),
+    shelfWing: shelf('翼'),
+    shelfShip: shelf('船・潜水艦'),
     trayLow: {
       touch: true,
       ...hall(
@@ -830,7 +925,7 @@ function look([touch, target]) {
       }
       // Its own control or cell ends before the word does.
       const cell = e.closest(
-          'button,summary,label,output,small,b,strong,span,p,dt,dd,dl,td,th,li,legend,fieldset,section,h2,h3,div'
+          'button,summary,label,output,small,b,strong,em,span,p,dt,dd,dl,td,th,li,legend,fieldset,section,h2,h3,div'
         ),
         c = cell?.getBoundingClientRect(),
         s = cell && getComputedStyle(cell);
@@ -974,6 +1069,7 @@ for (const lang of langs)
             await page.evaluate(game => {
               localStorage.setItem('nemonaut-game-v1', game);
               localStorage.setItem('nemonaut-handedness-told', '1');
+              localStorage.setItem('nemonaut-kompeito', '1');
             }, game);
             await page.goto(origin + '?metrics=off');
             await page.waitForFunction(

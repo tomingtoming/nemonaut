@@ -12,6 +12,7 @@ import {runwayApproach, RUNWAY} from './runway-navigation.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
 import {spec} from './catalog.js';
+import {isElectric} from './electric-motor.js';
 import {flapSetting, partRotation} from './aero.js';
 import {wingSections} from './wing-section.js';
 import {takeoffStabilizer} from './landing-trim.js';
@@ -286,6 +287,9 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
         return this.cruiseCommands(f, dt);
       }
     }
+    // What electricity pulls has little to spare, and less as the charge goes: it climbs as its speed allows.
+    if (['climb', 'capture'].includes(this.phase) && f.parts.some(isElectric))
+      targetPitch = Math.min(targetPitch, clamp(12 - (clean * 1.35 - speed) * 1.5, 0, 12));
     f.sas = false;
     f.trim = 0;
     f.brake = false;
@@ -306,6 +310,12 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
     if (this.integral && (Math.abs(raw) < 1 || error * raw < 0))
       this.pitchBias = clamp(this.pitchBias + error * 0.08 * dt, -0.6, 0.6);
     this.commands = {pitch: clamp(error * 0.2 + pitchRate * 0.12 + this.pitchBias, -1, 1)};
+    // Its climb lasts minutes: nothing keeps the wings level by itself for so long.
+    if (!f.telemetry.contacts && f.parts.some(isElectric)) {
+      const bank = Math.asin(clamp(new T.Vector3(1, 0, 0).applyQuaternion(f.q).dot(up), -1, 1));
+      this.commands.roll = clamp(-4 * bank - 1.5 * omega.z, -1, 1);
+      this.commands.yaw = clamp(-1.5 * omega.y, -1, 1);
+    }
     if ((this.phase === 'roll' || this.phase === 'rotate') && f.telemetry.contacts) {
       const runway = runwayApproach(center, f.universalTime, '09', f.vel);
       if (runway) {
@@ -359,7 +369,9 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
       const inverse = f.q.clone().invert(),
         local = new T.Vector3(error.x, error.y, error.z).applyQuaternion(inverse);
       const rate = f.omega.clone().sub(surfaceAngularVelocity()).applyQuaternion(inverse);
-      const lateralBias = (this.lateralBias ??= new T.Vector3());
+      const lateralBias = (this.lateralBias ??= new T.Vector3()),
+        // (Long wings roll slowly: what adds up over that time would swing them past the level, to and fro.)
+        adds = f.parts.some(isElectric) ? 0.08 : 0.8;
       for (const [name, axis] of [
         ['yaw', 'y'],
         ['roll', 'z']
@@ -367,7 +379,7 @@ export class TakeoffPrototype<G extends PitchGuidance = CruisePilot> {
         const base = local[axis] * 4 - rate[axis] * 1.5,
           raw = base + lateralBias[axis];
         if (Math.abs(raw) < 1 || Math.sign(local[axis]) !== Math.sign(raw))
-          lateralBias[axis] = clamp(lateralBias[axis] + local[axis] * 0.8 * dt, -0.8, 0.8);
+          lateralBias[axis] = clamp(lateralBias[axis] + local[axis] * adds * dt, -0.8, 0.8);
         commands[name] = clamp(base + lateralBias[axis], -1, 1);
       }
     }

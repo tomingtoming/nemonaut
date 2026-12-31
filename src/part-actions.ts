@@ -1,3 +1,4 @@
+import {motorsHeld} from './electric-motor.js';
 import {angularMomentum, angularVelocity} from './angular-momentum.js';
 import {engineMedium, type MediumFlight} from './engine-medium.js';
 import {usesTankPropellant, fuelNetworks, type FuelNetworks} from './resources.js';
@@ -206,7 +207,7 @@ export function engineState(f: PartActionFlight | null | undefined, id: string):
           ? '推力上限 0%'
           : d.thrustMedium === 'air' && medium.submersion >= 1
             ? '吸気口が水没'
-            : d.thrustMedium === 'air' && medium.oxygen <= 0
+            : d.thrustMedium === 'air' && (d.motor ? medium.density : medium.oxygen) <= 0
               ? medium.density > 0
                 ? '酸素なし'
                 : '大気なし'
@@ -214,10 +215,14 @@ export function engineState(f: PartActionFlight | null | undefined, id: string):
                 ? '水中でのみ作動'
                 : usesTankPropellant(p) && fuel <= 0
                   ? '燃料供給なし'
-                  : (f.engineThrust.get(id) || 0) > 0
-                    ? d.thrustMedium === 'water'
-                      ? '推進中'
-                      : '燃焼中'
-                    : '推力待ち';
+                  : d.motor && motorsHeld(f.engineThrust)
+                    ? '電気が足りない'
+                    : (f.engineThrust.get(id) || 0) > 0
+                      ? d.motor
+                        ? '回転中'
+                        : d.thrustMedium === 'water'
+                          ? '推進中'
+                          : '燃焼中'
+                      : '推力待ち';
   return {active, status, enabled: canControl(f) && (!failed || active)};
 }

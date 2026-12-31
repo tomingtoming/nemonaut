@@ -97,9 +97,11 @@ const OF: Record<
   liquid: {name: 'engine-liquid', gain: 0.48, rise: 0.05, fall: 0.1},
   solid: {name: 'engine-solid', gain: 0.52, rise: 0.05, fall: 0.35},
   jet: {name: 'jet', gain: 0.5, rise: 0.9, fall: 0.7},
-  propeller: {name: 'propeller', gain: 1, rise: 0.25, fall: 0.35}
+  propeller: {name: 'propeller', gain: 1, rise: 0.25, fall: 0.35},
+  // (The blades alone, without the beat of an engine: softer and higher.)
+  electric: {name: 'propeller', gain: 0.55, rise: 0.4, fall: 0.6}
 };
-const KINDS = ['liquid', 'solid', 'jet', 'propeller'] as const;
+const KINDS = ['liquid', 'solid', 'jet', 'propeller', 'electric'] as const;
 
 /** The steady sounds of a flight, the loudest first. */
 export function steadyMix(h: Hearing): Steady[] {
@@ -125,10 +127,13 @@ export function steadyMix(h: Hearing): Steady[] {
       rated = Math.max(rated, e.rated);
       delivered = Math.max(delivered, e.thrust / Math.max(1, e.rated));
     }
-    if (!mine.length) continue;
+    // (One sound for both kinds of propeller.)
+    if (!mine.length || found.some(s => s.name === of.name)) continue;
     const own = thrustLevel(mine.filter(e => e.own).reduce((n, e) => n + e.thrust, 0)),
       // Great engines are deeper than small ones, and one that is throttled down a little deeper again.
-      rate = clamp((250e3 / Math.max(1e3, rated)) ** 0.07, 0.82, 1.25) * (0.93 + 0.07 * clamp(delivered));
+      rate =
+        clamp((250e3 / Math.max(1e3, rated)) ** 0.07, 0.82, 1.25) *
+        (kind === 'electric' ? 0.85 + 0.45 * clamp(delivered) : 0.93 + 0.07 * clamp(delivered));
     inHull = Math.hypot(inHull, own);
     found.push({
       name: of.name,

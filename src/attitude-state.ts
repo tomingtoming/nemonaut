@@ -18,6 +18,7 @@ import {noseOff} from './node-timing.js';
 import {formatDuration} from './orbit-plan.js';
 import type {Prompt} from './flight-prompt.js';
 import {powerTotals} from './power.js';
+import {motorDemand, motorsHeld, RESERVE} from './electric-motor.js';
 import {powerReport} from './power-report.js';
 import type {SpeedMode} from './speed-frame.js';
 import {bodyAir} from './planet.js';
@@ -110,7 +111,10 @@ function battery(f: Flight, known: Memory | undefined): BatteryReading | null {
   const share = capacity ? stored / capacity : 0,
     // Out until there is a little in store again: at the edge it would flicker with every sample.
     empty = capacity ? share < (before?.empty ? 0.02 : 0.002) : (f.telemetry.power?.ratio ?? 1) < 0.99,
-    left = rate < 0 && stored > 0 ? stored / -rate : null;
+    // Electric propellers leave the last of it; once they live on what is made there is no end to tell.
+    kept = motorDemand(f.engineThrust) > 0 ? RESERVE * capacity : 0,
+    left =
+      rate < 0 && stored > kept && !(kept && motorsHeld(f.engineThrust)) ? (stored - kept) / -rate : null;
   // Once low it stays so until the charge lasts clearly longer.
   const low = share < 0.2 || (left !== null && left < (before?.low ? 240 : 120));
   return {

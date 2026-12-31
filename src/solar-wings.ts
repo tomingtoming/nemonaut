@@ -3,6 +3,7 @@
 // power, and its mass, its collider and its drag are those of the pack at its root. Opening it in flight keeps the
 // craft's momentum, as gear and cargo doors do. The air does not break an open wing: windWarning() says so instead
 // of doing it. The measures are those of the models (generate_hero_fittings.py solar()). Pure: no DOM.
+import type {PartShape} from './shape.js';
 import * as T from 'three';
 import {angularMomentum, angularVelocity} from './angular-momentum.js';
 import {PARTS, type PartVector} from './catalog.js';
@@ -10,6 +11,8 @@ import {PARTS, type PartVector} from './catalog.js';
 export interface SolarPart {
   type: string;
   solarOpen?: boolean;
+  /** A wing with cells on its upper side (shape-spec.ts). */
+  shape?: PartShape;
 }
 /** Seconds for a wing to open or fold on screen. */
 export const SOLAR_TRAVEL_TIME = 6;
@@ -60,12 +63,13 @@ export function wingAngles(type: string, open: number): {yoke: number; panels: n
 
 /**
  * The way the cells of a panel look (craft axes turned by `q`). An open wing turns about its own boom, its local X, as
- * near to the sun as that takes it, from whichever side the sun shines; a panel fixed on a deck looks along its Z. A
+ * near to the sun as that takes it, from whichever side the sun shines; a panel fixed on a deck looks along its Z, and a
+ * wing with cells the way its upper side does. A
  * function of attitude and sun alone: nothing is kept, so it holds under warp and for craft nobody looks at.
  */
 export function panelNormal(p: SolarPart & {r: PartVector}, q: T.Quaternion, sun: T.Vector3): T.Vector3 {
   const turn = q.clone().multiply(new T.Quaternion().setFromEuler(new T.Euler(...p.r))),
-    own = new T.Vector3(0, 0, 1).applyQuaternion(turn);
+    own = new T.Vector3(0, 0, p.shape?.kind === 'wing' ? p.shape.hand : 1).applyQuaternion(turn);
   if (!foldsUp(p.type) || isFolded(p)) return own;
   const boom = new T.Vector3(1, 0, 0).applyQuaternion(turn),
     toward = sun.clone().addScaledVector(boom, -boom.dot(sun));

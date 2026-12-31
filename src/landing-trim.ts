@@ -3,6 +3,7 @@
 import * as T from 'three';
 import {spec} from './catalog.js';
 import {partRotation, partCenter, aeroPoint, craftSurfaceForces, controlDeflection} from './aero.js';
+import {isElectric, motorThrust} from './electric-motor.js';
 import {engineMaxThrust, fuelNetworks, thrustLapse, thrustMachFactor} from './resources.js';
 import {bodyDrag, type BodyAerodynamics} from './body-drag.js';
 import {wingAspects, type WingSurface} from './wing-aspect.js';
@@ -174,19 +175,21 @@ export function trimForces(
   // The air-breathing engines that can fire, with their thrust at full throttle.
   const engines: {id: string; force: T.Vector3; torque: T.Vector3}[] = [];
   for (const group of fuelNetworks(f.parts).groups) {
-    if (!group.tanks.some(p => (f.fuel.get(p.id) || 0) > 0)) continue;
-    for (const p of group.engines) {
+    const fed = group.tanks.some(p => (f.fuel.get(p.id) || 0) > 0);
+    for (const p of [...(fed ? group.engines : []), ...group.parts.filter(isElectric)]) {
       if (spec(p).thrustMedium !== 'air' || !f.active.has(p.id)) continue;
       const engine = new T.Vector3(0, 1, 0)
         .applyQuaternion(partRotation(p))
         // A turbofan's thrust falls with Mach even on the approach (resources.ts thrustMachFactor): take it at
         // the speed of sound of air near the ground.
         .multiplyScalar(
-          (engineMaxThrust(p) *
-            thrustLapse(p.type, speed) *
-            thrustMachFactor(p.type, speed / 340) *
-            density) /
-            1.225
+          isElectric(p)
+            ? motorThrust(p, 1, {density, airspeed: speed, soundSpeed: 340}).thrust
+            : (engineMaxThrust(p) *
+                thrustLapse(p.type, speed) *
+                thrustMachFactor(p.type, speed / 340) *
+                density) /
+                1.225
         );
       engines.push({id: p.id, force: engine, torque: partCenter(p).sub(f.stats.com).cross(engine)});
     }

@@ -181,7 +181,7 @@ function surroundings(flight: Flight): Surroundings {
     most = 0;
   for (const p of flight.parts) {
     const d = spec(p);
-    if (!d.thrust || d.thrustMedium === 'water') continue;
+    if (!d.thrust || d.thrustMedium === 'water' || d.motor) continue;
     most += d.thrust;
     thrust += flight.engineThrust.get(p.id) ?? 0;
   }

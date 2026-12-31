@@ -104,7 +104,8 @@ test('Every thrust part burns and gauges fuel as its family did before thrustMed
   // (tests/solid-motor.test.mjs). An airscrew at rest is an air-breathing engine like the jets.
   for (const [type, saved] of Object.entries(PARTS).filter(
     // (Nor does a light drive burn what they burn: tests/light-parts.test.mjs.)
-    ([, d]) => d.thrust > 0 && !d.solidMotor && !d.grains
+    // (An electric propeller burns nothing: tests/electric-motor.test.mjs.)
+    ([, d]) => d.thrust > 0 && !d.solidMotor && !d.grains && !d.motor
   )) {
     // Frozen pre-migration families: the expected calculation must not read thrustMedium.
     const air = [

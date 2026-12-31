@@ -3,6 +3,7 @@
 // and replacing the flight after docking (kept separate from switchVessel: it does not select the vessel
 // through the fleet and does not notify). Calls up into app.ts through app-hooks. No import-time side effects.
 import {partedText} from './tether.js';
+import {carryScars} from './scorch.js';
 import {playerName} from './player-name.js';
 import {isGone} from './gone.js';
 import {noteSince} from './test-flight.js';
@@ -139,7 +140,7 @@ export function startFlight(restored: Flight | null = null) {
   showCoastBlocker(null);
   for (const p of state.parts) {
     // A screw has no visible exhaust: neither the water screws nor the airscrews (thrust falling with airspeed).
-    if (spec(p).thrust && spec(p).thrustMedium !== 'water' && !spec(p).thrustLapseSpeed) {
+    if (spec(p).thrust && spec(p).thrustMedium !== 'water' && !spec(p).thrustLapseSpeed && !spec(p).motor) {
       const object = partObject(p.id),
         flame = createEnginePlume(spec(p), !!object.userData.gimbal);
       const target = object.userData.gimbal || object;
@@ -200,6 +201,7 @@ export function switchVessel(target: Flight) {
       panel.stop('機体の切り替え');
     releaseFlightEffects();
     releaseBand();
+    carryScars(currentFlight(), next);
     state.flight = next;
     noteSince(
       state.lastLaunch,
@@ -324,6 +326,7 @@ export function refreshDockedFlight(next: Flight) {
   keys.clear();
   releaseFlightEffects();
   releaseBand();
+  if (state.flight) carryScars(state.flight, next);
   state.flight = next;
   state.parts = structuredClone(next.parts);
   hooks.rebuild();

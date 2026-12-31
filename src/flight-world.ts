@@ -12,6 +12,7 @@ import {
   MOON_NOISE_FRAME,
   SOLID_EDGES,
   moonMaterial,
+  scorchGround,
   setMoonCap,
   setMoonRelief,
   setSurfacePatch,
@@ -33,6 +34,10 @@ import {RUNWAY} from './runway-navigation.js';
 import {launchSiteOrientation, surfaceOrientation} from './surface-frame.js';
 import {state} from './app-state.js';
 import {idleWork} from './idle-work.js';
+import {ScorchView} from './scorch-view.js';
+import {usesGrains} from './light-drive.js';
+import {fleet} from './fleet.js';
+import type {Flight} from './core.js';
 import {currentFlight, flightCenter} from './current-flight.js';
 import {sceneCore, mat, mainRenderQuality} from './scene.js';
 import {assets} from './asset-loader.js';
@@ -234,6 +239,7 @@ function* worldStages(time: number): Generator<void, void, void> {
   disposeVisuals(testWorld);
   testWorld.clear();
   groundFacilities = new T.Group();
+  scorch = null;
   testWorld.add(groundFacilities);
   const tier = mainRenderQuality().tier;
   planetMaterial = surfaceMaterial({tier, globe: true});
@@ -337,12 +343,56 @@ export const warmFlightWorld = (): void => {
   warmLandMask();
   warmFlightWoods();
 };
+/** The marks that grains have left on home (scorch-view.ts); made with the world. */
+let scorch: ScorchView | null = null;
+/** Nearer than this to the centre (m), grains aboard could reach it. */
+const REACHES = 2e5;
+const carriesGrains = (f: Flight): boolean =>
+  fleet(f).some(v => v.parts.some(p => usesGrains(p) && (v.fuel.get(p.id) ?? 0) > 0));
+let grainParts: Flight['parts'] | null = null,
+  grainsAboard = false;
+function markScorch(f: Flight): void {
+  // (The campus comes into the world a piece at a time.)
+  if (campus !== 'added') return;
+  if (grainParts !== f.parts) {
+    grainParts = f.parts;
+    grainsAboard = carriesGrains(f);
+  }
+  const {tier} = mainRenderQuality();
+  scorch ??= new ScorchView(
+    groundFacilities,
+    tier,
+    objects => {
+      const {pipeline, camera, scene} = sceneCore(),
+        group = new T.Group();
+      for (const o of objects) group.add(o);
+      return pipeline.compileAsync(group, camera, scene);
+    },
+    {
+      burn: burnt => {
+        for (const material of [planetMaterial, patchMaterial]) scorchGround(material, burnt);
+      },
+      ahead: () =>
+        [
+          {like: planetGlobe, material: surfaceMaterial({tier, globe: true})},
+          {like: surfacePatch, material: surfaceMaterial({tier, relief: true})}
+        ].map(({like, material}) => {
+          scorchGround(material, true);
+          const mesh = new T.Mesh(like.geometry, material);
+          mesh.receiveShadow = like.receiveShadow;
+          return mesh;
+        })
+    }
+  );
+  scorch.update(f, grainsAboard && f.pos.distanceTo(center) < PLANET.radius + REACHES);
+}
 export function updateWorldGeometry() {
   const fl = currentFlight(),
     o = fl.orbit || bodyOrbitState(flightCenter(), fl.vel, fl.universalTime);
   placeMoons(fl.universalTime);
   groundFacilities.quaternion.copy(surfaceOrientation(fl.universalTime));
   groundFacilities.position.copy(center);
+  markScorch(fl);
   const up = bodyUp(fl.pos, fl.universalTime);
   // The cap of the body the craft belongs to follows the craft; that body's globe steps aside under it,
   // and is not drawn at all while the cap reaches past the eye's horizon (low and near the craft).

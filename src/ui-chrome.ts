@@ -25,6 +25,8 @@ import {flightPrompt, flightAlerts} from './flight-prompt.js';
 import {heatClock, hotGround} from './heat-clock.js';
 import {soundingAlert} from './sounding-text.js';
 import {hasPoweredWheel} from './vessel-controls.js';
+import {powerTotals} from './power.js';
+import {isElectric, motorDemand, motorsHeld} from './electric-motor.js';
 import {generatorOf} from './grain-power.js';
 import {fuelLeft} from './light-drive.js';
 import {flightGuidePrompt, hasDriven, noneFed} from './flight-flow-ui.js';
@@ -328,16 +330,26 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       landed: f.landed,
       crashed: f.crashed,
       thrust,
-      fuelRatio: fuelLeft(f),
+      // (A propeller on electricity goes on when a rocket for the start is empty.)
+      fuelRatio: f.parts.some(p => isElectric(p) && f.active.has(p.id)) ? 1 : fuelLeft(f),
       heat: said ? 'ok' : (f.heat?.state ?? 'ok'),
       clock: said ? null : clock,
       entry: entryHeat(f),
       // Where the strip has room the electricity has its own cell beside the fuel.
       battery: hangsFromChute(f) || document.getElementById('powerCell')?.offsetWidth ? null : charge,
       drain:
-        charge?.draining && !hangsFromChute(f) && !f.landed && !f.telemetry.groundContact
+        // (That a propeller takes it is no news: beside it stands how long it lasts.)
+        charge?.draining &&
+        !(motorDemand(f.engineThrust) > 1) &&
+        !hangsFromChute(f) &&
+        !f.landed &&
+        !f.telemetry.groundContact
           ? drainText(powerReport(f), f.telemetry.power?.generation ?? 0, touch)
           : '',
+      starved: !f.crashed && motorsHeld(f.engineThrust),
+      sunFed:
+        !generatorOf(f)?.hot &&
+        (f.telemetry.power?.generation ?? 0) > Math.max(1, 0.8 * motorDemand(f.engineThrust)),
       heldBack: !!charge && charge.stored < 0.95 * charge.capacity && !!generatorOf(f)?.hot,
       wind: windTooStrong(
         f.parts,
@@ -376,18 +388,31 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
     const touch = body.classList.contains('touch'),
       thrust = f.parts.some(p => spec(p).thrust);
     const burning = thrust ? burningStageFuel(f.parts, f.fuel, f.active, f.stage) : null,
-      percent = burning?.capacity ? Math.round((burning.remaining / burning.capacity) * 100) : -1;
+      // (A phone has no cell for the electricity: a craft that burns nothing has it here.)
+      power = touch && !burning ? powerTotals(f.parts, f.charge) : null,
+      percent = burning?.capacity
+        ? Math.round((burning.remaining / burning.capacity) * 100)
+        : power?.capacity
+          ? Math.round((power.stored / power.capacity) * 100)
+          : -1;
     setText(
       fuelLabel,
       !burning
-        ? '燃料'
+        ? power?.capacity
+          ? '電力'
+          : '燃料'
         : burning.outer !== null
           ? touch
             ? '外側燃料'
             : '外側タンク'
           : (touch ? '段' : '段 ') + String(burning.stage).padStart(2, '0') + ' 燃料'
     );
-    setTitle(fuelCell, fuelTitle(burning?.outer ?? null));
+    setTitle(
+      fuelCell,
+      !burning && f.parts.some(isElectric)
+        ? '電動プロペラは燃料を使いません。となりの電力で飛びます'
+        : fuelTitle(burning?.outer ?? null)
+    );
     if (signatureChanged(fuelCell, String(percent))) {
       fuelValue.textContent = percent < 0 ? '—' : String(percent);
       fuelFill.style.transform = 'scaleX(' + Math.max(0, percent) / 100 + ')';

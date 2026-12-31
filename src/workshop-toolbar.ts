@@ -121,6 +121,8 @@ const HORIZONTAL_EXAMPLES: readonly string[] = [
   'sport-jet',
   'regional-twin',
   'heavy-lifter',
+  'electric-plane',
+  'solar-glider',
   'scout-rover',
   'research-ship',
   'research-sub',

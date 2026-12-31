@@ -7,12 +7,13 @@ import {bodyState} from './celestial.js';
 import type {Flight, FlightPart} from './core.js';
 import {readFlown} from './flown.js';
 import {ADDED_LIGHT} from './glow-blend.js';
+import {CLOUD} from './cloud-air.js';
 import {bandFrame, halfWidth, LINE, placeInBand} from './kompeito-band.js';
 import type {RenderTier} from './render-quality.js';
 
-/** Beyond this distance (m) from Oboro the thread is no more than the sky has room for. */
-const SEEN_FROM = 3e8,
-  GRAINS: Record<RenderTier, number> = {low: 400, medium: 800, high: 1400},
+/** Beyond this distance (m) from Oboro the thread is no more than the sky has room for: from home it is never seen. */
+export const SEEN_FROM = 3e8;
+const GRAINS: Record<RenderTier, number> = {low: 400, medium: 800, high: 1400},
   SWARM: Record<RenderTier, number> = {low: 700, medium: 1600, high: 3000},
   /** Length of the piece of the thread whose grains are drawn, in half widths. */
   SWARM_LONG = 9,
@@ -27,6 +28,9 @@ const TINT = /* glsl */ `
 vec3 grainTint(float h) {
   return h < .4 ? vec3(1., .42, .66) : h < .62 ? vec3(1., .74, .42) : h < .8 ? vec3(.6, 1., .82) : vec3(.86, .74, 1.);
 }`;
+/** How much of it is seen by an eye so high (m) over Oboro's ball: nothing under the top of the cloud and in the haze on it. */
+export const overCloud = (height: number): number =>
+  T.MathUtils.smoothstep(height, CLOUD.top + 500, CLOUD.top + 12000);
 interface View {
   group: T.Group;
   thread: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
@@ -402,8 +406,9 @@ export function showBand(
   }
   const at = bodyState(OBORO, time);
   eye.copy(camera.position).sub(at.position);
-  const far = eye.length();
-  if (far > SEEN_FROM) {
+  const far = eye.length(),
+    clear = overCloud(far - OBORO.radius);
+  if (far > SEEN_FROM || !clear) {
     if (view) view.group.visible = false;
     return;
   }
@@ -427,7 +432,10 @@ export function showBand(
   uniforms.reach.value = 0.45 * camera.far;
   // (Without the room of a high-range picture faint light needs more to be seen.)
   uniforms.gain.value =
-    THREAD * (tier === 'low' ? 2.4 : 1) * (1 - T.MathUtils.smoothstep(far, 0.4 * SEEN_FROM, SEEN_FROM));
+    THREAD *
+    clear *
+    (tier === 'low' ? 2.4 : 1) *
+    (1 - T.MathUtils.smoothstep(far, 0.4 * SEEN_FROM, SEEN_FROM));
   uniforms.clock.value = (uniforms.clock.value + dt) % 4096;
   const {off, half, foot, way} = placeInBand(eye, frame),
     near = off / half,
@@ -444,7 +452,7 @@ export function showBand(
     cloud.half_.value = half;
     // Each grain stays where it is while the eye moves along.
     cloud.along.value = (foot.length() / (half * SWARM_LONG)) % 1;
-    cloud.shown.value = (tier === 'low' ? 1 : 0.8) * (1 - T.MathUtils.smoothstep(near, 4, 11));
+    cloud.shown.value = (tier === 'low' ? 1 : 0.8) * clear * (1 - T.MathUtils.smoothstep(near, 4, 11));
     cloud.reach.value = 0.4 * camera.far;
     cloud.clock.value = uniforms.clock.value;
   }

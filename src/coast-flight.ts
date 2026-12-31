@@ -4,7 +4,7 @@ import {vesselHeatStep, type VesselHeatReading} from './vessel-heat.js';
 import {sharedPhysics} from './physics.js';
 import {updateNavigationFrame, type NavigationFrameFlight} from './navigation-frame.js';
 import {
-  observationDemand,
+  instrumentDemand,
   advanceObservations,
   type ObservationVessel,
   type ObservationMap,
@@ -757,7 +757,7 @@ export function advanceWorldCoast(
           false,
           span,
           time + after,
-          observationDemand(v)
+          instrumentDemand(v)
         );
         advanceObservations(
           {

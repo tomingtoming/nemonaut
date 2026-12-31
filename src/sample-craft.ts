@@ -456,6 +456,100 @@ function scoutRover(): Part[] {
   return c.done();
 }
 /** The first rocket: one stage, up and down again under the parachute. Redstone class. */
+/** A small unmanned aircraft on six batteries: three and a half minutes of level flight, and a long glide when they are down. */
+function electricPlane(): Part[] {
+  const c = new CraftBuilder('sph'),
+    light = true,
+    axis = 1.3,
+    nose = c.root(body(1.2, round(0.625), round(1.25), {light}), [0, axis, 2]);
+  c.hang(nose, 0, 'airscrewElectric', 1);
+  const box = c.join(nose, body(1.5, round(1.25), round(1.25), {light})),
+    core = c.join(box, 'probe'),
+    tail = c.join(core, body(3.9, round(1.25), oval(0.24, 0.3), {shift: [0, 0.14], light}));
+  for (const along of [1.05, 0.5, 0])
+    for (const up of [-0.15, 0.15]) c.place(box, 'battery', [0, axis + up, along]);
+  c.mount(
+    box,
+    panel(
+      {span: 7.2, root: 1.4, tip: 0.85, lead: 1.5, thick: [0.14, 0.12], camber: 0.03, fillet: 0.12, light},
+      {a: ['aileron', 0.55, 0.96, 0.22]}
+    ),
+    [0.5, axis + 0.36, -0.04],
+    [1, 0, 0],
+    {copies: 'mirror', dihedral: 3, incidence: 2}
+  );
+  c.mount(
+    tail,
+    panel(
+      {span: 1.95, root: 0.95, tip: 0.62, lead: 6, thick: [0.09, 0.09], fillet: 0, light},
+      {e: ['elevator', 0.04, 0.96, 0.4]}
+    ),
+    [0.1, axis + 0.1, -3.9],
+    [1, 0, 0],
+    {copies: 'mirror'}
+  );
+  c.mount(
+    tail,
+    panel(
+      {span: 1.35, root: 1.15, tip: 0.6, lead: 28, thick: [0.09, 0.09], fillet: 0.06, light},
+      {r: ['rudder', 0.04, 0.96, 0.4]}
+    ),
+    [0, axis + 0.2, -3.85],
+    [0, 1, 0]
+  );
+  c.strut(nose, [0, 0.95, 1.75], [0, 0.3, 1.75], 0.2);
+  c.strut(box, [0.42, 0.95, -0.21], [0.9, 0.27, -0.21], 0.2, 'mirror');
+  c.place(nose, 'lightNosegear', [0, 0.225, 1.75]);
+  c.place(box, 'lightMaingear', [0.95, 0.225, -0.21], {copies: 'mirror'});
+  return c.done();
+}
+/** A solar aircraft, 33 m across and 0.57 t: once the sun stands some 20 degrees high its wings make more than it needs. */
+function solarGlider(): Part[] {
+  const c = new CraftBuilder('sph'),
+    light = true,
+    film = true,
+    axis = 1.35,
+    nose = c.root(body(1, round(0.625), round(1.25), {light}), [0, axis, 2.4]);
+  c.hang(nose, 0, 'airscrewElectric', 1);
+  const seat = c.join(nose, body(2.4, round(1.25), round(1.25), {light})),
+    core = c.join(seat, 'probe'),
+    boom = c.join(core, body(5, round(1.25), oval(0.22, 0.28), {shift: [0, 0.2], light}));
+  for (const along of [1.5, 0.9]) c.place(seat, 'battery', [0, axis - 0.27, along]);
+  c.mount(
+    seat,
+    panel(
+      {span: 16, root: 2.4, tip: 1.3, lead: 1.5, thick: [0.14, 0.12], camber: 0.035, fillet: 0, film},
+      {a: ['aileron', 0.62, 0.96, 0.2]}
+    ),
+    [0.45, axis + 0.42, -0.36],
+    [1, 0, 0],
+    {copies: 'mirror', dihedral: 5, incidence: 2}
+  );
+  c.mount(
+    boom,
+    panel(
+      {span: 3, root: 1.3, tip: 0.975, lead: 4, thick: [0.1, 0.1], fillet: 0, film},
+      {e: ['elevator', 0.03, 0.97, 0.4]}
+    ),
+    [0.1, axis + 0.17, -5.28],
+    [1, 0, 0],
+    {copies: 'mirror'}
+  );
+  c.mount(
+    boom,
+    panel(
+      {span: 2.8, root: 1.7, tip: 1.1, lead: 15, thick: [0.1, 0.1], fillet: 0, film},
+      {r: ['rudder', 0.04, 0.96, 0.42]}
+    ),
+    [0, axis + 0.3, -5.2],
+    [0, 1, 0]
+  );
+  c.strut(nose, [0, 1, 2.1], [0, 0.3, 2.1], 0.2);
+  c.strut(seat, [0.42, 0.95, -0.36], [0.9, 0.27, -0.36], 0.2, 'mirror');
+  c.place(nose, 'lightNosegear', [0, 0.225, 2.1]);
+  c.place(seat, 'lightMaingear', [0.95, 0.225, -0.36], {copies: 'mirror'});
+  return c.done();
+}
 function firstRocket(): Part[] {
   const c = new CraftBuilder('vab'),
     ring = returnPod(c, 9.6, 1, 2, undefined, 'capsuleEarly'),
@@ -945,6 +1039,8 @@ const SAMPLES: Record<string, () => Part[]> = {
   'research-ship': researchShip,
   'sport-jet': sportJet,
   'regional-twin': regionalTwin,
+  'electric-plane': electricPlane,
+  'solar-glider': solarGlider,
   'heavy-lifter': heavyLifter,
   'moon-expedition': moonExpedition,
   'moon-lander': moonLander,

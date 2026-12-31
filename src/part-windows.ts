@@ -1,3 +1,4 @@
+import {drawsOf} from './electric-motor.js';
 import {generatorOf} from './grain-power.js';
 import {partName} from './shape-names.js';
 import {selectReference} from './command-frame.js';
@@ -296,6 +297,8 @@ export function mountPartWindows(
             (made?.hot ? '\n機体が熱くなりすぎないよう弱めています。ラジエーターで増やせます' : '')
         );
       if (d.thrust) values.push('推力 ' + ((f.engineThrust.get(id) || 0) / 1000).toFixed(1) + ' kN');
+      if (d.motor)
+        values.push('使用 ' + (drawsOf(f.engineThrust)?.get(id) ?? 0).toFixed(1) + ' / ' + d.motor + ' EC/s');
       const heat = f.thermal.get(id);
       if (heat) values.push('温度 ' + heat.temperature.toFixed(0) + ' K');
       // A radiator's share of what the vessel's heat loop rejects (nothing once its own skin has failed).

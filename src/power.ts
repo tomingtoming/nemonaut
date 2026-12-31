@@ -2,6 +2,7 @@ import * as T from 'three';
 import RAPIER, {sharedPhysics} from './physics.js';
 
 import {spec, type Part} from './catalog.js';
+import type {Shaped} from './shape.js';
 import {OBORO, PRIMARY, SATELLITES, WORLDS} from './bodies.js';
 import {CLOUD} from './cloud-air.js';
 import {center} from './planet.js';
@@ -41,7 +42,7 @@ export function createCharge(parts: readonly Pick<Part, 'id' | 'type' | 'shape'>
   );
 }
 export function powerTotals(
-  parts: readonly Pick<Part, 'id' | 'type' | 'shape'>[],
+  parts: readonly (Shaped & {id: string})[],
   charge: ReadonlyMap<string, number>
 ): {stored: number; capacity: number} {
   return {

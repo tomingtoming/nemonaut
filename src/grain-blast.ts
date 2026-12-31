@@ -11,7 +11,7 @@
 //  - Tanks of grains that the flash burns open go off with it.
 // Every craft of the world counts, flown, near, or only kept on its orbit, and every piece that already flies. Where nothing
 // is left of the one that is flown the flight goes on without it (gone.ts). What breaks far from it, where nobody sees the
-// pieces, stays one wreck. Buildings stay. What is sent out: `blastsOf`, for the picture, the sound and the words.
+// pieces, stays one wreck. What it does to the ground and the buildings of home is a picture only: scorch.ts. What is sent out: `blastsOf`, for the picture, the sound and the words.
 import * as T from 'three';
 import {hasAir, circlingBodies, SUN, type CelestialBody} from './bodies.js';
 import {bodyState, referenceBody} from './celestial.js';
@@ -31,8 +31,8 @@ import {THERMAL} from './thermal.js';
 /** Share of the light on a wall that goes into it: as for a beam. */
 const INTO = 0.3;
 /** Most of the energy that the air turns into a blast, and the density (kg/m³) at which it turns half as much. */
-const BLAST = 0.5,
-  THIN = 0.02;
+export const BLAST_SHARE = 0.5;
+const THIN = 0.02;
 /** Pressure (Pa) over that of the air that breaks a craft. */
 export const BREAKS = 35000;
 /** Air thinner than this (Pa) carries no blast. */
@@ -153,7 +153,7 @@ export function reaches(
   const here = airAt(from, time),
     there = airAt(to, time),
     far = Math.max(1, from.distanceTo(to)),
-    blast = (BLAST * here.density) / (here.density + THIN),
+    blast = (BLAST_SHARE * here.density) / (here.density + THIN),
     air = Math.sqrt(here.pressure * there.pressure);
   return {
     light: shadowed(from, to, time)

@@ -109,6 +109,8 @@ const TWO_LEVELS: ReadonlySet<string> = new Set([
   'lightDrive',
   'kompeitoTank',
   'kompeitoGenerator',
+  'airscrewElectric',
+  'airscrewElectricLarge',
   'winchRing',
   'thrustFrameThree',
   'thrustFrameFour'

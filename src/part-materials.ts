@@ -439,7 +439,7 @@ export const sharedPartMaterial = (name: string): T.Material | undefined => shar
 /** The shared material for a model's material: one per name, Blender's `.001` duplicate suffixes dropped. */
 function partMaterial(source: T.Material, clearcoat: boolean, variant: PartVariant | null): T.Material {
   // Lane C: a generated skin brings its own material (skin-material.ts), which needs no recipe.
-  if (source instanceof T.MeshStandardMaterial && source.name === 'Craft skin') return source;
+  if (source instanceof T.MeshStandardMaterial && /^(Craft skin|Film wing)/.test(source.name)) return source;
   if (!(source instanceof T.MeshStandardMaterial) || source instanceof PartMaterial) return source;
   // A marine screw's blades carry the foil's name (the catalogue finds the rotor by it) but are cast bronze:
   // the name stays, the recipe and the shared instance differ.

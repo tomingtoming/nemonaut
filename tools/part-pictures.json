@@ -53,6 +53,8 @@
  "part-airscrewSmall": "46a7db99aac5",
  "part-airscrewPod": "259f4c8f50a7",
  "part-airscrewLarge": "2a5e0b5495fc",
+ "part-airscrewElectric": "215609e5bbb6",
+ "part-airscrewElectricLarge": "6d7212c7dfeb",
  "part-srbSmall": "896b94fc032f",
  "part-srbMedium": "c1dccbcbcc0c",
  "part-srbLarge": "9d7e116764f1",
@@ -224,5 +226,6 @@
  "shape-blister": "c904719599fa",
  "shape-duct": "6ae758d4e0a2",
  "shape-strake": "bc1c4065a69b",
- "shape-lightWing": "6331902e2905"
+ "shape-lightWing": "6331902e2905",
+ "shape-solarWing": "d77bf0d37cd8"
 }

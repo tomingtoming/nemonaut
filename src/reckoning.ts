@@ -1,6 +1,6 @@
 // How far each craft goes when it is shot, as a worker has judged it (shot-worker.ts): one answer for the hall, the flight and
 // the card. Asked for with the craft as it stands; a craft asked for later takes the place of the one before. While something
-// is drawn by hand the worker stands still, and on a phone it rests as long as it works: the pictures come first.
+// is drawn by hand the worker stands still, and on a phone it rests half as long as it works: the pictures come first.
 import type {FlightPart} from './core.js';
 import type {Better, Verdict} from './shot-judge.js';
 import type {BearsAnswer, BearsAsk, ShotAnswer, ShotAsk, ShotMessage} from './shot-worker.js';
@@ -35,7 +35,7 @@ let worker: Worker | null = null,
   held = false;
 const post = (message: ShotMessage): void => worker?.postMessage(message),
   pace = (): void => {
-    if (ready) post({rest: held, share: document.body.classList.contains('touch') ? 1 : 0.1});
+    if (ready) post({rest: held, share: document.body.classList.contains('touch') ? 0.5 : 0.1});
   },
   give = (): void => {
     const job = between ?? asked;

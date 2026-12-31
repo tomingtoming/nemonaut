@@ -64,6 +64,7 @@ import {placeUnder} from './surface-point.js';
 import {atmosphere} from './planet.js';
 import {climbStability, DESIGN_LIMIT, straightUp} from './aero-stability.js';
 import {availableEngineForce} from './descent.js';
+import {isElectric} from './electric-motor.js';
 import {solidUnspent, unfedEngines} from './resources.js';
 import {suborbitalReason} from './ascent-readiness.js';
 import {canControl, fleet} from './fleet.js';
@@ -1041,7 +1042,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
       p =>
         spec(p).thrust &&
         f.active.has(p.id) &&
-        !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0.001)
+        (isElectric(p) || !!f.networks.network.get(p.id)?.tanks.some(t => (f.fuel.get(t.id) || 0) > 0.001))
     ),
     nextStage = next ? next.actions.filter(a => a.effective).map(a => a.kind) : [],
     figures = climbFigures(f),
@@ -1263,7 +1264,9 @@ const goalOfWay = ({text, offer}: TargetWay): Goal => ({
   done: false
 });
 /** Under this width (px) the goal and its button have one line only with the shorter words. */
-const NARROW = 1400;
+const NARROW = 1400,
+  /** A phone held upright. */
+  UPRIGHT = 480;
 const MOMENT_TIP =
   '時間を進め、手前で1倍へ戻します。もう一度押すか、時間倍率を変えると止まります。操縦キーを押している間は1倍です';
 /** What the player is out for; undefined on a practice, which has a goal of its own. */
@@ -1800,9 +1803,7 @@ export function mountFlightFlow(): void {
             (warpBox?.getBoundingClientRect().right ?? 0) + 8 - (innerWidth - goal.offsetWidth) / 2
           ),
       // (More chips than one row holds push it down.)
-      chips = touch
-        ? 0
-        : Math.max(0, (document.getElementById('flightStatusBar')?.offsetHeight ?? 0) - ONE_ROW),
+      chips = Math.max(0, (document.getElementById('flightStatusBar')?.offsetHeight ?? 0) - ONE_ROW),
       next = [foot, shift, chips].map(Math.round).join(' ');
     if (next === laidOut) return;
     laidOut = next;
@@ -1876,7 +1877,8 @@ export function mountFlightFlow(): void {
       shows = !!way || choose;
     if (more.hidden !== !shows) more.hidden = !shows;
     if (!shows) return;
-    setText(more, choose ? '行き先を選ぶ ▾' : '▾');
+    setText(more, !choose ? '▾' : innerWidth < UPRIGHT ? '行き先 ▾' : '行き先を選ぶ ▾');
+    more.classList.toggle('bare', !choose);
     setTitle(more, choose ? 'どの天体へ行くかを選びます' : 'ほかにできることと、行き先');
     if (goal.hidden) goal.hidden = false;
   }

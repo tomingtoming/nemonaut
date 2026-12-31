@@ -50,7 +50,7 @@ export function updateDebrisVisuals(root: Flight, now: number) {
       const craft = flightDresser(f.parts);
       for (const p of f.parts) {
         const o = makePartVisual(p, f.parts, craft);
-        if (spec(p).thrust && spec(p).thrustMedium !== 'water') {
+        if (spec(p).thrust && spec(p).thrustMedium !== 'water' && !spec(p).motor) {
           const flame = createEnginePlume(spec(p), !!o.userData.gimbal);
           const target = o.userData.gimbal || o;
           target.add(flame);

@@ -69,7 +69,7 @@ const HALL: readonly SoundName[] = ['pick', 'place-b', 'place-a', 'place-c', 're
     'separation-vacuum',
     'burst-vacuum'
   ];
-export type EngineKind = 'liquid' | 'solid' | 'jet' | 'propeller' | 'light';
+export type EngineKind = 'liquid' | 'solid' | 'jet' | 'propeller' | 'electric' | 'light';
 /** What a craft carries that sounds. */
 export interface Sounding {
   engines: ReadonlySet<EngineKind>;
@@ -85,13 +85,17 @@ const OF_ENGINE: Record<EngineKind, readonly SoundName[]> = {
   solid: ['ignition', 'engine-solid'],
   jet: ['jet'],
   propeller: ['propeller'],
+  electric: ['propeller'],
   light: ['engine-solid']
 };
 /** All files in the order in which they are fetched: for where the player is and the craft he has there. */
 export function loadingOrder(place: SoundPlace, craft: Sounding | null): SoundName[] {
   const own: SoundName[] = [
       ...[...(craft?.engines ?? [])].flatMap(kind => OF_ENGINE[kind]),
-      ...(craft?.engines.has('jet') || craft?.engines.has('propeller') || craft?.ship
+      ...(craft?.engines.has('jet') ||
+      craft?.engines.has('propeller') ||
+      craft?.engines.has('electric') ||
+      craft?.ship
         ? []
         : (['pad'] as const)),
       ...(craft?.wheels ? (['wheels', 'tyre-touch'] as const) : []),

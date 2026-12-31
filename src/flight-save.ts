@@ -24,6 +24,7 @@ import {restoreSeparationCounters} from './separation-name.js';
 export const PHYSICS_MODEL = 'rotating-primary-v1';
 import {validUniversalTime, setUniversalTime} from './universal-time.js';
 import {fleet} from './fleet.js';
+import {recallScars} from './scorch.js';
 import {restoreBuilts, savedBuilts, type SavedBuilt} from './as-built.js';
 import {setDown} from './set-down.js';
 import {createThermal, type ThermalState} from './thermal.js';
@@ -628,6 +629,7 @@ export function loadFlight(
   try {
     for (const child of children) f.detached.push(loadFlight(child, {depth: depth + 1, budget}));
     if (depth === 0) {
+      recallScars(f, value.meta?.scorch);
       const all = fleet(f),
         time = value.universalTime ?? Math.max(...all.map(v => v.universalTime));
       const checkTimes = (r: SavedFlight): void => {

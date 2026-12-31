@@ -1,6 +1,7 @@
 import type {Shaped} from './shape.js';
 import RAPIER, {sharedPhysics} from './physics.js';
 import {PARTS, spec, type Part} from './catalog.js';
+import {airAbout, turnMotors} from './electric-motor.js';
 import {usesGrains} from './light-drive.js';
 await RAPIER.init();
 /** The part fields resource bookkeeping reads (a catalog Part satisfies it). */
@@ -290,6 +291,14 @@ export function engineBurn<P extends ResourcePart>(
     airspeed / soundSpeed,
     airspeed,
     thrust
+  );
+  turnMotors(
+    networks,
+    active,
+    throttle,
+    airAbout(density, pressure, airspeed, soundSpeed),
+    thrust,
+    intakeExposure
   );
   if (solid.length)
     burnGroups(

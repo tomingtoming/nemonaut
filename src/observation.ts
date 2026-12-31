@@ -1,4 +1,5 @@
 import {spec} from './catalog.js';
+import {motorDemand} from './electric-motor.js';
 import * as T from 'three';
 import {DELIVERY_SITE, DELIVERY_SITES, deliveryDistance, type DeliverySite} from './delivery-sites.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
@@ -28,6 +29,8 @@ export interface ObservationDemandVessel {
   crashed?: boolean;
   thermal: ReadonlyMap<string, {failed: boolean}>;
   observations: ReadonlyMap<string, ObservationState>;
+  /** What its engines gave in this step: electric ones draw for it (electric-motor.ts). */
+  engineThrust?: ReadonlyMap<string, number>;
 }
 /** The vessel fields observationSite reads. */
 export interface ObservationSiteVessel {
@@ -62,7 +65,7 @@ export function createObservations(
       .map(p => [p.id, {enabled: false, day: 0, night: 0}])
   );
 }
-export function observationDemand(
+export function instrumentDemand(
   v: ObservationDemandVessel,
   states: ReadonlyMap<string, ObservationState> = v.observations
 ): number {
@@ -70,6 +73,9 @@ export function observationDemand(
     ? 0
     : [...states].filter(([id, s]) => s.enabled && !v.thermal.get(id)?.failed).length * OBSERVATION_POWER;
 }
+/** What a craft draws beside its wheels (EC/s): its instruments and its electric propellers. */
+export const observationDemand = (v: ObservationDemandVessel): number =>
+  instrumentDemand(v) + motorDemand(v.engineThrust);
 export function observationSite(v: ObservationSiteVessel, id: string): DeliverySite | null {
   const p = v.parts.find(p => p.id === id);
   if (!p) return null;

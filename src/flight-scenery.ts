@@ -66,6 +66,7 @@ import {terrainView} from './terrain-view.js';
 import {flightLight, flightLook} from './flight-lighting.js';
 import {groundTextures} from './ground-texture.js';
 import {siteGroundGLSL} from './site-ground.js';
+import {eyesScorch, groundScorch, scorchParsGLSL, viewScorch} from './scorch-ground.js';
 import {canopyGLSL, canopyTexture} from './scenery-vegetation.js';
 import type {RenderTier} from './render-quality.js';
 import {CloudPass, cloudMapped, cloudPassSteps, cloudView} from './cloud-pass.js';
@@ -193,6 +194,8 @@ interface BodyUniforms {
   /** What the dusty air of a planet puts before one of its moons: light, and the share that comes through. */
   throughDust: T.IUniform<T.Vector4>;
   siteEye: T.IUniform<T.Vector3>;
+  /** Burnt places from the eye (scorch-ground.ts). */
+  scorchAt: T.IUniform<T.Vector4[]>;
 }
 /**
  * The mip level (of a lookup at one cell per radius) at which the Moon's standing ground reads its hills from
@@ -216,6 +219,17 @@ const airlessUniforms = ({radius, surface: s}: Satellite) => ({
 });
 const bodyUniforms = new WeakMap<T.Material, BodyUniforms>();
 
+const scorched = new WeakSet<T.Material>();
+/**
+ * Gives the ground of home its burnt places, or takes them away: a program of its own, since a phone pays a fifth more for
+ * every picture of the ground with them in it, burnt or not.
+ */
+export function scorchGround(material: T.Material, burnt: boolean): void {
+  if (scorched.has(material) === burnt) return;
+  if (burnt) scorched.add(material);
+  else scorched.delete(material);
+  material.needsUpdate = true;
+}
 function bodyMaterial(
   kind: BodyKind,
   {
@@ -262,7 +276,8 @@ function bodyMaterial(
       moonLight: {value: 0},
       camTile: {value: new T.Vector3()},
       throughDust: {value: new T.Vector4(0, 0, 0, 1)},
-      siteEye: {value: new T.Vector3(0, 1e9, 0)}
+      siteEye: {value: new T.Vector3(0, 1e9, 0)},
+      scorchAt: {value: eyesScorch()}
     };
   bodyUniforms.set(material, uniforms);
   const planet = kind === 'planet',
@@ -326,6 +341,7 @@ function bodyMaterial(
       ...(planet ? {} : {craterMap: {value: craterTable()}, ...airlessUniforms(moon)}),
       skyAmbientMap: {value: skyAmbientTexture()}
     });
+    if (scorched.has(material)) Object.assign(shader.uniforms, groundScorch, {scorchAt: uniforms.scorchAt});
     if (canopied) shader.uniforms.canopyMap = {value: canopyTexture()};
     if (detail) {
       const tiles = groundTextures();
@@ -335,6 +351,7 @@ function bodyMaterial(
     shader.fragmentShader =
       defines(DETAIL[tier].surface, tier, cloudy) +
       (globe ? '#define BODY_GLOBE\n' : '') +
+      (scorched.has(material) ? '#define SCORCHED\n' : '') +
       (planet && tier === 'medium' ? '#define NOISE_SOFT\n' : '') +
       (planet && CITY_LIGHTS ? '#define CITY_LIGHTS\n' : '') +
       (detail ? `#define GROUND_DETAIL ${detail}\n` : '') +
@@ -349,7 +366,12 @@ function bodyMaterial(
       atmosphereGLSL +
       skyAmbientGLSL +
       (planet
-        ? cloudGLSL + waterGLSL + coastGLSL + siteGroundGLSL + meadowGLSL
+        ? cloudGLSL +
+          waterGLSL +
+          coastGLSL +
+          siteGroundGLSL +
+          (scorched.has(material) ? scorchParsGLSL : '') +
+          meadowGLSL
         : craterGLSL +
           (ice
             ? iceParsGLSL
@@ -422,7 +444,8 @@ function bodyMaterial(
       cloudy,
       relief,
       ground,
-      CITY_LIGHTS
+      CITY_LIGHTS,
+      ...(scorched.has(material) ? ['scorched'] : [])
     ].join('-');
   return material;
 }
@@ -602,6 +625,7 @@ export function viewBody(
     }
     return;
   }
+  viewScorch(own, uniforms.scorchAt.value);
   uniforms.surfaceTime.value = wrap(time, WAVE_PERIOD);
   const clouds = cloudClock(time);
   uniforms.cloudFrame.value.copy(clouds.frame);

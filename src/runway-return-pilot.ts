@@ -19,6 +19,7 @@ import {
   cruiseSettings,
   cruiseTargetReadiness,
   minimumCruiseSpeed,
+  SLOWEST,
   type CruisePrevious,
   type CruiseTelemetry
 } from './cruise-pilot.js';
@@ -107,7 +108,7 @@ function cruisePilot(driver: TakeoffPrototype): CruisePilot {
  * (the cruise speed or the current speed) flies at this, so the final approach starts near its plan speed.
  */
 export function approachSpeedLimit(f: Flight): number {
-  return Math.max(40, Math.round(1.3 * minimumCruiseSpeed(f, 350)));
+  return Math.max(SLOWEST, Math.round(1.3 * minimumCruiseSpeed(f, 350)));
 }
 // Initial local return envelope; no terrain/obstacle avoidance.
 export function returnReadiness(f: Flight, requested = 90, end = '09'): string | null {

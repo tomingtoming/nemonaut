@@ -6,6 +6,7 @@ import * as T from 'three';
 import {bodyAltitude, bodyUp} from './celestial.js';
 import {surfaceRelativeVelocity} from './surface-frame.js';
 import {runwayApproach} from './runway-navigation.js';
+import {slowestCruise} from './cruise-pilot.js';
 import {returnReadiness} from './runway-return-pilot.js';
 import type {Flight} from './core.js';
 export interface CheckRow {
@@ -24,6 +25,7 @@ export function returnChecklist(f: Flight, speed: number, end: string): CheckRow
     pitch = T.MathUtils.radToDeg(Math.asin(T.MathUtils.clamp(forward.dot(up), -1, 1))),
     altitude = bodyAltitude(f.pos, f.universalTime),
     approach = runwayApproach(f.pos, f.universalTime, end),
+    least = slowestCruise(f),
     airborne = f.started && !f.telemetry.contacts;
   const rows: CheckRow[] = [
     {ok: airborne, label: '離陸している', value: airborne ? '飛行中' : '地上'},
@@ -37,7 +39,11 @@ export function returnChecklist(f: Flight, speed: number, end: string): CheckRow
       label: '滑走路まで 40 km 以内',
       value: approach ? (approach.distance / 1000).toFixed(1) + ' km' : '—'
     },
-    {ok: velocity.length() >= 40, label: '速度 40 m/s 以上', value: Math.round(velocity.length()) + ' m/s'},
+    {
+      ok: velocity.length() >= least,
+      label: '速度 ' + least + ' m/s 以上',
+      value: Math.round(velocity.length()) + ' m/s'
+    },
     {
       ok: Math.abs(vertical) <= 15,
       label: '昇降率 ±15 m/s 以内',

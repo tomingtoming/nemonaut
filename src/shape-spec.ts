@@ -468,6 +468,19 @@ const SPAR = (2 * 0.4 * 2700) / (0.8 * 300e6);
 const LIGHT_WING = 6.5,
   LIGHT_SURFACE = 7.5,
   LIGHT_LOAD = 8000;
+/**
+ * A solar aircraft's wing. Film, ribs and edges of foam and carbon 1.2 kg/m² and silicon cells 0.13 mm thick with their film
+ * and wiring 0.8 kg/m²; the spar is carbon, worked at 600 MPa and of 1600 kg/m³. In all some 2.2 to 3 kg/m². (NASA's Helios
+ * of 2001 weighed 600 kg empty for 184 m², 3.3 kg/m² with its fourteen motors; Solar Impulse 2 had cells of 0.135 mm and 23%.)
+ * It bears this load (Pa): some five times what such a craft weighs on it.
+ */
+const FILM_WING = 2,
+  FILM_SURFACE = 2.4,
+  FILM_LOAD = 600,
+  FILM_HEAT = 370,
+  FILM_SPAR = (2 * 0.4 * 1600) / (0.8 * 600e6);
+/** EC/s for each m² of it square to the sun: cells of 23% on 80% of the upper side, 1361 W/m², 850 W to the EC/s. */
+const FILM_POWER = (0.23 * 0.8 * 1361) / 850;
 /** Load (Pa) a control surface bears; its jack gives way long before (wing-section.ts deflected). */
 const SURFACE_STRENGTH = 120000;
 /** Fuel a wing's box holds: this share of its thickness times its chord squared, per metre of span. */
@@ -555,10 +568,10 @@ function wingSpec(base: ShapedBase, shape: WingShape): PartDefinition {
     section = (shape.root ** 2 * shape.thick[0]) / (f.area * f.arm),
     strength = (PANEL_STRENGTH * section) / PANEL_SECTION,
     // Bending moment at the root under that load, over the depth of the root's section.
+    load = shape.film ? FILM_LOAD : shape.light ? LIGHT_LOAD : LEAST_STRENGTH,
     spar =
-      (SPAR * (shape.light ? LIGHT_LOAD : LEAST_STRENGTH) * f.area * f.arm * shape.span) /
-      (shape.root * shape.thick[0]),
-    fuel = PROPELLANT * f.tank * (shape.fill ?? 0),
+      ((shape.film ? FILM_SPAR : SPAR) * load * f.area * f.arm * shape.span) / (shape.root * shape.thick[0]),
+    fuel = shape.film ? 0 : PROPELLANT * f.tank * (shape.fill ?? 0),
     back = skin.point(0, 0.25);
   return {
     name: base.name,
@@ -567,8 +580,9 @@ function wingSpec(base: ShapedBase, shape: WingShape): PartDefinition {
     desc: base.desc,
     shape,
     size: [...skin.size],
-    mass: (shape.light ? LIGHT_WING : WING_SKIN) * f.area + spar,
+    mass: (shape.film ? FILM_WING : shape.light ? LIGHT_WING : WING_SKIN) * f.area + spar,
     ...(shape.light && {maxTemperature: LIGHT_HEAT}),
+    ...(shape.film && {maxTemperature: FILM_HEAT, solarPower: FILM_POWER * f.area}),
     ...(fuel > 0 && {fuel}),
     volume: f.volume,
     wing: f.area,
@@ -576,7 +590,8 @@ function wingSpec(base: ShapedBase, shape: WingShape): PartDefinition {
     ac: f.ac,
     massCenter: solid.center,
     collisionBoxes: solid.boxes,
-    breakPressure: shape.light ? LIGHT_LOAD : Math.min(PANEL_STRENGTH, Math.max(LEAST_STRENGTH, strength)),
+    breakPressure:
+      shape.film || shape.light ? load : Math.min(PANEL_STRENGTH, Math.max(LEAST_STRENGTH, strength)),
     thicknessRatio: f.thickness,
     sweep: shape.sweep,
     ...(shape.camber && {camberLift: CAMBER_LIFT * shape.camber * shape.hand}),
@@ -620,10 +635,11 @@ function cutSpec(base: ShapedBase, shape: CutShape): PartDefinition {
     desc: base.desc,
     shape,
     size: [...skin.size],
-    mass: (shape.panel.light ? LIGHT_SURFACE : SURFACE_SKIN) * f.area,
+    mass: (shape.panel.film ? FILM_SURFACE : shape.panel.light ? LIGHT_SURFACE : SURFACE_SKIN) * f.area,
     ...(shape.panel.light && {maxTemperature: LIGHT_HEAT}),
+    ...(shape.panel.film && {maxTemperature: FILM_HEAT}),
     // It hangs on its hinge along its whole span: the wing under it goes first.
-    breakPressure: shape.panel.light ? 2 * LIGHT_LOAD : SURFACE_STRENGTH,
+    breakPressure: shape.panel.film ? 2 * FILM_LOAD : shape.panel.light ? 2 * LIGHT_LOAD : SURFACE_STRENGTH,
     volume: f.volume,
     wing: f.area,
     chord: f.chord,

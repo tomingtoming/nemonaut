@@ -33,6 +33,8 @@ import {errorMessage, notify} from './ui-common.js';
 import {CLOSED, showWinch} from './winch-show.js';
 
 const NAMES = ['モナカの重さ', 'ラムネの半分', 'ラムネの重さ'],
+  /** Below this width (px) three buttons do not stand in two rows with their whole names. */
+  NARROW = 480,
   /** On rails nothing runs: up to this warp every step is flown. */
   STEPPED = 50;
 const g = (v: number): string => v.toFixed(2) + ' g',
@@ -211,7 +213,7 @@ export function mountTetherPanel(
             f.orbit.altitude > Math.max(1000, body.atmosphereTop) &&
             canControl(f);
         show(go, high && ringOf(f) ? '2つに分かれて回る' : '');
-        show(more, go.hidden ? '' : '重さをえらぶ');
+        show(more, go.hidden ? '' : innerWidth < NARROW ? '重さ ▾' : '重さをえらぶ');
         return !go.hidden;
       }
       const moves = tetherMoves(f),

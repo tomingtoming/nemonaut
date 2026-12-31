@@ -37,6 +37,7 @@ import {statistics} from './core.js';
 import {neutralPoint} from './aero.js';
 import {bodyDrag, createBodyAerodynamics} from './body-drag.js';
 import * as T from 'three';
+import {isElectric} from './electric-motor.js';
 import {usesTankPropellant, fuelNetworks, unfedEngines, stagePerformance} from './resources.js';
 import {TURN_LIMIT, weakestStage, type StageAuthority} from './attitude-authority.js';
 import {formatDuration} from './orbit-plan.js';
@@ -360,6 +361,21 @@ function* figuresInSteps(): Generator<void, void> {
       unfed.map(p => p.id),
       'unfed'
     );
+  const motors = engines.filter(isElectric);
+  if (motors.length) {
+    const powered = viewParts.some(p => spec(p).battery || spec(p).solarPower || spec(p).generator);
+    check(
+      [
+        powered,
+        powered
+          ? '電動プロペラに電気がとどく'
+          : '電動プロペラに送る電気がありません：バッテリーか、発電する部品を足してください'
+      ],
+      85,
+      motors.map(p => p.id),
+      'unpowered'
+    );
+  }
   const doubled = state.flight ? [] : underEngine(viewParts);
   if (doubled.length)
     check(

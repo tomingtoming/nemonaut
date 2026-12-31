@@ -25,6 +25,11 @@ export const groundScenery = sceneryContext('flight', new T.Vector3(), 1);
  * is added and no material recompiles.
  */
 export const remoteFloodlights: T.Vector3[][] = [];
+/** Whether the pad's floodlights still stand (1; 0: blown away), and those of a place away from it (scorch-view.ts). */
+export const siteLamps: {pad: number; remote: ((place: readonly T.Vector3[]) => boolean) | null} = {
+  pad: 1,
+  remote: null
+};
 /** Ground height in the pad's frame, `d2` metres squared from the deck centre: the planet's curve. */
 export const padGround = (d2: number) => -(d2 / (2 * PLANET.radius)) * (1 + d2 / (4 * PLANET.radius ** 2));
 /** Luminous intensity of a floodlight mast at night, in candela. */
@@ -220,9 +225,10 @@ export function addLaunchpad(parent: T.Object3D, source: T.Object3D | null | und
         eye.y > -60 &&
         Math.max(Math.abs(eye.x), Math.abs(eye.z)) < LAND_SPAN / 2 - 60;
       const remote = remoteFloodlights.find(place => place[0].distanceTo(eye) < eye.length());
-      pool.visible = groundScenery.night.value > 0;
+      pool.visible = groundScenery.night.value * siteLamps.pad > 0;
       for (const [i, light] of masts.entries()) {
-        light.intensity = MAST_INTENSITY * groundScenery.night.value;
+        const stands = i > 0 && remote ? (siteLamps.remote?.(remote) ?? true) : siteLamps.pad > 0;
+        light.intensity = stands ? MAST_INTENSITY * groundScenery.night.value : 0;
         // By day the three masts leave the light list (1.2 ms of every lit pixel on the pad for nothing).
         // The count changes only at dusk and dawn, where one recompile of the lit materials is accepted.
         light.visible = light.intensity > 0;

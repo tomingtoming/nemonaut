@@ -510,6 +510,9 @@ export const planetGLSL = `
   // The same offset in body-fixed axes: the launch site's own coordinates and the 2D detail tiles.
   vec3 relB=noiseToFixed*relF;vec2 site=siteEye.xz+relB.xz;
   bool covered=siteEye.y+relB.y>-400.&&siteCovered(site);
+#ifdef SCORCHED
+  if(covered)covered=!scorchBare(relB);
+#endif
   vec3 sunF=surfaceRotation*sunDir,rdF=surfaceRotation*rd,V=-rdF;
   float pixel=footprintOf(rel),lm=log2(pixel)+4.,lp=lm-log2(RP);
   float mus=dot(p,sunF);
@@ -653,12 +656,19 @@ export const planetGLSL = `
 #endif
     // The beach falls toward the water: its face catches or loses the sun.
     G-=normalize(transpose(noiseToFixed)*coastSlope+1e-9)*(.14*(1.-smoothstep(0.,70.,shoreM))*beach);
+#ifdef SCORCHED
+    vec3 bowl=vec3(0.),scorched=scorchLand(relB,(n3.x-.5)*.5+(n4.x-.5)*.7+(n5.x-.5)*.5,n6.x*.6+n7.x*.4,land,bowl);
+    G=G*(1.-.6*scorched.y)+bowl*noiseToFixed;
+#endif
     vec3 N=normalize(p-(G-p*dot(G,p)));
 #ifdef CANOPY_SHADE
     // The woods' shade (the trees themselves cast none): dim under the crowns, their shadow beside them.
     // Past where the trees themselves are drawn a wood is its colour on the ground.
     if(abs(siteEye.y+relB.y)<80.){
       vec3 canopy=canopyShade(site,noiseToFixed*sunF,pixel);
+#ifdef SCORCHED
+      canopy=mix(canopy,vec3(1.,1.,0.),scorched.x);
+#endif
       shadow*=canopy.x;
       land=mix(land*canopy.y,vec3(.03,.052,.024)*(.8+.4*n6.x),canopy.z*smoothstep(1700.,2500.,dist)*.85);
     }
@@ -668,6 +678,17 @@ export const planetGLSL = `
     float ndl=max((dot(N,sunF)+wrap)/(1.+wrap),0.)*smoothstep(-.03,.04,mus);
     // The land takes the flight look's stops (lookGain: sun, fill) like the buildings on it; the water does not.
     colour=land*(sunL*lookGain.x*ndl*shadow+amb*lookGain.y*(.7+.3*dot(N,p))*(.75+.25*n6.x)*1.35+moonL*max(dot(N,moonF),0.));
+#ifdef SCORCHED
+    if(scorched.y>0.){
+      // Glass has a sheen; and it is a while before it is cold.
+      float rim=pow(1.-clamp(dot(p,V),0.,1.),5.),patchy=scorched.y*smoothstep(.42,.62,n6.x*.5+n5.x*.5);
+      float sheen=pow(max(dot(normalize(N+p),normalize(V+sunF)),0.),90.)*(.05+.5*rim);
+      colour+=(sunL*lookGain.x*shadow*sheen*step(0.,mus)+amb*.2*rim)*patchy;
+      // A crust comes over it at once, and the red is in its cracks, fewer and duller as it cools.
+      float crack=1.-smoothstep(0.,.02+.1*scorched.z,abs(n6.x*.6+n7.x*.4-.5+.1*(n5.x-.5)));
+      colour+=vec3(.8,.09,.008)*(scorched.z*scorched.z*scorched.y*(.05+.5*crack*smoothstep(.36,.62,n5.x+.2*scorched.z)*(1.-smoothstep(.6,5.,pixel))));
+    }
+#endif
 #ifdef CITY_LIGHTS
     // Settlements on the night side, seen from far above: sparse, along temperate coasts.
     float night=orbit*(1.-smoothstep(-.16,-.02,mus));

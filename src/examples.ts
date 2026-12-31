@@ -101,6 +101,18 @@ export const examples = {
     '双発・T尾翼 · 全長28 m · 主翼内タンク・フラップ',
     'runway'
   ],
+  'electric-plane': [
+    'Swift / 58',
+    '電動飛行機',
+    '無人 · 低く平らに飛んで約3分半 · 電気がへるとゆっくり弱まり、滑空して降りる',
+    'runway'
+  ],
+  'solar-glider': [
+    'Albatross / 59',
+    'ソーラーグライダー',
+    '無人 · 全幅33 m · 日が高いあいだずっと飛べる · 離陸も水平飛行も自動操縦でできる · 翼はとても弱い',
+    'runway'
+  ],
   hopper: ['Hopper / 24', '精密着陸機', '1段式・四脚 · 発射台から上がり、ねらった所に降りる', 'land'],
   courier: [
     'Courier / 23',
@@ -169,7 +181,15 @@ export const exampleGroups: readonly ExampleGroup[] = [
   {
     id: 'vehicle',
     label: '航空機・ローバー',
-    keys: ['sport-jet', 'regional-twin', 'heavy-lifter', 'scout-rover', 'courier']
+    keys: [
+      'sport-jet',
+      'solar-glider',
+      'electric-plane',
+      'regional-twin',
+      'heavy-lifter',
+      'scout-rover',
+      'courier'
+    ]
   },
   {
     id: 'water',
