@@ -72,6 +72,10 @@ import {isGone} from './gone.js';
 import {blastsOf} from './grain-blast.js';
 import {VESSEL_COLLISION} from './vessel-collision.js';
 import {obstacleText, runwayObstacle} from './runway-sight.js';
+import {runwaySelection} from './runway-selection.js';
+import {RUNWAY, runwayApproach} from './runway-navigation.js';
+import {builtLight} from './shape.js';
+import {forecastText} from './home-forecast.js';
 import {mountRunwaySign, showRunwaySign} from './runway-sign.js';
 import {bodyDrag} from './body-drag.js';
 import {liftOffOf, strengthOf, weightOf} from './craft-figures.js';
@@ -809,6 +813,19 @@ function groundRun(f: Flight): Pick<GuideInput, 'braked' | 'liftSpeed' | 'runway
     ...(obstacle ? {runwayBlocked: obstacleText(obstacle)} : {})
   };
 }
+/** Farther from the runway than this (m) an aircraft at rest is not back. */
+const AWAY = 400;
+/** What an aircraft from the runway is told of it: how long the automatic return takes, or how far off it stands. */
+function runwayWords(f: Flight): Pick<GuideInput, 'homeTakes' | 'homeAtRisk' | 'awayFromRunway'> {
+  if (f.environment !== 'runway' || f.orbit?.bodyId !== 'planet' || !hasCruiseHardware(f)) return {};
+  if (!f.landed && !f.telemetry.groundContact) {
+    const takes = flightPanels().cruisePanel.forecast();
+    return takes ? {homeTakes: forecastText(takes), homeAtRisk: !!takes.warning} : {};
+  }
+  const at = runwayApproach(f.pos, f.universalTime, runwaySelection.end),
+    distance = at ? Math.hypot(Math.max(0, at.remaining, -RUNWAY.length - at.remaining), at.crossTrack) : 0;
+  return distance > AWAY ? {awayFromRunway: distance} : {};
+}
 /** How a landing roll begins and ends (Memory.rolling). */
 function followRoll(f: Flight, m: Memory): void {
   const ground = f.landed || !!f.telemetry.groundContact;
@@ -1178,6 +1195,7 @@ function guideInput(f: Flight, touch: boolean): GuideInput {
     maxAltitude: m.maxAltitude ?? 0,
     // At rest after losing parts to a failure is not "home safely".
     backHome: m.settledAt !== null && !brokenNow(f, m),
+    ...runwayWords(f),
     touch
   };
 }
@@ -1338,6 +1356,7 @@ function changeable(failure: {type: string; partId: string} | null): {
   design: boolean;
   tank: boolean;
   wing?: string;
+  lightWing?: boolean;
 } {
   const last = state.lastLaunch;
   if (!last || !canRevert()) return {design: false, tank: false};
@@ -1347,7 +1366,7 @@ function changeable(failure: {type: string; partId: string} | null): {
   return {
     design: true,
     tank: parts.some(p => p.shape?.kind === 'body' && !!spec(p).fuel),
-    ...(part && spec(part).wing && {wing: part.id})
+    ...(part && spec(part).wing && {wing: part.id, lightWing: builtLight(part)})
   };
 }
 /** How long (ms) the place where a shot has hit is seen before the card. */

@@ -78,6 +78,8 @@ export interface AlertInput {
   drain?: string;
   /** The generator holds back so as not to overheat the craft (grain-power.ts). */
   heldBack?: boolean;
+  /** The batteries still hold plenty: it is how much they give at a time that limits the propellers. */
+  plenty?: boolean;
   /** The electric propellers get less than they are told to take (electric-motor.ts). */
   starved?: boolean;
   /** … and most of what they get is being made at this moment. */
@@ -155,6 +157,13 @@ export function flightAlerts(i: AlertInput): Alert[] {
       text: 'いま作る電気だけで飛んでいます',
       title:
         'バッテリーは残り1割で、これは姿勢を保つために残します。プロペラは、太陽電池などがいま作る電気だけで回っています。スロットルを下げるとたまります'
+    });
+  else if (i.starved && i.plenty && !i.heldBack)
+    alerts.push({
+      level: 'info',
+      text: 'プロペラは、いま出せる電気をぜんぶ使っています',
+      title:
+        '電池はまだ十分にあります。いちどに取り出せる電気には上限があり、残りがへるほど小さくなります。スロットルを少し下げると消えます'
     });
   else if (i.starved)
     alerts.push({

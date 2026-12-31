@@ -7,7 +7,7 @@ import {followBlasts} from './blast-aftermath.js';
 import {turnover, TurnoverStop} from './light-turnover.js';
 import type {CoastOptions} from './coast-flight.js';
 import {updateSolarVisual} from './solar-wing-visual.js';
-import {followFilm} from './film-wing.js';
+import {followFilm, restFilm} from './film-wing.js';
 import {startAtMoon} from './flight-environments.js';
 import {named} from './body-names.js';
 import {centreView, centreWhole} from './workshop-centre.js';
@@ -1033,7 +1033,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       settleWorld(state.flight.universalTime, true);
       drawBand(state.flight, flightPause.paused || flightPause.held ? 0 : dt);
       followFilm(state.flight, dt);
-    }
+    } else restFilm();
     if (!state.flight || !state.flightScenery) lightWorkshop(pipeline, scene);
     frameParts.mark?.('marks');
     if (highlight.visible) highlight.update();

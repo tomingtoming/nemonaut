@@ -755,3 +755,9 @@ export function fitsWing(wing: WingShape, surface: CutShape): boolean {
   const cut = wing.cuts.find(c => c.key === surface.key);
   return !!cut && sameShape(cutShape(wing, cut), surface);
 }
+/** Whether a surface is of the light build or of film: made for one load each m², whatever its size. */
+export function builtLight(p: Shaped | undefined): boolean {
+  const s = p?.shape,
+    panel = s?.kind === 'cut' ? s.panel : s?.kind === 'wing' ? s : null;
+  return !!(panel?.light || panel?.film);
+}

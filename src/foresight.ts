@@ -21,6 +21,7 @@ import {gearZone} from './gear-zone.js';
 import {isPlaneAil, scaledWing, tailOf, type Change, type Settled} from './plane-ails.js';
 import {isRudderFin} from './middle-fin.js';
 import {partRotation} from './part-frame.js';
+import {builtLight} from './shape.js';
 import {reshape} from './reshape.js';
 import {limitWing} from './shape-fit.js';
 import {repairStaging} from './stage-defaults.js';
@@ -273,7 +274,7 @@ function wingsBack(parts: Parts): FlightPart[] | null {
 function sturdier(parts: Parts, id: string): FlightPart[] | null {
   const p = parts.find(q => q.id === id),
     wing = p?.shape?.kind === 'cut' ? parts.find(q => q.id === p.parent) : p;
-  if (wing?.shape?.kind !== 'wing') return null;
+  if (wing?.shape?.kind !== 'wing' || builtLight(wing)) return null;
   const {shape} = wing,
     [root, tip] = shape.thick;
   try {

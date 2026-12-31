@@ -19,6 +19,10 @@ const MOTOR = 0.9,
 /** The share of a full battery that is left for steering, and the seconds over which the rest is spread at the end. */
 export const RESERVE = 0.1;
 const FADE = 20;
+/** With more than this share in the batteries it is no want of electricity that holds the motors, but how much comes out at a time. */
+const PLENTY = 0.5;
+export const stillPlenty = ({stored, capacity}: {stored: number; capacity: number}): boolean =>
+  stored > PLENTY * capacity;
 /** W for each EC/s (vessel-heat.ts has the same). */
 const EC_WATT = 850;
 /** The share of what a motor draws that is left in the craft as heat; the rest goes into the air. */

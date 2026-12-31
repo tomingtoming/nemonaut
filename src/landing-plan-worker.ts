@@ -9,6 +9,7 @@ import {planLandingTrim} from './landing-trim.js';
 import type {LandingPlanRequestMessage, LandingPlanReplyMessage} from './landing-plan-client.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
+import {approachShape} from './slow-approach.js';
 export function handleLandingPlan({
   id,
   vesselId,
@@ -23,7 +24,8 @@ export function handleLandingPlan({
     const center = centerOfMass(clone);
     const plan = planLandingTrim(clone, {
       density: atmosphere(bodyAltitude(center, clone.universalTime)).density,
-      gravity: bodyGravity(center, clone.universalTime).length()
+      gravity: bodyGravity(center, clone.universalTime).length(),
+      slope: approachShape(clone).slope
     });
     return {id, vesselId, epoch, result: plan ? {status: 'ready', plan} : {status: 'unavailable'}};
   } catch (error) {

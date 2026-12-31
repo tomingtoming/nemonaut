@@ -90,6 +90,8 @@ export interface OutcomeInput {
   design?: boolean;
   tank?: boolean;
   wing?: string;
+  /** ... and it was of the light build (shape.ts). */
+  lightWing?: boolean;
   /** What the player is out for already (aims.ts). */
   aim?: Aim | null;
   /** What to try after it, for an aircraft that came down whole (first-goals.ts). */
@@ -410,6 +412,7 @@ const asked = (i: OutcomeInput): Omit<WishInput, 'broke'> => ({
   craft: i.craft ?? 'rocket',
   cause: i.cause,
   wing: i.wing,
+  lightWing: i.lightWing,
   rammed: !!i.failure?.origin,
   settled: !i.crashed && !i.failure,
   flew: i.flew,

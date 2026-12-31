@@ -26,7 +26,7 @@ import {heatClock, hotGround} from './heat-clock.js';
 import {soundingAlert} from './sounding-text.js';
 import {hasPoweredWheel} from './vessel-controls.js';
 import {powerTotals} from './power.js';
-import {isElectric, motorDemand, motorsHeld} from './electric-motor.js';
+import {isElectric, motorDemand, motorsHeld, stillPlenty} from './electric-motor.js';
 import {generatorOf} from './grain-power.js';
 import {fuelLeft} from './light-drive.js';
 import {flightGuidePrompt, hasDriven, noneFed} from './flight-flow-ui.js';
@@ -350,6 +350,7 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
       sunFed:
         !generatorOf(f)?.hot &&
         (f.telemetry.power?.generation ?? 0) > Math.max(1, 0.8 * motorDemand(f.engineThrust)),
+      plenty: !!charge && stillPlenty(charge),
       heldBack: !!charge && charge.stored < 0.95 * charge.capacity && !!generatorOf(f)?.hot,
       wind: windTooStrong(
         f.parts,

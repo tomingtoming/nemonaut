@@ -17,6 +17,7 @@ import {planLandingTrim, type LandingPlan} from './landing-trim.js';
 import {landingPlanMatches, landingPlanCurrent, type LandingPlanContext} from './landing-plan-client.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
+import {AIM, approachShape, type ApproachShape} from './slow-approach.js';
 import {hasStabilizerTrim, stabilizerCommand} from './stabilizer-trim.js';
 
 /** The section lift the craft's flaps add at `stage` (0 when up). */
@@ -88,6 +89,8 @@ export class LandingPrototype {
   declare powerBias: number;
   declare verticalBias: number;
   declare rolloutControl: RolloutControl | null;
+  /** The measures of its approach (slow-approach.ts). */
+  declare shape: ApproachShape;
   declare inner: TakeoffPrototype<ApproachGuidance>;
   declare trimPlan: LandingPlan | null | undefined;
   /** Assigned together with trimPlan and read only while a trim plan is in use. */
@@ -127,6 +130,9 @@ export class LandingPrototype {
     this.rollIntegral = rollIntegral;
     this.owner = f.vesselId;
     this.phase = 'approach';
+    this.shape = approachShape(f);
+    // (Long wings roll slowly: told to be back on the line in eight seconds they swing to and fro over it.)
+    if (this.shape.slope < 3) this.lateralTime = Math.max(this.lateralTime, 14);
     this.elapsed = 1;
     this.powerBias = f.throttle;
     this.verticalBias = 0;
@@ -146,7 +152,8 @@ export class LandingPrototype {
       } else
         this.trimPlan = planLandingTrim(f, {
           density: atmosphere(bodyAltitude(center, f.universalTime)).density,
-          gravity: bodyGravity(center, f.universalTime).length()
+          gravity: bodyGravity(center, f.universalTime).length(),
+          slope: this.shape.slope
         });
       this.commandedSpeed = surfaceRelativeVelocity(center, f.vel, f.universalTime).length();
       if (!this.trimPlan) {
@@ -270,8 +277,9 @@ export class LandingPrototype {
       const reasons: string[] = [];
       // Loss of vertical control can occur before reaching the final corridor.
       if (this.sinkDuration > 2 || (agl < 100 && r.remaining < 2000 && vs < -8)) reasons.push('sink-rate');
-      if (agl < 100 && r.remaining < 2000) {
-        if (Math.abs(r.crossTrack) > 40) reasons.push('cross-track');
+      const {slow} = this.shape;
+      if (agl < (slow ? 25 : 100) && r.remaining < (slow ? 25 * speed : 2000)) {
+        if (Math.abs(r.crossTrack) > (slow ? 15 : 40)) reasons.push('cross-track');
         if (Math.abs(headingError) > 15) reasons.push('heading');
         if (agl < 30 && Math.abs(r.crossTrack) + wheelHalfSpan > RUNWAY.width / 2)
           reasons.push('wheel-clearance');
@@ -314,17 +322,27 @@ export class LandingPrototype {
       const approachSpeed = this.trimPlan ? this.commandedSpeed : selectedSpeed;
       // The glide path meets the ground 180 m behind the threshold. A craft that comes in fast floats further
       // than the stop leaves room for: it aims shorter, and touches down on the first metres of the runway.
-      const aim = 180 - 22 * clamp((this.trimPlan?.speed ?? 0) - 97, 0, 24),
-        desiredHeight = groundHeight + Math.max(0, (r.remaining + aim) * Math.tan(3 * rad));
+      const aim = AIM - 22 * clamp((this.trimPlan?.speed ?? 0) - 97, 0, 24),
+        {slow, slope} = this.shape,
+        desiredHeight = groundHeight + Math.max(0, (r.remaining + aim) * Math.tan(slope * rad));
       // The flare starts two seconds of approach sink above the ground, so a faster approach starts higher.
-      const flareHeight = Math.max(8, 2 * speed * Math.tan(3 * rad)),
-        sink =
-          agl < flareHeight
+      const along = speed * Math.tan(slope * rad),
+        flareHeight = slow ? Math.max(1.5, 2 * along) : Math.max(8, 2 * along),
+        sink = slow
+          ? // Its own path sinks less than the flare of a heavy craft: level until the path is met, and down no faster
+            // than its speed bears.
+            agl < flareHeight
+            ? -Math.max(0.35, (along * agl) / flareHeight)
+            : clamp((desiredHeight - h) * 0.08 - along, -1.8 * along, 0)
+          : agl < flareHeight
             ? -clamp((agl * 2.4) / flareHeight, 1, 3)
-            : clamp(-speed * Math.tan(3 * rad) + (desiredHeight - h) * 0.08, -6, 3);
-      const targetVs = this.phase === 'go-around' ? 5 : sink,
+            : clamp(-along + (desiredHeight - h) * 0.08, -6, 3);
+      const least = this.trimPlan?.speed ?? 0,
+        targetVs =
+          this.phase !== 'go-around' ? sink : slow ? clamp(0.5 * (speed - 0.95 * least), -0.5, 3) : 5,
         error = targetVs - vs;
-      this.verticalBias = clamp(this.verticalBias + error * 0.04 * elapsed, -6, 6);
+      // (A slow craft has only seconds from the last turn to its glide path, and little speed to lose on it.)
+      this.verticalBias = clamp(this.verticalBias + error * (slow ? 0.1 : 0.04) * elapsed, -6, 6);
       // The wing's angle of attack for the weight: 4.5 per radian of a clean wing. With flaps out the
       // wing lifts the camber's share more at every angle; that share is read from the trim plan.
       // While the flaps are still running out, the share is that of their camber as they stand.
@@ -336,13 +354,21 @@ export class LandingPrototype {
                 flapCamber(f.parts, f.flapStage)) /
               flapCamber(f.parts, this.trimPlan.flapStage)
             : 0;
+      // (What the wing of a slow craft needs less or more than reckoned it has flown with until now.)
+      if (slow && !this.telemetry)
+        this.verticalBias = clamp(
+          actualPitch - (lift + Math.asin(clamp(vs / Math.max(speed, 1), -0.5, 0.5))) / rad,
+          -6,
+          6
+        );
       const pitch = clamp(
         (lift - camberShare) / rad +
           Math.asin(clamp(targetVs / Math.max(speed, 1), -0.5, 0.5)) / rad +
           this.verticalBias +
-          error * 0.4,
+          error * (slow ? 0.8 : 0.4),
         -8,
-        15
+        // (A slow craft has no speed to spare for pulling up.)
+        slow && agl > flareHeight ? clamp(12 - (0.95 * least - speed) * 1.5, 0, 12) : 15
       );
       const targetHeading =
         this.heading -
@@ -355,9 +381,11 @@ export class LandingPrototype {
       // avoid demanding a skid while the bank supplies the lateral acceleration.
       const acceleration =
         -r.crossTrack / (this.lateralTime * this.lateralTime) - (2 * crossRate) / this.lateralTime;
+      // Long wings near the ground stay level.
+      const steepest = slow ? clamp(agl, 2, 15) : 20;
       const bank =
         this.lateralMode === 'acceleration'
-          ? clamp(Math.atan2(acceleration, g), -20 * rad, 20 * rad)
+          ? clamp(Math.atan2(acceleration, g), -steepest * rad, steepest * rad)
           : clamp(turn * 0.7, -20, 20) * rad;
       const yawError = this.lateralMode === 'acceleration' ? ((course - compass + 540) % 360) - 180 : turn;
       const frame = compassFrame(center, f.universalTime),
@@ -375,9 +403,14 @@ export class LandingPrototype {
         )
         .multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), bank));
       guidance.telemetry = {pitch};
-      this.powerBias = clamp(this.powerBias + (approachSpeed - speed) * 0.005 * elapsed, 0, 1);
+      const speedShort = (approachSpeed - speed) * (slow ? 2.5 : 1);
+      this.powerBias = clamp(this.powerBias + speedShort * 0.005 * elapsed, 0, 1);
       f.throttle =
-        this.phase === 'go-around' ? 1 : clamp(this.powerBias + (approachSpeed - speed) * 0.025, 0, 1);
+        this.phase === 'go-around'
+          ? slow
+            ? clamp(1 - (speed - 1.3 * least) * 0.1, 0, 1)
+            : 1
+          : clamp(this.powerBias + speedShort * 0.025, 0, 1);
       f.brake = false;
       f.trim = 0;
       this.telemetry = {

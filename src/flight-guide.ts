@@ -30,6 +30,12 @@ export interface GuideInput {
   fromHome: boolean;
   /** Down again and at rest after having flown. */
   backHome: boolean;
+  /** An aircraft in the air: how long the automatic return takes and what is in its way, in words. */
+  homeTakes?: string;
+  /** It says that it may not get there: that is told beside any other goal too. */
+  homeAtRisk?: boolean;
+  /** An aircraft at rest this far (m) from the runway. */
+  awayFromRunway?: number;
   /** Down again after having flown, and still rolling: not yet at rest, and not on the way up again. */
   rollingOut?: boolean;
   /** Its wheel brake: null without wheels. */
@@ -322,6 +328,10 @@ function promptFor(i: GuideInput): GuidePrompt | null {
     return i.onGround ? null : (burnCoach(i) ?? thinAirPrompt(i) ?? entryPrompt(i) ?? sightPrompt(i));
   if (!i.rocket && !i.aircraft) return null;
   if (!i.rocket) {
+    if (i.onGround && i.rollingOut && i.broken)
+      return i.throttled
+        ? {key: '', text: '機体がこわれました。止まるまで待つ'}
+        : {key: i.touch ? '推力0' : 'X', text: '機体がこわれました。推力を切る'};
     if (i.onGround && i.rollingOut)
       return !i.throttled
         ? {key: i.touch ? '推力0' : 'X', text: '着陸しました。推力を切る'}
@@ -329,11 +339,13 @@ function promptFor(i: GuideInput): GuidePrompt | null {
           ? {key: i.touch ? 'BRAKE' : 'B', text: '着陸しました。ブレーキで止まる'}
           : {key: '', text: '減速中。止まるまで、まっすぐ'};
     // An aircraft on its take-off run: say which key lifts the nose, once the wing can carry it.
-    if (i.onGround && i.speed > 25 && i.speed < (i.liftSpeed ?? 0))
+    // (A light one flies before others have begun to roll.)
+    const run = Math.min(25, 0.4 * (i.liftSpeed ?? Infinity));
+    if (i.onGround && i.speed > run && i.speed < (i.liftSpeed ?? 0))
       return !i.thrusting
         ? null
         : {key: '', text: '加速中。約 ' + Math.round(i.liftSpeed ?? 0) + ' m/sで機首上げ'};
-    if (i.onGround && i.speed > 25)
+    if (i.onGround && i.speed > run)
       return {key: i.touch ? 'スティック' : 'S', text: i.touch ? '手前に引いて機首上げ' : '機首上げ（離陸）'};
     if (i.onGround) return null;
     if (i.tooFast)
@@ -350,7 +362,7 @@ function promptFor(i: GuideInput): GuidePrompt | null {
         key: '',
         text: i.touch
           ? 'スティックを横に倒して機体をかたむけ、手前に引くと曲がる'
-          : 'D（右）か A（左）で少し傾けて、S で引くと曲がる'
+          : 'E（右）か Q（左）で少し傾けて、S で引くと曲がる'
       };
     return burnCoach(i);
   }
@@ -1175,6 +1187,11 @@ function padGoal(i: GuideInput): Goal {
     offer: to
   };
 }
+/** The way home beside another goal: only where it may not last. */
+const atRisk = (i: GuideInput, goal: Goal | null): Goal | null =>
+  goal && i.homeAtRisk && i.homeTakes
+    ? {...goal, text: goal.text + '（自動の帰り：' + i.homeTakes + '）'}
+    : goal;
 function goalFor(i: GuideInput): Goal | null {
   const reached = i.reached ?? new Set<Milestone>();
   // (One who shoots wanted it to hit: nothing up there is offered to him, least of all with dry tanks.)
@@ -1210,7 +1227,9 @@ function goalFor(i: GuideInput): Goal | null {
         ? deedText(reached)
         : i.maxAltitude >= SPACE_ALTITUDE
           ? '宇宙からぶじに帰ってきました！'
-          : 'ぶじに帰ってきました！',
+          : i.awayFromRunway
+            ? '滑走路から ' + (i.awayFromRunway / 1000).toFixed(1) + ' km のところに、ぶじに降りました'
+            : 'ぶじに帰ってきました！',
       action: null,
       done: true
     };
@@ -1219,9 +1238,10 @@ function goalFor(i: GuideInput): Goal | null {
     const airborne = i.started && !i.onGround && i.maxAltitude > 0;
     return airborne
       ? i.first
-        ? firstPlace(i, i.first, 'landing')
+        ? atRisk(i, firstPlace(i, i.first, 'landing'))
         : {
-            text: goalWord(i) + '滑走路へもどって着陸する',
+            text:
+              goalWord(i) + '滑走路へもどって着陸する' + (i.homeTakes ? '（自動で' + i.homeTakes + '）' : ''),
             action: 'landing',
             done: false,
             runway: true

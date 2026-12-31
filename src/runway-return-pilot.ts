@@ -18,13 +18,12 @@ import {
   cruiseReadiness,
   cruiseSettings,
   cruiseTargetReadiness,
-  minimumCruiseSpeed,
-  SLOWEST,
   type CruisePrevious,
   type CruiseTelemetry
 } from './cruise-pilot.js';
 import {TakeoffPrototype, type AutopilotCommands} from './takeoff-prototype.js';
-import {LANDING_CORRIDOR, landingReadiness} from './landing-session.js';
+import {landingReadiness} from './landing-session.js';
+import {approachShape, approachSpeedLimit, returnSpeed, type ApproachShape} from './slow-approach.js';
 import {planReturnRoute, routePoint, withLead, type ReturnRoute} from './return-route.js';
 import {rollServo} from './roll-servo.js';
 import type {Flight} from './core.js';
@@ -59,13 +58,11 @@ export const CAPTURE_LATENCY = 10;
  * plane-large at 108 m/s, 10.9 km for the light aircraft at 45 m/s), so the craft settles on the centreline
  * before the landing is prepared; a fixed 13.85 km kept a slow craft on final for 5 minutes.
  */
-const finalLeg = (speed: number) => 8850 + 46 * speed;
 /**
  * The first turn is as wide as the speed at the start needs, the turn onto final as the return speed needs: with
  * the wide one at both ends a fast craft that asked 3 km from the runway went 21 km away first.
  */
 const SLOWING = 0.4,
-  SHORTEST_ROUTE = 6000,
   /** Metres by which a straight run ahead before the first turn is tried longer. */
   LEAD = 500,
   /** The narrowest turn planned (m), and the bank it is flown with (rad): a slow craft may fly this fast in it. */
@@ -102,26 +99,28 @@ function cruisePilot(driver: TakeoffPrototype): CruisePilot {
   if (!driver.cruise) throw TypeError('The return guidance has no cruise pilot');
   return driver.cruise;
 }
-/**
- * The fastest return the approach can still slow down from: 1.3 × the slowest cruise speed at the 350 m
- * return altitude (the wing at 12°), and never under the cruise pilot's 40 m/s. A return requested faster
- * (the cruise speed or the current speed) flies at this, so the final approach starts near its plan speed.
- */
-export function approachSpeedLimit(f: Flight): number {
-  return Math.max(SLOWEST, Math.round(1.3 * minimumCruiseSpeed(f, 350)));
-}
+/** Seconds of a recovery after which the craft turns back to the runway, and after which level flight is enough of it. */
+const TURN_BACK = 150,
+  ENOUGH = 240;
+export {approachSpeedLimit};
 // Initial local return envelope; no terrain/obstacle avoidance.
 export function returnReadiness(f: Flight, requested = 90, end = '09'): string | null {
-  const speed = Math.min(requested, approachSpeedLimit(f));
+  const speed = returnSpeed(f, requested),
+    {height, floor} = approachShape(f, speed);
   if (!['09', '27'].includes(end)) return '着陸方向を選択してください';
-  const problem = cruiseReadiness(f);
+  const problem = cruiseReadiness(f, floor);
   if (problem) return problem;
   const h = bodyAltitude(f.pos, f.universalTime),
     r = runwayApproach(f.pos, f.universalTime);
   if (h > 1500)
     return `高すぎます（${Math.round(h)} m）。1500 m 以下まで下りてから押してください。高度の欄を 1200 にして「開始」を押すと、自動で下ります`;
   if (!r || r.distance > 40000) return '滑走路から遠すぎます。40 km 以内まで近づいてから押してください';
-  return cruiseTargetReadiness(f, {speed, altitude: 350, heading: end === '27' ? 270 : 90, mode: 'altitude'});
+  return cruiseTargetReadiness(f, {
+    speed,
+    altitude: height,
+    heading: end === '27' ? 270 : 90,
+    mode: 'altitude'
+  });
 }
 export class ReturnPilot {
   declare end: string;
@@ -136,6 +135,10 @@ export class ReturnPilot {
   /** The return speed (m/s), and where the route ends: metres before the runway. */
   declare speed: number;
   declare finalLeg: number;
+  /** The measures of its circuit (slow-approach.ts). */
+  declare shape: ApproachShape;
+  /** Seconds since it broke off, and level flight in them. */
+  declare private recovering: number;
   /** The speed (m/s) between the first turn and the last. */
   declare transit: number;
   /** The deceleration (m/s²) the craft has shown with its engines idle; 0 until then. */
@@ -160,12 +163,14 @@ export class ReturnPilot {
   declare faultMessage: string | undefined;
   declare telemetry: ReturnTelemetry | CruiseTelemetry | undefined;
   constructor(f: Flight, {speed: requested = 90, end = '09'}: ReturnSettings = {}) {
-    const speed = Math.min(requested, approachSpeedLimit(f));
+    const speed = returnSpeed(f, requested);
     const problem = returnReadiness(f, speed, end);
     if (problem) throw Error(problem);
     this.end = end;
     this.speed = speed;
-    this.finalLeg = finalLeg(speed);
+    this.shape = approachShape(f, speed);
+    this.finalLeg = this.shape.leg;
+    this.recovering = 0;
     this.heading = end === '27' ? 270 : 90;
     this.owner = f;
     // Given back, the craft holds its attitude: a direction followed before does not come back.
@@ -177,7 +182,7 @@ export class ReturnPilot {
     this.brakes = this.floor = this.sinking = 0;
     const flown = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length();
     // Between the turns a slow craft that has been faster stays so, as far as its turns do not get wider by it.
-    this.transit = QUICK > 1.2 * speed ? Math.max(speed, Math.min(QUICK, flown)) : speed;
+    this.transit = !this.shape.slow && QUICK > 1.2 * speed ? Math.max(speed, Math.min(QUICK, flown)) : speed;
     this.look = {time: 0, speed: flown, idle: false};
     this.route = this.plan(f);
     this.settling =
@@ -194,7 +199,7 @@ export class ReturnPilot {
     this.elapsed = 0;
     this.driver = new TakeoffPrototype(f, {
       speed,
-      altitude: 350,
+      altitude: this.shape.height,
       rotation: 12,
       integral: true,
       handoff: 'attitude'
@@ -210,6 +215,8 @@ export class ReturnPilot {
           undefined
       })
     );
+    this.driver.cruise.lowest = Math.min(300, this.shape.floor);
+    this.driver.cruise.target.altitude = this.shape.height;
   }
   /** The shortest way from where the craft is now to the start of the final approach. */
   private plan(f: Flight): ReturnRoute {
@@ -220,14 +227,19 @@ export class ReturnPilot {
       .applyQuaternion(this.inverse);
     const {speed, end} = this,
       idle = Math.max(slowing(f, v.length(), speed), this.brakes),
-      turn = (v: number) => Math.max(NARROWEST, v ** 2 / (9.81 * Math.tan(BANK)));
+      {slow, height, radius, shortest} = this.shape,
+      h = bodyAltitude(center, f.universalTime),
+      turn = (v: number) => Math.max(slow ? radius : NARROWEST, v ** 2 / (9.81 * Math.tan(BANK)));
     // Room to lose the speed and the height before the final approach, and to settle on it: at least 5 m/s of
     // descent, and SLOWING with the engines idle.
-    const minLength = Math.max(
-      SHORTEST_ROUTE,
-      (Math.max(0, bodyAltitude(center, f.universalTime) - 350) / 5 + 30) * speed,
-      (v.lengthSq() - speed ** 2) / (2 * idle)
-    );
+    // (A slow craft sinks as its glide path does, and climbs a metre a second.)
+    const minLength = slow
+      ? Math.max(shortest, h > height ? (h - height) / Math.tan((this.shape.slope * Math.PI) / 180) : 0)
+      : Math.max(
+          shortest,
+          (Math.max(0, h - height) / 5 + 30) * speed,
+          (v.lengthSq() - speed ** 2) / (2 * idle)
+        );
     const from = {x: local.x, y: local.z, heading: Math.atan2(v.z, v.x)},
       to = {
         x: 0,
@@ -276,10 +288,27 @@ export class ReturnPilot {
     this.driver.target.speed = Math.max(this.speed, this.floor);
     this.recoveryReason = reason;
     const cruise = cruisePilot(this.driver);
-    cruise.target.altitude = 600;
+    this.recovering = 0;
+    cruise.lean = 0;
+    cruise.target.altitude = this.shape.slow ? this.shape.height : 600;
     cruise.target.heading = unknownHeading(
       compassHeading(new T.Vector3(0, 0, 1).applyQuaternion(f.q), center, f.universalTime)
     );
+  }
+  /** Why the landing could not be prepared before the way to the runway got too short. */
+  private missed(f: Flight, cross: number): string {
+    const {low, high, corridor, least} = this.shape,
+      h = bodyAltitude(centerOfMass(f), f.universalTime),
+      speed = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime).length();
+    return h > high
+      ? `進入の高さより高すぎました（${Math.round(h)} m）`
+      : h < low
+        ? `進入の高さより低すぎました（${Math.round(h)} m）`
+        : Math.abs(cross) > corridor
+          ? '滑走路の中心線に乗れませんでした'
+          : speed < least
+            ? `進入には遅すぎました（${Math.round(speed)} m/s）`
+            : '着陸準備の範囲を通過しました';
   }
   /** Seconds of flight left to the runway; null while it climbs away from a failed approach. */
   timeLeft(): number | null {
@@ -294,7 +323,8 @@ export class ReturnPilot {
       first / ((now + this.transit) / 2) +
       (left - first - last) / this.transit +
       last / ((this.transit + this.speed) / 2) +
-      this.finalLeg / this.speed
+      // (A slow craft flies the final approach a fifth slower still.)
+      this.finalLeg / (this.shape.slow ? 0.8 * this.speed : this.speed)
     );
   }
   /** Level, with the stick nearly all the way back: slower than this its tail does not hold it, and it flies on faster. */
@@ -354,7 +384,7 @@ export class ReturnPilot {
       this.brakes = (0.9 * (look.speed - speed)) / (this.elapsed - look.time);
     this.look = {time: this.elapsed, speed, idle: true};
     const left = this.route.length - this.progress;
-    if (left < 2 * SHORTEST_ROUTE) return;
+    if (left < 2 * this.shape.shortest) return;
     const way = this.plan(f);
     if (way.length > SHORTER * left) return;
     this.route = way;
@@ -364,7 +394,40 @@ export class ReturnPilot {
   }
   /** On the way round to the start of the final approach: for now it may lead away from the runway. */
   get outbound(): boolean {
-    return this.phase === 'return' && this.route.length - this.progress > 1200;
+    return this.phase === 'return' && this.route.length - this.progress > this.shape.end;
+  }
+  /** Climbing away from an approach broken off: back over the runway where the height does not come, and on from what there is. */
+  private recovery(f: Flight, dt: number): AutopilotCommands {
+    const cruise = cruisePilot(this.driver),
+      {slow, floor, radius} = this.shape,
+      center = centerOfMass(f),
+      at = runwayApproach(center, f.universalTime, this.end);
+    this.recovering += dt;
+    if (at?.bearing != null && at.distance > 3 * radius && this.recovering > (slow ? 5 : TURN_BACK))
+      cruise.target.heading = at.bearing;
+    const commands = this.drive(f, dt);
+    this.telemetry = cruise.telemetry;
+    if (!this.running) return commands;
+    const enough =
+      this.recovering > (slow ? 10 : ENOUGH) &&
+      bodyAltitude(center, f.universalTime) > 1.1 * floor &&
+      Math.abs(cruise.telemetry?.vertical ?? 9) < (slow ? 3 : 1);
+    this.phase = cruise.status === '保持' || enough ? 'recovery-hold' : 'recovery';
+    return commands;
+  }
+  /**
+   * The heading (degrees) that follows the way itself, and in a turn the bank of it: a craft that turns within a few hundred
+   * metres would cut every corner after a point ahead.
+   */
+  private along(cruise: CruisePilot, x: number, y: number): number {
+    const at = routePoint(this.route, this.progress),
+      soon = routePoint(this.route, Math.min(this.route.length, this.progress + 2 * this.speed)),
+      off = (y - at.y) * Math.cos(at.heading) - (x - at.x) * Math.sin(at.heading);
+    cruise.lean = Math.atan((this.speed ** 2 * soon.curvature) / 9.81);
+    return T.MathUtils.euclideanModulo(
+      T.MathUtils.radToDeg(at.heading - Math.atan2(off, this.shape.centring)),
+      360
+    );
   }
   drive(f: Flight, dt: number): AutopilotCommands {
     const commands = this.driver.update(f, dt),
@@ -392,23 +455,18 @@ export class ReturnPilot {
       return {};
     }
     if (dt === 0) return {};
-    if (this.phase === 'recovery' || this.phase === 'recovery-hold') {
-      const commands = this.drive(f, dt),
-        cruise = cruisePilot(this.driver);
-      this.telemetry = cruise.telemetry;
-      if (this.running) this.phase = cruise.status === '保持' ? 'recovery-hold' : 'recovery';
-      return commands;
-    }
+    if (this.phase === 'recovery' || this.phase === 'recovery-hold') return this.recovery(f, dt);
     this.elapsed += dt;
     const center = centerOfMass(f);
     const local = inertialToFixed(center, f.universalTime).applyQuaternion(this.inverse),
       r = runwayApproach(center, f.universalTime, this.end, f.vel);
+    const {slow, end: last, centring, corridor, near, height} = this.shape;
     let nearest = this.progress,
       error = Infinity;
     for (
       let d = Math.max(0, this.progress - 100);
-      d <= Math.min(this.route.length, this.progress + 1000);
-      d += 25
+      d <= Math.min(this.route.length, this.progress + (slow ? 200 : 1000));
+      d += slow ? 5 : 25
     ) {
       const p = routePoint(this.route, d),
         e = Math.hypot(p.x - local.x, p.y - local.z);
@@ -418,7 +476,7 @@ export class ReturnPilot {
       }
     }
     this.progress = Math.max(this.progress, nearest);
-    const nearEnd = this.progress > this.route.length - 1200;
+    const nearEnd = this.progress > this.route.length - last;
     // Past the route's end the craft flies the centreline on, away from the route's last point.
     if (!nearEnd) this.maxRouteError = Math.max(this.maxRouteError, error);
     // After capture, distance to the finished route grows during normal final
@@ -445,7 +503,7 @@ export class ReturnPilot {
     const target = fixedToInertial(
       new T.Vector3(aim.x, PRIMARY.radius, aim.y)
         .normalize()
-        .multiplyScalar(PRIMARY.radius + 350)
+        .multiplyScalar(PRIMARY.radius + height)
         .applyQuaternion(this.orientation),
       f.universalTime
     );
@@ -453,17 +511,20 @@ export class ReturnPilot {
     this.driver.target.speed =
       this.route.length - this.progress > this.slowFrom() ? this.transit : Math.max(this.speed, this.floor);
     cruise.target.heading = nearEnd
-      ? this.heading - (Math.atan2(r.crossTrack, 1500) * 180) / Math.PI
-      : unknownHeading(compassHeading(target.sub(center), center, f.universalTime));
+      ? this.heading - (Math.atan2(r.crossTrack, centring) * 180) / Math.PI
+      : slow
+        ? this.along(cruise, local.x, local.z)
+        : unknownHeading(compassHeading(target.sub(center), center, f.universalTime));
+    if (nearEnd) cruise.lean = 0;
     // Capture only where the craft will still be inside the corridor when the plan arrives.
     const crossRate = this.lastCross === undefined ? 0 : (r.crossTrack - this.lastCross) / dt;
     this.lastCross = r.crossTrack;
-    const settled = Math.abs(r.crossTrack + crossRate * CAPTURE_LATENCY) <= LANDING_CORRIDOR;
+    const settled = Math.abs(r.crossTrack + crossRate * CAPTURE_LATENCY) <= corridor;
     this.phase = nearEnd && settled && !landingReadiness(f, this.end) ? 'capture' : 'return';
     // Reaching the end without an accepted landing handoff must not turn back
     // towards a waypoint behind the aircraft.
-    if (nearEnd && r.remaining < 5000) {
-      this.recover('着陸準備の範囲を通過しました');
+    if (nearEnd && r.remaining < near) {
+      this.recover(this.missed(f, r.crossTrack));
       return this.drive(f, dt);
     }
     const commands = this.drive(f, dt);

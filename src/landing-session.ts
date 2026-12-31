@@ -16,6 +16,7 @@ import {surfaceRelativeVelocity} from './surface-frame.js';
 import {compassHeading} from './navigation.js';
 import {runwayApproach} from './runway-navigation.js';
 import {spec} from './catalog.js';
+import {isElectric} from './electric-motor.js';
 import {
   landingPlanCurrent,
   landingPlanMatches,
@@ -29,6 +30,7 @@ import type {LandingPlan} from './landing-trim.js';
 import type {Flight} from './core.js';
 import {centerOfMass} from './center-of-mass.js';
 import {setGear} from './landing-gear.js';
+import {approachShape} from './slow-approach.js';
 /** The pilot of a running landing, as the flight loop and panel see it. */
 export type LandingPilot = LandingPrototype;
 export type LandingPrepareResult = LandingPlanResult;
@@ -41,8 +43,10 @@ interface PreparedLanding {
 
 // Initial capture envelope, based on the approach and normal-return trials.
 // This is not a route planner from arbitrary positions or a landing guarantee.
-/** Largest cross-track (m) from the centreline at which a landing can be prepared. */
-export const LANDING_CORRIDOR = 250;
+/** Seconds of climbing away after which a craft that does not reach its height turns back, and is given up as unable. */
+const TURN_BACK = 150,
+  UNABLE = 240;
+const kilometres = (m: number): string => (m % 1000 ? (m / 1000).toFixed(1) : String(m / 1000));
 export function landingReadiness(f: Flight, end = '09'): string | null {
   if (!['09', '27'].includes(end)) return '着陸方向を選択してください';
   const problem = cruiseAuthority(f) || cruisePropulsion(f);
@@ -55,21 +59,22 @@ export function landingReadiness(f: Flight, end = '09'): string | null {
     up = bodyUp(center, f.universalTime),
     v = surfaceRelativeVelocity(center, f.vel, f.universalTime);
   const r = runwayApproach(center, f.universalTime, end, f.vel),
-    heading = compassHeading(new T.Vector3(0, 0, 1).applyQuaternion(f.q), center, f.universalTime);
+    heading = compassHeading(new T.Vector3(0, 0, 1).applyQuaternion(f.q), center, f.universalTime),
+    {low, high, near, far, least, corridor} = approachShape(f);
   if (
     !r ||
     heading === null ||
     ![h, heading, r.remaining, r.crossTrack, v.length(), v.dot(up)].every(Number.isFinite) ||
-    h < 300 ||
-    h > 400 ||
-    r.remaining < 5000 ||
-    r.remaining > 10000 ||
-    Math.abs(r.crossTrack) > LANDING_CORRIDOR ||
+    h < low ||
+    h > high ||
+    r.remaining < near ||
+    r.remaining > far ||
+    Math.abs(r.crossTrack) > corridor ||
     Math.abs(((heading - (end === '27' ? 270 : 90) + 540) % 360) - 180) > 15
   )
-    return `${end}端の手前5〜10 km・高度300〜400 mで進入方向へ整列してください`;
+    return `${end}端の手前${kilometres(near)}〜${kilometres(far)} km・高度${Math.round(low)}〜${Math.round(high)} mで進入方向へ整列してください`;
   if (
-    v.length() < 40 ||
+    v.length() < least ||
     v.length() > 170 ||
     Math.abs(v.dot(up)) > 6 ||
     new T.Vector3(0, 1, 0).applyQuaternion(f.q).dot(up) < 0.94
@@ -88,6 +93,8 @@ export class LandingSession {
   declare previous: CruisePrevious | undefined;
   declare recovery: CruisePilot | null | undefined;
   declare reason: string | null | undefined;
+  /** Seconds since the approach was broken off. */
+  declare private climbing: number;
   declare faultMessage: string | null | undefined;
   declare telemetry: LandingTelemetry | CruiseTelemetry | undefined;
   constructor(client: LandingPlanClient) {
@@ -156,6 +163,7 @@ export class LandingSession {
     this.owner = f;
     this.pilot = pilot;
     this.recovery = null;
+    this.climbing = 0;
     this.prepared = null;
     this.state = 'running';
     this.reason = null;
@@ -194,13 +202,33 @@ export class LandingSession {
       return {};
     }
     if (dt === 0) return {};
-    const problem = cruiseAuthority(f) || (this.pilot.phase === 'rollout' ? null : cruisePropulsion(f));
+    // (With its battery empty on the final approach an electric craft glides on: that is better than nobody at the stick.)
+    const glides =
+      this.pilot.phase === 'rollout' ||
+      (this.pilot.phase === 'approach' && this.pilot.shape.slow && f.parts.some(isElectric));
+    const problem = cruiseAuthority(f) || (glides ? null : cruisePropulsion(f));
     if (problem) {
       this.stop('fault');
       this.faultMessage = problem;
       return {};
     }
-    if (this.pilot.phase === 'go-around' && !this.recovery) {
+    const away = this.pilot.phase !== 'approach' && this.pilot.phase !== 'rollout';
+    if (away) this.climbing += dt;
+    if (away && this.pilot.shape.slow) {
+      // Its circuit begins low: there it goes round again. (The way round climbs as it goes.)
+      const {floor} = this.pilot.shape;
+      if (
+        bodyAltitude(centerOfMass(f), f.universalTime) > 1.1 * floor &&
+        !cruiseReadiness(f, floor) &&
+        this.climbing > 3
+      )
+        this.pilot.phase = 'recovery-hold';
+      else if (this.climbing > UNABLE / 2) {
+        this.stop('fault');
+        this.faultMessage = '上昇できません。手動操縦へ';
+        return {};
+      }
+    } else if (this.pilot.phase === 'go-around' && !this.recovery) {
       const center = centerOfMass(f);
       if (bodyAltitude(center, f.universalTime) >= 450 && !cruiseReadiness(f)) {
         const target = {
@@ -221,6 +249,10 @@ export class LandingSession {
       }
     }
     if (this.recovery) {
+      if (this.climbing > TURN_BACK) {
+        const at = runwayApproach(f.pos, f.universalTime, this.pilot.end);
+        if (at?.bearing != null && at.distance > 8000) this.recovery.target.heading = at.bearing;
+      }
       this.recovery.update(f, dt);
       this.telemetry = this.recovery.telemetry;
       if (!this.recovery.running) {
@@ -228,7 +260,11 @@ export class LandingSession {
         this.stop('fault');
         return {};
       }
-      this.pilot.phase = this.recovery.status === '保持' ? 'recovery-hold' : 'recovery';
+      const enough =
+        this.climbing > UNABLE &&
+        bodyAltitude(f.pos, f.universalTime) > 350 &&
+        Math.abs(this.recovery.telemetry?.vertical ?? 9) < 1;
+      this.pilot.phase = this.recovery.status === '保持' || enough ? 'recovery-hold' : 'recovery';
       return {};
     }
     const commands = this.pilot.update(f, dt);

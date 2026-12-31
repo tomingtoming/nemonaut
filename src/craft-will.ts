@@ -48,6 +48,7 @@ import {VESSEL_COLLISION} from './vessel-collision.js';
 import {named} from './body-names.js';
 import {groundTime, landsWith, touchdownSpeed} from './heat-clock.js';
 import {isElectric} from './electric-motor.js';
+import {builtLight} from './shape.js';
 import {staysUpInSteps} from './electric-range.js';
 import {startAtMoon} from './flight-environments.js';
 import {lastingPower, ratedPower} from './grain-power.js';
@@ -440,7 +441,13 @@ function showWeakest() {
   }
   clash.visible = true;
   clash.setFromObject(object);
-  notify('いちばん先に折れるのは「' + partName(part) + '」。厚くするか、短くすると強くなります');
+  notify(
+    'いちばん先に折れるのは「' +
+      partName(part) +
+      (builtLight(part)
+        ? '」。軽い作りなので、長さや厚さでは変わりません。速いときは、ゆっくり引きます'
+        : '」。厚くするか、短くすると強くなります')
+  );
   setTimeout(() => {
     if (!state.placing) clash.visible = false;
   }, 4000);
@@ -602,7 +609,14 @@ function* work(): Generator<void, void> {
           : {
               value: Math.round(s.speed) + ' m/s',
               note:
-                '「' + nameOf(s.weakest) + '」が先に折れる' + (s.speed < 220 ? ' · 厚く短くすると強い' : ''),
+                '「' +
+                nameOf(s.weakest) +
+                '」が先に折れる' +
+                (s.speed >= 220
+                  ? ''
+                  : builtLight(parts.find(p => p.id === s.weakest))
+                    ? ' · 急に引いたとき。軽い作りなので、短くしても変わらない'
+                    : ' · 厚く短くすると強い'),
               bad: s.speed < 220
             };
     }

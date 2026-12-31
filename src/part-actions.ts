@@ -1,4 +1,5 @@
-import {motorsHeld} from './electric-motor.js';
+import {motorsHeld, stillPlenty} from './electric-motor.js';
+import {powerTotals} from './power.js';
 import {angularMomentum, angularVelocity} from './angular-momentum.js';
 import {engineMedium, type MediumFlight} from './engine-medium.js';
 import {usesTankPropellant, fuelNetworks, type FuelNetworks} from './resources.js';
@@ -23,6 +24,7 @@ export interface PartActionFlight extends MediumFlight {
   networks: FuelNetworks;
   chutes: ReadonlyMap<string, import('./recovery.js').ParachuteState>;
   fuel: ReadonlyMap<string, number>;
+  charge?: ReadonlyMap<string, number>;
   throttle: number;
   engineThrust: ReadonlyMap<string, number>;
   reactionEnabled?: boolean;
@@ -216,7 +218,9 @@ export function engineState(f: PartActionFlight | null | undefined, id: string):
                 : usesTankPropellant(p) && fuel <= 0
                   ? '燃料供給なし'
                   : d.motor && motorsHeld(f.engineThrust)
-                    ? '電気が足りない'
+                    ? f.charge && stillPlenty(powerTotals(f.parts, f.charge))
+                      ? '回転中 · 出せる電気の上限'
+                      : '電気が足りない'
                     : (f.engineThrust.get(id) || 0) > 0
                       ? d.motor
                         ? '回転中'

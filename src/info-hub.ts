@@ -833,6 +833,7 @@ let powerParts: HTMLDetailsElement | null = null;
 const SUN_TEXT = {
   folded: '太陽翼をたたんでいます',
   none: '',
+  night: '夜',
   shadow: '天体の影の中',
   edge: 'パネルが太陽を向いていない',
   lit: ''

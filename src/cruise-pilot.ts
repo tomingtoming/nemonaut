@@ -79,7 +79,10 @@ export interface CruiseTelemetry {
 }
 /** The slowest flight (m/s) it is meant for. */
 export const SLOWEST = 11;
-export function cruiseSettings(value: Partial<CruiseSettingsInput> | null | undefined): CruiseSettings {
+export function cruiseSettings(
+  value: Partial<CruiseSettingsInput> | null | undefined,
+  lowest = 300
+): CruiseSettings {
   if (!value) throw Error('巡航目標の範囲を確認してください');
   const {speed, altitude, heading} = value;
   if (
@@ -92,7 +95,7 @@ export function cruiseSettings(value: Partial<CruiseSettingsInput> | null | unde
     !Number.isFinite(heading) ||
     speed < SLOWEST ||
     speed > 350 ||
-    altitude < 300 ||
+    altitude < lowest ||
     altitude > 15000 ||
     heading < 0 ||
     heading >= 360 ||
@@ -159,7 +162,7 @@ export function cruiseReadiness(f: CruiseFlight, floor = 300): string | null {
     top = new T.Vector3(0, 1, 0).applyQuaternion(f.q);
   if (referenceBody(f.pos, f.universalTime).id !== 'planet') return '大気圏内の巡航用';
   if (!f.started || f.telemetry.contacts || bodyAltitude(f.pos, f.universalTime) < floor)
-    return '離陸後、高度300 m以上で開始';
+    return `離陸後、高度${floor} m以上で開始`;
   const v = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime),
     vertical = v.dot(up),
     pitch = Math.asin(clamp(forward.dot(up), -1, 1)) / rad;
@@ -208,7 +211,12 @@ export function cruisePropulsion(f: CruiseFlight): string | null {
       forward += force * new T.Vector3(0, 1, 0).applyQuaternion(partRotation(p)).z;
     }
   }
-  if (!thrust) return unpowered ? '電動プロペラに電気が足りません' : '点火済みの航空エンジンと燃料供給が必要';
+  if (!thrust)
+    return unpowered
+      ? '電動プロペラに電気が足りません'
+      : f.parts.some(isElectric)
+        ? '電動プロペラが止まっています。先に点火してください'
+        : '点火済みの航空エンジンと燃料供給が必要';
   if (forward <= thrust * 1e-8) return '機体の前方へ推力を出すエンジン配置が必要';
   return null;
 }
@@ -226,6 +234,10 @@ export class CruisePilot {
   declare status: string;
   declare target: CruiseSettings;
   declare telemetry: CruiseTelemetry | undefined;
+  /** The lowest height (m) it may be told: 300, or less on the circuit of a slow craft (slow-approach.ts). */
+  lowest = 300;
+  /** The bank (rad) the way itself asks for, over what the heading asks: a turn flown along a circle. */
+  lean = 0;
   constructor(f: CruiseFlight, settings: CruiseSettingsInput = {speed: 90, altitude: 1000, heading: 90}) {
     const {speed, altitude, heading, mode, vertical} = cruiseSettings(settings);
     if (!f.parts.length || !(f.stats.mass > 0)) throw Error('Empty aircraft');
@@ -300,9 +312,15 @@ export class CruisePilot {
       // What electricity pulls is slow, and has less and less to spare toward evening: it keeps its speed and gives up
       // height for it.
       slow = f.parts.some(isElectric) ? 1.31 * minimumCruiseSpeed(f, height) : 0,
-      desiredVertical = slow ? Math.min(wanted, 0.5 * (speed - 0.88 * slow)) : wanted;
+      // Down again it goes no faster than its wing bears: a glider told to lose 5 m a second would dive.
+      desiredVertical = slow
+        ? Math.min(
+            Math.max(wanted, Math.min(0, 0.5 * (speed - 1.2 * Math.max(slow, this.target.speed)))),
+            0.5 * (speed - 0.88 * slow)
+          )
+        : wanted;
     try {
-      cruiseSettings(this.target);
+      cruiseSettings(this.target, this.lowest);
     } catch {
       this.stop(f, 'fault');
       return;
@@ -323,7 +341,8 @@ export class CruisePilot {
     }
     const headingError = ((this.target.heading - currentHeading + 540) % 360) - 180;
     // (The slower it flies, the faster a bank turns it.)
-    const bank = clamp(headingError * 0.7 * (slow ? Math.min(1, speed / 90) : 1), -20, 20) * rad;
+    const bank =
+      clamp(headingError * 0.7 * (slow ? Math.min(1, speed / 90) : 1) + this.lean / rad, -20, 20) * rad;
     // Feed forward the lift needed to carry current mass. This uses the game's
     // pre-stall lift slope and projected wing area, not a per-preset trim angle.
     // It is an estimate: tail trim, drag and thrust moments still need feedback.
@@ -336,6 +355,12 @@ export class CruisePilot {
     }
     const gravity = bodyGravity(center, f.universalTime).length();
     const liftAngle = (f.stats.mass * gravity) / (liftSlope * Math.cos(bank));
+    // What a slow craft's wing needs less or more than reckoned it has flown with until now: found out anew, it would climb a minute.
+    if ((slow || this.lowest < 300) && !this.telemetry) {
+      const nose = Math.asin(clamp(new T.Vector3(0, 0, 1).applyQuaternion(f.q).dot(up), -1, 1)),
+        path = Math.asin(clamp(vertical / Math.max(speed, 1), -1, 1));
+      this.pitchBias = clamp((nose - path - liftAngle) / rad, -6, 6);
+    }
     this.pitchBias = clamp(this.pitchBias + error * 0.04 * elapsed, -6, 6);
     const highest = slow ? clamp(12 - (slow - speed) * 1.5, 0, 12) : 18,
       pitch = clamp(liftAngle / rad + this.pitchBias + error * 0.4, -10, highest) * rad;

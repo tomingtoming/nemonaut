@@ -28,6 +28,8 @@ export interface WishInput {
   /** How it broke; the part of the design that did, when that is a wing. */
   broke: FailureCause | null;
   wing?: string;
+  /** It was of the light build: neither shorter nor thicker makes it stronger. */
+  lightWing?: boolean;
   /** Its own stage ran into it; or it ran into another craft. */
   rammed?: boolean;
   struck?: {own: boolean; parked: boolean; inSpace?: boolean} | null;
@@ -67,7 +69,8 @@ export function wishesFor(i: WishInput): Wish[] {
     else if (i.struck.parked) say('ここを通りたいなら', '先にその機体を回収するか、手前で飛びこえる');
     else say('ぶつけずに飛びたいなら', '速度をそろえて、間をあける');
   const sturdy = () => {
-    if (i.wing && i.design)
+    if (i.wing && i.lightWing) say('折れないようにしたいなら', '速いときは、ゆっくり引く');
+    else if (i.wing && i.design)
       change(
         '折れないようにしたいなら',
         i.craft === 'rocket' ? 'フィンを大きく、厚く' : '翼を短く厚く',

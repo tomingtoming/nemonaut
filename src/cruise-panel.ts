@@ -28,6 +28,8 @@ import {ReturnSession} from './return-session.js';
 import {approachSpeedLimit, quickerEnd, returnReadiness} from './runway-return-pilot.js';
 import {isElectric} from './electric-motor.js';
 import {usesTankPropellant} from './resources.js';
+import {homeForecast, type HomeForecast} from './home-forecast.js';
+import {approachShape} from './slow-approach.js';
 import {returnChecklist} from './return-checklist.js';
 import {runwayApproach, runwayThreshold} from './runway-navigation.js';
 import {compassHeading} from './navigation.js';
@@ -72,6 +74,8 @@ export interface CruisePanel {
   readonly active: boolean;
   /** While an autopilot flies: what it is doing and, on a return, how far the runway is; else null. */
   progress(): string | null;
+  /** What the return would take from here, for a craft slow enough that it matters; null for the others or where it cannot begin. */
+  forecast(): HomeForecast | null;
   /** While flying: the settings its stop restores, for a flight record that does not resume it. */
   release(): PilotRelease | null;
 }
@@ -85,7 +89,7 @@ const RETURN_STATUS: Readonly<Record<string, string | undefined>> = {
   approach: '進入',
   rollout: '着陸滑走',
   'go-around': '復行',
-  recovery: '高度600 mへ回復',
+  recovery: '高度を取りなおし中',
   'recovery-hold': '回復後の保持'
 };
 const LANDING_STATUS: Readonly<Record<string, string | undefined>> = {
@@ -163,7 +167,7 @@ export function mountCruisePanel(
   const onFinal = (f: CruisePanelFlight): number | null => {
     const at = runwayApproach(f.pos, f.universalTime, runwaySelection.end),
       speed = f.telemetry.surfaceSpeed ?? 0;
-    return at && speed > 20 && at.remaining > 0 ? at.remaining / speed : null;
+    return at && speed > 8 && at.remaining > 0 ? at.remaining / speed : null;
   };
   /** The time as a passenger is told it: to ten seconds in the last two minutes, else to the half minute. */
   const timeText = (f: CruisePanelFlight): string => {
@@ -286,6 +290,28 @@ export function mountCruisePanel(
   }
   /** The speed a return is asked for: it flies as fast as its approach lets it (approachSpeedLimit). */
   const RETURN_SPEED = 120;
+  /** What a return would take from here, looked at every few seconds; null where it cannot be asked for. */
+  interface Foreseen {
+    f?: CruisePanelFlight;
+    at: number;
+    end: string;
+    says: HomeForecast | null;
+  }
+  const chosen: Foreseen = {at: 0, end: '', says: null},
+    soonest: Foreseen = {at: 0, end: '', says: null};
+  /** To the end that is chosen in the window, or to the one the assist takes: the one reached sooner. */
+  function foresee(f: CruisePanelFlight, kept: Foreseen): HomeForecast | null {
+    if (
+      kept.f !== f ||
+      Math.abs(f.universalTime - kept.at) > 5 ||
+      (kept === chosen && kept.end !== runwaySelection.end)
+    ) {
+      const ready = !returnReadiness(f, RETURN_SPEED, runwaySelection.end),
+        end = kept === soonest && ready ? quickerEnd(f, RETURN_SPEED) : runwaySelection.end;
+      Object.assign(kept, {f, end, at: f.universalTime, says: homeForecast(f, RETURN_SPEED, end)});
+    }
+    return kept.says;
+  }
   /** One press: home from here, to the end of the runway that is reached sooner. */
   function goHome(f: CruisePanelFlight): string {
     const authority = cruiseAuthority(f) || cruisePropulsion(f);
@@ -441,7 +467,7 @@ export function mountCruisePanel(
     const predict = root.createElement('button');
     predict.id = 'takeoffForecast';
     predict.textContent = '離陸予測';
-    predict.onclick = async () => {
+    const forecast = async () => {
       stop();
       owner = f;
       inputError = null;
@@ -469,10 +495,16 @@ export function mountCruisePanel(
       }
       update();
     };
+    predict.onclick = forecast;
     const depart = root.createElement('button');
     depart.id = 'takeoffStart';
     depart.textContent = '離陸開始';
-    depart.onclick = () => {
+    depart.onclick = async () => {
+      // Without a forecast it is made first: one press is enough.
+      if (departure.state !== 'ready') {
+        await forecast();
+        if (departure.state !== 'ready' || getState().flight !== f) return;
+      }
       try {
         inputError = null;
         const next = settingsNow(),
@@ -515,7 +547,12 @@ export function mountCruisePanel(
               ? '進入状態が変わりました · 再準備'
               : '着陸速度を算出できません';
       } catch (error) {
-        inputError = error instanceof Error ? error.message : String(error);
+        inputError =
+          (error instanceof Error ? error.message : String(error)) +
+          // (The list below is that of the return, which brings the craft to where this one begins.)
+          (returnReadiness(f, defaults(f).speed, runwaySelection.end)
+            ? ''
+            : '。「帰投・着陸」なら、ここから始められます');
       }
       update();
     };
@@ -661,7 +698,7 @@ export function mountCruisePanel(
     out.classList.toggle('refused', !!inputError);
     out.textContent =
       inputError ||
-      (returning.owner && returning.message) ||
+      (returning.owner && returning.message && [returning.message, status].filter(Boolean).join(' · ')) ||
       preparing ||
       landingNotice ||
       (returning.pilot?.outbound && !returning.landing.pilot
@@ -701,7 +738,12 @@ export function mountCruisePanel(
       landing.state !== 'ready' || !!returning.owner;
     element(panel.content, '#takeoffStart', 'button').hidden = !ground;
     element(panel.content, '#takeoffStart', 'button').disabled =
-      departure.state !== 'ready' || !!pilot || !!takeoff || !!returning.owner;
+      departure.state === 'predicting' ||
+      !!pilot ||
+      !!takeoff ||
+      !!landing.pilot ||
+      !!returning.owner ||
+      landing.state === 'planning';
     element(panel.content, '#aircraftReturn', 'button').hidden = ground;
     element(panel.content, '#aircraftReturn', 'button').disabled =
       !!returning.owner ||
@@ -715,7 +757,7 @@ export function mountCruisePanel(
       rows =
         ground || returning.owner || landing.pilot
           ? []
-          : returnChecklist(f, defaults(f).speed, runwaySelection.end);
+          : returnChecklist(f, defaults(f).speed, runwaySelection.end, foresee(f, chosen));
     list.hidden = !rows.length;
     if (list.childElementCount !== rows.length)
       list.replaceChildren(...rows.map(() => root.createElement('li')));
@@ -758,7 +800,7 @@ export function mountCruisePanel(
             ? '着陸完了'
             : returning.state === 'failed'
               ? '異常停止 · ' + (returning.message || '制御不能')
-              : '待機';
+              : returning.message || '待機';
         ended('自動帰投', returning.state === 'landed' || atRest(f));
         sync();
       } else if (wasSas !== f.sas || wasMode !== f.sasMode) sync();
@@ -970,9 +1012,20 @@ export function mountCruisePanel(
       const status =
         returnStatus() || landingStatus() || (takeoff ? takeoffStatus() : homing ? HOMING : pilot?.status);
       if (!owner || !status) return null;
-      // The distance stands beside it (runway-sign.ts).
+      // The distance stands beside it (runway-sign.ts), and why the last approach was broken off stays there.
       const left = timeText(owner);
-      return '自動操縦：' + status + (left ? ' · ' + left : '');
+      return (
+        '自動操縦：' +
+        status +
+        (returning.owner && returning.message ? ' · ' + returning.message : '') +
+        (left ? ' · ' + left : '')
+      );
+    },
+    forecast() {
+      const {flight: f} = getState();
+      return f && !flyingName() && hasCruiseHardware(f) && !f.telemetry.contacts && approachShape(f).slow
+        ? foresee(f, soonest)
+        : null;
     },
     release() {
       const returnPrevious = returning.owner

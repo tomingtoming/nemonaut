@@ -45,6 +45,14 @@ export function followFilm(f: Flight, dt: number): void {
   } else if (!last || last.flight !== f) bendFilm(0, 0);
   if (!last || last.flight !== f || past !== 0) last = {flight: f, time, vel: f.vel.clone()};
 }
+/**
+ * In the hall: they hang as they stand. (Bent as the last flight left them their tips stood most of a metre over the shape
+ * that a press finds.)
+ */
+export function restFilm(): void {
+  if (last) bendFilm(0, 0);
+  last = null;
+}
 /** Gives a piece of such a wing the distance of each point from the root (m), which it bends by. */
 export function measureFilm(geometry: T.BufferGeometry, shape: PartShape): void {
   if (shape.kind !== 'wing' && shape.kind !== 'cut') return;

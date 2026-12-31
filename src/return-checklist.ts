@@ -8,6 +8,8 @@ import {surfaceRelativeVelocity} from './surface-frame.js';
 import {runwayApproach} from './runway-navigation.js';
 import {slowestCruise} from './cruise-pilot.js';
 import {returnReadiness} from './runway-return-pilot.js';
+import {approachShape} from './slow-approach.js';
+import {forecastText, type HomeForecast} from './home-forecast.js';
 import type {Flight} from './core.js';
 export interface CheckRow {
   ok: boolean;
@@ -16,7 +18,13 @@ export interface CheckRow {
   /** The value now. */
   value: string;
 }
-export function returnChecklist(f: Flight, speed: number, end: string): CheckRow[] {
+/** `forecast`: how long the return takes and what is in the way of it (home-forecast.ts). */
+export function returnChecklist(
+  f: Flight,
+  speed: number,
+  end: string,
+  forecast: HomeForecast | null = null
+): CheckRow[] {
   const up = bodyUp(f.pos, f.universalTime),
     velocity = surfaceRelativeVelocity(f.pos, f.vel, f.universalTime),
     vertical = velocity.dot(up),
@@ -26,13 +34,14 @@ export function returnChecklist(f: Flight, speed: number, end: string): CheckRow
     altitude = bodyAltitude(f.pos, f.universalTime),
     approach = runwayApproach(f.pos, f.universalTime, end),
     least = slowestCruise(f),
+    {floor} = approachShape(f, speed),
     airborne = f.started && !f.telemetry.contacts;
   const rows: CheckRow[] = [
     {ok: airborne, label: '離陸している', value: airborne ? '飛行中' : '地上'},
     {
-      ok: altitude >= 300 && altitude <= 1500,
-      label: '高度 300〜1500 m',
-      value: Math.round(altitude) + ' m' + (altitude < 300 ? '（低い）' : altitude > 1500 ? '（高い）' : '')
+      ok: altitude >= floor && altitude <= 1500,
+      label: `高度 ${floor}〜1500 m`,
+      value: Math.round(altitude) + ' m' + (altitude < floor ? '（低い）' : altitude > 1500 ? '（高い）' : '')
     },
     {
       ok: !!approach && approach.distance <= 40000,
@@ -62,5 +71,6 @@ export function returnChecklist(f: Flight, speed: number, end: string): CheckRow
   ];
   const refusal = returnReadiness(f, speed, end);
   if (refusal && rows.every(r => r.ok)) rows.push({ok: false, label: '機体の条件', value: refusal});
+  if (forecast) rows.push({ok: !forecast.warning, label: '着陸まで', value: forecastText(forecast)});
   return rows;
 }

@@ -9,7 +9,7 @@ import {drawsOf} from './electric-motor.js';
 import {generatorOf} from './grain-power.js';
 import {partName} from './shape-names.js';
 import {isFolded, panelNormal} from './solar-wings.js';
-import {sunStrength, sunward} from './celestial.js';
+import {bodyUp, sunStrength, sunward} from './celestial.js';
 export interface PowerLine {
   /** The part's name and how many of them. */
   name: string;
@@ -21,8 +21,8 @@ export interface PowerLine {
 export interface PowerReport {
   uses: PowerLine[];
   sources: PowerLine[];
-  /** none: no panel aboard; folded: all wings folded; shadow: behind a planet or the Moon; edge: the panels face away from the sun. */
-  sun: 'none' | 'folded' | 'shadow' | 'edge' | 'lit';
+  /** none: no panel aboard; folded: all wings folded; night: low over the side without Sun; shadow: behind a planet or the Moon; edge: the panels face away from the sun. */
+  sun: 'none' | 'folded' | 'night' | 'shadow' | 'edge' | 'lit';
   /** A generator aboard, and whether it holds back so as not to overheat the craft. */
   generator?: 'hot' | 'full';
 }
@@ -104,7 +104,9 @@ export function powerReport(
         ? 'folded'
         : 'none'
       : power?.eclipse
-        ? 'shadow'
+        ? sun.dot(bodyUp(f.pos, f.universalTime)) < 0 && (f.telemetry.atmosphere?.density ?? 0) > 0
+          ? 'night'
+          : 'shadow'
         : made < most * EDGE
           ? 'edge'
           : 'lit'
@@ -126,6 +128,7 @@ export function drainText({uses, sun, generator}: PowerReport, generation: numbe
         : {
             none: 'パネル未装備',
             folded: '太陽翼をたたんだまま',
+            night: '夜',
             shadow: '日陰',
             edge: touch ? '横向き' : 'パネルが太陽を向いていない',
             lit: '使う量に足りない'

@@ -65,6 +65,8 @@ export interface TrimForces {
 export interface LandingPlan extends TrimForces {
   /** The flap setting the plan was trimmed with, which the approach flies; absent, flaps up. */
   flapStage?: number;
+  /** The glide path (degrees down) of a craft that glides too well for 3°; absent, 3°. */
+  slope?: number;
   minimumSample: number;
   density: number;
   gravity: number;
@@ -73,12 +75,13 @@ export interface LandingPlan extends TrimForces {
 const rad = Math.PI / 180;
 /**
  * The approach trim of the craft. Without a `flapStage` it is the slowest of the flap settings that trims:
- * a flap's lift is only of use while the elevators can hold the moment it brings.
+ * a flap's lift is only of use while the elevators can hold the moment it brings. `slope`: the glide path, degrees down.
  */
 export function planLandingTrim(
   f: LandingTrimFlight,
-  {density = 1.225, gravity = 9.81, flapStage}: TrimAir = {}
+  {density = 1.225, gravity = 9.81, flapStage, slope = 3}: TrimAir & {slope?: number} = {}
 ): LandingPlan | null {
+  if (slope < 3) return planGlider(f, density, gravity, slope);
   if (flapStage !== undefined) return planAtStage(f, density, gravity, flapStage, Infinity);
   let best = planAtStage(f, density, gravity, 0, Infinity);
   const settings = f.parts.find(p => spec(p).fowler);
@@ -88,6 +91,29 @@ export function planLandingTrim(
     if (plan && (!best || plan.speed < best.speed)) best = plan;
   }
   return best;
+}
+/** The approach of a glider: a fifth over the slowest speed it trims at, with a little power in hand to steer the path by. */
+function planGlider(
+  f: LandingTrimFlight,
+  density: number,
+  gravity: number,
+  slope: number
+): LandingPlan | null {
+  for (let speed = 8; speed <= 40; speed += speed < 20 ? 0.5 : 2) {
+    if (!landingTrim(f, {speed, density, gravity, slope: -slope})) continue;
+    const selected = landingTrim(f, {speed: speed * 1.2, density, gravity, slope: -slope});
+    if (selected)
+      return {
+        ...selected,
+        flapStage: 0,
+        slope,
+        minimumSample: speed,
+        density,
+        gravity,
+        mass: f.stats.mass
+      };
+  }
+  return null;
 }
 /** The approach trim at one flap setting, from the craft's stall speed up to `below` (m/s). */
 function planAtStage(
