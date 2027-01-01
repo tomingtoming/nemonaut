@@ -144,7 +144,7 @@ import {warpToBurn, warpToPoint, warpingToBurn, warpingToPoint} from './auto-war
 import {nextMoment, type Moment} from './next-moment.js';
 import {turnSeconds} from './chain-flight.js';
 import {homeStep, moonStep} from './moon-mission.js';
-import {flyby, strandedBy} from './way-home.js';
+import {flyby, strandedBy, strandedWays} from './way-home.js';
 import {airEntry, airLead} from './air-entry.js';
 import {followEncounter} from './moon-encounter.js';
 import {acceptsFlightKey, cameraFrameKey} from './flight-keyboard.js';
@@ -1918,23 +1918,21 @@ export function mountFlightFlow(): void {
   const askStranded = () => {
     const f = state.flight;
     if (!f) return;
-    askChoice(
-      '残りの燃料は、母星へ帰る分より少なくなりました',
-      [
-        'このまま宇宙に残せます。飛びつづけて、あとから追跡施設で見たり、燃料を積んだ別の機体でむかえに行ったりできます。',
-        '帰ってきたいなら、つぎの機体にタンクをもう1本。'
-      ],
-      [
-        {
-          label: '宇宙に残して、宇宙センターへ',
-          primary: true,
-          run: () => $('#toCenter', 'button').click()
-        },
-        ...(hasQuickSave() ? [{label: 'クイックセーブからやり直す', run: requestQuickLoad}] : []),
-        ...(canRestart(f) ? [{label: '発射前からやり直す', run: () => requestRestart(restart)}] : []),
-        {label: 'もうすこし飛ぶ'}
-      ]
-    );
+    const practice = !!state.practiceSession;
+    askChoice('残りの燃料は、母星へ帰る分より少なくなりました', strandedWays(f, practice), [
+      {
+        label: practice
+          ? '練習を終えて宇宙センターへ'
+          : f.landed
+            ? 'ここに残して、宇宙センターへ'
+            : '宇宙に残して、宇宙センターへ',
+        primary: true,
+        run: () => $('#toCenter', 'button').click()
+      },
+      ...(hasQuickSave() ? [{label: 'クイックセーブからやり直す', run: requestQuickLoad}] : []),
+      ...(canRestart(f) ? [{label: '発射前からやり直す', run: () => requestRestart(restart)}] : []),
+      {label: 'もうすこし飛ぶ'}
+    ]);
   };
   /** The wishes, each with what would serve it and, where a press can do it, its button. */
   const wishRows = (wishes: readonly Wish[], pick: (wish: Wish) => void): HTMLElement => {

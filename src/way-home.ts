@@ -6,6 +6,7 @@ import {spec} from './catalog.js';
 import type {Flight} from './core.js';
 import {PRIMARY, type OrbitState} from './celestial.js';
 import {burnStages} from './burn-estimate.js';
+import {fuelNetworks} from './resources.js';
 import {orbitInclination} from './ascent-plane.js';
 import {homewardIn} from './homeward-window.js';
 import {lunarEscape} from './lunar-return.js';
@@ -71,6 +72,64 @@ export function strandedBy(
   const have = deltaVLeft(f);
   return have < need * SURE ? {need, have} : null;
 }
+/**
+ * Whether another craft can bring this one propellant. It takes a free docking port from which propellant reaches a tank
+ * that feeds a rocket engine: 'open'. 'shut': it would, were the 燃料通過 of the separators (or of the port) between them
+ * switched on, which can be done in flight. null: nobody can refuel it. (Nor fetch its crew: they stay in their craft.)
+ */
+export function refuelWay(f: {readonly parts: Flight['parts']}): 'open' | 'shut' | null {
+  const reaches = (parts: Flight['parts']): boolean => {
+    const {network} = fuelNetworks(parts);
+    return parts.some(p => {
+      const supply = spec(p).docking && !p.dockPartner ? network.get(p.id) : null;
+      return (
+        !!supply?.tanks.some(t => !spec(t).solidMotor) &&
+        supply.engines.some(e => spec(e).oxidizerSource === 'onboard')
+      );
+    });
+  };
+  if (reaches(f.parts)) return 'open';
+  return reaches(f.parts.map(p => (spec(p).decoupler || spec(p).docking ? {...p, fuelCrossfeed: true} : p)))
+    ? 'shut'
+    : null;
+}
+/**
+ * What can be done with a craft that has not the fuel to come home, a line each: only what this one can really do.
+ * `practice`: it goes with the practice, and nobody is there to bring fuel but what the practice itself put up.
+ */
+export function strandedWays(
+  f: {
+    readonly parts: Flight['parts'];
+    readonly landed: boolean;
+    readonly detached: readonly {readonly parts: Flight['parts']}[];
+  },
+  practice = false
+): string[] {
+  const way = refuelWay(f),
+    alone = practice && !f.detached.some(v => v.parts.some(p => spec(p).docking && !p.dockPartner)),
+    stays = practice
+      ? '練習なので、この機体は残りません。宇宙センターか組立棟へもどると、練習は終わります。'
+      : f.landed
+        ? 'このまま、ここに残せます。あとから追跡施設で見られます。'
+        : 'このまま宇宙に残せます。飛びつづけて、あとから追跡施設で見られます。';
+  if (!way)
+    return [
+      stays,
+      '帰ってきたいなら、つぎの機体にタンクをもう1本。ドッキングポートも付けておくと、燃料が足りなくなっても、別の機体で給油に行けます。'
+    ];
+  return [
+    stays,
+    ...(alone
+      ? []
+      : ['燃料を積んだ別の機体とドッキングできれば、給油して帰れます。相手にもドッキングポートが要ります。']),
+    ...(way === 'shut' && !alone
+      ? [
+          '給油するときは、ドッキングポートと、そこからタンクまでにある分離装置の「燃料通過」を入れてください。'
+        ]
+      : []),
+    '帰ってきたいなら、つぎの機体にタンクをもう1本。'
+  ];
+}
 /** A pass by the Moon: what staying there takes, and where the path goes without a burn. */
 export interface Flyby {
   /** The Δv the craft has pays for a circle at the lowest point and for the way home from it. */
@@ -126,11 +185,11 @@ export function shortText(need: number, have: number, about = '約'): string {
 /** The lit stage lacks it, the craft does not. */
 export const nextStageText = (need: number, lit: number): string =>
   '必要なΔvは約 ' + dv(need) + ' m/s、いまの段は ' + dv(lit) + ' m/s まで。次の段に点火してから作れます';
-/** What to do about too little Δv. */
+/** What to do about too little Δv, for a craft that can be helped so. */
 const REFUEL = '。燃料のある機体とドッキングして給油すれば帰れます';
 /** Why no plan home was found from this orbit about the Moon, and what helps. `need`: of the plan that was found but not affordable. */
 export function returnMissing(
-  f: Parameters<typeof burnStages>[0],
+  f: Parameters<typeof burnStages>[0] & Pick<Flight, 'parts'>,
   o: OrbitState,
   need: number | null,
   lit: number
@@ -139,7 +198,8 @@ export function returnMissing(
     // (The least there is, as the flight tells it: one figure for one thing.)
     sure = homeNeed(o),
     least = sure !== null && have < sure ? sure : (need ?? sure);
-  if (least !== null && have < least) return shortText(least, have, need ? '約' : '少なくとも') + REFUEL;
+  if (least !== null && have < least)
+    return shortText(least, have, need ? '約' : '少なくとも') + (refuelWay(f) ? REFUEL : '');
   if (need !== null && lit < need) return nextStageText(need, lit);
   const wait = homewardIn(o.normal, o.universalTime, satelliteById(o.bodyId) ?? MOON),
     tilt = (orbitInclination(o.r, o.relativeVelocity) ?? 0).toFixed(1);
