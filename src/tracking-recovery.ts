@@ -78,10 +78,11 @@ export function confirmRecovery(
   after: () => void
 ) {
   showModal(
-    '<div class="eyebrow">MISSION OPERATIONS</div><h2 id="retireTitle"></h2><p id="retireSummary"></p><p>この機体だけを飛行一覧から外します。保存設計と他の機体は保持します。直後に取り消せますが、再開・追加出発・再読込後は取り消せません。</p><button id="confirmRetire">実行</button><button id="cancelRetire">戻る</button>'
+    '<div class="eyebrow">MISSION OPERATIONS</div><h2 id="retireTitle"></h2><p id="retireSummary"></p><p id="retireReason"></p><p>この機体だけを飛行一覧から外します。保存設計と他の機体は保持します。直後に取り消せますが、再開・追加出発・再読込後は取り消せません。</p><button id="confirmRetire">実行</button><button id="cancelRetire">戻る</button>'
   );
   $('#retireTitle', 'h2').textContent = item.recovery.recoverable ? '回収しますか？' : '片づけますか？';
-  $('#retireSummary', 'p').textContent = item.name + ' · ' + item.parts + '部品 · ' + item.recovery.reason;
+  $('#retireSummary', 'p').textContent = item.name + ' · ' + item.parts + '部品';
+  $('#retireReason', 'p').textContent = item.recovery.reason;
   $('#cancelRetire', 'button').onclick = () => $('#modal', 'dialog').close();
   $('#confirmRetire', 'button').onclick = () => {
     try {
@@ -119,10 +120,10 @@ export function retireAllParked(items: readonly {id: string; mode: RetireMode}[]
       'このあと別の機体を回収・片づけしたので、もう戻せません'
     );
   metrics.milestones(result.world.history.slice(world.history.length));
-  // (Only at home: a craft may be recovered from the Moon as well.)
+  // (What is recovered has come home.)
   const grains = items
-    .map((item, i) =>
-      item.mode === 'recover' && result.removed[i].bodyId === 'planet'
+    .map(item =>
+      item.mode === 'recover'
         ? broughtHome(before.vessels.find(v => v.vesselId === item.id)?.parts ?? [])
         : null
     )

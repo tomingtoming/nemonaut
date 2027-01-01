@@ -4,7 +4,7 @@ import {loadFlight, saveFlight, type SavedFlight} from './flight-save.js';
 import {fleet, canControl} from './fleet.js';
 import {resolveTargets} from './relative-navigation.js';
 import {boxCenter, partCenter, partRotation} from './aero.js';
-import {bodyAltitude, bodyUp, relativeMotion} from './celestial.js';
+import {PRIMARY, bodyAltitude, bodyUp, relativeMotion} from './celestial.js';
 import {spec} from './catalog.js';
 import {centerOfMass} from './center-of-mass.js';
 import {enginesPush, type DrivenVessel} from './coast-flight.js';
@@ -37,6 +37,9 @@ function idle(v: RecoveryVessel): boolean {
   );
 }
 export interface RecoveryStatus {
+  /** Down whole and still, on whatever world. */
+  resting: boolean;
+  /** So at home: nobody fetches a craft from another world, it has to come back by itself. */
   recoverable: boolean;
   bodyId: string;
   action: string;
@@ -51,7 +54,7 @@ export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
       v.omega.clone().sub(surfaceAngularVelocity(motion.body)).length() < 0.15 &&
       idle(v);
   const afloat =
-    motion.body.id === 'planet' &&
+    motion.body.id === PRIMARY.id &&
     v.parts.some(p => {
       const center = boxCenter(p).applyQuaternion(v.q).add(v.pos),
         normal = bodyUp(center, v.universalTime),
@@ -71,8 +74,10 @@ export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
         Math.abs(bodyAltitude(center, v.universalTime)) <= extent + 0.1
       );
     });
-  const recoverable = !v.crashed && quiet && v.time > 0.5 && (v.landed || afloat);
+  const resting = !v.crashed && quiet && v.time > 0.5 && (v.landed || afloat),
+    recoverable = resting && motion.body.id === PRIMARY.id;
   return {
+    resting,
     recoverable,
     bodyId: motion.body.id,
     action: recoverable ? '回収' : '片づける',
@@ -82,9 +87,11 @@ export function recoveryStatus(v: RecoveryVessel): RecoveryStatus {
         ? afloat
           ? '着水・静止'
           : '着地・静止'
-        : v.landed || afloat
-          ? '動いている'
-          : '飛行中',
+        : resting
+          ? '着地・静止。回収できるのは、母星にもどってからです'
+          : v.landed || afloat
+            ? '動いている'
+            : '飛行中',
     afloat
   };
 }
@@ -124,7 +131,11 @@ export function retireVessels(
         if (!['recover', 'terminate'].includes(mode)) throw Error('片づける操作が不正です');
         const status = recoveryStatus(target);
         if (mode === 'recover' && !status.recoverable)
-          throw Error('回収には損傷のない着地・着水状態と停止が必要です');
+          throw Error(
+            status.resting
+              ? '回収できるのは、母星にもどった機体だけです'
+              : '回収には損傷のない着地・着水状態と停止が必要です'
+          );
         gone.add(target);
         return {
           name: playerName(target.vesselName) || '機体',

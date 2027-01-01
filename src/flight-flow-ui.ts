@@ -2148,7 +2148,7 @@ export function mountFlightFlow(): void {
     if (!f.crashed) m.crashedAt = null;
     else m.crashedAt ??= now;
     const rest = atRest(f, m);
-    if (!rest?.recoverable) m.settledAt = null;
+    if (!rest?.resting) m.settledAt = null;
     else m.settledAt ??= now;
     // (One who shoots sees it hit before the card lies over it.)
     const hits = shootsFar(f, m);
@@ -2211,7 +2211,7 @@ export function mountFlightFlow(): void {
             struck: struckBy(failure, m.struck),
             // A rover that stops after a bump has not "landed": only rockets, aircraft and what dived get that card.
             settled:
-              rest?.recoverable && (m.craft !== 'other' || greatestDepth(f) > 0)
+              rest?.resting && (m.craft !== 'other' || greatestDepth(f) > 0)
                 ? rest.reason.startsWith('着水')
                   ? 'water'
                   : 'land'
@@ -2228,7 +2228,7 @@ export function mountFlightFlow(): void {
             chute: fleet(f).some(v => v.parts.some(p => spec(p).parachute)),
             chuteUsed: m.chuteUsed,
             ...(m.craft === 'aircraft' && f.environment === 'runway' && {next: goalAfter(doneGoals())}),
-            ...(rest?.recoverable && input.rocket
+            ...(rest?.resting && input.rocket
               ? {place: placeText(touchedDown(f, landingHere(f).target))}
               : {})
           }),
@@ -2290,7 +2290,7 @@ export function mountFlightFlow(): void {
       }
     }
     // Flying on after a landing closes its card and lets the next landing show one.
-    if (m.resultShown && !f.crashed && !rest?.recoverable && (f.telemetry.surfaceSpeed ?? 0) > 5) {
+    if (m.resultShown && !f.crashed && !rest?.resting && (f.telemetry.surfaceSpeed ?? 0) > 5) {
       card.hidden = true;
       m.resultShown = false;
     }

@@ -31,6 +31,21 @@ test('Recovery requires stationary undamaged ground contact or water contact', (
   assert.equal(recoveryStatus(water).recoverable, false);
   water.dispose();
 });
+test('a craft is recovered at home alone: on another world it rests, and can only be cleared away', () => {
+  for (const world of ['moon', 'azuki']) {
+    const f = new Flight(preset('moonlander'), world + '-surface');
+    for (let i = 0; i < 600; i++) f.step(1 / 120);
+    const status = recoveryStatus(f);
+    assert.deepEqual([status.bodyId, status.resting, status.recoverable], [world, true, false], world);
+    assert.equal(status.action, '片づける');
+    assert.match(status.reason, /^着地・静止。.*母星にもどってから/);
+    const saved = saveFlight(f),
+      id = f.parts[0].id;
+    assert.throws(() => retireVessel(saved, id, 'recover'), /母星にもどった機体だけ/);
+    assert.equal(retireVessel(saved, id, 'terminate').record, null);
+    f.dispose();
+  }
+});
 test('Retirement rejects invalid requests atomically and clears only affected navigation', () => {
   const a = launchIntoFleet(null, design),
     b = launchIntoFleet(saveFlight(a), design);
