@@ -142,11 +142,11 @@ async function measure(view: View, frames: RollingSamples): Promise<CourseRow> {
   for (let more = 0; view.at === 'hall' && linksAhead().left && more < 40; more++) await wait(500);
   if (view.close) lookClose(view.close);
   pipeline.adaptive = true;
-  pipeline.governor.restart(performance.now());
+  pipeline.restart(performance.now());
   frames.clear();
   pictures.clear();
   const from = (performance.now() - began) / 1000;
-  // Long enough for the governor to act where it has to: it holds for three seconds and judges a second and a half.
+  // At least one complete averaging window after the initial hold, on either kind of screen.
   await wait(5500);
   const long = (frames.quantile(0.5) ?? 0) > pipeline.governor.options.budgetMs;
   if (long || pipeline.governor.level) await wait(12000);
@@ -237,10 +237,12 @@ async function pictureCosts(inHall: boolean): Promise<Pick<CourseRow, Kind | 'cp
       unshadowed: [],
       half: [],
       cpu: []
-    },
-    ratio = renderer.getPixelRatio();
+    };
   pipeline.adaptive = false;
-  pipeline.governor.restart(performance.now());
+  pipeline.restart(performance.now());
+  // Let the frame loop restore full shadows and clouds before comparing pictures.
+  await nextFrame();
+  const ratio = renderer.getPixelRatio();
   const draw = (kind: Kind, n: number) => {
     setSkinDetail(kind === 'plain' ? 'plain' : 'full');
     // (its parts are drawn by the pools, not by the craft's own objects)

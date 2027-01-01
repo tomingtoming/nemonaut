@@ -40,7 +40,14 @@ import {
   stabilizerTrimKeys
 } from './flight-keyboard.js';
 import {overWater, surfaceOrientation} from './surface-frame.js';
-import {applyShadowFit, fitShadow, nearShadow, partsRadius, restingShadow} from './flight-shadows.js';
+import {
+  applyShadowFit,
+  fitShadow,
+  nearShadow,
+  partsRadius,
+  restingShadow,
+  resizeShadowMap
+} from './flight-shadows.js';
 import {lightFlight, lightWorkshop} from './flight-lighting.js';
 import {SUNLIGHT, faceSun} from './sunlight.js';
 import {manualTranslation} from './flight-input.js';
@@ -365,6 +372,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
       pictureShown();
       return;
     }
+    resizeShadowMap(sun, pipeline.shadowMapSize);
     const dt = Math.max(0, Math.min((now - state.last) / 1000, 0.1));
     state.last = now;
     const hud = state.flight ? (found ??= lookUp()) : null;
@@ -1022,7 +1030,7 @@ export function startFrameLoop(failureLog: ReturnType<typeof mountFailureLog>) {
           sun,
           ambient,
           [planetMaterial, patchMaterial],
-          whole ? {renderer, scene} : null
+          whole ? {renderer, scene, lightEffects: pipeline.lightEffects} : null
         ) || null;
       // Exposure and the balance of sun, sky fill and reflections for where the camera is (flight-lighting.ts).
       if (state.flightScenery)

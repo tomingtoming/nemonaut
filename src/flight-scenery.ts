@@ -821,6 +821,7 @@ function starField(count: number): T.BufferGeometry {
 
 /** The renderer and scene whose environment map follows the sky during a flight. */
 export interface SkyView {
+  lightEffects?: boolean;
   renderer: T.WebGLRenderer;
   scene: T.Scene;
 }
@@ -1221,7 +1222,7 @@ export class FlightScenery {
       view.scene.onBeforeRender = (renderer, _scene, eye) => {
         if (eye !== job.camera) return;
         view.scene.onBeforeRender = idle;
-        clouds.render(renderer, eye, job.alt, job.submerged);
+        clouds.render(renderer, eye, job.alt, job.submerged, view.lightEffects);
       };
     }
     return depth > 0 ? this.waterFog : this.airFog;

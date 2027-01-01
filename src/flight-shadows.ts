@@ -507,3 +507,16 @@ export function partsRadius<P extends {p: readonly number[]; type: string}>(
   }
   return radius;
 }
+
+/** Change the existing light in place: no shader variants. The flight fit runs every frame, but the
+ * workshop keeps both its fit and its shadow map between edits, so update its bias and redraw once. */
+export function resizeShadowMap(light: T.DirectionalLight, size: number): void {
+  const {shadow} = light;
+  if (shadow.mapSize.x === size) return;
+  shadow.map?.dispose();
+  shadow.map = null;
+  shadow.mapSize.set(size, size);
+  shadow.needsUpdate = true;
+  const {right, left, far, near} = shadow.camera;
+  Object.assign(shadow, shadowBias((right - left) / size, far - near));
+}

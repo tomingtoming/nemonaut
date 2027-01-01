@@ -245,7 +245,21 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     centerRatio !== null && centerRatio <= 1.25 + 0.01,
     centerRatio
   );
-  await checkLayout('center', ['.centerSidebar', '.centerFacilityCard', '#audioButton'], []);
+  await checkLayout(
+    'center',
+    ['.centerSidebar', '.centerFacilityCard', '#audioButton', '#fullscreenButton'],
+    []
+  );
+  const fullscreen = await page.evaluate(() => document.fullscreenEnabled);
+  if (fullscreen) {
+    await page.tap('#fullscreenButton');
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
+    expect(
+      `${tag} the whole game fills the screen`,
+      await page.locator('#fullscreenButton.exit').isVisible(),
+      'center'
+    );
+  }
   await page.tap('#enterVAB');
   await arrived();
   await page.waitForTimeout(3000);
@@ -301,6 +315,15 @@ for (const name of ['Pixel 7 landscape', 'Pixel 7']) {
     files.every(f => f.endsWith('true')),
     files.join(' ')
   );
+  if (fullscreen) {
+    await page.tap('#appMenu #fullscreenButton');
+    await page.waitForFunction(() => !document.fullscreenElement);
+    const closed = await page.evaluate(
+      () => document.getElementById('appMenu').hidden && !document.querySelector('#fullscreenButton.exit')
+    );
+    expect(`${tag} exit fullscreen from the workshop menu`, closed, closed);
+    await page.tap('#menuButton');
+  }
   await page.tap('#appMenu .sheetClose');
   await page.waitForTimeout(400);
   const selectedBefore = await selectedPart();

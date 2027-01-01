@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {
   fitShadow,
+  resizeShadowMap,
+  shadowBias,
   shadowRadius,
   applyShadowFit,
   partsRadius,
@@ -140,4 +142,27 @@ test('a light that opts in is looked up from view space; the shader chunk keeps 
   // And the view-space matrix has no huge translation left to lose in 32-bit floats.
   assert.ok(Math.abs(light.shadow.matrix.elements[12]) < 10);
   assert.ok(Math.abs(world.elements[12]) > 1000);
+});
+
+test('a cached shadow is invalidated once when the adaptive map changes size, and its bias follows', () => {
+  const light = new T.DirectionalLight(),
+    {shadow} = light,
+    map = new T.WebGLRenderTarget(1024, 1024);
+  let disposed = 0;
+  map.addEventListener('dispose', () => disposed++);
+  shadow.mapSize.set(1024, 1024);
+  shadow.map = map;
+  shadow.autoUpdate = false;
+  resizeShadowMap(light, 1024);
+  assert.equal(shadow.map, map);
+  assert.equal(disposed, 0);
+  resizeShadowMap(light, 512);
+  assert.equal(disposed, 1);
+  assert.equal(shadow.map, null);
+  assert.equal(shadow.needsUpdate, true);
+  assert.deepEqual(shadow.mapSize.toArray(), [512, 512]);
+  const {right, left, near, far} = shadow.camera;
+  assert.equal(shadow.bias, shadowBias((right - left) / 512, far - near).bias);
+  resizeShadowMap(light, 1024);
+  assert.equal(shadow.bias, shadowBias((right - left) / 1024, far - near).bias);
 });

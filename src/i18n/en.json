@@ -1,4 +1,7 @@
 {
+ "全画面": "Fullscreen",
+ "全画面を終了": "Exit fullscreen",
+ "全画面を切り替えられませんでした": "Could not switch fullscreen mode",
  "円軌道化": "Circularising",
  "通常出発": "Normal departure",
  "練習用の直接配置": "Direct placement for practice",

@@ -442,6 +442,8 @@ function vesselExtent(flight: Flight): readonly T.Vector3[] {
 export function updateFlightEffects(flight: Flight): void {
   const fx = (effects ??= create()),
     {camera, sun, pipeline} = sceneCore(),
+    // Thin new emissions only: existing puffs age out naturally when the budget changes.
+    smokeRate = pipeline.lightEffects ? 0.6 : 1,
     time = flight.universalTime,
     step = lastTime === null ? 0 : time - lastTime,
     dt = Math.min(0.1, Math.max(0, step)),
@@ -530,14 +532,15 @@ export function updateFlightEffects(flight: Flight): void {
       });
     // (A jet leaves no smoke to see: its near-clear haze was paid for in every frame and showed in none.)
     if (steady && thick > 0.004 && !jet && !beam)
-      emitSmoke(fx, mesh, dt, weight, thick, nozzle.dot(up) - centre.dot(up) - level, speed);
+      emitSmoke(fx, mesh, dt, weight * smokeRate, thick, nozzle.dot(up) - centre.dot(up) - level, speed);
   }
   // A spent solid motor smoulders: thin smoke drifts from the casing for a few seconds.
   if (steady && thick > 0.004)
     for (const mesh of allPlumes()) {
       const spent = plumeBurnout(mesh);
       if (spent === null || spent > SMOULDER) continue;
-      smoulderDebt += BUDGET[fx.tier].trail * 0.2 * (1 - spent / SMOULDER) * Math.min(1, thick ** 0.45) * dt;
+      smoulderDebt +=
+        smokeRate * BUDGET[fx.tier].trail * 0.2 * (1 - spent / SMOULDER) * Math.min(1, thick ** 0.45) * dt;
       mesh.updateWorldMatrix(true, false);
       nozzle.setFromMatrixPosition(mesh.matrixWorld);
       axis.setFromMatrixColumn(mesh.matrixWorld, 1).normalize().negate();

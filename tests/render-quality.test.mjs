@@ -7,6 +7,7 @@ test('the low tier on the desktop keeps the earlier renderer settings for every 
     for (const dpr of [0.5, 1, 1.25, 1.5, 2, 2.625, 3, 4])
       assert.deepEqual(renderQuality(false, dpr, role, 'low'), {
         tier: 'low',
+        touch: false,
         pixelRatio: Math.min(dpr, 2),
         shadowMapSize: 2048,
         shadowType: 'pcf-soft',
@@ -27,6 +28,7 @@ test('touch caps the pixel ratio per renderer and uses smaller, cheaper shadows'
   const phone = renderQuality(true, 2.625, 'main', 'low');
   assert.deepEqual(phone, {
     tier: 'low',
+    touch: true,
     pixelRatio: 1.5,
     shadowMapSize: 1024,
     shadowType: 'pcf',
@@ -38,7 +40,7 @@ test('touch caps the pixel ratio per renderer and uses smaller, cheaper shadows'
     bloomLevels: 0,
     ao: false,
     aoSamples: 0,
-    minRenderScale: 1
+    minRenderScale: 0.5
   });
   assert.equal(renderQuality(true, 2.625, 'center').pixelRatio, 1.25);
   assert.equal(renderQuality(true, 3, 'main').pixelRatio, 1.5);

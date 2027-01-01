@@ -1,7 +1,7 @@
 // Adaptive render-cost governor. Pure (no three.js, no DOM): fed one timestamp per rendered frame, it
 // walks an index along a "ladder" of ever cheaper settings (0 = full quality) so that the rolling mean
 // frame time stays within the budget. The render pipeline maps the index to a resolution scale and a
-// bloom level count; the canvas size never changes.
+// bloom level count. On the direct path only the 3D canvas changes size, never its CSS box.
 //  - Frames are averaged over a window; a window is judged only when it is complete.
 //  - A gap longer than `gapMs` (hidden tab, a load hitch) and settle() (scene change, resize) discard the
 //    window and start a hold during which nothing is measured.
@@ -57,6 +57,19 @@ export const GOVERNOR_DEFAULTS: GovernorOptions = {
   upAfterMs: 10000,
   maxWaitMs: 600000
 };
+// A steady 30 Hz is enough on a touch screen. Allow a little jitter around 33.3 ms. A device
+// managing 40+ fps can try a sharper picture. Short windows let slow devices get there sooner,
+// but still ignore loading and require two consecutive slow windows before spending any detail.
+export const TOUCH_GOVERNOR: Partial<GovernorOptions> = {
+  budgetMs: 34.5,
+  comfortMs: 24,
+  windowMs: 1000,
+  settleMs: 2000,
+  gapMs: 1000,
+  // At 20 fps the display can hide all gains until shadows shrink or bloom goes away.
+  // Try all five touch steps (including the plain skin) before ruling out the GPU.
+  probeDepth: 5
+};
 /** One rung of the pipeline's ladder. */
 export type RenderLevel = {
   scale: number;
@@ -77,8 +90,15 @@ export function renderLadder(bloomLevels: number, minScale = 0.6, ao = false, sk
   for (const scale of [1, 0.85, 0.72, 0.6])
     if (scale >= minScale) ladder.push({scale, bloomLevels, ao: ao && ladder.length === 0});
   const floor = ladder[ladder.length - 1].scale;
-  if (bloomLevels > 3) ladder.push({scale: floor, bloomLevels: 3, ao: false});
-  if (bloomLevels > 0) ladder.push({scale: floor, bloomLevels: 0, ao: false});
+  if (minScale <= 0.5) {
+    // On touch, fold the bloom cuts into the last two resolution steps. Even a device
+    // bottlenecked by the scene gets to try the last step before the descent is undone.
+    ladder[ladder.length - 1].bloomLevels = Math.min(3, bloomLevels);
+    ladder.push({scale: 0.5, bloomLevels: 0, ao: false});
+  } else {
+    if (bloomLevels > 3) ladder.push({scale: floor, bloomLevels: 3, ao: false});
+    if (bloomLevels > 0) ladder.push({scale: floor, bloomLevels: 0, ao: false});
+  }
   if (skin && ladder.length > 1) {
     ladder.splice(2, 0, {...ladder[1]});
     for (const level of ladder.slice(2)) level.plainSkin = true;
@@ -113,6 +133,10 @@ export class RenderGovernor {
   /** Begins again at full quality, knowing nothing: a measurement of its own (perf-course.ts). */
   restart(now: number): void {
     this.level = 0;
+    this.newScene(now);
+  }
+  /** Keep the current level, but a CPU-bound workshop says nothing about the next flight. */
+  newScene(now: number): void {
     this.descent = null;
     this.probing = false;
     this.frozenUntil = 0;

@@ -44,6 +44,7 @@ import {windTooStrong} from './solar-wings.js';
 import {drainText, powerReport} from './power-report.js';
 import {entryHeat} from './thermal-info.js';
 import {mountViewOnly} from './view-only.js';
+import {mountFullscreen} from './fullscreen.js';
 import {mountPhoto} from './photo.js';
 import {armChutes, pitchKeys, yawKeys, rollCommand, keyAxis} from './flight-keyboard.js';
 import {airPrompt} from './periapsis-watch.js';
@@ -120,6 +121,12 @@ export function mountUiChrome(body: HTMLElement = document.body): void {
   const audio = document.getElementById('audioButton'),
     headright = document.querySelector('header .headright');
   if (audio && headright) headright.before(audio);
+  if (headright) mountFullscreen(headright);
+  // On a narrow desktop these keep their icon alone.
+  for (const id of ['newCraft', 'save', 'load', 'help', 'toCenter', 'examples']) {
+    const button = document.getElementById(id);
+    if (button && !button.title) button.title = button.textContent?.trim() ?? '';
+  }
 
   // Tooltips with the key, for the controls whose label does not say it. The throttle's name is not
   // drawn beside its slider either: it is the slider's tooltip and label.

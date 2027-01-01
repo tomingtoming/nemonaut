@@ -1,8 +1,8 @@
 // HDR render pipeline, one per WebGLRenderer (the main view and the space centre):
 //   scene → half-float target (MSAA, depth) → mip-chain bloom, half-resolution ambient occlusion →
 //   composite to the canvas (occlusion, bloom add, vignette, tone mapping + exposure, sRGB, dither/grain).
-// On the `low` tier, or when the HDR path is unavailable or fails, render() is exactly
-// renderer.render(scene, camera): no render target is ever created.
+// On the `low` tier, or when the HDR path is unavailable or fails, draw straight to the canvas.
+// On touch screens the governor can adjust its pixel ratio without allocating an HDR target.
 //
 // CONVENTION FOR EVERYTHING DRAWN THROUGH A PIPELINE
 //  - Shade in linear, scene-referred values. With today's lights (sun 2.4 + hemisphere + room environment)
@@ -72,7 +72,7 @@
 //  - Branch on `pipeline.hdr` (false on `low`) only when an effect cannot be made tier independent.
 import * as T from 'three';
 import {compileReady} from './compile-ready.js';
-import {RenderGovernor, renderLadder, type RenderLevel} from './render-governor.js';
+import {RenderGovernor, renderLadder, TOUCH_GOVERNOR, type RenderLevel} from './render-governor.js';
 import type {RenderQuality, RenderTier} from './render-quality.js';
 import {VIEW_DEPTH_GLSL, depthRange} from './scene-depth.js';
 
@@ -426,8 +426,8 @@ export class RenderPipeline {
   chromaticAberration = 0;
   /** False stops the frame-time governor (the resolution scale stays where it is). */
   adaptive = true;
-  readonly governor: RenderGovernor;
-  private readonly ladder: RenderLevel[];
+  governor: RenderGovernor;
+  private ladder: RenderLevel[];
   private active: boolean;
   private samples: number;
   private scene: T.WebGLRenderTarget | null = null;
@@ -512,7 +512,7 @@ export class RenderPipeline {
       quality.ao && quality.aoSamples > 0,
       skin && quality.tier === 'medium'
     );
-    this.governor = new RenderGovernor(this.ladder.length);
+    this.governor = new RenderGovernor(this.ladder.length, quality.touch ? TOUCH_GOVERNOR : {});
     const texel = () => ({value: new T.Vector2(1, 1)});
     this.prefilter = {
       tSource: {value: null},
@@ -587,9 +587,21 @@ export class RenderPipeline {
   get sceneDepthReadableInScene(): boolean {
     return !!this.sceneDepth && this.samples > 0;
   }
-  /** Internal resolution of the scene target relative to the canvas's drawing buffer (1 on `low`). */
+  /** Linear scale relative to the initial 3D resolution. Direct rendering scales the canvas itself. */
   get renderScale(): number {
-    return this.active ? this.ladder[this.governor.level].scale : 1;
+    return this.ladder[this.governor.level].scale;
+  }
+  /** For a fresh measurement, including the original pixel ratio on the direct path. */
+  restart(now: number): void {
+    this.governor.restart(now);
+    if (!this.active) this.renderer.setPixelRatio(this.quality.pixelRatio);
+  }
+  /** At the deeper touch steps, cut work that does not shrink with the scene target. */
+  get lightEffects(): boolean {
+    return this.quality.touch && this.renderScale <= 0.72;
+  }
+  get shadowMapSize(): number {
+    return this.quality.shadowMapSize * (this.quality.touch && this.renderScale <= 0.6 ? 0.5 : 1);
   }
   /** Whether frames have stayed so long that the craft's skin should be drawn plainly (skin-economy.ts). */
   get wantsPlainSkin(): boolean {
@@ -608,7 +620,8 @@ export class RenderPipeline {
   }
   /** Tell the governor that the next seconds are not representative (scene change, load, resize). */
   settle(now = performance.now()): void {
-    this.governor.settle(now);
+    if (this.quality.touch) this.governor.newScene(now);
+    else this.governor.settle(now);
   }
   /**
    * Compiles the programs `scene` needs on this pipeline's path without drawing, in the background where
@@ -664,11 +677,13 @@ export class RenderPipeline {
   /** Draws one frame of `scene` to the canvas. Target sizes follow the drawing buffer by themselves. */
   render(scene: T.Scene, camera: T.Camera, now = performance.now()): void {
     const {renderer} = this;
+    if (renderer.getContext().isContextLost()) return;
     if (!this.active) {
+      if (this.adaptive && this.governor.steps > 1 && this.governor.frame(now))
+        renderer.setPixelRatio(this.quality.pixelRatio * this.renderScale);
       renderer.render(scene, camera);
       return;
     }
-    if (renderer.getContext().isContextLost()) return;
     const autoClear = renderer.autoClear;
     try {
       if (this.adaptive) this.governor.frame(now);
@@ -712,8 +727,10 @@ export class RenderPipeline {
       msaaSamples: 0,
       ao: false,
       aoSamples: 0,
-      minRenderScale: 1
+      minRenderScale: this.quality.touch ? 0.5 : 1
     };
+    this.ladder = renderLadder(0, this.quality.minRenderScale);
+    this.governor = new RenderGovernor(this.ladder.length, this.quality.touch ? TOUCH_GOVERNOR : {});
     this.scene?.dispose();
     for (const target of [...this.mips, ...this.aoTargets]) target.dispose();
     this.mips.length = this.aoTargets.length = 0;

@@ -12,6 +12,7 @@ export type RendererRole = 'main' | 'center';
 export type RenderTier = 'low' | 'medium' | 'high';
 export type RenderQuality = {
   tier: RenderTier;
+  touch: boolean;
   pixelRatio: number;
   shadowMapSize: number;
   shadowType: 'pcf-soft' | 'pcf';
@@ -116,6 +117,7 @@ export function renderQuality(
   if (!isTouch)
     return {
       tier,
+      touch: false,
       pixelRatio: Math.min(ratio, DESKTOP_PIXEL_RATIO_CAP),
       // 2048 on every tier: the main view's map is fitted around the vessel (a texel is under a centimetre
       // on the pad). 4096 was measured at +4.2 ms on the pad (Radeon 780M): the pad fills the whole map.
@@ -126,10 +128,13 @@ export function renderQuality(
     };
   return {
     tier,
+    touch: true,
     pixelRatio: Math.min(ratio, TOUCH_PIXEL_RATIO_CAP[role]),
     shadowMapSize: 1024,
     shadowType: 'pcf',
     releaseUnusedContexts: true,
-    ...TIERS[tier]
+    ...TIERS[tier],
+    // The last resort on touch is a quarter of the pixels, even on the direct path.
+    minRenderScale: 0.5
   };
 }

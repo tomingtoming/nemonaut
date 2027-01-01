@@ -216,7 +216,13 @@ export class CloudPass {
    * Marches the layer for `camera` (already placed for this frame) and points cloudView at the result.
    * `altitude` is the eye's, `phase` the weather clock of this frame (sky.cloudPhase is already set).
    */
-  render(renderer: T.WebGLRenderer, camera: T.Camera, altitude: number, submerged: boolean): void {
+  render(
+    renderer: T.WebGLRenderer,
+    camera: T.Camera,
+    altitude: number,
+    submerged: boolean,
+    lightEffects = false
+  ): void {
     const steps = cloudPassSteps(this.tier),
       weight = submerged || !steps ? 0 : 1 - T.MathUtils.smoothstep(altitude, FADE_FROM, FADE_TO);
     cloudView.cloudPass.value = cloudView.cloudMapK.value = cloudView.cloudNearK.value = 0;
@@ -231,7 +237,7 @@ export class CloudPass {
       renderer.domElement.addEventListener('webglcontextrestored', this.forget);
     }
     const {u, sky} = this,
-      scale = PASS[this.tier]?.scale ?? 0.5,
+      scale = lightEffects ? 0.25 : (PASS[this.tier]?.scale ?? 0.5),
       buffer = renderer.getDrawingBufferSize(this.size),
       width = Math.max(1, Math.round(buffer.x * scale)),
       height = Math.max(1, Math.round(buffer.y * scale));
@@ -266,7 +272,8 @@ export class CloudPass {
     cloudView.cloudMapX.value.copy(key.e1).applyMatrix3(back);
     cloudView.cloudMapY.value.copy(key.e2).applyMatrix3(back);
     cloudView.cloudMapK.value = 0.5 / key.extent;
-    if (gpu.nearTarget && altitude < NEAR_TO) {
+    // The wide map still covers the whole sky. Leave the near map dormant until there is time for it.
+    if (!lightEffects && gpu.nearTarget && altitude < NEAR_TO) {
       const near = (this.nearKey = this.mapFor(
         renderer,
         gpu,

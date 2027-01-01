@@ -278,6 +278,7 @@ export function mountPhoneUi(body: HTMLElement = document.body): void {
     place(q('#viewChoices'), on(markers));
     place(q('#language'), on(common));
     place(q('#audioButton'), touch && !center ? common : null);
+    place(q('#fullscreenButton'), touch && !center ? menuHead : null);
     place(q('#toCenter'), on(common));
     place(q('#help'), on(common));
     place(q('#orbitOverlay > .mapTargets') ?? q('.mapReadings > .mapTargets'), on(mapReadings ?? body));
