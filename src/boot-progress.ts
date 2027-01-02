@@ -4,7 +4,7 @@
 export type BootStageId = 'modules' | 'physics' | 'setup' | 'parts' | 'workshop' | 'center' | 'shaders';
 export type BootStage = {id: BootStageId; weight: number; label: string};
 export const BOOT_STAGES: readonly BootStage[] = [
-  // ~290 small modules and the stylesheet (counted by the inline script in index.html as they arrive).
+  // The program in one file and the style sheets (the inline script in index.html counts the bytes as they arrive).
   {id: 'modules', weight: 25, label: 'プログラムを読み込んでいます'},
   // The 4.9 MB Wasm engine: download and instantiation.
   {id: 'physics', weight: 8, label: '物理エンジンを起動しています'},

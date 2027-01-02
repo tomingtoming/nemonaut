@@ -43,12 +43,13 @@ test('without the flag the readout is neither imported nor preloaded', () => {
   );
   const app = readFileSync(new URL('../src/app.ts', import.meta.url), 'utf8');
   assert.match(app, /if \(perfRequested\(location\.search\)\)\s*import\('\.\/perf-overlay\.js'\)/);
-  const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8'),
-    modules = JSON.parse(
-      /<script id="bootModules" type="application\/json">(\[[^<]*\])<\/script>/.exec(html)[1]
+  // What the one file of the page holds has a list of names in m/; the readout is there by itself.
+  const held = name =>
+    /^export \{.*\} from '\.\.\/nemonaut-/.test(
+      readFileSync(new URL('../dist/m/' + name, import.meta.url), 'utf8')
     );
-  for (const name of ON_REQUEST) assert.equal(modules.includes(name), false, name + ' is preloaded');
-  assert.ok(modules.includes('perf-flag.js'));
+  for (const name of ON_REQUEST) assert.equal(held(name), false, name + ' is loaded with the page');
+  assert.ok(held('perf-flag.js'));
 });
 
 test('frame statistics: median and p95 over a rolling window, frame rate from the intervals', () => {

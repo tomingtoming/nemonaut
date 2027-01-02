@@ -1,6 +1,9 @@
 // Fetches a model, again after a short wait where the line failed: over a weak one, or in a browser that has too many requests
-// open, one of two hundred lost models kept the whole game from starting. No import-time side effects.
+// open, one of two hundred lost models kept the whole game from starting. One that merely stays away is asked for again by
+// steady-fetch.ts. No import-time side effects.
+import {DefaultLoadingManager, LoaderUtils} from 'three';
 import {GLTFLoader, type GLTF} from 'three/addons/loaders/GLTFLoader.js';
+import {steadyBytes} from './steady-fetch.js';
 
 /** Waits (ms) before the second, third, … try; each a little longer or shorter, so that many do not come back at once. */
 export const WAITS: readonly number[] = [400, 1200, 3000, 6000];
@@ -31,4 +34,6 @@ export async function tryAgain<V>(
 }
 let loader: GLTFLoader | null = null;
 export const loadModel = (url: string): Promise<GLTF> =>
-  tryAgain(() => (loader ??= new GLTFLoader()).loadAsync(url));
+  tryAgain(() => steadyBytes(DefaultLoadingManager.resolveURL(url))).then(bytes =>
+    (loader ??= new GLTFLoader()).parseAsync(bytes, LoaderUtils.extractUrlBase(url))
+  );

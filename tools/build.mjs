@@ -1,13 +1,18 @@
 // Builds the delivered site: src/ → dist/ (dist is output only, never edited or committed).
-// JS and static files are copied byte for byte; .ts files are transformed one by one (no bundling,
-// import paths stay as written, e.g. './celestial.js'; every import is kept, as
-// verbatimModuleSyntax asks, so an import kept only for its side effects still runs).
-// The module workers are then bundled in place from the transformed modules: an import map does
-// not apply inside a worker, so they cannot share the page's 'three' specifier or its modules.
+// Static files are copied byte for byte; .ts files are transformed one by one (import paths stay as written, e.g.
+// './celestial.js'; every import is kept, as verbatimModuleSyntax asks, so an import kept only for its side effects
+// still runs). These single modules are what the tests and the tools read.
+// The page itself loads one file, nemonaut-<hash>.js, that holds all of them with three.js: of some eight hundred single
+// files now and then one stayed away for half a minute, and no game starts without the last. The name changes with the
+// content, so a browser may keep it (src/_headers). index.html fetches it with the two style sheets and starts it.
+// What is imported into the running page (the tools, `?perf`) has to meet the game's own modules, not a second copy: the
+// import map of the page sends every path to m/, where each module that is in the one file is a list of names taken from it.
+// The module workers are bundled in place from the transformed modules: an import map does not apply inside a worker.
 // dist/build-id.js is generated: the short commit of HEAD (`dev` without git), read by src/metrics.ts.
 // Usage: node tools/build.mjs [--quiet]
 import {build, transform} from 'esbuild';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {readdir, readFile, writeFile, mkdir, rm, copyFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -16,8 +21,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(root, 'src'),
   OUT = path.join(root, 'dist');
 export const WORKERS = ['takeoff-forecast-worker.js', 'landing-plan-worker.js', 'shot-worker.js'];
-// Page modules imported only on request (the `?perf` readout): left out of the preload list, so a page
-// without the flag does not fetch them.
+// Page modules imported only on request (the `?perf` readout): left out of the one file.
 export const ON_REQUEST = [
   'perf-overlay.js',
   'perf-stats.js',
@@ -54,16 +58,99 @@ export const transformOptions = rel => ({
   tsconfigRaw: {compilerOptions: {verbatimModuleSyntax: true}}
 });
 
-const MODULE_LIST = '<script id="bootModules" type="application/json">[]</script>';
+/** The style sheets, each with the id of the style element of index.html that takes it. */
+const STYLES = [
+  ['style.css', 'mainStyle'],
+  ['flow.css', 'flowStyle']
+];
+const FILE_LIST = '<script id="bootFiles" type="application/json">[]</script>',
+  IMPORT_MAP = /<script type="importmap">.*?<\/script>/;
+const THREE = 'vendor/three/three.module.js',
+  ADDONS = 'vendor/addons/';
+const hashed = (name, bytes) =>
+  name.replace(/(?=\.\w+$)/, '-' + createHash('sha256').update(bytes).digest('hex').slice(0, 10));
 /**
- * index.html with the list of page modules for the loading screen: their number, and their paths, which
- * its inline script turns into modulepreload links once the screen has painted (in the markup itself
- * they held the first paint back by seconds on a slow device).
+ * index.html with the files it starts from (`[name, bytes, id of its style element]`, for its inline script), and with the
+ * import map that leads every module path to m/, but for the program itself.
  */
-export function preloadModules(html, modules) {
+export function startPage(html, files, game) {
+  const imports = {
+    three: './m/' + THREE,
+    'three/addons/': './m/' + ADDONS,
+    './': './m/',
+    './m/': './m/',
+    ['./' + game]: './' + game
+  };
   return html
-    .replace(MODULE_LIST, MODULE_LIST.replace('[]', JSON.stringify(modules).replaceAll('<', '\\u003c')))
-    .replace(/(<div id="boot"[^>]*data-modules=")\d+(")/, `$1${modules.length}$2`);
+    .replace(IMPORT_MAP, () => `<script type="importmap">${JSON.stringify({imports})}</script>`)
+    .replace(FILE_LIST, () => FILE_LIST.replace('[]', JSON.stringify(files)));
+}
+const fromVendor = {
+  name: 'vendored-three',
+  setup(b) {
+    b.onResolve({filter: /^three$/}, () => ({path: path.join(OUT, THREE)}));
+    b.onResolve({filter: /^three\/addons\//}, a => ({
+      path: path.join(OUT, ADDONS, a.path.slice('three/addons/'.length))
+    }));
+  }
+};
+const toPage = {absWorkingDir: OUT, outdir: OUT, write: false, format: 'esm', logLevel: 'silent'};
+/** Writes the one file of the page and m/; returns the name and the size of the file. `modules`: the paths of all page modules. */
+async function bundlePage(modules) {
+  const {metafile: read} = await build({
+      ...toPage,
+      entryPoints: modules,
+      metafile: true
+    }),
+    names = new Map(Object.values(read.outputs).map(o => [o.entryPoint, o.exports])),
+    bundle = {
+      ...toPage,
+      bundle: true,
+      external: ON_REQUEST.map(name => './' + name),
+      platform: 'browser',
+      target: 'es2022',
+      charset: 'utf8',
+      legalComments: 'inline',
+      minifyWhitespace: true,
+      plugins: [fromVendor]
+    },
+    {metafile: reached} = await build({...bundle, entryPoints: ['app.js'], metafile: true}),
+    held = modules.filter(name => Object.hasOwn(reached.inputs, name));
+  // Every name of every module under a short one: nothing of a module is left out, and m/ can hand each on.
+  let count = 0;
+  const lists = new Map(
+      held.map(name => [name, names.get(name).map(own => [own, 'x' + (count++).toString(36)])])
+    ),
+    from = list => list.map(([own, short]) => `${own} as ${short}`).join(', '),
+    {outputFiles} = await build({
+      ...bundle,
+      stdin: {
+        contents: [
+          "import './app.js';",
+          ...[...lists]
+            .filter(([, l]) => l.length)
+            .map(([name, l]) => `export {${from(l)}} from './${name}';`)
+        ].join('\n'),
+        resolveDir: OUT
+      }
+    }),
+    code = outputFiles[0].contents,
+    game = hashed('nemonaut.js', code);
+  await writeFile(path.join(OUT, game), code);
+  for (const name of modules) {
+    const target = path.join(OUT, 'm', name),
+      list = lists.get(name);
+    await mkdir(path.dirname(target), {recursive: true});
+    if (!list) await copyFile(path.join(OUT, name), target);
+    else {
+      const up = '../'.repeat(name.split('/').length);
+      await writeFile(
+        target,
+        `export {${list.map(([own, short]) => `${short} as ${own}`).join(', ')}} from '${up}${game}';\n`
+      );
+    }
+  }
+  return [game, code.length];
 }
 
 async function* walk(dir) {
@@ -96,23 +183,27 @@ export async function buildSite({quiet = false} = {}) {
     }
   }
   await writeFile(path.join(OUT, BUILD_ID_FILE), buildIdModule(buildId()));
-  // index.html: the page modules are listed for the loading screen, which announces them all at once
-  // (the browser otherwise discovers the ~290 modules one import level at a time).
   const modules = [];
   for await (const file of walk(OUT)) {
     const rel = path.relative(OUT, file).replaceAll('\\', '/');
     if (
       rel.endsWith('.js') &&
       !WORKERS.includes(rel) &&
-      !ON_REQUEST.includes(rel) &&
       (!rel.includes('/') || /^vendor\/three\/|^vendor\/addons\//.test(rel))
     )
       modules.push(rel);
   }
   modules.sort();
-  const page = path.join(OUT, 'index.html'),
-    html = await readFile(page, 'utf8');
-  await writeFile(page, preloadModules(html, modules));
+  const files = [];
+  for (const [name, element] of STYLES) {
+    const bytes = await readFile(path.join(OUT, name)),
+      served = hashed(name, bytes);
+    await writeFile(path.join(OUT, served), bytes);
+    files.push([served, bytes.length, element]);
+  }
+  const game = await bundlePage(modules),
+    page = path.join(OUT, 'index.html');
+  await writeFile(page, startPage(await readFile(page, 'utf8'), [...files, game], game[0]));
   await build({
     absWorkingDir: OUT,
     entryPoints: WORKERS,
@@ -136,7 +227,7 @@ export async function buildSite({quiet = false} = {}) {
   });
   if (!quiet)
     console.log(
-      `built dist: ${copied} copied, ${transformed} transformed, ${WORKERS.length} worker bundles, ${Math.round(performance.now() - started)} ms`
+      `built dist: ${copied} copied, ${transformed} transformed, ${game[0]} (${Math.round(game[1] / 1024)} kB), ${WORKERS.length} worker bundles, ${Math.round(performance.now() - started)} ms`
     );
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]))

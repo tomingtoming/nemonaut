@@ -6,6 +6,8 @@
 // instance: a browser gives a page room for little more than a hundred instances, and a world with wrecks
 // and debris in it, copied for a save, needs more.
 
+import {steadyBytes} from './steady-fetch.js';
+
 type Vec3 = {x: number; y: number; z: number};
 type Quat = {x: number; y: number; z: number; w: number};
 type Exports = Record<string, (...args: number[]) => number> & {memory: WebAssembly.Memory};
@@ -27,7 +29,7 @@ export function installPhysics(module: WebAssembly.Module) {
   wasmModule = module;
 }
 async function engineBytes(url: URL) {
-  if (url.protocol !== 'file:') return (await fetch(url)).arrayBuffer();
+  if (url.protocol !== 'file:') return steadyBytes(url.href);
   const fs = 'node:fs/promises'; // a variable keeps bundlers from resolving it for the browser
   return (await import(fs)).readFile(url);
 }

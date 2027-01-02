@@ -23,7 +23,10 @@ export async function extract(root = new URL('../dist/', import.meta.url)) {
   };
   // Every string literal and template piece (head, middle, tail) of each shipped module. Comments are
   // not strings (nor are the search words of part-search.js shown), and templates nested inside ${...} are visited as nodes of their own.
-  for (const f of (await readdir(root)).filter(f => f.endsWith('.js') && f !== 'part-search.js')) {
+  // (The one file of the page holds the same modules once more.)
+  for (const f of (await readdir(root)).filter(
+    f => f.endsWith('.js') && f !== 'part-search.js' && !/^nemonaut-[0-9a-f]{10}\.js$/.test(f)
+  )) {
     const source = ts.createSourceFile(
       f,
       await readFile(new URL(f, root), 'utf8'),
@@ -44,7 +47,11 @@ export async function extract(root = new URL('../dist/', import.meta.url)) {
     };
     visit(source);
   }
-  const html = await readFile(new URL('index.html', root), 'utf8');
+  // (The loading screen's own script has its two languages in itself.)
+  const html = (await readFile(new URL('index.html', root), 'utf8')).replace(
+    /(<script\b[^>]*>)[\s\S]*?(?=<\/script>)/g,
+    '$1'
+  );
   for (const m of html.matchAll(/>([^<]+)</g)) add(m[1], 'index.html');
   for (const m of html.matchAll(/\s(?:title|aria-label|placeholder|label)="([^"]*)"/g))
     add(m[1], 'index.html');

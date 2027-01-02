@@ -6,6 +6,7 @@
 import {storageKey} from './app-id.js';
 import {withBodyNames} from './body-names.js';
 import {aroundNames, markPlayerNames, plainName} from './player-name.js';
+import {steadyJson} from './steady-fetch.js';
 
 export type Language = 'ja' | 'en';
 export type Translator = (text: string) => string;
@@ -117,7 +118,7 @@ export function translateTree(root: Node, translate: Translator): void {
 export async function installTranslation({
   document: doc = globalThis.document,
   language = currentLanguage(),
-  fetchJson = (url: URL) => fetch(url).then(r => r.json())
+  fetchJson = (url: URL) => steadyJson(url.href)
 }: TranslationOptions = {}): Promise<Translator | null> {
   if (language !== 'en' || !doc) return null;
   doc.documentElement.lang = 'en';
