@@ -58,7 +58,7 @@ import {hintSpot, type HintBox} from './hint-place.js';
 import {secondViewPlace} from './second-view.js';
 import {followHand, handOnView, keepInView, lookAtPart} from './workshop-view.js';
 import {assemblyInterferences} from './assembly-interference.js';
-import {assetBounds} from './asset-loader.js';
+import {assetBounds, modelHere, modelsHere} from './asset-loader.js';
 import {
   onSymmetryAxis,
   symmetryCopies,
@@ -169,8 +169,11 @@ export function warmPlacement(): void {
       for (const outline of [highlight, partHover])
         if (outline instanceof PartOutline) batch.add(outline.sample(ball));
     } else {
-      const type = types.shift();
-      if (!type) return 'done';
+      if (!types.length) return 'done';
+      const at = types.findIndex(modelHere),
+        [type] = at < 0 ? [] : types.splice(at, 1);
+      // (The others are on their way: asset-loader.ts.)
+      if (!type) return 'wait';
       const ghost = ghostOf(cloneModel(type));
       warmKept.push(ghost);
       // (The part itself, once placed, is drawn from the pools of the craft: craft-batch.ts.)
@@ -349,6 +352,7 @@ export function refreshPlacement() {
       const o = objects.get(id);
       if (o) o.visible = false;
     }
+  renewGhost();
   showNodes();
   const parent = state.pendingPose?.parent;
   if (parent && !state.parts.some(p => p.id === parent)) {
@@ -537,6 +541,33 @@ function wear(shape: PartShape | undefined): T.Object3D {
   state.ghost = fresh;
   return fresh;
 }
+/** What is in the hand as it is shown there. */
+const ghostInHand = (): T.Object3D => {
+  const {branchDraft, placing, placingShape} = state;
+  if (!placing) throw Error('配置中の部品がありません');
+  return branchDraft ? ghostOf(branchModel(branchDraft)) : heldGhost({type: placing, shape: placingShape});
+};
+/** Whether something in the hand was shown without its model, which was still on its way. */
+let bare = false;
+const inHand = (): readonly PlacedPart[] =>
+  state.branchDraft?.parts ?? (state.placing ? [{type: state.placing, shape: state.placingShape}] : []);
+/** The models have come: what is in the hand is shown with them, where it is held. */
+function renewGhost() {
+  const {ghost} = state;
+  if (!bare || !ghost || !modelsHere(inHand())) return;
+  bare = false;
+  const fresh = ghostInHand();
+  fresh.position.copy(ghost.position);
+  fresh.quaternion.copy(ghost.quaternion);
+  fresh.visible = ghost.visible;
+  sceneCore().scene.add(fresh);
+  disposeGhost(ghost);
+  state.ghost = fresh;
+  if (!state.movingBranch)
+    for (const copy of [...selectionOverlays().placementCopies.children]) dropCopy(copy);
+  copiesDrawn = '';
+  updatePlacementCopies();
+}
 /** Puts a part into the hand: a new one of a type (and shape), or a sub-assembly by its root. */
 export function beginPlacement(
   {type, shape}: PlacedPart,
@@ -577,7 +608,8 @@ export function beginPlacement(
   gizmo.detach();
   state.placing = type;
   state.placingShape = chosenShape = shape;
-  state.ghost = branch ? ghostOf(branchModel(branch)) : heldGhost({type, shape});
+  state.ghost = ghostInHand();
+  bare = !modelsHere(inHand());
   scene.add(state.ghost);
   state.ghost.visible = false;
   $('#placement', 'div').hidden = false;
@@ -923,8 +955,9 @@ function overlapping(created: readonly FlightPart[]): FlightPart[] {
   if (between) return [];
   const ids = new Set(created.map(p => p.id)),
     parents = new Set(created.map(p => p.parent)),
-    rest = state.parts.filter(p => !ids.has(p.id) && !state.movingBranch?.ids.has(p.id)),
-    {pairs} = assemblyInterferences([...rest, ...created], assetBounds, {
+    here = (p: FlightPart) => !!p.shape || modelHere(p.type),
+    rest = state.parts.filter(p => !ids.has(p.id) && !state.movingBranch?.ids.has(p.id) && here(p)),
+    {pairs} = assemblyInterferences([...rest, ...created.filter(here)], assetBounds, {
       tolerance: 0.05,
       limit: 1000,
       focus: ids,

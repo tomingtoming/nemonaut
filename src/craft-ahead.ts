@@ -5,6 +5,7 @@
 // and the first craft of a visit paid for all of it. No import-time side effects.
 import * as T from 'three';
 import {state} from './app-state.js';
+import {modelsHere, wantModels, type Needs} from './asset-loader.js';
 import {preset} from './catalog.js';
 import {dressing} from './craft-livery.js';
 import {adoptCraft, renewing} from './craft-rebuild.js';
@@ -101,6 +102,7 @@ export function openCraft(made: FlightPart[], name: string, show: (parts: Flight
     stage = newStage(),
     mine = {steps: making(parts, stage, () => dressAhead(parts, name)), stage, show: () => show(parts)};
   coming = mine;
+  void wantModels(parts).catch((error: unknown) => console.warn(error));
   setTimeout(() => {
     if (coming === mine) say(true);
   }, 300);
@@ -108,6 +110,8 @@ export function openCraft(made: FlightPart[], name: string, show: (parts: Flight
     if (coming !== mine) return;
     // (The screen was left by some other way: at once then.)
     if (state.flight || state.atCenter || document.hidden) return finishOpening();
+    // (Who acts before they are here gets the craft without them for a moment: late-models.ts.)
+    if (!modelsHere(parts)) return next();
     const end = performance.now() + TURN;
     do if (mine.steps.next().done) return exchange();
     while (performance.now() < end);
@@ -138,14 +142,18 @@ function* rehearsing(): Steps {
     yield;
   }
 }
+/** What the two samples are made of: their models come first (asset-loader.ts). */
+export const rehearsed = (): Needs => REHEARSED.flatMap(id => preset(id));
 /** Makes two samples in idle moments, to be thrown away. */
 export function rehearse(): void {
-  const steps = rehearsing();
+  const steps = rehearsing(),
+    parts = rehearsed();
   idleWork(left => {
     if (state.flight || coming) {
       steps.return();
       return true;
     }
+    if (!modelsHere(parts)) return false;
     // (No detailed model is fetched for what nobody sees.)
     fetchFine(false);
     try {

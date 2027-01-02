@@ -4,6 +4,7 @@
 import {versionWords} from './design-diff.js';
 import {formerCraft} from './workshop-undo.js';
 import {offerShow} from './build-steps.js';
+import {everyPart} from './late-models.js';
 import {transit} from './transition-veil.js';
 import {storageKey} from './app-id.js';
 import {
@@ -165,7 +166,8 @@ export function openLaunchLibrary(facility: string) {
         info.textContent = 'まっすぐ宇宙まで上がり、パラシュートで帰ってこられる機体です。最初の飛行にどうぞ';
         go.className = 'primary';
         go.textContent = '見本ロケットで出発';
-        go.onclick = () => void transit('発射台へ移動中…', launchSample, go);
+        go.onclick = () =>
+          void transit('発射台へ移動中…', launchSample, go, [...everyPart(), ...beginnerRocket()]);
         row.append(name, info, go);
         list.append(row);
       }
@@ -232,7 +234,8 @@ export function openLaunchLibrary(facility: string) {
           void transit(
             facility === 'pad' ? '発射台へ移動中…' : '滑走路へ移動中…',
             () => launchStoredDesign(library, design.id, facility),
-            button
+            button,
+            [...everyPart(), ...design.parts]
           );
       };
       const image = document.createElement('img');

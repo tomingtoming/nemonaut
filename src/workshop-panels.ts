@@ -13,7 +13,7 @@ import {hooks} from './app-hooks.js';
 import {aimSymmetry} from './symmetry-field.js';
 import {$, disposeMaterial} from './ui-common.js';
 import {sceneCore} from './scene.js';
-import {assetBounds} from './asset-loader.js';
+import {assetBounds, modelHere} from './asset-loader.js';
 type WorkshopOverlays = {interferenceOverlay: T.Group; fuelOverlay: FuelOverlay};
 let overlays: WorkshopOverlays | null = null;
 export function createWorkshopOverlays(): WorkshopOverlays {
@@ -124,7 +124,8 @@ export function renderInterferences() {
   if (state.flight) return;
   // A box says nothing about a part whose shape was pulled: a fin's root lies inside its body by design.
   const result = assemblyInterferences(
-    state.parts.filter(p => !p.shape),
+    // (Of one whose model is still on its way nothing is known yet.)
+    state.parts.filter(p => !p.shape && modelHere(p.type)),
     assetBounds
   );
   $('#interferencePanel', 'details').hidden = !result.total;

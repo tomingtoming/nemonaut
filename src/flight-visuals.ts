@@ -20,7 +20,7 @@ import {spec} from './catalog.js';
 import type {Flight, FlightPart} from './core.js';
 import {showCanopy} from './fallen-canopy.js';
 import {sceneCore} from './scene.js';
-import {assets} from './asset-loader.js';
+import {assets, modelsHere, wantModels} from './asset-loader.js';
 import {
   cloneModel,
   makePartVisual,
@@ -45,6 +45,11 @@ export function updateDebrisVisuals(root: Flight, now: number) {
   for (const f of allDebris(root)) {
     let group = debrisVisuals.get(f);
     if (!group) {
+      // (A craft is drawn when its models are here; most are, and the others come at once.)
+      if (!modelsHere(f.parts)) {
+        void wantModels(f.parts).catch(() => {});
+        continue;
+      }
       group = new T.Group();
       // Lane C: each vessel in the livery its parts took off in.
       const craft = flightDresser(f.parts);

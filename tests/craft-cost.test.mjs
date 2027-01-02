@@ -43,7 +43,7 @@ globalThis.fetch = async request => {
   return new Response(await readFile(new URL('../dist' + pathname, import.meta.url)));
 };
 globalThis.ProgressEvent ??= class extends Event {};
-/** The light model of a part, as loadAssets() keeps it. */
+/** The light model of a part, as the game keeps it (asset-loader.ts). */
 async function load(type) {
   if (assets.has(type)) return;
   const model = PARTS[type]?.model || type,

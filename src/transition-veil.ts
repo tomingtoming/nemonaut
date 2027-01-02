@@ -4,7 +4,8 @@
 //   1. the pressed control is marked busy and the veil is put on the page, still transparent;
 //   2. frames are painted with both until the veil's animations have been started (opacity and transform
 //      only: they run on the compositor and keep moving while the main thread is blocked);
-//   3. the work runs, synchronously as before, in a task of its own after that paint: the screen it
+//   3. the models of the craft it needs are waited for, where some are still on their way (asset-loader.ts);
+//      then the work runs, synchronously as before, in a task of its own after that paint: the screen it
 //      leaves behind is first painted together with the 3D view's first frame of it, not before;
 //   4. the destination draws its first frame under the veil (that is where its shaders are compiled),
 //      and when that frame has been handed over the veil fades out.
@@ -12,6 +13,9 @@
 // shows it. While one transition is pending, further ones and all key presses are ignored. A failure in
 // the work takes the veil away at once and is reported as an uncaught error, as it was without the veil.
 // The look is the loading screen's (index.html: .bootSky, .bootLimb, .bootBar). No import-time side effects.
+import {modelsHere, wantModels, type Needs} from './asset-loader.js';
+import {BOOT_STAGES} from './boot-progress.js';
+import {everyPart} from './late-models.js';
 import {awaitShaders, pictureDrawn} from './shader-gate.js';
 
 let pending = false,
@@ -144,6 +148,31 @@ function hide(v: HTMLDivElement, fade: boolean) {
   v.style.opacity = '0';
   tidy = setTimeout(() => put(v), FADE_MS);
 }
+/** Models that take longer than this (ms) are named on the veil; after the second time the work goes without them. */
+const TOLD_MS = 400,
+  ENOUGH_MS = 30000;
+/** Waits for the models of these parts. One that does not come is put in when it does (late-models.ts). */
+async function models(needs: Needs | null) {
+  if (modelsHere(needs)) return;
+  let count = '',
+    told = false;
+  const tell = () => {
+      if (told && text) text.textContent = `${BOOT_STAGES.find(s => s.id === 'parts')?.label} ${count}`;
+    },
+    timer = setTimeout(() => {
+      told = true;
+      tell();
+    }, TOLD_MS);
+  await Promise.race([
+    wantModels(needs, (done, total) => {
+      count = `${done} / ${total}`;
+      tell();
+    }).catch((error: unknown) => console.warn('models', error)),
+    pause(ENOUGH_MS)
+  ]);
+  clearTimeout(timer);
+  told = false;
+}
 /** True from the press until the destination's first frame is drawn. */
 export function transitPending(): boolean {
   return pending;
@@ -152,9 +181,15 @@ export function transitPending(): boolean {
  * Runs `work` (a screen change) behind the veil, which says `label`; `control` is the button that was
  * pressed, marked busy meanwhile. Ignored while another transition is pending. Returns at once: the work
  * runs after the next painted frame. The promise (it never rejects) is for what follows the arrival: true when the
- * work ran and did not throw, false when this call was ignored or the work failed.
+ * work ran and did not throw, false when this call was ignored or the work failed. `needs`: the parts whose models have to
+ * be here first, `null` for all there are; those of the craft of the world and of the hall if nothing is said.
  */
-export function transit(label: string, work: () => void, control: Element | null = null): Promise<boolean> {
+export function transit(
+  label: string,
+  work: () => void,
+  control: Element | null = null,
+  needs: Needs | null = everyPart()
+): Promise<boolean> {
   if (pending) return Promise.resolve(false);
   pending = true;
   const v = mount();
@@ -165,6 +200,7 @@ export function transit(label: string, work: () => void, control: Element | null
     let failure: unknown,
       failed = false;
     await onScreen(v);
+    await models(needs);
     try {
       work();
     } catch (e) {

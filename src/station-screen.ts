@@ -56,7 +56,8 @@ export function openTracking(focusId: string | null = null, control: Element | n
         $('#centerNotice', 'p').textContent = '追跡施設を開けませんでした：' + errorMessage(e);
       }
     },
-    control
+    control,
+    []
   );
 }
 /** Leaves it, for the space centre that lies under it or for a flight. */

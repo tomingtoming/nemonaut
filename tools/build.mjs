@@ -8,6 +8,9 @@
 // What is imported into the running page (the tools, `?perf`) has to meet the game's own modules, not a second copy: the
 // import map of the page sends every path to m/, where each module that is in the one file is a list of names taken from it.
 // The module workers are bundled in place from the transformed modules: an import map does not apply inside a worker.
+// The models are served packed (gzip) beside the plain ones, each under a name that holds its content: packed/<name>-<hash>.glb.gz.
+// The host packs text and programs by itself, models it sends as they are, three times the size. dist/model-files.js, generated,
+// says which packed file stands for which model (src/model-fetch.ts).
 // dist/build-id.js is generated: the short commit of HEAD (`dev` without git), read by src/metrics.ts.
 // Usage: node tools/build.mjs [--quiet]
 import {build, transform} from 'esbuild';
@@ -16,6 +19,8 @@ import {createHash} from 'node:crypto';
 import {readdir, readFile, writeFile, mkdir, rm, copyFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
+import {gzip} from 'node:zlib';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(root, 'src'),
@@ -32,6 +37,7 @@ export const ON_REQUEST = [
   'part-studio.js'
 ];
 export const BUILD_ID_FILE = 'build-id.js';
+export const MODEL_FILES_FILE = 'model-files.js';
 /** Short commit of HEAD, or `dev` when git or the repository is not available. */
 export function buildId() {
   try {
@@ -153,6 +159,26 @@ async function bundlePage(modules) {
   return [game, code.length];
 }
 
+const pack = promisify(gzip);
+/** Writes packed/ and the module that names its files. */
+async function packModels() {
+  const found = [];
+  for await (const file of walk(path.join(OUT, 'assets'))) if (file.endsWith('.glb')) found.push(file);
+  await mkdir(path.join(OUT, 'packed'), {recursive: true});
+  const names = await Promise.all(
+    found.sort().map(async file => {
+      const bytes = await readFile(file),
+        name = 'packed/' + hashed(path.basename(file), bytes) + '.gz';
+      await writeFile(path.join(OUT, name), await pack(bytes, {level: 9}));
+      return [path.relative(OUT, file).replaceAll('\\', '/'), name];
+    })
+  );
+  await writeFile(
+    path.join(OUT, MODEL_FILES_FILE),
+    `export const MODEL_FILES = ${JSON.stringify(Object.fromEntries(names))};\n`
+  );
+}
+
 async function* walk(dir) {
   for (const e of await readdir(dir, {withFileTypes: true})) {
     const p = path.join(dir, e.name);
@@ -183,6 +209,7 @@ export async function buildSite({quiet = false} = {}) {
     }
   }
   await writeFile(path.join(OUT, BUILD_ID_FILE), buildIdModule(buildId()));
+  await packModels();
   const modules = [];
   for await (const file of walk(OUT)) {
     const rel = path.relative(OUT, file).replaceAll('\\', '/');

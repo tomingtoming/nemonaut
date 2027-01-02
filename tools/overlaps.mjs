@@ -14,7 +14,7 @@
 import {mkdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {root, serve, launchBrowser} from './shots-common.mjs';
+import {root, serve, launchBrowser, allModels} from './shots-common.mjs';
 
 const args = process.argv.slice(2),
   option = name => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3),
@@ -1077,6 +1077,7 @@ for (const lang of langs)
               null,
               {timeout: 120000}
             );
+            await allModels(page);
           }
           await page.setViewportSize({width: mine[0][0], height: mine[0][1]});
           await state.run(h);

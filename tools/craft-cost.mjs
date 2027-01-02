@@ -8,7 +8,7 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
-import {launchBrowser, root, serve} from './shots-common.mjs';
+import {allModels, launchBrowser, root, serve} from './shots-common.mjs';
 
 const {values: options} = parseArgs({
     options: {
@@ -136,6 +136,7 @@ for (const tier of options.tiers.split(',')) {
     )
       break;
   }
+  await allModels(page);
   const slow = await page.context().newCDPSession(page);
   for (const key of KEYS) {
     const known = await page.evaluate(async k => {

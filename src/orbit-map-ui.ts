@@ -1285,7 +1285,7 @@ export function toggleOrbitMap() {
   if (!overlay.hidden || mapOpened) flip();
   else {
     mapOpened = true;
-    void transit('軌道図を開いています…', flip, $('#openOrbitMap', 'button'));
+    void transit('軌道図を開いています…', flip, $('#openOrbitMap', 'button'), []);
   }
 }
 export function wireOrbitMapControls() {

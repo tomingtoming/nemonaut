@@ -20,6 +20,7 @@ import {formatDuration} from './orbit-plan.js';
 import {startFlight, endFlight, precisionOn} from './flight-lifecycle.js';
 import {flightRecord, persistWorkspace} from './workspace-ui.js';
 import {keepFlightView} from './flight-view-keep.js';
+import type {Needed} from './asset-loader.js';
 import {transit} from './transition-veil.js';
 export function quickSave() {
   if (!state.flight) return;
@@ -47,22 +48,42 @@ export function hasQuickSave(): boolean {
 }
 /** quickLoad as the player asks for it (the button, F9): behind the veil. */
 export function requestQuickLoad() {
-  void transit('保存した飛行を読み込んでいます…', quickLoad, $('#quickLoad', 'button'));
+  let parts: readonly Needed[] | null = [];
+  try {
+    parts = partsIn(savedFlight());
+  } catch {
+    // (quickLoad says what is wrong.)
+  }
+  void transit('保存した飛行を読み込んでいます…', quickLoad, $('#quickLoad', 'button'), parts);
+}
+/** The parts of all craft of a saved flight, for their models (asset-loader.ts); `null` where that cannot be told. */
+export function partsIn(record: SavedFlight): Needed[] | null {
+  try {
+    return worldFromFlight(record).vessels.flatMap(craft => craft.parts);
+  } catch {
+    return null;
+  }
+}
+/** The flight that was saved; throws where there is none that can be read. */
+function savedFlight(): SavedFlight {
+  if (state.practiceSession) return state.practiceSession.loadFlight();
+  const raw = localStorage.getItem(flightSaveKey);
+  if (!raw) throw Error('保存された飛行がありません');
+  if (raw.length > MAX_QUICK_SAVE_LENGTH) throw Error('保存データが大きすぎます');
+  return readSave(raw);
 }
 export function quickLoad() {
   const restoreView = keepFlightView();
   try {
+    const saved = savedFlight();
     if (state.practiceSession) {
-      restoreFlight(state.practiceSession.loadFlight());
+      restoreFlight(saved);
       return;
     }
-    const raw = localStorage.getItem(flightSaveKey);
-    if (!raw) throw Error('保存された飛行がありません');
-    if (raw.length > MAX_QUICK_SAVE_LENGTH) throw Error('保存データが大きすぎます');
     // The restored flight is usually earlier than the game save. It becomes the game save here, as at
     // every other screen change: an autosave counts only as a continuation of the game save, never as a
     // step back in time, so without this a page that ends after F9 would lose the flight since F9.
-    if (restoreFlight(readSave(raw))) persistWorkspace();
+    if (restoreFlight(saved)) persistWorkspace();
   } catch (e) {
     notify(errorMessage(e));
   } finally {

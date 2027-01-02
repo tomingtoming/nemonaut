@@ -2,7 +2,7 @@
 // minute's worth of links and read-backs to take them itself at every new version. Imported by that tool alone.
 import {HIDDEN_PARTS} from './kompeito.js';
 import * as T from 'three';
-import {assetBounds, assetModel} from './asset-loader.js';
+import {assetBounds, assetModel, wantModels} from './asset-loader.js';
 import {PARTS} from './catalog.js';
 import {hangarEnvironment} from './hangar-environment.js';
 import {partsPicture} from './part-picture.js';
@@ -32,6 +32,7 @@ function thumbnailBackdrop(): T.CanvasTexture {
 }
 /** Takes the picture of every part of the catalogue: `take` gets its type and the sheet, which the next one is drawn on. */
 export async function takeParts(take: (type: string, sheet: HTMLCanvasElement) => Promise<void>) {
+  await wantModels(null);
   const thumbRenderer = new T.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
   // (Twice as large and drawn down, for clean edges.)
   thumbRenderer.setSize(2 * WIDE, 2 * HIGH);

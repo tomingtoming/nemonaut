@@ -19,7 +19,7 @@ import {fleet} from './fleet.js';
 import {blastsOf, type GrainBlast} from './grain-blast.js';
 import {usesGrains} from './light-drive.js';
 import {playerName} from './player-name.js';
-import {restoreFlight} from './quick-save.js';
+import {partsIn, restoreFlight} from './quick-save.js';
 import {recordLost} from './let-go.js';
 import {forgetDebrisVisuals} from './flight-visuals.js';
 import {transit} from './transition-veil.js';
@@ -116,13 +116,18 @@ export function beforeBlast(): Before | null {
 export function requestBack(): void {
   const before = beforeBlast();
   if (!before) return;
-  void transit('爆発の前へもどしています…', () => {
-    if (state.atCenter) hooks.enterWorkshop(state.bayMode);
-    if (!restoreFlight(before.record)) return;
-    held = null;
-    if (state.practiceSession) return;
-    if (persistWorkspace()) forgetBefore(localStorage);
-  });
+  void transit(
+    '爆発の前へもどしています…',
+    () => {
+      if (state.atCenter) hooks.enterWorkshop(state.bayMode);
+      if (!restoreFlight(before.record)) return;
+      held = null;
+      if (state.practiceSession) return;
+      if (persistWorkspace()) forgetBefore(localStorage);
+    },
+    null,
+    partsIn(before.record)
+  );
 }
 /** The way back for the menu of a flight; null where nothing was lost. */
 export const backWay = (): {label: string; about: string; run(): void} | null => {

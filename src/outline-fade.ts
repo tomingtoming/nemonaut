@@ -2,6 +2,7 @@
 // very edge that is pulled. The parts themselves are put away and see-through copies stand in their places.
 import type * as T from 'three';
 import {state} from './app-state.js';
+import {modelsHere} from './asset-loader.js';
 import {outlineRow} from './outline-handles.js';
 import {disposeGhost, ghostOf, partModels} from './part-ghost.js';
 import {objects, sceneCore} from './scene.js';
@@ -26,7 +27,8 @@ export function fadeRest(): void {
     restore();
     return;
   }
-  const key = row.join();
+  // (Made anew when models that were still on their way have come.)
+  const key = row.join() + (modelsHere(state.parts) ? '' : ' late');
   // (A pull under way gives new parts at every step: the copies go along with them until it is done.)
   if (!faded || faded.row !== key || (faded.parts !== state.parts && !editingShape())) {
     restore();

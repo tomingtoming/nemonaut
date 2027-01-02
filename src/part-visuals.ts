@@ -47,7 +47,7 @@ import {shapeKey, type BodyShape, type PartShape, type Shaped, type WingShape} f
 import type {Stacked} from './skin-joint.js';
 import type {Behind} from './skin-root.js';
 import type {HullBody} from './skin-hull.js';
-import {assetModel, withFlightDeck} from './asset-loader.js';
+import {assetModel, isLate, lateModel, withFlightDeck} from './asset-loader.js';
 import {isClear, tunePartModel} from './part-materials.js';
 import {dressCover, dressPart, undress, type Dresser} from './dress.js';
 import {wearsFoil} from './livery-frame.js';
@@ -87,7 +87,10 @@ export function disposeVisuals(root: T.Object3D) {
     if (o.material) for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose();
   });
 }
+/** A copy of a loaded model; where a part's is still on its way, what stands in for it until it has come. */
 export function cloneModel(type: string) {
+  const stand = lateModel(type);
+  if (stand) return stand;
   const model = assetModel(type).clone(true);
   model.traverse(m => {
     if (m instanceof T.Mesh) {
@@ -727,7 +730,7 @@ export function partModel(
   const {shape} = spec(part);
   if (!shape) {
     const model = cloneModel(part.type);
-    makeSolarWing(model, part);
+    if (!isLate(model)) makeSolarWing(model, part);
     return model;
   }
   const deck = flightDeck(shape),
@@ -783,6 +786,10 @@ export function makePartVisual(
     skinHinge = hingeOf(visual),
     // The part's local +Z stands up in the craft: the face that carries spoilers, the way a flap drops.
     upward = new T.Vector3(0, 0, 1).applyEuler(new T.Euler(...p.r)).y >= 0;
+  o.position.fromArray(p.p);
+  o.rotation.set(...p.r);
+  // (Its model is still on its way: made anew when it has come.)
+  if (isLate(visual)) return o.add(visual);
   fitSpoilers(o, visual, p, upward);
   fitTurbofan(o, visual);
   if (spec(p).reactionTorque) fitWheel(o, visual);
@@ -872,8 +879,6 @@ export function makePartVisual(
   }
   if (foldsUp(p.type)) o.userData.solarWing = visual;
   syncCargoVisual(o, p, spec(p));
-  o.position.fromArray(p.p);
-  o.rotation.set(...p.r);
   // Lane C: what it has flown through, on a stage that has just come off too.
   wearHistoryOf(o, p, parts);
   return o;

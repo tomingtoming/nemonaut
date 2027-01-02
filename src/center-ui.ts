@@ -34,6 +34,7 @@ import {offerBack} from './blast-aftermath.js';
 import {restoreFlight} from './quick-save.js';
 import {finishPractice} from './launch-ui.js';
 import {transit} from './transition-veil.js';
+import {hallParts} from './late-models.js';
 import {askChoice} from './choice-dialog.js';
 import {leftBehind} from './let-go.js';
 import {playerName} from './player-name.js';
@@ -49,7 +50,8 @@ function walkToWorkshop(bay: string, control: Element, samples = false) {
       enterWorkshop(bay);
       returnToBench();
     },
-    control
+    control,
+    hallParts()
   ).then(arrived => {
     if (arrived && samples) offerAircraftSamples();
   });
@@ -265,7 +267,7 @@ export async function initializeCenter() {
 }
 export function wireCenterButtons() {
   $('#toCenter', 'button').onclick = () => {
-    const go = () => void transit('宇宙センターへ移動中…', showCenter, $('#toCenter', 'button')),
+    const go = () => void transit('宇宙センターへ移動中…', showCenter, $('#toCenter', 'button'), []),
       left = state.flight && !state.practiceSession ? leftBehind(state.flight) : null;
     // Before a craft is lost for want of a pilot, the player is asked.
     if (left?.urgent)

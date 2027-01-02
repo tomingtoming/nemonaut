@@ -55,6 +55,12 @@ export function launchBrowser({uncapped = false} = {}) {
     ]
   });
 }
+/** Waits for the models that the game brings beside its start (src/asset-loader.ts): a picture or a count wants them all. */
+export const allModels = page =>
+  page.evaluate(async () => {
+    const {wantModels} = await import('./asset-loader.js');
+    await wantModels(null);
+  });
 /** The WebGL renderer the page got; throws on a software renderer unless `allowSoftware`. */
 export async function checkRenderer(page, allowSoftware) {
   const gl = await page.evaluate(() => {

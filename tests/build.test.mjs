@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readdirSync, readFileSync, existsSync, statSync} from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {gunzipSync} from 'node:zlib';
 import {build, transform} from 'esbuild';
 // The module workers (WORKERS): an import map does not apply inside a worker, so each is bundled with its imports.
 import {
@@ -10,6 +11,7 @@ import {
   ON_REQUEST,
   transformOptions,
   BUILD_ID_FILE,
+  MODEL_FILES_FILE,
   buildId,
   buildIdModule,
   startPage
@@ -78,14 +80,15 @@ test('static files are delivered byte for byte, each .ts as the build transform 
     );
   }
 });
-test('every delivered .js comes from src, except the generated build id, the one file of the page and m/', async () => {
+test('every delivered .js comes from src, except the generated lists, the one file of the page and m/', async () => {
   const sources = new Set(walk(src).map(f => path.relative(src, f).replace(/\.ts$/, '.js')));
   const extra = walk(dist)
     .map(f => path.relative(dist, f))
     .filter(rel => rel.endsWith('.js') && !sources.has(rel) && !rel.startsWith('m' + path.sep));
-  assert.deepEqual(extra.sort(), [BUILD_ID_FILE, bootFiles().at(-1)[0]].sort());
+  assert.deepEqual(extra.sort(), [BUILD_ID_FILE, MODEL_FILES_FILE, bootFiles().at(-1)[0]].sort());
   // Generated from the commit, so src holds its type only; the module is what the build writes for HEAD.
   assert.ok(existsSync(path.join(src, 'build-id.d.ts')));
+  assert.ok(existsSync(path.join(src, 'model-files.d.ts')));
   assert.equal(existsSync(path.join(src, 'build-id.ts')), false);
   assert.equal(readFileSync(path.join(dist, BUILD_ID_FILE), 'utf8'), buildIdModule(buildId()));
   assert.match(buildId(), /^([0-9a-f]{7,16}|dev)$/);
@@ -130,7 +133,7 @@ test('the page starts from three files named after their content, which a browse
   const html = readFileSync(path.join(dist, 'index.html'), 'utf8'),
     kept = readFileSync(path.join(dist, '_headers'), 'utf8')
       .split('\n')
-      .filter(line => line.startsWith('/'));
+      .filter(line => line.startsWith('/') && line !== '/packed/*');
   assert.equal(kept.length, files.length);
   for (const [name, bytes, element] of files) {
     assert.equal(statSync(path.join(dist, name)).size, bytes, name);
@@ -164,6 +167,30 @@ test('the page starts from three files named after their content, which a browse
       1,
       line
     );
+});
+test('every model is served packed too, under a name that holds its content', async () => {
+  const {MODEL_FILES} = await import('../dist/' + MODEL_FILES_FILE),
+    models = walk(path.join(dist, 'assets'))
+      .filter(f => f.endsWith('.glb'))
+      .map(f => path.relative(dist, f).replaceAll(path.sep, '/'));
+  assert.ok(models.length > 300);
+  assert.deepEqual(Object.keys(MODEL_FILES).sort(), models.sort());
+  assert.deepEqual(
+    Object.values(MODEL_FILES).sort(),
+    readdirSync(path.join(dist, 'packed'))
+      .map(name => 'packed/' + name)
+      .sort()
+  );
+  for (const [model, packed] of Object.entries(MODEL_FILES)) {
+    const bytes = readFileSync(path.join(dist, model)),
+      hash = createHash('sha256').update(bytes).digest('hex').slice(0, 10);
+    assert.equal(packed, `packed/${path.basename(model, '.glb')}-${hash}.glb.gz`);
+    assert.ok(gunzipSync(readFileSync(path.join(dist, packed))).equals(bytes), model);
+  }
+  assert.match(
+    readFileSync(path.join(dist, '_headers'), 'utf8'),
+    /^\/packed\/\*\n {2}Cache-Control: .*immutable$/m
+  );
 });
 test('m/ gives every page module once: of the one file where it is in there, by itself where it is not', async () => {
   const game = bootFiles().at(-1)[0],

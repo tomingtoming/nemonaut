@@ -6,7 +6,7 @@
 import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
-import {launchBrowser, root, serve} from './shots-common.mjs';
+import {allModels, launchBrowser, root, serve} from './shots-common.mjs';
 
 const {values: options} = parseArgs({
     options: {
@@ -189,6 +189,7 @@ for (const tier of options.tiers.split(',')) {
   page.on('pageerror', e => console.log('page error', String(e).slice(0, 200)));
   await page.goto(`http://127.0.0.1:${site.address().port}/?quality=${tier}`);
   await page.waitForFunction(() => document.getElementById('boot')?.hidden !== false);
+  await allModels(page);
   await page.waitForTimeout(1500);
   await page.evaluate(begin);
   for (const [name, place] of Object.entries(PLACES)) {

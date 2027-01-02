@@ -6,7 +6,7 @@
 // The page's modules are imported from the page itself (dist is unbundled), so the game needs no test hook.
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {root, serve, launchBrowser, checkRenderer} from './shots-common.mjs';
+import {root, serve, launchBrowser, checkRenderer, allModels} from './shots-common.mjs';
 
 const args = process.argv.slice(2),
   label = args.find(a => !a.startsWith('--')) ?? 'run',
@@ -723,6 +723,7 @@ try {
     await page.goto(url);
     await page.waitForFunction(() => document.getElementById('loading')?.hidden, null, {timeout: 60000});
     boots.push(Date.now() - started);
+    await allModels(page);
     await page.waitForTimeout(1500);
   };
   const boots = [];

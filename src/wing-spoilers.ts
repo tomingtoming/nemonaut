@@ -5,7 +5,7 @@
 import type {Shaped} from './shape.js';
 import * as T from 'three';
 import {PARTS, spec} from './catalog.js';
-import {assetModel} from './asset-loader.js';
+import {assetModel, modelHere} from './asset-loader.js';
 import {bakeAddedDetail} from './part-materials.js';
 
 /** Panel deflection (radians) fully out: ground spoilers. Half out, speedbrakes in flight, stand at half this. */
@@ -158,7 +158,7 @@ export function addSpoilers(visual: T.Object3D, {type, shape: own}: Shaped, upwa
     const plates = visual.getObjectByName('Spoilers')?.children[0];
     return plates instanceof T.Mesh ? plates : null;
   }
-  if (!PARTS[type].spoilers) return null;
+  if (!PARTS[type].spoilers || !modelHere(type)) return null;
   if (!shapes.has(type)) shapes.set(type, buildShape(type));
   const shape = shapes.get(type),
     material = skinMaterial(visual);

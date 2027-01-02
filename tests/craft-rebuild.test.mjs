@@ -5,15 +5,13 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {state} from '../dist/app-state.js';
 import {assets, groupNodes} from '../dist/asset-loader.js';
 import {PARTS, part, preset, spec} from '../dist/catalog.js';
 import {craftDress, detailStyle, dressing, fitted, laidOut, provisional} from '../dist/craft-livery.js';
-import {renewCraft, renewing} from '../dist/craft-rebuild.js';
+import {renewing} from '../dist/craft-rebuild.js';
 import {craftDresser} from '../dist/dress.js';
 import {examples} from '../dist/examples.js';
 import {hasTwoLevels, partModelUrl} from '../dist/hero-parts.js';
-import {LiveryLook} from '../dist/livery-look.js';
 import {finish} from '../dist/livery-layout.js';
 import {settledShapes} from '../dist/shape-settle.js';
 import {girthFollowers, withGirth} from '../dist/girth.js';
@@ -27,6 +25,7 @@ import {tunePartModel} from '../dist/part-materials.js';
 import {renderQuality} from '../dist/render-quality.js';
 import {assumeQuality} from '../dist/scene.js';
 import {prepareFlex} from '../dist/engine-flex.js';
+import {Hall} from './support/drawn.mjs';
 
 T.DefaultLoadingManager.setURLModifier(url => new URL(url, 'http://site/').href);
 globalThis.fetch = async request => {
@@ -48,76 +47,6 @@ async function load(type) {
   if (hasTwoLevels(model)) groupNodes(scene);
   prepareFlex(scene);
   assets.set(type, scene);
-}
-const arrays = new WeakMap(),
-  hash = array => {
-    // (A buffer is shared by many: looked at once.)
-    let known = arrays.get(array);
-    if (known === undefined) {
-      known = 0;
-      for (const v of array) known = (Math.imul(known, 31) + Math.round(v * 1e4)) | 0;
-      arrays.set(array, known);
-    }
-    return known;
-  },
-  round = v => Math.round(v * 1e5) / 1e5 + 0;
-/** Everything that is drawn of an object, as text: one line a node. */
-function drawn(root) {
-  const lines = [];
-  const walk = (o, depth) => {
-    // (The cover of an engine that has lost its place in the row is put away, not taken off.)
-    if (!o.visible && o.name === 'Automatic engine shroud') return;
-    o.updateMatrix();
-    let line = `${' '.repeat(depth)}${o.type} ${o.name} ${o.visible ? '' : 'hidden'} ${o.matrix.elements.map(round)}`;
-    if (o instanceof T.Mesh) {
-      const g = o.geometry,
-        m = [o.material].flat();
-      line +=
-        ' ' +
-        Object.entries(g.attributes)
-          .map(([name, a]) => `${name}:${a.count}:${hash(a.array ?? a.data.array)}`)
-          .join() +
-        ` index:${g.index ? hash(g.index.array) : ''} ` +
-        m
-          .map(k =>
-            o.userData.pierced ? k.customProgramCacheKey() : o.userData.sharedAsset ? k.uuid : k.type
-          )
-          .join() +
-        ` ${o.castShadow} ${o.receiveShadow}`;
-    }
-    lines.push(line);
-    for (const c of o.children) walk(c, depth + 1);
-  };
-  for (const [i, o] of root.children.entries()) {
-    lines.push('part ' + i + ' ' + o.userData.partId);
-    walk(o, 1);
-  }
-  return lines;
-}
-/** A hall with a craft that is changed, beside one where every craft is made from nothing. */
-class Hall {
-  root = new T.Group();
-  known = new Map();
-  other = new T.Group();
-  otherKnown = new Map();
-  look = null;
-  show(parts, name, what) {
-    state.parts = parts;
-    const dress = craftDress(parts, true, name);
-    if (this.look) this.look.set(dress.livery, dress.frame);
-    else this.look = new LiveryLook(dress.livery, dress.frame);
-    const craft = craftDresser(parts, dress, 'medium', this.look),
-      made = renewCraft(this.root, this.known, parts, craft),
-      all = renewCraft(this.other, this.otherKnown, parts, craft, true);
-    assert.equal(all, parts.length);
-    const [a, b] = [drawn(this.root), drawn(this.other)],
-      at = a.findIndex((l, i) => l !== b[i]);
-    assert.ok(
-      at < 0 && a.length === b.length,
-      `${what}\n${a[at]?.slice(0, 600)}\n${b[at]?.slice(0, 600)}\nafter ${a.slice(0, at).findLast(l => l.startsWith('part'))}`
-    );
-    return made;
-  }
 }
 const again = parts => JSON.parse(JSON.stringify(parts));
 for (const [id, [title]] of Object.entries(examples))

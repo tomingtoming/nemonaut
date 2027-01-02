@@ -6,7 +6,7 @@
 import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
-import {launchBrowser, root, serve} from './shots-common.mjs';
+import {allModels, launchBrowser, root, serve} from './shots-common.mjs';
 
 const {values: options} = parseArgs({
     options: {
@@ -127,6 +127,7 @@ for (const tier of options.tiers.split(',')) {
       );
     if (up) break;
   }
+  await allModels(page);
   for (const key of KEYS) {
     if (!(await page.evaluate(show, key))) continue;
     await page.waitForTimeout(tier === 'high' ? 6000 : 2500);

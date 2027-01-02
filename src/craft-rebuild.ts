@@ -16,7 +16,7 @@ import {
   refit,
   type Dresser
 } from './dress.js';
-import {assets} from './asset-loader.js';
+import {assets, modelHere} from './asset-loader.js';
 import {drawInPools} from './craft-batch.js';
 import {enginesOn, fitEngineBays} from './engine-bays.js';
 import {syncEngineShrouds} from './engine-shrouds.js';
@@ -49,8 +49,13 @@ export const spoil = (o: T.Object3D | undefined): void => void (o && madeFrom.de
 /** For every part all that its object depends on, but for its fittings (dress.ts) and its place in the row. */
 function recipes(parts: readonly FlightPart[], craft: Dresser | null, beside: boolean): Map<string, Recipe> {
   const around = surroundAll(parts, beside, craft),
-    // (When it fires says nothing of how it looks.)
-    own = new Map(parts.map(p => [p.id, JSON.stringify([{...p, stage: 0}, around.get(p.id)])])),
+    // (When it fires says nothing of how it looks; whether its model is here does.)
+    own = new Map(
+      parts.map(p => [
+        p.id,
+        JSON.stringify([{...p, stage: 0}, around.get(p.id), !!p.shape || modelHere(p.type)])
+      ])
+    ),
     legs = gearFamilies(parts),
     family = parts
       .filter(p => legs.has(p.id))

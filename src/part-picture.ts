@@ -1,5 +1,6 @@
 // Small pictures of parts and sub-assemblies, for the cards of the catalogue and of the shelf.
 import * as T from 'three';
+import {wantModels} from './asset-loader.js';
 import {compileReady} from './compile-ready.js';
 import type {FlightPart} from './core.js';
 import {undress, type Dresser} from './dress.js';
@@ -38,6 +39,7 @@ export async function partsPicture(
   /** How much larger than usual. */
   scale = 1
 ): Promise<string> {
+  await wantModels(parts);
   const {renderer, scene} = sceneCore(),
     width = PICTURE.width * scale,
     height = PICTURE.height * scale,

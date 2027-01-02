@@ -11,7 +11,7 @@
 // would have to be guessed (a part under the pointer) the page's own modules are asked, as shots.mjs does.
 import {mkdir, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {root, serve, launchBrowser, checkRenderer} from './shots-common.mjs';
+import {root, serve, launchBrowser, checkRenderer, allModels} from './shots-common.mjs';
 
 const args = process.argv.slice(2),
   option = name => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3),
@@ -687,6 +687,7 @@ function helpers(page, touch) {
         null,
         {timeout: 90000}
       );
+      await allModels(page);
     },
     /** A fresh page with empty storage, at the space centre. */
     async open({lang, query: extra, wait = true} = {}) {

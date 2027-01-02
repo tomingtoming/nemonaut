@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {SPACE_CENTER} from './asset-loader.js';
 import {loadModel} from './model-fetch.js';
 import {PLANET} from './planet.js';
 import {groundScenery, padGround, padOnLand} from './launchpad-scenery.js';
@@ -17,7 +18,7 @@ import {idleWork} from './idle-work.js';
 
 let campus: Promise<T.Group> | undefined;
 export function loadCampus(): Promise<T.Group> {
-  return (campus ??= loadModel('./assets/scenery/space-center.glb')
+  return (campus ??= loadModel(SPACE_CENTER)
     .then(gltf => gltf.scene)
     .catch(error => {
       campus = undefined;

@@ -47,6 +47,8 @@ import {metrics} from './metrics.js';
 import {runwayObstacle} from './runway-sight.js';
 import {askChoice} from './choice-dialog.js';
 import {leftBehind} from './let-go.js';
+import type {Needed} from './asset-loader.js';
+import {everyPart} from './late-models.js';
 import {transit} from './transition-veil.js';
 /** What the veil says on the way to a start of this kind. */
 export function departureLabel(environment: string): string {
@@ -58,6 +60,8 @@ export function departureLabel(environment: string): string {
         ? '発射台へ移動中…'
         : '練習飛行を準備中…';
 }
+/** What the veil waits for before this design flies among the others. */
+const withDesign = ({parts}: {parts: readonly Needed[]}): Needed[] => [...everyPart(), ...parts];
 /** The departure of the workshop's craft behind the veil: the world, the terrain and the first frame take a while. */
 function departDraft() {
   void transit(departureLabel($('#environment', 'select').value), launchDraft, $('#launch', 'button'));
@@ -185,7 +189,8 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}, wayAsk
           void transit(
             departureLabel(design.environment),
             () => launchAdditional(design, true),
-            $('#launch', 'button')
+            $('#launch', 'button'),
+            withDesign(design)
           )
       )
     ) {
@@ -281,7 +286,12 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}, wayAsk
             return;
           }
           $('#modal', 'dialog').close();
-          void transit(departureLabel(design.environment), () => launchAdditional(design), clear);
+          void transit(
+            departureLabel(design.environment),
+            () => launchAdditional(design),
+            clear,
+            withDesign(design)
+          );
         };
         $('#launchBlockers', 'div').before(about, clear);
       }
@@ -302,7 +312,12 @@ export function launchAdditional(design: PracticeDesign & {bay?: string}, wayAsk
             return;
           }
           $('#modal', 'dialog').close();
-          void transit(departureLabel(design.environment), () => launchAdditional(design), clear);
+          void transit(
+            departureLabel(design.environment),
+            () => launchAdditional(design),
+            clear,
+            withDesign(design)
+          );
         };
         $('#launchBlockers', 'div').before(about, clear);
       }
@@ -367,7 +382,7 @@ export function restartFromPad() {
 export function requestRestart(control: Element | null = null) {
   const last = state.lastLaunch;
   if (!last || !canRestart(state.flight)) return;
-  void transit('発射前の状態へもどしています…', restartFromPad, control);
+  void transit('発射前の状態へもどしています…', restartFromPad, control, withDesign(last.design));
 }
 /** Whether the design that left is still the one on the bench. */
 const alike = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);

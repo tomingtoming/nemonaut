@@ -40,11 +40,12 @@ import {
   frame
 } from './scene.js';
 import {buildWorkshopBay, updateWorkshop} from './workshop-bay.js';
-import {loadAssets} from './asset-loader.js';
+import {loadStart} from './asset-loader.js';
+import {bringRest, hallParts} from './late-models.js';
 import {dropThumbnailStore} from './thumbnail-cache.js';
 import {holdIdleWork, idleWork} from './idle-work.js';
 import {warmShaders} from './warm-shaders.js';
-import {rehearse} from './craft-ahead.js';
+import {rehearse, rehearsed} from './craft-ahead.js';
 import {transitPending} from './transition-veil.js';
 import {rebuildCraft} from './craft-rebuild.js';
 import {skinsToMake} from './part-visuals.js';
@@ -318,9 +319,7 @@ mountFlightAudio();
 startFrameLoop(failureLog);
 wireCatalog();
 mountShelf();
-/**
- * Background work once the first screen is up: the flight world (terrain caps, launch sites, vegetation), so that the first launch does not build it.
- */
+/** Background work once the first screen is up. */
 function afterBoot() {
   try {
     // Background work (idle-work.ts) leaves the frames to a flight and to a change of screen.
@@ -334,6 +333,7 @@ function afterBoot() {
       while (left() > 0);
       return false;
     });
+    bringRest(rehearsed());
     // (Those of the hall first, then two crafts as they are made there, then the rest.)
     rehearse();
     warmShaders();
@@ -346,10 +346,10 @@ function afterBoot() {
 async function boot() {
   try {
     bootStage('parts');
-    await loadAssets((done, total) => bootStage('parts', done / total, `${done} / ${total}`));
-    bootStage('workshop');
     catalog();
     restoreWorkspace();
+    await loadStart(hallParts(), (done, total) => bootStage('parts', done / total, `${done} / ${total}`));
+    bootStage('workshop');
     showImportNotice();
     showSetDownNotice();
     rebuild();
